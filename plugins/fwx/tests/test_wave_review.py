@@ -736,6 +736,17 @@ def case_uncommittable(R, S):
     W.review(R)
     r, v = W.find(R, W.reply("r1", [finding("F1", file="config/forge.json")]))
     S.eq("a pass of one ignored-file finding is done, listed", (v.get("next"), v.get("ids"), [c["id"] for c in v.get("consider") or []]), ("done", [], ["r1-F1"]))
+    # a verifier's dismiss or note stands on an uncommittable finding: only a `fix` verdict is demoted to consider
+    # Red before: FAIL: the verifier's dismiss and note stand on uncommittable findings: got (['r1-F3', 'r1-F4', 'r1-F5', 'r1-F6'], ['r1-F1', 'r1-F2'], [], []), want (['r1-F3', 'r1-F4', 'r1-F5', 'r1-F6'], [], ['r1-F1'], ['r1-F2'])
+    W = World()
+    W.review(R)
+    fs = [finding("F1", file="config/forge.json"), finding("F2", file="~/.claude/settings.json")] + [finding("F%d" % i) for i in (3, 4, 5, 6)]
+    r, v = W.find(R, W.reply("r1", fs))
+    nxt(S, "4 committable findings and 2 uncommittable: the verifier runs", v, "verify")
+    r, v = W.verdicts(R, {"r1-F1": "dismiss", "r1-F2": "note", "r1-F3": "fix", "r1-F4": "fix", "r1-F5": "fix", "r1-F6": "fix"})
+    S.eq("the verifier's dismiss and note stand on uncommittable findings",
+         (v.get("ids"), [c["id"] for c in v.get("consider") or []], [d["id"] for d in v.get("dismissed") or []], [n["id"] for n in v.get("note") or []]),
+         (["r1-F3", "r1-F4", "r1-F5", "r1-F6"], [], ["r1-F1"], ["r1-F2"]))
 
 
 def case_goal_and_ui(R, S):

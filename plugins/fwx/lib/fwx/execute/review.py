@@ -254,8 +254,6 @@ def _uncommittable(top, it, outside_of):
     raw = re.sub(r":\d+\Z", "", o["where"]) if o else it["file"]
     if ".fwx" in it["file"].replace("\\", "/").split("/"):
         return True
-    if "\0" in raw:
-        return False
     root = os.path.realpath(top)
     real = os.path.realpath(os.path.join(root, os.path.expanduser(raw.strip())))
     if os.path.commonpath([root, real]) != root:
@@ -280,7 +278,7 @@ def _route(top, items, outside_of, by):
             groups["file"].append(outside_of[ident])
             routes[ident] = "file"
             continue
-        demoted = forced or (verdict == "fix" and severity == "low")
+        demoted = verdict == "fix" and (forced or severity == "low")
         if demoted:
             verdict = "consider"  # D25: a finding of severity low is listed for the owner, verified or not; only medium and high cost a fix round and a new gate
         if verdict == "fix":
