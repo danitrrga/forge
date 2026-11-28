@@ -939,11 +939,20 @@ def attempt(fn, *args):
         check("%s ran to its end" % fn.__name__, False, "%s: %s" % (type(e).__name__, e))
 
 
+def case_q():
+    """DTC-155: a project with plugins_keep and no skills_keep is trimmed with nothing kept (the generator hides every global skill), so its
+    card counts 0 skills and not `*`. Seen failing before the fix: "FAIL q: plugins_keep and no skills_keep: the card shows no skill kept -- card skills = '*', want 0"."""
+    from forge import configure
+    card = configure.card("t", {"plugins_keep": ["p@m"]})
+    check("q: plugins_keep and no skills_keep: the card shows no skill kept", card["skills"] == 0, "card skills = %r, want 0" % (card["skills"],))
+    check("q: a project with neither key still keeps every skill", configure.card("t", {})["skills"] == "*", configure.card("t", {}))
+
+
 def main():
     w = World()
     for fn in (case_a, case_c, case_d, case_j):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_e, case_f, case_g, case_i, case_k, case_l, case_m, case_n, case_o, case_p):
+    for fn in (case_differing, case_b, case_e, case_f, case_g, case_i, case_k, case_l, case_m, case_n, case_o, case_p, case_q):
         attempt(fn)
     sandbox.cleanup()
     if failures:

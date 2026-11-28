@@ -77,6 +77,17 @@ def on(name):
     return isinstance(table, dict) and table.get(name) is True
 
 
+def common_skills_for(fn, skill_keep):
+    """The common skills the project file `fn` (NAME.claude.json) keeps, read from a skill_keep table: skill_keep.common_skills
+    less its common_opt_out row, none for a project in common_exclude. What sync_skill_keep.py unions into a trimmed project,
+    and what a project gets as its `skills_keep` when `plugins_keep` is written into a file that has none (an empty allowlist
+    with trimming on would switch every global skill off, see skills.write_settings_local)."""
+    if fn in (skill_keep.get("common_exclude") or []):
+        return []
+    out = (skill_keep.get("common_opt_out") or {}).get(fn) or []
+    return [n for n in (skill_keep.get("common_skills") or []) if n not in out]
+
+
 def codex_harness():
     """Whether Codex is configured like Claude Code: the integration `codex` is on AND the key
     `codex_harness` is the JSON true (anything else, absent included, is off). On, forge writes its hook

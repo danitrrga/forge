@@ -139,6 +139,8 @@ class World:
             write_json(os.path.join(self.plugin, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
             doc["framework"]["plugin_source"] = {"source": "directory", "path": self.plugin}
             doc["skill_keep"]["common_plugins"] = ["common@mk"]
+            doc["skill_keep"]["common_skills"] = ["toy-common"]  # a framework project must keep these (a_framework_made)
+            os.makedirs(os.path.join(self.home, ".claude", "skills", "toy-common"))
             # the plugins a project without plugins_keep has on: the user scope's (a project that names none inherits them)
             write_json(os.path.join(self.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@mk": True, "off@mk": False}})
         write_json(os.path.join(cfg, "forge.json"), doc)
@@ -582,6 +584,10 @@ def a_framework_made(w):
                       ("plugins_keep", ["mine@mk"] + NODE["plugins"] + ["common@mk"])):
         if pf.get(key) != want:
             bad.append("project file: %s is %r, want %r" % (key, pf.get(key), want))
+    # DTC-155: plugins_keep with no skills_keep trims every global skill off (forge/skills.py), so the project file also carries the
+    # common skills. Seen failing before the fix: `project file: skills_keep is None, want ['toy-common']`.
+    if pf.get("skills_keep") != ["toy-common"]:
+        bad.append("project file: skills_keep is %r, want ['toy-common']" % pf.get("skills_keep"))
     for key in UNARMED:
         if key in pf:
             bad.append("%s was written into the project file: it is left unarmed" % key)

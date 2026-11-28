@@ -100,6 +100,8 @@ class World:
         else:
             doc["framework"].pop("plugin_source", None)
         doc["skill_keep"]["common_plugins"] = ["common@mk"]
+        doc["skill_keep"]["common_skills"] = ["toy-common"]  # case b: a project that gets plugins_keep also keeps these (DTC-155)
+        os.makedirs(os.path.join(self.home, ".claude", "skills", "toy-common"))
         write_json(os.path.join(cfg, "forge.json"), doc)
         write_json(os.path.join(self.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@mk": True, "off@mk": False}})
         for name in ("mcp-registry.json", "gateway.json"):
@@ -163,6 +165,9 @@ def case_b(w):
     check("b: framework is true in the project file", p.get("framework") is True, p)
     check("b: a project with no plugins_keep gets the plugins it had on, the common ones after",
           p.get("plugins_keep") == ["mine@mk", "common@mk"], p.get("plugins_keep"))
+    # DTC-155: plugins_keep with no skills_keep trims every global skill off, so it is written with the common skills. Seen failing before the
+    # fix: "FAIL b: a project that gets plugins_keep also keeps the common skills -- None".
+    check("b: a project that gets plugins_keep also keeps the common skills", p.get("skills_keep") == ["toy-common"], p.get("skills_keep"))
     check("b: the generator served it: the plugin's file is in the project", os.path.isfile(os.path.join(w.pp("demo"), ".claude", "toyfw.json")),
           "no .claude/toyfw.json")
     # The state before had no `framework` and no plugins_keep, and --off writes `false`, so no command restores it: the output says

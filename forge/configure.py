@@ -125,6 +125,8 @@ def card(name, prof, full=False):
     """The card of one project as a dict: the short one (name, path, frozen, servers, skills as a count, profiles, options) or,
     with `full`, the whole (skills as a list with `origins`, plugins, the sets of its row, what it opted out of)."""
     keep = prof.get("skills_keep")
+    if keep is None and prof.get("plugins_keep"):
+        keep = []  # trimming with no skill kept: the generator switches every global skill off, it does not keep them all
     every = keep is None or "*" in keep
     given = prof.get("profiles")
     out = {"project": name, "path": prof.get("project_path", ""), "frozen": bool(prof.get("frozen")),
@@ -278,10 +280,10 @@ class Plan:
             names = [n for item in row for n in (sets.get(item[1:], []) if item.startswith("@") else [item])]
             if not excluded:
                 names += [n for n in common if n not in opt]
-        elif own is None or "*" in own:
+        elif "*" in (own or []) or (own is None and not self.proj.get("plugins_keep")):
             return None
         else:
-            names = list(own)
+            names = list(own or [])  # no skills_keep and plugins_keep: the script gives the project the common skills
         if not excluded:
             names = [n for n in names if n not in opt] + [n for n in common if n not in opt]
         return set(names) & installed_skills()
@@ -449,6 +451,10 @@ class Plan:
         if "plugins_keep" not in self.proj:
             self.proj["plugins_keep"] = new.framework_plugins([], self.forge)
             added = " and plugins_keep (the plugins the project had on)"
+            common = lib.common_skills_for(self.fn, self.sk())
+            if self.proj["plugins_keep"] and "skills_keep" not in self.proj and common:  # trimming with no skills kept hides every global skill
+                self.proj["skills_keep"] = common
+                added += " and skills_keep (the common skills)"
         why = lib.project_error(self.proj) or framework.plan(self.proj, self.name).error
         if why:
             raise Refusal("framework cannot be switched on for project '%s': %s. Every sync of it would stop on that" % (self.name, why))
