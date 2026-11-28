@@ -148,8 +148,8 @@ def apply_common(fn, d):
     # keeps every global skill, so unioning names into it adds churn and no capability.
     # A project that trims plugins but has no skills_keep would get every global skill switched off
     # (forge/skills.py: an empty allowlist is trimming on), so it gets the common skills as its list.
-    if "plugins_keep" in d and "skills_keep" not in d and common_for(fn, COMMON_SKILLS):
-        d["skills_keep"] = common_for(fn, COMMON_SKILLS)
+    if d.get("plugins_keep") and "skills_keep" not in d and lib.common_skills_for(fn, SKILL_KEEP):
+        d["skills_keep"] = lib.common_skills_for(fn, SKILL_KEEP)
         changes.append("skills_keep = %s (plugins_keep without skills_keep)" % d["skills_keep"])
     elif "skills_keep" in d and "*" not in (d["skills_keep"] or []):
         changes += strip_opted_out(fn, d, "skills_keep")

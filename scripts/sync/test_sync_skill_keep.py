@@ -382,9 +382,24 @@ def main():
     want("plugins_keep, no skills_keep: --check after the apply", run(root, env, "--check"),
          (0, "0 project(s) would change."))
 
+    # The branch honours common_opt_out (a mutant that ignores it writes `defuddle` too), and `plugins_keep: []` is no trimming at all.
+    # Seen failing against the mutant (common_for(fn, COMMON_SKILLS) -> COMMON_SKILLS in the new branch):
+    # "FAIL plugins_keep, no skills_keep: an opted-out skill is not written = ['toy-common', 'defuddle'], want ['toy-common']".
+    # Seen failing against `"plugins_keep" in d` (no truthiness): "FAIL plugins_keep []: no skills_keep written = ['toy-common', 'defuddle'], want None".
+    def with_opt_out(sk):
+        no_env_or_opt_out(sk)
+        sk["common_skills"].append("defuddle")
+        sk["common_opt_out"][PK] = ["defuddle"]
+    EMPTY = "empty.claude.json"
+    root, env = world(tmp, "plugins-opt-out", {PK: {"project": "toy", "plugins_keep": ["toy-plugin@toy"]},
+                                               EMPTY: {"project": "toy", "plugins_keep": []}}, with_opt_out)
+    want("plugins_keep, no skills_keep, opt-out: --apply", run(root, env, "--apply")[0], 0)
+    want("plugins_keep, no skills_keep: an opted-out skill is not written", skills_or_none(PK), ["toy-common"])
+    want("plugins_keep []: no skills_keep written", skills_or_none(EMPTY), None)
+
     for msg in failures:
         print("FAIL", msg)
-    print("%d failure(s) over 13 worlds" % len(failures))
+    print("%d failure(s) over 14 worlds" % len(failures))
     sandbox.cleanup(failures)
     sys.exit(1 if failures else 0)
 

@@ -805,6 +805,9 @@ def create(a):
                     undo.append(("restore", REGISTRY, account.text, saved))  # before the write that can fail: the registry is put back as it was
                     lib.write_text(REGISTRY, lib.dumps({**account.doc, "servers": {**account.doc["servers"], **account.new}}) + "\n", mode="keep")
                     print("wrote  config/mcp-registry.json (%s)" % ", ".join(account.new))
+                common = lib.common_skills_for(key, doc["skill_keep"])
+                if project.get("plugins_keep") and "skills_keep" not in project and common:  # trimming with no skills kept hides every global skill
+                    project["skills_keep"] = common
                 undo.append(("file", project_file))  # absent until the write: checked above, under the lock
                 lib.write_text(project_file, lib.dumps(project) + "\n")
                 print("wrote  %s" % os.path.relpath(project_file, lib.ROOT))
