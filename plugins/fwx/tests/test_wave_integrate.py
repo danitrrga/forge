@@ -372,17 +372,19 @@ def case_integrate_findings(R, S):
     sc.stop()
 
 
-def merged_by_hand(sc, branch, run=None):
+def merged_by_hand(sc, branch, run=None, keep=False):
     """What a `wave merge` that died after `git merge` and before its journal row leaves: the branch merged onto the phase branch with the
-    message form `_merge` writes, then its worktree and branch gone."""
+    message form `_merge` writes, then its worktree and branch gone (`keep`: left in place, as `cleanup.remove` leaves a worktree it will not remove)."""
     helpers.git(sc.cwd, "merge", "--no-ff", "--no-edit", "-m", "Merge branch '%s'" % branch, "-m", "Fwx-Run: %s" % (run or sc.run), "refs/heads/" + branch)
-    helpers.git(sc.repo, "worktree", "remove", "--force", sc.trees[branch])
-    helpers.git(sc.repo, "branch", "-D", branch)
+    if not keep:
+        helpers.git(sc.repo, "worktree", "remove", "--force", sc.trees[branch])
+        helpers.git(sc.repo, "branch", "-D", branch)
 
 
 def case_integrate_resume(R, S):
     """DTC-141: `wave run --resume` re-entered the final merge of branches that had merged and been deleted.
-    Red before the fix: FAIL: resume, a branch merged and deleted: exit: got (2 ... 'no branch worktree-agent-one'), want (0, '')"""
+    Red before the fix: FAIL: resume, a branch merged and deleted: exit: got (2, 'fwx wave merge: no branch worktree-agent-one'), want (0, '')
+    and, the merged branch left in place: FAIL: resume with --findings, the merged branch still exists: exit: got (2, 'fwx wave merge: the commits are not one per finding: nothing merged'), want (0, '')"""
     sc = Scene()
     b1 = sc.agent("one", [("src/a.py", "a1\n", None)])
     b2 = sc.agent("two", [("src/b.py", "b2\n", None)])
@@ -429,7 +431,15 @@ def case_integrate_resume(R, S):
     merged_by_hand(s6, b)
     v = ok_json(S, "resume with --findings, one nobody carries", s6.integrate(R, b, extra=("--findings", "F1,F9")), code=2)
     S.ok("resume with --findings: F9 is still refused, named", any("F9" in p for p in (v.get("findings_check") or {}).get("problems", [])), repr(v.get("findings_check")))
-    for x in (s5, s6):
+    # the merge landed but the branch stayed (a worktree `cleanup.remove` keeps, or a death before it): already an ancestor of the phase branch
+    s7 = Scene()
+    b = s7.agent("fix", [("src/a.py", "a1\n", ["F1"]), ("src/b.py", "b2\n", ["F2"])])
+    merged_by_hand(s7, b, keep=True)
+    before = s7.head()
+    v = ok_json(S, "resume with --findings, the merged branch still exists", s7.integrate(R, b, extra=("--findings", "F1,F2")))
+    S.eq("resume, the branch still exists: ok, not merged again", (v.get("ok"), v.get("merged"), (v.get("findings_check") or {}).get("ok"), s7.head()),
+         (True, [b], True, before))
+    for x in (s5, s6, s7):
         x.stop()
 
 

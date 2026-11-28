@@ -311,15 +311,19 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     _clean(top)
     cfg = config.load(top)
     base = cleanup.base_of(top, run) if final else None
-    gone = {}  # branches a resumed merge finds merged already, their branch deleted: {branch: its merge commit}
+    gone = {}  # branches a resumed merge finds merged already (branch deleted or left behind): {branch: its merge commit}
     for b in branches:
         if b == phase:
             raise WaveError("%s is the phase branch: it cannot be merged into itself" % b)
-        if git(top, "rev-parse", "--verify", "--quiet", "refs/heads/" + b).returncode:
+        missing = git(top, "rev-parse", "--verify", "--quiet", "refs/heads/" + b).returncode
+        # a branch that is gone, or one the earlier run merged but whose cleanup left it (kept worktree, a death before the cleanup): already an
+        # ancestor of the phase branch, and `<b> --not <phase>` would show none of its commits
+        if missing or git(top, "merge-base", "--is-ancestor", "refs/heads/" + b, "HEAD").returncode == 0:
             m = _merged_before(top, run, b)
-            if m is None:
+            if m is not None:
+                gone[b] = m
+            elif missing:
                 raise WaveError("no branch %s" % b)
-            gone[b] = m
     result = {"ok": False, "head": verify.head(top), "merged": [], "conflict": None, "remaining": [], "locked": [],
               "findings_check": {"ok": True, "problems": []}, "quick": {"ran": False, "cmds": [], "rc": 0},
               "verify": {"ran": False, "rc": None, "line": ""}, "trusted": [], "protected": []}
