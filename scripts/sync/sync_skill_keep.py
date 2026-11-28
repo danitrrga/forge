@@ -146,7 +146,12 @@ def apply_common(fn, d):
 
     # skills -- trimmed projects only (see COMMON_SKILLS note above). A ["*"] project already
     # keeps every global skill, so unioning names into it adds churn and no capability.
-    if "skills_keep" in d and "*" not in (d["skills_keep"] or []):
+    # A project that trims plugins but has no skills_keep would get every global skill switched off
+    # (forge/skills.py: an empty allowlist is trimming on), so it gets the common skills as its list.
+    if "plugins_keep" in d and "skills_keep" not in d and common_for(fn, COMMON_SKILLS):
+        d["skills_keep"] = common_for(fn, COMMON_SKILLS)
+        changes.append("skills_keep = %s (plugins_keep without skills_keep)" % d["skills_keep"])
+    elif "skills_keep" in d and "*" not in (d["skills_keep"] or []):
         changes += strip_opted_out(fn, d, "skills_keep")
         want = union(d["skills_keep"], common_for(fn, COMMON_SKILLS))
         if want != d["skills_keep"]:
