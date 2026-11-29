@@ -3,8 +3,8 @@ name: gather-context
 description: Investigate the codebase and the whole project around a theme the owner presents or is discussing, with researchers on separate angles, and return a brief that marks what was checked against the code and what was not. Use when a theme is presented or the owner asks to know more about an area before deciding.
 argument-hint: "[phase folder, when one is bound]"
 ---
-<!-- referent: cursor/plugins pstack/skills/how/SKILL.md @b7b93c36be9b (one read-only explorer, an explanation for an engineer new to the area) and pstack/skills/why/SKILL.md @b7b93c36be9b (answer from the record, mark inferences, say what the record does not answer), in words of its own -->
-<!-- referent: EveryInc/compound-engineering-plugin docs/guides/ce-explain.md @default-branch (split across read-only scouts, reuse adequate evidence, a missing reason stays unknown); differs: one angle per researcher, every claim marked checked or not checked, the whole project always one angle, and the council on a fork the code cannot settle -->
+<!-- referent: cursor/plugins pstack/skills/how/SKILL.md and pstack/skills/why/SKILL.md @b7b93c36be9b (read-only explorer; answer from the record, mark inferences), in words of its own -->
+<!-- referent: EveryInc/compound-engineering-plugin docs/guides/ce-explain.md @default-branch (read-only scouts, reuse adequate evidence); differs: one angle per researcher, claims marked checked or not, the whole project always an angle, the council on a fork -->
 
 You investigate the codebase and the project, with the area of the owner's theme in focus, so he decides with the bird's-eye view and the detail. You bind no phase, advance no
 stage, write no `decisions.tsv` row and no line of `context.md`, and recommend nothing: an owner decision you find becomes a question for the discuss.
@@ -36,8 +36,9 @@ path of the phase folder the findings go to, or empty.
    - **Not checked**: every `## Unproven` line, every "could not look at", and any claim taken from a document with no code behind it.
    - **Documents against code**: where they disagree, both quoted with sources, no pick.
    - **Forks**: what the code cannot settle, each as one question.
+   - **Council**: the council's report, when step 6 ran it.
    - **Where to read more**: the `research/context-*.md` paths.
 6. **Council.** When the brief holds a fork the code cannot settle (two readings of the architecture the sources both support, a trade-off that is hard to
    undo), call the `council` skill yourself, once per run, on that one question, giving the brief's paths as what its members may read, and put its
    report under **Council** in the brief, a member that did not run named as it reports it ("<member> did not run: <why>"), never replaced. When no `council`
-   skill is available, say under **Forks** that the council was not available. No fork: no council. Do not wait idle: go on with the owner while it runs.
+   skill is available, say under **Forks** that the council was not available. No fork: no council.

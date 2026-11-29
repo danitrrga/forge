@@ -96,6 +96,14 @@ if catch_up:
     must("catch-up's header lists the open-issues sentence", head, r"open-issues sentence")
     entry = next((b for b in re.split(r"\n\s*\n", notice) if "skills/catch-up" in b), "")
     must("NOTICE lists the open-issues sentence", entry, r"open-issues sentence")
+    # Review of PR 293: the description is the one passage that decides what each skill is started for, so it names its source (`.fwx/` documents, not chat
+    # history) and leaves "before starting or resuming work" to gather-context's trigger; the header and NOTICE declare it as adapted.
+    desc = description(catch_up)
+    must("catch-up's description reads the `.fwx/` documents", desc, r"`\.fwx/` documents")
+    must_not("catch-up's description names no chat history", desc, r"chat history", "from your own chat history")
+    must_not("catch-up's description does not claim 'before starting or resuming work'", desc, r"before starting or resuming work", "before starting or resuming work")
+    must("catch-up's header lists the frontmatter description", head, r"frontmatter description")
+    must("NOTICE lists the frontmatter description", entry, r"frontmatter description")
 
 # gather-context: the new skill (D4, D12, D13 and the bird's-eye ruling)
 check("skills/gather-context/SKILL.md exists", exists("skills", "gather-context", "SKILL.md"), "missing")
@@ -117,6 +125,14 @@ if gather:
         must_not("gather-context binds and decides nothing (" + label + ")", gather, pattern, label)
     # D13: the council only through a skill named `council`; no fwx text names a forge path or a member's tool.
     s6 = step(gather, 6)
+    # Review of PR 293: the council runs only on a fork the code cannot settle. A step 6 that says "Always call the `council` skill" with "No fork: no council."
+    # cut passed every check above; seen red on that mutant of the real text (the fork clause and the no-fork sentence cut, "Always call" put in):
+    #   FAIL: gather-context's council runs only on a fork the code cannot settle -> no match for 'fork the code cannot settle'
+    #   FAIL: gather-context's council step says no fork, no council -> no match for 'No fork: no council'
+    must("gather-context's council runs only on a fork the code cannot settle", s6, r"fork the code cannot settle")
+    must("gather-context's council step says no fork, no council", s6, r"No fork: no council")
+    must_not("gather-context's council step leaves the wait to the council skill", s6, r"wait idle|go on with the owner", "Do not wait idle")
+    must("gather-context's brief lists the Council section", s5, r"\*\*Council\*\*")
     for label, pattern in (("the council skill", r"`council` skill"), ("once per run", r"once per run"), ("a member that did not run", r"did not run"),
                            ("no council skill available", r"not available")):
         must("gather-context's council step names " + label, s6, pattern)
