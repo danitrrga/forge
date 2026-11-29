@@ -73,7 +73,7 @@ import os
 import re
 import sys
 
-from fwx import config, plan_step, routes, state
+from fwx import config, plan_step, routes, state, textopts
 from fwx.execute import base, cleanup, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
 
 PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --branch W [--unattended] [--security] "
@@ -86,13 +86,13 @@ SETUP_USAGE = "usage: fwx wave setup [--force]\n"
 SCRATCH_USAGE = "usage: fwx scratch new <run> <unit>   (each one folder name: letters, digits, `.`, `_`, `-`)\n"
 USAGES = {
     "integrate": "usage: fwx wave merge --part-dir D --run R (--branches B... | --final) [--findings IDS] [--final]\n",
-    "fix-round": "usage: fwx wave fix --part-dir D --why TEXT [--run R]\n",
+    "fix-round": "usage: fwx wave fix --part-dir D (--why TEXT | --why-file PATH|-) [--run R]\n",
     "revert": "usage: fwx wave revert --part-dir D --run R --findings IDS\n",
     "cleanup": "usage: fwx wave remove --run R\n",
     "summary": "usage: fwx wave --run R [--part-dir D] [--json]\n",
-    "report": "usage: fwx wave report --part-dir D --run R --unit U --line \"<last line of the reply>\" --plane session|factory\n",
+    "report": "usage: fwx wave report --part-dir D --run R --unit U (--line \"<last line of the reply>\" | --line-file PATH|-) --plane session|factory\n",
     "review": "usage: fwx wave review --part-dir D --run R --from A --to B [--security]\n",
-    "findings": "usage: fwx wave findings --run R (--report \"<last line of a reviewer's reply>\"... | --verdicts \"<last line of the verifier's reply>\") [--control-findings F]\n",
+    "findings": "usage: fwx wave findings --run R (--report \"<last line of a reviewer's reply>\"... | --verdicts \"<last line of the verifier's reply>\" | --report-file PATH | --verdicts-file PATH) [--control-findings F]\n",
 }
 _RUN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _ORCHESTRATOR = re.compile(r"orca_session_id:[0-9A-Za-z][0-9A-Za-z-]*\Z")
@@ -363,6 +363,11 @@ def _part_of(top, run):
 
 def do_step(step, argv):
     """integrate, fix-round, revert, cleanup, summary, report, review and findings: parse, run, print the JSON, record it."""
+    texts = {"fix-round": ("why",), "report": ("line",), "findings": ("report", "verdicts")}.get(step)  # free text: each has a `-file` twin
+    if texts:
+        argv = textopts.expand(argv, texts, "fwx " + routes.shown("wave", [step]))
+        if argv is None:
+            return 2
     flags = {"integrate": ("--final",), "review": ("--security",), "summary": ("--json",)}.get(step, ())  # summary: JSON is its only output
     valued = {"integrate": ("--part-dir", "--run", "--findings"), "fix-round": ("--part-dir", "--why", "--run"),
               "revert": ("--part-dir", "--run", "--findings"), "cleanup": ("--run",), "summary": ("--run", "--part-dir"),

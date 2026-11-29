@@ -14,10 +14,10 @@ python3 bin/fwx statusline    # the status-bar line
 python3 bin/fwx phase new <slug>    # the next phase folder, the session bound to it; `phase list` shows them, `phase remove <dir>` deletes one whose discuss was cancelled; `session attach <phase dir>` binds the session to one
 python3 bin/fwx subphase new <phase dir> <slug>    # the next subphase folder of a phase
 python3 bin/fwx milestone new [vN]    # the next milestone of a scope
-python3 bin/fwx decision new --decision T --why T --support S    # a row in the phase's decisions.tsv (`--adr`: the scope's adr.tsv)
+python3 bin/fwx decision new --decision T --why T --support S    # a row in the phase's decisions.tsv (`--adr`: the scope's adr.tsv); `--decision-file`, `--why-file`, `--rejected-file`, `--source-file` read that text from a file (`-`: stdin)
 python3 bin/fwx session    # the session's phase; `fwx --help` lists every command, grouped by object
-python3 bin/fwx stage <dir> <stage>    # changes a phase's or a job's stage, if data/stages.json allows it
-python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>" spends one, --reset "<why>" restarts the count
+python3 bin/fwx stage <dir> <stage> [--why T | --why-file F]    # changes a phase's or a job's stage, if data/stages.json allows it
+python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>" (or `--use-file F`) spends one, --reset "<why>" (or `--reset-file F`) restarts the count
 python3 bin/fwx plan lint <dir>    # the structure of a phase's plan.md (and each subphase's), premortem.md and postmortem.md; exit 1 on an error; --json
 python3 bin/fwx discuss --json    # what the discuss opens with: the configuration, the phases, the models and what waits in Linear; read-only
 python3 bin/fwx linear list --label factory --json    # the project's Linear issues; needs LINEAR_API_KEY
@@ -35,6 +35,8 @@ python3 bin/fwx walk selftest [--json]    # proves the walk environment works, o
 python3 bin/fwx walk capture --run <run dir> [--screens JSON] [--out DIR]    # one 1440-wide capture per walked screen, through `walk ab` and its guards, no model; one line each, exit 1 naming the missing ones
 python3 bin/fwx migrate-gsd plan [--json]    # what converting a GSD .planning/ to .fwx/ would keep, purge and move; read-only. `apply` (in a worktree, own branch) does it, staged, with its checks and a rollback; `refs --base SHA [--rewrite F...] [--prefix F...]` lists and fixes the references; `leftovers [--apply]` moves the ignored files after the merge
 ```
+
+Free text (a reason, a decision, an agent's last line) goes in with the `-file` twin of its option, which reads a file or, for `-`, stdin: `--why-file`, `--use-file`, `--reset-file`, `--decision-file`, `--rejected-file`, `--source-file`, `--line-file`, `--report-file`, `--verdicts-file`. Pasted into a double-quoted `--why "..."`, a backtick or `$(...)` in the text is run by the shell; from a file it is not. Give the option or its twin, not both (exit 2); the text is used as it is, less one trailing newline.
 
 Run these from this folder. The suite is not one of them: forge runs it, as the `fwx` group of its test runner, from forge's top
 level (`python3 bin/forge test fwx`); the plugin has no test command of its own, and asking for the old one is refused with a line that names that command. The group prints one line per test file
