@@ -36,7 +36,7 @@ python3 bin/fwx walk capture --run <run dir> [--screens JSON] [--out DIR]    # o
 python3 bin/fwx migrate-gsd plan [--json]    # what converting a GSD .planning/ to .fwx/ would keep, purge and move; read-only. `apply` (in a worktree, own branch) does it, staged, with its checks and a rollback; `refs --base SHA [--rewrite F...] [--prefix F...]` lists and fixes the references; `leftovers [--apply]` moves the ignored files after the merge
 ```
 
-Free text (a reason, a decision, an agent's last line) goes in with the `-file` twin of its option, which reads a file or, for `-`, stdin: `--why-file`, `--use-file`, `--reset-file`, `--decision-file`, `--rejected-file`, `--source-file`, `--line-file`, `--report-file`, `--verdicts-file`. Pasted into a double-quoted `--why "..."`, a backtick or `$(...)` in the text is run by the shell; from a file it is not. Give the option or its twin, not both (exit 2); the text is used as it is, less one trailing newline.
+Free text (a reason, a decision) goes in with the `-file` twin of its option, which reads a file or, for `-`, stdin: `--why-file`, `--use-file`, `--reset-file`, `--decision-file`, `--rejected-file`, `--source-file`. Pasted into a double-quoted `--why "..."`, a backtick or `$(...)` in the text is run by the shell; from a file it is not. Give the option or its twin, not both (exit 2); the text is used as it is, less one trailing newline.
 
 Run these from this folder. The suite is not one of them: forge runs it, as the `fwx` group of its test runner, from forge's top
 level (`python3 bin/forge test fwx`); the plugin has no test command of its own, and asking for the old one is refused with a line that names that command. The group prints one line per test file

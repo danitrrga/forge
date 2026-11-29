@@ -9,8 +9,8 @@ text from a file instead: no shell parses it. The one helper every such command 
         return 2          # the reason is already on stderr, one line
 
 The twin is replaced by the option itself (`--why TEXT`, or `--why=TEXT` with `eq=True` for a parser that must not take a text that
-starts with `-` for an option), so the command's own parsing and checks run unchanged on the text. The text is used byte for byte;
-only one trailing newline is dropped (an editor and `echo` add one). Exactly one of `--NAME` and `--NAME-file` may be given, the
+starts with `-` for an option), so the command's own parsing and checks run unchanged on the text. The text is used as written, except that
+a leading BOM and one trailing newline (`\\n` or `\\r\\n`) are dropped (an editor and `echo` add them). Exactly one of `--NAME` and `--NAME-file` may be given, the
 twin once, and stdin (`-`) for one option only.
 """
 import sys
@@ -33,10 +33,10 @@ def _read(path, used):
         except OSError as e:
             raise TextError("cannot read %s: %s" % (path, e.strerror or e))
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")  # a BOM an editor put first is not text
     except UnicodeDecodeError:
         raise TextError("%s is not UTF-8 text" % ("stdin" if path == "-" else path))
-    return text[:-1] if text.endswith("\n") else text
+    return text[:-2] if text.endswith("\r\n") else text[:-1] if text.endswith("\n") else text
 
 
 def _expand(argv, names, eq):

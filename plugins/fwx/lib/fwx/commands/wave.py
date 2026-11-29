@@ -90,9 +90,9 @@ USAGES = {
     "revert": "usage: fwx wave revert --part-dir D --run R --findings IDS\n",
     "cleanup": "usage: fwx wave remove --run R\n",
     "summary": "usage: fwx wave --run R [--part-dir D] [--json]\n",
-    "report": "usage: fwx wave report --part-dir D --run R --unit U (--line \"<last line of the reply>\" | --line-file PATH|-) --plane session|factory\n",
+    "report": "usage: fwx wave report --part-dir D --run R --unit U --line \"<last line of the reply>\" --plane session|factory\n",
     "review": "usage: fwx wave review --part-dir D --run R --from A --to B [--security]\n",
-    "findings": "usage: fwx wave findings --run R (--report \"<last line of a reviewer's reply>\"... | --verdicts \"<last line of the verifier's reply>\" | --report-file PATH | --verdicts-file PATH) [--control-findings F]\n",
+    "findings": "usage: fwx wave findings --run R (--report \"<last line of a reviewer's reply>\"... | --verdicts \"<last line of the verifier's reply>\") [--control-findings F]\n",
 }
 _RUN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _ORCHESTRATOR = re.compile(r"orca_session_id:[0-9A-Za-z][0-9A-Za-z-]*\Z")
@@ -363,9 +363,8 @@ def _part_of(top, run):
 
 def do_step(step, argv):
     """integrate, fix-round, revert, cleanup, summary, report, review and findings: parse, run, print the JSON, record it."""
-    texts = {"fix-round": ("why",), "report": ("line",), "findings": ("report", "verdicts")}.get(step)  # free text: each has a `-file` twin
-    if texts:
-        argv = textopts.expand(argv, texts, "fwx " + routes.shown("wave", [step]))
+    if step == "fix-round":  # the one free-text option of the steps (the others carry fixed-shape lines): `--why-file`
+        argv = textopts.expand(argv, ("why",), "fwx " + routes.shown("wave", [step]))
         if argv is None:
             return 2
     flags = {"integrate": ("--final",), "review": ("--security",), "summary": ("--json",)}.get(step, ())  # summary: JSON is its only output
