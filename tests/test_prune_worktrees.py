@@ -8,15 +8,21 @@ a count of worktrees the fixture built, so a run that looked at nothing cannot m
 
 Worktrees of the toy repo, by name. Removed: merged (its PR head is a descendant of HEAD), stale (locked by a dead pid:
 unlocked first), rmfail (merged, but orca's rm fails), ignok (only rebuildable ignored files; its orca row has no id),
-fwxdisp (ignored .fwx-agent/, .evidence/, .claude/settings.local.json and .playwright-mcp/ only).
+deepgen (ignored files named like generated folders but below the top level: docs/build/, data/target/, sub/.evidence/),
+submod (a .gitmodules file), fwxdisp (ignored .fwx-agent/, .evidence/, .claude/settings.local.json and .playwright-mcp/ only).
 Kept: main, dirty (an untracked file, in a repo whose config hides untracked files), ignbad (ignored .env and other
 files outside the allowlist), inuse (a process has its cwd inside), after (a commit after the merged PR's head),
 unknownoid (the PR head is not in the repo), fork (a cross-repository PR), basebase (a PR into another base),
 detached and nokey (no branch; the fake gh answers a merged PR for an empty --head, the live false positive), nomerge,
 openpr (merged PR and an open one), mismatch (gh answers a merged PR of another head), live (locked by a live pid),
 plain (locked, no reason), outside (not under .claude/worktrees), elsewhere (a .claude/worktrees folder that is not the
-repo's own). A second kind of world adds latedirty and lateproc, which change between the check and the rm.
+repo's own). A second kind of world adds latedirty, lateproc and latecommit (a new commit), which change between the check and the rm.
 
+Seen failing first for the last round (generic names only at the top level, HEAD re-checked, .gitmodules), 10 FAIL lines:
+  FAIL dry-run: line for deepgen is a keep naming 'ignored files outside the allowlist: data/target/x, docs/build/notes.md,
+    sub/.evidence/e.json' -- got ['remove <path> (feat/deepgen, PR #30 merged)']
+  FAIL dry-run: line for submod is a keep naming 'has submodules' -- got ['remove <path> (feat/submod, PR #31 merged)']
+  FAIL late change: latecommit is kept, naming 'HEAD moved' -- got []
 Seen failing first for the framework's disposable files (allowlist extension), 7 FAIL lines:
   FAIL dry-run: line for fwxdisp = ['keep <path>: ignored files outside the allowlist: .claude/settings.local.json, .evidence/commit/shot.png,
     .fwx-agent/run/report.json (+1 more)'], want ['remove <path> (feat/fwxdisp, PR #29 merged)']
@@ -111,6 +117,9 @@ if state == "open":
     if head in fx.get("late_dirty", {}):
         with open(os.path.join(fx["late_dirty"][head], "late.txt"), "w") as f:
             f.write("work\\n")
+    if head in fx.get("late_commit", {}):
+        import subprocess
+        subprocess.run(["git", "-C", fx["late_commit"][head], "commit", "-q", "--allow-empty", "-m", "late"], check=True)
     if head in fx.get("late_proc", {}):
         spec = fx["late_proc"][head]
         os.makedirs(os.path.join(spec["proc"], str(spec["pid"])))
@@ -122,7 +131,7 @@ print(json.dumps(fx["gh"].get(state, {}).get(head, [])))
 
 GIT_ENV = dict(sandbox.GIT_ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.test",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
-GITIGNORE = "node_modules/\n__pycache__/\n*.pyc\n*.tsbuildinfo\ndist/\n.scratch/\n.env\nlocal.db\nextra.log\nnotes.md\n.husky/_/\n.fwx-agent/\n.evidence/\n.claude/settings.local.json\n.playwright-mcp/\n"
+GITIGNORE = "node_modules/\n__pycache__/\n*.pyc\n*.tsbuildinfo\ndist/\n.scratch/\n.env\nlocal.db\nextra.log\nnotes.md\n.husky/_/\n.fwx-agent/\n.evidence/\n.claude/settings.local.json\n.playwright-mcp/\nbuild/\ntarget/\n"
 PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 
 
@@ -158,9 +167,9 @@ def fake_process(proc, pid, cwd, comm):
 
 NUMBERS = {"merged": 11, "stale": 12, "rmfail": 13, "dirty": 14, "openpr": 15, "live": 16, "plain": 17, "outside": 18,
            "ignok": 19, "ignbad": 20, "inuse": 21, "after": 22, "unknownoid": 23, "fork": 24, "basebase": 25, "elsewhere": 26,
-           "latedirty": 27, "lateproc": 28, "fwxdisp": 29}
+           "latedirty": 27, "lateproc": 28, "fwxdisp": 29, "deepgen": 30, "submod": 31, "latecommit": 32}
 BRANCHED = ["merged", "stale", "rmfail", "dirty", "nomerge", "openpr", "mismatch", "live", "plain", "ignok", "ignbad", "inuse",
-            "fwxdisp", "after", "unknownoid", "fork", "basebase"]
+            "fwxdisp", "deepgen", "submod", "after", "unknownoid", "fork", "basebase"]
 NO_ID = ("ignok",)
 
 
@@ -186,7 +195,7 @@ def build(rm_fail=(), bare=False, late=False):
     base = os.path.join(repo, ".claude", "worktrees")
     wt = {"main": repo}
     branches = {"main": "main", "outside": "feat/outside", "elsewhere": "feat/elsewhere"}
-    for name in BRANCHED + (["latedirty", "lateproc"] if late else []):
+    for name in BRANCHED + (["latedirty", "lateproc", "latecommit"] if late else []):
         wt[name] = os.path.join(base, name)
         branches[name] = "feat/" + name
         git(repo, "worktree", "add", "-q", "-b", "feat/" + name, wt[name])
@@ -197,6 +206,9 @@ def build(rm_fail=(), bare=False, late=False):
     git(repo, "worktree", "add", "-q", "-b", "feat/outside", wt["outside"])
     wt["elsewhere"] = os.path.join(top, "other", ".claude", "worktrees", "elsewhere")
     git(repo, "worktree", "add", "-q", "-b", "feat/elsewhere", wt["elsewhere"])
+    put(os.path.join(wt["submod"], ".gitmodules"), "")
+    git(wt["submod"], "add", ".gitmodules")
+    git(wt["submod"], "commit", "-q", "-m", "gitmodules")
     oid = {n: git(p, "rev-parse", "HEAD") for n, p in wt.items()}
 
     put(os.path.join(wt["dirty"], "untracked.txt"), "work\n")
@@ -204,6 +216,8 @@ def build(rm_fail=(), bare=False, late=False):
         put(os.path.join(wt["ignbad"], f), "x\n")
     for f in (".fwx-agent/run/report.json", ".evidence/commit/shot.png", ".claude/settings.local.json", ".playwright-mcp/console.log"):
         put(os.path.join(wt["fwxdisp"], f), "x\n")
+    for f in ("docs/build/notes.md", "data/target/x", "sub/.evidence/e.json"):  # generic and framework names, but not at the top level
+        put(os.path.join(wt["deepgen"], f), "x\n")
     for f in ("node_modules/a.js", "dist/b.js", "pkg/__pycache__/m.pyc", ".scratch/s.txt", "tsconfig.tsbuildinfo", ".husky/_/h"):
         put(os.path.join(wt["ignok"], f), "x\n")
     os.makedirs(os.path.join(wt["inuse"], "sub"))
@@ -240,7 +254,7 @@ def build(rm_fail=(), bare=False, late=False):
         d.update(kw)
         return [d]
     merged = {"feat/" + n: pr(n) for n in ("merged", "stale", "rmfail", "dirty", "openpr", "live", "plain", "outside", "ignok",
-                                          "ignbad", "inuse", "fwxdisp", "after", "unknownoid", "elsewhere") + (("latedirty", "lateproc") if late else ())}
+                                          "ignbad", "inuse", "fwxdisp", "deepgen", "submod", "after", "unknownoid", "elsewhere") + (("latedirty", "lateproc", "latecommit") if late else ())}
     merged["feat/fork"] = pr("fork", isCrossRepository=True)
     merged["feat/basebase"] = pr("basebase", baseRefName="release")
     merged["main"] = [{"number": 50, "headRefName": "main", "headRefOid": oid["main"], "baseRefName": "main", "isCrossRepository": False}]
@@ -253,6 +267,7 @@ def build(rm_fail=(), bare=False, late=False):
     fixture["rm_fail"] = [selector(w, n) for n in rm_fail]
     if late:
         fixture["late_dirty"] = {"feat/latedirty": wt["latedirty"]}
+        fixture["late_commit"] = {"feat/latecommit": wt["latecommit"]}
         fixture["late_proc"] = {"feat/lateproc": {"proc": proc, "pid": 5151, "target": wt["lateproc"]}}
     set_fixture(w)
     return w
@@ -298,7 +313,8 @@ REMOVED = ("merged", "stale", "rmfail", "ignok", "fwxdisp")
 KEPT_WHY = {"main": "main worktree", "outside": "not under", "elsewhere": "not under", "dirty": "uncommitted",
             "detached": "no branch", "nokey": "no branch", "nomerge": "no merged", "openpr": "open PR", "mismatch": "no merged",
             "live": "locked", "plain": "locked", "after": "commits after the merged PR", "unknownoid": "not known locally",
-            "fork": "no merged", "basebase": "no merged", "inuse": "in use by pid 4242 (fakerunner)", "ignbad": "ignored"}
+            "fork": "no merged", "basebase": "no merged", "inuse": "in use by pid 4242 (fakerunner)", "ignbad": "ignored", "deepgen": "ignored files outside the allowlist: data/target/x, docs/build/notes.md, sub/.evidence/e.json",
+            "submod": "has submodules"}
 ALL_BUT_LATE = len(KEPT_WHY) + len(REMOVED)
 
 
@@ -374,7 +390,7 @@ want("apply: the stale pid's lock was taken off before the rm", lock_reason(w, "
 w = build(late=True)
 rc, out, err = run(w, "--apply")
 want("late change: exit code", rc, 0)
-for name, why in (("latedirty", "uncommitted"), ("lateproc", "in use by pid 5151 (latecomer)")):
+for name, why in (("latedirty", "uncommitted"), ("lateproc", "in use by pid 5151 (latecomer)"), ("latecommit", "HEAD moved")):
     mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"][name] + ":")]
     check("late change: %s is kept, naming %r" % (name, why), len(mine) == 1 and why in mine[0], "got %r" % (mine,))
     check("late change: %s never reaches orca rm" % name, not any(a[4] == selector(w, name) for a in rm_calls(w)))

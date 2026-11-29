@@ -6,7 +6,8 @@ Worktrees come from `orca worktree list --json`. One is removed only when ALL ho
   - it has a branch (a detached HEAD or an empty branch is kept: `gh pr list --head "" --state merged` matches
     unrelated merged PRs, and 4 of 9 "merged" hits of one live scan were false for that reason);
   - `git status --porcelain --ignored --untracked-files=all --ignore-submodules=none` shows no change, and no ignored
-    file outside a short allowlist of rebuildable or disposable folders (node_modules/, .venv/, dist/, .fwx-agent/, .evidence/ ...): `.env`, local databases
+    file outside a short allowlist (generated names such as node_modules/ and *.pyc at any depth, generic and framework
+    names such as build/, dist/, .fwx-agent/ and .evidence/ only at the top level): `.env`, local databases
     and notes are ignored by git and would go with the folder;
   - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (then it is unlocked first,
     and locked again with the same reason when the removal fails);
@@ -15,7 +16,7 @@ Worktrees come from `orca worktree list --json`. One is removed only when ALL ho
     headRefName equals the branch exactly and whose head commit is HEAD or a descendant of it (a commit after the merge,
     or a reused branch name, keeps it), and `--state open` returns none (a squash merge leaves the branch no ancestor
     of the default branch, so git ancestry of the branch proves nothing).
-The status and process checks run again right before each removal.
+A worktree with a .gitmodules file is kept. The status and process checks and HEAD run again right before each removal.
 
 Dry-run by default: `remove <path> (<branch>, PR #N merged)` or `keep <path>: <reason>` per worktree, then
 `looked at N worktree(s): R to remove, K kept`. With --apply each removal is `orca worktree rm --worktree id:<row id>
@@ -38,12 +39,12 @@ TIMEOUT = 120
 PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 LOCK_PID = re.compile(r"\(pid (\d+) start \d+\)\s*$")
 # Ignored files that are rebuilt or thrown away; any other ignored file may be the only copy of something.
-ALLOW_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".next",
-              "dist", "build", "target", ".cache", "coverage", ".scratch",
-              # what the framework and agents write, disposable once the PR is merged
-              ".fwx-agent", ".evidence", ".playwright-mcp"}
-ALLOW_FILES = ("*.tsbuildinfo", "*.pyc")
-ALLOW_PATHS = (".claude/settings.local.json",)  # generated per worktree by the worktree guard
+# Names that only a generator writes match at any depth; generic names (docs/build/, data/target/ may be real content)
+# and the framework's and agents' own files match only at the worktree's top level.
+ANY_DEPTH_DIRS = {"node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".next", ".venv"}
+ANY_DEPTH_FILES = ("*.tsbuildinfo", "*.pyc")
+TOP_LEVEL_DIRS = {"build", "dist", "target", "coverage", ".cache", "venv", ".scratch", ".fwx-agent", ".evidence", ".playwright-mcp"}
+TOP_LEVEL_PATHS = (".claude/settings.local.json",)  # generated per worktree by the worktree guard
 DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
 
@@ -101,13 +102,15 @@ def git_worktrees(path):
 def ignored_ok(p):
     comps = [c for c in p.split("/") if c]
     dirs = comps if p.endswith("/") else comps[:-1]
-    if any(c in ALLOW_DIRS for c in dirs):
+    if any(c in ANY_DEPTH_DIRS for c in dirs):
         return True
     if any(dirs[i] == ".husky" and dirs[i + 1] == "_" for i in range(len(dirs) - 1)):
         return True
-    if p in ALLOW_PATHS or any(p.endswith("/" + a) for a in ALLOW_PATHS):
+    if dirs and dirs[0] in TOP_LEVEL_DIRS:
         return True
-    return not p.endswith("/") and any(fnmatch.fnmatch(comps[-1], pat) for pat in ALLOW_FILES)
+    if p in TOP_LEVEL_PATHS:
+        return True
+    return not p.endswith("/") and any(fnmatch.fnmatch(comps[-1], pat) for pat in ANY_DEPTH_FILES)
 
 
 def status_blocker(path):
@@ -205,7 +208,7 @@ def head_vs_pr(path, oid):
 
 
 def decide(row):
-    """('keep', reason) or ('remove', (branch, pr number, lock reason when stale else None, orca selector))."""
+    """('keep', reason) or ('remove', (branch, pr number, lock reason when stale else None, orca selector, HEAD))."""
     path = row.get("path")
     if not isinstance(path, str) or not path:
         return "keep", "the entry has no path"
@@ -228,9 +231,15 @@ def decide(row):
     why = in_use(path)
     if why:
         return "keep", why
+    if os.path.exists(os.path.join(path, ".gitmodules")):
+        return "keep", "has submodules"
     why = status_blocker(path)
     if why:
         return "keep", why
+    rc, head, err = run(["git", "-C", path, "rev-parse", "HEAD"])
+    if rc:
+        return "keep", "git rev-parse HEAD failed: %s" % err[:200]
+    head = head.strip()
     mine = [lock for p, lock in trees if p == real]
     if not mine:
         return "keep", "git does not list this path"
@@ -267,10 +276,15 @@ def decide(row):
     if open_:
         return "keep", "open PR %s on the branch" % ", ".join("#%s" % p.get("number") for p in open_ if isinstance(p, dict))
     rid = row.get("id")
-    return "remove", (branch, max(p["number"] for p in good), stale, "id:" + rid if isinstance(rid, str) and rid else "path:" + path)
+    return "remove", (branch, max(p["number"] for p in good), stale,
+                      "id:" + rid if isinstance(rid, str) and rid else "path:" + path, head)
 
 
-def changed_since(path):
+def changed_since(path, head):
+    """The reason the worktree is no longer what decide() saw (a moved HEAD, changes, a process in it), or None."""
+    rc, now, _ = run(["git", "-C", path, "rev-parse", "HEAD"])
+    if rc or now.strip() != head:
+        return "HEAD moved"
     return status_blocker(path) or in_use(path)
 
 
@@ -315,13 +329,13 @@ def main():
         if verdict == "keep":
             print("keep %s: %s" % (path, info))
             continue
-        branch, number, stale, selector = info
+        branch, number, stale, selector, head = info
         line = "remove %s (%s, PR #%d merged)" % (path, branch, number)
         if not args.apply:
             to_remove += 1
             print(line)
             continue
-        why = changed_since(path)
+        why = changed_since(path, head)
         if why:
             print("keep %s: changed since the check: %s" % (path, why))
             continue
