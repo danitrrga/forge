@@ -7,7 +7,7 @@ phase's last stage row, read as `fwx phase list` reads it; `part` is N of the la
 and `parts` is the number of subphases, or 1 (both null when no stage row names a part); `branch` is B of the last stage row whose detail says `branch <B>` (the row of
 `reviewing part 1` does not repeat it); with no phase every new key is null.
 
-`progress` (0 to 1, null with no phase or off the line) is `stages.progress` of the phase's current stage: the owner's rule, nine
+`progress` (0 to 1, null with no phase or off the line) is `stages.progress` of the stage the summary reports (the latest row across the phase and its subphases): the owner's rule, nine
 stages, each finished one counting 1 and `executing` counting by its parts done (see its docstring).
 
 Seen red on master before the keys existed (a toy repo whose phase has `executing part 1 branch fwx/x`):
@@ -41,6 +41,8 @@ NEW = ("project", "stage", "part", "parts", "branch")
 OWN = NEW + ("progress", "part_stages", "part_repos")  # what state.summary and the command add to what state.resolve gives
 # Seen red on bb9754c with `part_repos` missing from OWN (the command added it, the test took it for an old key):
 #   FAIL: no phase: the old keys are what state.resolve returns: got {... 'part_repos': None}, want {... 'paths': {}}
+# Progress followed the phase folder's own last row, not the summary's stage (a phase row `executing`, then a subphase row `reviewing part 1` of 2), seen red before the fix (DTC-125):
+#  FAIL: progress follows the stage the summary reports (reviewing, part 1 of 2: 0.5), not the phase folder's own last row (executing: 0.444): got ('reviewing', 0.444), want ('reviewing', 0.5)
 # Passing: python3 plugins/fwx/tests/test_session_summary.py
 SHA = "a" * 40
 
@@ -145,6 +147,8 @@ row(sub1, "d3", "reviewing part 1")
 rc, got = session(par)
 s.eq("part 1 reviewing is the latest row: stage and part are its, the branch stays the last one named",
      new_keys(got), ("toy", "reviewing", 1, 2, "fwx/p2"))
+s.eq("progress follows the stage the summary reports (reviewing, part 1 of 2: 0.5), not the phase folder's own last row (executing: 0.444)",
+     (got.get("stage"), got.get("progress", "MISSING")), ("reviewing", 0.5))
 s.eq("part_stages names each part's own stage and branch",
      got.get("part_stages", "MISSING"),
      [{"part": 1, "stage": "reviewing", "branch": "fwx/p1"}, {"part": 2, "stage": "executing", "branch": "fwx/p2"}])
