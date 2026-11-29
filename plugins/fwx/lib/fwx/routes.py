@@ -17,8 +17,8 @@ ROWS = [
     # one word
     ("model", None, "model", [], "the model for a role and size: <role> <size>"),
     ("statusline", None, "statusline", [], "the status-bar line"),
-    ("rounds", None, "rounds", [], "count a job's implement-verify rounds against the cap: <dir> [--use MOTIVE | --reset MOTIVE]"),
-    ("stage", None, "stage", [], "change the stage of a phase or a job, only where data/stages.json allows it: <dir> <stage> [--why TEXT]"),
+    ("rounds", None, "rounds", [], "count a job's implement-verify rounds against the cap: <dir> [--use MOTIVE | --reset MOTIVE] (or --use-file, --reset-file: PATH, - for stdin)"),
+    ("stage", None, "stage", [], "change the stage of a phase or a job, only where data/stages.json allows it: <dir> <stage> [--why TEXT | --why-file PATH]"),
     ("decide", None, "decide", [], "the merge decision for the facts of a PR: --facts FILE"),
     ("verify", None, "verify", [], "run the project's checks on a clean tree at the exact commit and record the evidence: [--json] [--pr N] [--dir PATH]"),
     ("discuss", "discuss start", "discuss", ["start"], "what the discuss opens with, as one JSON: [--json] [--phase PHASE_DIR]"),
@@ -31,7 +31,7 @@ ROWS = [
     ("phase remove", "state cancel", "state", ["cancel"], "delete a phase whose discuss was cancelled, and nothing else"),
     ("subphase new", "state new-subphase", "state", ["new-subphase"], "make the next subphase folder of a phase"),
     ("milestone new", "state new-milestone", "state", ["new-milestone"], "make the next milestone (or vN) of a scope"),
-    ("decision new", "state decision", "state", ["decision"], "add a row to the phase's decisions.tsv, or with --adr to the scope's adr.tsv"),
+    ("decision new", "state decision", "state", ["decision"], "add a row to the phase's decisions.tsv, or with --adr to the scope's adr.tsv; --decision|--why|--rejected|--source also as --NAME-file PATH"),
     # the plan
     ("plan lint", "plan check", "plan", ["check"], "lint the plan files of a phase: <dir> [--json]"),
     ("plan brief", None, "plan", ["brief"], "the brief the agent of a step runs: <dir> <premortem|plan|postmortem> [--unattended] [--diff BASE..BRANCH] [--head]"),
@@ -53,7 +53,7 @@ ROWS = [
     ("wave report", None, "wave", ["report"], "judge an executor's report and say what comes next: --part-dir D --run R --unit U --line \"<last line>\" --plane session|factory"),
     ("wave review", None, "wave", ["review"], "write the briefs of a review pass: --part-dir D --run R --from A --to B [--security]"),
     ("wave findings", None, "wave", ["findings"], "read a review pass and say what comes next: --run R (--report \"<last line>\"... | --verdicts \"<last line>\") [--control-findings F]"),
-    ("wave fix", "wave fix-round", "wave", ["fix-round"], "decide whether a failure may be fixed, spending a round: --part-dir D --why TEXT [--run R]"),
+    ("wave fix", "wave fix-round", "wave", ["fix-round"], "decide whether a failure may be fixed, spending a round: --part-dir D --why TEXT | --why-file PATH [--run R]"),
     ("wave revert", None, "wave", ["revert"], "undo the commits of findings: --part-dir D --run R --findings IDS"),
     ("wave remove", "wave cleanup", "wave", ["cleanup"], "remove what a run's waves left: --run R"),
     ("wave setup", None, "wave", ["setup"], "run the project's worktree setup in the current linked worktree: [--force]"),

@@ -73,7 +73,7 @@ import os
 import re
 import sys
 
-from fwx import config, plan_step, routes, state
+from fwx import config, plan_step, routes, state, textopts
 from fwx.execute import base, cleanup, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
 
 PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --branch W [--unattended] [--security] "
@@ -86,7 +86,7 @@ SETUP_USAGE = "usage: fwx wave setup [--force]\n"
 SCRATCH_USAGE = "usage: fwx scratch new <run> <unit>   (each one folder name: letters, digits, `.`, `_`, `-`)\n"
 USAGES = {
     "integrate": "usage: fwx wave merge --part-dir D --run R (--branches B... | --final) [--findings IDS] [--final]\n",
-    "fix-round": "usage: fwx wave fix --part-dir D --why TEXT [--run R]\n",
+    "fix-round": "usage: fwx wave fix --part-dir D (--why TEXT | --why-file PATH|-) [--run R]\n",
     "revert": "usage: fwx wave revert --part-dir D --run R --findings IDS\n",
     "cleanup": "usage: fwx wave remove --run R\n",
     "summary": "usage: fwx wave --run R [--part-dir D] [--json]\n",
@@ -363,6 +363,10 @@ def _part_of(top, run):
 
 def do_step(step, argv):
     """integrate, fix-round, revert, cleanup, summary, report, review and findings: parse, run, print the JSON, record it."""
+    if step == "fix-round":  # the one free-text option of the steps (the others carry fixed-shape lines): `--why-file`
+        argv = textopts.expand(argv, ("why",), "fwx " + routes.shown("wave", [step]))
+        if argv is None:
+            return 2
     flags = {"integrate": ("--final",), "review": ("--security",), "summary": ("--json",)}.get(step, ())  # summary: JSON is its only output
     valued = {"integrate": ("--part-dir", "--run", "--findings"), "fix-round": ("--part-dir", "--why", "--run"),
               "revert": ("--part-dir", "--run", "--findings"), "cleanup": ("--run",), "summary": ("--run", "--part-dir"),

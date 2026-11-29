@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from fwx import config, plan_form, routes, state
+from fwx import config, plan_form, routes, state, textopts
 from fwx.core import stages
 
 PROG = "fwx state"  # main() sets it to the name the command ran under (`fwx phase new`), for the messages
@@ -187,6 +187,9 @@ def cmd_decision(a):
     return 0
 
 
+DECISION_TEXT = ("decision", "why", "rejected", "source")
+
+
 def parser():
     p = _Parser(prog=PROG, description=__doc__.strip().splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True, metavar="subcommand")
@@ -228,6 +231,8 @@ def parser():
     sp.add_argument("--support", required=True)
     sp.add_argument("--rejected")
     sp.add_argument("--source")
+    for name in DECISION_TEXT:  # the twins are read by textopts.expand before argparse runs: they are here for `--help`
+        sp.add_argument("--%s-file" % name, metavar="PATH", help="--%s from a file, or - for stdin" % name)
     sp.add_argument("--supersedes")
     sp.add_argument("--phase")
     sp.add_argument("--session")
@@ -237,6 +242,10 @@ def parser():
 def main(argv):
     global PROG
     PROG = "fwx " + routes.shown("state", argv)
+    if argv[:1] == ["decision"]:
+        argv = textopts.expand(argv, DECISION_TEXT, PROG, eq=True)  # `--why=TEXT`: argparse takes a text that starts with `-` for its value
+        if argv is None:
+            return 2
     try:
         a = parser().parse_args(argv)
     except SystemExit as e:  # a usage error (exit 2) or --help (exit 0)

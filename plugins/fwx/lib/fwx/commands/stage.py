@@ -1,4 +1,4 @@
-"""Change the stage of a phase or a factory job, only if data/stages.json allows it: fwx stage <dir> <stage> [--why TEXT].
+"""Change the stage of a phase or a factory job, only if data/stages.json allows it: fwx stage <dir> <stage> [--why TEXT | --why-file PATH].
 
 `<dir>` is a phase, a subphase or a job folder (`.fwx/factory/<KEY>/`); its machine follows the path. A legal change adds a
 `stage` row through state.append_audit (the target stage and the why, at the HEAD of the folder) and prints
@@ -7,13 +7,16 @@ row is written), 2 for a usage error or a folder or table that cannot be used.
 """
 import sys
 
-from fwx import state
+from fwx import state, textopts
 from fwx.core import stages
 
-USAGE = "usage: fwx stage <dir> <stage> [--why TEXT]\n"
+USAGE = "usage: fwx stage <dir> <stage> [--why TEXT | --why-file PATH|-]\n"
 
 
 def main(argv):
+    argv = textopts.expand(argv, ("why",), "fwx stage")
+    if argv is None:
+        return 2
     args, why = list(argv), ""
     if "--why" in args:
         i = args.index("--why")
