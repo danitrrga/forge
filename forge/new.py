@@ -270,7 +270,7 @@ def git_init(folder):
 
 
 def save_copy(path, text):
-    """A copy of `text` (what `path` holds now) beside the journal, mode 0600: when putting the file back fails, it is the way back.
+    """A copy of `text` (what `path` holds now) in forge's state folder, mode 0600: when putting the file back fails, it is the way back.
     OSError when it cannot be made, before anything is written."""
     os.makedirs(lib.STATE, exist_ok=True)
     copy_path = os.path.join(lib.STATE, "new-restore-%s-%d-%s" % (time.strftime("%Y%m%dT%H%M%S"), os.getpid(), os.path.basename(path)))

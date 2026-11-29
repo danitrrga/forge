@@ -27,7 +27,7 @@ import sandbox  # noqa: E402
 
 failures = []
 RENAMED = {"add": "new", "launch": "start", "check-public": "lint", "versions": "update --check"}
-KEPT = ("sync", "skills", "doctor", "metrics", "test", "toolchain", "lock", "update", "log", "session-start", "commit",
+KEPT = ("sync", "skills", "doctor", "metrics", "test", "toolchain", "lock", "update", "session-start", "commit",
         "init", "uninstall")
 
 
@@ -61,6 +61,11 @@ def main():
             code, out, err = forge(tmp, cmd, "--help")
             want("new name %s --help: exit" % cmd, code, 0)
             want("new name %s --help: says its own name" % cmd, "forge %s" % cmd in out or " %s " % cmd in out, True)
+        # `forge log` is gone (nothing but it read the journal, and the journal is gone with it): argparse refuses it, exit 2, listing the commands.
+        # Red while the command was there (HOME empty: no journal yet): FAIL: forge log is gone: (exit, 'invalid choice' on stderr): got (0, False), want (2, True)
+        code, out, err = forge(tmp, "log")
+        want("forge log is gone: (exit, 'invalid choice' on stderr)", (code, "invalid choice: 'log'" in err), (2, True))
+        want("help does not list log", "log" in set(re.findall(r"^    ([a-z][a-z-]*)\s", forge(tmp, "--help")[1], re.M)), False)
         # the old name is refused before anything runs, also where the new one would refuse for a missing world
         code, out, err = forge(tmp, "add", os.path.join(tmp, "nowhere"))
         want("old add with a path that is not a directory: it never gets to say so", "directory" in out + err, False)

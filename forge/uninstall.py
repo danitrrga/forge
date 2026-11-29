@@ -509,7 +509,6 @@ def _uninstall(run, scope, claims, had_state):
     elif scope.whole:
         run.say("== last ==")
         items += _last(run, scope, deferred) + had_state
-    lib.journal(run.changes, "uninstall", scope.name)  # nothing for a dry-run, which changes nothing
     if scope.whole and not run.failed and os.path.isdir(lib.STATE):
         run.delete(lib.STATE, tree=True)
         if had_state:  # else the run's own lock made it

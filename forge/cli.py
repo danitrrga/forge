@@ -1145,23 +1145,21 @@ def memory_note(started):
     return ""
 
 
-def note_writes(log, cmd, step):
+def note_writes(log):
     """What the step just wrote, from its write log (lib.record): handed on to the log this process
-    itself was given, if any, and to the journal. Returns the (what, path) pairs."""
+    itself was given, if any. Returns the (what, path) pairs."""
     with open(log, encoding="utf-8", errors="replace") as fh:
         lines = [l.partition(" ")[::2] for l in fh.read().splitlines()]
     for what, p in lines:
         lib.record(what, p)
-    lib.journal(lines, cmd, step)
     return lines
 
 
 def run_steps(command, steps, apply, scope):
-    """`forge <command>`: each of `steps` as its script, in order, one run at a time, noting what an apply wrote
-    in the journal. Returns 1 when a step failed."""
+    """`forge <command>`: each of `steps` as its script, in order, one run at a time. Returns 1 when a step failed."""
     failed = []
     log = None
-    if apply:  # an apply notes each change it makes in the journal; a dry-run makes none
+    if apply:  # an apply notes each change it makes in a write log; a dry-run makes none
         fd, log = tempfile.mkstemp(prefix="forge-writes-")
         os.close(fd)
     try:
@@ -1176,7 +1174,7 @@ def run_steps(command, steps, apply, scope):
                 if lib.run([script] + ([flag] if flag else []) + extra + scope, env=env).returncode:
                     failed.append(name)
                 if log:
-                    note_writes(log, command, name)
+                    note_writes(log)
                 print(flush=True)
     finally:
         if log:
@@ -1207,51 +1205,6 @@ def cmd_sync(a):
 
 def cmd_skills(a):
     return run_steps("skills", SKILLS, a.apply, ["--all"])  # --all: not scoped to the session that happens to run it
-
-
-def cmd_log(a):
-    """forge log [--since YYYY-MM-DD] [NAME]: the change journal (lib.journal), oldest first, from DATE on,
-    and with NAME only the changes under that project's project_path. Reads only."""
-    if a.since is not None:
-        # Strictly the zero-padded form: the filter compares the journal's text, so 2026-3-1 (which strptime
-        # accepts) sorted after every line of March, and an empty value (falsy) was taken for "no --since".
-        try:
-            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", a.since):
-                raise ValueError(a.since)
-            time.strptime(a.since, "%Y-%m-%d")
-        except ValueError:
-            print("! forge log: --since wants YYYY-MM-DD, got %r" % a.since)
-            return 2
-    roots = ()
-    if a.project:
-        skipped = []
-        profs = lib.projects(skipped)
-        if a.project not in profs:
-            why = {f[:-len(".claude.json")]: (f, w) for f, w in skipped}.get(a.project)
-            if why:
-                print("! forge log: project %s cannot be read (%s)" % why)
-            else:
-                print("! forge log: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(profs))))
-            return 1
-        pp = profs[a.project].get("project_path")
-        if not pp:
-            print("! forge log: %s has no project_path, so no path is its own" % a.project)
-            return 1
-        roots = {pp.rstrip("/"), os.path.realpath(pp)}
-    try:
-        with open(lib.JOURNAL, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().split("\n")
-    except FileNotFoundError:
-        print("forge log: no journal yet (%s)" % lib.JOURNAL, file=sys.stderr)
-        return 0
-    for line in lines:
-        if not line or (a.since is not None and line[:10] < a.since):
-            continue
-        path = line.split(" ", 4)[-1]
-        if roots and not any(path == r or path.startswith(r + os.sep) for r in roots):
-            continue
-        print(line)
-    return 0
 
 
 # Lines a generator prints when something is wrong: a warning, a failure, or a write it refused.
@@ -1331,7 +1284,7 @@ def cmd_session_start(a):
                 for step, script, _, apply_flag, extra in SYNC:
                     open(log, "w").close()
                     r = lib.run([script] + ([apply_flag] if apply_flag else []) + extra, capture=True, env=env)
-                    lines = note_writes(log, "session-start", step)
+                    lines = note_writes(log)
                     note = written(lines)
                     if note:
                         notes.append("%s: %s" % (step, note))
@@ -2138,10 +2091,6 @@ def build_parser():
                    "nothing and writes nothing (the dry-run above asks upstream what would move)")
     t.add_argument("--md", action="store_true", help="with --check: markdown tables")
     t.set_defaults(fn=update.cmd)
-    g = sub.add_parser("log", help="the change journal: what forge sync --apply and session start wrote")
-    g.add_argument("project", nargs="?", help="this project's paths only")
-    g.add_argument("--since", help="YYYY-MM-DD, changes from this day")
-    g.set_defaults(fn=cmd_log)
     sub.add_parser("session-start", help="the SessionStart hook").set_defaults(fn=cmd_session_start)
     c = sub.add_parser("lint", help="scan for personal data that must not be published")
     mode = c.add_mutually_exclusive_group(required=True)

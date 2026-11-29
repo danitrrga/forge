@@ -1376,7 +1376,7 @@ def a_registration_as_master(w, master_cli):
         if k.startswith(os.path.join("forge", "forge") + os.sep) or k.startswith(os.path.join("forge", "tests") + os.sep):
             continue  # the engine copies: forge/cli.py is what differs between the two worlds
         if k == os.path.join("forge", "config", "forge.json") or k.startswith(os.path.join("home", ".local", "state", "forge")):
-            continue  # forge.json differs by design (projects_dir); the journal and owned.json hold timestamps and each world's own paths
+            continue  # forge.json differs by design (projects_dir); owned.json holds timestamps and each world's own paths
         if man_m.get(k) != man_w.get(k):
             bad.append("`forge new PATH` differs from master: file %s" % k)
     fw = read_json(w.path("config", "forge.json"))

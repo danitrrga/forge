@@ -63,8 +63,8 @@ STATE = os.path.join("home", ".local", "state", "forge")
 
 def files(w):
     """{path: (type, mode, sha256 of the content with the world's root masked)}: the world as the screen and the flags must leave it. Left
-    out: forge's state folder of the toy HOME (journal.log holds the time of each write; owned.json holds checksums of files that name the
-    world's own root, which masking cannot reach), the only two files two fresh worlds differ in after the same change."""
+    out: forge's state folder of the toy HOME (owned.json holds checksums of files that name the
+    world's own root, which masking cannot reach), the only file two fresh worlds differ in after the same change."""
     return {k: v[:3] for k, v in sandbox.manifest(w.root, mask=True).items() if not k.startswith(STATE + os.sep)}
 
 

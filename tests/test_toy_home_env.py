@@ -120,10 +120,10 @@ def toolchain_run(w, argv, xdg_config_home, home):
     env = dict(w.env(), **toy_env(home))
     env.update({"XDG_CONFIG_HOME": xdg_config_home, "MISE_CONFIG_DIR": None,
                 "MISE_PYTHON_DEFAULT_PACKAGES_FILE": w.pip_file})
-    saved = (toolchain.MANIFEST, cli.CHECKS, lib.STATE, lib.LOCK, lib.JOURNAL)
+    saved = (toolchain.MANIFEST, cli.CHECKS, lib.STATE, lib.LOCK)
     toolchain.MANIFEST = w.config
     lib.STATE = os.path.join(home, ".local", "state", "forge")
-    lib.LOCK, lib.JOURNAL = os.path.join(lib.STATE, "sync.lock"), os.path.join(lib.STATE, "journal.log")
+    lib.LOCK = os.path.join(lib.STATE, "sync.lock")
     out = io.StringIO()
     try:
         with with_env(**env):
@@ -132,7 +132,7 @@ def toolchain_run(w, argv, xdg_config_home, home):
     except SystemExit as e:
         code = e.code
     finally:
-        toolchain.MANIFEST, cli.CHECKS, lib.STATE, lib.LOCK, lib.JOURNAL = saved
+        toolchain.MANIFEST, cli.CHECKS, lib.STATE, lib.LOCK = saved
     return code, out.getvalue().splitlines()
 
 
