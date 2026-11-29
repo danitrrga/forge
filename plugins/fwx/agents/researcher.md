@@ -32,4 +32,4 @@ Each section as long as what you found and no longer; with little footprint, wri
 
 ## Return
 
-Fewer than 150 words: what the report holds, every "could not look at" line, and the absolute path of the file.
+Fewer than 150 words: what the report holds, every "could not look at" line, and the absolute path of the file. When your prompt names no file there is no report file: your reply is the report, the same sections, under 400 words.
