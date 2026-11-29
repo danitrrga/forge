@@ -7,7 +7,8 @@ first on PATH (each answers from a JSON fixture and logs the argv, and gh the cw
 a count of worktrees the fixture built, so a run that looked at nothing cannot match.
 
 Worktrees of the toy repo, by name. Removed: merged (its PR head is a descendant of HEAD), stale (locked by a dead pid:
-unlocked first), rmfail (merged, but orca's rm fails), ignok (only rebuildable ignored files; its orca row has no id).
+unlocked first), rmfail (merged, but orca's rm fails), ignok (only rebuildable ignored files; its orca row has no id),
+fwxdisp (ignored .fwx-agent/, .evidence/, .claude/settings.local.json and .playwright-mcp/ only).
 Kept: main, dirty (an untracked file, in a repo whose config hides untracked files), ignbad (ignored .env and other
 files outside the allowlist), inuse (a process has its cwd inside), after (a commit after the merged PR's head),
 unknownoid (the PR head is not in the repo), fork (a cross-repository PR), basebase (a PR into another base),
@@ -16,6 +17,9 @@ openpr (merged PR and an open one), mismatch (gh answers a merged PR of another 
 plain (locked, no reason), outside (not under .claude/worktrees), elsewhere (a .claude/worktrees folder that is not the
 repo's own). A second kind of world adds latedirty and lateproc, which change between the check and the rm.
 
+Seen failing first for the framework's disposable files (allowlist extension), 7 FAIL lines:
+  FAIL dry-run: line for fwxdisp = ['keep <path>: ignored files outside the allowlist: .claude/settings.local.json, .evidence/commit/shot.png,
+    .fwx-agent/run/report.json (+1 more)'], want ['remove <path> (feat/fwxdisp, PR #29 merged)']
 Seen failing first (fix round: against the script of the first commit, 494be73), FAIL lines of the new cases:
   (32 FAIL lines; the toy repo's config hides untracked files, and the 8 new worktrees were all "remove")
   FAIL dry-run: the summary line = 'looked at 21 worktree(s): 12 to remove, 9 kept', want '... 4 to remove, 17 kept'
@@ -118,7 +122,7 @@ print(json.dumps(fx["gh"].get(state, {}).get(head, [])))
 
 GIT_ENV = dict(sandbox.GIT_ENV, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.test",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
-GITIGNORE = "node_modules/\n__pycache__/\n*.pyc\n*.tsbuildinfo\ndist/\n.scratch/\n.env\nlocal.db\nextra.log\nnotes.md\n.husky/_/\n"
+GITIGNORE = "node_modules/\n__pycache__/\n*.pyc\n*.tsbuildinfo\ndist/\n.scratch/\n.env\nlocal.db\nextra.log\nnotes.md\n.husky/_/\n.fwx-agent/\n.evidence/\n.claude/settings.local.json\n.playwright-mcp/\n"
 PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 
 
@@ -154,9 +158,9 @@ def fake_process(proc, pid, cwd, comm):
 
 NUMBERS = {"merged": 11, "stale": 12, "rmfail": 13, "dirty": 14, "openpr": 15, "live": 16, "plain": 17, "outside": 18,
            "ignok": 19, "ignbad": 20, "inuse": 21, "after": 22, "unknownoid": 23, "fork": 24, "basebase": 25, "elsewhere": 26,
-           "latedirty": 27, "lateproc": 28}
+           "latedirty": 27, "lateproc": 28, "fwxdisp": 29}
 BRANCHED = ["merged", "stale", "rmfail", "dirty", "nomerge", "openpr", "mismatch", "live", "plain", "ignok", "ignbad", "inuse",
-            "after", "unknownoid", "fork", "basebase"]
+            "fwxdisp", "after", "unknownoid", "fork", "basebase"]
 NO_ID = ("ignok",)
 
 
@@ -198,6 +202,8 @@ def build(rm_fail=(), bare=False, late=False):
     put(os.path.join(wt["dirty"], "untracked.txt"), "work\n")
     for f in (".env", "local.db", "extra.log", "notes.md", "node_modules/x/y.js"):
         put(os.path.join(wt["ignbad"], f), "x\n")
+    for f in (".fwx-agent/run/report.json", ".evidence/commit/shot.png", ".claude/settings.local.json", ".playwright-mcp/console.log"):
+        put(os.path.join(wt["fwxdisp"], f), "x\n")
     for f in ("node_modules/a.js", "dist/b.js", "pkg/__pycache__/m.pyc", ".scratch/s.txt", "tsconfig.tsbuildinfo", ".husky/_/h"):
         put(os.path.join(wt["ignok"], f), "x\n")
     os.makedirs(os.path.join(wt["inuse"], "sub"))
@@ -234,7 +240,7 @@ def build(rm_fail=(), bare=False, late=False):
         d.update(kw)
         return [d]
     merged = {"feat/" + n: pr(n) for n in ("merged", "stale", "rmfail", "dirty", "openpr", "live", "plain", "outside", "ignok",
-                                          "ignbad", "inuse", "after", "unknownoid", "elsewhere") + (("latedirty", "lateproc") if late else ())}
+                                          "ignbad", "inuse", "fwxdisp", "after", "unknownoid", "elsewhere") + (("latedirty", "lateproc") if late else ())}
     merged["feat/fork"] = pr("fork", isCrossRepository=True)
     merged["feat/basebase"] = pr("basebase", baseRefName="release")
     merged["main"] = [{"number": 50, "headRefName": "main", "headRefOid": oid["main"], "baseRefName": "main", "isCrossRepository": False}]
@@ -288,7 +294,7 @@ def lock_reason(w, name):
     return None
 
 
-REMOVED = ("merged", "stale", "rmfail", "ignok")
+REMOVED = ("merged", "stale", "rmfail", "ignok", "fwxdisp")
 KEPT_WHY = {"main": "main worktree", "outside": "not under", "elsewhere": "not under", "dirty": "uncommitted",
             "detached": "no branch", "nokey": "no branch", "nomerge": "no merged", "openpr": "open PR", "mismatch": "no merged",
             "live": "locked", "plain": "locked", "after": "commits after the merged PR", "unknownoid": "not known locally",
@@ -350,7 +356,7 @@ want("gh repo view (the default branch) calls, one repo", len([c for c in gh if 
 w = build(rm_fail=["rmfail", "stale"])
 rc, out, err = run(w, "--apply")
 want("apply (two rm fail): exit code", rc, 1)
-want("apply: the summary line", summary(out), "looked at %d worktree(s): 2 removed, 2 failed, %d kept" % (T, T - len(REMOVED)))
+want("apply: the summary line", summary(out), "looked at %d worktree(s): %d removed, 2 failed, %d kept" % (T, len(REMOVED) - 2, T - len(REMOVED)))
 expect_lines("apply", w, out, applied=True, failing=("rmfail", "stale"))
 want("apply: orca rm calls (id: from the row, path: when the row has none)", sorted(rm_calls(w)),
      sorted([["worktree", "rm", "--worktree", selector(w, n), "--delete-branch", "--json"] for n in REMOVED]))

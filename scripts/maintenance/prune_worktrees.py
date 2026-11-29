@@ -6,7 +6,7 @@ Worktrees come from `orca worktree list --json`. One is removed only when ALL ho
   - it has a branch (a detached HEAD or an empty branch is kept: `gh pr list --head "" --state merged` matches
     unrelated merged PRs, and 4 of 9 "merged" hits of one live scan were false for that reason);
   - `git status --porcelain --ignored --untracked-files=all --ignore-submodules=none` shows no change, and no ignored
-    file outside a short allowlist of rebuildable folders (node_modules/, .venv/, dist/ ...): `.env`, local databases
+    file outside a short allowlist of rebuildable or disposable folders (node_modules/, .venv/, dist/, .fwx-agent/, .evidence/ ...): `.env`, local databases
     and notes are ignored by git and would go with the folder;
   - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (then it is unlocked first,
     and locked again with the same reason when the removal fails);
@@ -39,8 +39,11 @@ PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 LOCK_PID = re.compile(r"\(pid (\d+) start \d+\)\s*$")
 # Ignored files that are rebuilt or thrown away; any other ignored file may be the only copy of something.
 ALLOW_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".next",
-              "dist", "build", "target", ".cache", "coverage", ".scratch"}
+              "dist", "build", "target", ".cache", "coverage", ".scratch",
+              # what the framework and agents write, disposable once the PR is merged
+              ".fwx-agent", ".evidence", ".playwright-mcp"}
 ALLOW_FILES = ("*.tsbuildinfo", "*.pyc")
+ALLOW_PATHS = (".claude/settings.local.json",)  # generated per worktree by the worktree guard
 DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
 
@@ -101,6 +104,8 @@ def ignored_ok(p):
     if any(c in ALLOW_DIRS for c in dirs):
         return True
     if any(dirs[i] == ".husky" and dirs[i + 1] == "_" for i in range(len(dirs) - 1)):
+        return True
+    if p in ALLOW_PATHS or any(p.endswith("/" + a) for a in ALLOW_PATHS):
         return True
     return not p.endswith("/") and any(fnmatch.fnmatch(comps[-1], pat) for pat in ALLOW_FILES)
 
