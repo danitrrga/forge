@@ -32,7 +32,6 @@ python3 bin/fwx control new --run <run dir> --screen <url>    # plants the contr
 python3 bin/fwx review new --run <run dir> --fixed <file>    # builds the review page of the fixes; `review read --run <run dir> <file>` sorts the owner's answers
 python3 bin/fwx walk selftest [--json]    # proves the walk environment works, on the host or inside an image: `walk start`, the app answers 200, `agent-browser` opens it with the demo session (only an app that declares `app_run.login` has one), a non-blank capture, `walk stop` leaves 0 processes; exit 0 all pass, 1 a check failed, 2 NOT RUN, NOT ARMED
 python3 bin/fwx walk capture --run <run dir> [--screens JSON] [--out DIR]    # one 1440-wide capture per walked screen, through `walk ab` and its guards, no model; one line each, exit 1 naming the missing ones
-python3 bin/fwx migrate-gsd plan [--json]    # what converting a GSD .planning/ to .fwx/ would keep, purge and move; read-only. `apply` (in a worktree, own branch) does it, staged, with its checks and a rollback; `refs --base SHA [--rewrite F...] [--prefix F...]` lists and fixes the references; `leftovers [--apply]` moves the ignored files after the merge
 ```
 
 Free text (a reason) goes in with the `-file` twin of its option, which reads a file or, for `-`, stdin: `--why-file`, `--use-file`, `--reset-file`. Pasted into a double-quoted `--why "..."`, a backtick or `$(...)` in the text is run by the shell; from a file it is not. Give the option or its twin, not both (exit 2); the text is used as it is, less one trailing newline.

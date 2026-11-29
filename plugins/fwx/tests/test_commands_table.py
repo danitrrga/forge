@@ -74,7 +74,6 @@ DECIDED = [
     ("control new", "walk arm-control", "walk", ["arm-control"]), ("control judge", None, "walk", ["control-judge"]), ("walk converge", "walk findings", "walk", ["findings"]),
     ("review new", "walk review-page", "walk", ["review-page"]), ("review read", "walk review-answers", "walk", ["review-answers"]),
     ("walk selftest", None, "walk", ["selftest"]),
-    ("migrate-gsd", None, "migrate_gsd", []),
     # not in the table, kept under the name they have (their units are others', or the table does not name them)
     ("walk check-screens", None, "walk", ["check-screens"]),
     ("wave setup", None, "wave", ["setup"]),
@@ -220,7 +219,10 @@ def scenario(work):
                        #   FAIL: fwx context new .: exit 2 and 'unknown command: context': got (0, False, 'STUB context_base ["build", "."]\n')
                        (("context", "new", "."), "unknown command: context"), (("context", "lint", "."), "unknown command: context"),
                        (("context-base", "build"), "unknown command: context-base"),
-                       (("state", "decisions"), "unknown command: state")):
+                       (("state", "decisions"), "unknown command: state"),
+                       # the GSD converter moved out of fwx (an archive in the data history, D27): no row, no module. Red while the row was there:
+                       #   FAIL: fwx migrate-gsd: exit 2 and 'unknown command: migrate-gsd': got (0, False, 'STUB migrate_gsd []\n')
+                       (("migrate-gsd",), "unknown command: migrate-gsd")):
         r = run(work, *args)
         check("fwx %s: exit 2 and %r" % (" ".join(args), text), (r.returncode, text in r.stderr, r.stdout), (2, True, ""))
     # the listing

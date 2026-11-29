@@ -97,7 +97,7 @@ def named_commands(text):
 
 
 def exists(name, have):
-    """A named command exists when a listed command is the start of it (`migrate-gsd plan` starts with `migrate-gsd`)."""
+    """A named command exists when a listed command is the start of it (`walk start` starts with `walk`)."""
     return any(name[:len(h)] == h for h in have)
 
 

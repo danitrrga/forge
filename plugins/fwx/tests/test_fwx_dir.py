@@ -26,7 +26,6 @@ ALLOWED = {
     "config.py": "the owner of fwx_dir",
     "execute/base.py": "`linked`: whether a folder is a linked worktree of its own repository",
     "execute/orca.py": "the worker's own git dir and its exclude file",
-    "commands/migrate_gsd.py": "the repository being migrated",
 }
 
 s = helpers.Suite()
