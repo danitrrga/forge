@@ -6,8 +6,9 @@ Worktrees come from `orca worktree list --json`. One is removed only when ALL ho
   - it has a branch (a detached HEAD or an empty branch is kept: `gh pr list --head "" --state merged` matches
     unrelated merged PRs, and 4 of 9 "merged" hits of one live scan were false for that reason);
   - `git status --porcelain --ignored --untracked-files=all --ignore-submodules=none` shows no change, and no ignored
-    file outside a short allowlist (generated names such as node_modules/ and *.pyc at any depth, generic and framework
-    names such as build/, dist/, .fwx-agent/ and .evidence/ only at the top level): `.env`, local databases
+    file outside a short allowlist (generated names such as node_modules/ and *.pyc at any depth, generic names such as
+    build/ and dist/ at the top level or next to a package manifest, framework names such as .fwx-agent/ and .evidence/ only
+    at the top level): `.env`, local databases
     and notes are ignored by git and would go with the folder;
   - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (then it is unlocked first,
     and locked again with the same reason when the removal fails);
@@ -40,10 +41,14 @@ PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 LOCK_PID = re.compile(r"\(pid (\d+) start \d+\)\s*$")
 # Ignored files that are rebuilt or thrown away; any other ignored file may be the only copy of something.
 # Names that only a generator writes match at any depth; generic names (docs/build/, data/target/ may be real content)
-# and the framework's and agents' own files match only at the worktree's top level.
+# match at the top level and next to a package manifest; the framework's and agents' own files only at the top level.
 ANY_DEPTH_DIRS = {"node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".next", ".venv"}
 ANY_DEPTH_FILES = ("*.tsbuildinfo", "*.pyc")
-TOP_LEVEL_DIRS = {"build", "dist", "target", "coverage", ".cache", "venv", ".scratch", ".fwx-agent", ".evidence", ".playwright-mcp"}
+# Generic names also match below the top level when their parent directory is a package (holds a manifest): plain build output.
+GENERIC_DIRS = {"build", "dist", "target", "coverage", ".cache", "venv"}
+MANIFESTS = ("package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "go.mod", "pom.xml", "build.gradle",
+             "build.gradle.kts", "composer.json", "Gemfile")
+FRAMEWORK_DIRS = {".scratch", ".fwx-agent", ".evidence", ".playwright-mcp"}
 TOP_LEVEL_PATHS = (".claude/settings.local.json",)  # generated per worktree by the worktree guard
 DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
@@ -99,15 +104,18 @@ def git_worktrees(path):
     return found
 
 
-def ignored_ok(p):
+def ignored_ok(p, root):
     comps = [c for c in p.split("/") if c]
     dirs = comps if p.endswith("/") else comps[:-1]
     if any(c in ANY_DEPTH_DIRS for c in dirs):
         return True
     if any(dirs[i] == ".husky" and dirs[i + 1] == "_" for i in range(len(dirs) - 1)):
         return True
-    if dirs and dirs[0] in TOP_LEVEL_DIRS:
+    if dirs and dirs[0] in FRAMEWORK_DIRS | GENERIC_DIRS:
         return True
+    for i in range(1, len(dirs)):
+        if dirs[i] in GENERIC_DIRS and any(os.path.isfile(os.path.join(root, *dirs[:i], m)) for m in MANIFESTS):
+            return True
     if p in TOP_LEVEL_PATHS:
         return True
     return not p.endswith("/") and any(fnmatch.fnmatch(comps[-1], pat) for pat in ANY_DEPTH_FILES)
@@ -129,7 +137,7 @@ def status_blocker(path):
         if rec[0] in "RC" or rec[1] in "RC":
             i += 1  # the original path of a rename or copy
         if rec.startswith("!! "):
-            if not ignored_ok(rec[3:]):
+            if not ignored_ok(rec[3:], path):
                 offenders.append(rec[3:])
         else:
             return "uncommitted changes"

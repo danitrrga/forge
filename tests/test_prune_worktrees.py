@@ -9,7 +9,7 @@ a count of worktrees the fixture built, so a run that looked at nothing cannot m
 Worktrees of the toy repo, by name. Removed: merged (its PR head is a descendant of HEAD), stale (locked by a dead pid:
 unlocked first), rmfail (merged, but orca's rm fails), ignok (only rebuildable ignored files; its orca row has no id),
 deepgen (ignored files named like generated folders but below the top level: docs/build/, data/target/, sub/.evidence/),
-submod (a .gitmodules file), fwxdisp (ignored .fwx-agent/, .evidence/, .claude/settings.local.json and .playwright-mcp/ only).
+submod (a .gitmodules file), monorepo (only apps/x/dist/ next to apps/x/package.json), fwxdisp (ignored .fwx-agent/, .evidence/, .claude/settings.local.json and .playwright-mcp/ only).
 Kept: main, dirty (an untracked file, in a repo whose config hides untracked files), ignbad (ignored .env and other
 files outside the allowlist), inuse (a process has its cwd inside), after (a commit after the merged PR's head),
 unknownoid (the PR head is not in the repo), fork (a cross-repository PR), basebase (a PR into another base),
@@ -18,6 +18,8 @@ openpr (merged PR and an open one), mismatch (gh answers a merged PR of another 
 plain (locked, no reason), outside (not under .claude/worktrees), elsewhere (a .claude/worktrees folder that is not the
 repo's own). A second kind of world adds latedirty, lateproc and latecommit (a new commit), which change between the check and the rm.
 
+Seen failing first for build output next to a package manifest, 7 FAIL lines (the monorepo worktree was kept):
+  FAIL dry-run: line for monorepo = ['keep <path>: ignored files outside the allowlist: apps/x/dist/a.js'], want ['remove <path> (feat/monorepo, PR #33 merged)']
 Seen failing first for the last round (generic names only at the top level, HEAD re-checked, .gitmodules), 10 FAIL lines:
   FAIL dry-run: line for deepgen is a keep naming 'ignored files outside the allowlist: data/target/x, docs/build/notes.md,
     sub/.evidence/e.json' -- got ['remove <path> (feat/deepgen, PR #30 merged)']
@@ -167,9 +169,9 @@ def fake_process(proc, pid, cwd, comm):
 
 NUMBERS = {"merged": 11, "stale": 12, "rmfail": 13, "dirty": 14, "openpr": 15, "live": 16, "plain": 17, "outside": 18,
            "ignok": 19, "ignbad": 20, "inuse": 21, "after": 22, "unknownoid": 23, "fork": 24, "basebase": 25, "elsewhere": 26,
-           "latedirty": 27, "lateproc": 28, "fwxdisp": 29, "deepgen": 30, "submod": 31, "latecommit": 32}
+           "latedirty": 27, "lateproc": 28, "fwxdisp": 29, "deepgen": 30, "submod": 31, "latecommit": 32, "monorepo": 33}
 BRANCHED = ["merged", "stale", "rmfail", "dirty", "nomerge", "openpr", "mismatch", "live", "plain", "ignok", "ignbad", "inuse",
-            "fwxdisp", "deepgen", "submod", "after", "unknownoid", "fork", "basebase"]
+            "fwxdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "fork", "basebase"]
 NO_ID = ("ignok",)
 
 
@@ -209,6 +211,9 @@ def build(rm_fail=(), bare=False, late=False):
     put(os.path.join(wt["submod"], ".gitmodules"), "")
     git(wt["submod"], "add", ".gitmodules")
     git(wt["submod"], "commit", "-q", "-m", "gitmodules")
+    put(os.path.join(wt["monorepo"], "apps", "x", "package.json"), "{}\n")
+    git(wt["monorepo"], "add", "apps/x/package.json")
+    git(wt["monorepo"], "commit", "-q", "-m", "a package")
     oid = {n: git(p, "rev-parse", "HEAD") for n, p in wt.items()}
 
     put(os.path.join(wt["dirty"], "untracked.txt"), "work\n")
@@ -216,6 +221,7 @@ def build(rm_fail=(), bare=False, late=False):
         put(os.path.join(wt["ignbad"], f), "x\n")
     for f in (".fwx-agent/run/report.json", ".evidence/commit/shot.png", ".claude/settings.local.json", ".playwright-mcp/console.log"):
         put(os.path.join(wt["fwxdisp"], f), "x\n")
+    put(os.path.join(wt["monorepo"], "apps", "x", "dist", "a.js"), "x\n")  # build output next to a package manifest
     for f in ("docs/build/notes.md", "data/target/x", "sub/.evidence/e.json"):  # generic and framework names, but not at the top level
         put(os.path.join(wt["deepgen"], f), "x\n")
     for f in ("node_modules/a.js", "dist/b.js", "pkg/__pycache__/m.pyc", ".scratch/s.txt", "tsconfig.tsbuildinfo", ".husky/_/h"):
@@ -254,7 +260,7 @@ def build(rm_fail=(), bare=False, late=False):
         d.update(kw)
         return [d]
     merged = {"feat/" + n: pr(n) for n in ("merged", "stale", "rmfail", "dirty", "openpr", "live", "plain", "outside", "ignok",
-                                          "ignbad", "inuse", "fwxdisp", "deepgen", "submod", "after", "unknownoid", "elsewhere") + (("latedirty", "lateproc", "latecommit") if late else ())}
+                                          "ignbad", "inuse", "fwxdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "elsewhere") + (("latedirty", "lateproc", "latecommit") if late else ())}
     merged["feat/fork"] = pr("fork", isCrossRepository=True)
     merged["feat/basebase"] = pr("basebase", baseRefName="release")
     merged["main"] = [{"number": 50, "headRefName": "main", "headRefOid": oid["main"], "baseRefName": "main", "isCrossRepository": False}]
@@ -309,7 +315,7 @@ def lock_reason(w, name):
     return None
 
 
-REMOVED = ("merged", "stale", "rmfail", "ignok", "fwxdisp")
+REMOVED = ("merged", "stale", "rmfail", "ignok", "fwxdisp", "monorepo")
 KEPT_WHY = {"main": "main worktree", "outside": "not under", "elsewhere": "not under", "dirty": "uncommitted",
             "detached": "no branch", "nokey": "no branch", "nomerge": "no merged", "openpr": "open PR", "mismatch": "no merged",
             "live": "locked", "plain": "locked", "after": "commits after the merged PR", "unknownoid": "not known locally",
