@@ -63,7 +63,6 @@ DECIDED = [
     ("linear list", None, "linear", ["list"]), ("linear list --waiting", "linear waiting", "linear", ["waiting"]),
     ("linear new", "linear create", "linear", ["create"]), ("linear comment", None, "linear", ["comment"]),
     ("linear label", None, "linear", ["label"]),
-    ("project state", None, "project_state", []),
     ("wave new", "wave prepare", "wave", ["prepare"]), ("base", "wave check-base", "wave", ["check-base"]),
     ("scratch new", "wave scratch", "wave", ["scratch"]), ("wave merge", "wave integrate", "wave", ["integrate"]),
     ("wave report", None, "wave", ["report"]), ("wave review", None, "wave", ["review"]), ("wave findings", None, "wave", ["findings"]), ("wave fix", "wave fix-round", "wave", ["fix-round"]), ("wave revert", None, "wave", ["revert"]),
@@ -222,7 +221,10 @@ def scenario(work):
                        (("state", "decisions"), "unknown command: state"),
                        # the GSD converter moved out of fwx (an archive in the data history, D27): no row, no module. Red while the row was there:
                        #   FAIL: fwx migrate-gsd: exit 2 and 'unknown command: migrate-gsd': got (0, False, 'STUB migrate_gsd []\n')
-                       (("migrate-gsd",), "unknown command: migrate-gsd")):
+                       (("migrate-gsd",), "unknown command: migrate-gsd"),
+                       # `fwx project state` had no caller (`gh` gives the same facts far cheaper). Red while the row was there:
+                       #   FAIL: fwx project state: exit 2 and 'unknown command: project': got (0, False, 'STUB project_state []\n'), want (2, True, '')
+                       (("project", "state"), "unknown command: project")):
         r = run(work, *args)
         check("fwx %s: exit 2 and %r" % (" ".join(args), text), (r.returncode, text in r.stderr, r.stdout), (2, True, ""))
     # the listing

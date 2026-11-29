@@ -9,10 +9,8 @@ own message; a list that is still full after MAX_PAGES pages is `GhError` too, b
 `upsert_comment(pr, marker, body)` edits in place the comment of the PR that carries `marker`, or creates one: it returns
 `"created"`, `"updated"` or `"unchanged"` (the body already is the one asked for). The comments are read page by page.
 
-`open_prs()` is the open PRs of the checkout's repository, `[{number, title, head, checks}]` (`head` the branch name,
-`checks` as below); `default_branch_ci()` is `{branch, conclusion, url}` of the default branch's head, `conclusion` being
-`failure` when any check failed, else `pending` when any is not green, else `success`. A missing `gh` or a missing login
-is `GhNotArmed` (a `GhError`): the caller says NOT RUN, NOT ARMED instead of answering with an empty list.
+A missing `gh` or a missing login is `GhNotArmed` (a `GhError`): the caller says NOT RUN, NOT ARMED instead of answering with an
+empty list.
 
 `pr_facts(pr)` is the `pr` object of the merge decision's facts: `{number, head_sha, base, mergeable, running,
 changed_files, checks, not_green}`. `mergeable` is null while GitHub computes it: then `running` is true and `mergeable`
@@ -198,33 +196,6 @@ def head_checks(sha, cwd=None):
     else:
         raise GhError("the commit statuses of %s are truncated after %d pages" % (sha, MAX_PAGES))
     return checks_of(runs, statuses)
-
-
-def open_prs(cwd=None):
-    """The open PRs of the repository: `[{number, title, head, checks}]`, `checks` as in `pr_facts`."""
-    out = []
-    for pr in pages("repos/{owner}/{repo}/pulls?state=open", cwd=cwd):
-        head = pr.get("head") or {}
-        if not isinstance(head.get("sha"), str) or not head["sha"]:
-            raise GhError("the PR %s has no head sha in gh's answer" % pr.get("number"))
-        out.append({"number": pr.get("number"), "title": pr.get("title", ""), "head": head.get("ref", ""),
-                    "checks": head_checks(head["sha"], cwd)[0]})
-    return out
-
-
-def default_branch_ci(cwd=None):
-    """`{branch, conclusion, url}` of the default branch's head commit (module docstring)."""
-    repo = api("repos/{owner}/{repo}", cwd=cwd) or {}
-    branch = repo.get("default_branch")
-    if not isinstance(branch, str) or not branch:
-        raise GhError("gh's answer for the repository has no default_branch")
-    commit = api("repos/{owner}/{repo}/commits/%s" % branch, cwd=cwd) or {}
-    sha = commit.get("sha")
-    if not isinstance(sha, str) or not sha:
-        raise GhError("the head of %s has no sha in gh's answer" % branch)
-    states = [c["state"] for c in head_checks(sha, cwd)[0]]
-    conclusion = "failure" if "failure" in states else "pending" if "pending" in states else "success"
-    return {"branch": branch, "conclusion": conclusion, "url": (commit.get("html_url") or "") + "/checks"}
 
 
 def pr_facts(pr, cwd=None):
