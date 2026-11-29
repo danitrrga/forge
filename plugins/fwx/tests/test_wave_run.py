@@ -62,6 +62,8 @@ from test_wave_prepare import CRIT, Scene, front, task  # noqa: E402
 
 ROOT = helpers.ROOT
 sys.path.insert(0, os.path.join(ROOT, "lib"))
+from fwx import state as state_mod  # noqa: E402
+from fwx.core import stages as stages_mod  # noqa: E402
 from fwx.execute import orca as orca_mod  # noqa: E402
 
 s = helpers.Suite()
@@ -267,6 +269,7 @@ def case_loop(root, S):
     reviewer = next((x["worktree"] for x in starts if x["unit"] == "r1"), "")
     S.ok("a reviewer worktree with no commit is removed -> kept", reviewer not in left and not os.path.exists(reviewer), "left %r" % left)
     S.eq("loop: no worktree of the run is left", left, [])
+    S.eq("loop: a done run writes no stage row", end_rows(w, run), [])
     st = w.state(run)
     S.eq("loop: state: done, nothing kept, a pid", (st["state"], st["result"]["kept"], isinstance(st.get("pid"), int)), ("done", [], True))
     S.eq("loop: a second `wave remove` of a removed run exits 0", (w.fwx("wave", "remove", "--run", run).returncode, w.fwx("wave", "remove", "--run", run).returncode), (0, 0))
@@ -393,9 +396,15 @@ def stop_lags(w, run, unit, stopped, since=None):
     return [t - t0 for t in stopped] if t0 else []
 
 
+def end_rows(w, run):
+    """The stage rows of the part's audit.tsv that name run `run` (the one a failed or needs-owner run writes as it ends)."""
+    return [x for x in state_mod.read_rows(os.path.join(w.part, "audit.tsv")) if x.get("kind") == "stage" and run in x.get("detail", "")]
+
+
 def case_failure(root, S):
     w = world(cap=3, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"]), task("T3", 1, ["src/c.py"])],
               behave={"units": {"T1": "wait", "T2": "ok", "T3": "hang"}})
+    before = stages_mod.current(w.part)
     r = w.run(root=root)
     m = line_of(r)
     S.ok("failure: the result line says failed and names the kept worktree", bool(m) and m.group(2) == "failed" and "1 worktree kept" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
@@ -427,6 +436,10 @@ def case_failure(root, S):
     S.ok("every dispatch is released -> %s" % (refused[0] if refused else "released"), all(d["released"] for d in w.dispatches().values()) and not refused)
     S.eq("failure: no reviewer ran", [x for x in units(w) if x.startswith("r")], [])
     w.state(m.group(1))
+    rows = end_rows(w, m.group(1))
+    S.ok("failure: the part's audit.tsv keeps one stage row with the run, its status and the reason (DTC-150) -> %d rows" % len(rows),
+         len(rows) == 1 and "failed" in rows[0]["detail"] and m.group(3).split(" (")[0][:40] in rows[0]["detail"], "got %r" % rows)
+    S.ok("failure: that row keeps the stage the part was in -> %r, was %r" % (stages_mod.current(w.part), before), bool(rows) and stages_mod.current(w.part) == before, "got %r" % rows)
 
 
 def case_error(root, S):
@@ -470,6 +483,9 @@ def case_retry(root, S):
     S.ok("owner: a question ends the run needs-owner with the question, exit 3", bool(m) and m.group(2) == "needs-owner" and "which one do you mean?" in m.group(3) and r.returncode == 3,
          "exit %d, got %r" % (r.returncode, r.stdout[-300:]))
     S.eq("owner: no reviewer started", units(w), ["T1"])
+    rows = end_rows(w, m.group(1)) if m else []
+    S.ok("owner: the part's audit.tsv keeps a stage row with the run, needs-owner and the question (DTC-150)",
+         len(rows) == 1 and "needs-owner" in rows[0]["detail"] and "which one do you mean?" in rows[0]["detail"], "got %r" % rows)
 
 
 def case_conflict(root, S):
