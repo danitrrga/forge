@@ -2,22 +2,30 @@
 """Remove the git worktrees whose pull request is merged, so no agent or bot has to.
 
 Worktrees come from `orca worktree list --json`. One is removed only when ALL hold:
-  - it is not the main worktree and its path is inside `<some repo>/.claude/worktrees/`;
+  - it is not the main worktree and its real path is under `<that repo's main worktree>/.claude/worktrees/`;
   - it has a branch (a detached HEAD or an empty branch is kept: `gh pr list --head "" --state merged` matches
     unrelated merged PRs, and 4 of 9 "merged" hits of one live scan were false for that reason);
-  - `git status --porcelain` prints nothing;
-  - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (then it is unlocked first);
-  - `gh pr list --head <branch> --state merged` returns a PR whose headRefName equals the branch exactly, and
-    `gh pr list --head <branch> --state open` returns none (a squash merge leaves the branch no ancestor of the
-    default branch, so git ancestry proves nothing).
+  - `git status --porcelain --ignored --untracked-files=all --ignore-submodules=none` shows no change, and no ignored
+    file outside a short allowlist of rebuildable folders (node_modules/, .venv/, dist/ ...): `.env`, local databases
+    and notes are ignored by git and would go with the folder;
+  - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (then it is unlocked first,
+    and locked again with the same reason when the removal fails);
+  - no process has its cwd inside it (a CI runner can sit in a clean, merged worktree for days);
+  - `gh pr list --head <branch> --state merged` returns a same-repository PR into the repo's default branch whose
+    headRefName equals the branch exactly and whose head commit is HEAD or a descendant of it (a commit after the merge,
+    or a reused branch name, keeps it), and `--state open` returns none (a squash merge leaves the branch no ancestor
+    of the default branch, so git ancestry of the branch proves nothing).
+The status and process checks run again right before each removal.
 
 Dry-run by default: `remove <path> (<branch>, PR #N merged)` or `keep <path>: <reason>` per worktree, then
-`looked at N worktree(s): R to remove, K kept`. With --apply each removal is `orca worktree rm --worktree path:<path>
---delete-branch --json` (Orca keeps a branch it cannot prove merged) and its line ends `: removed` or `: failed: <error>`.
+`looked at N worktree(s): R to remove, K kept`. With --apply each removal is `orca worktree rm --worktree id:<row id>
+--delete-branch --json` (`path:<path>` when the row has no id; Orca keeps a branch it cannot prove merged) and its line
+ends `: removed` or `: failed: <error>`. PRUNE_WORKTREES_PROC replaces /proc for the process scan (tests).
 
 Exit 0 done, 1 a removal failed or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
 missing, or orca's list failed)."""
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -27,7 +35,13 @@ import sys
 
 NOT_RUN = 77
 TIMEOUT = 120
+PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 LOCK_PID = re.compile(r"\(pid (\d+) start \d+\)\s*$")
+# Ignored files that are rebuilt or thrown away; any other ignored file may be the only copy of something.
+ALLOW_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".next",
+              "dist", "build", "target", ".cache", "coverage", ".scratch"}
+ALLOW_FILES = ("*.tsbuildinfo", "*.pyc")
+DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
 
 def run(argv, cwd=None):
@@ -61,25 +75,83 @@ def list_worktrees():
     return rows
 
 
-def under_claude_worktrees(path):
-    parts = path.split(os.sep)
-    return any(parts[i] == ".claude" and parts[i + 1] == "worktrees" and i + 2 < len(parts) for i in range(len(parts) - 1))
-
-
-def lock_of(path):
-    """None when not locked, else the lock reason ('' for none); raises LookupError when git does not list the path."""
+def git_worktrees(path):
+    """[(realpath, lock reason or None)] of the repo `path` belongs to; the first is its main worktree."""
     rc, out, err = run(["git", "-C", path, "worktree", "list", "--porcelain"])
     if rc:
         raise LookupError("git worktree list failed: %s" % err[:200])
-    real = os.path.realpath(path)
+    found = []
     for block in out.split("\n\n"):
         lines = block.splitlines()
-        if lines and lines[0].startswith("worktree ") and os.path.realpath(lines[0][len("worktree "):]) == real:
-            for ln in lines[1:]:
-                if ln == "locked" or ln.startswith("locked "):
-                    return ln[len("locked "):]
-            return None
-    raise LookupError("git does not list this path")
+        if not lines or not lines[0].startswith("worktree "):
+            continue
+        lock = None
+        for ln in lines[1:]:
+            if ln == "locked" or ln.startswith("locked "):
+                lock = ln[len("locked "):]
+        found.append((os.path.realpath(lines[0][len("worktree "):]), lock))
+    if not found:
+        raise LookupError("git lists no worktree")
+    return found
+
+
+def ignored_ok(p):
+    comps = [c for c in p.split("/") if c]
+    dirs = comps if p.endswith("/") else comps[:-1]
+    if any(c in ALLOW_DIRS for c in dirs):
+        return True
+    if any(dirs[i] == ".husky" and dirs[i + 1] == "_" for i in range(len(dirs) - 1)):
+        return True
+    return not p.endswith("/") and any(fnmatch.fnmatch(comps[-1], pat) for pat in ALLOW_FILES)
+
+
+def status_blocker(path):
+    """None when the worktree holds nothing a removal would lose, else the reason."""
+    rc, out, err = run(["git", "-C", path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=all",
+                        "--ignore-submodules=none"])
+    if rc:
+        return "git status failed: %s" % err[:200]
+    recs = out.split("\0")
+    offenders, i = [], 0
+    while i < len(recs):
+        rec = recs[i]
+        i += 1
+        if len(rec) < 4:
+            continue
+        if rec[0] in "RC" or rec[1] in "RC":
+            i += 1  # the original path of a rename or copy
+        if rec.startswith("!! "):
+            if not ignored_ok(rec[3:]):
+                offenders.append(rec[3:])
+        else:
+            return "uncommitted changes"
+    if offenders:
+        more = " (+%d more)" % (len(offenders) - 3) if len(offenders) > 3 else ""
+        return "ignored files outside the allowlist: %s%s" % (", ".join(offenders[:3]), more)
+    return None
+
+
+def in_use(path):
+    """None, or `in use by pid P (comm)` for the first process whose cwd is inside the worktree."""
+    root = os.environ.get("PRUNE_WORKTREES_PROC", "/proc")
+    try:
+        names = os.listdir(root)
+    except OSError as e:
+        return "cannot scan processes in %s: %s" % (root, e)
+    real, me = os.path.realpath(path), str(os.getpid())
+    for n in sorted((n for n in names if n.isdigit() and n != me), key=int):
+        try:
+            cwd = os.path.realpath(os.readlink(os.path.join(root, n, "cwd")))
+        except OSError:
+            continue  # another user's process, or one that just ended
+        if cwd == real or cwd.startswith(real + os.sep):
+            try:
+                with open(os.path.join(root, n, "comm"), encoding="utf-8", errors="replace") as fh:
+                    comm = fh.read().strip()
+            except OSError:
+                comm = "?"
+            return "in use by pid %s (%s)" % (n, comm)
+    return None
 
 
 def pid_alive(pid):
@@ -94,7 +166,7 @@ def pid_alive(pid):
 
 def pr_list(path, branch, state):
     """The PRs gh returns for the head and state, or a string reason when gh failed."""
-    rc, out, err = run(["gh", "pr", "list", "--head", branch, "--state", state, "--json", "number,headRefName"], cwd=path)
+    rc, out, err = run(["gh", "pr", "list", "--head", branch, "--state", state, "--json", PR_FIELDS], cwd=path)
     if rc:
         return "gh pr list --state %s failed: %s" % (state, (err or out.strip())[:200])
     try:
@@ -104,59 +176,106 @@ def pr_list(path, branch, state):
     return prs if isinstance(prs, list) else "gh pr list --state %s did not print a list" % state
 
 
+def default_branch(path, repo):
+    """The repo's default branch, asked of gh once per repo; a string starting with '?' is the reason it is unknown."""
+    if repo not in DEFAULT_BRANCH:
+        rc, out, err = run(["gh", "repo", "view", "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"], cwd=path)
+        DEFAULT_BRANCH[repo] = out.strip() if rc == 0 and out.strip() else \
+            "?gh repo view failed: %s" % (err or out.strip() or "no default branch")[:200]
+    return DEFAULT_BRANCH[repo]
+
+
+def head_vs_pr(path, oid):
+    """'same', 'behind' (HEAD is an ancestor of the PR head), 'after' (it is not) or 'unknown' (git lacks the commit)."""
+    rc, _, _ = run(["git", "-C", path, "cat-file", "-e", oid + "^{commit}"])
+    if rc:
+        return "unknown"
+    rc, head, _ = run(["git", "-C", path, "rev-parse", "HEAD"])
+    if rc:
+        return "unknown"
+    if head.strip() == oid:
+        return "same"
+    rc, _, _ = run(["git", "-C", path, "merge-base", "--is-ancestor", "HEAD", oid])
+    return {0: "behind", 1: "after"}.get(rc, "unknown")
+
+
 def decide(row):
-    """('keep', reason) or ('remove', (branch, pr number, stale_lock))."""
+    """('keep', reason) or ('remove', (branch, pr number, lock reason when stale else None, orca selector))."""
     path = row.get("path")
     if not isinstance(path, str) or not path:
         return "keep", "the entry has no path"
     if row.get("isMainWorktree"):
         return "keep", "main worktree"
-    if not under_claude_worktrees(path):
-        return "keep", "not under a .claude/worktrees/ folder"
+    if not os.path.isdir(path):
+        return "keep", "the folder is gone"
+    try:
+        trees = git_worktrees(path)
+    except LookupError as e:
+        return "keep", str(e)
+    repo, real = trees[0][0], os.path.realpath(path)
+    prefix = os.path.join(repo, ".claude", "worktrees") + os.sep
+    if not real.startswith(prefix) or len(real) == len(prefix):
+        return "keep", "not under %s" % prefix
     ref = row.get("branch")
     branch = ref[len("refs/heads/"):] if isinstance(ref, str) and ref.startswith("refs/heads/") else (ref if isinstance(ref, str) else "")
     if not branch:
         return "keep", "no branch (detached HEAD)"
-    if not os.path.isdir(path):
-        return "keep", "the folder is gone"
-    rc, out, err = run(["git", "-C", path, "status", "--porcelain"])
-    if rc:
-        return "keep", "git status failed: %s" % err[:200]
-    if out.strip():
-        return "keep", "uncommitted changes"
-    stale = False
-    try:
-        reason = lock_of(path)
-    except LookupError as e:
-        return "keep", str(e)
-    if reason is not None:
-        m = LOCK_PID.search(reason)
+    why = in_use(path)
+    if why:
+        return "keep", why
+    why = status_blocker(path)
+    if why:
+        return "keep", why
+    mine = [lock for p, lock in trees if p == real]
+    if not mine:
+        return "keep", "git does not list this path"
+    stale = None
+    if mine[0] is not None:
+        m = LOCK_PID.search(mine[0])
         if not m or pid_alive(int(m.group(1))):
-            return "keep", "locked%s" % (": " + reason if reason else "")
-        stale = True
+            return "keep", "locked%s" % (": " + mine[0] if mine[0] else "")
+        stale = mine[0]
     merged = pr_list(path, branch, "merged")
     if isinstance(merged, str):
         return "keep", merged
-    exact = [p for p in merged if isinstance(p, dict) and p.get("headRefName") == branch and isinstance(p.get("number"), int)]
+    exact = [p for p in merged if isinstance(p, dict) and p.get("headRefName") == branch and isinstance(p.get("number"), int)
+             and p.get("isCrossRepository") is False]
+    if exact:
+        base = default_branch(path, repo)
+        if base.startswith("?"):
+            return "keep", base[1:]
+        exact = [p for p in exact if p.get("baseRefName") == base]
     if not exact:
         seen = ", ".join(str(p.get("headRefName")) for p in merged if isinstance(p, dict))
-        return "keep", "no merged PR with head %s%s" % (branch, " (gh returned: %s)" % seen if seen else "")
+        return "keep", "no merged same-repository PR into the default branch with head %s%s" % (branch, " (gh returned: %s)" % seen if seen else "")
+    good, states = [], set()
+    for p in exact:
+        st = head_vs_pr(path, p["headRefOid"] if isinstance(p.get("headRefOid"), str) else "")
+        states.add(st)
+        if st in ("same", "behind"):
+            good.append(p)
+    if not good:
+        return "keep", "the merged PR's head commit is not known locally" if states == {"unknown"} else "commits after the merged PR"
     open_ = pr_list(path, branch, "open")
     if isinstance(open_, str):
         return "keep", open_
     if open_:
-        nums = ", ".join("#%s" % p.get("number") for p in open_ if isinstance(p, dict))
-        return "keep", "open PR %s on the branch" % nums
-    return "remove", (branch, max(p["number"] for p in exact), stale)
+        return "keep", "open PR %s on the branch" % ", ".join("#%s" % p.get("number") for p in open_ if isinstance(p, dict))
+    rid = row.get("id")
+    return "remove", (branch, max(p["number"] for p in good), stale, "id:" + rid if isinstance(rid, str) and rid else "path:" + path)
 
 
-def remove(path, stale):
-    """None on success, else the error text."""
-    if stale:
+def changed_since(path):
+    return status_blocker(path) or in_use(path)
+
+
+def remove(path, selector, stale):
+    """None on success, else the error text. `stale` is the old lock reason of a dead agent: taken off first, put back on failure."""
+    if stale is not None:
         rc, out, err = run(["git", "-C", path, "worktree", "unlock", path])
         if rc:
             return "git worktree unlock failed: %s" % err[:200]
-    rc, out, err = run(["orca", "worktree", "rm", "--worktree", "path:" + path, "--delete-branch", "--json"])
+    rc, out, err = run(["orca", "worktree", "rm", "--worktree", selector, "--delete-branch", "--json"])
     try:
         doc = json.loads(out)
     except ValueError:
@@ -166,7 +285,11 @@ def remove(path, stale):
     e = doc.get("error") if isinstance(doc, dict) else None
     if isinstance(e, dict):
         e = e.get("message") or e.get("code")
-    return str(e or err or out.strip() or "exit %d" % rc)[:300]
+    msg = str(e or err or out.strip() or "exit %d" % rc)[:300]
+    if stale is not None:
+        rc, out, err = run(["git", "-C", path, "worktree", "lock", "--reason", stale, path])
+        msg += " (lock restored)" if rc == 0 else " (the lock could NOT be put back: %s)" % err[:200]
+    return msg
 
 
 def main():
@@ -187,13 +310,18 @@ def main():
         if verdict == "keep":
             print("keep %s: %s" % (path, info))
             continue
-        branch, number, stale = info
+        branch, number, stale, selector = info
         line = "remove %s (%s, PR #%d merged)" % (path, branch, number)
-        to_remove += 1
         if not args.apply:
+            to_remove += 1
             print(line)
             continue
-        err = remove(path, stale)
+        why = changed_since(path)
+        if why:
+            print("keep %s: changed since the check: %s" % (path, why))
+            continue
+        to_remove += 1
+        err = remove(path, selector, stale)
         if err is None:
             removed += 1
             print("%s: removed" % line)
