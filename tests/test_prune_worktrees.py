@@ -399,7 +399,7 @@ want("late change: exit code", rc, 0)
 for name, why in (("latedirty", "uncommitted"), ("lateproc", "in use by pid 5151 (latecomer)"), ("latecommit", "HEAD moved")):
     mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"][name] + ":")]
     check("late change: %s is kept, naming %r" % (name, why), len(mine) == 1 and why in mine[0], "got %r" % (mine,))
-    check("late change: %s never reaches orca rm" % name, not any(a[4] == selector(w, name) for a in rm_calls(w)))
+    check("late change: %s never reaches orca rm" % name, not any(a[3] == selector(w, name) for a in rm_calls(w)))
 want("late change: the other removals still happen", len(rm_calls(w)), len(REMOVED))
 
 # -- the list as a bare array, the other shape orca has answered --------------------------------------------------
@@ -439,6 +439,18 @@ for label, setup in (
     want("%s: exit code" % label, rc, 77)
     check("%s: stdout holds 'NOT RUN, NOT ARMED'" % label, "NOT RUN, NOT ARMED" in out, "stdout=%r stderr=%r" % (out, err))
     check("%s: nothing removed" % label, not rm_calls(w))
+
+# -- a lock reason naming a pid out of pid_t's range: the worktree stays locked, and the run does not crash ----------
+# CodeRabbit on PR 291: os.kill raised OverflowError, which pid_alive did not catch. Seen red before the fix:
+#   FAIL pid_alive(10**20) treats an out-of-range pid as alive -- raised OverflowError: Python int too large to convert to C int
+import importlib.util  # noqa: E402
+_spec = importlib.util.spec_from_file_location("prune_worktrees", SCRIPT)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+try:
+    check("pid_alive(10**20) treats an out-of-range pid as alive", _mod.pid_alive(10 ** 20) is True)
+except Exception as e:  # noqa: BLE001
+    check("pid_alive(10**20) treats an out-of-range pid as alive", False, "raised %s: %s" % (type(e).__name__, e))
 
 if failures:
     for f in failures:
