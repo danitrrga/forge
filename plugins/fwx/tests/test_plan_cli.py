@@ -277,11 +277,96 @@ d = status("premortem launched from a worktree", repo, ph, "premortem", "done", 
 s.eq("status: phase_dir is the main checkout's", d.get("phase_dir"), ph)
 d = status("premortem given the worktree's copy", repo, os.path.join(wt, ".fwx", "milestones", "v1", "phases", "01-thing"), "premortem", "done")
 s.eq("status given the worktree's copy: phase_dir is the main checkout's", d.get("phase_dir"), ph)
-for args, label in (((os.path.join(repo, "nope"), "premortem"), "not a folder"), ((ph,), "no step"), ((ph, "plans"), "unknown step"),
-                    ((ph, "premortem", "--bogus"), "unknown flag")):
+for args, label in (((os.path.join(repo, "nope"), "premortem"), "not a folder"), ((ph, "plans"), "unknown step"),
+                    ((ph, "premortem", "--bogus"), "unknown flag"), ((), "nothing")):
     r = run(repo, "status", *args)
     s.eq("status %s: exit" % label, r.returncode, 2)
     s.ok("status %s: nothing on stdout" % label, r.stdout == "", r.stdout)
+
+
+# ---------------------------------------------------------------- status with no step: where the chain stands (context helper, D36)
+#
+# Red before `status` took no step (the folder alone was a usage error):
+#   FAIL: chain, finished at the post-mortem: exit: got 2, want 0
+#   FAIL: chain, finished at the post-mortem: stdout: got '', want 'chain: finished (stage postmortem)\n...'
+# Controls, each seen red on plan_step.chain with one thing changed:
+#   the small-plan rule dropped (a normal plan at `planning` counts as finished):
+#       FAIL: chain, stage planning, a normal plan and no post-mortem: stdout: got 'chain: finished (stage planning)\npremortem: done, round 1\n...'
+#   a missing file read as a verdict (`not run` printed as `failed: ... is missing`):
+#       FAIL: chain, nothing has run: stdout: got '... premortem: failed: premortem.md is missing\nplan: failed: plan.md is missing\n...'
+
+def task_of(i, part, sub=None, ui=False, review=None):
+    t = {"id": "T%d" % i, "part": part, "type": "feature", "wave": 1, "files": ["f%d.py" % i], "depends_on": [],
+         "tests": [{"run": "python3 t.py", "measures": "the thing", "red": "x fails"}], "size": "small", "ui": ui}
+    if sub:
+        t["subphase"] = sub
+    if review:
+        t["review"] = review
+    return t
+
+
+def plan_of(tag, parts, tasks):
+    return front({"size": {"tag": tag, "parts": parts, "agents": 1},
+                  "criteria": [{"id": "C1", "text": "it works", "measure": "t.py exits 0"}, {"id": "C2", "text": "it is fast", "measure": "time t.py"}],
+                  "tasks": tasks, "not_built": [], "later": []}, "## Goal\nBuild it.\n\n## Approach\n%s; carries out D1.\n\n## Size\nx.\n" % ", ".join(t["id"] for t in tasks))
+
+
+def chain(label, repo, ph, want_lines, code=0):
+    r = run(repo, "status", ph)
+    s.eq("chain, %s: exit" % label, r.returncode, code)
+    s.eq("chain, %s: stdout" % label, r.stdout, "\n".join(want_lines) + "\n")
+    s.eq("chain, %s: stderr" % label, r.stderr, "")
+    s.ok("chain, %s: short (D35)" % label, len(r.stdout.splitlines()) <= 12, "%d lines" % len(r.stdout.splitlines()))
+    return r
+
+
+repo, ph = world({"premortem.md": premortem("objections", size="small"), "plan.md": good_plan(), "postmortem.md": postmortem("ok")})
+rows(repo, ph, "premortem", "planning", "postmortem")
+chain("finished at the post-mortem", repo, ph, ["chain: finished (stage postmortem)", "premortem: objections, round 1", "plan: done, 1 task",
+                                                 "postmortem: done, round 1", "size: small, 1 part", "parts (1):", "  01-thing: small, 1 task"])
+
+repo, ph = world({"premortem.md": premortem("ok", size="small"), "plan.md": good_plan()})
+rows(repo, ph, "premortem", "planning")
+chain("stage planning, a small plan and no post-mortem", repo, ph, ["chain: finished (stage planning)", "premortem: done, round 1", "plan: done, 1 task",
+                                                                       "postmortem: not run", "size: small, 1 part", "parts (1):", "  01-thing: small, 1 task"])
+
+repo, ph = world({"premortem.md": premortem("ok", size="normal"), "plan.md": plan_of("normal", 1, [task_of(1, 1, ui=True, review="blocking")])})
+rows(repo, ph, "premortem", "planning")
+chain("stage planning, a normal plan and no post-mortem", repo, ph, ["chain: not finished: the stage is planning and the plan is not small, so the post-mortem is owed",
+                                                                        "premortem: done, round 1", "plan: done, 1 task", "postmortem: not run",
+                                                                        "size: normal, 1 part", "parts (1):", "  01-thing: normal, 1 task, ui, review blocking"])
+
+repo, ph = world()
+rows(repo, ph, "premortem")
+chain("nothing has run", repo, ph, ["chain: not finished: the stage is premortem", "premortem: not run", "plan: not run", "postmortem: not run",
+                                    "size: none", "parts: none"])
+
+repo, ph = world({"premortem.md": premortem("ok"), "plan.md": "---\nnot json\n---\n"})
+rows(repo, ph, "premortem", "planning")
+r = run(repo, "status", ph)
+s.ok("chain, an invalid plan: `plan: failed` with the reason", "\nplan: failed: " in r.stdout and "plan.md" in r.stdout, r.stdout)
+s.ok("chain, an invalid plan: not finished", r.stdout.startswith("chain: not finished:"), r.stdout)
+
+# two parts: each part's plan.md is read, and the phase says so
+sub1, sub2 = "01.1-first", "01.2-second"
+repo, ph = world({"premortem.md": premortem("ok", size="normal", parts=2),
+                  "plan.md": plan_of("normal", 2, [task_of(1, 1, sub1), task_of(2, 2, sub2)]),
+                  sub1 + "/plan.md": plan_of("small", 1, [task_of(1, 1)]),
+                  sub2 + "/plan.md": plan_of("normal", 1, [task_of(2, 2, ui=True, review="blocking"), task_of(3, 2)]),
+                  "postmortem.md": postmortem("objections")})
+rows(repo, ph, "premortem", "planning", "postmortem")
+chain("two parts, post-mortem with objections", repo, ph, ["chain: finished (stage postmortem)", "premortem: done, round 1", "plan: done, 3 tasks",
+                                                            "postmortem: objections, round 1", "size: normal, 2 parts", "parts (2):",
+                                                            "  01.1-first: small, 1 task", "  01.2-second: normal, 2 tasks, ui, review blocking"])
+
+# after the chain: the stage is past it
+repo, ph = world({"premortem.md": premortem("ok"), "plan.md": good_plan(), "postmortem.md": postmortem("ok")})
+rows(repo, ph, "premortem", "planning", "postmortem", "executing")
+s.ok("chain, a phase that is executing: passed", run(repo, "status", ph).stdout.startswith("chain: passed (stage executing)\n"), run(repo, "status", ph).stdout)
+
+# a folder that is not one cannot be read
+r = run(repo, "status", os.path.join(repo, "nope"))
+s.eq("chain, not a folder: exit", r.returncode, 2)
 
 # ---------------------------------------------------------------- brief and head
 

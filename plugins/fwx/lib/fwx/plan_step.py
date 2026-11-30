@@ -6,6 +6,9 @@ launched agent runs as its first action, so the brief never passes through the o
 is `{status, reason, phase_dir}` after the agent returned. A critique round is counted from the `stage` rows of the phase's
 audit file (`critique_round`), not from lib/fwx/core/rounds.py, which counts implement-verify rounds.
 
+`chain(dir)` is where the whole chain stands, as a few lines of text (`fwx plan status <dir>` with no step): whether it is finished (the stop
+waits for the owner), each step's word (`done`, `objections`, `failed: ...`, `not run`), the size tag and the parts with what blocks on the owner.
+
 `dir` is a phase folder in any checkout; every path in a brief and in a status is that folder's place in the main checkout
 (`state.plan_root`), so a launch from a worktree names the files the agents write to. The paths a brief lists for every agent
 of the phase (`_common`) are kept apart from the ones of the step (`_step_files`).
@@ -321,3 +324,95 @@ def status(dir, step, unattended=False):
 
 def status_line(result):
     return json.dumps(result, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- the chain
+
+PAST = ("executing", "reviewing", "ui-walk", "phase-review", "closed")  # the stages after the chain
+
+
+def _step_word(d, step):
+    """(word, round or None, status) of a step: `not run` when its file is not there, else `done`, `objections`, `failed: <reason>` or the
+    other statuses as `status` says them."""
+    paths = state.phase_paths(d)
+    if not paths[step].exists():
+        return "not run", None, None
+    r = status(d, step)
+    if r["status"] == "failed":
+        return "failed: " + r["reason"], None, r["status"]
+    rnd = None
+    if step != "plan":
+        try:
+            rnd = (plan.load_premortem if step == "premortem" else plan.load_postmortem)(paths[step], "%s.md" % step)["round"]
+        except plan.PlanError:
+            pass
+    word = r["status"] if r["status"] != "done" else "objections" if r["reason"].startswith("objections") else "done"
+    return word, rnd, r["status"]
+
+
+def _part_plans(d):
+    """(the phase's plan.md frontmatter or None, [(name, frontmatter or None)]): each part's plan.md, the subphases' when the phase has more than
+    one part, else the phase's own."""
+    def load(path):
+        try:
+            return plan.load_plan(path, "plan.md")
+        except plan.PlanError:
+            return None
+    own = load(state.phase_paths(d)["plan"]) if state.phase_paths(d)["plan"].exists() else None
+    size = own.get("size") if isinstance(own, dict) and isinstance(own.get("size"), dict) else {}
+    if isinstance(size.get("parts"), int) and size["parts"] > 1:
+        return own, [(os.path.basename(str(s)), load(state.phase_paths(s)["plan"])) for s in state.subphases(d) if state.phase_paths(s)["plan"].exists()]
+    return own, [(os.path.basename(d), own)] if own is not None else []
+
+
+def chain(dir):
+    """The lines of `fwx plan status <dir>`; see the module's text. The chain is finished when the stage is `postmortem` and its status is `done`, or
+    the stage is `planning`, every part's plan is `small` (the post-mortem is skipped) and the plan's status is `done`."""
+    d = resolve(dir)
+    stage = state.last_stage(d)
+    words = {step: _step_word(d, step) for step in STEPS}
+    own, parts = _part_plans(d)
+    tags = [(p or {}).get("size", {}).get("tag") if isinstance((p or {}).get("size"), dict) else None for _, p in parts]
+    plan_done = words["plan"][2] == "done"
+    if stage in PAST:
+        head = "passed (stage %s)" % stage
+    elif stage == "postmortem" and words["postmortem"][2] == "done":
+        head = "finished (stage postmortem)"
+    elif stage == "planning" and plan_done and parts and all(t == "small" for t in tags):
+        head = "finished (stage planning)"
+    elif stage == "planning" and plan_done and parts:
+        head = "not finished: the stage is planning and the plan is not small, so the post-mortem is owed"
+    elif stage == "postmortem":
+        head = "not finished: the stage is postmortem and the post-mortem is %s" % words["postmortem"][0]
+    else:
+        head = "not finished: the stage is %s" % (stage or "not written yet")
+    out = ["chain: " + head]
+    for step in STEPS:
+        word, rnd, _ = words[step]
+        if step == "plan":
+            n = sum(len(p.get("tasks") or []) for _, p in parts if p)
+            extra = ", %d task%s" % (n, "" if n == 1 else "s") if word == "done" else ""
+        else:
+            extra = ", round %d" % rnd if rnd else ""
+        out.append("%s: %s%s" % (step, word, extra))
+    paths = state.phase_paths(d)
+    try:
+        pm = plan.load_premortem(paths["premortem"], "premortem.md") if paths["premortem"].exists() else None
+    except plan.PlanError:
+        pm = None
+    size = (own or {}).get("size") if isinstance((own or {}).get("size"), dict) else {}
+    source = (pm["size_tag"], pm["parts"]) if pm else (size["tag"], size["parts"]) if size.get("tag") and size.get("parts") else None
+    out.append("size: %s" % ("%s, %d part%s" % (source[0], source[1], "" if source[1] == 1 else "s") if source else "none"))
+    if not parts:
+        out.append("parts: none")
+    else:
+        out.append("parts (%d):" % len(parts))
+        for (name, p), tag in zip(parts, tags):
+            if p is None:
+                out.append("  %s: plan.md unreadable" % name)
+                continue
+            tasks = p.get("tasks") or []
+            out.append("  %s: %s, %d task%s%s%s" % (name, tag, len(tasks), "" if len(tasks) == 1 else "s",
+                                                 ", ui" if any(t.get("ui") for t in tasks) else "",
+                                                 ", review blocking" if any(t.get("review") == "blocking" for t in tasks) else ""))
+    return "\n".join(out) + "\n"
