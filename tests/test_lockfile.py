@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Step 3a of docs/toolchain-design.md: `forge lock` records, in config/forge.lock.json, the versions mise does not
-install (Claude Code plugins, outside skills, the npx MCP packages), and `forge versions [--md]`
-prints those and the mise tool pins together, for release notes.
+install (Claude Code plugins, outside skills, the npx MCP packages), and `forge update --check [--md]`
+(was `forge versions`) prints those and the mise tool pins together, for release notes.
 
 The world is a toy HOME and a toy checkout under /tmp, set into lib.ROOT, lib.HOME and toolchain.MANIFEST: nothing
 of this machine is read. Every number a test expects is a count of fixtures it wrote, so a lock that looked at
@@ -25,7 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
-from forge import lib, lockfile, toolchain  # noqa: E402
+from forge import cli, lib, lockfile, toolchain  # noqa: E402
 
 failures = []
 
@@ -109,6 +109,19 @@ def run(fn, *args):
 
 
 import argparse  # noqa: E402
+
+
+def versions(md=False):
+    """forge update --check [--md], through the real parser (the old `forge versions` is gone)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            code = cli.main(["update", "--check"] + (["--md"] if md else []))
+        except SystemExit as ex:
+            code = ex.code
+    return code, out.getvalue()
+
+
 code, out = run(lockfile.cmd_lock, argparse.Namespace(apply=True))
 want("lock --apply with an unparseable NOTICE: exit 1 and nothing written", (code, os.path.exists(LOCK)), (1, False))
 want("the failure names the skill", "odd" in out, True)
@@ -136,26 +149,26 @@ want("a stale gsd key dropped: up to date", (code, "up to date" in out), (0, Tru
 # that carries one (a clean lock has nothing to show), and the other rows are compared with the clean lock's.
 # Control: with rows() appending ("gsd", "gsd", lock["gsd"]) this printed
 #   FAIL versions with a legacy gsd key in the lock: no gsd row, the other rows unchanged = (False, [('gsd', 'gsd', '1.42.3')], False), want (True, [], False)
-clean_rows, clean_out = lockfile.rows(), run(lockfile.cmd_versions, argparse.Namespace(md=False))[1]
+clean_rows, clean_out = lockfile.rows(), versions()[1]
 put(LOCK, lockfile.dumps(dict(doc, gsd="1.42.3")))
 want("versions with a legacy gsd key in the lock: no gsd row, the other rows unchanged",
      (lockfile.rows() == clean_rows, [r for r in lockfile.rows() if "gsd" in r[0] + r[1]], "1.42.3" in clean_out), (True, [], False))
-code, out = run(lockfile.cmd_versions, argparse.Namespace(md=False))
+code, out = versions()
 want("versions with a legacy gsd key: the printed table is the clean one", (code, out == clean_out, "gsd" in out, "1.42.3" in out), (0, True, False, False))
-code, out = run(lockfile.cmd_versions, argparse.Namespace(md=False))
+code, out = versions()
 want("versions: tools, pip and the lock together",
      (code, "node 26.12.1" in out, "PyYAML 6.0.3" in out, "alpha@market 1.5.0" in out, "one " in out, "gsd" in out, "pkg-p 1.3.0" in out), (0, True, True, True, True, False, True))
 want("versions: a tool whose `when` is off is not listed (it is not installed)", "pipx:optional" in out, False)
 put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"], "integrations": {"agent_browser": True}}))
 lib.settings.cache_clear()
-want("versions: ... and is listed once its integration is on", "pipx:optional 1.0" in run(lockfile.cmd_versions, argparse.Namespace(md=False))[1], True)
+want("versions: ... and is listed once its integration is on", "pipx:optional 1.0" in versions()[1], True)
 put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"]}))
 lib.settings.cache_clear()
-code, out = run(lockfile.cmd_versions, argparse.Namespace(md=True))
+code, out = versions(True)
 want("versions --md: a markdown table", (code, "| node | 26.12.1 |" in out, "| alpha@market | 1.5.0 (bbbbbbb) |" in out), (0, True, True))
 if os.path.exists(LOCK):
     os.remove(LOCK)
-code, out = run(lockfile.cmd_versions, argparse.Namespace(md=False))
+code, out = versions()
 want("versions with no lock file: exit 1 naming forge lock", (code, "forge lock" in out), (1, True))
 
 for msg in failures:

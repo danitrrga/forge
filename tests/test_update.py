@@ -606,6 +606,13 @@ def cases(tmp):
     code, out, _ = w.run("update")
     want("no mise: exit 1 and NOT RUN, NOT ARMED on the tools", (code, "NOT RUN, NOT ARMED: mise is not on PATH" in line(out, "node")), (1, True))
 
+    # --check prints the pins and asks no one (the output itself is tested in test_lockfile.py); it refuses a scope, --apply, and --md alone.
+    # Control: with the refusal lines of cmd() removed these printed (0, ...) / a dry-run listing instead of the `!` line.
+    w = World(tmp, "check", doc)
+    for argv in (["update", "--check", "--apply"], ["update", "--check", "node"], ["update", "--check", "--all"], ["update", "--md"]):
+        code, out, seen = w.run(*argv)
+        want("%s: refused with a `!` line, nothing asked" % " ".join(argv), (code, out.startswith("! forge update"), [c for c in w.calls() if "latest" in c], seen["fetched"]), (1, True, [], []))
+
 
 def main():
     tmp = sandbox.mkdtemp("update-test-")

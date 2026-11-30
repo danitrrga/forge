@@ -1,6 +1,6 @@
 """config/forge.lock.json: the versions forge ships that mise does not install (docs/toolchain-design.md section 4).
 
-`forge lock` reads what is on this machine and writes the file; `forge versions [--md]` prints it next to the
+`forge lock` reads what is on this machine and writes the file; `forge update --check [--md]` prints it next to the
 pins of config/toolchain.json, for release notes. A release is a commit of both, so a newcomer gets the versions
 the maintainer runs. Three sections:
 
@@ -158,7 +158,7 @@ def rows():
 
 
 def cmd_versions(a):
-    """forge versions [--md]: the pins, one per line or as a markdown table per section. No lock file is a
+    """forge update --check [--md]: the pins, one per line or as a markdown table per section. No lock file is a
     failure: the table would read as complete without it."""
     if not os.path.exists(path()):
         print("! no config/forge.lock.json -- run forge lock --apply")

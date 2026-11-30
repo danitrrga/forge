@@ -19,8 +19,8 @@
   forge run @NAME "PROMPT"  one headless session with profile NAME; its final answer on stdout (forge/run.py)
   forge shim [--shell S] print a shell function `claude`, so that `claude @NAME` runs `forge start @NAME` (--check @NAME: the probe; forge/shim.py)
   forge lock [--apply]   config/forge.lock.json: the plugin, outside-skill and MCP package versions this machine runs
-  forge versions [--md]  those and the mise pins of config/toolchain.json, for release notes
   forge update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock
+  forge update --check [--md]  the lock and the mise pins of config/toolchain.json as they are now, for release notes (asks no one)
   forge metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
                          silent unless it wrote or has one
@@ -1977,7 +1977,7 @@ def _uninstall():
 
 # The names these commands had before the grammar of tool, object, verb. Removed, not aliased: an old name
 # refuses with one line naming the new one and runs nothing, so a script that still calls it fails loudly.
-RENAMED = {"add": "new", "launch": "start", "check-public": "lint"}
+RENAMED = {"add": "new", "launch": "start", "check-public": "lint", "versions": "update --check"}
 # `--project NAME` of these two commands is now the argument NAME, as in doctor, metrics and log. Cut, not aliased.
 PROJECT_ARGUMENT = ("sync", "uninstall")
 
@@ -2129,14 +2129,14 @@ def build_parser():
     t = sub.add_parser("lock", help="record the plugin, outside-skill and MCP package versions (a dry-run unless --apply)")
     t.add_argument("--apply", action="store_true", help="write config/forge.lock.json")
     t.set_defaults(fn=lockfile.cmd_lock)
-    t = sub.add_parser("versions", help="the toolchain pins and the lock together, for release notes")
-    t.add_argument("--md", action="store_true", help="markdown tables")
-    t.set_defaults(fn=lockfile.cmd_versions)
     t = sub.add_parser("update", help="move the toolchain entries that follow upstream (a dry-run unless --apply)")
     t.add_argument("names", nargs="*", metavar="NAME", help="entries of config/toolchain.json (a tool, or pip:NAME); none lists every one")
     t.add_argument("--all", action="store_true", help="every entry (--apply needs NAME... or --all)")
     t.add_argument("--apply", action="store_true", help="write config/toolchain.json, then run forge toolchain --fix, forge skills --apply "
                    "(when an archive changed) and forge lock --apply")
+    t.add_argument("--check", action="store_true", help="print the toolchain pins and the lock as they are, for release notes: asks upstream "
+                   "nothing and writes nothing (the dry-run above asks upstream what would move)")
+    t.add_argument("--md", action="store_true", help="with --check: markdown tables")
     t.set_defaults(fn=update.cmd)
     g = sub.add_parser("log", help="the change journal: what forge sync --apply and session start wrote")
     g.add_argument("project", nargs="?", help="this project's paths only")
