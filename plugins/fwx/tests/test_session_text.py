@@ -320,8 +320,14 @@ def main():
     # 01.3 fix g3: `wave --run --json` holds no Linear keys, so the texts take the key from step 5's filing of this session, else `none filed`, and
     # step 5 no longer files "for the part report to read back from the stage rows". Seen red at a913be9:
     #   FAIL: the report texts take a Linear key from step 5's filing, else `none filed` -> part-report.md still takes Linear keys from the run's json; part-report.md has no `none filed`; template Outside does not name step 5's filing; step 5 says the report reads outside items back from stage rows
+    # PR 296: `wave --run --json`'s `outside` now holds every executor item with its Linear key in `issue` (null when none), so the texts read an
+    # executor's key from `outside[].issue`; only the reviewer's large items (`findings.outside`) still take theirs from step 5's `filed:` entries.
+    # Seen red on the texts before this change (they said an `outside` item holds no key):
+    #   FAIL: the report texts take a Linear key from step 5's filing, else `none filed` -> part-report.md does not read an outside item's `issue`; template Outside does not name `issue`
     def linear_key_problems(rep, tmpl, step5):
         return (["part-report.md still takes Linear keys from the run's json"] if "their Linear keys" in rep else []) + (
+            ["part-report.md does not read an outside item's `issue`"] if "`issue`" not in rep else []) + (
+            ["template Outside does not name `issue`"] if "`issue`" not in tmpl.split("## Outside")[-1].split("## Evidence")[0] else []) + (
             ["part-report.md has no `none filed`"] if "none filed" not in rep else []) + (
             ["part-report.md does not name step 5's filing"] if "step 5" not in rep else []) + (
             ["template Outside does not name step 5's filing"] if "step 5" not in tmpl.split("## Outside")[-1].split("## Evidence")[0] else []) + (
@@ -329,7 +335,7 @@ def main():
     check("the report texts take a Linear key from step 5's filing, else `none filed`", not linear_key_problems(rep_ref, template, step(skill, 5)),
           "; ".join(linear_key_problems(rep_ref, template, step(skill, 5))))
     check("control: texts that read Linear keys from the run's json are caught",
-          len(linear_key_problems("take their Linear keys from it", "## Outside\n## Evidence", "because the part report reads them back from the stage rows")) == 5)
+          len(linear_key_problems("take their Linear keys from it", "## Outside\n## Evidence", "because the part report reads them back from the stage rows")) == 7)
 
     # r1-F1 (fix-1): a Linear key filed at step 5 must survive into a later session (a resume, the close's PR body), so step 5 records each as
     # `filed: <where> - <KEY>` in its stage row's `--why` and the report texts read the key from those rows. Seen red before the fix:
