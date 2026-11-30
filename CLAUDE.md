@@ -13,6 +13,7 @@ bin/forge            the one entry point
 forge/               the engine: lib, cli, sync, hooks, mcp, memory, skills, publish, ui (the terminal look)
 scripts/sync/        the generators, each derives its root from __file__; scripts/metrics/ harness metrics
 scripts/bench/       skill-bench, its tasks in benchmarks/skill-bench/ (the one public directory of benchmarks/)
+scripts/maintenance/ prune_worktrees.py: removes the worktrees whose PR merged; a user systemd timer runs it hourly with --apply; exit 77 when Orca is closed
 hooks/               the shared hooks that user-scope settings point at, with their tests
 examples/            what `forge init` copies for a new user (forge.json, AGENT-SYSTEM.md, ...)
 plugins/fwx/         the agentic-workflow framework (a Claude Code plugin and the `fwx` CLI), with its own README; its suite is the
