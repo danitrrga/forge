@@ -6,6 +6,9 @@
 Plain Python, no network: reads the checkout it sits in (`python3 tests/test_prototype_text.py [ROOT]` reads another tree). Each pin has a control
 on a copy of the text with the pinned thing changed.
 
+Review fix (the old demo.md said "Check each state at each width yourself"):
+  FAIL: demo.md has a Settle section naming the manifest, frame mode, the Orca capture and the chat folder -> 'each state at each width' in '## Settle'
+
 Seen red on the tree before the lane (no shell, no Settle, no UI section, no waiver):
   FAIL: templates/settled-page.html is there and has its manifest, frame mode and state listener -> templates/settled-page.html is missing
   FAIL: demo.md has a Settle section naming the manifest, frame mode, the Orca capture and the chat folder -> no '## Settle'
@@ -53,14 +56,15 @@ def shell_problems(html):
     return ([] if ok else ["settled-manifest has no state or no width"]) + ["no '%s'" % w for w in ("frame", "hashchange", "settled:state") if w not in html]
 
 
-def words_problems(text, heading, words):
+def words_problems(text, heading, words, banned=()):
     body = section(text, heading) if text else None
     if body is None:
         return ["no '## %s'" % heading]
-    return ["no '%s' in '## %s'" % (w, heading) for w in words if w not in body]
+    return ["no '%s' in '## %s'" % (w, heading) for w in words if w not in body] + ["'%s' in '## %s'" % (w, heading) for w in banned if w in body]
 
 
 DEMO = ("settled-manifest", "?frame=1", "orca screenshot", "ORCA_CHAT_SCRATCH_DIR", "orca-chat-visuals")
+DEMO_BANNED = ("every state at every width", "each state at each width")  # captures are taken on demand, not n x m at settle (the ruling)
 EXECUTOR = ("pixel-level", "assumptions", "could_not_run", "status: question", "not a pixel diff")
 
 
@@ -70,7 +74,7 @@ def context_problems(text):
 
 
 for name, got in (("templates/settled-page.html is there and has its manifest, frame mode and state listener", shell_problems(read("templates", "settled-page.html"))),
-                  ("demo.md has a Settle section naming the manifest, frame mode, the Orca capture and the chat folder", words_problems(read("agents", "demo.md"), "Settle", DEMO)),
+                  ("demo.md has a Settle section naming the manifest, frame mode, the Orca capture and the chat folder", words_problems(read("agents", "demo.md"), "Settle", DEMO, DEMO_BANNED)),
                   ("executor.md says what a UI task is held to", words_problems(read("agents", "executor.md"), "A UI task", EXECUTOR)),
                   ("the context.md template names the none: waiver", context_problems(read("templates", "phase", "context.md")))):
     check(name, not got, "; ".join(got))
@@ -87,6 +91,7 @@ GOOD_DEMO = "## Settle\n" + " ".join(DEMO) + "\n## Return\nx\n"
 check("control: the good demo toy passes", words_problems(GOOD_DEMO, "Settle", DEMO) == [])
 check("control: a demo with no Orca capture fails", words_problems(GOOD_DEMO.replace("orca screenshot", ""), "Settle", DEMO) != [])
 check("control: a word that is only outside the section fails", words_problems(GOOD_DEMO.replace("## Return\nx", "## Return\norca screenshot").replace("orca screenshot ", "", 1), "Settle", DEMO) != [])
+check("control: a demo that checks each state at each width fails", words_problems(GOOD_DEMO.replace("## Return", "Check each state at each width.\n## Return"), "Settle", DEMO, DEMO_BANNED) != [])
 GOOD_EXEC = "## A UI task\n" + " ".join(EXECUTOR) + "\n## Fixing\nx\n"
 check("control: the good executor toy passes", words_problems(GOOD_EXEC, "A UI task", EXECUTOR) == [])
 check("control: an executor with no honesty clause fails", words_problems(GOOD_EXEC.replace("not a pixel diff", ""), "A UI task", EXECUTOR) != [])

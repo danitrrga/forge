@@ -42,6 +42,9 @@ seen red:
   UI reference dropped:                   FAIL: ui reference: ACCEPTANCE gives the settled page's absolute path: ACCEPTANCE 'none: a UI task carries no test
   settled page left relative:             FAIL: ui reference: ACCEPTANCE gives the settled page's absolute path: ACCEPTANCE "Approved UI (the owner's words and the s
   no page and no waiver, no question:     FAIL: ui with no page: ACCEPTANCE says to return status question: ACCEPTANCE "Approved UI (the owner's words and the s
+  a waiver needs no screen:               FAIL: ui with a bare waiver (no screen named): ACCEPTANCE still says to return status question: ACCEPTANCE "Approved UI (the o
+  a URL joined to the phase folder:       FAIL: ui with URLs: a URL ending in .html is left as it is: ACCEPTANCE "Approved UI (the owner's words and the settled pages of th
+  a placeholder read as a page:           FAIL: ui with a placeholder: it is not read as a page (question, and its path is not given): ACCEPTANCE "Approved UI (the o
   UI task without its sentence:           FAIL: ui: the brief says a UI task carries no test: ACCEPTANCE 'none\n\n' VERIFY 'none\n\n'
   previous report left out:               FAIL: module: a relaunch puts the previous report in CONTEXT: rc 0, CONTEXT '- context.md: /tmp/tmp7e20r4ij/co
   severity not checked:                   FAIL: fix: a severity that is not low, medium or high: exit: got 0, want 2
@@ -262,12 +265,29 @@ def case_ui_reference(R, S):
     a, sc = acceptance("ui reference", "- demo/settled/home.html (the home screen)")
     S.ok("ui reference: ACCEPTANCE gives the settled page's absolute path", os.path.join(sc.phase, "demo", "settled", "home.html") in a, "ACCEPTANCE %r" % a)
     S.ok("ui reference: ACCEPTANCE says exact is pixel-level", "pixel-level" in a, "ACCEPTANCE %r" % a)
-    S.ok("ui reference: a page asks for no question", "status: question" not in a, "ACCEPTANCE %r" % a)
+    S.ok("ui reference: a page asks for no unconditional question", "names no settled page and no waived screen: stop" not in a, "ACCEPTANCE %r" % a)
     a, _ = acceptance("ui with no page", "<Paths to the settled pages.>")
-    S.ok("ui with no page: ACCEPTANCE says to return status question", "status: question" in a, "ACCEPTANCE %r" % a)
-    a, _ = acceptance("ui with a waiver", "none: the owner said the logo needs no prototype")
+    S.ok("ui with no page: ACCEPTANCE says to return status question", "names no settled page and no waived screen: stop" in a, "ACCEPTANCE %r" % a)
+    # An unfilled placeholder is not a page: a multi-line one that holds a path-like token is skipped whole.
+    a, _ = acceptance("ui with a placeholder", "<Paths to the settled pages, as `demo/settled/home.html`,\nor a line `none: <screen>: <his words>`.>")
+    S.ok("ui with a placeholder: it is not read as a page (question, and its path is not given)", "names no settled page and no waived screen: stop" in a
+         and "home.html" not in a, "ACCEPTANCE %r" % a)
+    # A waiver names its screen and does not silence the backstop for another: one that names none does not count.
+    a, _ = acceptance("ui with a bare waiver", "none: the owner said the logo needs no prototype")
+    S.ok("ui with a bare waiver (no screen named): ACCEPTANCE still says to return status question", "names no settled page and no waived screen: stop" in a,
+         "ACCEPTANCE %r" % a)
+    a, _ = acceptance("ui with a waiver", "none: logo: the owner said the logo needs no prototype")
     S.ok("ui with a waiver: ACCEPTANCE quotes it", "the logo needs no prototype" in a, "ACCEPTANCE %r" % a)
-    S.ok("ui with a waiver: ACCEPTANCE does not say question", "status: question" not in a, "ACCEPTANCE %r" % a)
+    S.ok("ui with a waiver: ACCEPTANCE does not stop unconditionally", "names no settled page and no waived screen: stop" not in a, "ACCEPTANCE %r" % a)
+    S.ok("ui with a waiver: another screen with no page nor waiver of its own still returns status question",
+         "neither a settled page above nor named by a `none: <screen>: <his words>` line, stop and report `status: question`" in a, "ACCEPTANCE %r" % a)
+    a, _ = acceptance("ui with a page and a waiver", "- demo/settled/home.html\nnone: logo: no prototype needed")
+    S.ok("ui with a page and a waiver: the conditional question stays", "neither a settled page above" in a, "ACCEPTANCE %r" % a)
+    # Only a relative path is made absolute: a URL passes unchanged.
+    a, sc = acceptance("ui with URLs", "- http://localhost:5000/settled/home.html\n- file:///srv/ui/home.html\n- demo/settled/rel.html")
+    S.ok("ui with URLs: a URL ending in .html is left as it is", "http://localhost:5000/settled/home.html" in a and "file:///srv/ui/home.html" in a
+         and sc.phase + "/http" not in a and sc.phase + "/file" not in a, "ACCEPTANCE %r" % a)
+    S.ok("ui with URLs: the relative path is still made absolute", os.path.join(sc.phase, "demo", "settled", "rel.html") in a, "ACCEPTANCE %r" % a)
 
 
 def case_module(R, S):
@@ -541,6 +561,10 @@ MUTANTS = [
     ("UI reference dropped", case_ui_reference, B, '(_ui_reference(facts) if facts["ui"] else [])', "[]", "ACCEPTANCE gives the settled page's absolute path"),
     ("settled page left relative", case_ui_reference, B, "else os.path.join(folder, m.group(0))", "else m.group(0)", "ACCEPTANCE gives the settled page's absolute path"),
     ("no page and no waiver, no question", case_ui_reference, B, "    if not page and not waiver:", "    if False:", "ACCEPTANCE says to return status question"),
+    ("a waiver needs no screen", case_ui_reference, B, 'WAIVER = re.compile(r"^[-*\\s]*none:\\s*[^:\\s][^:]*:\\s*\\S", re.I)', 'WAIVER = re.compile(r"^[-*\\s]*none:", re.I)',
+     "ui with a bare waiver (no screen named)"),
+    ("a URL joined to the phase folder", case_ui_reference, B, '"://" in m.group(0) or os.path.isabs', "os.path.isabs", "a URL ending in .html is left as it is"),
+    ("a placeholder read as a page", case_ui_reference, B, 'if skipping or x.lstrip().startswith("<"):', "if False:", "it is not read as a page"),
     ("brief.missing not asked", case_refused, P, "        problems += brief.missing(facts)", "        problems += []",
      "a CONTEXT file that is not there: exit"),
     ("empty VERIFY not refused", case_module, B, "        if not _verify(facts):", "        if False:", "a non-UI task with no tests misses"),
