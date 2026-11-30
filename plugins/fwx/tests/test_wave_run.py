@@ -200,6 +200,7 @@ class World:
     def stop(self):
         for p in self.procs:
             if p.poll() is None:
+                helpers.deliberate_kill("test_wave_run")
                 p.kill()
                 p.wait()
 

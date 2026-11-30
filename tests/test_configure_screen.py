@@ -101,6 +101,7 @@ def run_screen(w, args, keys=b"", answer=None, wait_after_keys=0.0):
             elif p.poll() is not None:
                 break
         else:
+            sandbox.deliberate_kill("test_configure_screen")
             p.kill()
         try:
             code = p.wait(timeout=30)

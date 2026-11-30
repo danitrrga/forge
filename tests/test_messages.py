@@ -221,6 +221,7 @@ class Ctx:
         open(self.term_log + ".release", "w").close()  # a fake terminal that is still waiting ends now
         for p in self.pids:
             if p.poll() is None:
+                sandbox.deliberate_kill("test_messages")
                 p.kill()
             p.wait()
 

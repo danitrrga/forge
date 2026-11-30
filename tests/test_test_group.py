@@ -371,6 +371,7 @@ def killed_runner(sig, jobs="2"):
         try:
             out, err = runner.communicate(timeout=30)
         except subprocess.TimeoutExpired:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             out, err = runner.communicate()
             err += " [the runner did not exit within 30 s of the signal]"
@@ -380,6 +381,7 @@ def killed_runner(sig, jobs="2"):
             if alive(p):
                 os.kill(p, signal.SIGKILL)
         if runner.poll() is None:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             runner.wait()
         for pipe in (runner.stdout, runner.stderr):
@@ -581,12 +583,14 @@ def interrupted(jobs):
         try:
             out, err = runner.communicate(timeout=60)
         except subprocess.TimeoutExpired:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             out, err = runner.communicate()
             err += " [the runner did not exit within 60 s of the signal]"
         return runner.returncode, sorted(os.listdir(d)), err
     finally:
         if runner.poll() is None:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             runner.wait()
         for pipe in (runner.stdout, runner.stderr):
@@ -752,6 +756,7 @@ os.killpg(p.pid, signal.SIGINT)
 try:
     p.wait(timeout=4)
 except subprocess.TimeoutExpired:
+    sandbox.deliberate_kill("test_test_group")
     os.killpg(p.pid, signal.SIGKILL)
     p.wait()
 dt = time.monotonic() - t0

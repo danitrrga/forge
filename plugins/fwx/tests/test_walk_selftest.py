@@ -162,6 +162,7 @@ class Scene(W.Scene):
         W.Scene.stop(self)
         for p in (open(self.leak).read().split() if os.path.exists(self.leak) else []):
             try:
+                helpers.deliberate_kill("test_walk_selftest")
                 os.kill(int(p), 9)
             except OSError:
                 pass

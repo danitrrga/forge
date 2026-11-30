@@ -215,6 +215,7 @@ def case_timeout(R, S):
             break
         time.sleep(0.1)
     if alive and pid:
+        helpers.deliberate_kill("test_worktree_setup")
         os.kill(pid, 9)
     S.ok("timeout: no process is left (pid %s)" % pid, not alive)
     S.ok("timeout: the commands after it did not run", not sc.has("deps/after"))
@@ -438,6 +439,7 @@ def case_detached_child(R, S):
     S.ok("detached child: its pid was written", pid is not None)
     gone = pid is not None and _gone(pid)
     if not gone and pid:
+        helpers.deliberate_kill("test_worktree_setup")
         os.kill(pid, 9)
     S.ok("detached child: no process is left (pid %s)" % pid, gone)
 
@@ -726,6 +728,7 @@ def case_gaps(R, S):
         done = "timed out: the command waited for its stdin"
     finally:
         if p.poll() is None:
+            helpers.deliberate_kill("test_worktree_setup")
             p.kill()
             p.wait()
         for pipe in (p.stdin, p.stdout, p.stderr):
@@ -802,6 +805,7 @@ def case_gaps(R, S):
     pid = int(open(pidfile).read().strip()) if os.path.exists(pidfile) else None
     gone = pid is not None and _gone(pid)
     if not gone and pid:
+        helpers.deliberate_kill("test_worktree_setup")
         os.kill(pid, 9)
     S.ok("a command that exits by itself and leaves a same-group child: no process is left (pid %s)" % pid, gone)
 

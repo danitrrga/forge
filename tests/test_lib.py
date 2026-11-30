@@ -1349,6 +1349,7 @@ def main():
             failures.append("lock taken while another process held it")
     except TimeoutError:
         pass
+    sandbox.deliberate_kill("test_lib")
     held.kill()
     held.wait()
     with lib.lock(timeout=2):

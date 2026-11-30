@@ -460,6 +460,7 @@ def cases(mutate=None):
                  (124, True, True, True, True))
         finally:
             if grand and alive(grand):
+                sandbox.deliberate_kill("test_run")
                 os.kill(grand, signal.SIGKILL)
         # the deadline holds when the child ends between two looks: POLL is 3 s here, the child ends after 1.5 s, --timeout is 1
         code, so, se, d = with_poll(3, lambda: run(["@toy-b", "hi", "--timeout", "1"], extra=dict(FAKE_MODE="hang", FAKE_SLEEP="1.5")))
@@ -483,6 +484,7 @@ def cases(mutate=None):
             for pid in (proc and proc.pid, (jload(read(out) or "") or {}).get("pid")):
                 if pid and alive(pid):
                     with contextlib.suppress(ProcessLookupError):  # the child may end between alive() and the kill (seen on CI)
+                        sandbox.deliberate_kill("test_run")
                         os.kill(pid, signal.SIGKILL)
             if proc:
                 proc.wait()
@@ -505,6 +507,7 @@ def cases(mutate=None):
             for pid in (proc and proc.pid, (jload(read(out) or "") or {}).get("pid")):
                 if pid and alive(pid):
                     with contextlib.suppress(ProcessLookupError):  # the child may end between alive() and the kill (seen on CI)
+                        sandbox.deliberate_kill("test_run")
                         os.kill(pid, signal.SIGKILL)
             if proc:
                 proc.wait()
@@ -517,6 +520,7 @@ def cases(mutate=None):
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 wait_for(lambda: jload(read(out) or "") is not None, 15)
                 pid = (jload(read(out) or "") or {}).get("pid")
+                sandbox.deliberate_kill("test_run")
                 os.kill(proc.pid, signal.SIGKILL)
                 proc.wait()
                 # 30 s, not 5: the kernel delivers the parent-death signal at once, but on a loaded CI runner the child may wait that long to be
@@ -526,6 +530,7 @@ def cases(mutate=None):
             finally:
                 if pid and alive(pid):
                     with contextlib.suppress(ProcessLookupError):  # the child may end between alive() and the kill (seen on CI)
+                        sandbox.deliberate_kill("test_run")
                         os.kill(pid, signal.SIGKILL)
         else:
             NOT_ARMED.add("the parent-death case needs Linux (prctl PR_SET_PDEATHSIG)")
