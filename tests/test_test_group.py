@@ -675,6 +675,10 @@ RETRY = ('import os, signal, sys\n'
 KILL = 'os.kill(os.getpid(), signal.SIGKILL)'
 FAIL_RC9 = 'print("FAIL: the grandchild died: rc=-9"); sys.exit(1)'
 FAIL_SIG = 'print("child returned -SIGKILL"); sys.exit(1)'
+# The other ways the suites print a child's SIGKILL (seen in one run of test_walk under load, and in the 08/09 gate logs):
+FAIL_RC9_SPACE = 'print("FAIL: ab guard: up armed: rc -9: "); sys.exit(1)'
+FAIL_GOT9 = 'print("FAIL: arm-control functional plant: exit: got -9, want 0"); sys.exit(1)'
+FAIL_EXIT9 = 'print("FAIL: test_new: git add -A (exit -9)"); sys.exit(1)'
 ASSERT = 'print("FAIL: the broken case"); sys.exit(1)'
 for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no group, --jobs 2", ("--jobs", "2"), "test_%s.py"),
                           ("forge test fwx", ("fwx", "--jobs", "2"), "tests/test_%s.py")):
@@ -683,6 +687,11 @@ for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no grou
             ("killed by SIGKILL on run 1, green on run 2", "if n == 0:\n    %s" % KILL, 0, 2, "killed by SIGKILL"),
             ("prints rc=-9 and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_RC9, 0, 2, "rc=-9"),
             ("prints -SIGKILL and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_SIG, 0, 2, "-SIGKILL"),
+            ("prints `rc` space `-9` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_RC9_SPACE, 0, 2, "rc -9"),
+            ("prints `exit: got -9` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_GOT9, 0, 2, "got -9"),
+            ("prints `(exit -9)` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_EXIT9, 0, 2, "exit -9"),
+            ("prints `rc` space `-90`, not a signal, and exits 1", 'print("FAIL: x: rc -90"); sys.exit(1)', 1, 1, None),
+            ("prints `exit 9`, not a signal, and exits 1", 'print("FAIL: x: exit 9"); sys.exit(1)', 1, 1, None),
             ("killed by SIGKILL on both runs", KILL, 1, 2, None),
             ("prints rc=-9 and exits 1 on both runs", FAIL_RC9, 1, 2, None),
             ("a plain assertion failure", ASSERT, 1, 1, None),
