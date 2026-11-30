@@ -780,6 +780,13 @@ def main():
     check("stage-commands.md names every stage of the session machine", len(machine_stages) >= 10 and not missing_stages(stage_text), "missing %s" % missing_stages(stage_text))
     check("control: a table without the phase-review row is caught", missing_stages(stage_text.replace("`phase-review`", "")) == ["phase-review"])
 
+    # A discuss started and not yet frozen has no stage (`stage` null in `fwx phase list --json`); catch-up read it as a stage the table does not list.
+    # Seen red on the table before the row (PR 305 review): FAIL: stage-commands.md has a row for a phase with no stage yet -> no row `no stage yet` naming /fwx:discuss
+    def no_stage_problems(text):
+        return [] if re.search(r"^\|\s*no stage yet[^|\n]*\|[^\n]*/fwx:discuss", text, re.M) else ["no row `no stage yet` naming /fwx:discuss"]
+    check("stage-commands.md has a row for a phase with no stage yet", not no_stage_problems(stage_text), "; ".join(no_stage_problems(stage_text)))
+    check("control: a table without the no-stage row is caught", no_stage_problems(re.sub(r"^\|\s*no stage yet[^\n]*\n", "", stage_text, flags=re.M)) != [])
+
     def finished_problems(text):
         return [w for w in ("fwx plan status <phase folder> postmortem", "fwx plan status <phase folder> plan", "size.tag: small", "/fwx:premortem", "/fwx:execute") if w not in text]
     check("stage-commands.md tells a finished chain with `fwx plan status` and names both commands", not finished_problems(stage_text), "missing %s" % finished_problems(stage_text))

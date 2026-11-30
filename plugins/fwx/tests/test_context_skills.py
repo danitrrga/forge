@@ -110,15 +110,16 @@ if catch_up:
     # copy: a copy named `/fwx:discuss` for every phase and a fresh session at a finished chain was sent to a command that refuses it. Seen red on the
     # text before (the sentence "Resuming one specific prior phase is the owner's `/fwx:discuss`" and no Next-move line):
     #   FAIL: catch-up's Next move names the command to type from the stage table -> no match for 'stage-commands\.md'
-    #   FAIL: catch-up's Next move says the finished chain gets the stop's command, not the discuss -> no match for 'finished'
-    #   FAIL: catch-up names the command and does not run it -> no match for 'name it and do not run it'
+        #   FAIL: catch-up names the command and does not run it -> no match for 'name it and do not run it'
     #   FAIL: catch-up step 1 hands resuming to the owner's typed command -> no match for "owner's typed command"
     #   FAIL: catch-up's header lists the next-command sentence -> no match for 'next-command sentence'
     #   FAIL: NOTICE lists the next-command sentence -> no match for 'next-command sentence'
     nm = re.search(r"^- \*\*Next move\.\*\*.*?(?=^- \*\*|\Z)", catch_up, re.S | re.M)
     nxt = nm.group(0) if nm else ""
     must("catch-up's Next move names the command to type from the stage table", nxt, r"stage-commands\.md")
-    must("catch-up's Next move says the finished chain gets the stop's command, not the discuss", nxt, r"finished")
+        # PR 305 review: `finished` alone matched any word; the pattern is the clause that sends a phase waiting at the stop away from the discuss. Seen red with
+    # the clause cut from the text: FAIL: catch-up's Next move tells a finished chain (waiting at the stop) from one still being checked -> no match for 'chain is finished.*waiting at the stop'
+    must("catch-up's Next move tells a finished chain (waiting at the stop) from one still being checked", nxt, r"chain is finished[^.]*waiting at the stop[^.]*still being checked")
     must("catch-up names the command and does not run it", nxt, r"name it and do not run it")
     must("catch-up step 1 hands resuming to the owner's typed command", step(catch_up, 1), r"owner's typed command")
     must_not("catch-up holds no stage table of its own", nxt, r"/fwx:(?:premortem|execute)", "`planning`: `/fwx:premortem`")
