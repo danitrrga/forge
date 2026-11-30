@@ -637,6 +637,7 @@ def case_resume(root, S):
     while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
         time.sleep(0.1)
     S.eq("resume: the first run started T1", units(w), ["T1"])
+    helpers.deliberate_kill("resume case")
     p.kill()
     p.wait()
     run = w.runs()[0] if w.runs() else ""
@@ -875,6 +876,7 @@ def case_terminal_resume(root, S):
         end = time.time() + 20
         while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
             time.sleep(0.1)
+        helpers.deliberate_kill("edit case")
         os.killpg(p.pid, signal.SIGKILL)  # the whole group: a fake orca of the run still in flight would save its stale state.json after the edit below
         p.wait()
         run = w.runs()[0] if w.runs() else ""
@@ -1171,6 +1173,7 @@ def start_run(w, root, *flags, **env):
 
 
 def kill_group(p):
+    helpers.deliberate_kill("kill_group")
     try:
         os.killpg(p.pid, signal.SIGKILL)  # the whole group: a fake orca call in flight would save a stale state.json after it
     except ProcessLookupError:

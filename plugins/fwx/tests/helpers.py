@@ -78,6 +78,12 @@ _ports = []  # the reservations of this process, held until it ends
 PORT_LOW, PORT_HIGH = 12000, 32000  # below Linux's ephemeral range (32768 and up): outgoing connections and `bind(0)` never land here
 
 
+def deliberate_kill(where):
+    """Say, on stdout, that this test kills a process on purpose (a hang it checks for): forge test's rerun of a file that a system SIGKILL
+    cut (forge/testgroup.py `killed`) ignores the -9 texts of a file that printed this line."""
+    print("DELIBERATE-KILL: %s" % where, flush=True)
+
+
 def free_port():
     """A local TCP port that nothing listens on and that no other process of the test run is given. The port is picked at random
     below the ephemeral range and claimed under a name in the abstract Unix socket namespace (kernel-wide, no file, released when
