@@ -1361,7 +1361,9 @@ def a_registration_as_master(w, master_cli):
     mw = World("master", projects_dir=False)  # the base world: master's cli.py, and a forge.json with no projects_dir
     try:
         with open(os.path.join(mw.root, "forge", "cli.py"), "w", encoding="utf-8") as fh:
-            fh.write(master_cli)
+            # lib.journal is gone (forge log with it): the base cli.py would call it, and the journal is not what is compared here.
+            # Red without this: the base side exits 1 with `AttributeError: module 'forge.lib' has no attribute 'journal'` (7 FAIL lines).
+            fh.write(master_cli.replace("    lib.journal(lines, cmd, step)\n", ""))
         runs_m, man_m = registration_run(mw)
         runs_w, man_w = registration_run(w)
         fm = read_json(mw.path("config", "forge.json"))
