@@ -1,0 +1,62 @@
+---
+name: premortem
+description: Closes the discussion and runs the checks before any code is written: freeze, pre-mortem, plan and post-mortem one after the other, then a hard stop for the owner. Use only when the owner types /fwx:premortem.
+argument-hint: "[phase folder] [model: <name>] [--unattended]"
+disable-model-invocation: true
+---
+<!-- referent: pstack plugins/pstack/skills/thermos/SKILL.md @36885ea (one agent per step, waited for) and plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) -->
+<!-- Differs from the referents: the steps are the phase's stage rows, run in one conversation with no owner question between them; the agent reads its own brief, so the brief never enters this conversation; the model comes from the project's configuration unless the owner names another, and then a Claude model is the launch's model and another provider's runs through Orca; the chain ends in a stop that only his typed `/fwx:execute` passes. -->
+
+The owner typed `/fwx:premortem`: that is his sign-off of the discuss. Carry the phase from here to the stop alone, with `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` (read it first: who speaks, agents, stages, questions, ownership, back to the discuss). You write no code, and the owner is asked nothing until the stop.
+
+Your argument is `$ARGUMENTS`: a phase folder (absolute path) or empty, and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
+
+## Where you are
+
+Run `fwx session --json`; a path in `$ARGUMENTS` is the phase. With no path and exactly one open phase, that is it; with none or several, list `candidates` as a numbered question. Read the last `stage` rows of the phase's `audit.tsv` (`grep -P '\tstage\t' <folder>/audit.tsv | tail -4`), then `context.md`, `decisions.tsv` and the frontmatter of `plan.md` if it exists. Redo nothing: the last row says where to go on, and the status of a step (`fwx plan status`, below) says whether it finished.
+
+- `discuss` (or none): step 1. `premortem`: step 2. `planning`: step 3. `postmortem`: step 4.
+- The chain is finished (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says how to tell): step 5, the stop again.
+- An `executing` row anywhere in the phase or its parts: the checks are past. Say `/fwx:execute` continues it and stop.
+- `closed` or `cancelled`: say so and stop.
+
+The last row is already written, so skip the "Stage ..." sentence of the step you resume at (the table refuses a stage after itself).
+
+## The launch of a critique or the plan
+
+Steps 2, 3 and 4 launch one agent the same way; `<step>` is `premortem`, `plan` or `postmortem`.
+
+1. `fwx plan brief <dir> <step> --head` prints `{agent, model, round}`. Exit 1: the phase is not ready; exit 2: the folder or the configuration cannot be used. Tell the owner the message and stop.
+2. Launch `Agent` with that `agent` as `subagent_type` and that `model`, unchanged: the owner set the model for this size of work, and a default from elsewhere in the session does not replace it (his `model: <name>` replaces it, for a critique). The prompt is "Run `fwx plan brief <dir> <step>` and follow it." with `--unattended` added if it applies (and `--diff <base>..<branch>` for a post-mortem of a job that came back), then "Write in <language>." A launch returns at once: wait for the completion notice before step 3. If the launch fails or the agent returns an error, launch it once more the same way.
+3. `fwx plan status <dir> <step>` (with `--unattended` if it applies) prints `{status, reason, phase_dir}`. On `failed`, launch the agent once more the same way and run the status again; a second `failed` is told to the owner as it is, and you stop. The first word of `reason` is the verdict of a critique (`ok`, `objections`, `back-to-discuss`); a `back-to-discuss` carries the critique's sentence after the colon.
+
+## 1. Close the discussion
+
+Stage `discuss` is already the phase's; write no row.
+
+1. When `Surfaces` of the draft `context.md` lists `ui`, and before anything else:
+
+   > Before closing the discussion, check that every screen, component or flow the work changes has a settled page listed under `## Approved UI` in `context.md` (a path under `demo/settled/`), or a line `none: <his words>` that names it. If one has neither, do not start the chain and write no stage: tell him in plain words which screen has no settled prototype, and that the discussion goes on with it (`/fwx:discuss`). His typing `/fwx:premortem` does not waive it; only a sentence of his naming the screen does, and you record it as that `none:` line.
+
+2. **Demo in the app.** With UI and `verdict_command` (`fwx discuss --json`), launch `demo` (`models.demo.normal`) to run it in the app; a UI change goes back to the discuss.
+3. **Freeze.** Rewrite the discuss's draft `context.md` as final, with the sections of `${CLAUDE_PLUGIN_ROOT}/templates/phase/context.md` and the `Approved UI` its demos settled. `decisions.tsv` is already complete.
+4. **The claim check.** Launch one `researcher` (`models.researcher.normal`) in the background with the absolute paths of `context.md` and `decisions.tsv`: it checks every claim in them against the code and the documents and lists who and what the change touches (callers, documents, other phases, rules, ADRs). It runs while the next steps do; read its summary at the stop.
+
+## 2. Pre-mortem
+
+Stage `premortem`. The pre-mortem always runs. Launch it as above, with `<step>` `premortem`. The status:
+
+- `failed`: say so and stop. `back-to-discuss`: Back to the discuss of `orchestrating.md`.
+- `ok` or `objections`: step 3. The objections are not asked now: the planner addresses them, and the stop shows them.
+
+## 3. Plan
+
+Stage `planning`. Launch the planner (`<step>` `plan`). The planner writes one `plan.md` per part, sets `size.tag`, and a planner that finds the intent misread writes no `plan.md` and replies `back-to-discuss` with its sentence: Back to the discuss, with that sentence as the reason. Otherwise run `fwx plan lint <dir>`: on exit 1 with `plan.md: file: missing`, launch once more and check again; on any other exit 1, `SendMessage` its output to the same agent, once, as the errors to fix before it replies as before, and wait for its notice. Then the status as above.
+
+## 4. Post-mortem
+
+Read `size.tag` in the first lines of the frontmatter of each part's `plan.md` (`head -5`): when every part is `small` the post-mortem is skipped, because the planner's own checks stood in for it, and you go on to step 5 with no stage `postmortem` (`fwx wave run` still stops a small plan that has no post-mortem and no `security_review`); the owner can ask for one anyway. A job that came back from the factory runs it even when the plan is `small`, with `--diff <base>..<branch>` (`skills/execute/references/factory-return.md`). Otherwise: stage `postmortem`, launch it (`<step>` `postmortem`). `failed`: say so and stop. `back-to-discuss`: Back to the discuss. Read only the frontmatter and `## Findings` of `postmortem.md`.
+
+## 5. The stop
+
+Read `${CLAUDE_PLUGIN_ROOT}/skills/premortem/references/stop.md` and do what it says: you end your turn there, and only the owner's typed `/fwx:execute` goes on.
