@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- referent: none, own text. The shell of a settled prototype (the `demo` agent, `## Settle`): plumbing only, no design. Copy it to
+     demo/settled/<name>.html of the phase, then: put the prototype in #proto, list its states and widths in #settled-manifest.
+     Open with no parameters: buttons switch the state and the width, and the prototype shows in an iframe of exactly that width, so media
+     queries fire as at the real width. `?frame=1#state=<id>` is the prototype alone, which is what a capture and a build comparison load.
+     The prototype shows a state by reading document.documentElement.dataset.state (CSS `[data-state=empty] .x`), and a script of its own
+     listens to `settled:state` on window. No network, no build step. -->
+<title>Settled page: NAME</title>
+<div id="shell" hidden>
+  <div id="states"></div>
+  <div id="widths"></div>
+  <iframe id="view" title="the prototype"></iframe>
+</div>
+<main id="proto" hidden>
+  <!-- the prototype: the app's own tokens and real content, every state in the manifest -->
+</main>
+<script type="application/json" id="settled-manifest">
+{"name": "NAME",
+ "states": [{"id": "default", "label": "Default"}],
+ "widths": [{"w": 1309, "h": 818}, {"w": 390, "h": 844}]}
+</script>
+<script>
+(function () {
+  var manifest = JSON.parse(document.getElementById("settled-manifest").textContent);
+  var first = manifest.states[0].id;
+  function stateOf(hash) { return hash.replace(/^#state=/, "") || first; }
+  if (new URLSearchParams(location.search).get("frame") === "1") {
+    document.getElementById("proto").hidden = false;
+    var show = function () {
+      document.documentElement.dataset.state = stateOf(location.hash);
+      window.dispatchEvent(new Event("settled:state"));
+    };
+    window.addEventListener("hashchange", show);
+    show();
+    return;
+  }
+  document.getElementById("shell").hidden = false;
+  var view = document.getElementById("view");
+  var state = stateOf(location.hash), size = manifest.widths[0];
+  function draw() {
+    view.width = size.w;
+    view.height = size.h;
+    view.src = location.pathname + "?frame=1#state=" + state;
+  }
+  function buttons(box, items, label, pick) {
+    items.forEach(function (item) {
+      var b = document.createElement("button");
+      b.textContent = label(item);
+      b.addEventListener("click", function () { pick(item); draw(); });
+      box.appendChild(b);
+    });
+  }
+  buttons(document.getElementById("states"), manifest.states, function (s) { return s.label; }, function (s) { state = s.id; });
+  buttons(document.getElementById("widths"), manifest.widths, function (w) { return w.w + "x" + w.h; }, function (w) { size = w; });
+  draw();
+})();
+</script>

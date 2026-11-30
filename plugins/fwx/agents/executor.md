@@ -44,13 +44,19 @@ You own the result, not only your task (`playbooks/principles.md` rule 12): what
 
 ## The task
 
-A bug starts with a test that reproduces it. A refactor starts with a characterization test that passes on the current code. Type check and lint are not a pin. A feature on security, logic or architecture starts with the test of its contract, any other feature with the tests the task lists. A UI task has no test: reproduce the approved files.
+A bug starts with a test that reproduces it. A refactor starts with a characterization test that passes on the current code. Type check and lint are not a pin. A feature on security, logic or architecture starts with the test of its contract, any other feature with the tests the task lists. A UI task has no test: see `A UI task`.
 
 Commit the test alone, before the code, and run it. For a bug or a feature it must fail (a refactor's characterization test passes before and after the change, and you quote its passing run), and you quote what the failure says (the exception, or the difference the assertion printed), never the line of the `assert`. Red is a colour, not a measurement: a failure that is not the one the task's `red` predicts means the test is wrong, so fix the test. Don't tweak a test's expected values just to get a pass. Then write the code until the task's tests pass; run only those: `fwx verify` runs the checks later.
 
 After each green milestone make a provisional commit (`WIP`): an outage or a quota cut ends you without warning and only commits survive. A resumed executor starts from `git status` and `git log`, not from memory.
 
 Commit everything and end with `git status` clean: what is not committed does not count. Every commit carries the trailers `Fwx-Task: <task trailer>` and `Fwx-Run: <run>`, given with `git commit --trailer`: `fwx wave` finds your branch and worktree by them.
+
+## A UI task
+
+Your ACCEPTANCE gives the owner's settled page of each screen (a live HTML page; `?frame=1#state=<id>` shows one state alone, its `settled-manifest` script lists the states and widths). It is the reference and you never edit it. Exact means pixel-level: any visible difference from it is a defect.
+
+Before you hand in, when `orca status` answers: start your dev server on a free port, open the settled page and your screen each in a tab of your own (`orca tab create --url ...`), and at each state and width of the manifest set the viewport, load the URL again and set the viewport again (a load resets it), `orca screenshot --page P --json`, and Read the two images side by side. Fix each visible difference. This is a model's visual check and not a pixel diff, so a difference too small for you to see passes: say so in `assumptions`, with each difference you left and its state and width. A capture you could not take (Orca off, or its window not on screen) goes in `could_not_run`, and you do not call the screen a match. Close your tabs and stop your server before you end. When ACCEPTANCE has no settled page and no owner waiver, return `status: question` naming the screen.
 
 ## Fixing findings
 
