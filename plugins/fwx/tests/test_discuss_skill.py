@@ -393,7 +393,7 @@ def discuss_problems(skill, rounds):
     # Seen red on the skill at 7049129: "FAIL: step 3 waits for the researchers before removing the phase -> step 3: ..."
     if not re.search(r"(?:completion notices?|finished)[^.;]*(?:then|before)[^.;]*`fwx phase remove", s3, re.I):
         out.append(("step 3 waits for the researchers before removing the phase", "step 3: %r" % s3[-120:]))
-    if not (steps.get(5) and "About 14 lines" in steps[5]):
+    if not (steps.get(5) and "About 14 lines" in steps[5] and "limit" not in steps[5].split("About 14 lines", 1)[1][:40]):
         out.append(("step 5 says a phase holds about 14 decision lines", "step 5 has no 'About 14 lines'"))
     s6 = steps.get(6, "")
     if not all(w in s6 for w in ("throwaway script", "inline", "writing no file", "`researcher`")):
@@ -470,7 +470,7 @@ check("discuss names no removed skill", not removed_names({"SKILL.md": files["SK
 GOOD_DISCUSS = ("---\nname: discuss\ndisable-model-invocation: true\n---\n"
                 "<!-- referent: cursor/plugins pstack/skills/poteto-mode/SKILL.md @b7b93c36be9b (the rules) -->\n"
                 "3. **Ask.** First check: what you understood, the smallest change that meets it. One or two obvious files: say so and offer plain Claude; on his yes, wait for the researchers' completion notices, then `fwx phase remove <phase>`.\n"
-                "5. **Record.** About 14 lines are the limit.\n"
+                "5. **Record.** About 14 lines: more usually means two phases.\n"
                 "6. **Research.** A fork a throwaway script run inline, writing no file, can settle goes to a `researcher`.\n"
                 "8. **Close.** Write the draft context.md only; its `## Decisions` is already written by step 5. Then tell him once that `/fwx:premortem` closes the discussion.\n")
 GOOD_ROUNDS = ("<!-- referent: cursor/plugins pstack/skills/poteto-mode/SKILL.md @b7b93c36be9b -->\n"
@@ -501,7 +501,7 @@ for label, skill2, rounds2, want in [
         ("a first check without the smallest change", GOOD_DISCUSS.replace("the smallest change that meets it", "the subproject"), GOOD_ROUNDS, "the first check names the smallest change"),
         ("no plain Claude offer", GOOD_DISCUSS.replace("plain Claude", "a phase"), GOOD_ROUNDS, "step 3 offers plain Claude when the change is one or two obvious files"),
         ("a removal that does not wait", GOOD_DISCUSS.replace("wait for the researchers' completion notices, then ", ""), GOOD_ROUNDS, "step 3 waits for the researchers before removing the phase"),
-        ("no 14-line limit", GOOD_DISCUSS.replace("About 14 lines are the limit.", "Record lines."), GOOD_ROUNDS, "step 5 says a phase holds about 14 decision lines"),
+        ("no 14-line limit", GOOD_DISCUSS.replace("About 14 lines: more usually means two phases.", "Record lines."), GOOD_ROUNDS, "step 5 says a phase holds about 14 decision lines"),
         ("closing step drafts decisions.tsv too", GOOD_DISCUSS.replace("Write the draft context.md only; its `## Decisions` is already written by step 5.", "Write the draft context.md and decisions.tsv; then"), GOOD_ROUNDS, "the closing step drafts only context.md"),
         ("a fork asked of the owner", GOOD_DISCUSS.replace("throwaway script", "question"), GOOD_ROUNDS, "step 6 sends a fork a throwaway script can settle to a researcher"),
         ("SKILL.md header without the commit", GOOD_DISCUSS.replace("@b7b93c36be9b", "@36885ea"), GOOD_ROUNDS, "SKILL.md names its pstack referent at b7b93c36be9b"),

@@ -398,8 +398,7 @@ for step, out_file in (("premortem", "premortem.md"), ("plan", "plan.md"), ("pos
         s.ok("brief %s %s: states the mode" % (step, flags), ("unattended" if flags else "supervised") in first(t))
         s.ok("brief %s %s: returns under 100 words" % (step, flags), "under 100 words" in t)
         s.ok("brief %s %s: no relative path to the folder" % (step, flags), not re.search(r"(?<![/\w.])\.fwx/", t), t)
-        # Seen red on master: FAIL: brief premortem (): counts the lines of context.md: and FAIL: brief premortem (): names no decisions.tsv:
-        s.ok("brief %s %s: counts the lines of context.md" % (step, flags), "context.md: 2 decisions, 1 assumptions." in t, t)
+        # the brief carries no count of decisions: the agent reads `## Decisions` and `## Assumptions` of the context.md it names (review of PR 309)
         s.ok("brief %s %s: names no decisions.tsv" % (step, flags), "decisions.tsv" not in t, t)
 
 # the project file is `project.md`, or `PROJECT.md` in a project not yet renamed (the toy above is the upper-case one)

@@ -184,13 +184,6 @@ def _step_files(d, step, paths):
     return out
 
 
-def _decisions(paths):
-    """One line: how many decisions and assumptions context.md holds (the bullets under each heading)."""
-    n = [len(re.findall(r"^[ \t]*- ", re.sub(r"<!--.*?-->", "", plan.section(paths["context"], h) or "", flags=re.S), re.M))
-         for h in ("Decisions", "Assumptions")]
-    return "context.md: %d decisions, %d assumptions." % tuple(n)
-
-
 def _check_output(d):
     r = plan.check_phase(d)
     count = "checked %d plan file(s): %d tasks, %d waves, %d parts; %d errors, %d warnings" % (
@@ -222,14 +215,13 @@ def brief(dir, step, unattended=False, diff=None):
         raise CannotRun("--diff takes BASE..BRANCH and belongs to the postmortem step")
     f = _facts(d, step)
     paths = f["paths"]
-    summary = _decisions(paths)
     target = paths[step]
     out = ["# Brief: %s, round %d, %s" % (ROLE[step], f["round"], "unattended" if unattended else "supervised"),
            "",
            "This is your brief: it is your first action and everything you are asked. The phase folder is %s." % d,
            "Supervised: the owner reads what you return." if not unattended else
            "Unattended: nobody can be asked; decide, and say what you assumed.",
-           "", "## Read"] + _common(d, paths) + _step_files(d, step, paths) + ["", summary]
+           "", "## Read"] + _common(d, paths) + _step_files(d, step, paths)
     extra = _variants(f, step, unattended)
     if step == "postmortem":
         r, lines = _check_output(d)

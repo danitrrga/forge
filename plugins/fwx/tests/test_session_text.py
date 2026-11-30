@@ -444,7 +444,8 @@ def main():
 
     # Phase 02.1: the record of the owner's decisions is the `## Decisions` section of context.md, written with the editor tool; no command, no TSV. Every spot
     # that records one says where (the sentence is found), and no text of skills, agents, playbooks or templates names the old command or files.
-    # Seen red on the texts before 02.1 (they still named `fwx decision new`):
+    # Seen red on the texts before 02.1 (they still named `fwx decision new`); after the review of PR 309 the scan also catches the support words (factory-issue/SKILL.md:20 said "the phase's `chosen` and `approved` decisions"):
+    #   FAIL: nothing names the old record in a skill, agent, playbook or template -> ['skills/factory-issue/SKILL.md:20']
     #   FAIL: nothing names the old record -> ['agents/post-mortem.md:...', 'skills/discuss/SKILL.md:25', ...]
     #   FAIL: the spots that record a decision write a line of `## Decisions` -> discuss/SKILL.md: recording sentence not found; ui-review.md step 3: recording sentence not found; ...
     factory_text = texts[os.path.join("references", "factory-return.md")]
@@ -464,11 +465,15 @@ def main():
 
     def questions_problems(rule):
         return [w for w in ("a line of `## Decisions`", "with the editor tool, never through the shell") if w not in rule]
+    # Review of PR 309: ui-walk.md still listed `decisions` among the workflow args. Seen red on the pushed texts:
+    #   FAIL: ui-walk.md's workflow args name no `decisions` -> '"context", "decisions", "config"'
+    walk_args = re.search(r'\{"phase_dir".*?"recheck": null\}', texts[os.path.join("references", "ui-walk.md")], re.S)
+    check("ui-walk.md's workflow args name no `decisions`", bool(walk_args) and '"decisions"' not in walk_args.group(0), repr(walk_args.group(0)[:80]) if walk_args else "no args object found")
     questions = next((ln for ln in orchestrating.splitlines() if ln.startswith("4. **Questions.**")), "")
     check("the Questions rule says a decision is a line of `## Decisions` written with the editor tool", not questions_problems(questions), "missing %s" % questions_problems(questions))
     check("control: the Questions rule without 'with the editor tool' is caught", bool(questions_problems(questions.replace("with the editor tool, never through the shell", ""))))
 
-    OLD_RECORD = re.compile(r"decisions\.tsv|adr\.tsv|decision new")
+    OLD_RECORD = re.compile(r"decisions\.tsv|adr\.tsv|decision new|`(?:chosen|approved|agent-assumption|unexamined)`")
     old_names = []
     for sub in ("skills", "agents", "playbooks", "templates"):
         for d, _, fs in os.walk(os.path.join(ROOT, sub)):
@@ -477,7 +482,7 @@ def main():
                     with open(os.path.join(d, fn), encoding="utf-8") as fh:
                         old_names += ["%s:%d" % (os.path.relpath(os.path.join(d, fn), ROOT), n) for n, ln in enumerate(fh.read().splitlines(), 1) if OLD_RECORD.search(ln)]
     check("nothing names the old record in a skill, agent, playbook or template", not old_names, "%s" % old_names)
-    check("control: a text that names `decisions.tsv`, `adr.tsv` or `fwx decision new` is caught", all(OLD_RECORD.search(x) for x in ("read `decisions.tsv`", "the `adr.tsv`", "run `fwx decision new`")) and not OLD_RECORD.search("`## Decisions` of context.md"))
+    check("control: a text that names `decisions.tsv`, `adr.tsv` or `fwx decision new` is caught", all(OLD_RECORD.search(x) for x in ("read `decisions.tsv`", "the `adr.tsv`", "run `fwx decision new`", "the `chosen` and `approved` decisions", "an `agent-assumption` row")) and not OLD_RECORD.search("`## Decisions` of context.md"))
     rule1 = next((ln for ln in orchestrating.splitlines() if ln.startswith("1. **Who speaks.**")), "")
 
     def data_problems(rule):
