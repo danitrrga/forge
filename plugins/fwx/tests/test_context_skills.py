@@ -105,6 +105,27 @@ if catch_up:
     must("catch-up's header lists the frontmatter description", head, r"frontmatter description")
     must("NOTICE lists the frontmatter description", entry, r"frontmatter description")
 
+    # D19 (phase 02 lane 2b): catch-up ends by naming the command to type, read from the stage table, and never runs it. The table lives in
+    # playbooks/stage-commands.md (it tells a phase waiting at the stop, stage `postmortem` done, from one still being checked), so catch-up holds no
+    # copy: a copy named `/fwx:discuss` for every phase and a fresh session at a finished chain was sent to a command that refuses it. Seen red on the
+    # text before (the sentence "Resuming one specific prior phase is the owner's `/fwx:discuss`" and no Next-move line):
+    #   FAIL: catch-up's Next move names the command to type from the stage table -> no match for 'stage-commands\.md'
+        #   FAIL: catch-up names the command and does not run it -> no match for 'name it and do not run it'
+    #   FAIL: catch-up step 1 hands resuming to the owner's typed command -> no match for "owner's typed command"
+    #   FAIL: catch-up's header lists the next-command sentence -> no match for 'next-command sentence'
+    #   FAIL: NOTICE lists the next-command sentence -> no match for 'next-command sentence'
+    nm = re.search(r"^- \*\*Next move\.\*\*.*?(?=^- \*\*|\Z)", catch_up, re.S | re.M)
+    nxt = nm.group(0) if nm else ""
+    must("catch-up's Next move names the command to type from the stage table", nxt, r"stage-commands\.md")
+        # PR 305 review: `finished` alone matched any word; the pattern is the clause that sends a phase waiting at the stop away from the discuss. Seen red with
+    # the clause cut from the text: FAIL: catch-up's Next move tells a finished chain (waiting at the stop) from one still being checked -> no match for 'chain is finished.*waiting at the stop'
+    must("catch-up's Next move tells a finished chain (waiting at the stop) from one still being checked", nxt, r"chain is finished[^.]*waiting at the stop[^.]*still being checked")
+    must("catch-up names the command and does not run it", nxt, r"name it and do not run it")
+    must("catch-up step 1 hands resuming to the owner's typed command", step(catch_up, 1), r"owner's typed command")
+    must_not("catch-up holds no stage table of its own", nxt, r"/fwx:(?:premortem|execute)", "`planning`: `/fwx:premortem`")
+    must("catch-up's header lists the next-command sentence", head, r"next-command sentence")
+    must("NOTICE lists the next-command sentence", entry, r"next-command sentence")
+
 # gather-context: the new skill (D4, D12, D13 and the bird's-eye ruling)
 check("skills/gather-context/SKILL.md exists", exists("skills", "gather-context", "SKILL.md"), "missing")
 gather = read("skills", "gather-context", "SKILL.md") if exists("skills", "gather-context", "SKILL.md") else ""

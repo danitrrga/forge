@@ -5,6 +5,7 @@ The command that continues a phase, from the last `stage` row of its `audit.tsv`
 
 | Stage | Type |
 |---|---|
+| no stage yet (`stage` is null: a discuss started, not yet frozen) | `/fwx:discuss`, which continues that discuss |
 | `discuss` | `/fwx:discuss`; `/fwx:premortem` when he is ready to close it |
 | `premortem`, `planning`, `postmortem` | `/fwx:premortem` until the chain is finished, then `/fwx:execute` |
 | `executing`, `reviewing`, `ui-walk`, `phase-review` | `/fwx:execute` |
