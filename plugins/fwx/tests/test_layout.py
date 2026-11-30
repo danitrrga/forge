@@ -54,7 +54,10 @@ touch("milestones/v2/phases/02-open/02.1-sub/plan.md")
 
 # `adr/NNNN-slug.md` at the root of a scope is an ADR, one file each (the closing step promotes a decision to one).
 # Seen red on master: FAIL: good path 'adr/0001-one-folder.md' passes: got ['adr/0001-one-folder.md: adr/0001-one-folder.md is not a file or folder of the root; belongs in research/adr/0001-one-folder.md, or milestones/vN/']
+# the progress board sits at the root of a scope beside tree.excalidraw.
+# Seen red on master: FAIL: good path 'progress.excalidraw' passes: got ['progress.excalidraw: progress.excalidraw is not a file or folder of the root; belongs in research/progress.excalidraw, or milestones/vN/']
 GOOD = [
+    "progress.excalidraw", "progress.spec.json", "subprojects/a/progress.excalidraw",
     "adr/0001-one-folder.md", "subprojects/a/adr/0012-x.md",
     "project.md", "adr.tsv", "tree.excalidraw", "milestones/v2/milestone.md",
     "research/chart.png", "milestones/v2/phases/01-x/demo/3/index.html",

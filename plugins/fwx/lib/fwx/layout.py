@@ -4,7 +4,7 @@ A path is good when it is a file of its level (names from `state`, the one owner
 upper-case letter or a space (the job key under `factory/` is a Linear key, written as it is). A bad path is reported as
 `<path>: <reason>; belongs in <where>`.
 
-  root of a scope (`.fwx/`, `subprojects/<name>/`)  project.md adr.tsv tree.excalidraw, adr/NNNN-slug.md, research/ durable/ (any file),
+  root of a scope (`.fwx/`, `subprojects/<name>/`)  project.md adr.tsv tree.excalidraw progress.excalidraw progress.spec.json, adr/NNNN-slug.md, research/ durable/ (any file),
                                                     milestones/vN/milestone.md, milestones/vN/phases/NN-slug/,
                                                     subprojects/<name>/ (the same inside), factory/<KEY>/ (a working folder)
   working folder (phase, subphase, factory job)     the files of `state.phase_paths`, research/ and demo/ (any file);
@@ -22,7 +22,7 @@ from pathlib import Path
 
 from fwx import state
 
-SCOPE_FILES = ("project.md", "adr.tsv", "tree.excalidraw")
+SCOPE_FILES = ("project.md", "adr.tsv", "tree.excalidraw", "progress.excalidraw", "progress.spec.json")
 OPEN_FOLDERS = ("research", "durable")  # any lowercase file inside
 _DIRS = ("research", "demo")
 WORK_FILES = tuple(p.name for k, p in state.phase_paths(".").items() if k not in _DIRS)
