@@ -52,7 +52,7 @@ Prefer no new test over a bad test. A bad test is one that mostly tests mocks, e
 
 ## UI and review
 
-UI tasks reproduce the settled pages of `## Approved UI` in `context.md`. Mark them `ui: true`, name the page each reproduces in its title or description, and give each page one criterion: "each state of `<page>` matches at each width of its manifest, pixel-level", with `measure` the owner's review of each state beside the page. A `ui: true` task whose screen has no settled page in `## Approved UI` and no `none:` line there is a gap in the discuss: write no plan and reply `back-to-discuss` naming the screen. Set `review: blocking` only where a later part builds on the task: the owner must see it first.
+UI tasks reproduce the settled pages of `## Approved UI` in `context.md`. Mark them `ui: true`, name the page each reproduces in its title or description, and give each page one criterion: "each state of `<page>` matches at each width of its manifest, pixel-level", with `measure` the owner's review of each state beside the page. A `ui: true` task whose screen has no settled page in `## Approved UI` and no waiver line (`none: <screen>: <his words>`) there is a gap in the discuss: write no plan and reply `back-to-discuss` naming the screen. Set `review: blocking` only where a later part builds on the task: the owner must see it first.
 
 ## Not built and later
 
