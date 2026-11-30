@@ -5,7 +5,7 @@
 <The problem this work solves, in one or two sentences, in the owner's words where they exist. Not the diff.>
 
 ## Done
-<One line per part or task: what now works, in plain words. What the review found (`runs`) and what was checked (`criteria`, `not run`), including the `consider` ones not fixed.>
+<One line per part or task: what now works, in plain words. What the review found (`runs`) and what was checked (`criteria`, `not run`) and tried (`tried`), including the `consider` ones not fixed.>
 
 ## Assumptions taken without asking
 <Each choice you made yourself because one option was clearly better, one line: the choice and why. `None` otherwise.>
@@ -14,7 +14,7 @@
 <Each defect seen outside the work (`outside` and `to file` of the facts): where, what, the fix, and its Linear key as the facts print it (`none filed` or `no Linear` when it has none). `None` otherwise.>
 
 ## Evidence
-<Commit `<sha>`, the command and its exit code, copied from the facts' gate line (the last `evidence` row of `audit.tsv`). A walk that did not finish is said here, not left out.>
+<Commit `<sha>`, the command and its exit code, copied from the facts' gate line (the last `evidence` row of `audit.tsv`). The `protected` paths the part changed, when there are any. A walk that did not finish is said here, not left out.>
 
 ## PR
 <The pull request URL. Before the close: `not opened yet`. With no GitHub `origin`: `git diff <base>..<head>`.>
