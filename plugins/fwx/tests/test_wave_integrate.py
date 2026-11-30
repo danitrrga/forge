@@ -1131,7 +1131,7 @@ MUTANTS = [
      "unit of the resolver that follows"),
     ("fix-round never spends", case_fix_round, I, 'rounds.record(part_dir, "use", why)', "pass", "a conflict with nothing counted: rounds 0/3"),
     ("fix-round spends on a counted failure", case_fix_round, I, "if not counted:", "if True:", "red evidence of HEAD: rounds 2/3"),
-    ("fix-round decides by the counter after", case_fix_round, I, "before = rounds.count(rows[:-1]) if counted else rounds.count(rows)",
+    ("fix-round decides by the counter after", case_fix_round, I, "before = rounds.count(rows[:at] + rows[at + 1:]) if counted else rounds.count(rows)",
      "before = rounds.count(rows)", "fix-round exit 1 with 2 of 3 rounds used before this failure"),
     ("fix-round spends before looking", case_fix_round, I, "if before >= cap:", 'rounds.record(part_dir, "use", why)\n    if before >= cap:', "rounds 4/3"),
     ("fix-round writes a stage row", case_fix_round, I, "spent = True", 'spent = True\n        state.append_audit(part_dir, "stage", detail="executing", sha=head)',
