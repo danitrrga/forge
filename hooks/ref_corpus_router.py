@@ -154,16 +154,16 @@ def main() -> int:
     nuevos = nuevos[:MAX_MODULOS]
 
     lineas = [
-        "Corpus de terceros en `ref/` que habla de los modulos de este trabajo "
-        "(material de Fernando, SOLO LECTURA — citar por fichero y linea, nunca pegar):",
+        "Third-party corpus in `ref/` that talks about the modules of this work "
+        "(Fernando's material, READ ONLY — cite by file and line, never paste):",
     ]
     for m in nuevos:
         total, rutas = indice[m]
         muestra = rutas[:MAX_RUTAS]
         resto = len(rutas) - len(muestra)
-        cola = f" (+{resto} mas)" if resto > 0 else ""
-        lineas.append(f"- `{m}` ({total} menciones): " + " · ".join(muestra) + cola)
-    lineas.append("Indice completo: `infra/ref/ref-index.tsv` · mapa del curso: "
+        cola = f" (+{resto} more)" if resto > 0 else ""
+        lineas.append(f"- `{m}` ({total} mentions): " + " · ".join(muestra) + cola)
+    lineas.append("Full index: `infra/ref/ref-index.tsv` · course map: "
                   "`ref/fernando-openteach/INDICE-GLOBAL.md`")
 
     print("\n".join(lineas))
