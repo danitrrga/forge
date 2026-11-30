@@ -11,9 +11,12 @@ text from a file instead: no shell parses it. The one helper every such command 
 The twin is replaced by the option itself (`--why TEXT`, or `--why=TEXT` with `eq=True` for a parser that must not take a text that
 starts with `-` for an option), so the command's own parsing and checks run unchanged on the text. The text is used as written, except that
 a leading BOM and one trailing newline (`\\n` or `\\r\\n`) are dropped (an editor and `echo` add them). Exactly one of `--NAME` and `--NAME-file` may be given, the
-twin once, and stdin (`-`) for one option only.
+twin once, and stdin (`-`) for one option only. A text over 1 MiB is refused.
 """
 import sys
+
+
+MAX_BYTES = 1024 * 1024  # a text longer than this is not an option's text
 
 
 class TextError(Exception):
@@ -25,13 +28,15 @@ def _read(path, used):
         if used:
             raise TextError("stdin is the text of one option only: give the other a file")
         used.append(path)
-        data = sys.stdin.buffer.read()
+        data = sys.stdin.buffer.read(MAX_BYTES + 1)
     else:
         try:
             with open(path, "rb") as fh:
-                data = fh.read()
+                data = fh.read(MAX_BYTES + 1)
         except OSError as e:
             raise TextError("cannot read %s: %s" % (path, e.strerror or e))
+    if len(data) > MAX_BYTES:
+        raise TextError("text over 1 MiB")
     try:
         text = data.decode("utf-8-sig")  # a BOM an editor put first is not text
     except UnicodeDecodeError:

@@ -285,11 +285,15 @@ def set_fixture(w, **kw):
         json.dump(w["fixture"], fh)
 
 
-def run(w, *args, path=None):
+def run(w, *args, path=None, proc=None, marker=True):
     env = dict(os.environ, **GIT_ENV)
     env["HOME"] = w["top"]
     env["FAKE_DIR"] = w["fake"]
-    env["PRUNE_WORKTREES_PROC"] = w["proc"]
+    env["PRUNE_WORKTREES_PROC"] = proc or w["proc"]
+    if marker:
+        env["PRUNE_WORKTREES_TEST"] = "1"  # the override of /proc is honoured only together with this marker
+    else:
+        env.pop("PRUNE_WORKTREES_TEST", None)
     env["PATH"] = path if path is not None else w["fake"] + os.pathsep + os.environ.get("PATH", "")
     r = subprocess.run([sys.executable, SCRIPT] + list(args), env=env, capture_output=True, text=True, cwd=w["top"], timeout=120)
     return r.returncode, r.stdout, r.stderr
@@ -415,6 +419,49 @@ rc, out, err = run(w, "--apply")
 want("gh failing: no rm", rm_calls(w), [])
 check("gh failing: the merged candidates are kept with the reason", "keep %s: " % w["wt"]["merged"] in out, out)
 
+# -- a process scan that read nothing is not "not in use" ---------------------------------------------------------
+# Seen failing first (the script skipped every unreadable entry, so an empty /proc said "not in use"):
+#   FAIL empty process dir: line for merged is a keep naming 'cannot scan processes' -- got ['remove <path> (feat/merged, PR #11 merged)']
+#   FAIL override without the test marker is ignored: the output names 'cannot scan processes' -- ... 'cannot scan processes in <dir>: ...'
+w = build()
+empty = os.path.join(w["top"], "empty-proc")
+os.makedirs(empty)
+rc, out, err = run(w, proc=empty)
+mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["merged"] + ":")]
+check("empty process dir: line for merged is a keep naming 'cannot scan processes'", len(mine) == 1 and "cannot scan processes" in mine[0], "got %r" % (out,))
+check("empty process dir: nothing is removed", not any(ln.startswith("remove ") for ln in out.splitlines()), out)
+os.makedirs(os.path.join(empty, "4244"))  # an entry whose cwd cannot be read is not a read either
+rc, out, err = run(w, proc=empty)
+check("only unreadable entries: still a keep naming 'cannot scan processes'", "cannot scan processes" in out and "remove " not in out, out)
+rc, out, err = run(w, proc=os.path.join(w["top"], "no-such-dir"), marker=False)
+check("override without the test marker is ignored: the real /proc is read", "cannot scan processes" not in out, out)
+
+# -- gh's headRefOid goes into git argv only when it is a commit id ------------------------------------------------
+# Seen failing first (the value reached `git cat-file -e` and the run said the head was "not known locally"):
+#   FAIL bad head oid '--output=x': line for merged is a keep naming 'PR head not a commit id' -- got ['keep <path>: the merged PR's head commit is not known locally']
+w = build()
+for bad in ("--output=x", "abc", "G" * 40, "a" * 65):
+    w["fixture"]["gh"]["merged"]["feat/merged"][0]["headRefOid"] = bad
+    set_fixture(w)
+    rc, out, err = run(w)
+    mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["merged"] + ":")]
+    check("bad head oid %r: line for merged is a keep naming 'PR head not a commit id'" % bad,
+          len(mine) == 1 and "PR head not a commit id" in mine[0], "got %r" % mine)
+
+# -- the branch git has checked out must be the branch Orca's row names --------------------------------------------
+# Seen failing first (the row alone decided which PR to look up):
+#   FAIL branch differs: line for merged is a keep naming "branch differs from Orca's" -- got ['remove <path> (feat/renamed, PR #11 merged)']
+w = build()
+for r in w["fixture"]["orca_list"]["worktrees"]:
+    if r["path"] == w["wt"]["merged"]:
+        r["branch"] = "refs/heads/feat/renamed"
+w["fixture"]["gh"]["merged"]["feat/renamed"] = [dict(w["fixture"]["gh"]["merged"]["feat/merged"][0], headRefName="feat/renamed")]
+set_fixture(w)
+rc, out, err = run(w, "--apply")
+mine = [ln for ln in out.splitlines() if ln.startswith(("keep " + w["wt"]["merged"] + ":", "remove " + w["wt"]["merged"] + " "))]
+check("branch differs: line for merged is a keep naming \"branch differs from Orca's\"", len(mine) == 1 and mine[0].startswith("keep ") and "branch differs from Orca's" in mine[0], "got %r" % mine)
+check("branch differs: merged never reaches orca rm", not any(a[3] == selector(w, "merged") for a in rm_calls(w)))
+
 # -- looking at nothing ------------------------------------------------------------------------------------------
 w = build()
 set_fixture(w, orca_list={"worktrees": [None, 3]})
@@ -451,6 +498,19 @@ try:
     check("pid_alive(10**20) treats an out-of-range pid as alive", _mod.pid_alive(10 ** 20) is True)
 except Exception as e:  # noqa: BLE001
     check("pid_alive(10**20) treats an out-of-range pid as alive", False, "raised %s: %s" % (type(e).__name__, e))
+
+# -- the script's own cwd is always readable, so it is not a read of the process list ------------------------------------
+# Seen failing first (in_use counted its own pid as a read, so on a real /proc "read nothing" could never fire):
+#   FAIL a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes' -- got None
+_top = sandbox.mkdtemp("prune-wt-own-")
+_proc = os.path.join(_top, "proc")
+os.makedirs(os.path.join(_proc, str(os.getpid())))
+os.symlink(_top, os.path.join(_proc, str(os.getpid()), "cwd"))
+os.makedirs(os.path.join(_proc, "4244"))  # unreadable
+os.environ["PRUNE_WORKTREES_PROC"], os.environ["PRUNE_WORKTREES_TEST"] = _proc, "1"
+_got = _mod.in_use(os.path.join(_top, "elsewhere"))
+check("a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes'",
+      isinstance(_got, str) and "cannot scan processes" in _got, "got %r" % (_got,))
 
 if failures:
     for f in failures:
