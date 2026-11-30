@@ -371,6 +371,7 @@ def killed_runner(sig, jobs="2"):
         try:
             out, err = runner.communicate(timeout=30)
         except subprocess.TimeoutExpired:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             out, err = runner.communicate()
             err += " [the runner did not exit within 30 s of the signal]"
@@ -380,6 +381,7 @@ def killed_runner(sig, jobs="2"):
             if alive(p):
                 os.kill(p, signal.SIGKILL)
         if runner.poll() is None:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             runner.wait()
         for pipe in (runner.stdout, runner.stderr):
@@ -581,12 +583,14 @@ def interrupted(jobs):
         try:
             out, err = runner.communicate(timeout=60)
         except subprocess.TimeoutExpired:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             out, err = runner.communicate()
             err += " [the runner did not exit within 60 s of the signal]"
         return runner.returncode, sorted(os.listdir(d)), err
     finally:
         if runner.poll() is None:
+            sandbox.deliberate_kill("test_test_group")
             runner.kill()
             runner.wait()
         for pipe in (runner.stdout, runner.stderr):
@@ -675,6 +679,17 @@ RETRY = ('import os, signal, sys\n'
 KILL = 'os.kill(os.getpid(), signal.SIGKILL)'
 FAIL_RC9 = 'print("FAIL: the grandchild died: rc=-9"); sys.exit(1)'
 FAIL_SIG = 'print("child returned -SIGKILL"); sys.exit(1)'
+# The other ways the suites print a child's SIGKILL (seen in one run of test_walk under load, and in the 08/09 gate logs):
+FAIL_RC9_SPACE = 'print("FAIL: ab guard: up armed: rc -9: "); sys.exit(1)'
+FAIL_GOT9 = 'print("FAIL: arm-control functional plant: exit: got -9, want 0"); sys.exit(1)'
+FAIL_EXIT9 = 'print("FAIL: test_new: git add -A (exit -9)"); sys.exit(1)'
+FAIL_SIGNALS = 'print("subprocess.CalledProcessError: Command [git add -A] died with <Signals.SIGKILL: 9>."); sys.exit(1)'  # test_switch, one full run under load
+FAIL_GOT = 'print("FAIL: D4 apply exits 0 with an ignore file that names PROJECT.md: got -9, want 0"); sys.exit(1)'  # test_migrate_gsd, a full fwx run
+# A kill the test issued on purpose (test_wave_run's finish_run kills a hung run) prints DELIBERATE-KILL, and then a -9 in its FAIL line is the
+# product's failure, not the system's: the file runs once and its FAIL line stays. The mark is ignored only in the text; a file that dies of a signal
+# itself is still rerun.
+DELIBERATE = 'print("DELIBERATE-KILL: finish_run killed the hung run"); print("FAIL: hang: the run was stopped by its limit -> exit -9, \'\'"); sys.exit(1)'
+FAIL_TUPLE ='print("FAIL 4: an empty prompt: (-9, None, True, False), want (2, None, True, True)"); sys.exit(1)'  # test_run, same run
 ASSERT = 'print("FAIL: the broken case"); sys.exit(1)'
 for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no group, --jobs 2", ("--jobs", "2"), "test_%s.py"),
                           ("forge test fwx", ("fwx", "--jobs", "2"), "tests/test_%s.py")):
@@ -683,9 +698,20 @@ for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no grou
             ("killed by SIGKILL on run 1, green on run 2", "if n == 0:\n    %s" % KILL, 0, 2, "killed by SIGKILL"),
             ("prints rc=-9 and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_RC9, 0, 2, "rc=-9"),
             ("prints -SIGKILL and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_SIG, 0, 2, "-SIGKILL"),
+            ("prints `rc` space `-9` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_RC9_SPACE, 0, 2, "rc -9"),
+            ("prints `exit: got -9` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_GOT9, 0, 2, "got -9"),
+            ("prints `(exit -9)` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_EXIT9, 0, 2, "exit -9"),
+            ("prints `died with <Signals.SIGKILL: 9>` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_SIGNALS, 0, 2, "SIGKILL"),
+            ("prints `got -9, want 0` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_GOT, 0, 2, "got -9"),
+            ("prints a `(-9, None` tuple and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_TUPLE, 0, 2, "(-9, "),
+            ("prints `rc` space `-90`, not a signal, and exits 1", 'print("FAIL: x: rc -90"); sys.exit(1)', 1, 1, None),
+            ("prints `exit 9`, not a signal, and exits 1", 'print("FAIL: x: exit 9"); sys.exit(1)', 1, 1, None),
             ("killed by SIGKILL on both runs", KILL, 1, 2, None),
             ("prints rc=-9 and exits 1 on both runs", FAIL_RC9, 1, 2, None),
             ("a plain assertion failure", ASSERT, 1, 1, None),
+            ("a deliberate kill quoted in its FAIL line (exit -9)", DELIBERATE, 1, 1, None),
+            ("a deliberate kill quoted, and the file itself killed on run 1, green on run 2",
+             'print("DELIBERATE-KILL: x")\nif n == 0:\n    %s' % KILL, 0, 2, "killed by SIGKILL"),
             ("exit 77 (NOT RUN) mentioning rc=-9", 'print("NOT RUN: saw rc=-9"); sys.exit(77)', 0 if top else 77, 1, None),
             ("a passing file", "pass", 0, 1, None)):
         log = os.path.join(HOME, "retry-%s.log" % re.sub(r"\W+", "-", label + tag))
@@ -730,6 +756,7 @@ os.killpg(p.pid, signal.SIGINT)
 try:
     p.wait(timeout=4)
 except subprocess.TimeoutExpired:
+    sandbox.deliberate_kill("test_test_group")
     os.killpg(p.pid, signal.SIGKILL)
     p.wait()
 dt = time.monotonic() - t0

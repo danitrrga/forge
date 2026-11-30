@@ -151,6 +151,7 @@ class Scene:
         """(pid, start) of a process that has finished (its start time is the one it had)."""
         p = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         start = start_of(p.pid)
+        helpers.deliberate_kill("test_wave_integrate")
         p.kill()
         p.wait()
         return p.pid, start

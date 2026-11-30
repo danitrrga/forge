@@ -33,9 +33,12 @@ child runs in its own session: SIGINT, SIGTERM or SIGHUP to the runner sends SIG
 test's own cleanup runs), SIGKILL to what is left after 5 s, and exits 128 + the signal, so nothing a test started outlives the run.
 SIGKILL of the runner itself cannot be caught and leaves them.
 
-A file that was killed by a signal (a negative exit code), or that exits non-zero with `rc=-9` or `-SIGKILL` in its output (a grandchild it
-started was killed), says nothing about the code: it is run once more (`killed`). Green the second time is a PASS plus a WARN line that
-names the file and says it passed on the second run; red twice is a FAIL, never a third run. An exit 1 with no such mark is never rerun.
+A file that was killed by a signal (a negative exit code), or that exits non-zero with a sign in its output that a process it started was killed
+by SIGKILL (KILL_MARKS: `rc=-9`, `rc -9`, `exit: got -9`, `-SIGKILL`, `Signals.SIGKILL`, `(-9, `, `got -9, want`), says nothing about the code: it is run
+once more (`killed`). Green the second time is a PASS plus a WARN line that names the file, what killed the first run and says it passed on the second run;
+red twice is a FAIL, never a third run. An exit 1 with no such mark is never rerun, and neither is one whose output holds DELIBERATE-KILL (the test
+killed a process itself, a hang it was checking for: its -9 is the product's failure). The mark is looked for in the text only: a file that dies of a
+signal itself is rerun either way.
 """
 import os
 import re
@@ -56,7 +59,11 @@ GRACE_S = 5
 STOP = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
-KILL_MARKS = (re.compile(r"\brc=-9\b"), re.compile(r"-SIGKILL\b"))  # what a test prints when a process it started was killed (its own exit code is then 1)
+# What a test prints when a process it started was killed (its own exit code is then 1): `rc=-9`, `rc -9`, `exit -9`, `exit: got -9`, `-SIGKILL`, `Signals.SIGKILL`, `(-9, `.
+# The word before -9 matters: a bare -9 is also a number in a table. -90 and `exit 9` do not match.
+DELIBERATE = "DELIBERATE-KILL"  # a test that kills a process on purpose prints this line when it does (helpers.deliberate_kill); its output then never counts as a system kill
+KILL_MARKS = (re.compile(r"\b(?:rc|exit(?: code)?|returncode)\W{0,3}(?:got\W+)?-9\b"), re.compile(r"-SIGKILL\b"),
+              re.compile(r"Signals\.SIGKILL"), re.compile(r"\(-9, "), re.compile(r"\bgot -9, want\b"))  # the last two: a CalledProcessError of a killed child, a printed (code, ...) tuple
 
 
 def killed(code, output):
@@ -71,7 +78,7 @@ def killed(code, output):
             return "killed by %s" % signal.Signals(-code).name
         except ValueError:
             return "killed by signal %d" % -code
-    if code not in (0, 77):
+    if code not in (0, 77) and DELIBERATE not in output:  # a kill the test issued on purpose is the product's failure, never the system's
         for pat in KILL_MARKS:
             m = pat.search(output)
             if m:

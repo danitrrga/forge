@@ -1134,6 +1134,7 @@ def case_down_count(R, S):
         S.ok("down: the process is named by its pid", str(sleeper.pid) in r.stdout + r.stderr, r.stdout + r.stderr)
         S.eq("down: down.json holds the pids left", [p.get("pid") for p in (jfile(os.path.join(rd, "down.json")) or {}).get("left", [])], [sleeper.pid])
         S.ok("down: it says how many it looked at", isinstance(d.get("looked"), int) and d["looked"] > 0, str(d))
+        helpers.deliberate_kill("test_walk")
         sleeper.kill()
         sleeper.wait()
         sleeper = None
@@ -1155,6 +1156,7 @@ def case_down_count(R, S):
         S.ok("down: the app's down failing is exit 1", r.returncode == 1 and "down" in r.stderr, "rc %d %s" % (r.returncode, r.stderr))
     finally:
         if sleeper:
+            helpers.deliberate_kill("test_walk")
             sleeper.kill()
             sleeper.wait()
         sc.stop()

@@ -225,6 +225,7 @@ class World:
                 elif p.poll() is not None:
                     break
             else:
+                sandbox.deliberate_kill("test_configure")
                 p.kill()
             try:
                 code = p.wait(timeout=30)

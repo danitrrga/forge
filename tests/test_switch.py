@@ -438,6 +438,7 @@ def scenario_d(c):
                 out.append("killed a session it did not launch: %s (exit %s)" % (label, sleeper.returncode))
                 return out
     finally:
+        sandbox.deliberate_kill("test_switch")
         sleeper.kill()
         sleeper.wait()
     return out

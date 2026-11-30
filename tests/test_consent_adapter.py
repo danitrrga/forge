@@ -144,6 +144,7 @@ def run(adapter, req, tmp, answer="never", wayland="wayland-0", launcher=True, g
         _, err = p.communicate(timeout=limit)
         rc = p.returncode
     except subprocess.TimeoutExpired:
+        sandbox.deliberate_kill("test_consent_adapter")
         os.killpg(p.pid, signal.SIGKILL)
         _, err = p.communicate()
         rc = None
@@ -168,6 +169,7 @@ def alive(pid):
 def reap(tmp):
     for pid in launcher_pids(tmp):
         try:
+            sandbox.deliberate_kill("test_consent_adapter")
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass

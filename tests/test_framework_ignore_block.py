@@ -1150,6 +1150,7 @@ try:
     rc = child.wait(timeout=30)
 finally:
     if child.poll() is None:
+        sandbox.deliberate_kill("test_framework_ignore_block")
         child.kill()
         child.wait()
 left = [x for x in os.listdir(scr2) if x.startswith("forge-fwx-")]
