@@ -42,7 +42,7 @@ TEXT_DIRS = ("agents", "skills", "playbooks", "workflows", "data", "templates")
 # The files that point at the rule. The agents that report a defect outside their task also carry the word `outside`: it is the key of the
 # item that `fwx wave report` validates, and a report without it is rejected there.
 POINTERS = ["agents/executor.md", "agents/reviewer.md", "agents/security-reviewer.md", "agents/review-verifier.md", "agents/planner.md",
-            "agents/pre-mortem.md", "skills/session/SKILL.md", "data/executor-brief.md"]
+            "agents/pre-mortem.md", "playbooks/orchestrating.md", "data/executor-brief.md"]
 REPORTS_OUTSIDE = ("agents/executor.md", "agents/reviewer.md", "agents/security-reviewer.md", "data/executor-brief.md")
 
 

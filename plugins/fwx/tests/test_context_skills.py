@@ -173,7 +173,12 @@ must("researcher.md says what to do when its prompt names no file", ret, r"names
 discuss = read("skills", "discuss", "SKILL.md")
 s3 = step(discuss, 3)
 must("discuss step 3 calls fwx:gather-context", s3, r"fwx:gather-context")
-must("discuss step 3 still waits for the researchers before removing the phase", s3, r"completion notices?.*then.*`fwx phase remove")
+# The skill runs inline and waits for its own researchers (its step 4), so step 3 says it hands back its brief and does not say "Do not wait"; the
+# removal of a cancelled phase still follows the researchers' end. Seen red on the text before (it said "Do not wait; read its brief after the completion notices"):
+#   FAIL: discuss step 3 says gather-context runs inline and hands back its brief -> no match for 'runs inline.*hands back its brief'
+must("discuss step 3 says gather-context runs inline and hands back its brief", s3, r"runs inline.*hands back its brief")
+check("discuss step 3 does not tell the discuss not to wait for gather-context", "Do not wait" not in s3, "step 3 still says 'Do not wait'")
+must("discuss step 3 still waits for the researchers before removing the phase", s3, r"(?:completion notices?|finished).*then.*`fwx phase remove")
 
 print("looked at %d checks" % looked[0])
 for f in fails:

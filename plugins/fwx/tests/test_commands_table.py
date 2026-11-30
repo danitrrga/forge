@@ -390,4 +390,33 @@ s.ok("the `/fwx:` scan looked at %d names in %d files (zero is a failure)" % (lo
 s.eq("control: a text that names `/fwx:nope` is caught", _unknown_slash("a\nthen give `/fwx:nope`", known), (["2: /fwx:nope"], 1))
 s.eq("control: a text that names a skill and a workflow is not", _unknown_slash("`/fwx:discuss` and /fwx:ui-walk", known), ([], 2))
 
+# Phase 02 lane 4 (D1): the skills `session`, `plan`, `pre-mortem` and `post-mortem` are gone, and a text can still call one by its Skill-tool form
+# `fwx:<name>` (the slash form is scanned above). Every `fwx:<name>` must be a skill folder, a workflow or an agent file. Seen red with a toy text:
+#   FAIL: no text names a skill, workflow or agent that does not exist: ['skills/execute/SKILL.md:12: fwx:session']
+PLAIN = re.compile(r"(?<![\w/.:-])fwx:([a-z][a-z0-9-]*)")
+known_all = known | {f[:-3] for f in os.listdir(os.path.join(helpers.ROOT, "agents")) if f.endswith(".md")}
+
+
+def _unknown_plain(text, known_names):
+    """(['LINE: fwx:name', ...], names looked at) for the `fwx:<name>` of text that is not in known_names."""
+    bad, seen = [], 0
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in PLAIN.finditer(line):
+            seen += 1
+            if m.group(1) not in known_names:
+                bad.append("%d: fwx:%s" % (n, m.group(1)))
+    return bad, seen
+
+
+looked = 0
+for p in slash_texts:
+    with open(p, encoding="utf-8") as f:
+        bad, seen = _unknown_plain(f.read(), known_all)
+    looked += seen
+    rel = os.path.relpath(p, helpers.ROOT)
+    s.eq("%s names no skill, workflow or agent that does not exist" % rel, ["%s:%s" % (rel, b) for b in bad], [])
+s.ok("the `fwx:<name>` scan looked at %d names (zero is a failure)" % looked, looked > 0, looked)
+s.eq("control: a text that calls `fwx:session` is caught", _unknown_plain("a\nrun `fwx:session <phase>`", known_all), (["2: fwx:session"], 1))
+s.eq("control: a text that names an agent and a workflow is not", _unknown_plain("`fwx:executor` and fwx:ui-walk", known_all), ([], 2))
+
 s.done()
