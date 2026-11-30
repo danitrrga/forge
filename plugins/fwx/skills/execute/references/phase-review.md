@@ -15,7 +15,7 @@ Stage `phase-review` with `part <N>` on the part's folder, and once on the phase
    1. `ui-walk.md` again (it writes its own stage `ui-walk`, which the table allows from `phase-review`), with the `args` of the part's last walk but `recheck` null: a walk with a `recheck` runs only the verifiers, and this one is a full walk.
    2. His answer itself starts no run; the fix rounds of `ui-walk.md` stay as they are. Then this file again from the top.
    A decision after the plan: he decides something that is not a defect of the code, such as another value, size or wording than the one decided before. You do not read the plan to judge it: the planner and the post-mortem get the decision.
-   1. Record it yourself with `fwx decision new` (`source` `review of part <N>`), then `fwx rounds <part> --reset-file -` (his words on stdin).
+   1. Record it yourself with `fwx decision new` (`source` `review of part <N>`; text through the `-file` twins, Questions of `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md`), then `fwx rounds <part> --reset-file -` (his words on stdin).
    2. Steps 3 and 4 of `${CLAUDE_PLUGIN_ROOT}/skills/premortem/SKILL.md` again, with the launch recipe above them, read and done by you (the command is the owner's and cannot be called; nothing else of that file is yours: not its chain and not its stop): the stages they write are allowed from `phase-review`, the planner amends the criteria the decision touches and the post-mortem reads the amended plan.
    3. Then section 2 of `${CLAUDE_PLUGIN_ROOT}/skills/premortem/references/stop.md`: a stop only when that post-mortem has objections, and no branch and no `executing` row, because the part's own already exist.
    4. Then the correction as for an implementation problem.

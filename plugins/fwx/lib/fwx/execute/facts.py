@@ -17,6 +17,8 @@ The lines, always all of them (`none` when empty):
       has none, `no Linear` when the project has no Linear project
   to file: the reviewers' large items, each with the key of the `filed: <where> - <KEY>` entry of the part's `stage` rows
   not run: what the runs say they could not do (their `gaps`)
+  tried: one entry per fix round the runs spent (`<used>/<cap>: <why>`), `none` when no round ran
+  protected: the protected paths the part's final merge changed, `none` when it changed none
 The facts of a run are `integrate._kept`'s: the same ones `fwx wave --run R --json` has. Imports the standard library, fwx.config,
 fwx.state, fwx.plan_step, fwx.core.rounds and execute.integrate.
 """
@@ -87,7 +89,7 @@ def build(top, part_dir, states, steps_of):
             for st in counted]
     skipped = [st["run"] for st in mine if st not in counted]
     out.append("runs: %s%s" % ("; ".join(runs) or "none", "; skipped, revert only: " + ", ".join(skipped) if skipped else ""))
-    criteria, consider, outside, to_file, gaps = {}, [], [], [], []
+    criteria, consider, outside, to_file, gaps, tried, protected = {}, [], [], [], [], [], []
     for st in counted:
         k = kept[st["run"]]
         criteria.update({c["id"]: c for c in k["criteria"]})
@@ -95,6 +97,8 @@ def build(top, part_dir, states, steps_of):
         outside += k["outside"]
         to_file += k["findings"]["outside"]
         gaps += [g for g in k["gaps"] if g not in gaps]
+        tried += k["tried"]
+        protected += [p for p in k["protected"] if p not in protected]
     if reviewed:
         out.append("criteria: %d checked, %d not met" % (len(criteria), sum(1 for c in criteria.values() if c.get("met") != "yes")))
         out += ["  %s %s: %s" % (c["id"], c.get("met"), _line(c.get("evidence"))) for c in criteria.values() if c.get("met") != "yes"]
@@ -115,4 +119,6 @@ def build(top, part_dir, states, steps_of):
         out.append("%s (%d):" % (label, len(seen)) if seen else "%s: none" % label)
         out += ["  " + line for line in seen]
     out.append("not run: %s" % ("; ".join(_line(g) for g in gaps) or "none"))
+    out.append("tried: %s" % ("; ".join(_line(x, 100) for x in tried) or "none"))
+    out.append("protected: %s" % (", ".join(_line(x, 100) for x in protected) or "none"))
     return code, "\n".join(out) + "\n"

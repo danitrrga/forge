@@ -13,6 +13,9 @@ A part whose run has no review (none ran, or it was cut) says `not run`, never a
 zero is a failure). Red before:
   FAIL: facts, a run with no review: the lines say `not run`: got ['runs: 01-alpha-fffffff-1 (reported 0, fixed 0, consider 0, note 0, dismissed 0)', 'criteria: 0 checked, 0 not met', 'consider: none', 'to file: none']
   FAIL: facts, a run that reported nothing: `outside` says not run: (the output had `outside: none`)
+D36 review: the part report used to read what was tried (`tried`, one line per fix round) and the protected paths the part changed, so the facts print both
+(`tried: ...`, `protected: ...`, `none` when empty). Red before the lines existed:
+  FAIL: facts, the whole output: stdout: got '... not run: none\\n', want '... not run: none\\ntried: 1/3: fixed the cap\\nprotected: hooks/x.sh\\n'
 Controls, each seen red on a copy of facts.py with one thing changed (FAIL lines quoted):
   - a revert-only run counted like the others (its `outside` item shows, its run line carries counts):
       FAIL: facts, the whole output: stdout: got '... src/rev.py:1 - ...'
@@ -83,8 +86,9 @@ def full_scene():
                              "file": [item("src/z.py", "a large defect", size="large") | {"where": "src/z.py:9"}],
                              "criteria": [{"id": "C1", "met": "yes", "evidence": "t.py exits 0"},
                                           {"id": "C2", "met": "no", "evidence": "the cap is not read"}]})
+    sc.call(r1, "fix-round", {"ok": True, "rounds": "1/3", "why": "fixed the cap"})
     sc.call(r1, "integrate", {"ok": True}, {"findings": ["r1-F1"]})
-    sc.call(r1, "integrate", {"ok": True, "verify": {"rc": 0}}, {"final": True})
+    sc.call(r1, "integrate", {"ok": True, "verify": {"rc": 0}, "protected": ["hooks/x.sh"]}, {"final": True})
     r2 = sc.run("01-alpha-aaaaaaa-2", 2, revert=["r1-F1"])  # revert-only: its report is not the part's
     sc.call(r2, "report", {"next": "merge", "outside": [item("src/rev.py:1", "from a revert-only run")]}, {"unit": "T1"})
     sc.evidence(0)
@@ -106,6 +110,8 @@ outside (2):
 to file (1):
   src/z.py:9 - a large defect - the fix [TOY-7]
 not run: none
+tried: 1/3: fixed the cap
+protected: hooks/x.sh
 """
 
 sc, r1, r2 = full_scene()

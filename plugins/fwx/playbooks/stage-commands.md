@@ -11,11 +11,8 @@ The command that continues a phase, from the last `stage` row of its `audit.tsv`
 | `executing`, `reviewing`, `ui-walk`, `phase-review` | `/fwx:execute` |
 | `closed`, `cancelled` | nothing: say it is closed or cancelled |
 
-**The chain is finished** (the checks ran and the phase waits at the stop for `/fwx:execute`) when one of these holds, read with `fwx plan status <phase folder> <step>`:
+**The chain is finished** (the checks ran and the phase waits at the stop for `/fwx:execute`): read it with `fwx plan status <phase folder>` and no step. Its first line is `chain: finished (stage postmortem)`, or `chain: finished (stage planning)` for a small plan whose post-mortem is skipped; the lines after it give each step's word (`not run`, `done`, `objections`, `failed: <reason>`), the size and each part's tag, tasks, `ui` and `review blocking`.
 
-- the stage is `postmortem` and `fwx plan status <phase folder> postmortem` says `done`;
-- the stage is `planning`, every part's `plan.md` has `size.tag: small` (`head -5`; the post-mortem is skipped) and `fwx plan status <phase folder> plan` says `done`.
-
-Anything else is not finished: `/fwx:premortem` continues it.
+Anything else (`chain: not finished: <why>`) is not finished: `/fwx:premortem` continues it. `chain: passed (stage <stage>)` means the checks are behind the phase.
 
 **Back to the discuss from the stop.** `/fwx:discuss` refuses a phase past its stage, so in a fresh session type `/fwx:premortem`: at a finished chain it shows the stop again, and answering it with "back to the discuss" writes the stage row and reads `skills/discuss/references/reentry.md` (Back to the discuss of `playbooks/orchestrating.md`). A stage that is not listed here is a stage the table gained: say so rather than guess.

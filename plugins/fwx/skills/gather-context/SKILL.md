@@ -40,5 +40,5 @@ path of the phase folder the findings go to, or empty.
    - **Where to read more**: the `research/context-*.md` paths.
 6. **Council.** When the brief holds a fork the code cannot settle (two readings of the architecture the sources both support, a trade-off that is hard to
    undo), call the `council` skill yourself, once per run, on that one question, giving the brief's paths as what its members may read, and put its
-   report under **Council** in the brief, a member that did not run named as it reports it ("<member> did not run: <why>"), never replaced. When no `council`
+   report under **Council** in the brief without its `Recommended:` line (this skill recommends nothing: the fork goes to the discuss as a question), a member that did not run named as it reports it ("<member> did not run: <why>"), never replaced. When no `council`
    skill is available, say under **Forks** that the council was not available. No fork: no council.

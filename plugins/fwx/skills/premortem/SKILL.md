@@ -13,7 +13,7 @@ Your argument is `$ARGUMENTS`: a phase folder (absolute path) or empty, and opti
 
 ## Where you are
 
-Run `fwx session --json`; a path in `$ARGUMENTS` is the phase. With no path and exactly one open phase, that is it; with none or several, list `candidates` as a numbered question. Read the last `stage` rows of the phase's `audit.tsv` (`grep -P '\tstage\t' <folder>/audit.tsv | tail -4`), then `context.md`, `decisions.tsv` and the frontmatter of `plan.md` if it exists. Redo nothing: the last row says where to go on, and the status of a step (`fwx plan status`, below) says whether it finished.
+Run `fwx session --json`; a path in `$ARGUMENTS` is the phase. With no path and exactly one open phase, that is it; with none or several, list `candidates` as a numbered question. Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md` and `decisions.tsv`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
 
 - `discuss` (or none): step 1. `premortem`: step 2. `planning`: step 3. `postmortem`: step 4.
 - The chain is finished (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says how to tell): step 5, the stop again.
