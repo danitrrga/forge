@@ -51,7 +51,7 @@ s = helpers.Suite()
 # (new name, old name or None, module, handler argv before the user's own) -- gramatica-decidida.md, "fwx: hoy -> decidido"
 DECIDED = [
     ("model", None, "model", []),
-    ("statusline", None, "statusline", []), ("rounds", None, "rounds", []), ("stage", None, "stage", []),
+    ("rounds", None, "rounds", []), ("stage", None, "stage", []),
     ("decide", None, "decide", []), ("verify", None, "verify", []),
     ("walk capture", "screenshot", "screenshot", []),
     ("session", "state resolve", "state", ["resolve"]), ("session attach", "state use", "state", ["use"]),
@@ -224,7 +224,10 @@ def scenario(work):
                        (("migrate-gsd",), "unknown command: migrate-gsd"),
                        # `fwx project state` had no caller (`gh` gives the same facts far cheaper). Red while the row was there:
                        #   FAIL: fwx project state: exit 2 and 'unknown command: project': got (0, False, 'STUB project_state []\n'), want (2, True, '')
-                       (("project", "state"), "unknown command: project")):
+                       # `fwx statusline` is cut (a council decision: its one caller, a status-bar widget, was removed; it printed nothing outside
+                       # one project, and the Orca panel scopes by subproject). Red while the row was there:
+                       #   FAIL: fwx statusline: exit 2 and 'unknown command: statusline': got (0, False, 'STUB statusline []\n'), want (2, True, '')
+                       (("project", "state"), "unknown command: project"), (("statusline",), "unknown command: statusline")):
         r = run(work, *args)
         check("fwx %s: exit 2 and %r" % (" ".join(args), text), (r.returncode, text in r.stderr, r.stdout), (2, True, ""))
     # the listing

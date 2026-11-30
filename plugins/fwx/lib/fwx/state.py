@@ -14,7 +14,7 @@ the default branch through the phase's pull request. The signal is `project.defa
 Reading creates nothing. Rejections raise StateError before anything is written. A path outside a git repository is
 config.ConfigError, whose message names the fix.
 
-Imports only the standard library and config: `fwx statusline` has to finish in under 100 ms.
+Imports only the standard library and config.
 """
 import contextlib
 import io
