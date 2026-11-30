@@ -805,7 +805,7 @@ def main():
 
     # D14 (lane 6's sentence): a UI screen with no settled prototype blocks the close, unless the owner says it needs none.
     def d14_problems(text):
-        return [w for w in ("`## Approved UI`", "demo/settled/", "`none: <his words>`", "do not start the chain", "does not waive it") if w not in text]
+        return [w for w in ("`## Approved UI`", "demo/settled/", "`none: <screen>: <his words>`", "do not start the chain", "does not waive it") if w not in text]
     check("premortem refuses to close the discussion on a UI screen with no settled prototype", not d14_problems(premortem), "missing %s" % d14_problems(premortem))
     check("control: a close that does not check the prototypes is caught", len(d14_problems("Freeze context.md and go on.")) == 5)
 

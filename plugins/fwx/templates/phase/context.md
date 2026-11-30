@@ -11,7 +11,7 @@
 <`ui` and `security`, each listed only if the work touches it.>
 
 ## Approved UI
-<Paths to the settled pages in `demo/settled/`, one `<name>.html` per screen, component or flow that is UI, or a line `none: <the owner's words>` naming a screen that needs none. The planner and the executors read them.>
+<Paths to the settled pages in `demo/settled/`, one `<name>.html` per screen, component or flow that is UI, or a line `none: <screen>: <the owner's words>` for a screen that needs none. The planner and the executors read them.>
 
 ## Research
 <Paths to `research/<topic>.md`, one line each with what it answers.>

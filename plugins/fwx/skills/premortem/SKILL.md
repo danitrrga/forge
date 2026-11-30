@@ -38,7 +38,7 @@ Stage `discuss` is already the phase's; write no row.
 
 1. When `Surfaces` of the draft `context.md` lists `ui`, and before anything else:
 
-   > Before closing the discussion, check that every screen, component or flow the work changes has a settled page listed under `## Approved UI` in `context.md` (a path under `demo/settled/`), or a line `none: <his words>` that names it. If one has neither, do not start the chain and write no stage: tell him in plain words which screen has no settled prototype, and that the discussion goes on with it (`/fwx:discuss`). His typing `/fwx:premortem` does not waive it; only a sentence of his naming the screen does, and you record it as that `none:` line.
+   > Before closing the discussion, check that every screen, component or flow the work changes has a settled page listed under `## Approved UI` in `context.md` (a path under `demo/settled/`), or a waiver line `none: <screen>: <his words>` for it. If one has neither, do not start the chain and write no stage: tell him in plain words which screen has no settled prototype, and that the discussion goes on with it (`/fwx:discuss`). His typing `/fwx:premortem` does not waive it; only a sentence of his naming the screen does, and you record it as that waiver line.
 
 2. **Demo in the app.** With UI and `verdict_command` (`fwx discuss --json`), launch `demo` (`models.demo.normal`) to run it in the app; a UI change goes back to the discuss.
 3. **Freeze.** Rewrite the discuss's draft `context.md` as final, with the sections of `${CLAUDE_PLUGIN_ROOT}/templates/phase/context.md` and the `Approved UI` its demos settled. `decisions.tsv` is already complete.
