@@ -14,9 +14,13 @@ test_state_cli.py with such a TMPDIR exited 1):
   FAIL: mkdtemp_nogit with TMPDIR inside a repository: the folder is outside it: got True, want False
   FAIL: mkdtemp_nogit with TMPDIR inside a repository: fwx phase new x exits 2: got 0, want 2
   FAIL: mkdtemp_nogit with TMPDIR inside a repository: that repository is unchanged: got ['01-x'], want []
+
+Control for time_scale (the wall-clock bounds of test_wave_run failed under load: "T2 ran past its limit of 2 s"; run with the helper absent):
+  AttributeError: module 'helpers' has no attribute 'time_scale' (traceback at the first time_scale case, helpers.py of origin/master)
 """
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
@@ -164,5 +168,22 @@ with tempfile.TemporaryDirectory(prefix="nogit-ctl-") as top:
     s.eq("mkdtemp_nogit with TMPDIR inside a repository: fwx phase new x exits 2", code, "2")
     s.eq("mkdtemp_nogit with TMPDIR inside a repository: that repository is unchanged",
          sorted(os.listdir(os.path.join(repo, ".fwx", "milestones", "v1", "phases"))), [])
+
+# time_scale: forced by the environment, measured otherwise. A child that takes 0.5 s to start (a starved process) against 0.06 s gives 9;
+# a quick child gives 1; a bad forced value falls back to the measurement; the cap is 20.
+real_run, real_env = helpers.subprocess.run, os.environ.get("FWX_TEST_TIME_SCALE")
+try:
+    os.environ["FWX_TEST_TIME_SCALE"] = "7"
+    s.eq("time_scale: forced to 7", helpers.time_scale(), 7.0)
+    os.environ["FWX_TEST_TIME_SCALE"] = "0.2"
+    s.eq("time_scale: a forced value under 1 is 1", helpers.time_scale(), 1.0)
+    os.environ.pop("FWX_TEST_TIME_SCALE")
+    for secs, want in ((0.0, 1.0), (0.5, 9.0), (60.0, 20.0)):
+        helpers.subprocess.run = lambda *a, _secs=secs, **k: time.sleep(_secs / 5 if _secs > 1 else _secs)  # five children, the median
+        s.eq("time_scale: a child that takes %.1f s to start gives %d" % (secs, want), helpers.time_scale(), want)
+finally:
+    helpers.subprocess.run = real_run
+    if real_env is not None:
+        os.environ["FWX_TEST_TIME_SCALE"] = real_env
 
 s.done()

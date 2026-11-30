@@ -7,6 +7,7 @@ copied-from: forge tests/sandbox.py @2c95776, adapted (git(), mkdtemp(), cleanup
 The name does not match test_*.py, so `forge test fwx` never runs it; the tests import it.
 """
 import atexit
+import math
 import os
 import random
 import shutil
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
@@ -47,6 +49,29 @@ def git(cwd, *args):
     if r.returncode:
         raise RuntimeError("git %s failed (%d): %s" % (" ".join(args), r.returncode, r.stderr.strip()))
     return r.stdout
+
+
+QUIET_SPAWN_S = 0.06  # a Python child starts and ends in 0.02 s on a quiet machine; a quiet CI runner takes up to about 0.05 s
+
+
+def time_scale():
+    """How many times longer than a quiet machine a wall-clock bound of a test must be here: 1 on a quiet machine, more when this process
+    is starved of CPU. forge test runs every file at nice 19 with idle I/O, so beside any busy process of nice 0 (another agent's suite)
+    a child that starts in 0.02 s takes a second, and a 2.5 s limit that a fake worker must beat cannot hold. The scale is how long the
+    median of five `python -c pass` children takes against QUIET_SPAWN_S, measured at this process's own priority, rounded up, at most 20.
+    FWX_TEST_TIME_SCALE=N (a number of 1 or more) replaces the measurement."""
+    forced = os.environ.get("FWX_TEST_TIME_SCALE")
+    if forced:
+        try:
+            return max(1.0, float(forced))
+        except ValueError:
+            pass
+    took = []
+    for _ in range(5):
+        began = time.monotonic()
+        subprocess.run([sys.executable, "-c", "pass"], capture_output=True)
+        took.append(time.monotonic() - began)
+    return float(min(20, max(1, math.ceil(sorted(took)[2] / QUIET_SPAWN_S))))
 
 
 _ports = []  # the reservations of this process, held until it ends

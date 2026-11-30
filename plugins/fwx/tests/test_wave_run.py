@@ -68,8 +68,10 @@ from fwx.execute import orca as orca_mod  # noqa: E402
 
 s = helpers.Suite()
 FAKE = os.path.join(ROOT, "tests", "fake_orca.py")
-LIMIT = 2.5
-STEER_LIMIT = 5  # case_steer only: a parked question is stopped after 3 * limit, and 3 * 2.5 s left a loaded CI runner too little margin
+T = helpers.time_scale()  # 1 on a quiet machine; a starved one (forge test runs at nice 19) makes every child of the toy run slower, so every wall-clock bound below grows with it
+LIMIT = 2.5 * T
+IDLE = 0.4 * T
+STEER_LIMIT = 5 * T  # case_steer only: a parked question is stopped after 3 * limit, and 3 * 2.5 s left a loaded CI runner too little margin
 LINE = re.compile(r"run (\S+) (done|failed|needs-owner): (.*)\Z")
 BAD = "python3 -c \"import os,sys; sys.exit(1 if os.path.exists('BAD') else 0)\""
 THREE = [task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"]), task("T3", 2, ["src/c.py"])]
@@ -97,7 +99,7 @@ class World:
 
     def env(self, **extra):
         e = {"PATH": self.bin + os.pathsep + os.environ["PATH"], "FAKE_ORCA_DIR": self.dir, "CLAUDE_CONFIG_DIR": self.scene.conf,
-             "FWX_RUN_POLL_S": "0.05", "FWX_RUN_IDLE_S": "0.4", "FWX_RUN_LIMIT_S": str(LIMIT),
+             "FWX_RUN_POLL_S": "0.05", "FWX_RUN_IDLE_S": str(IDLE), "FWX_RUN_LIMIT_S": str(LIMIT),
              "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
              "ORCA_AGENT_SESSION_ID": "leak", "ORCA_AGENT_SESSION_SPAWN_TOKEN": "leak", "ORCA_STRUCTURED_SESSION": "leak"}
         e.update(extra)
@@ -110,7 +112,7 @@ class World:
         return [sys.executable, os.path.join(root, "bin", "fwx"), "wave", "run", "--part-dir", part or self.part, "--plane", "session", "--branch", "phase"] + list(flags)
 
     def run(self, *flags, root=ROOT, cwd=None, part=None, **env):
-        return subprocess.run(self.argv(root, *flags, part=part), cwd=cwd or self.cwd, env=self.env(**env), capture_output=True, text=True, timeout=120)
+        return subprocess.run(self.argv(root, *flags, part=part), cwd=cwd or self.cwd, env=self.env(**env), capture_output=True, text=True, timeout=120 * T)
 
     def second_part(self, repo, phase="02-beta", tasks=None):
         """Another part of the workspace, working in nested repo `repo`: its phase worktree on branch `phase` (the first part's branch name), its
@@ -818,7 +820,7 @@ def case_discover(root, S):
     S.ok("discover: a selector_not_found of worker-start itself is retried and the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     S.eq("discover: the first worker-start of a worktree was tried 3 times", w.state_json()["start_tries"].get(w.starts()[0]["worktree"]) if w.starts() else None, 3)
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"discover_after": 10 ** 6})
-    r = w.run(root=root, FWX_ORCA_DISCOVER_POLL_S="0.05", FWX_ORCA_DISCOVER_S="0.4")
+    r = w.run(root=root, FWX_ORCA_DISCOVER_POLL_S="0.05", FWX_ORCA_DISCOVER_S=str(0.4 * T))
     m = line_of(r)
     S.ok("discover: a worktree Orca never knows ends the run failed, naming it", bool(m) and m.group(2) == "failed" and "-T1" in m.group(3) and "never discovered" in m.group(3),
          "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
@@ -912,7 +914,7 @@ def case_terminal_discover(root, S):
     S.eq("terminal discover: the terminal was asked for 3 times (2 refused, then made)", len(tries), 3)
     S.eq("terminal discover: the one terminal made is in the phase worktree", [t["worktree"] for t in w.terminals().values()], ["path:" + os.path.realpath(w.cwd)])
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"terminal_discover_after": 10 ** 6})
-    r = w.run(root=root, FWX_ORCA_DISCOVER_POLL_S="0.05", FWX_ORCA_DISCOVER_S="0.4")
+    r = w.run(root=root, FWX_ORCA_DISCOVER_POLL_S="0.05", FWX_ORCA_DISCOVER_S=str(0.4 * T))
     m = line_of(r)
     S.ok("terminal discover: a worktree Orca never knows ends the run failed, naming it", bool(m) and m.group(2) == "failed" and "never discovered" in m.group(3)
          and os.path.realpath(w.cwd) in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
@@ -1152,7 +1154,7 @@ def sent(w, to):
     return [dict(c["send"], sender=c.get("sender")) for c in w.calls() if c.get("send") and c["send"]["to"] == to and not c.get("refused")]
 
 
-def wait_for(pred, secs=20):
+def wait_for(pred, secs=20 * T):
     end = time.time() + secs
     while time.time() < end:
         got = pred()
@@ -1234,7 +1236,7 @@ def case_steer_resume(root, S):
     r = subprocess.Popen(w.argv(root, "--resume", run, "--orchestrator", NEW_ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, start_new_session=True)
     w.procs.append(r)
-    time.sleep(1.0)  # ticks of the resumed run: its peek sees the same unread question again
+    time.sleep(1.0 * T)  # ticks of the resumed run: its peek sees the same unread question again
     orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "blue")
     res = finish_run(r)
     m = line_of(res)
@@ -1387,20 +1389,20 @@ def case_steer_asking(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "which one?", "before_park": pre}}})
     p = start_run(w, root, "--orchestrator", ORCH)
     wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
-    time.sleep(0.9)  # past idle_s (0.4s) after the two pre-park shows (~0.1s)
+    time.sleep(0.9 * T)  # past idle_s (0.4s) after the two pre-park shows (~0.1s)
     S.ok("asking transient: waiting worker is not stopped as idle after pre-park non-working activity", p.poll() is None, "exit %r" % p.poll())
     orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "ok")
-    r = finish_run(p, timeout=20)
+    r = finish_run(p, timeout=20 * T)
     m = line_of(r)
     S.ok("asking transient: finishes done once answered", bool(m) and m.group(2) == "done" and r.returncode == 0, "exit %d, %r" % (r.returncode, r.stdout[-200:]))
 
     # 2. Fast answer between polls (never seen parked): limit clock still stops a hanging worker.
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {
         "mode": "ask", "question": "fast?", "before_park": [{"state": "running", "stage": "working", "activity": "working"}] * 80, "after_answer": "hang"}}})
-    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S="0.8")
+    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(0.8 * T))
     wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
     orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "go")
-    r = finish_run(p, timeout=3.0)
+    r = finish_run(p, timeout=3.0 * T)
     m = line_of(r)
     S.ok("asking fast-answer: hanging worker still hits its limit -> exit %d, %r" % (r.returncode, r.stdout[-200:]),
          r.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
@@ -1408,36 +1410,36 @@ def case_steer_asking(root, S):
     # 3. Resume after an answer: poll persists cleared asking state so the resumed run still enforces the limit.
     # Give pre-kill `p` a generous limit (10s) so `release()` cannot mask an unpersisted `asking` clear; `r2` overrides 1.2s.
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "resume?", "after_answer": "hang"}}})
-    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S="10")
+    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(10 * T))
     wait_for(lambda: (w.runs() and w.state(w.runs()[0]).get("forwarded")) or p.poll() is not None)
     run = w.runs()[0] if w.runs() else ""
-    wait_for(lambda: (run and w.state(run)["workers"].get("T1/1", {}).get("asked_idle") is True) or p.poll() is not None, secs=5)
+    wait_for(lambda: (run and w.state(run)["workers"].get("T1/1", {}).get("asked_idle") is True) or p.poll() is not None, secs=5 * T)
     orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "go")
     wait_for(lambda: (w.dispatches().get("ctx_1") or {}).get("shows", 0) >= 2 and (w.dispatches().get("ctx_1") or {}).get("mode") == "woken-hang")
     # poll persists the cleared asking state a tick after the woken show; stop waiting if `p` exited early. 8 s, not 3: on a loaded CI
     # runner the tick came later than 3 s (CI of PR 275, "poll persisted cleared asking state ... got <ts>, want None"); the wait returns
     # as soon as the state is saved, and stays under `p`'s 10 s limit so the run cannot end first by its limit.
-    wait_for(lambda: (run and "T1/1" in w.state(run)["workers"] and w.state(run)["workers"]["T1/1"].get("asking") is None) or p.poll() is not None, secs=8)
+    wait_for(lambda: (run and "T1/1" in w.state(run)["workers"] and w.state(run)["workers"]["T1/1"].get("asking") is None) or p.poll() is not None, secs=8 * T)
     saved_after = (w.state(run)["workers"].get("T1/1") or {}) if run else {}
     S.ok("asking resume-after-answer: runner is still alive before kill (release did not mask persistence)", p.poll() is None and not saved_after.get("released"),
          "poll=%r released=%r" % (p.poll(), saved_after.get("released")))
     S.eq("asking resume-after-answer: poll persisted cleared asking state in state.json", saved_after.get("asking"), None)
     kill_group(p)
-    r2 = subprocess.Popen(w.argv(root, "--resume", run, "--orchestrator", ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="1.2"),
+    r2 = subprocess.Popen(w.argv(root, "--resume", run, "--orchestrator", ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S=str(1.2 * T)),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     w.procs.append(r2)
-    res = finish_run(r2, timeout=3.5)
+    res = finish_run(r2, timeout=3.5 * T)
     m = line_of(res)
     S.ok("asking resume-after-answer: resumed run enforces the limit -> exit %d, %r" % (res.returncode, res.stdout[-200:]),
          res.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
 
     # 4. Stuck-asking parked worker with no answer is bounded (3 * limit), never pauses forever.
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "anyone there?"}}})
-    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S="0.6")
+    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(0.6 * T))
     wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
-    time.sleep(0.85)  # past 0.6s limit and 0.4s idle_s: still waiting
+    time.sleep(0.85 * T)  # past 0.6s limit and 0.4s idle_s: still waiting
     S.ok("asking bounded: still waiting past 1x limit -> exit %r" % p.poll(), p.poll() is None)
-    res = finish_run(p, timeout=3.0)
+    res = finish_run(p, timeout=3.0 * T)
     m = line_of(res)
     S.ok("asking bounded: unanswered worker stops past 3x limit -> exit %d, %r" % (res.returncode, res.stdout[-200:]),
          res.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
@@ -1451,8 +1453,8 @@ def case_reply_grace(root, S):
       FAIL: reply grace: delayed reply after worker_done finishes done: exit 1, got 'run 01-alpha-4257563-1 failed: executor did not return: T1 (2 worktrees kept)\\n'
       FAIL: reply grace: no relaunch of T1: got ['T1', 'T1'], want ['T1', 'r1']
       FAIL: reply grace: transcript re-read until reply appeared: reads [(7, False)]"""
-    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ok", "reply_delay": 1.5}}})
-    r = w.run(root=root, FWX_RUN_IDLE_S="3.0", FWX_RUN_LIMIT_S="10")
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ok", "reply_delay": 1.5 * T}}})
+    r = w.run(root=root, FWX_RUN_IDLE_S=str(3.0 * T), FWX_RUN_LIMIT_S=str(10 * T))
     m = line_of(r)
     S.ok("reply grace: delayed reply after worker_done finishes done", bool(m) and m.group(2) == "done" and r.returncode == 0,
          "exit %d, got %r %r" % (r.returncode, r.stdout[-240:], r.stderr[-200:]))
@@ -1468,7 +1470,7 @@ def case_reply_grace(root, S):
     S.eq("reply grace: reply already present adds zero extra polls", len(r1_reads), 1)
     # A worker whose transcript never gets a reply line still fails after the grace, well before the worker limit.
     w2 = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "garbled"}})
-    r2 = w2.run(root=root, FWX_RUN_IDLE_S="0.4", FWX_RUN_LIMIT_S="5")
+    r2 = w2.run(root=root, FWX_RUN_IDLE_S=str(IDLE), FWX_RUN_LIMIT_S=str(5 * T))
     m2 = line_of(r2)
     S.ok("reply grace: garbled reply still fails after the grace",
          r2.returncode == 1 and bool(m2) and m2.group(2) == "failed" and "executor did not return: T1" in m2.group(3),
