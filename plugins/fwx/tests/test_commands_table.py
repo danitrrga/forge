@@ -175,6 +175,19 @@ def scenario(work):
         check("old `fwx %s` is refused with one line saying where decisions go" % " ".join(args),
               (r.returncode, r.stdout, len(r.stderr.splitlines()), "## Decisions" in r.stderr and ".fwx/adr/" in r.stderr and "context.md" in r.stderr),
               (2, "", 1, True))
+    # `fwx project state` had no caller (`gh` gives the same facts far cheaper); its refusal names what to use instead (GONE: exit 2,
+    # one line, `fwx project state: gone: ...`, no handler runs). Red while the row was there:
+    #   FAIL: fwx project state: exit 2 and 'unknown command: project': got (0, False, 'STUB project_state []\n'), want (2, True, '')
+    # and with the row gone and no hint (the refusal was `fwx: unknown command: project`):
+    #   FAIL: old `fwx project state` is refused with one line naming `gh`: got (2, '', ..., False), want (2, '', 1, True)
+    for args in (("project", "state"), ("project", "state", "--json")):
+        r = run(work, *args)
+        check("old `fwx %s` is refused with one line naming `gh`" % " ".join(args),
+              (r.returncode, r.stdout, len(r.stderr.splitlines()),
+               r.stderr.startswith("fwx project state: gone:")
+               and "gh pr list --json number,title,headRefName,statusCheckRollup" in r.stderr
+               and "gh run list --branch <default> --limit 1" in r.stderr),
+              (2, "", 1, True))
     r = run(work, "--help")
     check("--help does not list `fwx test`", bool(re.search(r"^  fwx test\b", r.stdout, re.M)), False)
     # `--help` and `-h` after a verb ask for help and run nothing: the router answers with the object's verb table on stdout, exit 0,
@@ -222,12 +235,10 @@ def scenario(work):
                        # the GSD converter moved out of fwx (an archive in the data history, D27): no row, no module. Red while the row was there:
                        #   FAIL: fwx migrate-gsd: exit 2 and 'unknown command: migrate-gsd': got (0, False, 'STUB migrate_gsd []\n')
                        (("migrate-gsd",), "unknown command: migrate-gsd"),
-                       # `fwx project state` had no caller (`gh` gives the same facts far cheaper). Red while the row was there:
-                       #   FAIL: fwx project state: exit 2 and 'unknown command: project': got (0, False, 'STUB project_state []\n'), want (2, True, '')
                        # `fwx statusline` is cut (a council decision: its one caller, a status-bar widget, was removed; it printed nothing outside
                        # one project, and the Orca panel scopes by subproject). Red while the row was there:
                        #   FAIL: fwx statusline: exit 2 and 'unknown command: statusline': got (0, False, 'STUB statusline []\n'), want (2, True, '')
-                       (("project", "state"), "unknown command: project"), (("statusline",), "unknown command: statusline")):
+                       (("statusline",), "unknown command: statusline")):
         r = run(work, *args)
         check("fwx %s: exit 2 and %r" % (" ".join(args), text), (r.returncode, text in r.stderr, r.stdout), (2, True, ""))
     # the listing
@@ -284,8 +295,10 @@ CONTROLS = (
     ("an old name forgotten", lambda t: t.replace('("wave new", "wave prepare"', '("wave new", None'), "old name `wave prepare` is refused"),
     ("the refusal of `fwx test` forgotten", lambda t: t.replace('("test",): "\'forge test fwx\'"', '("testx",): "\'forge test fwx\'"'),
      "old `fwx test` is refused"),
-    ("the refusal of `fwx decision` forgotten", lambda t: t.replace('GONE = {("decision",): _DECISIONS_NOW, ("state", "decision"): _DECISIONS_NOW}', "GONE = {}"),
+    ("the refusal of `fwx decision` forgotten", lambda t: re.sub(r"GONE = \{[^}]*\}", "GONE = {}", t, count=1),
      "old `fwx decision new"),
+    ("the refusal of `fwx project state` forgotten", lambda t: re.sub(r"GONE = \{[^}]*\}", "GONE = {}", t, count=1),
+     "old `fwx project state"),
     ("`--help` after a verb left to the handler", lambda t: t.replace("and row[2] != OWN_HELP", "and False"),
      "`--help` after a verb prints help"),
     ("a flag row gone", lambda t: re.sub(r'    \("linear list --waiting".*\n', "", t), "linear list --waiting: routes to"),

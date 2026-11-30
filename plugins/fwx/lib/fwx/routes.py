@@ -76,7 +76,12 @@ OLD_EXTRA = {("test",): "'forge test fwx'"}
 # A command that is gone with no new name: the words that name it, and the one line that says where its job went. Refused like an old
 # name (exit 2, one line, `fwx <words>: <text>`), so an agent that still calls it learns what to do instead.
 _DECISIONS_NOW = "gone: a phase's decisions are lines of `## Decisions` in its context.md, and an ADR is a file in .fwx/adr/"
-GONE = {("decision",): _DECISIONS_NOW, ("state", "decision"): _DECISIONS_NOW}
+GONE = {
+    ("decision",): _DECISIONS_NOW,
+    ("state", "decision"): _DECISIONS_NOW,
+    ("project", "state"): "gone: use `gh pr list --json number,title,headRefName,statusCheckRollup` (open PRs and their checks), "
+                          "`gh run list --branch <default> --limit 1` (the default branch's CI) and the tracker's own tool (open issues)",
+}
 # Options that come before the verb and take a value: `fwx linear --project NAME list`.
 LEADING = {"linear": ("--project",)}
 # The verb that `fwx OBJECT` alone runs, for an object whose default is one of its verbs (an object with a row of its own, such as
