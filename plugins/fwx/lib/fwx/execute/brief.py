@@ -69,6 +69,7 @@ def task_facts(task, wave_tasks, ctx):
     others = sorted({plan._norm(f) for t in wave_tasks if t["id"] != task["id"] for f in t["files"]} - {plan._norm(f) for f in task["files"]})
     facts = _common("task %s" % task["id"], task["id"], ctx["part"], ctx, task["size"], [plan._norm(f) for f in task["files"]])
     facts.update({"kind": "task", "type": task["type"], "wave": task["wave"], "ui": task["ui"], "others": others,
+                  "approved_ui": approved_ui(ctx["paths"]["context"]) if task["ui"] else [],
                   "tests": [dict(t) for t in task["tests"]], "trailers": ["Fwx-Task: %s/%s" % (ctx["part"], task["id"]), "Fwx-Run: %s" % ctx["run"]]})
     return facts
 
@@ -90,11 +91,42 @@ def fix_facts(findings, source, tasks, checks, size, ctx, unit=None):
     return facts
 
 
+HTML_PATH = re.compile(r"[^\s`'\"()<>]+\.html\b")
+WAIVER = re.compile(r"^[-*\s]*none:", re.I)
+
+
+def approved_ui(context):
+    """The lines of `## Approved UI` in the phase's context.md, each relative `.html` path made absolute against its folder (the settled
+    page of a screen, `demo/settled/<name>.html`). [] when the file or the section is not there."""
+    text = plan.section(context, "Approved UI") if os.path.exists(context) else None
+    folder = os.path.dirname(context)
+    return [HTML_PATH.sub(lambda m: m.group(0) if os.path.isabs(m.group(0)) else os.path.join(folder, m.group(0)), x.rstrip())
+            for x in (text or "").splitlines() if x.strip()]
+
+
+def _ui_reference(facts):
+    """What a UI task's ACCEPTANCE holds: the owner's settled page as the reference (02 lane 6, D6 D21). It refuses nothing: a task with no
+    page and no `none:` waiver is told to return `status: question` (the planner's `back-to-discuss` is the first catch, this is the backstop)."""
+    lines = facts["approved_ui"]
+    page = any(HTML_PATH.search(x) for x in lines)
+    waiver = any(WAIVER.match(x) for x in lines)
+    out = ["Approved UI (the owner's words and the settled pages of this task's screens, from context.md):"] + lines
+    if page:
+        out.append("Build the screen to match the settled page, a live page: open it as an Orca tab, its buttons switch the state and the width; "
+                   "`<page>?frame=1#state=<id>` shows one state alone, and its `settled-manifest` script lists the states and widths. "
+                   "Exact means pixel-level: any visible difference from the settled page is a defect. Never edit it. "
+                   "Before you hand in, follow `A UI task` in your standing orders.")
+    if not page and not waiver:
+        out.append("Approved UI names no settled page and carries no owner waiver (a line `none: <his words>`): stop, report `status: question`, "
+                   "and say which screen has no settled page.")
+    return out
+
+
 def _acceptance(facts):
     if facts["kind"] == "fix":
         return ["- %s (%s, %s): %s" % (f["id"], f["file"] if f["line"] is None else "%s:%s" % (f["file"], f["line"]), f["severity"],
                                        " ".join(str(f["claim"]).split())) for f in facts["findings"]]
-    return ["- %s" % " ".join(t["measures"].split()) for t in facts["tests"]]
+    return (_ui_reference(facts) if facts["ui"] else []) + ["- %s" % " ".join(t["measures"].split()) for t in facts["tests"]]
 
 
 def _verify(facts):

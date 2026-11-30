@@ -39,6 +39,9 @@ seen red:
   every wave runs beside it:              FAIL: briefs: SCOPE says nothing of wave 2's files (they run later): You may write only these files, in your o
   no referent in the header:              FAIL: template: the header names its referent (orchestrate.md @36885ea): <!-- copied-from: none plugins/pstack
   shared file named in the template:      FAIL: template: it does not spell the shared files (one place assembles them, 2.5 U9): <!-- copied-from: pstac
+  UI reference dropped:                   FAIL: ui reference: ACCEPTANCE gives the settled page's absolute path: ACCEPTANCE 'none: a UI task carries no test
+  settled page left relative:             FAIL: ui reference: ACCEPTANCE gives the settled page's absolute path: ACCEPTANCE "Approved UI (the owner's words and the s
+  no page and no waiver, no question:     FAIL: ui with no page: ACCEPTANCE says to return status question: ACCEPTANCE "Approved UI (the owner's words and the s
   UI task without its sentence:           FAIL: ui: the brief says a UI task carries no test: ACCEPTANCE 'none\n\n' VERIFY 'none\n\n'
   previous report left out:               FAIL: module: a relaunch puts the previous report in CONTEXT: rc 0, CONTEXT '- context.md: /tmp/tmp7e20r4ij/co
   severity not checked:                   FAIL: fix: a severity that is not low, medium or high: exit: got 0, want 2
@@ -235,12 +238,36 @@ def case_ui(R, S):
     S.eq("ui: a UI task with no tests: exit (ui task refused)", r.returncode, 0)
     a = wp.args_of(r) or {}
     text, f = brief_of(S, "ui", a, "T2")
-    S.ok("ui: the brief says a UI task carries no test", "carries no test" in f.get("ACCEPTANCE", "") and "carries no test" in f.get("VERIFY", ""),
-         "ACCEPTANCE %r VERIFY %r" % (f.get("ACCEPTANCE", ""), f.get("VERIFY", "")))
+    S.ok("ui: the brief says a UI task carries no test", "carries no test" in f.get("VERIFY", ""), "VERIFY %r" % f.get("VERIFY", ""))
     S.eq("ui: the brief still has the nine fields", sections(text)[1], FIELDS)
     withtests = wp.Scene(tasks=[wp.task("T1", 1, ["src/a.py"], ui=True)])
     _, f = brief_of(S, "ui with tests", wp.args_of(withtests.prepare(R)) or {}, "T1")
     S.ok("ui: a UI task that lists a test still gets it", "python3 t.py" in f.get("VERIFY", ""), f.get("VERIFY", ""))
+
+
+def case_ui_reference(R, S):
+    """02 lane 6: a `ui: true` task's ACCEPTANCE names the settled page of `## Approved UI` by absolute path and the pixel-level rule; with no page
+    and no `none:` waiver it says to return `status: question`; with a waiver it quotes it. It refuses nothing (exit 0 in all three).
+    Seen red on the code before lane 6 (ACCEPTANCE was NO_TEST for a UI task):
+      FAIL: ui reference: ACCEPTANCE gives the settled page's absolute path: ACCEPTANCE 'none: a UI task carries no test; the owner walks it\n\n'
+      FAIL: ui with no page: ACCEPTANCE says to return status question: ACCEPTANCE 'none: a UI task carries no test; the owner walks it\n\n'"""
+    def acceptance(label, approved):
+        ui = wp.task("T1", 1, ["src/a.py"], ui=True)
+        ui["tests"] = []
+        sc = wp.Scene(tasks=[ui])
+        helpers.write(sc.phase, "context.md", "# context\n\n## Approved UI\n%s\n\n## Research\nnone\n" % approved)
+        r = sc.prepare(R)
+        S.eq("%s: prepare launches (exit)" % label, r.returncode, 0)
+        return brief_of(S, label, wp.args_of(r) or {}, "T1")[1].get("ACCEPTANCE", ""), sc
+    a, sc = acceptance("ui reference", "- demo/settled/home.html (the home screen)")
+    S.ok("ui reference: ACCEPTANCE gives the settled page's absolute path", os.path.join(sc.phase, "demo", "settled", "home.html") in a, "ACCEPTANCE %r" % a)
+    S.ok("ui reference: ACCEPTANCE says exact is pixel-level", "pixel-level" in a, "ACCEPTANCE %r" % a)
+    S.ok("ui reference: a page asks for no question", "status: question" not in a, "ACCEPTANCE %r" % a)
+    a, _ = acceptance("ui with no page", "<Paths to the settled pages.>")
+    S.ok("ui with no page: ACCEPTANCE says to return status question", "status: question" in a, "ACCEPTANCE %r" % a)
+    a, _ = acceptance("ui with a waiver", "none: the owner said the logo needs no prototype")
+    S.ok("ui with a waiver: ACCEPTANCE quotes it", "the logo needs no prototype" in a, "ACCEPTANCE %r" % a)
+    S.ok("ui with a waiver: ACCEPTANCE does not say question", "status: question" not in a, "ACCEPTANCE %r" % a)
 
 
 def case_module(R, S):
@@ -507,10 +534,13 @@ def case_agents(R, S):
 B = "lib/fwx/execute/brief.py"
 P = "lib/fwx/execute/prepare.py"
 T = "data/executor-brief.md"
-CASES = [case_briefs, case_template, case_refused, case_ui, case_module, case_fix, case_fix_walk, case_fix_walk_steps_list, case_revert, case_agents]
+CASES = [case_briefs, case_template, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk, case_fix_walk_steps_list, case_revert, case_agents]
 MUTANTS = [
     ("SCOPE not checked", case_module, B, '    if not facts["files"]:', "    if False:", "the empty SCOPE is named"),
     ("UI task refused", case_ui, B, '    if not facts["ui"]:', "    if True:", "ui task refused"),
+    ("UI reference dropped", case_ui_reference, B, '(_ui_reference(facts) if facts["ui"] else [])', "[]", "ACCEPTANCE gives the settled page's absolute path"),
+    ("settled page left relative", case_ui_reference, B, "else os.path.join(folder, m.group(0))", "else m.group(0)", "ACCEPTANCE gives the settled page's absolute path"),
+    ("no page and no waiver, no question", case_ui_reference, B, "    if not page and not waiver:", "    if False:", "ACCEPTANCE says to return status question"),
     ("brief.missing not asked", case_refused, P, "        problems += brief.missing(facts)", "        problems += []",
      "a CONTEXT file that is not there: exit"),
     ("empty VERIFY not refused", case_module, B, "        if not _verify(facts):", "        if False:", "a non-UI task with no tests misses"),
