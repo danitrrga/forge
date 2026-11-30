@@ -680,7 +680,8 @@ FAIL_RC9_SPACE = 'print("FAIL: ab guard: up armed: rc -9: "); sys.exit(1)'
 FAIL_GOT9 = 'print("FAIL: arm-control functional plant: exit: got -9, want 0"); sys.exit(1)'
 FAIL_EXIT9 = 'print("FAIL: test_new: git add -A (exit -9)"); sys.exit(1)'
 FAIL_SIGNALS = 'print("subprocess.CalledProcessError: Command [git add -A] died with <Signals.SIGKILL: 9>."); sys.exit(1)'  # test_switch, one full run under load
-FAIL_TUPLE = 'print("FAIL 4: an empty prompt: (-9, None, True, False), want (2, None, True, True)"); sys.exit(1)'  # test_run, same run
+FAIL_GOT = 'print("FAIL: D4 apply exits 0 with an ignore file that names PROJECT.md: got -9, want 0"); sys.exit(1)'  # test_migrate_gsd, a full fwx run
+FAIL_TUPLE ='print("FAIL 4: an empty prompt: (-9, None, True, False), want (2, None, True, True)"); sys.exit(1)'  # test_run, same run
 ASSERT = 'print("FAIL: the broken case"); sys.exit(1)'
 for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no group, --jobs 2", ("--jobs", "2"), "test_%s.py"),
                           ("forge test fwx", ("fwx", "--jobs", "2"), "tests/test_%s.py")):
@@ -693,6 +694,7 @@ for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no grou
             ("prints `exit: got -9` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_GOT9, 0, 2, "got -9"),
             ("prints `(exit -9)` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_EXIT9, 0, 2, "exit -9"),
             ("prints `died with <Signals.SIGKILL: 9>` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_SIGNALS, 0, 2, "SIGKILL"),
+            ("prints `got -9, want 0` and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_GOT, 0, 2, "got -9"),
             ("prints a `(-9, None` tuple and exits 1 on run 1, green on run 2", "if n == 0:\n    %s" % FAIL_TUPLE, 0, 2, "(-9, "),
             ("prints `rc` space `-90`, not a signal, and exits 1", 'print("FAIL: x: rc -90"); sys.exit(1)', 1, 1, None),
             ("prints `exit 9`, not a signal, and exits 1", 'print("FAIL: x: exit 9"); sys.exit(1)', 1, 1, None),

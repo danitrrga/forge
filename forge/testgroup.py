@@ -59,7 +59,7 @@ STOP = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # What a test prints when a process it started was killed (its own exit code is then 1): `rc=-9`, `rc -9`, `exit -9`, `exit: got -9`, `-SIGKILL`, `Signals.SIGKILL`, `(-9, `.
 # The word before -9 matters: a bare -9 is also a number in a table. -90 and `exit 9` do not match.
 KILL_MARKS = (re.compile(r"\b(?:rc|exit(?: code)?|returncode)\W{0,3}(?:got\W+)?-9\b"), re.compile(r"-SIGKILL\b"),
-              re.compile(r"Signals\.SIGKILL"), re.compile(r"\(-9, "))  # the last two: a CalledProcessError of a killed child, a printed (code, ...) tuple
+              re.compile(r"Signals\.SIGKILL"), re.compile(r"\(-9, "), re.compile(r"\bgot -9, want\b"))  # the last two: a CalledProcessError of a killed child, a printed (code, ...) tuple
 
 
 def killed(code, output):
