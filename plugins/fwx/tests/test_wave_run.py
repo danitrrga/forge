@@ -1558,7 +1558,7 @@ MUTANTS = [
      "nested: the run is done"),
     ("Orca told about the workspace, not the part's repo", case_nested, "lib/fwx/execute/run.py", "orca.ensure_repo(self.repo)", "orca.ensure_repo(self.main)",
      "nested: `orca repo add` named a"),
-    ("wave --run in the current folder, not the run's checkout", case_nested, "lib/fwx/commands/wave.py", 'integrate.summary(where if where and not gone else ".",', 'integrate.summary(".",',
+    ("wave --run in the current folder, not the run's checkout", case_nested, "lib/fwx/execute/integrate.py", 'return summary(where if where and not gone else ".",', 'return summary(".",',
      "nested: `wave --run R` from the workspace root reads the gate of repo a's branch"),
     ("wave remove in the current folder, not the run's checkout", case_nested, "lib/fwx/commands/wave.py", 'cleanup.cleanup(where if where and os.path.isdir(where) else ".",', 'cleanup.cleanup(".",',
      "nested: `wave remove` from a worktree of repo b removes repo a's leftover worktree: exit"),

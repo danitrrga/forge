@@ -1,6 +1,6 @@
 """What a finished part left, in one short fixed shape: `fwx wave --part-dir D --facts`.
 
-The part report and the pull request body at the close read the same facts from the part's runs, the part's `audit.tsv` and the
+The part report and the pull request body at the close read the same facts from the part's runs, the part's audit file and the
 project's configuration; this prints them once, in the order the report fills them, so nobody pipes `fwx wave --run R --json`
 through a one-liner of their own. Exit as `fwx wave --run R` does for the part's newest run: 0 the gate passes, 1 it fails, 2 there
 is nothing to say (no run of the part, or no evidence row).
