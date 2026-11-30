@@ -587,6 +587,15 @@ def case_fix_round(R, S):
     r = fix(R, e)
     S.eq("fix-round, red evidence of HEAD with 3 used before: the same failure after the last fix is the next one: exit", r.returncode, 1)
 
+    # a failed `wave run` appends a stage row (DTC-150) after the red evidence of HEAD; `wave fix` after it must still see that failure as counted.
+    # Seen red before the code: FAIL: fix-round, a stage row after the red evidence of HEAD: the failure is not counted twice: got 'rounds 2/3', want 'rounds 1/3'
+    g = Scene()
+    g.evidence(1)
+    state.append_audit(g.part, "stage", detail="executing run x failed: gate red", sha=g.head())
+    ok_json(S, "fix-round, a stage row after the red evidence of HEAD", fix(R, g))
+    got = g.rounds()
+    S.eq("fix-round, a stage row after the red evidence of HEAD: the failure is not counted twice: got %r, want 'rounds 1/3'" % got, got, "rounds 1/3")
+
     f = Scene()
     f.evidence(1, sha="0" * 40)
     ok_json(S, "fix-round, red evidence of another sha", fix(R, f))

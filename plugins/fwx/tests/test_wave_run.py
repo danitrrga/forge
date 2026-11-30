@@ -442,6 +442,20 @@ def case_failure(root, S):
     S.ok("failure: that row keeps the stage the part was in -> %r, was %r" % (stages_mod.current(w.part), before), bool(rows) and stages_mod.current(w.part) == before, "got %r" % rows)
 
 
+def case_end_row_shape(root, S):
+    """Pins `record_end` (DTC-150): a reason with a tab, a newline and a CR is one row of the audit file, and the part's stage stays what it was.
+    Not seen red: the behaviour already held (state.append_row cleans the cell); this keeps it from changing."""
+    from types import SimpleNamespace
+    from fwx.execute import run as run_mod
+    w = world(tasks=[task("T1", 1, ["src/a.py"])])
+    before, rows_before = stages_mod.current(w.part), len(state_mod.read_rows(os.path.join(w.part, "audit.tsv")))
+    run_mod.record_end(SimpleNamespace(part=w.part, top=w.cwd), {"run": "r-1", "state": "failed"}, "first\tsecond\nthird\r\nfourth")
+    rows = state_mod.read_rows(os.path.join(w.part, "audit.tsv"))
+    S.eq("end row: one row more", len(rows), rows_before + 1)
+    S.ok("end row: kind stage and the whole reason on that one row", rows[-1]["kind"] == "stage" and all(x in rows[-1]["detail"] for x in ("first", "second", "third", "fourth")), "got %r" % rows[-1])
+    S.eq("end row: the stage is unchanged", stages_mod.current(w.part), before)
+
+
 def case_error(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "showfail"}})
     r = w.run(root=root)
@@ -1499,7 +1513,7 @@ def case_orca_missing(root, S):
     S.eq("orca missing: a resumed run is refused", (r.returncode, "install Orca" in r.stderr, w.calls()), (2, True, []))
 
 
-CASES = [case_reply_line, case_loop, case_failure, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
+CASES = [case_reply_line, case_loop, case_failure, case_end_row_shape, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
          case_one_run, case_list_order, case_resume, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_waiting, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_fake_orca, case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_steer_asking, case_reply_grace,
          case_nested, case_nested_resume, case_progress, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
