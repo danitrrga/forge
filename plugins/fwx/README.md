@@ -50,6 +50,8 @@ process may use, at most 8; `--jobs 1` is one file after another); the lines and
 file's output is shown whole. `python3 bin/forge test` with no group runs forge's own tests and leaves this suite out. A command is a file, `lib/fwx/commands/<name>.py` with a `main(argv)`; its first
 docstring line is its help, and there is no list to edit.
 
+The flow after the discussion is two commands the owner types, each `disable-model-invocation: true`: `/fwx:premortem` closes the discussion (his sign-off) and runs the pre-mortem, the plan and the post-mortem one after the other to a hard stop (`skills/premortem/`: it shows the playback, the final check and the objections, opens `plan.md` and ends the turn), and `/fwx:execute` is the one way through it (`skills/execute/`: the phase branch, the parts, the review and the close; `retake <KEY>` takes a job the factory returned). Both follow `playbooks/orchestrating.md`; `playbooks/stage-commands.md` says which command continues each stage. The chain with `--unattended` is for the factory, which is paused.
+
 `/fwx:catch-up` is pstack's `recall` skill under the name the owner chose (`skills/catch-up/SKILL.md`; source and adapted passages in its header and in `NOTICE`): it rebuilds where the work stands from `.fwx/`, git, `gh` and the project's open issues, hands back a short brief, and never starts or binds a session (resuming a phase is `/fwx:discuss`). `/fwx:gather-context` investigates the codebase and the whole project around a theme, at the start of a discuss and on demand, with researchers on separate angles, and runs the `council` skill when one is available and a fork needs it. The owner starts either, or the model does when it needs the context (upstream `recall` is owner-only).
 
 ## Agents
@@ -58,9 +60,9 @@ Each agent gets, by path in its brief, only what its job needs; nothing is injec
 
 | Role | Launched by | What its brief gives |
 | --- | --- | --- |
-| `planner` | the `plan` skill | the phase folder: `context.md`, `decisions.tsv` and any critique, via `fwx plan brief` |
-| `pre-mortem` | the `pre-mortem` skill | `context.md` and `decisions.tsv` of the phase |
-| `post-mortem` | the `post-mortem` skill | the plan, `context.md` and `decisions.tsv`; on a returned job also `git diff` of the branch |
+| `planner` | `/fwx:premortem` | the phase folder: `context.md`, `decisions.tsv` and any critique, via `fwx plan brief` |
+| `pre-mortem` | `/fwx:premortem` | `context.md` and `decisions.tsv` of the phase |
+| `post-mortem` | `/fwx:premortem` | the plan, `context.md` and `decisions.tsv`; on a returned job also `git diff` of the branch |
 | `executor` | `fwx wave run` | one task of the plan: its files, tests and limits, with `context.md`, `plan.md` and `decisions.tsv` |
 | `fixer` | `fwx wave run` | the findings to fix (one commit each) or the red check or gate to fix, with the plan's files as its scope |
 | `resolver` | `fwx wave run` | the branch to merge in, the quick checks to run and the task trailers, with the same files as the executor |
@@ -71,7 +73,7 @@ Each agent gets, by path in its brief, only what its job needs; nothing is injec
 | `demo` | the orchestrator, in a discuss | one UI decision, `context.md` and `decisions.tsv`, the folder to write and the verdict tool and command from `fwx discuss` |
 | `ui-walker` | the `ui-walk` skill | one tramo of screens, its axis (`breaker` or `critic`), the session and the command to drive the browser; for the critic, each screen's approved reference; no code |
 | `ui-verifier` | the `ui-walk` skill | the mode (`tramos` or `verify`), the plan, the walkers' findings or the base commit, and the phase's `demo/` folder |
-| `skill-proposer` | the `session` skill | `context.md`, `decisions.tsv`, `plan.md`, the phase branch and the base commit |
+| `skill-proposer` | `/fwx:execute` | `context.md`, `decisions.tsv`, `plan.md`, the phase branch and the base commit |
 
 ## Orca plugin
 

@@ -57,7 +57,7 @@ behind every "built".
 - **A supervised session.** You open a chat. The work goes through discuss, pre-mortem, plan, post-mortem on the plan,
   execution in git worktrees, review, a UI walk when the part touches UI, a report and the close. The orchestrator is
   the only agent that talks to you. Every other agent gets, by path in its brief, what its job needs and returns a short answer
-  with a path. Built and merged from discuss to close, the session skill included. No real session has closed yet: three
+  with a path. Built and merged from discuss to close, the premortem and execute commands included. No real session has closed yet: three
   rehearsals on a clone of a real project reached the close, with an operator typing, and the first real session is still
   to come. The UI walk is built and parked.
 - **The factory.** It takes a Linear issue labelled `factory` and runs the same steps with nobody watching, each job in
@@ -142,11 +142,11 @@ source in a `referent:` line.
 
 ### What exists today
 
-- **Built, on the default branch:** the discuss, pre-mortem, plan and post-mortem skills and agents; `fwx wave run`
+- **Built, on the default branch:** the discuss skill, the premortem and execute commands, and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
   (a part's waves of executors in worktrees, each agent an Orca worker, up to three fix rounds per job, the gate, reviewers, the verifier, the
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
   client and the `factory-issue` skill that offers work to the factory; the merge decision; the statusline
-  command; the session skill that carries a work item from discuss to close (`plugins/fwx/skills/session/`); the UI walk
+  command; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); the UI walk
   (`plugins/fwx/workflows/ui-walk.js`, `fwx walk`), parked; and forge's
   framework step that installs all of it. No real session has closed yet.
 - **Retired:** MemPalace, a memory store that was tried and removed. The code projects keep claude-mem-lite, and Hindsight
