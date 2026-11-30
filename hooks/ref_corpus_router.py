@@ -6,8 +6,8 @@ THE PROBLEM IT SOLVES — measured
 An ERP project has 1,140 files and ~32 MB of third-party material
 in `ref/` and had ZERO automatic points of contact: neither CLAUDE.md, nor a hook,
 nor a skill told anyone to read it. It was read by hand twice in two phases; Phase 3
-did not touch it. A line in CLAUDE.md asking for it please does not fix it: Segner
-(Anthropic, "Steering Claude Code") is explicit that an "every time
+did not touch it. A line in CLAUDE.md asking for it please does not fix it: Anthropic's
+"Steering Claude Code" is explicit that an "every time
 X, always Y" belongs in a hook, not in the memory file, because a stated rule
 fails exactly when there is pressure.
 
@@ -83,7 +83,7 @@ def fase_abierta(raiz: Path) -> Path | None:
     phase to consult it must not turn it into "the phase in progress".
 
     ⛔ And the name is required to START WITH A NUMBER. Sorting by string seems
-    equivalent and is not: `sync-fernando-apps.sh` created
+    equivalent and is not: the corpus sync script created
     `.planning/phases/ICT-integracion-vertical-ict/` to leave its divergence
     report there, "ICT" sorts after "03", and this router started looking at
     an empty folder and going quiet. It went quiet silently and successfully: exit 0, no
@@ -155,7 +155,7 @@ def main() -> int:
 
     lineas = [
         "Third-party corpus in `ref/` that talks about the modules of this work "
-        "(Fernando's material, READ ONLY — cite by file and line, never paste):",
+        "(the course's material, READ ONLY — cite by file and line, never paste):",
     ]
     for m in nuevos:
         total, rutas = indice[m]
