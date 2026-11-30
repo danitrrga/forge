@@ -20,7 +20,7 @@ owner, `why` the text for `fwx wave fix --why`, and `brief` for resolve and fix 
 (execute/brief.py `resolver_facts`, `fixer_facts`), whose BASE is the head the merge left. A brief that cannot be written (no plan, a missing
 context file) makes the next step `owner` and says why. The session spends the round with `fix_round` before it launches either agent.
 
-`fix_round(cwd, part_dir, why)` decides whether a failure may be fixed and spends the round for it. If the last audit row is
+`fix_round(cwd, part_dir, why)` decides whether a failure may be fixed and spends the round for it. If the last audit row that is not a `stage` row is
 the red evidence of the checkout's HEAD, `verify` already made that failure a round and nothing more is spent. A failure is
 allowed only when fewer than `rounds` were spent before it: the third round is fixed, only the failure after it ends the job.
 
@@ -396,9 +396,10 @@ def fix_round(cwd, part_dir, why):
     cap = rounds.cap(part_dir)
     rows = state.read_rows(state.phase_paths(part_dir)["audit"])
     head = verify.head(top)
-    last = rows[-1] if rows else {}
+    at = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("kind") != "stage"), None)  # a failed run's stage row (run.record_end) may follow the evidence
+    last = rows[at] if at is not None else {}
     counted = last.get("kind") == "evidence" and last.get("rc", "").strip() != "0" and last.get("sha") == head
-    before = rounds.count(rows[:-1]) if counted else rounds.count(rows)
+    before = rounds.count(rows[:at] + rows[at + 1:]) if counted else rounds.count(rows)
     spent = False
     if before >= cap:
         return 1, {"ok": False, "spent": False, "rounds": "%d/%d" % (rounds.count(rows), cap), "why": why}

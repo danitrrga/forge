@@ -39,7 +39,8 @@ result is read from it), a worker the state holds is polled, not started again. 
 run and `--resume`, and a lock on the branch (`lock_branch`, held until the process ends) closes the gap before the first record is written. A settled
 worker that cannot be released after RELEASE_TRIES keeps its slot: the run ends failed and starts nobody beside it. Whatever the ending, the run removes
 every worktree it made that holds no unmerged or uncommitted work and whose worker was released (execute/cleanup.py, which never forces) and names the
-rest in `kept` with the reason. It ends with one line, `run <R> <done|failed|needs-owner>: <why>`; the details are
+rest in `kept` with the reason. A run that ends failed or needs-owner (not a fenced one, which resumes) also writes its reason as a `stage` row of the part's audit log
+(`record_end`; the stage stays the part's own), because state.json is not committed and a retake elsewhere reads the branch. It ends with one line, `run <R> <done|failed|needs-owner>: <why>`; the details are
 `fwx wave --run R --json`.
 
 Progress: the run prints one plain line per step to stdout as it happens, flushed (`progress`: the base check, each worker started, done or failed, each wave merged,
@@ -48,7 +49,7 @@ the gate and its CI wait as `gate: ...` lines, the review and its findings), and
 set ORCA_TERMINAL_HANDLE (`sender`; left open), else one it makes in the phase worktree it runs from (never in the main checkout, which would put a tab in the owner's own workspace) and closes.
 Its status mail to the orchestrator has a short subject and a body that adds to it, never the same text twice.
 
-Imports the standard library, fwx.config and execute.base, cleanup and orca.
+Imports the standard library, fwx.config, fwx.state, core.stages and execute.base, cleanup and orca.
 """
 import fcntl
 import hashlib
@@ -59,7 +60,8 @@ import sys
 import threading
 import time
 
-from fwx import config
+from fwx import config, state as audit
+from fwx.core import stages
 from fwx.execute import cleanup, orca
 from fwx.execute.base import WaveError
 
@@ -815,10 +817,22 @@ def drive(args, top, flags, state=None):
         return "needs-owner", "run %s needs-owner: %s" % (args["run"], why), []
     st["state"] = status if status in STATES else "failed"
     st["result"] = {"status": st["state"], "why": why, "kept": kept["kept"], "removed": kept["removed"], "leftover": kept.get("leftover", [])}
+    if st["state"] != "done":
+        record_end(r, st, why)
     r.save()
     why = " ".join(str(why).split())
     n = len(kept["kept"])
     return st["state"], "run %s %s: %s%s" % (args["run"], st["state"], why[:600], (" (%d worktree%s kept)" % (n, "" if n == 1 else "s")) if n else ""), kept["kept"]
+
+
+def record_end(r, st, why):
+    """A run that ends failed or needs-owner (not a fenced one, which resumes) leaves its reason in the part's audit log as a `stage` row that keeps the stage the part is in,
+    so a retake on another machine reads it from the branch: the run's state.json is not committed. A row that cannot be written is recorded in the state, never raised."""
+    detail = "%s run %s %s: %s" % (stages.current(r.part), st["run"], st["state"], " ".join(str(why).split())[:600])
+    try:
+        audit.append_audit(r.part, "stage", detail=detail, cwd=r.top)
+    except (audit.StateError, OSError) as e:
+        st["audit_error"] = str(e)
 
 
 def finish(r, st, folder, status, why):
