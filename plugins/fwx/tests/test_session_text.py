@@ -810,10 +810,33 @@ def main():
         missing = [s for s in OWNED if not any(len(r) > 1 and "`%s`" % s in r[1] for r in rows)]
         gone = sorted({f for r in rows for f in re.findall(r"references/([a-z-]+\.md)", "|".join(r))
                        if not os.path.isfile(os.path.join(SESSION, "references", f))})
-        return (["missing %s" % missing] if missing else []) + (["names no file %s" % gone] if gone else [])
+        # each file in a row's Read column opens with a line `Read when the stage is `<stage>``, which must name that row's stage (two swapped rows fail)
+        wrong = []
+        for r in rows:
+            stage = re.findall(r"`([a-z-]+)`", r[1]) if len(r) > 2 else []
+            for fn in re.findall(r"references/([a-z-]+\.md)", r[2] if len(r) > 2 else ""):
+                p = os.path.join(SESSION, "references", fn)
+                head = next((ln for ln in open(p, encoding="utf-8").read().splitlines() if ln.startswith("Read when")), "") if os.path.isfile(p) else ""
+                if stage and os.path.isfile(p) and not any("`%s`" % s in head for s in stage):
+                    wrong.append("%s is read at %s but its first line says %r" % (fn, "/".join(stage), head[:60]))
+        return (["missing %s" % missing] if missing else []) + (["names no file %s" % gone] if gone else []) + (["wrong file for a stage: %s" % "; ".join(wrong)] if wrong else [])
     check("execute's stage table names every stage it owns and every file it names exists", set(OWNED) <= set(machine_stages) and not execute_table_problems(skill),
           "; ".join(execute_table_problems(skill)) or "stage not in the machine")
+    # Review of PR 303: factory-return.md still said "Steps 5 to 8 run as written", steps that moved into the stage files. Seen red on the text before the fix:
+    #   FAIL: factory-return.md sends a retaken job to the stage files, not to steps of SKILL.md -> still says 'Steps 5 to 8'; does not name ['executing.md', 'ui-walk.md', 'phase-review.md']
+    def fr_pointer_problems(text):
+        return (["still says 'Steps 5 to 8'"] if re.search(r"Steps? 5 to 8", text) else []) + [
+            "does not name %s" % [fn for fn in ("executing.md", "ui-walk.md", "phase-review.md") if fn not in text]] * any(fn not in text for fn in ("executing.md", "ui-walk.md", "phase-review.md"))
+    fr_text = texts[os.path.join("references", "factory-return.md")]
+    check("factory-return.md sends a retaken job to the stage files, not to steps of SKILL.md", not fr_pointer_problems(fr_text), "; ".join(fr_pointer_problems(fr_text)))
+    check("control: the old 'Steps 5 to 8 run as written' is caught", len(fr_pointer_problems("Steps 5 to 8 run as written;")) == 2)
     check("control: a stage table without the phase-review row is caught", execute_table_problems(skill.replace("`phase-review`", "")) == ["missing ['phase-review']"])
+    # Review of PR 303: the table passed with two stages mapped to each other's files. Seen red with the executing and ui-walk files swapped in the real table:
+    #   FAIL: execute's stage table sends each stage to a file that opens with that stage -> wrong file for a stage: ui-walk.md is read at executing but its first line says 'Read when the stage is `ui-walk`, or ...
+    swapped = skill.replace("references/executing.md", "@@").replace("references/ui-walk.md", "references/executing.md").replace("@@", "references/ui-walk.md")
+    check("execute's stage table sends each stage to a file that opens with that stage", "wrong file for a stage" not in " ".join(execute_table_problems(skill)),
+          "; ".join(execute_table_problems(skill)))
+    check("control: a stage table with two files swapped is caught", any("wrong file for a stage" in p for p in execute_table_problems(swapped)), "got %s" % execute_table_problems(swapped))
     check("control: a stage table naming a file that is not there is caught", execute_table_problems(skill.replace("references/ui-walk.md", "references/gone.md")) == ["names no file ['gone.md']"])
 
     # D14 (lane 6's sentence): a UI screen with no settled prototype blocks the close, unless the owner says it needs none.
