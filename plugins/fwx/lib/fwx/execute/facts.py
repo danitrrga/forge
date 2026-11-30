@@ -8,8 +8,10 @@ is nothing to say (no run of the part, or no evidence row).
 The lines, always all of them (`none` when empty):
   part <folder>: <state of the newest run> (run <R>), rounds <used>/<cap>
   gate: <pass|fail|none>[: <why>]: <the evidence line>
-  runs: each counted run with its counts of findings; the runs that only reverted are named and skipped (they carry no review)
-  criteria: how many were checked, and each one not met or unproven with its evidence
+  runs: each counted run with its counts of findings, or `review: not run` when no review pass of it ended; the runs that only reverted are named and skipped (they carry no review)
+  criteria: how many were checked, and each one not met or unproven with its evidence (`not run (no review)` when no counted run was reviewed;
+      the same for `consider` and `to file`, and `not run (no executor report)` for `outside` when no executor's report was merged: a count taken
+      from nothing is never printed as zero)
   consider: the reviewer's items that were not fixed
   outside: the items the executors reported outside their task, each with its Linear key (the `issue` of the item), `none filed` when it
       has none, `no Linear` when the project has no Linear project
@@ -27,6 +29,7 @@ from fwx.execute import integrate
 from fwx.execute.base import WaveError
 
 FILED = re.compile(r"filed: (\S.*?) - ([A-Z][A-Z0-9]*-\d+)")
+REVIEWED = ("fix", "owner", "done")  # the `wave findings` results that end a review pass, as `integrate._kept` counts them
 GROUPS = ("reported", "fixed", "consider", "note", "dismissed")
 
 
@@ -70,14 +73,18 @@ def build(top, part_dir, states, steps_of):
         if r.get("kind") == "stage":
             for where, key in FILED.findall(r.get("detail", "")):
                 filed[where] = key
-    kept = {st["run"]: integrate._kept(top, steps_of(st["run"]), gate["head"]) for st in counted}
+    steps = {st["run"]: steps_of(st["run"]) for st in counted}
+    kept = {st["run"]: integrate._kept(top, steps[st["run"]], gate["head"]) for st in counted}
     result = newest.get("result") if isinstance(newest.get("result"), dict) else {}
     state_word = "running" if newest.get("state") == "active" else newest.get("state")
     out = ["part %s: %s (run %s), rounds %s" % (os.path.basename(os.path.normpath(part_dir)), state_word, newest["run"], gate["rounds"] or "unknown")]
     if newest.get("state") not in ("active", "done") and result.get("why"):
         out[0] += ": " + _line(result["why"])
     out.append("gate: %s%s: %s" % (gate["gate"], ": " + _line(gate["why"]) if gate["why"] else "", gate["evidence_line"] or "no evidence row"))
-    runs = ["%s (%s)" % (st["run"], ", ".join("%s %d" % (g, _count(kept[st["run"]]["findings"], g)) for g in GROUPS)) for st in counted]
+    reviewed = [st for st in counted if any(r.get("step") == "findings" and (r.get("result") or {}).get("next") in REVIEWED for r in steps[st["run"]])]
+    reported = [st for st in counted if any(r.get("step") == "report" and (r.get("result") or {}).get("next") == "merge" for r in steps[st["run"]])]
+    runs = ["%s (%s)" % (st["run"], ", ".join("%s %d" % (g, _count(kept[st["run"]]["findings"], g)) for g in GROUPS) if st in reviewed else "review: not run")
+            for st in counted]
     skipped = [st["run"] for st in mine if st not in counted]
     out.append("runs: %s%s" % ("; ".join(runs) or "none", "; skipped, revert only: " + ", ".join(skipped) if skipped else ""))
     criteria, consider, outside, to_file, gaps = {}, [], [], [], []
@@ -88,11 +95,18 @@ def build(top, part_dir, states, steps_of):
         outside += k["outside"]
         to_file += k["findings"]["outside"]
         gaps += [g for g in k["gaps"] if g not in gaps]
-    out.append("criteria: %d checked, %d not met" % (len(criteria), sum(1 for c in criteria.values() if c.get("met") != "yes")))
-    out += ["  %s %s: %s" % (c["id"], c.get("met"), _line(c.get("evidence"))) for c in criteria.values() if c.get("met") != "yes"]
-    for label, items, text in (("consider", consider, lambda f: "%s:%s [%s] %s" % (f.get("file"), f.get("line"), f.get("severity"), _line(f.get("claim")))),
-                               ("outside", outside, lambda o: _keyed(o, linear)),
-                               ("to file", to_file, lambda o: _keyed(o, linear, filed))):
+    if reviewed:
+        out.append("criteria: %d checked, %d not met" % (len(criteria), sum(1 for c in criteria.values() if c.get("met") != "yes")))
+        out += ["  %s %s: %s" % (c["id"], c.get("met"), _line(c.get("evidence"))) for c in criteria.values() if c.get("met") != "yes"]
+    else:
+        out.append("criteria: not run (no review)")
+    for label, items, text, ran, why in (("consider", consider, lambda f: "%s:%s [%s] %s" % (f.get("file"), f.get("line"), f.get("severity"), _line(f.get("claim"))),
+                                          reviewed, "no review"),
+                                         ("outside", outside, lambda o: _keyed(o, linear), reported, "no executor report"),
+                                         ("to file", to_file, lambda o: _keyed(o, linear, filed), reviewed, "no review")):
+        if not ran:
+            out.append("%s: not run (%s)" % (label, why))
+            continue
         seen = []
         for it in items:
             line = text(it)

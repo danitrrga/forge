@@ -9,6 +9,10 @@ A toy repo on master with a part folder in `.fwx/`, an `evidence` row and a `sta
 Red before facts.py existed (the flag was unknown to the default verb):
   FAIL: facts, the whole output: exit: got 2, want 0
   FAIL: facts, the whole output: stdout: got '', want 'part 01-alpha: done (run 01-alpha-aaaaaaa-1), rounds 1/3\\n...'
+A part whose run has no review (none ran, or it was cut) says `not run`, never a zero that reads as reviewed and clean (rule 4: looking at
+zero is a failure). Red before:
+  FAIL: facts, a run with no review: the lines say `not run`: got ['runs: 01-alpha-fffffff-1 (reported 0, fixed 0, consider 0, note 0, dismissed 0)', 'criteria: 0 checked, 0 not met', 'consider: none', 'to file: none']
+  FAIL: facts, a run that reported nothing: `outside` says not run: (the output had `outside: none`)
 Controls, each seen red on a copy of facts.py with one thing changed (FAIL lines quoted):
   - a revert-only run counted like the others (its `outside` item shows, its run line carries counts):
       FAIL: facts, the whole output: stdout: got '... src/rev.py:1 - ...'
@@ -146,6 +150,22 @@ sp.call(rp, "findings", {"next": "stop", "gap": "reviewer r1 did not return"})
 sp.call(rp, "integrate", {"ok": True, "verify": {"rc": 0}}, {"final": True})
 sp.evidence(0)
 s.ok("facts: a gap is under `not run`", "\nnot run: reviewer r1 did not return\n" in sp.facts().stdout, sp.facts().stdout)
+
+# a run that merged a report but never reviewed (cut, or none ran): `not run`, never a zero that reads as reviewed and clean;
+# a run that reported nothing at all says so for `outside` too
+sv = Scene()
+rv = sv.run("01-alpha-fffffff-1", 1, run_state="needs-owner", why="cut")
+sv.call(rv, "report", {"next": "merge", "outside": [item("src/c.py:5", "another one")]}, {"unit": "T1"})
+sv.evidence(0)
+out = sv.facts().stdout
+s.eq("facts, a run with no review: the lines say `not run`", [l for l in out.splitlines() if l.split(":")[0] in ("runs", "criteria", "consider", "to file")],
+     ["runs: 01-alpha-fffffff-1 (review: not run)", "criteria: not run (no review)", "consider: not run (no review)", "to file: not run (no review)"])
+s.ok("facts, a run with no review: its executor's outside item still shows", "src/c.py:5 - another one - the fix [none filed]" in out, out)
+sz = Scene()
+sz.run("01-alpha-9999999-1", 1, run_state="failed", why="no worker started")
+sz.evidence(0)
+out = sz.facts().stdout
+s.ok("facts, a run that reported nothing: `outside` says not run", "\noutside: not run (no executor report)\n" in out, out)
 
 # no run, no evidence: exit 2 and a reason
 se = Scene()
