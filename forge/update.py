@@ -12,7 +12,8 @@ leaves it (`frozen`, the why says why). What "latest" means depends on the entry
   pip library   the newest release on PyPI, only when it has a wheel for the python minor the manifest pins
                 (a library that would not install leaves a new python with none: docs/toolchain-design.md section 5)
 
-A dry-run prints one line per entry and writes nothing. --apply writes config/toolchain.json and then runs what makes
+`forge update --check [--md]` asks upstream nothing: it prints the pins of the manifest and the lock as they are, for release
+notes (lockfile.cmd_versions; it was `forge versions`). A dry-run prints one line per entry and writes nothing. --apply writes config/toolchain.json and then runs what makes
 the machine match it, stopping at the first step that fails and saying what to run from there:
 `forge toolchain --fix`, the install of each changed pip library (--fix never upgrades one that is present),
 `forge skills --apply` when an archive changed, `forge lock --apply`.
@@ -367,9 +368,17 @@ def step_lock():
 
 
 def cmd(a):
-    """forge update [NAME... | --all] [--apply]: see the module docstring. Exit 1 when an entry could not be asked, a
+    """forge update [NAME... | --all] [--apply] | --check [--md]: see the module docstring. Exit 1 when an entry could not be asked, a
     NAME is unknown, an --apply names no scope, or a step failed."""
     names = list(a.names or [])
+    if a.md and not a.check:
+        print("! forge update --md: only with --check")
+        return 1
+    if a.check:
+        if names or a.all or a.apply:
+            print("! forge update --check: it takes no NAME, --all or --apply (it prints what is pinned and locked now)")
+            return 1
+        return lockfile.cmd_versions(a)
     if not os.path.exists(toolchain.MANIFEST):
         print(lib.NOT_ARMED + "no config/toolchain.json, so nothing is pinned to update (examples/toolchain.json is the template)")
         return 0

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The forge command grammar: `forge add` is `forge new`, `forge launch` is `forge start`, `forge check-public` is
-`forge lint`. The other commands keep their names. An old name is removed, not aliased: it exits 2 with one line on
+`forge lint`. `forge versions` is `forge update --check` (it prints the pins and the lock). The other commands keep their names. An old name is removed, not aliased: it exits 2 with one line on
 stderr naming the new one (`forge check-public: now 'forge lint'`), and runs nothing (no stdout, no side effect).
 `forge --help` lists the new names and not the old.
 
@@ -26,8 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 failures = []
-RENAMED = {"add": "new", "launch": "start", "check-public": "lint"}
-KEPT = ("sync", "skills", "doctor", "metrics", "test", "toolchain", "lock", "versions", "update", "log", "session-start", "commit",
+RENAMED = {"add": "new", "launch": "start", "check-public": "lint", "versions": "update --check"}
+KEPT = ("sync", "skills", "doctor", "metrics", "test", "toolchain", "lock", "update", "log", "session-start", "commit",
         "init", "uninstall")
 
 
@@ -48,7 +48,7 @@ def main():
         code, out, err = forge(tmp, "--help")
         want("forge --help: exit", code, 0)
         names = set(re.findall(r"^    ([a-z][a-z-]*)\s", out, re.M))
-        want("help lists the new names: missing", sorted(set(RENAMED.values()) - names), [])
+        want("help lists the new names: missing", sorted({v.split()[0] for v in RENAMED.values()} - names), [])
         want("help lists the kept names: missing", sorted(set(KEPT) - names), [])
         want("help still lists the old names", sorted(names & set(RENAMED)), [])
         want("help usage line still lists the old names", sorted(set(RENAMED) & set(re.findall(r"[a-z][a-z-]*", out.split("\n\n")[0]))), [])
@@ -57,9 +57,10 @@ def main():
                 code, out, err = forge(tmp, old, *extra)
                 want("old name %s %s: (exit, stdout, stderr)" % (old, " ".join(extra)), (code, out, err),
                      (2, "", "forge %s: now 'forge %s'\n" % (old, new)))
-            code, out, err = forge(tmp, new, "--help")
-            want("new name %s --help: exit" % new, code, 0)
-            want("new name %s --help: says its own name" % new, "forge %s" % new in out or " %s " % new in out, True)
+            cmd = new.split()[0]  # `update --check` is a flag of update: its --help is update's
+            code, out, err = forge(tmp, cmd, "--help")
+            want("new name %s --help: exit" % cmd, code, 0)
+            want("new name %s --help: says its own name" % cmd, "forge %s" % cmd in out or " %s " % cmd in out, True)
         # the old name is refused before anything runs, also where the new one would refuse for a missing world
         code, out, err = forge(tmp, "add", os.path.join(tmp, "nowhere"))
         want("old add with a path that is not a directory: it never gets to say so", "directory" in out + err, False)
