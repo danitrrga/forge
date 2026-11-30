@@ -1,4 +1,6 @@
-<!-- Moved from skills/execute/SKILL.md, text unchanged except the pointers; its header names the referents. -->
+<!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) and pause-safely.md @36885ea (the cut: nothing irreversible, all on disk, the first action on resuming) -->
+<!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md @36885ea and orchestrate.md @36885ea (the walk through parts; one writer per file) -->
+<!-- Moved from SKILL.md, text unchanged except the pointers. -->
 # Executing a part
 
 Read when the stage is `executing`, and for each part's first run and each correction.
