@@ -41,10 +41,10 @@ After a compaction, redo this section.
 
 ## Start
 
-The owner typed `/fwx:execute` on a phase whose stage is before `executing`. First check, with the finished-chain check of `${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` (`fwx plan status <phase folder> <step>`, `size.tag` of each part's `plan.md`): the stage is `postmortem` and its status is `done`, or the stage is `planning`, every part is `small` and the plan status is `done`. Three states:
+The owner typed `/fwx:execute` on a phase whose stage is before `executing`. First check the chain with `fwx plan status <phase folder>` (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says what it prints): its first line says `finished` or `not finished`, and why. Three states:
 
 - Finished: the stop was shown and he has passed it. Go on below.
-- Not finished (any other status, a missing plan, a `failed`): say in one line what is missing and that `/fwx:premortem` continues it, and stop. Make no branch.
+- Not finished (the line says so: a missing plan, a `failed` step): say in one line what is missing and that `/fwx:premortem` continues it, and stop. Make no branch.
 - `executing` onward: Where you are.
 
 Then, once: make the phase branch and worktree as `references/branch.md` says (one per repository of `part_repos`, each when its first part comes up), write stage `executing` with `part 1 branch <branch>` and commit `.fwx/` (Commits of `.fwx/`). Nothing irreversible has been done before this point. Then `references/executing.md`.
