@@ -36,7 +36,7 @@
 <What the work achieves, in a paragraph for the owner. Name the problem it solves, not the files it changes.>
 
 ## Approach
-<How the work is split and in what order. Say which decision from `decisions.tsv` each task carries out.>
+<How the work is split and in what order. Say which decision of context.md's `## Decisions` each task carries out.>
 
 ## Size
 <Why this size, these parts and this many agents. Required when the plan is over the band or has grown since the pre-mortem.>

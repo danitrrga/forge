@@ -4,7 +4,7 @@ A path is good when it is a file of its level (names from `state`, the one owner
 upper-case letter or a space (the job key under `factory/` is a Linear key, written as it is). A bad path is reported as
 `<path>: <reason>; belongs in <where>`.
 
-  root of a scope (`.fwx/`, `subprojects/<name>/`)  project.md adr.tsv tree.excalidraw, research/ durable/ (any file),
+  root of a scope (`.fwx/`, `subprojects/<name>/`)  project.md adr.tsv tree.excalidraw progress.excalidraw progress.spec.json, adr/NNNN-slug.md, research/ durable/ (any file),
                                                     milestones/vN/milestone.md, milestones/vN/phases/NN-slug/,
                                                     subprojects/<name>/ (the same inside), factory/<KEY>/ (a working folder)
   working folder (phase, subphase, factory job)     the files of `state.phase_paths`, research/ and demo/ (any file);
@@ -22,11 +22,12 @@ from pathlib import Path
 
 from fwx import state
 
-SCOPE_FILES = ("project.md", "adr.tsv", "tree.excalidraw")
+SCOPE_FILES = ("project.md", "adr.tsv", "tree.excalidraw", "progress.excalidraw", "progress.spec.json")
 OPEN_FOLDERS = ("research", "durable")  # any lowercase file inside
 _DIRS = ("research", "demo")
 WORK_FILES = tuple(p.name for k, p in state.phase_paths(".").items() if k not in _DIRS)
 _REPORT = re.compile(r"report-\d+\.md\Z")
+_ADR = re.compile(r"\d{4}-[a-z0-9-]+\.md\Z")
 
 
 def _exempt(parts, i):
@@ -70,7 +71,7 @@ def _milestone(root, folder, parts):
 
 def _scope(root, folder, parts):
     head, rest = parts[0], parts[1:]
-    if (head in SCOPE_FILES and not rest) or (head in OPEN_FOLDERS and rest):
+    if (head in SCOPE_FILES and not rest) or (head in OPEN_FOLDERS and rest) or (head == "adr" and len(rest) == 1 and _ADR.match(rest[0])):
         return None
     if head == "subprojects" and len(rest) >= 2:
         return _scope(root, folder / "subprojects" / rest[0], rest[1:])

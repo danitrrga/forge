@@ -8,4 +8,4 @@
 <The main parts and how they connect, in a paragraph. Name directories and files. Link to what a README or an ADR already says instead of copying it.>
 
 ## Where things are
-<Pointers: the durable documents in `durable/`, the decisions in `adr.tsv`, the entry points of the code.>
+<Pointers: the durable documents in `durable/`, the hard-to-reverse decisions in `adr/` (one file each), the entry points of the code.>

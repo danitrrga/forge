@@ -104,7 +104,7 @@ humanlayer/humanlayer, https://github.com/humanlayer/humanlayer, commit 316e74ef
 d/b/a HumanLayer. The licence is at https://www.apache.org/licenses/LICENSE-2.0 and in apps/riptide-rpi-claude-plugin/LICENSE of the commit.
   Text copied by part 3.1: skills/discuss/references/rounds.md takes two sentences of line 16 of
   apps/riptide-rpi-claude-plugin/skills/create-prd/SKILL.md. Changes: "user" reads "owner", "leave the document alone" reads "leave
-  `decisions.tsv` alone", and the example in brackets after "ask a clarifying question of their own" is dropped. The rest of that file
+  `## Decisions` alone", and the example in brackets after "ask a clarifying question of their own" is dropped. The rest of that file
   is this repo's own text.
 
 mattpocock/skills, https://github.com/mattpocock/skills, commit abeeaf9 (MIT).

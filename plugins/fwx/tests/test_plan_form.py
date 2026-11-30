@@ -10,7 +10,6 @@ Seen red with U1's `check_phase` alone (plan.py without its call to plan_form): 
 error or warning; the rest are the same cases seen through the exit code, the count line and the command's output. Quoted:
   FAIL: error: ## Goal of twelve lines: 'plan.md: ## Goal: 12 lines, under ten required' not in []
   FAIL: error: a cite to a file that does not exist: 'plan.md: body: cited file not found: lib/nope.py' not in []
-  FAIL: error: D9 in the body, no row: 'plan.md: body: D9 is not defined in decisions.tsv' not in []
   FAIL: error: a blocker with unproven evidence: 'postmortem.md: findings[1]: unproven evidence on a blocker' not in []
   FAIL: error: postmortem ok with a blocker: 'postmortem.md: findings: verdict ok with a blocker finding' not in []
   FAIL: error: a protected path with security_review false: 'postmortem.md: security_review: task T1 touches a protected path (.github/workflows/**): security_review must be true' not in []
@@ -209,16 +208,17 @@ case("history inside a fence is no history", phase(body=GOAL + APPROACH + "## Si
 # ---- ids that nothing defines
 case("T9 in the body", phase(body=BODY.replace("T3 after", "T9 after")), ["plan.md: body: T9 is not defined in tasks"])
 case("C9 in the body", phase(body=BODY.replace("C2", "C9")), ["plan.md: body: C9 is not defined in criteria"])
-case("D9 in the body, no row", phase(body=BODY.replace("D1", "D9")), ["plan.md: body: D9 is not defined in decisions.tsv"])
-case("D1 with no decisions.tsv at all", phase(decisions=None), ["plan.md: body: D1 is not defined in decisions.tsv"])
+# a decision is no id any more: the record is the `## Decisions` section of context.md, and the post-mortem reads each line of it
+# Seen red on master: FAIL: D9 in the body is no id: errors ['plan.md: body: D9 is not defined in decisions.tsv'], want none
+case("D9 in the body is no id", phase(body=BODY.replace("D1", "D9")), exact=(0, 0))
+case("D1 with no decisions.tsv at all is fine", phase(decisions=None), exact=(0, 0))
 case("an id in a fence is not looked at", phase(body=BODY + "```\nT9 C9 D9\n```\n"), exact=(0, 0))
 case("a file name is not an id", phase(body=BODY.replace("D1.", "D1; see `t.py` and `T7.py` and x_T8.")), exact=(0, 0))
 case("T1-T3 names both ends", phase(body=BODY.replace("T1 and T2 first, T3 after", "T1-T4 first")), ["plan.md: body: T4 is not defined in tasks"])
 sub_decisions = DECISIONS + "day-1\tD2\tnew a\tbecause\t\tchosen\tturn 2\tD1\n"
-# still defined (no error about an undefined id); the one warning is the plan check's own, `cites D1, superseded by D2` (it was (0, 0)
-# before that warning existed: FAIL: only these: a replaced decision is still defined: got (0, 1), want (0, 0))
-case("a replaced decision is still defined", phase(body=BODY.replace("D1.", "D1 and D2."), decisions=sub_decisions),
-     warnings=["plan.md: body: cites D1, superseded by D2"], exact=(0, 1))
+# no `superseded by` warning: a decision that changes is edited in place in context.md
+# Seen red on master: FAIL: only these: a replaced decision warns nothing: got (0, 1), want (0, 0)
+case("a replaced decision warns nothing", phase(body=BODY.replace("D1.", "D1 and D2."), decisions=sub_decisions), exact=(0, 0))
 
 # ---- citations to a file and line of the main checkout
 case("a cite to a file that does not exist", phase(body=BODY + "See `lib/nope.py:3`.\n"), ["plan.md: body: cited file not found: lib/nope.py"])
@@ -351,8 +351,8 @@ subs = lambda b1=SBODY, b2=SBODY.replace("S1", "S2"): {"01.1-a/plan.md": fm_text
 case("two subphases, clean", phase(top, body=GOAL + "## Approach\nT1, then T2; D1 and C1.\n\n" + SIZE, pre_fm=dict(PRE, parts=2), extra=subs()), exact=(0, 0))
 case("a subphase without ## Approach is fine", phase(top, body=GOAL + "## Approach\nT1, then T2; D1 and C1.\n\n" + SIZE, pre_fm=dict(PRE, parts=2), extra=subs(b1=GOAL + SIZE)),
      exact=(0, 0))
-case("a subphase citing D9", phase(top, body=GOAL + "## Approach\nT1, then T2; D1 and C1.\n\n" + SIZE, pre_fm=dict(PRE, parts=2), extra=subs(b2=SBODY.replace("D1", "D9"))),
-     ["01.2-b/plan.md: body: D9 is not defined in decisions.tsv"])
+case("a subphase citing D9 is fine", phase(top, body=GOAL + "## Approach\nT1, then T2; D1 and C1.\n\n" + SIZE, pre_fm=dict(PRE, parts=2), extra=subs(b2=SBODY.replace("D1", "D9"))),
+     exact=(0, 0))
 
 # ---- a workspace whose code lives in nested repositories (`project.repos`): a part is judged against the repository it works in.
 # Red before the code, quoted (the part_repo cases left out, since the module has no part_repo: AttributeError: module

@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 The factory builds what you send with nobody watching, so offer only what the closed list lets through.
 
-1. Run `fwx discuss --json`. Exit 1 means the framework is off here: say so and stop. Work from the phase in `bound.phase_dir` (its `context.md` and `decisions.tsv`), or from this conversation when none is bound. Note `factory_ui_bugs`.
+1. Run `fwx discuss --json`. Exit 1 means the framework is off here: say so and stop. Work from the phase in `bound.phase_dir` (its `context.md`), or from this conversation when none is bound. Note `factory_ui_bugs`.
 
 2. **Check each task against the closed list before anything else.** It passes only if it is:
    - a change that fits a row of `${CLAUDE_PLUGIN_ROOT}/data/mechanical.tsv` and none of what that row's `not` column excludes;
@@ -17,7 +17,7 @@ The factory builds what you send with nobody watching, so offer only what the cl
    The intake reads the same file: read it, do not copy its rows. Until it exists, only the second kind passes.
    What fails (a feature, a setting outside the list) is not offered. Tell the owner in plain words what does not pass and why, and that it stays in his session.
 
-3. Write one issue per task when the owner decided to split the work, in English. Each is a JSON object for `fwx linear new --template general`: `title`, `context`, `reproduce`, `expected`, `out_of_scope`, `evidence`, `origin`, and `"labels": ["factory"]`. Put the phase's `chosen` and `approved` decisions in `context` under "Decided by the owner". Each must stand alone for a reader who never saw this conversation. A UI bug carries its screenshot paths in `evidence` (without them it is not offered) and says in `origin` that the discuss marked it `ui`.
+3. Write one issue per task when the owner decided to split the work, in English. Each is a JSON object for `fwx linear new --template general`: `title`, `context`, `reproduce`, `expected`, `out_of_scope`, `evidence`, `origin`, and `"labels": ["factory"]`. Put the lines of `## Decisions` of the phase's `context.md` in `context` under "Decided by the owner". Each must stand alone for a reader who never saw this conversation. A UI bug carries its screenshot paths in `evidence` (without them it is not offered) and says in `origin` that the discuss marked it `ui`.
 
 4. Show every issue to the owner in one message, in the form of `${CLAUDE_PLUGIN_ROOT}/skills/discuss/references/playback.md`: the problem, what we're building in a sentence or two, and call outs for the bets you made without asking. Create only after his own yes to what you showed. A reviewer's approval is not one, and neither is a change he asks for: show the revised issues again and wait.
 

@@ -152,10 +152,11 @@ def case_review(R, S):
     text = read(brief) if os.path.isfile(brief) else ""
     for label, want in (("the diff of the pass", "%s..%s" % (W.frm, W.to)), ("the whole of the run on the first pass", "the whole of this run"),
                         ("the plan's first criterion", "C1"), ("its measure", "m1"), ("the second criterion", "C2"),
-                        ("context.md", os.path.join(W.S.phase, "context.md")), ("decisions.tsv", "decisions.tsv"), ("plan.md", os.path.join(W.S.part, "plan.md")),
+                        ("context.md", os.path.join(W.S.phase, "context.md")), ("plan.md", os.path.join(W.S.part, "plan.md")),
                         ("the scratch order", "fwx scratch new %s r1" % RUN), ("report.json in the scratch folder", "report.json"),
                         ("the reply line it must give", "reviewed <report path> looked_at=")):
         S.ok("wave review: the reviewer's brief names %s" % label, want in text, "missing %r" % want)
+    S.ok("wave review: the reviewer's brief names no decisions.tsv", "decisions.tsv" not in text, text[:300])
     S.ok("wave review: the reviewer's REPORT says the file-write tool is enough, naming no harness tool (08-steering's wording)", "file-write tool" in text and "Write tool" not in text, text[-600:])
     S.ok("wave review: no security brief without a reason", all("sec" not in f for f in W.files("briefs")), str(W.files("briefs")))
     S.eq("wave review: the call is recorded", W.files(), ["1-review.json", "briefs"])

@@ -60,20 +60,20 @@ Each agent gets, by path in its brief, only what its job needs; nothing is injec
 
 | Role | Launched by | What its brief gives |
 | --- | --- | --- |
-| `planner` | `/fwx:premortem` | the phase folder: `context.md`, `decisions.tsv` and any critique, via `fwx plan brief` |
-| `pre-mortem` | `/fwx:premortem` | `context.md` and `decisions.tsv` of the phase |
-| `post-mortem` | `/fwx:premortem` | the plan, `context.md` and `decisions.tsv`; on a returned job also `git diff` of the branch |
-| `executor` | `fwx wave run` | one task of the plan: its files, tests and limits, with `context.md`, `plan.md` and `decisions.tsv` |
+| `planner` | `/fwx:premortem` | the phase folder: `context.md` (its `## Decisions` and `## Assumptions`) and any critique, via `fwx plan brief` |
+| `pre-mortem` | `/fwx:premortem` | `context.md` of the phase, its `## Decisions` and `## Assumptions` included |
+| `post-mortem` | `/fwx:premortem` | the plan, `context.md`; on a returned job also `git diff` of the branch |
+| `executor` | `fwx wave run` | one task of the plan: its files, tests and limits, with `context.md` and `plan.md` |
 | `fixer` | `fwx wave run` | the findings to fix (one commit each) or the red check or gate to fix, with the plan's files as its scope |
 | `resolver` | `fwx wave run` | the branch to merge in, the quick checks to run and the task trailers, with the same files as the executor |
-| `reviewer` | `fwx wave run` | the diff `<base>..<head>`, `context.md`, `decisions.tsv`, `plan.md`, the phase goal and success criteria with the measure of each and, for UI, the approved prototypes; never the author's reasoning |
+| `reviewer` | `fwx wave run` | the diff `<base>..<head>`, `context.md`, `plan.md`, the phase goal and success criteria with the measure of each and, for UI, the approved prototypes; never the author's reasoning |
 | `security-reviewer` | `fwx wave run` | the same diff and files as the reviewer and the protected paths the diff touches |
 | `review-verifier` | `fwx wave run` | the reviewer's findings and the diff; not the reasoning of whoever wrote them |
-| `researcher` | the orchestrator, in a discuss | one angle to read, `context.md` and `decisions.tsv`, and the file to write under the phase's `research/` |
-| `demo` | the orchestrator, in a discuss | one UI decision, `context.md` and `decisions.tsv`, the folder to write and the verdict tool and command from `fwx discuss` |
+| `researcher` | the orchestrator, in a discuss | one angle to read, `context.md`, and the file to write under the phase's `research/` |
+| `demo` | the orchestrator, in a discuss | one UI decision, `context.md`, the folder to write and the verdict tool and command from `fwx discuss` |
 | `ui-walker` | the `ui-walk` skill | one tramo of screens, its axis (`breaker` or `critic`), the session and the command to drive the browser; for the critic, each screen's approved reference; no code |
 | `ui-verifier` | the `ui-walk` skill | the mode (`tramos` or `verify`), the plan, the walkers' findings or the base commit, and the phase's `demo/` folder |
-| `skill-proposer` | `/fwx:execute` | `context.md`, `decisions.tsv`, `plan.md`, the phase branch and the base commit |
+| `skill-proposer` | `/fwx:execute` | `context.md`, `plan.md`, the phase branch and the base commit |
 
 ## Orca plugin
 

@@ -14,14 +14,13 @@ answer in a small plan that skips the post-mortem; `fwx wave new` and `fwx plan 
 `plan.md` may carry a string `repo`, the repository of `project.repos` its part works in; this module checks only that it is a string,
 and `plan_form` checks it against the configuration.
 
-Imports the standard library and `state` (for `read_rows`); nothing here needs the configuration or a git repository.
+Imports the standard library; nothing here needs the configuration or a git repository.
 """
 import difflib
 import json
 import os
 import re
 
-from fwx import state
 
 TAGS = ("small", "normal", "big")
 TYPES = ("bug", "refactor", "feature")
@@ -33,7 +32,6 @@ CRITERIA = (2, 5)
 _SUBPHASE = re.compile(r"\d+\.\d+-[^/\\]+\Z")
 _OPEN_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CLOSE_FENCE = re.compile(r"^[ \t]*(`+|~+)[ \t]*$")
-_DECISION = re.compile(r"D(\d+)\Z")
 
 
 class PlanError(Exception):
@@ -406,32 +404,6 @@ def _plan_warnings(label, data, w):
     _wave_warnings(label, data, w)
 
 
-def _cited(folder, texts, w):
-    """`texts` is {plan file: its text}. A decision with support chosen or approved, not replaced by a later one, that no
-    plan text cites; and a plan text that cites a decision a later row replaced (the owner decided after the plan)."""
-    rows = state.read_rows(os.path.join(folder, "decisions.tsv"))
-    replaced = {r.get("supersedes"): r.get("id") for r in rows}
-    for r in rows:
-        i = r.get("id", "")
-        if _DECISION.match(i) and r.get("support") in ("chosen", "approved") and i not in replaced \
-                and not any(re.search(r"\b%s\b" % re.escape(i), t) for t in texts.values()):
-            w.append("plan.md: body: %s (%s) is not cited" % (i, r["support"]))
-    for rel, text in texts.items():
-        for old, new in replaced.items():
-            if _DECISION.match(old) and re.search(r"\b%s\b" % re.escape(old), text):
-                for _ in replaced:  # a chain D1 <- D2 <- D3: name the row in force
-                    new = replaced.get(new, new)
-                w.append("%s: body: cites %s, superseded by %s" % (rel, old, new))
-
-
-def _read_text(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except (OSError, UnicodeDecodeError):
-        return ""
-
-
 def check_phase(dir):
     """The structure check of a phase folder: its `plan.md` and the `plan.md` of each subphase, plus the frontmatter of
     `premortem.md` and `postmortem.md` when they exist. Returns {errors, warnings, plans, tasks, waves, parts, clashes}:
@@ -510,8 +482,6 @@ def check_phase(dir):
         for field, mine, theirs in (("size.tag", size.get("tag"), premortem["size_tag"]), ("size.parts", size.get("parts"), premortem["parts"])):
             if mine != theirs:
                 warnings.append("plan.md: %s: %s, but premortem.md says %s" % (field, mine, theirs))
-    if isinstance(seen.get("plan.md"), dict):
-        _cited(dir, {rel: _read_text(os.path.join(dir, rel)) for rel in seen}, warnings)
     from fwx import plan_form  # here, not at the top: plan_form imports this module
     plan_form.check(dir, seen, out)
     return out

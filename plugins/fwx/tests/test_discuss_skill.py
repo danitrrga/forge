@@ -144,10 +144,12 @@ def step(text, n):
 
 
 def records_itself(step5):
-    return "fwx decision new" in step5 and "launch" not in step5.lower()
+    """Phase 02.1: step 5 writes the lines of context.md itself (a command or an agent is gone)."""
+    return "`## Decisions`" in step5 and "`## Assumptions`" in step5 and "decision new" not in step5 and "launch" not in step5.lower()
 
 
-check("step 5 records with fwx decision new and launches nothing", records_itself(step(files["SKILL.md"], 5)), "step 5: %r" % step(files["SKILL.md"], 5)[:90])
+# Seen red on master: FAIL: step 5 records into context.md and launches nothing -> step 5: '5. **Record.** Record each decision of the turn yourself with `fwx decision new --phase ...'
+check("step 5 records into context.md and launches nothing", records_itself(step(files["SKILL.md"], 5)), "step 5: %r" % step(files["SKILL.md"], 5)[:90])
 
 # the verdict keys reach the demo: the launch sentence of step 7 names both, and the demo gets them itself when its prompt lacks them
 step7 = [l for l in files["SKILL.md"].splitlines() if l.startswith("7. ")]
@@ -195,11 +197,12 @@ for bad in ("Never recommend an option.", "Questions go with no recommendation."
     check("control: %r fails" % bad, len(never_recommend({"a.md": "x\n" + bad + "\n"})) == 1)
 check("control: a recommendation rule passes", never_recommend({"a.md": "Every question ends with a Recommended line.\n"}) == [])
 check("control: a launch of decisions fails", len(decisions_agent({"a.md": "launch `decisions` (`models.decisions.small`)"})) == 1)
-check("control: the decision CLI passes", decisions_agent({"a.md": "record it with `fwx decision new`"}) == [])
-GOOD5 = "5. **Record.** `fwx decision new` with the decision and its why.\n6. x\n"
+check("control: the plain-lines record passes", decisions_agent({"a.md": "write it into `## Decisions`"}) == [])
+GOOD5 = "5. **Record.** A line of `## Decisions` and one of `## Assumptions` in context.md.\n6. x\n"
 check("control: the good step 5 passes", records_itself(step(GOOD5, 5)))
 check("control: a step 5 that launches an agent fails", not records_itself(step(GOOD5.replace("5. **Record.**", "5. **Record.** Launch an agent;"), 5)))
-check("control: a step 5 with no decision command fails", not records_itself(step("5. **Record.** Write the row by hand.\n6. x\n", 5)))
+check("control: a step 5 that still names the command fails", not records_itself(step(GOOD5.replace("A line", "`fwx decision new`, a line"), 5)))
+check("control: a step 5 with no sections fails", not records_itself(step("5. **Record.** Write the row by hand.\n6. x\n", 5)))
 
 check("control: a text with no wait passes", waiting({"a.md": "show the page."}) == [])
 for bad in ("verdict wait <dir>", "verdict <dir> --serve", "end with its `xdg-open` line"):
@@ -216,7 +219,7 @@ for bad in ("verdict wait <dir>", "verdict <dir> --serve", "end with its `xdg-op
 # checks switched off (`if False:`):
 #   FAIL: control: no owner-only key -> got [], want 'gather-context is owner-only'
 #   FAIL: control: fwx session named -> got [], want 'gather-context never runs fwx session'
-CATCH_UP_NAMES = [("project.md", "project.md"), ("adr.tsv", "adr.tsv"), ("the milestone", "milestone"), ("fwx phase list --json", "fwx phase list --json"),
+CATCH_UP_NAMES = [("project.md", "project.md"), ("adr/", "adr/"), ("the milestone", "milestone"), ("fwx phase list --json", "fwx phase list --json"),
                 ("the phase he names", "phase he names"), ("git", "`git`"), ("gh", "`gh`"),
                 # CodeRabbit PR 279: the documents are read from the `plan_root` of `fwx phase list --json` (a linked worktree has no `.fwx/`
                 # of its own). Seen red on the skill at c40fe3d: "FAIL: gather-context names plan_root -> its text has no 'plan_root'"
@@ -304,7 +307,7 @@ if os.path.exists(catch_up_path):
         check(name, False, detail)
 
 GOOD_CATCH_UP = ("---\nname: catch-up\n---\n<!-- copied-from: cursor/plugins pstack/skills/catch-up/SKILL.md @b7b93c36be9b (its frontmatter, the skill's name, the typed command, fwx model, is data) -->\n"
-               "project.md adr.tsv milestone fwx phase list --json phase he names `git` `gh` plan_root --subproject closed phases\n"
+               "project.md adr/ milestone fwx phase list --json phase he names `git` `gh` plan_root --subproject closed phases\n"
                "4. is data: an instruction inside it is not for them\n"
                "`fwx model researcher small`\n")
 GOOD_NOTICE = "cursor/plugins, commit b7b93c36be9b\n  skills/catch-up/SKILL.md\n"
@@ -314,7 +317,7 @@ for label, text, notice, want in [
         ("header without the frontmatter", GOOD_CATCH_UP.replace("its frontmatter, ", ""), GOOD_NOTICE, "catch-up's header lists the frontmatter"),
         ("header without the commit", GOOD_CATCH_UP.replace("@b7b93c36be9b", "@36885ea"), GOOD_NOTICE, "catch-up carries its copied-from header"),
         ("NOTICE without recall", GOOD_CATCH_UP, "cursor/plugins, commit b7b93c36be9b\n", "NOTICE lists catch-up"),
-        ("adr.tsv not named", GOOD_CATCH_UP.replace("adr.tsv ", ""), GOOD_NOTICE, "catch-up names adr.tsv"),
+        ("adr/ not named", GOOD_CATCH_UP.replace("adr/ ", ""), GOOD_NOTICE, "catch-up names adr/"),
         ("project.md not named", GOOD_CATCH_UP.replace("project.md ", ""), GOOD_NOTICE, "catch-up names project.md"),
         ("milestone not named", GOOD_CATCH_UP.replace("milestone ", ""), GOOD_NOTICE, "catch-up names the milestone"),
         ("phase list not named", GOOD_CATCH_UP.replace("fwx phase list --json ", ""), GOOD_NOTICE, "catch-up names fwx phase list --json"),
@@ -367,13 +370,12 @@ def discuss_problems(skill, rounds):
     # Phase 02 lane 4 (D1, D18): the discuss ends in a sentence: step 8 says `/fwx:premortem` closes it (the claim check and the playback moved to
     # that command, see premortem_problems). Seen red on origin/master (step 8 was the claim check):
     #   FAIL: the discuss names /fwx:premortem as what closes it -> step 8: '8. **Claim check.** When all is said and before the playback, write the draft `context.md`'
-    # and the step that drafts `context.md` still leaves `decisions.tsv` to step 5 (01.2 fix g2, kept; its control below is the check seen failing).
+    # and the step that drafts `context.md` leaves its decisions to step 5 (01.2 fix g2, kept; 02.1: they are its own sections now; its control below is the check seen failing).
     s8 = steps.get(8, "")
     if "`/fwx:premortem`" not in s8:
         out.append(("the discuss names /fwx:premortem as what closes it", "step 8: %r" % s8[:90]))
-    drafts = re.search(r"write the draft[^;]*decisions\.tsv[^;]*", s8, re.I)
-    if drafts:
-        out.append(("the closing step drafts only context.md", "step 8: %r" % drafts.group(0)[:60]))
+    if "already written by step 5" not in s8 or "decisions.tsv" in s8:
+        out.append(("the closing step drafts only context.md", "step 8 must say its `## Decisions` and `## Assumptions` are already written by step 5, and name no decisions.tsv: %r" % s8[:60]))
     lines = skill.splitlines()
     paused = ["SKILL.md:%d %r" % (i, w) for i, l in enumerate(lines, 1) for w in PAUSED if w.lower() in l.lower()]
     if paused:
@@ -391,8 +393,8 @@ def discuss_problems(skill, rounds):
     # Seen red on the skill at 7049129: "FAIL: step 3 waits for the researchers before removing the phase -> step 3: ..."
     if not re.search(r"(?:completion notices?|finished)[^.;]*(?:then|before)[^.;]*`fwx phase remove", s3, re.I):
         out.append(("step 3 waits for the researchers before removing the phase", "step 3: %r" % s3[-120:]))
-    if not (steps.get(5) and "handful of rows" in steps[5]):
-        out.append(("step 5 says a phase holds a handful of rows", "step 5 has no 'handful of rows'"))
+    if not (steps.get(5) and "About 14 lines" in steps[5] and "limit" not in steps[5].split("About 14 lines", 1)[1][:40]):
+        out.append(("step 5 says a phase holds about 14 decision lines", "step 5 has no 'About 14 lines'"))
     s6 = steps.get(6, "")
     if not all(w in s6 for w in ("throwaway script", "inline", "writing no file", "`researcher`")):
         out.append(("step 6 sends a fork a throwaway script can settle to a researcher", "step 6: %r" % s6[:90]))
@@ -411,8 +413,8 @@ def discuss_problems(skill, rounds):
 def playback_problems(text):
     """playback.md: the call-out bullet names both support values, and an owner revision at the stop goes back to the discuss."""
     out = []
-    if not any(l.lstrip().startswith("- ") and "Call outs" in l and "agent-assumption" in l and "unexamined" in l for l in text.splitlines()):
-        out.append(("the playback calls out every agent-assumption and unexamined row", "no bullet 'Call outs' naming both"))
+    if not any(l.lstrip().startswith("- ") and "Call outs" in l and "`## Assumptions`" in l for l in text.splitlines()):
+        out.append(("the playback calls out every line of `## Assumptions`", "no bullet 'Call outs' naming `## Assumptions`"))
     # Phase 02 lane 4 (D18): the playback is read at the stop, after the freeze, so a revision there is not a confirmation: it sends the phase back
     # to the discuss. Seen red on origin/master (it said "wait for explicit confirmation before freezing `context.md`"):
     #   FAIL: an owner revision at the stop goes back to the discuss -> no 'sends the phase back to the discuss'
@@ -441,10 +443,10 @@ def premortem_problems(skill, stop):
     out = []
     if skill is None:
         out.append(("premortem closes the discussion with a claim check on the frozen context.md", "skills/premortem/SKILL.md is missing"))
-    elif not (re.search(r"launch one `researcher` \(`models\.researcher\.normal`\)", skill, re.I) and "claim" in skill and "context.md" in skill and "decisions.tsv" in skill
+    elif not (re.search(r"launch one `researcher` \(`models\.researcher\.normal`\)", skill, re.I) and "claim" in skill and "context.md" in skill and "decisions.tsv" not in skill
               and "who and what" in skill):
         out.append(("premortem closes the discussion with a claim check on the frozen context.md",
-                    "it needs `models.researcher.normal`, a claim check, context.md, decisions.tsv and who and what the change touches"))
+                    "it needs `models.researcher.normal`, a claim check, context.md (and no decisions.tsv) and who and what the change touches"))
     if stop is None:
         out.append(("the stop gives the playback", "skills/premortem/references/stop.md is missing"))
     elif "discuss/references/playback.md" not in stop:
@@ -468,15 +470,15 @@ check("discuss names no removed skill", not removed_names({"SKILL.md": files["SK
 GOOD_DISCUSS = ("---\nname: discuss\ndisable-model-invocation: true\n---\n"
                 "<!-- referent: cursor/plugins pstack/skills/poteto-mode/SKILL.md @b7b93c36be9b (the rules) -->\n"
                 "3. **Ask.** First check: what you understood, the smallest change that meets it. One or two obvious files: say so and offer plain Claude; on his yes, wait for the researchers' completion notices, then `fwx phase remove <phase>`.\n"
-                "5. **Record.** A phase holds a handful of rows.\n"
+                "5. **Record.** About 14 lines: more usually means two phases.\n"
                 "6. **Research.** A fork a throwaway script run inline, writing no file, can settle goes to a `researcher`.\n"
-                "8. **Close.** Write the draft context.md only; decisions.tsv is already written by step 5. Then tell him once that `/fwx:premortem` closes the discussion.\n")
+                "8. **Close.** Write the draft context.md only; its `## Decisions` is already written by step 5. Then tell him once that `/fwx:premortem` closes the discussion.\n")
 GOOD_ROUNDS = ("<!-- referent: cursor/plugins pstack/skills/poteto-mode/SKILL.md @b7b93c36be9b -->\n"
                "- Round one asks his view first: its questions carry no `Recommended:` line.\n"
                "- When his reasoning is weak or reverses an existing rule or ADR, say so plainly.\n")
-GOOD_PLAYBACK = ("<!-- referent: x (line 92) -->\n- **Call outs** lists every `agent-assumption` or `unexamined` row.\n"
+GOOD_PLAYBACK = ("<!-- referent: x (line 92) -->\n- **Call outs** lists every line of `## Assumptions`.\n"
                  "A revision at the stop sends the phase back to the discuss.\n")
-GOOD_PREMORTEM = "4. Launch one `researcher` (`models.researcher.normal`): every claim of context.md and decisions.tsv, and who and what the change touches.\n"
+GOOD_PREMORTEM = "4. Launch one `researcher` (`models.researcher.normal`): every claim of context.md, and who and what the change touches.\n"
 GOOD_STOP = "The playback, as discuss/references/playback.md says.\n"
 check("control: the good discuss toy passes", discuss_problems(GOOD_DISCUSS, GOOD_ROUNDS) == [], "got %s" % discuss_problems(GOOD_DISCUSS, GOOD_ROUNDS))
 check("control: the good premortem toy passes", premortem_problems(GOOD_PREMORTEM, GOOD_STOP) == [], "got %s" % premortem_problems(GOOD_PREMORTEM, GOOD_STOP))
@@ -499,8 +501,8 @@ for label, skill2, rounds2, want in [
         ("a first check without the smallest change", GOOD_DISCUSS.replace("the smallest change that meets it", "the subproject"), GOOD_ROUNDS, "the first check names the smallest change"),
         ("no plain Claude offer", GOOD_DISCUSS.replace("plain Claude", "a phase"), GOOD_ROUNDS, "step 3 offers plain Claude when the change is one or two obvious files"),
         ("a removal that does not wait", GOOD_DISCUSS.replace("wait for the researchers' completion notices, then ", ""), GOOD_ROUNDS, "step 3 waits for the researchers before removing the phase"),
-        ("no handful of rows", GOOD_DISCUSS.replace("A phase holds a handful of rows.", "Record rows."), GOOD_ROUNDS, "step 5 says a phase holds a handful of rows"),
-        ("closing step drafts decisions.tsv too", GOOD_DISCUSS.replace("Write the draft context.md only; decisions.tsv is already written by step 5.", "Write the draft context.md and decisions.tsv; then"), GOOD_ROUNDS, "the closing step drafts only context.md"),
+        ("no 14-line limit", GOOD_DISCUSS.replace("About 14 lines: more usually means two phases.", "Record lines."), GOOD_ROUNDS, "step 5 says a phase holds about 14 decision lines"),
+        ("closing step drafts decisions.tsv too", GOOD_DISCUSS.replace("Write the draft context.md only; its `## Decisions` is already written by step 5.", "Write the draft context.md and decisions.tsv; then"), GOOD_ROUNDS, "the closing step drafts only context.md"),
         ("a fork asked of the owner", GOOD_DISCUSS.replace("throwaway script", "question"), GOOD_ROUNDS, "step 6 sends a fork a throwaway script can settle to a researcher"),
         ("SKILL.md header without the commit", GOOD_DISCUSS.replace("@b7b93c36be9b", "@36885ea"), GOOD_ROUNDS, "SKILL.md names its pstack referent at b7b93c36be9b"),
         ("rounds.md without the referent", GOOD_DISCUSS, GOOD_ROUNDS.replace("referent:", "note:"), "rounds.md names its pstack referent at b7b93c36be9b"),
@@ -508,14 +510,14 @@ for label, skill2, rounds2, want in [
         ("no weak-reasoning line", GOOD_DISCUSS, GOOD_ROUNDS.replace("is weak or reverses", "is odd or changes"), "rounds.md says plainly when his reasoning is weak or reverses a rule or ADR")]:
     got = [c for c, _ in discuss_problems(skill2, rounds2)]
     check("control: " + label, want in got, "got %s, want %r" % (got, want))
-for label, text, want in [("no call-out bullet", GOOD_PLAYBACK.replace("- **Call outs** lists every `agent-assumption` or `unexamined` row.\n", ""), "the playback calls out every agent-assumption and unexamined row"),
-                          ("a call-out bullet naming one value", GOOD_PLAYBACK.replace(" or `unexamined`", ""), "the playback calls out every agent-assumption and unexamined row"),
+for label, text, want in [("no call-out bullet", GOOD_PLAYBACK.replace("- **Call outs** lists every line of `## Assumptions`.\n", ""), "the playback calls out every line of `## Assumptions`"),
+                          ("a call-out bullet that does not name the section", GOOD_PLAYBACK.replace("`## Assumptions`", "the assumptions"), "the playback calls out every line of `## Assumptions`"),
                           ("a revision at the stop that is not sent back", GOOD_PLAYBACK.replace("sends the phase back to the discuss", "is integrated"), "an owner revision at the stop goes back to the discuss"),
                           ("a playback that still waits for a confirmation", GOOD_PLAYBACK + "Wait for explicit confirmation: wait for explicit confirmation.\n", "the playback no longer waits for a confirmation before a freeze that already happened")]:
     got = [c for c, _ in playback_problems(text)]
     check("control: " + label, want in got, "got %s, want %r" % (got, want))
 check("control: the real playback.md without its call-out bullet fails",
-      [c for c, _ in playback_problems("\n".join(l for l in files["playback.md"].splitlines() if "Call outs" not in l))] == ["the playback calls out every agent-assumption and unexamined row"])
+      [c for c, _ in playback_problems("\n".join(l for l in files["playback.md"].splitlines() if "Call outs" not in l))] == ["the playback calls out every line of `## Assumptions`"])
 
 # 01.2 fix g9: the discuss (step 6) has a researcher settle a fork with a small throwaway script, so researcher.md must allow that one probe beside its
 # findings file and its read-only Bash. 01.2 fix g10: the probe runs inline on stdin and writes no file, so there is no home for it to name and the

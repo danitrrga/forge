@@ -43,7 +43,7 @@ WALK_KEYS = ("source", "verdict", "screen", "steps", "expected", "type", "kind",
 
 def shared_context(paths):
     """The lines of CONTEXT every agent of the phase gets: the files it reads, by path."""
-    return ["- %s: %s" % (name, paths[key]) for name, key in (("context.md", "context"), ("decisions.tsv", "decisions"), ("plan.md", "plan"))]
+    return ["- %s: %s" % (name, paths[key]) for name, key in (("context.md", "context"), ("plan.md", "plan"))]
 
 
 def folder_of(fwx_folder, run):
@@ -52,7 +52,7 @@ def folder_of(fwx_folder, run):
 
 def _context(paths, previous):
     return {"context": shared_context(paths) + (["- The report of the previous attempt, read it before anything else: %s" % previous] if previous else []),
-            "context_files": [paths[k] for k in ("context", "decisions", "plan")] + ([previous] if previous else []),
+            "context_files": [paths[k] for k in ("context", "plan")] + ([previous] if previous else []),
             "previous": previous}
 
 
@@ -65,7 +65,7 @@ def _common(name, ident, part, ctx, size, files):
 
 def task_facts(task, wave_tasks, ctx):
     """The facts of one task. `wave_tasks` are the tasks of its wave (those that run beside it); `ctx` is {run, part, paths:
-    {context, decisions, plan}, folder, previous?}."""
+    {context, plan}, folder, previous?}."""
     others = sorted({plan._norm(f) for t in wave_tasks if t["id"] != task["id"] for f in t["files"]} - {plan._norm(f) for f in task["files"]})
     facts = _common("task %s" % task["id"], task["id"], ctx["part"], ctx, task["size"], [plan._norm(f) for f in task["files"]])
     facts.update({"kind": "task", "type": task["type"], "wave": task["wave"], "ui": task["ui"], "others": others,
@@ -233,7 +233,7 @@ def _agent_common(kind, unit, ctx, head, scope, files, trailers):
     paths = ctx["paths"]
     return {"kind": kind, "unit": unit, "name": "%s %s" % ("conflict resolver" if kind == "resolve" else "fixer", unit), "run": ctx["run"],
             "part": ctx["part"], "head": head, "files": files, "scope": scope, "trailers": trailers, "plan": paths["plan"], "config": paths["config"],
-            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "decisions", "plan")]}
+            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")]}
 
 
 def resolver_facts(conflict, head, trailer, unit, ctx, merge):
@@ -340,7 +340,7 @@ def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items
         raise ValueError("no review brief of kind %r" % kind)
     paths = ctx["paths"]
     return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1", "only": None if only is None else list(only),
-            "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "decisions", "plan")],
+            "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")],
             "criteria": [dict(c) for c in criteria], "protected": list(protected), "items": [dict(i) for i in items], "goal": goal,
             "prototypes": prototypes, "phase_dir": os.path.dirname(paths["context"])}
 
