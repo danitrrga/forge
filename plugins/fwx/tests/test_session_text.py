@@ -35,7 +35,7 @@ Seen red on copies of the real texts (a copy of plugins/fwx with the pinned word
   agents/review-verifier.md, "`verdicts <report path>`" -> "`verdicts <path>`":  FAIL: the verifier replies with the line `wave findings --verdicts` reads -> no `verdicts <report path>` in agents/review-verifier.md, or review.VERDICT_LINE does not read it
   agents/reviewer.md, "names a brief file" -> "is your brief, there is no brief file":  FAIL: no agent says it has no brief file -> still says it in ['reviewer']
 01.3 T32 (the orchestrator writes the report from the template; the same copy-and-change, the first FAIL line printed):
-  references/closing.md, `--why "PR <url>"` -> `--why "done"`:  FAIL: closing.md writes the pull request body from the same template and the closing stage row with the PR link -> missing ['--why "PR <url>"']
+  references/closing.md, `--why "PR <url>"` -> `--why "done"`:  FAIL: closing.md writes the pull request body from the same template and the closing stage row with the PR link -> missing ["--why-file -` with `PR <url>` on stdin"] after the text moved to the -file twin
 Each kept check also has a control on a toy text (the "control:" checks).
 """
 import os
@@ -380,7 +380,7 @@ def main():
     check("control: a part-report.md that takes assumptions only from the orchestrator's own choices is caught", len(assumption_sources("from the choices you made yourself (rule 6)")) == 2)
 
     def closing_body(text):
-        return [w for w in ("templates/phase/report.md", '--why "PR <url>"', '--why "commit <sha>"') if w not in text] + (
+        return [w for w in ("templates/phase/report.md", "--why-file -` with `PR <url>` on stdin", "`commit <sha>`") if w not in text] + (
             [] if in_order(text, "templates/phase/report.md", "gh pr edit", "fwx stage <phase folder> closed") else ["the order template, gh pr edit, stage row"])
     check("closing.md writes the pull request body from the same template and the closing stage row with the PR link", not closing_body(closing), "missing %s" % closing_body(closing))
     check("control: a closing whose body has its own four sections is caught", bool(closing_body("`gh pr edit` with ## Why, ## What changed; `fwx stage <phase folder> closed`")))
