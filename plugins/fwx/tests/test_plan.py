@@ -93,12 +93,10 @@ _made = [0]
 
 
 def phase(fm=None, body=BODY, raw=None, extra=None):
-    """A phase folder with plan.md (frontmatter `fm`, or the text `raw`) and decisions.tsv with D1 chosen."""
+    """A phase folder with plan.md (frontmatter `fm`, or the text `raw`)."""
     _made[0] += 1
     d = os.path.join(REPO, ".fwx", "p%d" % _made[0])
     helpers.write(d, "plan.md", raw if raw is not None else fm_text(fm if fm is not None else base()) + body)
-    helpers.write(d, "decisions.tsv", "date\tid\tdecision\twhy\trejected\tsupport\tsource\tsupersedes\n"
-                  "day-1\tD1\tuse a\tbecause\t\tchosen\tturn 1\t\n")
     for rel, text in (extra or {}).items():
         helpers.write(d, rel, text)
     return d
@@ -300,13 +298,6 @@ case("size.agents is not the widest wave", mutated(lambda f: f["size"].update(ag
 case("a task that would fit in an earlier wave", mutated(lambda f: task(f, "T3").update(depends_on=[])),
      warnings=["plan.md: tasks[T3].wave: could run in wave 1"], exact=(0, 1))
 case("an earlier wave that writes its file is no warning", mutated(lambda f: task(f, "T3").update(depends_on=[], files=["a.py"])), exact=(0, 0))
-# no warning about a decision the plan does not cite or cites after a later row replaced it: the post-mortem reads each line of
-# context.md `## Decisions`, and a changed decision is edited in place.
-# Seen red on master: FAIL: only these: a plan that cites none of the decisions has no warning about them: got (0, 2), want (0, 0)
-decisions = "date\tid\tdecision\twhy\trejected\tsupport\tsource\tsupersedes\n" + "".join(
-    "day-1\t%s\td\tw\t\t%s\t\t%s\n" % row for row in (("D1", "chosen", ""), ("D2", "chosen", ""), ("D6", "chosen", ""), ("D7", "chosen", "D6")))
-case("a plan that cites none of the decisions has no warning about them", phase(body=BODY, extra={"decisions.tsv": decisions}), exact=(0, 0))
-case("a plan that cites a replaced decision has no warning", phase(body=BODY.replace("D1.", "D1 and D6."), extra={"decisions.tsv": decisions}), exact=(0, 0))
 
 # ---- a phase with two subphases
 SUB = lambda part, n: {"size": {"tag": "small", "parts": 1, "agents": 1}, "criteria": base()["criteria"], "not_built": [], "later": [],

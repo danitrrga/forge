@@ -213,7 +213,7 @@ def next_step(result, final):
 
 
 def _owner_dir(part):
-    """The folder of the phase a part belongs to: its context, decisions and critique are the phase's; a subphase has its own plan and audit."""
+    """The folder of the phase a part belongs to: its context and critique are the phase's; a subphase has its own plan and audit."""
     parent = os.path.dirname(part)
     return parent if part in [str(p) for p in state.subphases(parent)] else part
 
@@ -252,7 +252,7 @@ def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
     except (plan.PlanError, OSError) as e:
         raise WaveError("the plan of the part cannot be read: %s" % e)
     owner = state.phase_paths(_owner_dir(part))
-    paths = {"context": str(owner["context"]), "decisions": str(owner["decisions"]), "plan": str(state.phase_paths(part)["plan"]),
+    paths = {"context": str(owner["context"]), "plan": str(state.phase_paths(part)["plan"]),
              "config": os.path.join(config.main_checkout(top), config.FILE)}
     folder = brief.folder_of(config.fwx_dir(top), run)
     ctx = {"run": run, "part": os.path.basename(part), "folder": folder, "paths": paths,

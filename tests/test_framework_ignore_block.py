@@ -19,7 +19,7 @@ Everything runs in-process against a toy HOME, toy projects and toy git reposito
 at exit); PATH is the fake directory alone, python3 and git linked in (standing order 10).
 
 Seen failing on the base (97c3ec7, this file as it is, the framework step writing the single line `.claude/toyfw.json`):
-  1. "1: .fwx/.../context.md shows in git status -- ['?? .claude/worktrees/', '?? .fwx/decisions.tsv', ...]" (the markdown is
+  1. "1: .fwx/.../context.md shows in git status -- ['?? .claude/worktrees/', '?? .fwx/audit.tsv', ...]" (the markdown is
      ignored by `*.md`; the worktree shows because nothing ignores it).
   2. "2: the block is last, whole and exact -- ['*.md', '.claude/toyfw.json']"; "2: a block that sits before `*.md` is moved to
      the end ... -- context.md still ignored".
@@ -37,7 +37,7 @@ framework_ignore_block, 22 checks red on that head):
      every run printed "(updated; ..." for both. D1 with the tracked .gitignore did NOT fail: each project has its own file.
   D2 "exit 1 and a `!` line naming the root rule -- [] -- (0, ..." (exit 0, no `!`, with the root `.gitignore:1:*.md`).
   D3 "no scratch directory: exit 1 and a `!` line ... -- [] -- (0, ..." (exit 0, block written). D4 "(updated)" with no mention
-  of the edit, uninstall "was edited, left in place". D5 "git still ignores .fwx/decisions.tsv (.gitignore:4:*.tsv) -- no line from the
+  of the edit, uninstall "was edited, left in place". D5 "git still ignores .fwx/audit.tsv (.gitignore:4:*.tsv) -- no line from the
   end of the file can beat that rule". D6 two `git rev-parse` per project with the framework off. D7 the block in LF after CRLF lines.
 Negative controls on the finished code, each mutation put back (the checks that went red are named in the commit message):
   M1 one shared tag, M2 probe without the parent .gitignore files, M3 "no answer" read as success, M4 a git call before the claims
@@ -273,7 +273,7 @@ def ignored(p, rel):
 
 
 def make_docs(p):
-    for rel in (".fwx/milestones/v1/phases/01-x/context.md", ".fwx/decisions.tsv", ".fwx/subprojects/a/private/n.md",
+    for rel in (".fwx/milestones/v1/phases/01-x/context.md", ".fwx/audit.tsv", ".fwx/subprojects/a/private/n.md",
                 ".fwx/subprojects/a/open.md", "notes.md"):
         put(os.path.join(p, rel), "x\n")
 
@@ -285,7 +285,7 @@ def make_worktree(p):
 def seen(p):
     """What `git status` lists of the four things that matter: (context, tsv, fwx.json, worktree, notes)."""
     st = "\n".join(status(p))
-    return (".fwx/milestones/v1/phases/01-x/context.md" in st, ".fwx/decisions.tsv" in st, ".claude/%s.json" % NAME in st,
+    return (".fwx/milestones/v1/phases/01-x/context.md" in st, ".fwx/audit.tsv" in st, ".claude/%s.json" % NAME in st,
             ".claude/worktrees" in st, "notes.md" in st)
 
 
@@ -309,7 +309,7 @@ make_worktree(p)
 ctx, tsv, fwjson, wt, notes = seen(p)
 check("1: apply exits 0 -- %s" % bang(out), code == 0, out)
 check("1: .fwx/.../context.md shows in git status -- %s" % status(p), ctx, status(p))
-check("1: .fwx/decisions.tsv shows", tsv, status(p))
+check("1: .fwx/audit.tsv shows", tsv, status(p))
 check("1: .claude/toyfw.json does not show", not fwjson and os.path.exists(os.path.join(p, ".claude", NAME + ".json")), status(p))
 check("1: a real `git worktree add .claude/worktrees/x` does not show", not wt and os.path.isdir(os.path.join(p, ".claude", "worktrees", "x")), status(p))
 check("1: the project's own `*.md` still ignores a note outside .fwx/", not notes, status(p))
@@ -647,7 +647,7 @@ make_docs(top)
 make_docs(tb_)
 st = "\n".join(status(top))
 check("D1 (tracked .gitignore): the documents of both show -- %s" % status(top),
-      ".fwx/decisions.tsv" in st and "b/.fwx/decisions.tsv" in st and ".fwx/milestones/v1/phases/01-x/context.md" in st
+      ".fwx/audit.tsv" in st and "b/.fwx/audit.tsv" in st and ".fwx/milestones/v1/phases/01-x/context.md" in st
       and "b/.fwx/milestones/v1/phases/01-x/context.md" in st, status(top))
 before = (raw(gi(top)), raw(gi(tb_)), REG())
 for order in (w1, w2, both, w2, w1):
@@ -769,7 +769,7 @@ check("D4: uninstall removes a block edited inside the markers, with no `edited,
       code == 0 and text(gi(p)) == STAR and "left in place" not in o.getvalue(), (code, o.getvalue(), text(gi(p))))
 
 # ------------------------------------------------------------ 14. D5: the fix text is true, and a tsv rule is beaten
-# D5 on the base: exit 1, "git still ignores .fwx/decisions.tsv (.gitignore:3:*.tsv) -- no line from the end of the file can beat that rule"
+# D5 on the base: exit 1, "git still ignores .fwx/audit.tsv (.gitignore:3:*.tsv) -- no line from the end of the file can beat that rule"
 for why, rules in (("a `*.tsv` rule", STAR + "*.tsv\n"), ("a `*` allowlist with `!*/` and `!*.py`", "*\n!*/\n!*.py\n")):
     p, w = fresh(rules)
     code, out = w.run()
@@ -1025,7 +1025,7 @@ for how, kw in (("core.excludesFile", dict(via_config=True)), ("the default file
         check("18.3: a global ignore (%s) that ignores .fwx/: exit 1, the `!` line names that file as the machine's own setting -- %s" % (how, bang(out)),
               code == 1 and any("global ignore %s:1:.fwx/" % g in l and "this machine's own setting" in l for l in bang(out)), (code, out))
         check("18.3: (%s) git status agrees (the documents are hidden), and so does the doctor -- %s" % (how, r.level),
-              ".fwx/decisions.tsv" not in "\n".join(status(p)) and r.level == "FAIL" and "this machine's own setting" in r.detail, (status(p), r))
+              ".fwx/audit.tsv" not in "\n".join(status(p)) and r.level == "FAIL" and "this machine's own setting" in r.detail, (status(p), r))
 with global_ignore("*.md\n") as g:
     p, w = fresh("node_modules/\n")
     code, out = w.run()
@@ -1258,7 +1258,7 @@ put(gi(p), text(gi(p)) + "*.tsv\n")
 code, out = w.run()
 make_docs(p)
 check("18.11: a later `*.tsv` is seen: the block is moved, the tsv shows -- %s" % blines(out),
-      code == 0 and any("moved" in l and ".fwx/decisions.tsv" in l for l in blines(out)) and seen(p)[1], (code, out, status(p)))
+      code == 0 and any("moved" in l and ".fwx/audit.tsv" in l for l in blines(out)) and seen(p)[1], (code, out, status(p)))
 # an info/exclude that is a link is never written through
 p, w = fresh("node_modules/\n", commit=True, writes_tracked_files=False)
 exq = os.path.join(p, ".git", "info", "exclude")

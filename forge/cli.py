@@ -915,7 +915,7 @@ def doctor_extra_row():
 
 def framework_ignore_row(only=None):
     """The `framework ignore` row: in every project with `framework: true` (just `only`, when given) git answers as the
-    framework needs for four sample paths (.fwx/x/y.md and .fwx/decisions.tsv not ignored, .claude/<plugin>.json and
+    framework needs for four sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and
     .claude/worktrees/x ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real
     layout (forge/fwxignore.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule
     with file:line, and says when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where a framework

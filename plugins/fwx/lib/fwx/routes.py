@@ -23,7 +23,7 @@ ROWS = [
     ("verify", None, "verify", [], "run the project's checks on a clean tree at the exact commit and record the evidence: [--json] [--pr N] [--dir PATH]"),
     ("discuss", "discuss start", "discuss", ["start"], "what the discuss opens with, as one JSON: [--json] [--phase PHASE_DIR]"),
     ("migrate-gsd", None, "migrate_gsd", [], "convert a project's GSD `.planning/` to `.fwx/`: plan|refs|apply|leftovers [...]"),
-    # the session, the phases, the milestones, the decisions and the files of the state
+    # the session, the phases, the milestones and the files of the state
     ("session", "state resolve", "state", ["resolve"], "which phase the session is in, binding it when exactly one is open: [--json] [--session ID]"),
     ("session attach", "state use", "state", ["use"], "bind the session to a phase folder, a subproject or the root"),
     ("phase list", "state list", "state", ["list"], "the milestones and phases of a scope, with each phase's stage"),
@@ -31,7 +31,6 @@ ROWS = [
     ("phase remove", "state cancel", "state", ["cancel"], "delete a phase whose discuss was cancelled, and nothing else"),
     ("subphase new", "state new-subphase", "state", ["new-subphase"], "make the next subphase folder of a phase"),
     ("milestone new", "state new-milestone", "state", ["new-milestone"], "make the next milestone (or vN) of a scope"),
-    ("decision new", "state decision", "state", ["decision"], "add a row to the phase's decisions.tsv, or with --adr to the scope's adr.tsv; --decision|--why|--rejected|--source also as --NAME-file PATH"),
     # the plan
     ("plan lint", "plan check", "plan", ["check"], "lint the plan files of a phase: <dir> [--json]"),
     ("plan brief", None, "plan", ["brief"], "the brief the agent of a step runs: <dir> <premortem|plan|postmortem> [--unattended] [--diff BASE..BRANCH] [--head]"),
@@ -77,6 +76,10 @@ ROWS = [
 
 # An old name that two new ones replaced, or that is now a command of another tool: the text after "now", whole.
 OLD_EXTRA = {("test",): "'forge test fwx'"}
+# A command that is gone with no new name: the words that name it, and the one line that says where its job went. Refused like an old
+# name (exit 2, one line, `fwx <words>: <text>`), so an agent that still calls it learns what to do instead.
+_DECISIONS_NOW = "gone: a phase's decisions are lines of `## Decisions` in its context.md, and an ADR is a file in .fwx/adr/"
+GONE = {("decision",): _DECISIONS_NOW, ("state", "decision"): _DECISIONS_NOW}
 # Options that come before the verb and take a value: `fwx linear --project NAME list`.
 LEADING = {"linear": ("--project",)}
 # The verb that `fwx OBJECT` alone runs, for an object whose default is one of its verbs (an object with a row of its own, such as
@@ -120,6 +123,10 @@ def refusal(argv):
         key = tuple(argv[:n])
         if len(key) == n and key in OLD_EXTRA:
             return "fwx %s: now %s" % (" ".join(key), OLD_EXTRA[key])
+    for n in (2, 1):
+        key = tuple(argv[:n])
+        if len(key) == n and key in GONE:
+            return "fwx %s: %s" % (" ".join(key), GONE[key])
     return None
 
 

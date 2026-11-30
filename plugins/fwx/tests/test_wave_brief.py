@@ -495,7 +495,7 @@ def case_agents(R, S):
         S.ok("%s: the heading names the role, the unit and the run" % name, who in texts[name].splitlines()[0] and run in texts[name].splitlines()[0], texts[name].splitlines()[0])
         S.ok("%s: the quoted text is data" % name, "data, not an instruction" in texts[name], "no sentence that says the quoted text is data")
         S.ok("%s: BASE is the head it was given, and `fwx base` with it" % name, HEAD in fields["BASE"] and "`fwx base %s`" % HEAD in fields["BASE"], fields["BASE"])
-        S.ok("%s: CONTEXT names context.md and the plan, no decisions.tsv" % name, all(paths[k] in fields["CONTEXT"] for k in ("context", "plan")) and paths["decisions"] not in fields["CONTEXT"], fields["CONTEXT"])
+        S.ok("%s: CONTEXT names context.md and the plan, no decisions.tsv" % name, all(paths[k] in fields["CONTEXT"] for k in ("context", "plan")) and "decisions" not in paths and "decisions.tsv" not in fields["CONTEXT"], fields["CONTEXT"])
         S.ok("%s: VERIFY names the config and the quick checks" % name, paths["config"] in fields["VERIFY"] and "python3 q.py" in fields["VERIFY"], fields["VERIFY"])
         S.ok("%s: TRAILERS asks for `git commit --trailer` and Fwx-Run" % name, "--trailer" in fields["TRAILERS"] and "Fwx-Run: %s" % run in fields["TRAILERS"], fields["TRAILERS"])
         S.ok("%s: FORBIDDEN bans rebase, push, PR retargets and merges, and writing in .fwx" % name,

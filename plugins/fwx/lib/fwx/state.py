@@ -29,8 +29,6 @@ from pathlib import Path
 from fwx import config
 
 PLAN_DIR = ".fwx"
-DECISION_COLUMNS = ("date", "id", "decision", "why", "rejected", "support", "source", "supersedes")
-SUPPORT = ("chosen", "approved", "unexamined", "agent-assumption")
 AUDIT_COLUMNS = ("date", "kind", "sha", "detail", "rc")
 AUDIT_KINDS = ("evidence", "stage", "round")
 CLOSED_STAGES = ("closed", "cancelled")
@@ -148,7 +146,7 @@ def subphases(phase_dir):
 def phase_paths(dir):
     """The files of a phase, a subphase or any working folder (also `factory/<KEY>/`), as Paths. Nothing is created."""
     d = Path(dir)
-    return {"context": d / "context.md", "decisions": d / "decisions.tsv", "research": d / "research", "demo": d / "demo",
+    return {"context": d / "context.md", "research": d / "research", "demo": d / "demo",
             "premortem": d / "premortem.md", "plan": d / "plan.md", "postmortem": d / "postmortem.md",
             "audit": d / "audit.tsv"}
 
@@ -390,24 +388,6 @@ def read_rows(path):
     return rows
 
 
-def append_decision(path, *, decision, why, support, rejected="", source="", supersedes=""):
-    """Add a row to a decisions.tsv or an adr.tsv and return its id (`D<n>`, or `A<n>` for adr.tsv). Refused, and the
-    file left as it was: `support` outside SUPPORT, an empty `decision` or `why`, a `supersedes` that is not an id in
-    this file."""
-    if support not in SUPPORT:
-        raise StateError("support %r is not one of %s" % (support, ", ".join(SUPPORT)))
-    if not str(decision).strip() or not str(why).strip():
-        raise StateError("a decision needs a decision text and a why")
-    rows = read_rows(path)
-    prefix = "A" if os.path.basename(str(path)) == "adr.tsv" else "D"
-    if supersedes and supersedes not in {r.get("id") for r in rows}:
-        raise StateError("supersedes %r: no such id in %s" % (supersedes, path))
-    nums = [int(r["id"][1:]) for r in rows if re.fullmatch(prefix + r"\d+", r.get("id", ""))]
-    new_id = "%s%d" % (prefix, max(nums, default=0) + 1)
-    append_row(path, DECISION_COLUMNS, [_now(), new_id, decision, why, rejected, support, source, supersedes])
-    return new_id
-
-
 def append_audit(dir, kind, detail="", rc="", sha=None, cwd=None):
     """Add a row to `<dir>/audit.tsv`: the one writer of that file. `kind` is in AUDIT_KINDS. A `stage` row's detail starts
     with the target stage (`^[a-z][a-z-]*$`; whether the transition is legal is for the caller to check) and, with no `sha`,
@@ -529,8 +509,8 @@ def new_milestone(scope, name=None):
 
 
 def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
-    """Make the next phase folder `NN-slug` of the scope's milestone, with `context.md` and the headers of
-    `decisions.tsv` and `audit.tsv`, and bind the session to it (when there is a session id). Returns the folder.
+    """Make the next phase folder `NN-slug` of the scope's milestone, with `context.md` and the header of
+    `audit.tsv`, and bind the session to it (when there is a session id). Returns the folder.
     Missing pieces are made: `.fwx/` with project.md, the subproject folder, milestone v1. The scope is `subproject`, or
     else the one the session is bound to, or else the root: a forgotten argument never drops a session out of its
     subproject. `milestone` defaults to the highest and must exist."""
@@ -562,7 +542,6 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
     parent = scope / "milestones" / m / "phases"
     d = _claim(parent, lambda n: "%02d-%s" % (n, slug), _next_number(parent))
     _write_new(d / "context.md", texts["phase/context.md"].replace("<phase folder name>", d.name))
-    _new_tsv(d / "decisions.tsv", DECISION_COLUMNS)
     _new_tsv(d / "audit.tsv", AUDIT_COLUMNS)
     if session_id(session) is not None:
         write_session(cwd, session, subproject=subproject, phase_dir=d)

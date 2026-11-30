@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 r"""lib/fwx/state.py, the core: where `.fwx/` is, its subproject, milestone, phase and subphase folders, the session
-file, and the TSV writers (decisions and the single writer of audit.tsv).
+file, and the TSV writer (the single writer of audit.tsv).
 
 Seen red before state.py existed (the file was not there):
   ImportError: cannot import name 'state' from 'fwx' (lib/fwx/__init__.py)
@@ -68,7 +68,7 @@ Controls, each seen red on a copy with state.py (or a template) changed in one p
   - the leading referent comment kept in a copy:
       FAIL: a copied template loses its leading referent comment line (context.md): <!-- referent: none, own text: ...
   - TSV headers not written at creation:
-      FAIL: new_phase: decisions.tsv holds exactly its header: got '', want 'date\tid\tdecision\t...'
+      FAIL: new_phase: audit.tsv holds exactly its header: got '', want 'date\tkind\tsha\t...'
   - no PROJECT.md (FileNotFoundError, the test reads it), no fallback to the session's subproject
     (FAIL: new_phase without --subproject keeps the session's subproject ...), session not bound
     (FAIL: new_phase binds the session (from the environment): got None, ...), next number not highest + 1
@@ -231,10 +231,10 @@ s.eq("subphases of a phase with none", state.subphases(mk(pdir, "12.3-c")), [])
 
 # ---- phase_paths ------------------------------------------------------------------------------------------------------
 pp = state.phase_paths(x)
-s.eq("phase_paths keys", sorted(pp), sorted(["context", "decisions", "research", "demo", "premortem", "plan", "postmortem",
+s.eq("phase_paths keys", sorted(pp), sorted(["context", "research", "demo", "premortem", "plan", "postmortem",
                                               "audit"]))
 s.eq("phase_paths names", {k: os.path.basename(str(v)) for k, v in pp.items()},
-     {"context": "context.md", "decisions": "decisions.tsv", "research": "research", "demo": "demo",
+     {"context": "context.md", "research": "research", "demo": "demo",
       "premortem": "premortem.md", "plan": "plan.md", "postmortem": "postmortem.md",
       "audit": "audit.tsv"})
 s.ok("phase_paths values are Paths inside the folder", all(os.path.dirname(str(v)) == x for v in pp.values()))
@@ -296,38 +296,6 @@ rows = state.read_rows(f3)
 s.eq("6 threads x 40 rows: every row arrived whole", len(rows) - 1, 240)
 s.ok("6 threads x 40 rows: no torn row", all(len(r["pad"]) == 300 for r in rows[1:]))
 s.eq("6 threads x 40 rows: one header", sum(1 for l in read(f3).decode().split("\n") if l.startswith("w\ti\t")), 1)
-
-# ---- append_decision --------------------------------------------------------------------------------------------------
-dd = helpers.mkdtemp("fwx-dec-")
-dec = os.path.join(dd, "decisions.tsv")
-i1 = state.append_decision(dec, decision="use sqlite", why="one file", support="chosen", rejected="postgres", source="turn 3")
-s.eq("first decision id", i1, "D1")
-s.eq("header is the decision columns", read(dec).decode().split("\n")[0], "\t".join(state.DECISION_COLUMNS))
-i2 = state.append_decision(dec, decision="no cache", why="not needed yet", support="agent-assumption")
-s.eq("second decision id", i2, "D2")
-row = state.read_rows(dec)[0]
-s.eq("the row holds what was passed", [row[k] for k in ("id", "decision", "why", "rejected", "support", "source", "supersedes")],
-     ["D1", "use sqlite", "one file", "postgres", "chosen", "turn 3", ""])
-s.ok("date is ISO 8601 UTC with seconds", re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", row["date"]) is not None, row["date"])
-before = read(dec)
-refuses("support 'maybe' raises StateError (row with support 'maybe' was written)",
-        lambda: state.append_decision(dec, decision="d", why="w", support="maybe"), "support")
-s.eq("support 'maybe': the file is byte for byte the same", read(dec), before)
-for what, kw in (("empty decision", {"decision": "", "why": "w"}), ("blank decision", {"decision": "  ", "why": "w"}),
-                 ("empty why", {"decision": "d", "why": ""})):
-    refuses(what, lambda kw=kw: state.append_decision(dec, support="chosen", **kw))
-refuses("supersedes an id that does not exist", lambda: state.append_decision(dec, decision="d", why="w", support="chosen", supersedes="D9"), "D9")
-s.eq("every refusal left the file byte for byte", read(dec), before)
-i3 = state.append_decision(dec, decision="postgres after all", why="scale", support="approved", supersedes="D1")
-s.eq("a correction supersedes an existing row", (i3, state.read_rows(dec)[2]["supersedes"]), ("D3", "D1"))
-fresh = os.path.join(dd, "fresh.tsv")
-refuses("a refused first write creates no file", lambda: state.append_decision(fresh, decision="d", why="w", support="maybe"))
-s.ok("a refused first write: the file does not exist", not os.path.exists(fresh))
-adr = os.path.join(dd, "adr.tsv")
-s.eq("adr.tsv ids are A<n>", [state.append_decision(adr, decision="d%d" % n, why="w", support="chosen") for n in (1, 2)], ["A1", "A2"])
-for sup in state.SUPPORT:
-    state.append_decision(dec, decision="s", why="w", support=sup)
-s.eq("every SUPPORT value is accepted", len(state.read_rows(dec)), 7)
 
 # ---- append_audit, last_stage ----------------------------------------------------------------------------------------
 ar = helpers.toy_repo()
@@ -466,7 +434,7 @@ s.eq("resolve: a session whose phase folder is gone falls back to the open phase
 # U3: new_milestone, new_phase, new_subphase, cancel_phase, check_state, check_report
 # ======================================================================================================================
 TEMPLATES = os.path.join(helpers.ROOT, "templates")
-HEADERS = {"decisions.tsv": "\t".join(state.DECISION_COLUMNS) + "\n", "audit.tsv": "\t".join(state.AUDIT_COLUMNS) + "\n"}
+HEADERS = {"audit.tsv": "\t".join(state.AUDIT_COLUMNS) + "\n"}
 
 # ---- new_phase in an empty repo -------------------------------------------------------------------------------------
 read_templates = []
@@ -486,6 +454,8 @@ s.ok("new_phase: milestones/v1/milestone.md is created", os.path.isfile(os.path.
 s.ok("new_phase: context.md is copied", os.path.isfile(os.path.join(str(p1), "context.md")))
 for f, head in HEADERS.items():
     s.eq("new_phase: %s holds exactly its header" % f, read(os.path.join(str(p1), f)).decode(), head)
+# the decisions are a section of context.md (02.1): a new phase makes no decisions.tsv. Seen red on master: FAIL: new_phase: no decisions.tsv: got True, want False
+s.eq("new_phase: no decisions.tsv", os.path.exists(os.path.join(str(p1), "decisions.tsv")), False)
 s.ok("new_phase writes nothing in the worktree it was run from", not os.path.exists(os.path.join(nw, ".fwx")))
 s.eq("new_phase binds the session (from the environment)", state.read_session(cwd=nm, session="np1"),
      {"subproject": None, "phase_dir": os.path.join(".fwx", "milestones", "v1", "phases", "01-a")})
@@ -515,9 +485,6 @@ s.eq("new_phase: the same folder made twice is not shared, the second takes the 
      (os.path.basename(str(r2a)), os.path.basename(str(q2))), ("01-a", "02-a"))
 s.ok("new_phase: 01-a is untouched by the retries", os.path.isfile(os.path.join(str(p1), "context.md")))
 s.eq("new_phase: the folders in order", [os.path.basename(str(x)) for x in state.phases(fr, "v1")], ["01-a", "02-b", "03-a"])
-dm = state.new_phase("dec", cwd=nm)
-state.append_decision(os.path.join(str(dm), "decisions.tsv"), decision="d", why="w", support="chosen")
-s.eq("a decision appended to the new decisions.tsv: header once", read(os.path.join(str(dm), "decisions.tsv")).decode().count("date\tid"), 1)
 
 # a number gap: the next number follows the highest
 mk(fr, "milestones", "v1", "phases", "07-far")

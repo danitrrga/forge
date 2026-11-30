@@ -57,7 +57,7 @@ DECIDED = [
     ("session", "state resolve", "state", ["resolve"]), ("session attach", "state use", "state", ["use"]),
     ("phase list", "state list", "state", ["list"]), ("phase new", "state new-phase", "state", ["new-phase"]),
     ("subphase new", "state new-subphase", "state", ["new-subphase"]), ("milestone new", "state new-milestone", "state", ["new-milestone"]),
-    ("phase remove", "state cancel", "state", ["cancel"]), ("decision new", "state decision", "state", ["decision"]),
+    ("phase remove", "state cancel", "state", ["cancel"]),
     ("plan lint", "plan check", "plan", ["check"]), ("plan brief", None, "plan", ["brief"]), ("plan status", None, "plan", ["status"]),
     ("discuss", "discuss start", "discuss", ["start"]),
     ("linear list", None, "linear", ["list"]), ("linear list --waiting", "linear waiting", "linear", ["waiting"]),
@@ -167,6 +167,16 @@ def scenario(work):
         r = run(work, *args)
         check("old `fwx %s` is refused with one line naming `forge test fwx`" % " ".join(args), (r.returncode, r.stdout, r.stderr),
               (2, "", "fwx test: now 'forge test fwx'\n"))
+    # `fwx decision new` is gone: the record is the `## Decisions` of the phase's context.md and ADRs are files in `.fwx/adr/`. An agent
+    # that still calls it (or the old `state decision`, or `decision list`) gets one line saying where decisions go now, exit 2, and no
+    # handler runs. Red on master (a row routed it to the handler, `fwx decision new --decision T ...` printed a stub and exited 0):
+    #   FAIL: old `fwx decision new --decision T --why W --support chosen` is refused with one line saying where decisions go: got (0, 'STUB state ["decision", ...]\n', ''), want exit 2 and a line with '## Decisions' and '.fwx/adr/'
+    for args in (("decision", "new", "--decision", "T", "--why", "W", "--support", "chosen"), ("decision", "new", "--adr", "--decision", "T"),
+                 ("decision", "list"), ("decision",), ("state", "decision", "--decision", "T")):
+        r = run(work, *args)
+        check("old `fwx %s` is refused with one line saying where decisions go" % " ".join(args),
+              (r.returncode, r.stdout, len(r.stderr.splitlines()), "## Decisions" in r.stderr and ".fwx/adr/" in r.stderr and "context.md" in r.stderr),
+              (2, "", 1, True))
     r = run(work, "--help")
     check("--help does not list `fwx test`", bool(re.search(r"^  fwx test\b", r.stdout, re.M)), False)
     # `--help` and `-h` after a verb ask for help and run nothing: the router answers with the object's verb table on stdout, exit 0,
@@ -210,11 +220,6 @@ def scenario(work):
                        #   FAIL: fwx context new .: exit 2 and 'unknown command: context': got (0, False, 'STUB context_base ["build", "."]\n')
                        (("context", "new", "."), "unknown command: context"), (("context", "lint", "."), "unknown command: context"),
                        (("context-base", "build"), "unknown command: context-base"),
-                       # `fwx decision list` is gone (the rows are read from decisions.tsv): no row, no
-                       # default verb for `decision`, and the old `state decisions` name is not redirected to a command that is gone. Red
-                       # at c538909 (the row and the default were there; the stub handler answered):
-                       #   FAIL: fwx decision list: exit 2 and 'unknown verb: list': got (0, False, 'STUB state ["decisions"]\n')
-                       (("decision", "list"), "unknown verb: list"), (("decision",), "needs a verb"), (("decision", "--all"), "unknown verb: --all"),
                        (("state", "decisions"), "unknown command: state")):
         r = run(work, *args)
         check("fwx %s: exit 2 and %r" % (" ".join(args), text), (r.returncode, text in r.stderr, r.stdout), (2, True, ""))
@@ -272,6 +277,8 @@ CONTROLS = (
     ("an old name forgotten", lambda t: t.replace('("wave new", "wave prepare"', '("wave new", None'), "old name `wave prepare` is refused"),
     ("the refusal of `fwx test` forgotten", lambda t: t.replace('("test",): "\'forge test fwx\'"', '("testx",): "\'forge test fwx\'"'),
      "old `fwx test` is refused"),
+    ("the refusal of `fwx decision` forgotten", lambda t: t.replace('GONE = {("decision",): _DECISIONS_NOW, ("state", "decision"): _DECISIONS_NOW}', "GONE = {}"),
+     "old `fwx decision new"),
     ("`--help` after a verb left to the handler", lambda t: t.replace("and row[2] != OWN_HELP", "and False"),
      "`--help` after a verb prints help"),
     ("a flag row gone", lambda t: re.sub(r'    \("linear list --waiting".*\n', "", t), "linear list --waiting: routes to"),

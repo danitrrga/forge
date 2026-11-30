@@ -1203,10 +1203,10 @@ def layout_cases():
     for n in names:
         os.remove(os.path.join(root, n))
     # A good path, even beside a changed one outside .fwx/, commits.
-    write(root, ".fwx/adr.tsv", "a\n")
-    code, out = forge(root, "commit", "-m", "good", ".fwx/adr.tsv")
+    write(root, ".fwx/tree.excalidraw", "a\n")
+    code, out = forge(root, "commit", "-m", "good", ".fwx/tree.excalidraw")
     want("layout: a good path = exit", code, 0)
-    want("layout: a good path: files", files_of(root, data=True), [".fwx/adr.tsv"])
+    want("layout: a good path: files", files_of(root, data=True), [".fwx/tree.excalidraw"])
     # A rename to lowercase and a deletion each commit: the old side is gone from disk and is not checked.
     write(root, ".fwx/PROJECT.md", "p\n")
     git_out(root, "add", "-f", ".fwx/PROJECT.md", data=True)
@@ -1216,10 +1216,10 @@ def layout_cases():
     code, out = forge(root, "commit", "-m", "rename", ".fwx/PROJECT.md", ".fwx/project.md")
     want("layout: a rename to lowercase = exit", code, 0)
     want("layout: a rename: files", files_of(root, data=True), [".fwx/PROJECT.md", ".fwx/project.md"])
-    os.remove(os.path.join(root, ".fwx", "adr.tsv"))
-    code, out = forge(root, "commit", "-m", "delete", ".fwx/adr.tsv")
+    os.remove(os.path.join(root, ".fwx", "tree.excalidraw"))
+    code, out = forge(root, "commit", "-m", "delete", ".fwx/tree.excalidraw")
     want("layout: a deletion = exit", code, 0)
-    want("layout: a deletion: files", files_of(root, data=True), [".fwx/adr.tsv"])
+    want("layout: a deletion: files", files_of(root, data=True), [".fwx/tree.excalidraw"])
     # Without the plugin's lib the commit goes on and says the check did not run.
     root = toy("layout-nolib", overlay=True)
     write(root, ".fwx/Notes.md", "x\n")
