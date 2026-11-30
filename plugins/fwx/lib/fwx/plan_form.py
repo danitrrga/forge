@@ -9,8 +9,7 @@ or None} of every plan file it read (`plan.md` and the `plan.md` of each subphas
 errors and warnings as `<file>: <field>: <reason>`. A plan file whose frontmatter did not load is left alone here: its
 structure error is the one to fix first. Everything is an error but the first budget step.
 
-Per plan file: no edit history (git is the history); no `T<n>`, `C<n>` or `D<n>` in the prose that `tasks`, `criteria` or
-`decisions.tsv` does not define; every `` `file:line` `` cite points at a file with that line (in the phase folder or the checkout of the part's
+Per plan file: no edit history (git is the history); no `T<n>` or `C<n>` in the prose that `tasks` or `criteria` does not define; every `` `file:line` `` cite points at a file with that line (in the phase folder or the checkout of the part's
 repository, the main checkout when it has none); a plan's `repo` is a repo of `project.repos`; a non-empty `## Size` when the plan exceeds its band or differs from `premortem.md`. Nothing caps the `## Goal` or the
 body, and `plan.md` has no required heading. `premortem.md`: `## Verdict`, `## Failure reasons`, and the verdict matches the failure
 reasons listed. `postmortem.md`: `## Verdict`, `## Findings` and `## Needs from the owner before executing`; each finding (a list item under `## Findings`) has a severity and an `evidence:` field, a blocker or warning
@@ -30,7 +29,7 @@ a cite or a task asks.
 import os
 import re
 
-from fwx import config, plan, state
+from fwx import config, plan
 from fwx.core import decide, globs
 
 HEADINGS = {
@@ -40,7 +39,7 @@ HEADINGS = {
 SEVERITIES = ("blocker", "warning", "info")
 
 _HISTORY = re.compile(r"(?:Ajustado el|Revisado el|Adjusted on)\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4})", re.I)
-_ID = re.compile(r"(?<![\w/.:])([TCD]\d+)(?![\w/]|\.\w)")
+_ID = re.compile(r"(?<![\w/.:])([TC]\d+)(?![\w/]|\.\w)")
 _CITE = re.compile(r"`([\w./-]+\.(?:md|py|mjs|js|ts|tsx|jsx|json|sh|txt|toml|tsv|yml|yaml|html|css|sql|rs|go|rb|java|c|h|cpp|ini|cfg)):(\d+)(?:-(\d+))?`")
 _SUBPROJECT = re.compile(r"/subprojects/([^/]+)/milestones/")
 _ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$")
@@ -170,12 +169,11 @@ def _history(f, rel, body):
             f.error(rel, "body", 'edit history in the plan (git is the history): "%s"' % m.group(0))
 
 
-def _ids(f, rel, body, data, decisions):
+def _ids(f, rel, body, data):
     defined = {"T": {t["id"] for t in plan._tasks_of(data)},
                "C": {c["id"] for c in data.get("criteria", []) if isinstance(c, dict) and isinstance(c.get("id"), str)}
-               if isinstance(data.get("criteria"), list) else set(),
-               "D": decisions}
-    where = {"T": "tasks", "C": "criteria", "D": "decisions.tsv"}
+               if isinstance(data.get("criteria"), list) else set()}
+    where = {"T": "tasks", "C": "criteria"}
     seen = set()
     for text in _prose(body):
         for m in _ID.finditer(text):
@@ -323,7 +321,6 @@ def _repo_names(f, seen):
 def check(dir, seen, out):
     """Add the form errors and warnings of the phase folder `dir` to `out`; see the module text."""
     f = _Form(dir, out)
-    decisions = {r.get("id") for r in state.read_rows(os.path.join(dir, "decisions.tsv"))}
     _repo_names(f, seen)
     pre_path = os.path.join(dir, "premortem.md")
     premortem = _valid(pre_path, plan._premortem_problems) if os.path.exists(pre_path) else None
@@ -333,7 +330,7 @@ def check(dir, seen, out):
             continue
         body, sections, _ = scanned
         _history(f, rel, body)
-        _ids(f, rel, body, data, decisions)
+        _ids(f, rel, body, data)
         _cites(f, rel, body)
         _size(f, rel, data, sections, premortem)
     for name, semantic in (("premortem.md", _premortem), ("postmortem.md", _postmortem)):

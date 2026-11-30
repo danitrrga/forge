@@ -29,11 +29,8 @@ STAGE = {"premortem": "premortem", "plan": "planning", "postmortem": "postmortem
 NEEDS = "Needs from the owner before executing"
 REPLAN_UNATTENDED = "Address every blocker in postmortem.md and send every warning to `later` with its why."
 PREMORTEM_OBJECTIONS = "Address the objections in premortem.md."
-REVIEWED = {"plan": "Amend the plan where it states what they replaced, the criteria first, and cite the new rows; keep the rest as it is.",
-            "postmortem": "Check that the amended plan states their values in every criterion and approach line they touch, "
-                          "and that none still states what they replaced."}
-_ACCEPTED = re.compile(r"(post|pre)mortem r\d+")
-_REVIEWED = re.compile(r"review of part \d+")  # the source of a decision the owner took in his review of a part, after the plan
+REPLAN = ("The owner's accepted objections and his decisions after the plan are lines of `## Decisions` in context.md. "
+          "Amend the plan where one of them states otherwise, the criteria first; keep the rest as it is.")
 _DIFF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./~^@-]*\.\.\.?[A-Za-z0-9_][A-Za-z0-9_./~^@-]*\Z")
 
 
@@ -161,7 +158,7 @@ def _common(d, paths):
     root = state.plan_root(d)
     project = state.project_file(root)
     found = [(project.name, project), ("durable/", root / "durable"), ("context.md", paths["context"]),
-             ("decisions.tsv", paths["decisions"]), ("research/", paths["research"]), ("demo/", paths["demo"]),
+             ("research/", paths["research"]), ("demo/", paths["demo"]),
              (".claude/fwx.json", os.path.join(config.main_checkout(d), config.FILE))]
     return ["- %s: %s" % (name, p) for name, p in found if _exists(p)]
 
@@ -188,17 +185,10 @@ def _step_files(d, step, paths):
 
 
 def _decisions(paths):
-    """The count by support of the decisions in force, and the ids the critiques attack."""
-    rows = state.read_rows(paths["decisions"])
-    replaced = {r.get("supersedes") for r in rows if r.get("supersedes")}
-    rows = [r for r in rows if r.get("id") not in replaced]
-    counts = {s: sum(1 for r in rows if r.get("support") == s) for s in state.SUPPORT}
-    lines = ["decisions.tsv, %d decisions in force: %s." % (len(rows), ", ".join("%s %d" % (s, counts[s]) for s in state.SUPPORT))]
-    for s in ("agent-assumption", "unexamined"):
-        ids = [r.get("id", "?") for r in rows if r.get("support") == s]
-        if ids:
-            lines.append("%s: %s." % (s, ", ".join(ids)))
-    return lines, rows
+    """One line: how many decisions and assumptions context.md holds (the bullets under each heading)."""
+    n = [len(re.findall(r"^[ \t]*- ", re.sub(r"<!--.*?-->", "", plan.section(paths["context"], h) or "", flags=re.S), re.M))
+         for h in ("Decisions", "Assumptions")]
+    return "context.md: %d decisions, %d assumptions." % tuple(n)
 
 
 def _check_output(d):
@@ -208,25 +198,18 @@ def _check_output(d):
     return r, ["error: " + e for e in r["errors"]] + ["warning: " + w for w in r["warnings"]] + [count]
 
 
-def _variants(f, step, unattended, rows):
+def _variants(f, step, unattended):
     """The lines that depend on how the step is run and on what the earlier rounds left."""
     d, paths, out = f["dir"], f["paths"], []
     if step == "plan" and _exists(paths["postmortem"]):
         if unattended:
             out.append(REPLAN_UNATTENDED)
-        else:
-            ids = [r["id"] for r in rows if _ACCEPTED.match(r.get("source", "")) and r.get("id")]
-            if ids:
-                out.append("The owner accepted the objections behind these decisions (source `postmortem r<N>` or `premortem r<N>`): "
-                           + ", ".join(ids) + ". The plan answers each of them.")
         if _exists(paths["plan"]):
             out.append("The plan being replaced: " + _check_output(d)[1][-1].replace("checked ", "", 1) + ".")
     elif step == "plan" and f["premortem"] and f["premortem"]["verdict"] == "objections":
         out.append(PREMORTEM_OBJECTIONS)
-    reviewed = ["%s%s" % (r["id"], " (replaces %s)" % r["supersedes"] if r.get("supersedes") else "")
-                for r in rows if _REVIEWED.match(r.get("source", "")) and r.get("id")]
-    if reviewed and step != "premortem" and _exists(paths["plan"]):
-        out.append("The owner decided after the plan, in his review of a part: %s. %s" % (", ".join(reviewed), REVIEWED[step]))
+    if step == "plan" and _exists(paths["plan"]):
+        out.append(REPLAN)
     return out
 
 
@@ -239,15 +222,15 @@ def brief(dir, step, unattended=False, diff=None):
         raise CannotRun("--diff takes BASE..BRANCH and belongs to the postmortem step")
     f = _facts(d, step)
     paths = f["paths"]
-    summary, rows = _decisions(paths)
+    summary = _decisions(paths)
     target = paths[step]
     out = ["# Brief: %s, round %d, %s" % (ROLE[step], f["round"], "unattended" if unattended else "supervised"),
            "",
            "This is your brief: it is your first action and everything you are asked. The phase folder is %s." % d,
            "Supervised: the owner reads what you return." if not unattended else
            "Unattended: nobody can be asked; decide, and say what you assumed.",
-           "", "## Read"] + _common(d, paths) + _step_files(d, step, paths) + [""] + summary
-    extra = _variants(f, step, unattended, rows)
+           "", "## Read"] + _common(d, paths) + _step_files(d, step, paths) + ["", summary]
+    extra = _variants(f, step, unattended)
     if step == "postmortem":
         r, lines = _check_output(d)
         extra.append("`fwx plan lint` already ran; do not repeat what it checked:\n" + "\n".join("    " + l for l in lines))

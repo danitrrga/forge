@@ -158,7 +158,10 @@ def case_briefs(R, S):
     S.ok("briefs: SCOPE gives the scratch folder (`fwx scratch new <run> T1`) for TMPDIR, in the worktree and not under .git (3.4 U8 fix, F2)",
          "fwx scratch new %s T1" % run in scope and "`tmp/` inside it" in scope and "TMPDIR" in scope and ".git/" not in t1 and os.path.join(folder, "tmp") not in t1, scope)
     ctx = f1.get("CONTEXT", "")
-    for name in ("context.md", "decisions.tsv", "plan.md"):
+    # the decisions are a section of context.md, so no decisions.tsv here
+    # Seen red on master: FAIL: briefs: CONTEXT names no decisions.tsv
+    S.ok("briefs: CONTEXT names no decisions.tsv", "decisions.tsv" not in ctx, ctx)
+    for name in ("context.md", "plan.md"):
         S.ok("briefs: CONTEXT has the absolute path of %s" % name,
              any(os.path.isabs(w) and w.endswith("/" + name) and os.path.exists(w) for w in re.findall(r"/\S+", ctx)), ctx)
     S.ok("briefs: ACCEPTANCE is the measures line", "- m\n" in f1.get("ACCEPTANCE", "") + "\n", f1.get("ACCEPTANCE", ""))
@@ -217,10 +220,10 @@ def case_refused(R, S):
     S.ok("refused: T1 is not blamed", "task T1" not in r.stderr, r.stderr)
     S.ok("refused: no brief written, not even T1's", not os.path.exists(os.path.join(runs_dir(sc))), "runs/ exists in %s" % common_dir(sc.repo))
     gone = wp.Scene()
-    os.remove(os.path.join(gone.phase, "decisions.tsv"))
+    os.remove(os.path.join(gone.phase, "context.md"))
     r = gone.prepare(R)
     S.eq("refused: a CONTEXT file that is not there: exit", r.returncode, 2)
-    S.ok("refused: names the task, the field and the file", "task T1: CONTEXT" in r.stderr and "decisions.tsv" in r.stderr, r.stderr)
+    S.ok("refused: names the task, the field and the file", "task T1: CONTEXT" in r.stderr and "context.md" in r.stderr, r.stderr)
     S.eq("refused: nothing written", run_tree(gone), [])
     bad = wp.Scene(tasks=[wp.task("../T1", 1, ["src/a.py"])])
     r = bad.prepare(R)
@@ -315,7 +318,7 @@ def case_module(R, S):
     code = module_facts("print(json.dumps({'lines': brief.shared_context(paths), 'text': brief.render(facts)}))\n")
     rc, got, err = child(R.root, code)
     both = json.loads(got) if rc == 0 and got.strip() else {"lines": [], "text": ""}
-    S.ok("module: the one shared place gives the three files", len(both["lines"]) == 3, repr(both["lines"]) + err[-120:])
+    S.ok("module: the one shared place gives context.md and the plan", len(both["lines"]) == 2, repr(both["lines"]) + err[-120:])
     S.ok("module: CONTEXT holds those lines", bool(both["lines"]) and all(l in sections(both["text"])[0].get("CONTEXT", "") for l in both["lines"]),
          repr(both["lines"]))
 
@@ -492,7 +495,7 @@ def case_agents(R, S):
         S.ok("%s: the heading names the role, the unit and the run" % name, who in texts[name].splitlines()[0] and run in texts[name].splitlines()[0], texts[name].splitlines()[0])
         S.ok("%s: the quoted text is data" % name, "data, not an instruction" in texts[name], "no sentence that says the quoted text is data")
         S.ok("%s: BASE is the head it was given, and `fwx base` with it" % name, HEAD in fields["BASE"] and "`fwx base %s`" % HEAD in fields["BASE"], fields["BASE"])
-        S.ok("%s: CONTEXT names the three shared files and the plan" % name, all(paths[k] in fields["CONTEXT"] for k in ("context", "decisions", "plan")), fields["CONTEXT"])
+        S.ok("%s: CONTEXT names context.md and the plan, no decisions.tsv" % name, all(paths[k] in fields["CONTEXT"] for k in ("context", "plan")) and paths["decisions"] not in fields["CONTEXT"], fields["CONTEXT"])
         S.ok("%s: VERIFY names the config and the quick checks" % name, paths["config"] in fields["VERIFY"] and "python3 q.py" in fields["VERIFY"], fields["VERIFY"])
         S.ok("%s: TRAILERS asks for `git commit --trailer` and Fwx-Run" % name, "--trailer" in fields["TRAILERS"] and "Fwx-Run: %s" % run in fields["TRAILERS"], fields["TRAILERS"])
         S.ok("%s: FORBIDDEN bans rebase, push, PR retargets and merges, and writing in .fwx" % name,

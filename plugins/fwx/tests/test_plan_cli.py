@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 from fwx import plan_step, state  # noqa: E402
 
 s = helpers.Suite()
+REPLAN = vars(plan_step).get("REPLAN", "<plan_step.REPLAN is missing>")
 MODEL_NAME = re.compile(r"\b(opus|sonnet|haiku|fable)\b", re.I)
 
 
@@ -92,12 +93,10 @@ def postmortem(verdict="ok", rnd=1, needs="None"):
                  % (verdict, "- blocker C1 must hold / evidence: a.py:1" if verdict == "objections" else "None.", needs))  # U8: the findings match the verdict
 
 
-DECISIONS = ("date\tid\tdecision\twhy\trejected\tsupport\tsource\tsupersedes\n"
-             "when\tD1\tuse files\tsimple\t\tchosen\t\t\n"
-             "when\tD2\tkeep the cap\tthe owner said so\t\tapproved\tpostmortem r1\t\n"
-             "when\tD3\tno database\tguess\t\tagent-assumption\t\t\n"
-             "when\tD4\tEnglish only\tnot asked\t\tunexamined\t\t\n"
-             "when\tD5\tolder\told\t\tchosen\t\tD1\n")
+CONTEXT = ("# context\n\n## Decisions\n<!-- - a comment is not a line. -->\n"
+           "- Use files. Owner: \"simple\". Rejected: a database.\n"
+           "- Keep the cap. Owner: \"the cap stays\". Rejected: none.\n  A second line of the same decision.\n\n"
+           "## Assumptions\n- English only.\n\n## Surfaces\nnone\n")
 
 CONFIG = {"schema": 1, "critique_rounds_unattended": 2,
           "models": {"pre-mortem": {"normal": "fable"}, "planner": {"small": "haiku", "normal": "sonnet", "big": "opus"},
@@ -109,8 +108,7 @@ def world(files=None, config=None, tracked=False, project="PROJECT.md"):
     repo = helpers.toy_repo()
     helpers.write(repo, ".claude/fwx.json", json.dumps(config or CONFIG))
     ph = os.path.join(repo, ".fwx", "milestones", "v1", "phases", "01-thing")
-    helpers.write(ph, "context.md", "# context\n")
-    helpers.write(ph, "decisions.tsv", DECISIONS)
+    helpers.write(ph, "context.md", CONTEXT)
     helpers.write(repo, ".fwx/" + project, "# project\n")
     for rel, text in (files or {}).items():
         helpers.write(ph, rel, text)
@@ -386,7 +384,7 @@ helpers.write(ph, "demo/page.html", "d\n")
 helpers.write(repo, ".fwx/durable/identity.md", "i\n")
 main_checkout = repo
 common = {"PROJECT.md": os.path.join(repo, ".fwx", "PROJECT.md"), "durable/": os.path.join(repo, ".fwx", "durable"),
-          "context.md": os.path.join(ph, "context.md"), "decisions.tsv": os.path.join(ph, "decisions.tsv"),
+          "context.md": os.path.join(ph, "context.md"),
           "research/": os.path.join(ph, "research"), "demo/": os.path.join(ph, "demo"),
           ".claude/fwx.json": os.path.join(repo, ".claude", "fwx.json")}
 for step, out_file in (("premortem", "premortem.md"), ("plan", "plan.md"), ("postmortem", "postmortem.md")):
@@ -400,10 +398,9 @@ for step, out_file in (("premortem", "premortem.md"), ("plan", "plan.md"), ("pos
         s.ok("brief %s %s: states the mode" % (step, flags), ("unattended" if flags else "supervised") in first(t))
         s.ok("brief %s %s: returns under 100 words" % (step, flags), "under 100 words" in t)
         s.ok("brief %s %s: no relative path to the folder" % (step, flags), not re.search(r"(?<![/\w.])\.fwx/", t), t)
-        s.ok("brief %s %s: counts decisions by support" % (step, flags),
-             "decisions.tsv, 4 decisions in force: chosen 1, approved 1, unexamined 1, agent-assumption 1." in t, t)
-        s.ok("brief %s %s: names the agent-assumption and unexamined ids" % (step, flags), "agent-assumption: D3." in t and "unexamined: D4." in t, t)
-        s.ok("brief %s %s: the superseded D1 is not counted" % (step, flags), "D1" not in (re.search(r"decisions\.tsv, [^\n]*\n[^\n]*\n[^\n]*", t) or re.search("D1", "D1")).group(0), t)
+        # Seen red on master: FAIL: brief premortem (): counts the lines of context.md: and FAIL: brief premortem (): names no decisions.tsv:
+        s.ok("brief %s %s: counts the lines of context.md" % (step, flags), "context.md: 2 decisions, 1 assumptions." in t, t)
+        s.ok("brief %s %s: names no decisions.tsv" % (step, flags), "decisions.tsv" not in t, t)
 
 # the project file is `project.md`, or `PROJECT.md` in a project not yet renamed (the toy above is the upper-case one)
 # Seen red before the lookup (the lowercase toy's brief lists no project file; Linux is case-sensitive):
@@ -440,8 +437,9 @@ os.rmdir(sub)
 
 # the variants
 t = brief("plan supervised with a postmortem", repo, ph, "plan").stdout
-s.ok("brief plan supervised with a postmortem: names D2 (source: postmortem r1)", "D2" in this_round(t), t)
-s.ok("brief plan supervised with a postmortem: names only the accepted ids", not re.search(r"D[3-5]", this_round(t)), t)
+# a replan sends the planner to the lines of `## Decisions` (the objections the owner accepted at the stop are written there)
+# Seen red on master: FAIL: brief plan supervised with a postmortem: points at the lines of ## Decisions
+s.ok("brief plan supervised with a postmortem: points at the lines of ## Decisions", REPLAN in this_round(t) and "## Decisions" in REPLAN, t)
 s.ok("brief plan supervised: does not hand the blockers rule to a planner with an owner", plan_step.REPLAN_UNATTENDED not in t, t)
 s.ok("brief plan with a postmortem: the counts of the plan being replaced", "1 plan file(s): 1 tasks, 1 waves, 1 parts; 0 errors" in t, t)
 t = brief("plan unattended with a postmortem", repo, ph, "plan", "--unattended").stdout
@@ -485,21 +483,15 @@ rows(repo4, ph4, "discuss", "premortem")
 t = brief("premortem after a discuss row", repo4, ph4, "premortem").stdout
 s.ok("brief premortem: the round starts again at 1", "round 1" in first(t) and '"round": 1' in t, t)
 
-# a decision of the owner's review of a part, after the plan, is named in the planner's brief and in the post-mortem's: the amendment
-# of the plan and its new critique both start from it.
-# Seen red on master (neither brief named it):
-#   FAIL: brief plan after a decision of the review: names D6 and what it replaces: <the brief>
-#   FAIL: brief postmortem after a decision of the review: names D6 and what it replaces: <the brief>
+# the amendment after a decision of the owner's review of a part runs the same planner step: a plan exists, so the line is there; the
+# post-mortem and the first plan get none (it reads every decision line anyway)
 repo5, ph5 = world({"premortem.md": premortem("ok"), "plan.md": good_plan(), "postmortem.md": postmortem("ok")})
-helpers.write(ph5, "decisions.tsv", DECISIONS + "when\tD6\tcap of 20\tthe owner saw it\t\tchosen\treview of part 1\tD2\n")
 rows(repo5, ph5, "premortem", "planning", "postmortem", "executing", "phase-review", "planning")
-t = brief("plan after a decision of the review", repo5, ph5, "plan").stdout
-s.ok("brief plan after a decision of the review: names D6 and what it replaces", "D6 (replaces D2)" in this_round(t) and "Amend" in this_round(t), t)
-rows(repo5, ph5, "postmortem")
-t = brief("postmortem after a decision of the review", repo5, ph5, "postmortem").stdout
-s.ok("brief postmortem after a decision of the review: names D6 and what it replaces", "D6 (replaces D2)" in this_round(t) and "amended plan" in this_round(t), t)
-t = brief("plan with no decision of the review", repo, ph, "plan").stdout
-s.ok("brief plan with no decision of the review: no such line", "D6" not in t and "his review" not in t, t)
+s.ok("brief plan after the review: the amend line", REPLAN in this_round(brief("plan after the review", repo5, ph5, "plan").stdout))
+s.ok("brief postmortem: no amend line", REPLAN not in brief("postmortem amend", repo5, ph5, "postmortem").stdout)
+repo6, ph6 = world({"premortem.md": premortem("ok")})
+rows(repo6, ph6, "premortem", "planning")
+s.ok("brief plan with no plan yet: no amend line", REPLAN not in brief("first plan", repo6, ph6, "plan").stdout)
 
 # --head: the three keys, and no brief
 for step, agent in (("premortem", "fwx:pre-mortem"), ("plan", "fwx:planner"), ("postmortem", "fwx:post-mortem")):
@@ -546,7 +538,6 @@ for label, cwd, given in (("from a worktree, given the main checkout's folder", 
     for step in ("premortem", "plan", "postmortem"):
         t = brief("%s %s" % (step, label), repo7, given, step, cwd=cwd).stdout
         s.ok("brief %s: names the main checkout's context.md" % label, os.path.join(ph7, "context.md") in t, t)
-        s.ok("brief %s: names the main checkout's decisions.tsv" % label, os.path.join(ph7, "decisions.tsv") in t, t)
         s.ok("brief %s: never names the worktree" % label, wt not in t, t)
 
 # ---------------------------------------------------------------- brief: what the step needs
