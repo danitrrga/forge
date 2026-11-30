@@ -12,7 +12,8 @@ printed), 1 with errors (a plan with no task is one), 2 when it cannot run: a us
 agent of that step runs as its first action; with `--head` only `{agent, model, round}` as one JSON line, which is what the
 step's skill reads so the brief never passes through the orchestrator. Exit 0, 1 when what the step needs is missing (the
 reason on stderr, nothing on stdout), 2 for a usage error or a folder or configuration that cannot be used.
-`status <dir> <step> [--unattended]` prints `{status, reason, phase_dir}` as one JSON line once the step has run: `done`,
+`status <dir>` with no step prints where the whole chain stands, a few lines of text (plan_step.chain says which): finished or not, each
+step's word, the size and the parts. `status <dir> <step> [--unattended]` prints `{status, reason, phase_dir}` as one JSON line once the step has run: `done`,
 `failed`, `back-to-discuss` or `needs-owner`; the first word of `reason` is the verdict, and a `back-to-discuss` reason carries the
 `## Verdict` sentence of the critique after the colon, so the session can say why. Exit 0, or 2 when it cannot read.
 """
@@ -48,7 +49,7 @@ def check(argv):
 
 
 BRIEF_USAGE = "usage: fwx plan brief <dir> <premortem|plan|postmortem> [--unattended] [--diff BASE..BRANCH] [--head]\n"
-STATUS_USAGE = "usage: fwx plan status <dir> <premortem|plan|postmortem> [--unattended]\n"
+STATUS_USAGE = "usage: fwx plan status <dir> [<premortem|plan|postmortem> [--unattended]]\n"
 
 
 def _parse(argv, usage, flags, valued=()):
@@ -103,6 +104,11 @@ def brief(argv):
 
 
 def status(argv):
+    if len(argv) == 1 and not argv[0].startswith("-"):  # the folder alone: where the whole chain stands
+        def chain():
+            sys.stdout.write(plan_step.chain(argv[0]))
+            return 0
+        return _run(chain)
     parsed = _parse(argv, STATUS_USAGE, ("--unattended",))
     if parsed is None:
         return 2
