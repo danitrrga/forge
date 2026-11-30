@@ -22,7 +22,8 @@ A worktree with a .gitmodules file is kept. The status and process checks and HE
 Dry-run by default: `remove <path> (<branch>, PR #N merged)` or `keep <path>: <reason>` per worktree, then
 `looked at N worktree(s): R to remove, K kept`. With --apply each removal is `orca worktree rm --worktree id:<row id>
 --delete-branch --json` (`path:<path>` when the row has no id; Orca keeps a branch it cannot prove merged) and its line
-ends `: removed` or `: failed: <error>`. PRUNE_WORKTREES_PROC replaces /proc for the process scan (tests).
+ends `: removed` or `: failed: <error>`. A process scan that read no cwd at all keeps the worktree. PRUNE_WORKTREES_PROC replaces /proc for that scan (tests),
+only together with PRUNE_WORKTREES_TEST=1.
 
 Exit 0 done, 1 a removal failed or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
 missing, or orca's list failed)."""
@@ -149,24 +150,31 @@ def status_blocker(path):
 
 def in_use(path):
     """None, or `in use by pid P (comm)` for the first process whose cwd is inside the worktree."""
-    root = os.environ.get("PRUNE_WORKTREES_PROC", "/proc")
+    # The override stands in for /proc only together with the test marker: an empty dir must not switch the check off.
+    root = os.environ.get("PRUNE_WORKTREES_PROC", "/proc") if os.environ.get("PRUNE_WORKTREES_TEST") == "1" else "/proc"
     try:
         names = os.listdir(root)
     except OSError as e:
         return "cannot scan processes in %s: %s" % (root, e)
     real, me = os.path.realpath(path), str(os.getpid())
-    for n in sorted((n for n in names if n.isdigit() and n != me), key=int):
+    found, read = None, 0
+    for n in sorted((n for n in names if n.isdigit()), key=int):
         try:
             cwd = os.path.realpath(os.readlink(os.path.join(root, n, "cwd")))
         except OSError:
             continue  # another user's process, or one that just ended
-        if cwd == real or cwd.startswith(real + os.sep):
+        read += 1
+        if n != me and found is None and (cwd == real or cwd.startswith(real + os.sep)):
             try:
                 with open(os.path.join(root, n, "comm"), encoding="utf-8", errors="replace") as fh:
                     comm = fh.read().strip()
             except OSError:
                 comm = "?"
-            return "in use by pid %s (%s)" % (n, comm)
+            found = "in use by pid %s (%s)" % (n, comm)
+    if found:
+        return found
+    if not read:
+        return "cannot scan processes in %s: no process cwd could be read" % root  # looking at zero is a failure
     return None
 
 

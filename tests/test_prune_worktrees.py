@@ -285,11 +285,15 @@ def set_fixture(w, **kw):
         json.dump(w["fixture"], fh)
 
 
-def run(w, *args, path=None):
+def run(w, *args, path=None, proc=None, marker=True):
     env = dict(os.environ, **GIT_ENV)
     env["HOME"] = w["top"]
     env["FAKE_DIR"] = w["fake"]
-    env["PRUNE_WORKTREES_PROC"] = w["proc"]
+    env["PRUNE_WORKTREES_PROC"] = proc or w["proc"]
+    if marker:
+        env["PRUNE_WORKTREES_TEST"] = "1"  # the override of /proc is honoured only together with this marker
+    else:
+        env.pop("PRUNE_WORKTREES_TEST", None)
     env["PATH"] = path if path is not None else w["fake"] + os.pathsep + os.environ.get("PATH", "")
     r = subprocess.run([sys.executable, SCRIPT] + list(args), env=env, capture_output=True, text=True, cwd=w["top"], timeout=120)
     return r.returncode, r.stdout, r.stderr
@@ -414,6 +418,23 @@ set_fixture(w, gh_fail=True)
 rc, out, err = run(w, "--apply")
 want("gh failing: no rm", rm_calls(w), [])
 check("gh failing: the merged candidates are kept with the reason", "keep %s: " % w["wt"]["merged"] in out, out)
+
+# -- a process scan that read nothing is not "not in use" ---------------------------------------------------------
+# Seen failing first (the script skipped every unreadable entry, so an empty /proc said "not in use"):
+#   FAIL empty process dir: line for merged is a keep naming 'cannot scan processes' -- got ['remove <path> (feat/merged, PR #11 merged)']
+#   FAIL override without the test marker is ignored: the output names 'cannot scan processes' -- ... 'cannot scan processes in <dir>: ...'
+w = build()
+empty = os.path.join(w["top"], "empty-proc")
+os.makedirs(empty)
+rc, out, err = run(w, proc=empty)
+mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["merged"] + ":")]
+check("empty process dir: line for merged is a keep naming 'cannot scan processes'", len(mine) == 1 and "cannot scan processes" in mine[0], "got %r" % (out,))
+check("empty process dir: nothing is removed", not any(ln.startswith("remove ") for ln in out.splitlines()), out)
+os.makedirs(os.path.join(empty, "4244"))  # an entry whose cwd cannot be read is not a read either
+rc, out, err = run(w, proc=empty)
+check("only unreadable entries: still a keep naming 'cannot scan processes'", "cannot scan processes" in out and "remove " not in out, out)
+rc, out, err = run(w, proc=os.path.join(w["top"], "no-such-dir"), marker=False)
+check("override without the test marker is ignored: the real /proc is read", "cannot scan processes" not in out, out)
 
 # -- looking at nothing ------------------------------------------------------------------------------------------
 w = build()
