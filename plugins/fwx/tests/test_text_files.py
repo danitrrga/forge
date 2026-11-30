@@ -146,4 +146,21 @@ for label, raw in (("a CRLF file", (TEXT + "\r\n").encode()), ("a BOM file", b"\
 r = helpers.fwx(repo, "wave", "fix", "--part-dir", part, "--why-file", "-", input=(TEXT + "\r\n").encode().decode())
 s.eq("wave fix --why-file - of a CRLF text: the result", json.loads(r.stdout).get("why") if r.stdout.strip() else None, TEXT)
 
+# ---- a text over 1 MiB ------------------------------------------------------------------------------------------------
+# The helper read the whole file or stdin into memory. Exactly 1 MiB is read; one byte more is exit 2 with one line. Seen red before the cap:
+#   FAIL: stage --why-file of 1 MiB + 1 byte (a file): exit 2 and one line: got (0, []), want (2, ['fwx stage: text over 1 MiB'])   (and the same for stdin)
+MIB = 1024 * 1024
+_big = [0]
+for label, n in (("1 MiB", MIB), ("1 MiB + 1 byte", MIB + 1)):
+    fp = tmpfile("a" * n)
+    _big[0] += 2
+    r = helpers.fwx(repo, "stage", phase("%02d-big" % _big[0]), "premortem", "--why-file", fp)
+    r2 = helpers.fwx(repo, "stage", phase("%02d-big" % (_big[0] + 1)), "premortem", "--why-file", "-", input="a" * n)
+    for how, res in (("a file", r), ("stdin", r2)):
+        if n <= MIB:
+            s.eq("stage --why-file of %s (%s): exit 0" % (label, how), (res.returncode, res.stderr), (0, ""))
+        else:
+            s.eq("stage --why-file of %s (%s): exit 2 and one line" % (label, how),
+                 (res.returncode, res.stderr.strip().splitlines()), (2, ["fwx stage: text over 1 MiB"]))
+
 s.done()
