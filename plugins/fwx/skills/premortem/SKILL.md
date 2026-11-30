@@ -13,7 +13,7 @@ Your argument is `$ARGUMENTS`: a phase folder (absolute path) or empty, and opti
 
 ## Where you are
 
-Run `fwx session --json`; a path in `$ARGUMENTS` is the phase. With no path and exactly one open phase, that is it; with none or several, list `candidates` as a numbered question. Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md` and `decisions.tsv`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
+Run `fwx session --json`; a path in `$ARGUMENTS` is the phase. With no path and exactly one open phase, that is it; with none or several, list `candidates` as a numbered question. Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
 
 - `discuss` (or none): step 1. `premortem`: step 2. `planning`: step 3. `postmortem`: step 4.
 - The chain is finished (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says how to tell): step 5, the stop again.
@@ -41,8 +41,8 @@ Stage `discuss` is already the phase's; write no row.
    > Before closing the discussion, check that every screen, component or flow the work changes has a settled page listed under `## Approved UI` in `context.md` (a path under `demo/settled/`), or a waiver line `none: <screen>: <his words>` for it. If one has neither, do not start the chain and write no stage: tell him in plain words which screen has no settled prototype, and that the discussion goes on with it (`/fwx:discuss`). His typing `/fwx:premortem` does not waive it; only a sentence of his naming the screen does, and you record it as that waiver line.
 
 2. **Demo in the app.** With UI and `verdict_command` (`fwx discuss --json`), launch `demo` (`models.demo.normal`) to run it in the app; a UI change goes back to the discuss.
-3. **Freeze.** Rewrite the discuss's draft `context.md` as final, with the sections of `${CLAUDE_PLUGIN_ROOT}/templates/phase/context.md` and the `Approved UI` its demos settled. `decisions.tsv` is already complete.
-4. **The claim check.** Launch one `researcher` (`models.researcher.normal`) in the background with the absolute paths of `context.md` and `decisions.tsv`: it checks every claim in them against the code and the documents and lists who and what the change touches (callers, documents, other phases, rules, ADRs). It runs beside the pre-mortem; step 2 reads its summary before the plan.
+3. **Freeze.** Rewrite the discuss's draft `context.md` as final, with the sections of `${CLAUDE_PLUGIN_ROOT}/templates/phase/context.md` and the `Approved UI` its demos settled.
+4. **The claim check.** Launch one `researcher` (`models.researcher.normal`) in the background with the absolute path of `context.md`: it checks every claim in them against the code and the documents and lists who and what the change touches (callers, documents, other phases, rules, ADRs). It runs beside the pre-mortem; step 2 reads its summary before the plan.
 
 ## 2. Pre-mortem
 

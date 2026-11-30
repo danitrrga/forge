@@ -16,12 +16,10 @@ skills' "another model", the shared marker `Noticed:`) together with their red l
 
 Seen red on copies of the real texts (a copy of plugins/fwx with the pinned words changed; the first FAIL line printed):
   references/ui-review.md, "details.unverified" -> "details.unverfied":  FAIL: references/ui-review.md cites only fields the workflow returns -> not returned: ['unverfied']
-  references/ui-review.md, "`support` `approved`" -> "`support` `approvd`":  FAIL: ui-review.md names the support of `not_defect` and `redo`, each a value `fwx decision new` accepts -> ui-review.md {'not_defect': 'approvd', 'redo': 'chosen'}, SUPPORT ('chosen', 'approved', 'unexamined', 'agent-assumption')
   references/ui-review.md, "revert it?" -> "proceed?":  FAIL: ui-review.md asks before the revert -> no 'revert it?' before the first '--revert'
   SKILL.md, "-name '*.tsv'" -> "-name '*.tsvx'" (the line of rule 4 is run in a toy repo):  FAIL: rule 4's commit line adds the documents and the demo pages -> rc 0, tracked ['.fwx/PROJECT.md', ..., '.fwx/milestones/v1/phases/01-a/research/r.md'] (no audit.tsv)
   SKILL.md, "--state merged" -> "--state open" (DTC-34):  FAIL: SKILL.md step 0 clears merged worktrees: merged PR, clean, no force -> missing: ['--state merged']
   SKILL.md, "fwx session --json" -> "fwx session --jsn":  FAIL: SKILL.md step 0 clears worktrees before the retake and the resume -> order is not sweep, retake, resume
-  references/factory-return.md, "fwx decision new" -> "the `decisions` agent" (D17):  FAIL: no text launches or names the `decisions` agent, and its file is gone -> references/factory-return.md:9
   SKILL.md, "Recommended:" -> "Suggested:" (D9):  FAIL: every question to the owner carries a `Recommended:` line -> no `Recommended:` in ['SKILL.md rule 6', 'SKILL.md step 4', 'SKILL.md step 8']
 09.6 T61 (the session runs `fwx wave run`; the same kind of copy, the first FAIL line printed):
   SKILL.md, the texts at a8f5904 (`fwx:execute` at :23, :46, :52):  FAIL: the session names no fwx:execute -> SKILL.md:23, :46, :52, ui-review.md:10
@@ -107,11 +105,6 @@ def cited_missing(text, returned):
     """The `details.<field>` words of a text that the returned object's `details` has no key for (a top-level field such as `reason` is not
     one: `details.reason` is a field nobody returns)."""
     return [k for k in re.findall(r"details\.([a-z][a-z_]*)", text) if k not in returned[1]]
-
-
-def supports(text):
-    """{answer: the support the text says the decisions agent records for it}, for `not_defect` and `redo`: "`x` with support `y`" or "`x`: `support` `y`"."""
-    return {w: m.group(1) for w in ("not_defect", "redo") for m in [re.search(r"`%s`(?::| with) (?:`support`|support) `(\w+)`" % w, text)] if m}
 
 
 def asks_before_revert(text):
@@ -373,11 +366,11 @@ def main():
     check("phase-review.md does not paste the consider findings a second time from `<n>-findings.json`", not consider_twice(s8), "names %s" % consider_twice(s8))
     check("control: a phase-review.md that pastes `result.consider` after the report is caught", bool(consider_twice("then: the `consider` findings (`result.consider` of the run")))
 
-    # 01.3 fix g8: open `agent-assumption` rows of decisions.tsv are a source of the report's Assumptions, for a resume or the close. Seen red at a913be9:
-    #   FAIL: part-report.md takes Assumptions also from the open `agent-assumption` rows of decisions.tsv -> missing `agent-assumption` or decisions.tsv
+    # 01.3 fix g8, moved to context.md (phase 02.1): the report's Assumptions also come from the `## Assumptions` lines, for a resume or the close.
+    # Seen red on the texts before 02.1: FAIL: part-report.md takes Assumptions also from the `## Assumptions` lines of context.md -> missing `## Assumptions`
     def assumption_sources(text):
-        return [w for w in ("`agent-assumption`", "decisions.tsv") if w not in text]
-    check("part-report.md takes Assumptions also from the open `agent-assumption` rows of decisions.tsv", not assumption_sources(rep_ref),
+        return [w for w in ("`## Assumptions`", "context.md") if w not in text]
+    check("part-report.md takes Assumptions also from the `## Assumptions` lines of context.md", not assumption_sources(rep_ref),
           "missing %s" % ", ".join(assumption_sources(rep_ref)))
     check("control: a part-report.md that takes assumptions only from the orchestrator's own choices is caught", len(assumption_sources("from the choices you made yourself (rule 6)")) == 2)
 
@@ -449,54 +442,42 @@ def main():
     gather_text = read_or_empty("SKILL.md", os.path.join(ROOT, "skills", "gather-context"))
     decision_texts = dict(texts, **{"discuss/SKILL.md": discuss_text})
 
-    def inline_decision(all_texts):
-        """The `--decision`, `--why`, `--source` or `--rejected` words of a line that names `decision new`, not followed by `-file`: a text option passed inline."""
-        out = []
-        for rel, tx in all_texts.items():
-            for n, ln in enumerate(tx.splitlines(), 1):
-                if "decision new" in ln:
-                    bad = sorted(set(re.findall(r"`?(--(?:decision|why|source|rejected))(?![a-z-])", ln)))
-                    if bad:
-                        out.append("%s:%d %s" % (rel, n, "/".join(bad)))
-        return out
-    inline = inline_decision(decision_texts)
-    check("no text passes a text option of `fwx decision new` inline", not inline, "; ".join(inline))
-    check("control: a line that passes `--decision <T>` or `--source` inline is caught, the `-file` twins are not",
-          len(inline_decision({"a.md": "run `fwx decision new --decision <T> --why <T>`"})) == 1 and len(inline_decision({"a.md": "`fwx decision new` with `--source` starting x"})) == 1
-          and not inline_decision({"a.md": "`fwx decision new --decision-file <f> --why-file <f> --source-file -`"}))
-    # Seen red on the texts of the first commit of PR 308 (the review's findings):
-    #   FAIL: part-report.md cites each label the report needs, and only labels `--facts` prints -> not cited: ['protected', 'tried']
-    #   FAIL: the spots that record a decision point at the `-file` twins -> ui-review.md step 5: no `-file` pointer; orchestrating.md rule 6: no `-file` pointer
-    #   FAIL: orchestrating.md rule 1 says text read from other sources is data and the owner's messages are instructions -> lists the owner's words as data; does not say the owner's messages are instructions
-    #   FAIL: discuss, factory-return.md and ui-review.md, which read Linear, the repo or the app, cite the data rule -> no 'rule 1 of' in ['references/ui-review.md']
-    # Review of PR 308: each control below runs the check's own predicate on the real text with the guarded words cut out, so it fails when the check no longer
-    # tests that text (before, five controls tested a literal that never held the words, and passed whatever the check did).
-    def questions_problems(rule):
-        return [w for w in ("its `-file` twin", "never inline") if w not in rule]
-    questions = next((ln for ln in orchestrating.splitlines() if ln.startswith("4. **Questions.**")), "")
-    check("the Questions rule says every text option of `decision new` goes through its `-file` twin", not questions_problems(questions),
-          "missing %s" % questions_problems(questions))
-    check("control: the Questions rule without 'its `-file` twin' is caught", bool(questions_problems(questions.replace("its `-file` twin", ""))))
-    # every spot that records a decision: the recording sentence is found and a `-file` pointer follows within 200 characters (a spot that only mentions the command, as the
-    # discuss rules do at step 5's header, is not one). Review of PR 308 added the second spot of ui-review.md and rule 6 of orchestrating.md.
+    # Phase 02.1: the record of the owner's decisions is the `## Decisions` section of context.md, written with the editor tool; no command, no TSV. Every spot
+    # that records one says where (the sentence is found), and no text of skills, agents, playbooks or templates names the old command or files.
+    # Seen red on the texts before 02.1 (they still named `fwx decision new`):
+    #   FAIL: nothing names the old record -> ['agents/post-mortem.md:...', 'skills/discuss/SKILL.md:25', ...]
+    #   FAIL: the spots that record a decision write a line of `## Decisions` -> discuss/SKILL.md: recording sentence not found; ui-review.md step 3: recording sentence not found; ...
     factory_text = texts[os.path.join("references", "factory-return.md")]
-    spots = [("discuss/SKILL.md", discuss_text, r"Record each decision of the turn yourself with `fwx decision new[^`]*`"),
-             ("ui-review.md step 3", review, r"Record each note word for word yourself with `fwx decision new`"),
-             ("ui-review.md step 5", review, r"record a row \(`fwx decision new`"),
-             ("executing.md", s5, r"his answer recorded with `fwx decision new`"),
-             ("stop.md", stop, r"record them with `fwx decision new`"),
-             ("factory-return.md", factory_text, r"Record his answer with `fwx decision new`"),
-             ("closing.md", closing, r"run `fwx decision new --adr"),
-             ("phase-review.md", s8, r"Record it yourself with `fwx decision new`"),
-             ("orchestrating.md rule 6", orchestrating, r"write the row that replaces it with `fwx decision new`")]
+    spots = [("discuss/SKILL.md", discuss_text, r"Write each decision of the turn yourself into the `## Decisions` of the phase's `context.md`"),
+             ("ui-review.md step 3", review, r"A `not_defect` note you write word for word yourself as a line of `## Decisions`"),
+             ("ui-review.md step 5", review, r"write a line of `## Decisions`"),
+             ("executing.md", s5, r"his answer written as a line of `## Decisions`"),
+             ("stop.md", stop, r"write each objection he accepts as a line of `## Decisions`"),
+             ("factory-return.md", factory_text, r"Write his answer as a line of `## Decisions`"),
+             ("closing.md", closing, r"write one file `\.fwx/adr/NNNN-slug\.md`"),
+             ("phase-review.md", s8, r"Record it yourself in `## Decisions`"),
+             ("orchestrating.md rule 6", orchestrating, r"edit the line that holds it in `## Decisions`")]
+    unfound = [name for name, tx, pat in spots if not re.search(pat, tx)]
+    check("the spots that record a decision write a line of `## Decisions`", not unfound, "%s: recording sentence not found" % ", ".join(unfound))
+    uncaught = [name for name, tx, pat in spots if re.search(pat, tx.replace("## Decisions", "## Notes").replace("adr/NNNN-slug", "x/NNNN-slug"))]
+    check("control: each spot with `## Decisions` (or the ADR path) cut out is caught", not uncaught, "not caught: %s" % uncaught)
 
-    def spot_problems(text, pattern):
-        m = re.search(pattern, text)
-        return ["recording sentence not found"] if not m else [] if "-file" in text[m.start():m.end() + 200] else ["no `-file` pointer"]
-    unpointed = ["%s: %s" % (name, spot_problems(tx, pat)[0]) for name, tx, pat in spots if spot_problems(tx, pat)]
-    check("the spots that record a decision point at the `-file` twins", not unpointed, "; ".join(unpointed))
-    uncaught = [name for name, tx, pat in spots if not spot_problems(tx.replace("-file", "-fil"), pat)]
-    check("control: each spot with its `-file` words cut out is caught", not uncaught, "not caught: %s" % uncaught)
+    def questions_problems(rule):
+        return [w for w in ("a line of `## Decisions`", "with the editor tool, never through the shell") if w not in rule]
+    questions = next((ln for ln in orchestrating.splitlines() if ln.startswith("4. **Questions.**")), "")
+    check("the Questions rule says a decision is a line of `## Decisions` written with the editor tool", not questions_problems(questions), "missing %s" % questions_problems(questions))
+    check("control: the Questions rule without 'with the editor tool' is caught", bool(questions_problems(questions.replace("with the editor tool, never through the shell", ""))))
+
+    OLD_RECORD = re.compile(r"decisions\.tsv|adr\.tsv|decision new")
+    old_names = []
+    for sub in ("skills", "agents", "playbooks", "templates"):
+        for d, _, fs in os.walk(os.path.join(ROOT, sub)):
+            for fn in fs:
+                if fn.endswith(".md"):
+                    with open(os.path.join(d, fn), encoding="utf-8") as fh:
+                        old_names += ["%s:%d" % (os.path.relpath(os.path.join(d, fn), ROOT), n) for n, ln in enumerate(fh.read().splitlines(), 1) if OLD_RECORD.search(ln)]
+    check("nothing names the old record in a skill, agent, playbook or template", not old_names, "%s" % old_names)
+    check("control: a text that names `decisions.tsv`, `adr.tsv` or `fwx decision new` is caught", all(OLD_RECORD.search(x) for x in ("read `decisions.tsv`", "the `adr.tsv`", "run `fwx decision new`")) and not OLD_RECORD.search("`## Decisions` of context.md"))
     rule1 = next((ln for ln in orchestrating.splitlines() if ln.startswith("1. **Who speaks.**")), "")
 
     def data_problems(rule):
@@ -635,15 +616,12 @@ def main():
           "the text or the task keys lack it")
     check("the stage table allows phase-review -> ui-walk and phase-review -> planning (phase-review.md sends the session there)",
           stages.allowed("session", "phase-review", "ui-walk") and stages.allowed("session", "phase-review", "planning"), "refused")
-    from fwx import plan_step  # noqa: E402
-    check("phase-review.md gives the decision the source the briefs look for",
-          "`source` `review of part <N>`" in s8 and bool(plan_step._REVIEWED.match("review of part 1")), "the skill and plan_step._REVIEWED disagree")
-
-    # What a rejected fix records: `fwx decision new --support` takes a value of state.SUPPORT.
-    named_supports = supports(review)
-    check("ui-review.md names the support of `not_defect` and `redo`, each a value `fwx decision new` accepts",
-          set(named_supports) == {"not_defect", "redo"} and all(v in state.SUPPORT for v in named_supports.values()), "ui-review.md %s, SUPPORT %s" % (named_supports, state.SUPPORT))
-    check("control: a support the code does not know is caught", "approvd" not in state.SUPPORT and supports("`not_defect` with support `approvd`") == {"not_defect": "approvd"})
+    # ui-review.md writes a `not a defect` line that names the screen url (the next walk quotes it as the screen's `reference`) and no line for a `redo`.
+    # Seen red on the texts before 02.1: FAIL: ui-review.md writes a `not a defect` line with the screen url and none for a `redo` -> ...
+    def review_lines(text):
+        return [w for w in ("ui-walk review, not a defect (<screen url>)", "`redo` gets no line") if w not in text]
+    check("ui-review.md writes a `not a defect` line with the screen url and none for a `redo`", not review_lines(review), "missing %s" % review_lines(review))
+    check("control: a ui-review.md that records `redo` too is caught", bool(review_lines(review.replace("`redo` gets no line", "`redo` is a line too"))))
     check("ui-review.md asks before the revert", asks_before_revert(review), "no 'revert it?' before the first '--revert'")
 
     # A walk that did not finish is not "no findings": the session texts name the fields the workflow returns (`status`, `reason`, `details.unverified`,
@@ -711,10 +689,10 @@ def main():
     check("no execute text sweeps merged worktrees itself", not sweeps, "SKILL.md names %s" % sweeps)
     check("control: a step that sweeps merged worktrees is caught", [w for w in ("--state merged", "git worktree remove", "branch -d") if w in "gh pr list --head <branch> --state merged"] == ["--state merged"])
 
-    # D11: before `closed` the orchestrator promotes the phase's decisions to the durable record (`fwx decision new --adr`), and fwx's work ends at the
+    # D11: before `closed` the orchestrator promotes the phase's decisions to the durable record (a file of `.fwx/adr/`), and fwx's work ends at the
     # pull request: nothing that merges, babysits or watches follows `gh pr create`.
-    promote = "fwx decision new --adr"
-    check("closing.md promotes passing decisions with `fwx decision new --adr` before step 3's `fwx stage <phase folder> closed`",
+    promote = ".fwx/adr/NNNN-slug.md"
+    check("closing.md promotes passing decisions to `.fwx/adr/NNNN-slug.md` before step 3's `fwx stage <phase folder> closed`",
           in_order(closing, promote, "fwx stage <phase folder> closed"), "'%s' is not before 'fwx stage <phase folder> closed'" % promote)
     after_pr = closing[closing.find("gh pr create"):] if "gh pr create" in closing else ""
     after_pr_steps = [ln.split("**")[1] for ln in after_pr.splitlines() if re.match(r"\d+\. \*\*", ln)]
@@ -722,7 +700,7 @@ def main():
     check("closing.md has a step after `gh pr create`", bool(after_pr_steps), "no numbered step after it")
     check("closing.md adds no merge, babysit or watch to the steps after the pull request",
           not [w for w in after_pr_bans if w in after_pr.replace("fwx walk", "")] and "merge it" not in after_pr, "found: %s" % [w for w in after_pr_bans if w in after_pr])
-    check("control: a closing text that promotes after `closed` fails", not in_order("fwx stage <phase folder> closed then fwx decision new --adr", promote, "fwx stage <phase folder> closed"))
+    check("control: a closing text that promotes after `closed` fails", not in_order("fwx stage <phase folder> closed then .fwx/adr/NNNN-slug.md", promote, "fwx stage <phase folder> closed"))
     check("control: a step that babysits the pull request is caught", "babysit" in "6. **Babysit.** After `gh pr create`, babysit the PR until CI is green.".split("gh pr create")[1])
 
     # The owner leaving changes nothing: the session passes no `--unattended` (the factory's flag).
@@ -752,8 +730,8 @@ def main():
     if os.path.exists(os.path.join(ROOT, "agents", "decisions.md")):
         decisions_hits.append("agents/decisions.md exists")
     check("no text launches or names the `decisions` agent, and its file is gone", not decisions_hits, ", ".join(decisions_hits))
-    recorders = [n for n in ("references/phase-review.md", "references/ui-review.md", "references/factory-return.md", "playbooks/orchestrating.md") if "fwx decision new" not in scanned[n]]
-    check("the session, the UI review and the factory return record decisions with `fwx decision new`", not recorders, "missing in %s" % recorders)
+    recorders = [n for n in ("references/phase-review.md", "references/ui-review.md", "references/factory-return.md", "playbooks/orchestrating.md") if "## Decisions" not in scanned[n]]
+    check("the session, the UI review and the factory return record decisions in `## Decisions`", not recorders, "missing in %s" % recorders)
     silent = ["%s:%d" % (n, i) for n, t in scanned.items() for i, ln in enumerate(t.splitlines(), 1)
               if re.search(r"never recommend|no recommendation|without a recommendation|unasked", ln, re.I)]
     check("no text tells the session to ask without a recommendation", not silent, ", ".join(silent))
@@ -771,8 +749,8 @@ def main():
     # domain-modeling, with its copied-from header. Seen red at c538909 (the texts before this task):
     #   FAIL: SKILL.md rule 6 says a phase holds a handful of rows -> rule 6 has no 'handful of rows'
     #   FAIL: closing.md step 3 quotes the three ADR tests word for word, under a copied-from header -> missing ['**Hard to reverse**: the ...', ..., 'the copied-from header']
-    check("orchestrating.md's Questions rule says a phase holds a handful of rows", "handful of rows" in rule6_of(orchestrating), "the rule has no 'handful of rows'")
-    check("control: a Questions rule without the line is caught", "handful of rows" not in rule6_of("4. **Questions.** Ask the owner only what needs his taste.\n"))
+    check("orchestrating.md's Questions rule says a phase holds about 14 decision lines", "about 14 lines" in rule6_of(orchestrating), "the rule has no 'about 14 lines'")
+    check("control: a Questions rule without the line is caught", "about 14 lines" not in rule6_of("4. **Questions.** Ask the owner only what needs his taste.\n"))
     ADR_TESTS = ("**Hard to reverse**: the cost of changing your mind later is meaningful",
                  "**Surprising without context**: a future reader will wonder \"why did they do it this way?\"",
                  "**The result of a real trade-off**: there were genuine alternatives and you picked one for specific reasons")

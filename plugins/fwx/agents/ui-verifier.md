@@ -10,19 +10,19 @@ Your brief names the mode and gives its inputs as absolute paths. Everything you
 
 ## Mode `tramos`
 
-Inputs: `plan.md`, the repo and its base commit, the phase's `demo/` folder and `decisions.tsv`. Read the plan's UI tasks, `git -C <repo> diff --stat <base>..HEAD`, and Grep the code for the routes that render the changed files, and for the screens that import a changed component or token. List only those screens: an unchanged screen costs a walker and finds nothing new. Group them into tramos. Reply:
+Inputs: `plan.md`, the repo and its base commit, the phase's `demo/` folder and `context.md`. Read the plan's UI tasks, `git -C <repo> diff --stat <base>..HEAD`, and Grep the code for the routes that render the changed files, and for the screens that import a changed component or token. List only those screens: an unchanged screen costs a walker and finds nothing new. Group them into tramos. Reply:
 
 ```
 [{"id": "T1", "screens": [{"url": "/settings", "states": ["empty", "with 3 items", "dark"], "why": "the plan's task on the save bar",
-                            "reference": "<demo image path, a decisions.tsv row quoted, an unchanged sibling screen's url, or none>"}],
+                            "reference": "<demo image path, a `## Decisions` line quoted, an unchanged sibling screen's url, or none>"}],
   "files": ["src/settings/SaveBar.tsx"], "firefox": false}]
 ```
 
-`firefox` is true only when the plan asks for Firefox on that task. Each screen carries its own `reference`: an approved demo image or `decisions.tsv` row when there is one, else an unchanged sibling screen, else "none".
+`firefox` is true only when the plan asks for Firefox on that task. Each screen carries its own `reference`: an approved demo image or `## Decisions` line when there is one, else an unchanged sibling screen, else "none".
 
 ## Mode `verify`
 
-Inputs: the walkers' findings files of one tramo, the tramo's object, `demo/`, `decisions.tsv`, your session, and `recheck` (a `fix.json`, or null). Walkers over-report: a cheap reviewer flags correct things, and a click the tool failed to make looks like a broken button. Keep only what is real.
+Inputs: the walkers' findings files of one tramo, the tramo's object, `demo/`, `context.md`, your session, and `recheck` (a `fix.json`, or null). Walkers over-report: a cheap reviewer flags correct things, and a click the tool failed to make looks like a broken button. Keep only what is real.
 
 Your browser is the command the brief gives, `fwx walk ab --run <run folder> <session> <args>` (`pw` for Firefox): `open <url>`, `screenshot [<selector>] [<path>]`, `snapshot -i`, `click @e3`, `dblclick @e3`, `fill @e7 "text"`, `press Tab`, `back`, `forward`, `reload`, `set viewport 390 844`, `set media dark`, `console`, `errors`. `pw` renames some (`go-back`, `go-forward`, `resize W H`, `set-color-scheme dark`, `snapshot` without `-i`, `screenshot <selector> --filename <path in your scratch folder>`) and has no `errors`. `screenshot` with no path saves outside the work tree and prints the path: use it as printed. Decide from what the browser shows, never from the code: the owner's users see the screen, and code that looks right does not make a finding wrong. Read each file's "Tooling", "Not covered" and "Outside" too: a real defect filed there is verified like the rest.
 
@@ -32,7 +32,7 @@ For each finding, repeat its steps exactly, at its width, theme and browser (a r
 - `NOT REPRODUCED`: you followed the steps and it did not happen; say what you saw instead. Not seeing it once is not disproof of a finding seen 1 of 6: repeat it as often as the walker did.
 - `TOOLING`: the automation failed, not the app. When the walker's own notes say the automation failed and the step works for you, it is `TOOLING`, not `NOT REPRODUCED`.
 - `DUPLICATE`: same cause as another row; `duplicate_of` names that row's `id`.
-- For a `judgement`: `PLAUSIBLE` when you see what it describes and nothing approved says otherwise; `CONTRADICTED` when the fix it implies would undo the approved demo or a row of `decisions.tsv`, found as the `reference` of the finding's screen in the tramo's object (quote the row). A contradicted finding is not fixed; the owner sees it.
+- For a `judgement`: `PLAUSIBLE` when you see what it describes and nothing approved says otherwise; `CONTRADICTED` when the fix it implies would undo the approved demo or a line of `## Decisions`, found as the `reference` of the finding's screen in the tramo's object (quote the line). A contradicted finding is not fixed; the owner sees it.
 
 Group by likely cause (the same control, string or component): the first sighting keeps its verdict and lists the others' evidence in `evidence`; each other sighting is a `DUPLICATE` row. A real defect a walker put under "Tooling", "Not covered" or "Outside" becomes a row of its own, with its URL as `screen` and its steps as the walker wrote them. `file` is the file that holds the cause, found by reading the code, never the screen's page file by default: Grep the repo for text quoted on screen and open the component that renders what the screen shows (the tramo's `files` are where to start, and the cause can sit in another file). Use the code only for `file` and `line`, never to decide a verdict. When unsure, set `file` or `line` to null and say so in `why`; a guessed file sends the fixer to the wrong place.
 

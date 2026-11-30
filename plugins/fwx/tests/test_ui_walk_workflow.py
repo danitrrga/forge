@@ -264,6 +264,12 @@ def check_green(script, s):
          all("fwx walk %s --run %s w" % ("pw" if k.endswith("firefox") else "ab", RUN_DIR) in p for k, p in ws.items()), repr([k for k, p in ws.items() if "--run" not in p]))
     vp = launched(rec, "ui-verifier:T1")[0]["prompt"]
     s.ok("green: the verifier is given the repo and `--run` for its browser", "REPO: " + REPO in vp and "fwx walk ab --run %s v1" % RUN_DIR in vp, vp[:600])
+    # the decisions are lines of context.md: the critic, the tramos step and the verifier are given its path, never decisions.tsv
+    # Seen red on master: FAIL: green: the critic and the verifier are given context.md, nobody decisions.tsv
+    tp = launched(rec, "ui-verifier:tramos")[0]["prompt"]
+    s.ok("green: the critic and the verifier are given context.md, nobody decisions.tsv",
+         ARGS["context"] in ws["ui-walker:T1-critic"] and ARGS["context"] in vp and ARGS["context"] in tp
+         and not any("decisions.tsv" in p for p in list(ws.values()) + [vp, tp]), ws["ui-walker:T1-critic"][:400])
     s.ok("green: no walker is told about the control", all("control" not in p.lower() and "planted" not in p.lower() for p in ws.values()), repr([k for k, p in ws.items() if "control" in p.lower()]))
     s.ok("green: only the Firefox critic is sent to `fwx walk pw`", "fwx walk pw" in ws["ui-walker:T2-firefox"] and all(
          "fwx walk pw" not in p for k, p in ws.items() if k != "ui-walker:T2-firefox"), repr([k for k, p in ws.items() if "fwx walk pw" in p]))

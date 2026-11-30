@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 The factory builds what you send with nobody watching, so offer only what the closed list lets through.
 
-1. Run `fwx discuss --json`. Exit 1 means the framework is off here: say so and stop. Work from the phase in `bound.phase_dir` (its `context.md` and `decisions.tsv`), or from this conversation when none is bound. Note `factory_ui_bugs`.
+1. Run `fwx discuss --json`. Exit 1 means the framework is off here: say so and stop. Work from the phase in `bound.phase_dir` (its `context.md`), or from this conversation when none is bound. Note `factory_ui_bugs`.
 
 2. **Check each task against the closed list before anything else.** It passes only if it is:
    - a change that fits a row of `${CLAUDE_PLUGIN_ROOT}/data/mechanical.tsv` and none of what that row's `not` column excludes;

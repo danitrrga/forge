@@ -20,6 +20,6 @@ A revision is not a confirmation. The playback is read at the stop of `/fwx:prem
 
 **Before the playback: integration check.** Mentally combine what the owner has said so far and raise any non-obvious consequences the dialogue hasn't probed. If owner-stated X plus owner-stated Y plus your-default-Z produces a downstream effect the owner is unlikely to have tracked through the rounds, probe it now while you're still in dialogue. One probe per genuine combination effect, asked open-ended. The playback's call-outs are a safety net for residuals — NOT a punt list for consequences you could have asked about now.
 
-- Build the playback from `decisions.tsv` and the summaries in `research/`, never from memory: memory drops what a long conversation held.
-- "Call outs" lists every row whose `support` is `agent-assumption` or `unexamined`, so the owner sees each decision they did not make or did not examine.
+- Build the playback from `## Decisions` and `## Assumptions` of `context.md` and the summaries in `research/`, never from memory: memory drops what a long conversation held.
+- "Call outs" lists every line of `## Assumptions`, so the owner sees each decision they did not make or did not examine.
 - Write the playback in the owner's language.
