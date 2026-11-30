@@ -15,4 +15,6 @@ The command that continues a phase, from the last `stage` row of its `audit.tsv`
 - the stage is `postmortem` and `fwx plan status <phase folder> postmortem` says `done`;
 - the stage is `planning`, every part's `plan.md` has `size.tag: small` (`head -5`; the post-mortem is skipped) and `fwx plan status <phase folder> plan` says `done`.
 
-Anything else is not finished: `/fwx:premortem` continues it. A stage that is not listed here is a stage the table gained: say so rather than guess.
+Anything else is not finished: `/fwx:premortem` continues it.
+
+**Back to the discuss from the stop.** `/fwx:discuss` refuses a phase past its stage, so in a fresh session type `/fwx:premortem`: at a finished chain it shows the stop again, and answering it with "back to the discuss" writes the stage row and reads `skills/discuss/references/reentry.md` (Back to the discuss of `playbooks/orchestrating.md`). A stage that is not listed here is a stage the table gained: say so rather than guess.

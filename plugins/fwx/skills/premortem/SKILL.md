@@ -26,6 +26,8 @@ The last row is already written, so skip the "Stage ..." sentence of the step yo
 
 Steps 2, 3 and 4 launch one agent the same way; `<step>` is `premortem`, `plan` or `postmortem`.
 
+On a resume, run the status of the step (3 below) first: `done` means it already finished, so launch nothing and go on to the next step; relaunch only when it is not done.
+
 1. `fwx plan brief <dir> <step> --head` prints `{agent, model, round}`. Exit 1: the phase is not ready; exit 2: the folder or the configuration cannot be used. Tell the owner the message and stop.
 2. Launch `Agent` with that `agent` as `subagent_type` and that `model`, unchanged: the owner set the model for this size of work, and a default from elsewhere in the session does not replace it (his `model: <name>` replaces it, for a critique). The prompt is "Run `fwx plan brief <dir> <step>` and follow it." with `--unattended` added if it applies (and `--diff <base>..<branch>` for a post-mortem of a job that came back), then "Write in <language>." A launch returns at once: wait for the completion notice before step 3. If the launch fails or the agent returns an error, launch it once more the same way.
 3. `fwx plan status <dir> <step>` (with `--unattended` if it applies) prints `{status, reason, phase_dir}`. On `failed`, launch the agent once more the same way and run the status again; a second `failed` is told to the owner as it is, and you stop. The first word of `reason` is the verdict of a critique (`ok`, `objections`, `back-to-discuss`); a `back-to-discuss` carries the critique's sentence after the colon.
@@ -40,14 +42,15 @@ Stage `discuss` is already the phase's; write no row.
 
 2. **Demo in the app.** With UI and `verdict_command` (`fwx discuss --json`), launch `demo` (`models.demo.normal`) to run it in the app; a UI change goes back to the discuss.
 3. **Freeze.** Rewrite the discuss's draft `context.md` as final, with the sections of `${CLAUDE_PLUGIN_ROOT}/templates/phase/context.md` and the `Approved UI` its demos settled. `decisions.tsv` is already complete.
-4. **The claim check.** Launch one `researcher` (`models.researcher.normal`) in the background with the absolute paths of `context.md` and `decisions.tsv`: it checks every claim in them against the code and the documents and lists who and what the change touches (callers, documents, other phases, rules, ADRs). It runs while the next steps do; read its summary at the stop.
+4. **The claim check.** Launch one `researcher` (`models.researcher.normal`) in the background with the absolute paths of `context.md` and `decisions.tsv`: it checks every claim in them against the code and the documents and lists who and what the change touches (callers, documents, other phases, rules, ADRs). It runs beside the pre-mortem; step 2 reads its summary before the plan.
 
 ## 2. Pre-mortem
 
 Stage `premortem`. The pre-mortem always runs. Launch it as above, with `<step>` `premortem`. The status:
 
 - `failed`: say so and stop. `back-to-discuss`: Back to the discuss of `orchestrating.md`.
-- `ok` or `objections`: step 3. The objections are not asked now: the planner addresses them, and the stop shows them.
+- `ok` or `objections`: read the claim check's summary now (wait for its completion notice; it runs beside the pre-mortem). A claim of `context.md` that is false, unproven or contradicted stops the chain here: Back to the discuss of `orchestrating.md`, with the claim as the reason, because the planner would plan from a wrong context. What the code settles you say as fact, and the stop shows the result. Otherwise step 3.
+- The objections are not asked now: the planner addresses them, and the stop shows them.
 
 ## 3. Plan
 

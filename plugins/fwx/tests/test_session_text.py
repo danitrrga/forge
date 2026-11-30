@@ -259,6 +259,26 @@ def main():
         check("every references/ file %s/SKILL.md cites exists" % name, not (cited - present), "missing %s" % sorted(cited - present))
         check("every file in %s/references/ is cited by its SKILL.md" % name, not (present - cited), "uncited %s" % sorted(present - cited))
 
+    # Phase 02 lane 4 review: a path a text cites must be a file, whichever folder it points into (the same-folder check above saw only `references/<f>.md`):
+    # `${CLAUDE_PLUGIN_ROOT}/skills/<x>/references/<y>.md`, `skills/<x>/SKILL.md`, `playbooks/<f>.md`, `agents/<f>.md`, `templates/...`. Comment lines (`<!--`) are
+    # headers that name other repositories. Seen red on the texts before the fix (stop.md cited a phase-review.md that is no file, principles.md the old session folder):
+    #   FAIL: every plugin path a text cites is a file -> premortem/references/stop.md:19 skills/execute/references/phase-review.md; playbooks/principles.md:39 skills/session/references/closing.md
+    CITED = re.compile(r"(?<![\w/.-])((?:skills/[a-z-]+/(?:references/)?[A-Za-z0-9_.-]+|playbooks/[A-Za-z0-9_.-]+|agents/[A-Za-z0-9_.-]+|templates/[A-Za-z0-9_./-]+)\.md)")
+
+    def missing_paths(texts_by_name, root):
+        return ["%s:%d %s" % (n, i, m.group(1)) for n, t in sorted(texts_by_name.items()) for i, ln in enumerate(t.splitlines(), 1) if not ln.lstrip().startswith("<!--")
+                for m in CITED.finditer(ln.replace("${CLAUDE_PLUGIN_ROOT}/", "")) if not os.path.isfile(os.path.join(root, m.group(1)))]
+    cite_texts = dict(texts)
+    for rel in (os.path.join("skills", "discuss", "SKILL.md"), os.path.join("skills", "discuss", "references", "reentry.md"), os.path.join("skills", "discuss", "references", "playback.md"),
+                os.path.join("playbooks", "principles.md")):
+        cite_texts[rel] = read(rel, ROOT)
+    gone = missing_paths(cite_texts, ROOT)
+    check("every plugin path a text cites is a file", len(cite_texts) > 10 and not gone, "; ".join(gone))
+    check("control: a cite of a file that is not there is caught, one that is there is not",
+          missing_paths({"a.md": "see `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/phase-review.md`"}, ROOT) == ["a.md:1 skills/execute/references/phase-review.md"]
+          and not missing_paths({"a.md": "see `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/closing.md` and playbooks/orchestrating.md"}, ROOT)
+          and not missing_paths({"a.md": "<!-- referent: x skills/foo/bar.md -->"}, ROOT))
+
     # 01.3 T32 (D3): the orchestrator writes the report itself, from `fwx wave --run <R> --json` and the last `evidence` row of audit.tsv, into the
     # template `templates/phase/report.md`, and pastes it to the owner; nothing is saved, so no text launches the `state` agent or names `state.md` or
     # `report-<n>.md`. The pull request body is made from the same template at the close, and the closing stage row carries the PR link. Seen red at
@@ -725,6 +745,27 @@ def main():
     check("the objections are not asked mid-chain and the stop shows both critiques' objections", not objections_problems(premortem, stop), "; ".join(objections_problems(premortem, stop)))
     check("control: a chain that asks, and a stop that shows one critique, are caught",
           len(objections_problems("The owner answers each objection.", "Read `postmortem.md`, Recommended:")) == 2 and not objections_problems("not asked now", "`premortem.md` `postmortem.md` Recommended:"))
+
+    # Phase 02 lane 4 review (A and B). Each check below was seen failing on the texts of the first push of this PR:
+    #   FAIL: a false claim found beside the pre-mortem stops the chain before the plan -> step 2 does not read the claim check before step 3, or does not go back to the discuss
+    #   FAIL: a resumed step relaunches nothing that is done -> no 'run the status of the step ... first'
+    #   FAIL: stage-commands.md says how to go back to the discuss from the stop -> no `/fwx:premortem` with "back to the discuss"
+    def claim_gate_problems(text):
+        sec = text.split("## 2. Pre-mortem")[-1].split("## 3. Plan")[0] if "## 2. Pre-mortem" in text else ""
+        return [w for w in ("claim check", "false, unproven or contradicted", "Back to the discuss", "Otherwise step 3") if w not in sec]
+    check("a false claim found beside the pre-mortem stops the chain before the plan", not claim_gate_problems(premortem), "step 2 lacks %s" % claim_gate_problems(premortem))
+    check("control: a step 2 that goes straight to the plan is caught",
+          len(claim_gate_problems("## 2. Pre-mortem\n- `ok`: step 3.\n## 3. Plan\nclaim check false, unproven or contradicted Back to the discuss")) == 4)
+
+    def resume_problems(text):
+        return [] if re.search(r"On a resume, run the status of the step[^.]*first[^.]*`done`[^.]*launch nothing", text) else ["no 'On a resume, run the status of the step ... first: `done` ... launch nothing'"]
+    check("a resumed step relaunches nothing that is done", not resume_problems(premortem), "; ".join(resume_problems(premortem)))
+    check("control: a recipe that always launches is caught", bool(resume_problems("Steps 2, 3 and 4 launch one agent the same way.")))
+
+    def back_problems(text):
+        return [] if "/fwx:premortem" in text and "back to the discuss" in text.lower() and "reentry.md" in text and "refuses" in text else ["no way back to the discuss from the stop"]
+    check("stage-commands.md says how to go back to the discuss from the stop", not back_problems(flow["playbooks/stage-commands.md"]), "; ".join(back_problems(flow["playbooks/stage-commands.md"])))
+    check("control: a table with no way back is caught", bool(back_problems("| `discuss` | /fwx:discuss |")))
 
     # The finished-chain table: one row per stage of the session machine, read from data/stages.json so a stage added later fails it, and the finished-chain
     # check built on `fwx plan status`. Both owner commands cite the shared rules.
