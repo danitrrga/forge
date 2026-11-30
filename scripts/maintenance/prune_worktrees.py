@@ -210,7 +210,10 @@ def default_branch(path, repo):
 
 
 def head_vs_pr(path, oid):
-    """'same', 'behind' (HEAD is an ancestor of the PR head), 'after' (it is not) or 'unknown' (git lacks the commit)."""
+    """'same', 'behind' (HEAD is an ancestor of the PR head), 'after' (it is not), 'unknown' (git lacks the commit) or
+    'invalid' (not a commit id: it never reaches git's argv)."""
+    if not re.fullmatch(r"[0-9a-f]{40,64}", oid):
+        return "invalid"
     rc, _, _ = run(["git", "-C", path, "cat-file", "-e", oid + "^{commit}"])
     if rc:
         return "unknown"
@@ -285,7 +288,8 @@ def decide(row):
         if st in ("same", "behind"):
             good.append(p)
     if not good:
-        return "keep", "the merged PR's head commit is not known locally" if states == {"unknown"} else "commits after the merged PR"
+        return "keep", ("PR head not a commit id" if "invalid" in states else
+                        "the merged PR's head commit is not known locally" if states == {"unknown"} else "commits after the merged PR")
     open_ = pr_list(path, branch, "open")
     if isinstance(open_, str):
         return "keep", open_

@@ -436,6 +436,18 @@ check("only unreadable entries: still a keep naming 'cannot scan processes'", "c
 rc, out, err = run(w, proc=os.path.join(w["top"], "no-such-dir"), marker=False)
 check("override without the test marker is ignored: the real /proc is read", "cannot scan processes" not in out, out)
 
+# -- gh's headRefOid goes into git argv only when it is a commit id ------------------------------------------------
+# Seen failing first (the value reached `git cat-file -e` and the run said the head was "not known locally"):
+#   FAIL bad head oid '--output=x': line for merged is a keep naming 'PR head not a commit id' -- got ['keep <path>: the merged PR's head commit is not known locally']
+w = build()
+for bad in ("--output=x", "abc", "G" * 40, "a" * 65):
+    w["fixture"]["gh"]["merged"]["feat/merged"][0]["headRefOid"] = bad
+    set_fixture(w)
+    rc, out, err = run(w)
+    mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["merged"] + ":")]
+    check("bad head oid %r: line for merged is a keep naming 'PR head not a commit id'" % bad,
+          len(mine) == 1 and "PR head not a commit id" in mine[0], "got %r" % mine)
+
 # -- looking at nothing ------------------------------------------------------------------------------------------
 w = build()
 set_fixture(w, orca_list={"worktrees": [None, 3]})
