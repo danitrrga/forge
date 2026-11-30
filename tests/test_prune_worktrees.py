@@ -499,6 +499,19 @@ try:
 except Exception as e:  # noqa: BLE001
     check("pid_alive(10**20) treats an out-of-range pid as alive", False, "raised %s: %s" % (type(e).__name__, e))
 
+# -- the script's own cwd is always readable, so it is not a read of the process list ------------------------------------
+# Seen failing first (in_use counted its own pid as a read, so on a real /proc "read nothing" could never fire):
+#   FAIL a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes' -- got None
+_top = sandbox.mkdtemp("prune-wt-own-")
+_proc = os.path.join(_top, "proc")
+os.makedirs(os.path.join(_proc, str(os.getpid())))
+os.symlink(_top, os.path.join(_proc, str(os.getpid()), "cwd"))
+os.makedirs(os.path.join(_proc, "4244"))  # unreadable
+os.environ["PRUNE_WORKTREES_PROC"], os.environ["PRUNE_WORKTREES_TEST"] = _proc, "1"
+_got = _mod.in_use(os.path.join(_top, "elsewhere"))
+check("a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes'",
+      isinstance(_got, str) and "cannot scan processes" in _got, "got %r" % (_got,))
+
 if failures:
     for f in failures:
         print("FAIL " + f)

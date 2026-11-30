@@ -158,13 +158,13 @@ def in_use(path):
         return "cannot scan processes in %s: %s" % (root, e)
     real, me = os.path.realpath(path), str(os.getpid())
     found, read = None, 0
-    for n in sorted((n for n in names if n.isdigit()), key=int):
+    for n in sorted((n for n in names if n.isdigit() and n != me), key=int):  # our own cwd is always readable: not a read
         try:
             cwd = os.path.realpath(os.readlink(os.path.join(root, n, "cwd")))
         except OSError:
             continue  # another user's process, or one that just ended
         read += 1
-        if n != me and found is None and (cwd == real or cwd.startswith(real + os.sep)):
+        if found is None and (cwd == real or cwd.startswith(real + os.sep)):
             try:
                 with open(os.path.join(root, n, "comm"), encoding="utf-8", errors="replace") as fh:
                     comm = fh.read().strip()
