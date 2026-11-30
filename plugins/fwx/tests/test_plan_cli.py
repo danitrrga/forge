@@ -362,18 +362,21 @@ s.ok("brief plan with a postmortem: the counts of the plan being replaced", "1 p
 t = brief("plan unattended with a postmortem", repo, ph, "plan", "--unattended").stdout
 s.ok("brief plan unattended with a postmortem: blockers and warnings", plan_step.REPLAN_UNATTENDED in t, t)
 s.ok("brief plan unattended with a postmortem: the counts of the plan being replaced", "1 plan file(s): 1 tasks, 1 waves, 1 parts; 0 errors" in t, t)
-s.ok("brief plan unattended with a postmortem: no premortem rule (the planner already met it)", plan_step.PREMORTEM_UNATTENDED not in t, t)
+s.ok("brief plan unattended with a postmortem: no premortem rule (the planner already met it)", plan_step.PREMORTEM_OBJECTIONS not in t, t)
 
 repo2, ph2 = world({"premortem.md": premortem("objections")})
 rows(repo2, ph2, "premortem", "planning")
 t = brief("plan unattended after premortem objections", repo2, ph2, "plan", "--unattended").stdout
-s.ok("brief plan unattended after premortem objections: addresses them", plan_step.PREMORTEM_UNATTENDED in t, t)
+s.ok("brief plan unattended after premortem objections: addresses them", plan_step.PREMORTEM_OBJECTIONS in t, t)
 t = brief("plan supervised after premortem objections", repo2, ph2, "plan").stdout
-s.ok("brief plan supervised after premortem objections: no unattended rule", plan_step.PREMORTEM_UNATTENDED not in t, t)
+# Phase 02 lane 4 (D9): the chain runs on after the pre-mortem in an owner session too, so the planner absorbs its objections and the stop shows them.
+# Seen red on the code before the change (`unattended and` in plan_step._variants):
+#   FAIL: brief plan supervised after premortem objections: addresses them
+s.ok("brief plan supervised after premortem objections: addresses them", plan_step.PREMORTEM_OBJECTIONS in t, t)
 repo3, ph3 = world({"premortem.md": premortem("ok")})
 rows(repo3, ph3, "premortem", "planning")
 t = brief("plan unattended after a clean premortem", repo3, ph3, "plan", "--unattended").stdout
-s.ok("brief plan unattended after a clean premortem: nothing to address", plan_step.PREMORTEM_UNATTENDED not in t and "## This round" not in t, t)
+s.ok("brief plan unattended after a clean premortem: nothing to address", plan_step.PREMORTEM_OBJECTIONS not in t and "## This round" not in t, t)
 
 t = brief("postmortem", repo, ph, "postmortem").stdout
 s.ok("brief postmortem: carries the checker's count line", "checked 1 plan file(s): 1 tasks, 1 waves, 1 parts; 0 errors, " in t, t)

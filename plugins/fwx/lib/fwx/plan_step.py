@@ -25,7 +25,7 @@ ROLE = {"premortem": "pre-mortem", "plan": "planner", "postmortem": "post-mortem
 STAGE = {"premortem": "premortem", "plan": "planning", "postmortem": "postmortem"}  # the stage a step runs in
 NEEDS = "Needs from the owner before executing"
 REPLAN_UNATTENDED = "Address every blocker in postmortem.md and send every warning to `later` with its why."
-PREMORTEM_UNATTENDED = "Address the objections in premortem.md."
+PREMORTEM_OBJECTIONS = "Address the objections in premortem.md."
 REVIEWED = {"plan": "Amend the plan where it states what they replaced, the criteria first, and cite the new rows; keep the rest as it is.",
             "postmortem": "Check that the amended plan states their values in every criterion and approach line they touch, "
                           "and that none still states what they replaced."}
@@ -218,8 +218,8 @@ def _variants(f, step, unattended, rows):
                            + ", ".join(ids) + ". The plan answers each of them.")
         if _exists(paths["plan"]):
             out.append("The plan being replaced: " + _check_output(d)[1][-1].replace("checked ", "", 1) + ".")
-    elif step == "plan" and unattended and f["premortem"] and f["premortem"]["verdict"] == "objections":
-        out.append(PREMORTEM_UNATTENDED)
+    elif step == "plan" and f["premortem"] and f["premortem"]["verdict"] == "objections":
+        out.append(PREMORTEM_OBJECTIONS)
     reviewed = ["%s%s" % (r["id"], " (replaces %s)" % r["supersedes"] if r.get("supersedes") else "")
                 for r in rows if _REVIEWED.match(r.get("source", "")) and r.get("id")]
     if reviewed and step != "premortem" and _exists(paths["plan"]):
