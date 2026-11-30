@@ -28,7 +28,7 @@ allowed only when fewer than `rounds` were spent before it: the third round is f
 (`setup` in the result on a failure). `summary(...)` says whether the gate
 of the run passes, and carries what the part report reads, from the run's own recorded calls (`_kept`; 09.5 T54): `findings` ({reported, fix, consider, note, dismissed, fixed: [{id, commit, severity}], outside}: the passes `wave findings` ended,
 and the commits of the `Fwx-Finding` trailers of the findings a `wave merge --findings` merged), `criteria`, `outside` (the items of the reports
-that were merged and have no issue), `tried` (one line per round spent), `gaps` and `protected`. Imports the standard library, fwx.state, fwx.config, fwx.plan, fwx.plan_step, fwx.core and execute.base, brief, cleanup and worktree_setup.
+that were merged, each with its `issue` key or null), `tried` (one line per round spent), `gaps` and `protected`. Imports the standard library, fwx.state, fwx.config, fwx.plan, fwx.plan_step, fwx.core and execute.base, brief, cleanup and worktree_setup.
 """
 import json
 import os
@@ -470,7 +470,7 @@ def _own_gate(run, steps):
 
 def _kept(top, steps, head="HEAD"):
     """What the part report reads from the run's recorded calls, {findings, criteria, outside, tried, gaps, protected}.
-    Only what a call that stands leaves counts: the unfiled `outside` items of a report that was merged (not a retry's), a pass `wave findings`
+    Only what a call that stands leaves counts: the `outside` items of a report that was merged (not a retry's), each with its Linear `issue` key when the executor filed it, a pass `wave findings`
     ended (`fix`, `owner` or `done`: the `verify` call before it carries the same items), a round that was spent, and the findings of a
     `wave merge --findings` that was ok."""
     found = {"reported": 0, "fix": 0, "consider": [], "note": [], "dismissed": [], "fixed": [], "outside": []}
@@ -481,7 +481,7 @@ def _kept(top, steps, head="HEAD"):
         if isinstance(res.get("gap"), str) and res["gap"] not in gaps:
             gaps.append(res["gap"])
         if step == "report" and res.get("next") == "merge":
-            outside += [o for o in res.get("outside") or [] if isinstance(o, dict) and o.get("issue") is None]
+            outside += [o for o in res.get("outside") or [] if isinstance(o, dict)]
         elif step == "findings":
             for c in res.get("criteria") or []:
                 if isinstance(c, dict) and "id" in c:
