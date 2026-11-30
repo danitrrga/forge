@@ -877,7 +877,7 @@ def case_summary_report(R, S):
     S.eq("summary report: gate and exit are unchanged", (v.get("gate"), r.returncode), ("pass", 0))
     want = {"findings": {"reported": 5, "fix": 1, "consider": [consider], "note": [note], "dismissed": [dismissed],
                          "fixed": [{"id": "r1-F1", "commit": tip, "severity": "high"}], "outside": [large]},
-            "criteria": crit, "outside": [unfiled], "tried": ["1/3: gate red"], "gaps": ["executor did not return: T3", "reviewer did not return"],
+            "criteria": crit, "outside": [unfiled, filed], "tried": ["1/3: gate red"], "gaps": ["executor did not return: T3", "reviewer did not return"],
             "protected": []}
     for k, w in want.items():
         S.ok("fwx wave --run R has %s -> %s" % (k, "present" if k in v else "missing"), k in v)
