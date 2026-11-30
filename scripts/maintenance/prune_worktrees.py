@@ -247,6 +247,9 @@ def decide(row):
     branch = ref[len("refs/heads/"):] if isinstance(ref, str) and ref.startswith("refs/heads/") else (ref if isinstance(ref, str) else "")
     if not branch:
         return "keep", "no branch (detached HEAD)"
+    rc, cur, _ = run(["git", "-C", path, "symbolic-ref", "--short", "HEAD"])
+    if rc or cur.strip() != branch:
+        return "keep", "branch differs from Orca's"
     why = in_use(path)
     if why:
         return "keep", why

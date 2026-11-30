@@ -448,6 +448,20 @@ for bad in ("--output=x", "abc", "G" * 40, "a" * 65):
     check("bad head oid %r: line for merged is a keep naming 'PR head not a commit id'" % bad,
           len(mine) == 1 and "PR head not a commit id" in mine[0], "got %r" % mine)
 
+# -- the branch git has checked out must be the branch Orca's row names --------------------------------------------
+# Seen failing first (the row alone decided which PR to look up):
+#   FAIL branch differs: line for merged is a keep naming "branch differs from Orca's" -- got ['remove <path> (feat/renamed, PR #11 merged)']
+w = build()
+for r in w["fixture"]["orca_list"]["worktrees"]:
+    if r["path"] == w["wt"]["merged"]:
+        r["branch"] = "refs/heads/feat/renamed"
+w["fixture"]["gh"]["merged"]["feat/renamed"] = [dict(w["fixture"]["gh"]["merged"]["feat/merged"][0], headRefName="feat/renamed")]
+set_fixture(w)
+rc, out, err = run(w, "--apply")
+mine = [ln for ln in out.splitlines() if ln.startswith(("keep " + w["wt"]["merged"] + ":", "remove " + w["wt"]["merged"] + " "))]
+check("branch differs: line for merged is a keep naming \"branch differs from Orca's\"", len(mine) == 1 and mine[0].startswith("keep ") and "branch differs from Orca's" in mine[0], "got %r" % mine)
+check("branch differs: merged never reaches orca rm", not any(a[3] == selector(w, "merged") for a in rm_calls(w)))
+
 # -- looking at nothing ------------------------------------------------------------------------------------------
 w = build()
 set_fixture(w, orca_list={"worktrees": [None, 3]})
