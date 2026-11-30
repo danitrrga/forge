@@ -1,36 +1,36 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit: encamina el corpus de terceros de `ref/` hacia el trabajo.
+"""UserPromptSubmit: routes the third-party corpus in `ref/` towards the work.
 
-EL PROBLEMA QUE RESUELVE — medido
+THE PROBLEM IT SOLVES — measured
 ===============================================
-un proyecto de ERP tiene 1.140 ficheros y ~32 MB de material de terceros
-en `ref/` y tenia CERO puntos de contacto automaticos: ni CLAUDE.md, ni un hook,
-ni una skill lo mandaban leer. Se leyo a mano dos veces en dos fases; la Fase 3
-no lo toco. Una linea en CLAUDE.md pidiendolo por favor no lo arregla: Segner
-(Anthropic, «Steering Claude Code») es explicito en que un «cada vez
-que X, siempre Y» pertenece a un hook, no al fichero de memoria, porque una regla
-enunciada falla justo cuando hay presion.
+An ERP project has 1,140 files and ~32 MB of third-party material
+in `ref/` and had ZERO automatic points of contact: neither CLAUDE.md, nor a hook,
+nor a skill told anyone to read it. It was read by hand twice in two phases; Phase 3
+did not touch it. A line in CLAUDE.md asking for it please does not fix it: Segner
+(Anthropic, "Steering Claude Code") is explicit that an "every time
+X, always Y" belongs in a hook, not in the memory file, because a stated rule
+fails exactly when there is pressure.
 
-QUE HACE
-========
-Cruza los nombres de modulo del ERP que aparecen en el trabajo EN CURSO (la peticion
-del usuario y los documentos de la fase abierta) contra `infra/ref/ref-index.tsv`,
-y emite las rutas del corpus que hablan de esos modulos. Nada mas: rutas y
-recuentos, nunca contenido de terceros — citar es por fichero y linea (O-15).
+WHAT IT DOES
+============
+It crosses the ERP module names that appear in the work IN PROGRESS (the user's request
+and the documents of the open phase) against `infra/ref/ref-index.tsv`,
+and emits the corpus paths that talk about those modules. Nothing more: paths and
+counts, never third-party content — citing is by file and line (O-15).
 
-POR QUE NO ES CARO
-==================
-- Inerte fuera de este proyecto: sin `infra/ref/ref-index.tsv` sale en silencio.
-- Inerte cuando no hay coincidencia: la mayoria de las peticiones no nombran
-  modulos y no emite nada.
-- No se repite: recuerda por sesion que modulos ya encamino y solo habla de los
-  nuevos. Chroma («Context Rot») mide que un solo distractor degrada el
-  rendimiento; repetir el mismo bloque cada turno ES el distractor.
-- Techo duro de MAX_MODULOS lineas.
+WHY IT IS NOT EXPENSIVE
+=======================
+- Inert outside this project: without `infra/ref/ref-index.tsv` it exits silently.
+- Inert when there is no match: most requests do not name
+  modules and it emits nothing.
+- It does not repeat itself: it remembers per session which modules it already routed and only talks about the
+  new ones. Chroma ("Context Rot") measures that a single distractor degrades
+  performance; repeating the same block every turn IS the distractor.
+- Hard ceiling of MAX_MODULOS lines.
 
-SALIDA
-  stdout -> se inyecta como contexto adicional. Silencio = no habia nada que decir.
-  Nunca sale distinto de 0: un router de contexto no bloquea el trabajo.
+OUTPUT
+  stdout -> injected as additional context. Silence = there was nothing to say.
+  It never exits with anything but 0: a context router does not block the work.
 """
 import json
 import os
@@ -38,9 +38,9 @@ import re
 import sys
 from pathlib import Path
 
-MAX_MODULOS = 8          # techo duro de lineas de corpus por turno
-MAX_RUTAS = 3            # rutas por modulo; el resto se resume en un contador
-MIN_APARICIONES = 4      # un modulo apenas mencionado no merece desviar la atencion
+MAX_MODULOS = 8          # hard ceiling of corpus lines per turn
+MAX_RUTAS = 3            # paths per module; the rest is summarised in a counter
+MIN_APARICIONES = 4      # a barely mentioned module does not deserve to divert attention
 
 
 def salir_callado():
@@ -77,18 +77,18 @@ _FASE = re.compile(r"^(\d+)[-_]")
 
 
 def fase_abierta(raiz: Path) -> Path | None:
-    """La carpeta de fase con el NUMERO mas alto: el trabajo en curso.
+    """The phase folder with the HIGHEST NUMBER: the work in progress.
 
-    Se elige por numero y no por mtime a proposito — abrir un fichero de una fase
-    cerrada para consultarla no debe convertirla en «la fase en curso».
+    It is chosen by number and not by mtime on purpose — opening a file of a closed
+    phase to consult it must not turn it into "the phase in progress".
 
-    ⛔ Y se exige que el nombre EMPIECE POR NUMERO. Ordenar por cadena parece
-    equivalente y no lo es: el `sync-fernando-apps.sh` creo
-    `.planning/phases/ICT-integracion-vertical-ict/` para dejar ahi su informe de
-    divergencia, «ICT» ordena despues de «03», y este encaminador se puso a mirar
-    una carpeta vacia y a callar. Callaba en silencio y con exito: exit 0, sin
-    salida, indistinguible de «no habia coincidencias». Una carpeta que no empieza
-    por numero no es una fase.
+    ⛔ And the name is required to START WITH A NUMBER. Sorting by string seems
+    equivalent and is not: `sync-fernando-apps.sh` created
+    `.planning/phases/ICT-integracion-vertical-ict/` to leave its divergence
+    report there, "ICT" sorts after "03", and this router started looking at
+    an empty folder and going quiet. It went quiet silently and successfully: exit 0, no
+    output, indistinguishable from "there were no matches". A folder that does not start
+    with a number is not a phase.
     """
     fases = raiz / ".planning" / "phases"
     if not fases.is_dir():
@@ -102,8 +102,8 @@ def tokens_del_trabajo(raiz: Path, prompt: str, patron: re.Pattern) -> set:
     tokens = set(patron.findall(prompt))
     fase = fase_abierta(raiz)
     if fase:
-        # Solo los documentos de cabecera de la fase: contexto, plan e
-        # investigacion. Los SUMMARY son el registro de lo YA hecho.
+        # Only the phase's header documents: context, plan and
+        # research. The SUMMARY files are the record of what is ALREADY done.
         for f in sorted(fase.glob("*.md")):
             n = f.name.upper()
             if not any(k in n for k in ("CONTEXT", "CONTEXTO", "PLAN", "INVESTIGACION", "RESEARCH")):
@@ -137,8 +137,8 @@ def main() -> int:
     if not indice:
         salir_callado()
 
-    # El patron se deriva del propio indice: sin lista de prefijos duplicada aqui
-    # que se desincronice de la del generador.
+    # The pattern is derived from the index itself: no list of prefixes duplicated here
+    # that could drift out of sync with the generator's.
     patron = re.compile(r"\b(?:" + "|".join(re.escape(m) for m in sorted(indice, key=len, reverse=True)) + r")\b")
 
     tokens = tokens_del_trabajo(raiz, entrada.get("prompt", "") or "", patron)
@@ -177,5 +177,5 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception:
-        # Un router de contexto que revienta no debe llevarse por delante el turno.
+        # A context router that blows up must not take the turn down with it.
         sys.exit(0)
