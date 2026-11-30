@@ -537,3 +537,12 @@ def summary(cwd, part_dir, run=None, steps=(), branch=None, gone=None):
     except (ValueError, KeyError, TypeError):
         line = "evidence %s rc=%s" % (sha, rc)
     return (0 if gate == "pass" else 1), dict({"gate": gate, "head": head, "evidence_line": line, "rounds": used, "why": why or ""}, **kept)
+
+
+def run_summary(part_dir, run, steps, saved):
+    """`summary` of the run whose state file is `saved` ({} for none), as `fwx wave --run R` and `--facts` call it: in the run's own checkout (its
+    repo may not be this one's), on its own branch; a checkout of the run that is gone fails closed."""
+    saved = saved or {}
+    where = (saved.get("args") or {}).get("checkout")
+    gone = where if where and not os.path.isdir(where) else None
+    return summary(where if where and not gone else ".", part_dir, run, steps, saved.get("branch"), gone)

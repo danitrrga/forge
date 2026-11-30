@@ -64,6 +64,7 @@ something that must stop it before it starts, exit 2 with a reason on stderr):
   wave findings --run R (--report "<last line of a reviewer's reply>"... | --verdicts "<last line of the verifier's reply>") [--control-findings F]
       exit 0 with `next` relaunch|stop|verify|fix|owner|done (execute/review.py says what each means): the findings numbered by the pass, the
       verifier only above three items, the verdicts routed; the part is the one the run's `wave review` named; 2 a call with no pass to read
+  wave --part-dir D --facts  what the part left, in one short fixed shape (execute/facts.py says which lines), exit as `wave --run R` for the part's newest run
   wave --run R [--part-dir D] [--json]  exit 0 gate pass, 1 fail, 2 none; the part comes from the run's files unless given. A run
       that merged branches passes only when its own last `wave merge --final` was green (`why` says when it was not): the evidence
       row is the part's, so another run's green gate on the same head is not this run's
@@ -74,7 +75,7 @@ import re
 import sys
 
 from fwx import config, plan_step, routes, state, textopts
-from fwx.execute import base, cleanup, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
+from fwx.execute import base, cleanup, facts, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
 
 PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --branch W [--unattended] [--security] "
                  "[--fix F] [--revert IDS] [--control-findings F] [--from gate]\n")
@@ -89,7 +90,7 @@ USAGES = {
     "fix-round": "usage: fwx wave fix --part-dir D (--why TEXT | --why-file PATH|-) [--run R]\n",
     "revert": "usage: fwx wave revert --part-dir D --run R --findings IDS\n",
     "cleanup": "usage: fwx wave remove --run R\n",
-    "summary": "usage: fwx wave --run R [--part-dir D] [--json]\n",
+    "summary": "usage: fwx wave --run R [--part-dir D] [--json]   |   fwx wave --part-dir D --facts\n",
     "report": "usage: fwx wave report --part-dir D --run R --unit U --line \"<last line of the reply>\" --plane session|factory\n",
     "review": "usage: fwx wave review --part-dir D --run R --from A --to B [--security]\n",
     "findings": "usage: fwx wave findings --run R (--report \"<last line of a reviewer's reply>\"... | --verdicts \"<last line of the verifier's reply>\") [--control-findings F]\n",
@@ -361,12 +362,32 @@ def _part_of(top, run):
     return None
 
 
+def do_facts(argv):
+    """`wave --part-dir D --facts`: the part's facts as text, from the part's runs (no run is named, and nothing is recorded: it only reads)."""
+    parsed = _parse(argv, ("--facts",), ("--part-dir",))
+    if parsed is None or parsed[1] or "--part-dir" not in parsed[0]:
+        sys.stderr.write(USAGES["summary"])
+        return 2
+    try:
+        top = base.toplevel(os.getcwd())
+        if top is None:
+            raise base.WaveError("not inside a git repository: %s" % os.getcwd())
+        code, text = facts.build(top, parsed[0]["--part-dir"], run_mod.all_states(top), lambda run: _steps(top, run))
+    except (base.WaveError, config.ConfigError, state.StateError) as e:
+        sys.stderr.write("fwx wave --facts: %s\n" % e)
+        return 2
+    sys.stdout.write(text)
+    return code
+
+
 def do_step(step, argv):
     """integrate, fix-round, revert, cleanup, summary, report, review and findings: parse, run, print the JSON, record it."""
     if step == "fix-round":  # the one free-text option of the steps (the others carry fixed-shape lines): `--why-file`
         argv = textopts.expand(argv, ("why",), "fwx " + routes.shown("wave", [step]))
         if argv is None:
             return 2
+    if step == "summary" and "--facts" in argv:
+        return do_facts(argv)
     flags = {"integrate": ("--final",), "review": ("--security",), "summary": ("--json",)}.get(step, ())  # summary: JSON is its only output
     valued = {"integrate": ("--part-dir", "--run", "--findings"), "fix-round": ("--part-dir", "--why", "--run"),
               "revert": ("--part-dir", "--run", "--findings"), "cleanup": ("--run",), "summary": ("--run", "--part-dir"),
@@ -424,10 +445,7 @@ def do_step(step, argv):
         else:
             part = part or _part_of(top, run)
             args = {"run": run, "part_dir": part}
-            saved = run_mod.load_state(top, run) or {}
-            where = (saved.get("args") or {}).get("checkout")  # the run's own checkout, as `remove` reads it: its branch is that repo's
-            gone = where if where and not os.path.isdir(where) else None  # fails closed: this repo may hold a branch of the same name
-            code, result = integrate.summary(where if where and not gone else ".", part, run, _steps(top, run), saved.get("branch"), gone)
+            code, result = integrate.run_summary(part, run, _steps(top, run), run_mod.load_state(top, run))
             if part is None:
                 say("no --part-dir and no call of run %s names one: gate none" % run)
         if run:
