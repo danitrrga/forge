@@ -2086,6 +2086,22 @@ FORGE_FILE_CASES = [
     ("Read", {"file_path": P("src/api.keyboard.ts")}, 0, ""),
     ("Read", {"file_path": P("docs/pem-format.md")}, 0, ""),
 ]
+# 15. H4: relative paths and symlinks to protected files bypassed patterns anchored on `/`.
+#     Red before on 7b560c1:
+#     "Read .mcp.json: wanted rc=2 'protected file', got rc=0 "
+#     "Read <repo>/notes.txt: wanted rc=2 'protected file', got rc=0 "
+_H4_TARGET = os.path.join(LOGS, ".claude.json")
+open(_H4_TARGET, "w").close()
+_H4_LINK = P("notes-link.txt")
+if not os.path.lexists(_H4_LINK):
+    os.symlink(_H4_TARGET, _H4_LINK)
+FORGE_FILE_CASES += [
+    ("Read", {"file_path": ".mcp.json"}, 2, "protected file"),
+    ("Grep", {"pattern": "KEY", "path": ".mcp.json", "output_mode": "content"}, 2, "protected file"),
+    ("Read", {"file_path": _H4_LINK}, 2, "protected file"),
+    ("Read", {"file_path": "docs/credentials.md"}, 0, ""),
+    ("Grep", {"pattern": "KEY"}, 0, ""),
+]
 # 9. A tool_name that is not a string passes like the downstream project's malformed payloads, without a
 #    crash: a crashing hook exits 1, which does not block either. Red before (Codex):
 #    "malformed payload '{\"tool_name\": [\"Bash\"], \"tool_input\"': rc=1 guard

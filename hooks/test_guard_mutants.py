@@ -50,8 +50,8 @@ MUTANTS = {
     "drop KEYRING_DUMP check":
         ("if KEYRING_DUMP.search(low) and not REDIRECT_TO_FILE.search(cmd):", "if False:"),
     "drop PROTECTED_FILES check (Read/Write/Edit)":
-        # Rewritten in forge: the loop also takes the config's secret_paths.
-        ("            for pat in PROTECTED_FILES + secrets:\n                if re.search(pat, p):\n                    deny(",
+        # Rewritten in forge: the loop also takes the config's secret_paths and resolves realpath (H4).
+        ("            for pat in PROTECTED_FILES + secrets:\n                if re.search(pat, p) or re.search(pat, real):\n                    deny(",
          "            for pat in PROTECTED_FILES + secrets:\n                if False:\n                    deny("),
     "drop harness write block":
         ("            if harness_write(pcmd):", "            if False:"),
@@ -957,6 +957,8 @@ MUTANTS = {
         ("    if _reads_file_list(cmd, args):\n        return False\n", ""),
     "git global -c/--config-env not read":
         ('                if any(o.startswith(("core.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
+    "protected-file check skips the resolved path":
+        ("if re.search(pat, p) or re.search(pat, real):", "if re.search(pat, p):"),
 }
 # A mutant no realistic command tells apart from the real guard: bash also reads an
 # unterminated heredoc to the end, so nothing after it runs either way. The backslash-

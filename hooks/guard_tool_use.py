@@ -3100,8 +3100,9 @@ def main(argv=None):
         path = str(ti.get("path" if tool == "Grep" else "file_path") or "")
         if path:
             p = path.lower().replace("\\", "/")
+            real = os.path.realpath(os.path.join(CWD[0], os.path.expanduser(path))).lower().replace("\\", "/")
             for pat in PROTECTED_FILES + secrets:
-                if re.search(pat, p):
+                if re.search(pat, p) or re.search(pat, real):
                     deny("protected file or directory: %s. Instead, check it with ls or stat in "
                          "Bash, or ask the user to read or change it themselves" % path)
 
