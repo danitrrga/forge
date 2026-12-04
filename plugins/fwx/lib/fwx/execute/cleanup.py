@@ -208,8 +208,37 @@ def recorded_of(fwx_folder, run):
     return branches, paths
 
 
+def _branch_locked(top, branch):
+    """Whether another process currently holds `branch`'s exclusive run lock."""
+    import fcntl
+    from fwx.execute import run as run_mod
+    try:
+        path = run_mod.lock_path(top, branch)
+    except config.ConfigError:
+        return True
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        try:
+            fcntl.flock(f, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        f.close()
+
+
 def _refuse_live(top, run):
-    """Raise WaveError when the run is another live process's: its state says `active` and its pid answers (the check `run.holder` makes)."""
+    """Raise WaveError when the run is another live process's: its state says `active`, its pid answers, and its branch lock is held
+    (falling back to the pid check alone if `branch` is absent)."""
     try:
         with open(os.path.join(config.fwx_dir(top), "runs", run, "state.json"), encoding="utf-8") as f:
             st = json.load(f)
@@ -219,6 +248,9 @@ def _refuse_live(top, run):
         return
     pid = st.get("pid")
     if st.get("state") == "active" and isinstance(pid, int) and not isinstance(pid, bool) and pid != os.getpid() and os.path.isdir(os.path.join(PROC, str(pid))):
+        branch = st.get("branch")
+        if isinstance(branch, str) and branch.strip() and not _branch_locked(top, branch):
+            return
         raise WaveError("run %s is still running (pid %d): its worktrees and report folders are in use; remove them after it ends" % (run, pid))
 
 

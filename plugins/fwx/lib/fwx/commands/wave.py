@@ -206,11 +206,14 @@ def do_run(argv):
             own, here = (os.path.realpath(config.repo_checkout(p)) for p in (saved["args"]["checkout"], top))
             if own != here:
                 raise base.WaveError("run %s works in the repository %s and the checkout %s is a worktree of %s: resume it from a worktree of %s" % (saved["run"], own, top, here, own))
-        live = run_mod.holder(top, branch)
-        if live:
-            raise base.WaveError("run %s is already running on %s (pid %s): wait for it, or start again with `fwx wave run --resume %s` once it ended"
-                                 % (live["run"], branch, live.get("pid"), live["run"]))
-        lock = run_mod.lock_branch(top, branch)  # held to the end of the process: a second command that passed the check above before this run was recorded stops here
+        try:
+            lock = run_mod.lock_branch(top, branch)  # held to the end of the process: the branch lock decides liveness, so a stale state with a reused pid never blocks
+        except base.WaveError:
+            live = run_mod.holder(top, branch)
+            if live:
+                raise base.WaveError("run %s is already running on %s (pid %s): wait for it, or start again with `fwx wave run --resume %s` once it ended"
+                                     % (live["run"], branch, live.get("pid"), live["run"]))
+            raise
         if saved:
             args, flags = saved["args"], saved["flags"]
             if orch:  # a resumed run goes on to the address given now: the session that started it may be another chat
@@ -242,7 +245,7 @@ def do_list(argv):
         if top is None:
             raise base.WaveError("not inside a git repository: %s" % os.getcwd())
         rows = run_mod.listing_json(top) if argv else run_mod.listing(top)
-    except base.WaveError as e:
+    except (base.WaveError, config.ConfigError) as e:
         sys.stderr.write("fwx wave list: %s\n" % e)
         return 2
     if argv:

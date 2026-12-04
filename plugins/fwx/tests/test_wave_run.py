@@ -604,11 +604,17 @@ def case_registered(root, S):
 
 
 def case_one_run(root, S):
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx.execute import run as run_mod
     w = world(tasks=[task("T1", 1, ["src/a.py"])])
     folder = os.path.join(w.common, "fwx", "runs", "01-alpha-0000000-9")
     helpers.write(folder, "state.json", json.dumps({"run": "01-alpha-0000000-9", "branch": "phase", "part_dir": w.part, "pid": os.getpid(), "state": "active",
                                                    "step": "executing", "workers": {}, "worktrees": [], "steps": []}))
-    r = w.run(root=root)
+    lock = run_mod.lock_branch(w.repo, "phase")
+    try:
+        r = w.run(root=root)
+    finally:
+        lock.close()
     S.ok("one run per branch: a second run exits 2 naming the run and --resume", r.returncode == 2 and "01-alpha-0000000-9" in r.stderr and "--resume" in r.stderr,
          "exit %d, stderr %r" % (r.returncode, r.stderr[-300:]))
     S.eq("one run per branch: it started nobody", w.starts(), [])
