@@ -65,7 +65,7 @@ import shutil
 from fwx import config, plan, plan_form, plan_step, state
 from fwx.core import ci_gate, evidence, rounds, verify
 from fwx.execute import brief, worktree_setup
-from fwx.execute.base import WaveError, git, linked, out, toplevel
+from fwx.execute.base import WaveError, git, linked, out, require_top
 
 PLANES = ("session", "factory")
 STARTS = ("gate",)
@@ -410,9 +410,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
         raise WaveError("--from is %r, not one of %s" % (start, ", ".join(STARTS)))
     if start and (fix or revert is not None):
         raise WaveError("--from %s runs no fixer and reverts nothing: it cannot go with --fix or --revert" % start)
-    top = toplevel(cwd)
-    if top is None:
-        raise WaveError("not inside a git repository: %s" % cwd)
+    top = require_top(cwd)
     main = config.main_checkout(top)
     cfg = _config(top)
     cap = _cap(cfg, plane == "factory" or unattended)

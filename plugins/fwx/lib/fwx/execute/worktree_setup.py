@@ -57,7 +57,7 @@ import subprocess
 import threading
 import time
 
-from fwx.execute.base import AGENT_DIR, WaveError, agent_root, git, linked, toplevel
+from fwx.execute.base import AGENT_DIR, WaveError, agent_root, git, linked, require_top, toplevel
 
 TIMEOUT_S = 15 * 60
 LOG_CAP = 32 * 1024 * 1024
@@ -310,9 +310,7 @@ def _interruptible():
 
 
 def run(cwd, commands, force=False, timeout=TIMEOUT_S, log_cap=LOG_CAP):
-    top = toplevel(cwd)
-    if top is None:
-        raise WaveError("not inside a git repository: %s" % cwd)
+    top = require_top(cwd)
     if not commands:
         return {"state": "none", "ran": 0, "log": None}
     if not linked(top):

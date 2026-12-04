@@ -14,12 +14,14 @@ answer in a small plan that skips the post-mortem; `fwx wave new` and `fwx plan 
 `plan.md` may carry a string `repo`, the repository of `project.repos` its part works in; this module checks only that it is a string,
 and `plan_form` checks it against the configuration.
 
-Imports the standard library; nothing here needs the configuration or a git repository.
+Imports the standard library (and `fwx.util`, which imports only it); nothing here needs the configuration or a git repository.
 """
 import difflib
 import json
 import os
 import re
+
+from fwx.util import nonblank
 
 
 TAGS = ("small", "normal", "big")
@@ -124,10 +126,6 @@ def _int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def _text(v):
-    return isinstance(v, str) and bool(v.strip())
-
-
 class _Problems:
     """What a validator found, in file order: (field, reason) pairs."""
 
@@ -182,14 +180,14 @@ def _reasons(p, items, field):
             continue
         p.unknown(it, ("what", "why"), name)
         for k in ("what", "why"):
-            p.value(it, k, name, _text, "a non-empty string")
+            p.value(it, k, name, nonblank, "a non-empty string")
 
 
 def _plan_problems(data):
     p = _Problems()
     keys = ("size", "criteria", "tasks", "not_built", "later", "security_review", "repo")
     p.unknown(data, keys, "")
-    p.value(data, "repo", "", _text, "a non-empty string", required=False)
+    p.value(data, "repo", "", nonblank, "a non-empty string", required=False)
     p.value(data, "security_review", "", lambda v: isinstance(v, bool), "true or false", required=False)
     size = _object(p, data, "size", "", ("tag", "parts", "agents"))
     if size is not None:
@@ -207,7 +205,7 @@ def _plan_problems(data):
                 continue
             p.unknown(c, ("id", "text", "measure"), name)
             for k in ("id", "text", "measure"):
-                p.value(c, k, name, _text, "a non-empty string")
+                p.value(c, k, name, nonblank, "a non-empty string")
     tasks = _list(p, data, "tasks", "")
     if tasks is not None:
         if not tasks:
@@ -223,7 +221,7 @@ def _plan_problems(data):
 def _tasks(p, tasks):
     ids = {}
     for i, t in enumerate(tasks):
-        if isinstance(t, dict) and _text(t.get("id")) and isinstance(t["id"], str):
+        if isinstance(t, dict) and nonblank(t.get("id")) and isinstance(t["id"], str):
             ids.setdefault(t["id"], t)
     seen = set()
     for i, t in enumerate(tasks):
@@ -233,7 +231,7 @@ def _tasks(p, tasks):
             p.add(name, "must be an object")
             continue
         p.unknown(t, ("id", "part", "subphase", "type", "wave", "files", "depends_on", "tests", "size", "ui", "firefox", "review"), name)
-        if p.value(t, "id", name, _text, "a non-empty string") is not None:
+        if p.value(t, "id", name, nonblank, "a non-empty string") is not None:
             if t["id"] in seen:
                 p.add(name + ".id", "duplicate of an earlier task")
             seen.add(t["id"])
@@ -247,7 +245,7 @@ def _tasks(p, tasks):
             if not files:
                 p.add(name + ".files", "empty")
             for j, f in enumerate(files):
-                if not _text(f):
+                if not nonblank(f):
                     p.add("%s.files[%d]" % (name, j), "must be a non-empty string")
         deps = _list(p, t, "depends_on", name)
         for d in deps or []:
@@ -274,7 +272,7 @@ def _tasks(p, tasks):
                     continue
                 p.unknown(test, ("run", "measures", "red"), tn)
                 for k in ("run", "measures", "red"):
-                    p.value(test, k, tn, _text, "a non-empty string")
+                    p.value(test, k, tn, nonblank, "a non-empty string")
 
 
 def _round_problems(data, keys, extra):

@@ -29,7 +29,8 @@ import os
 import re
 
 from fwx import config, plan, plan_step, state
-from fwx.execute.base import WaveError, git, toplevel
+from fwx.execute.base import WaveError, git, require_top
+from fwx.util import nonblank
 
 EXEC_LINE = re.compile(r"(done|wrong-base|question|failed) (\S+) commits=(\d+)\Z")
 SETUP_FAILED = re.compile(r"\s*worktree setup failed:", re.I)
@@ -71,10 +72,6 @@ def covers(entry, f):
     return e != "" and (f == e or f.startswith(e + "/"))
 
 
-def _text(v):
-    return isinstance(v, str) and v.strip() != ""
-
-
 def item_problem(o, who, linear):
     """What is wrong with one item of an `outside` list, naming the field, or None. `who` is `executor` (it files what it does not fix and
     puts the key in `issue`; with Linear on an item with no key is malformed) or `reviewer` (it files nothing: `issue` is null)."""
@@ -86,11 +83,11 @@ def item_problem(o, who, linear):
     for k in OUTSIDE_KEYS:
         if k not in o:
             return "missing field `%s`" % k
-    if not (_text(o["where"]) and WHERE.match(o["where"])):
+    if not (nonblank(o["where"]) and WHERE.match(o["where"])):
         return "`where` is path:line, got %s" % json.dumps(o["where"])
-    if not _text(o["what"]):
+    if not nonblank(o["what"]):
         return "`what` is a sentence, got %s" % json.dumps(o["what"])
-    if not _text(o["fix"]):
+    if not nonblank(o["fix"]):
         return "`fix` is a sentence, got %s" % json.dumps(o["fix"])
     if o["size"] not in ("small", "large"):
         return "`size` is small or large, got %s" % json.dumps(o["size"])
@@ -100,7 +97,7 @@ def item_problem(o, who, linear):
         return "`issue` is the Linear key you filed it under (like DTC-12) or null, got %s" % json.dumps(o["issue"])
     # `issue_error` is the first line of the error when filing failed (Linear unreachable: the owner works offline at times). A run never fails
     # for that: the item goes the Linear-off way, into the part report. It needs `issue: null` and a sentence.
-    if "issue_error" in o and (o["issue"] is not None or not _text(o["issue_error"])):
+    if "issue_error" in o and (o["issue"] is not None or not nonblank(o["issue_error"])):
         return "`issue_error` is the first line of the error, with `issue: null`, got %s" % json.dumps(o["issue_error"])
     if o["issue"] is None and linear and "issue_error" not in o:
         return ("Linear is on for this project, so file the item with `fwx linear new --template general` (JSON on stdin) and put its key in `issue`; "
@@ -153,7 +150,7 @@ def _read(top, line, run, unit, linear):
         return None, None, None
     if m.group(1) == "done" and not (isinstance(rep.get("branch"), str) and rep["branch"]):
         return None, None, None
-    if m.group(1) == "question" and not _text(rep.get("question")):
+    if m.group(1) == "question" and not nonblank(rep.get("question")):
         return None, None, None
     why = outside_problem(rep, "executor", linear)
     if why:
@@ -200,7 +197,7 @@ def _setup_line(worktree, rep):
             rec = json.load(f)
     except (OSError, ValueError):
         rec = None
-    if isinstance(rec, dict) and _text(rec.get("setup_failed")):
+    if isinstance(rec, dict) and nonblank(rec.get("setup_failed")):
         return one_line(rec["setup_failed"], 600)
     return one_line(rep.get("reason"), 600) if SETUP_FAILED.match(str(rep.get("reason"))) else None
 
@@ -251,9 +248,7 @@ def _scope(top, part_dir, unit, branch, steps):
 
 def judge(cwd, part_dir, run, unit, line, plane, steps):
     """(exit code, result) of the report an executor named in `line`; see the module's text. `steps` are the run's recorded calls, oldest first."""
-    top = toplevel(cwd)
-    if top is None:
-        raise WaveError("not inside a git repository: %s" % cwd)
+    top = require_top(cwd)
     linear = bool(config.load(top)["project"].get("linear_project"))  # an unfixed `outside` item needs its key only where there is a Linear project
     rep, worktree, rejection = _read(top, line, run, unit, linear)
     if rep is None:
