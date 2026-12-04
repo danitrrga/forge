@@ -1302,6 +1302,25 @@ FORGE_BLOCK = [
     #     "SHOULD BLOCK but rc=0: \"bash -s python3 <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
     ("echo python3; bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
     ("bash -s python3 <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    # 36. H1: inert_command ignored command substitutions inside inert commands and file-list flags
+    #     that read a file's contents (file -f/-m, wc --files0-from). Red before on 7b560c1:
+    #     "SHOULD BLOCK but rc=0: 'ls \"$(cat apps/web/.env.local)\"'"
+    #     "SHOULD BLOCK but rc=0: 'ls `cat .env`'"
+    #     "SHOULD BLOCK but rc=0: 'git status \"$(cat .env)\"'"
+    #     "SHOULD BLOCK but rc=0: 'ls \"$(cat \"$(echo x)\" .env)\"'"
+    #     "SHOULD BLOCK but rc=0: 'file -f ~/.claude.json'"
+    #     "SHOULD BLOCK but rc=0: 'wc --files0-from=$HOME/.claude.json'"
+    ('ls "$(cat apps/web/.env.local)"', "credential store"),
+    ('ls `cat .env`', "credential store"),
+    ('git status "$(cat .env)"', "credential store"),
+    ('ls "$(cat "$(echo x)" .env)"', "credential store"),
+    ('file -f ~/.claude.json', "credential store"),
+    ('wc --files0-from=$HOME/.claude.json', "credential store"),
+    # Defense-in-depth: NO_SUBSTITUTION, grep and jq still refuse a substitution even when its own
+    # text does not name the secret (pins reads_behind and NO_SUBSTITUTION independently of H1).
+    ('mkdir "$(echo x)/.env.local"', "credential store"),
+    ('grep -n "\\.env" "$(echo x)"', "credential store"),
+    ('jq ".env" cfg.json "$(echo x)"', "credential store"),
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1756,6 +1775,12 @@ FORGE_ALLOW = [
     # 35. C2 negative controls: Python runner heredocs and harmless shell heredocs stay allowed.
     "uv run python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
     "echo python3; bash -s <<'EOF'\necho hi\nEOF",
+    # 36. H1 negative controls: inert commands with harmless substitutions, stdin redirect, or benign flags.
+    'ls -la "$(git rev-parse --show-toplevel)"/.env.local',
+    'stat "$(pwd)/.env.local"',
+    'wc -l < .env.local',
+    'file -b README.md',
+    'file -b .env.local',
 ]
 # (command, rc) run with the forge checkout as the project and as the directory.
 ROOTED = [

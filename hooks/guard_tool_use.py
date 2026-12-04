@@ -236,6 +236,12 @@ INERT_GIT = {"check-ignore", "ls-files", "status", "rm"}
 RELOCATE_COMMANDS = {"mv", "cp", "ln", "rsync", "install"}
 NO_SUBSTITUTION = {"cd", "pushd", "mkdir"}
 SUBSTITUTES = re.compile(r"\$\(|`|<\(")
+# Innermost command/process substitution: no nested parens or backticks inside, so a loop peels
+# nested substitutions inside-out (`ls "$(cat "$(echo x)" .env)"`).
+INNER_SUBST = re.compile(r"(?:\$|<)\(([^()`]*)\)|`([^`$()]*)`")
+# Options that read a list of filenames or magic definitions from a file, printing its contents or
+# parsing error lines back to stdout even on otherwise-inert metadata commands (wc, du, file).
+FILE_LIST_LONG = ("--files0-from", "--files-from", "--fromfile", "--magic-file")
 # awk's program, in the single quotes the shell leaves alone: its $6 is a field, not an
 # argument (that replay: `ls -l ~/.claude.json | awk '{print $6}'` was refused).
 AWK_PROGRAM = re.compile(r"(\b[gmn]?awk\s+(?:-\S+\s+)*)('[^']*')")
@@ -852,12 +858,34 @@ def lists_names_only(cmd, args):
     return False
 
 
+def _reads_file_list(cmd, args):
+    """True when args pass a file-list or magic-file option that reads file contents."""
+    base = os.path.basename(cmd)
+    for a in args:
+        if a.startswith(FILE_LIST_LONG):
+            return True
+        if base == "file" and a.startswith("-") and not a.startswith("--") and ("f" in a[1:] or "m" in a[1:]):
+            return True
+    return False
+
+
 def inert_command(pat, part):
     """One command of a pipeline, which names the secret: does it only list or count?"""
-    words = strip_prefix(split_words(part) or [])
+    clean = part
+    while SUBSTITUTES.search(clean):
+        m = INNER_SUBST.search(clean)
+        if not m:
+            return False
+        body = m.group(1) if m.group(1) is not None else m.group(2)
+        if seg_names_secret(pat, body) or re.search(pat, re.sub(r"['\"\\]", "", body)):
+            return False
+        clean = clean[:m.start()] + "x" + clean[m.end():]
+    words = strip_prefix(split_words(clean) or [])
     if not words:
         return False
     cmd, args = words[0], words[1:]
+    if _reads_file_list(cmd, args):
+        return False
     if cmd == "git" and args:
         _, rest = git_subcommand(args)
         if not rest:
