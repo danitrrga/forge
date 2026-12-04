@@ -291,7 +291,7 @@ PROSE_EXT = (".md", ".txt", ".rst")
 LEAVES_FILE = {"chmod", "ls", "stat", "ln", "wc", "file", "rm"}
 # What a later command may use to display a prose file (.md/.txt/.rst) without executing it.
 SHOWS_FILE = {"cat", "head", "tail", "less", "grep", "rg", "diff"}
-SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\$\(")
+SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\$\(|<\(")
 # Files a shell runs by itself in every later call, so writing one is running it.
 SHELL_STARTUP = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zshenv",
                  ".zprofile", ".zlogin", "config.fish", ".envrc"}
@@ -324,7 +324,8 @@ def runs_later(target, rest):
         if words and (words[0] in LEAVES_FILE or _consumes_prose_file(words)):
             continue
         if prose and words and words[0] in SHOWS_FILE and not SHOWS_PIPE_OR_REDIRECT.search(seg):
-            continue
+            if not (words[0] == "rg" and any(a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")) for a in words[1:])):
+                continue
         if not name or name in seg or GLOB.search(seg):
             return True
     return False
@@ -369,13 +370,28 @@ def _prose_heredocs(cmd):
 # of `.env.local` in that prose was blocked as a read. A bare
 # literal such as `open('.env.local')` has no space in it and stays checked. So does the
 # whole script when it can start a process: then a string may be a shell command.
-# The gap stops at the next python word (linear time) and cannot cross shell operators or quotes,
-# so `echo python3; bash -s <<'EOF'` never treats the later shell heredoc as Python.
+# The gap stops at the next python word (linear time) and cannot cross shell separators,
+# redirects, subshells, backticks or newlines (`;&|<>`(\n`), so `echo python3; bash -s <<'EOF'`
+# and `python3 x $(bash -s <<'EOF'...)` never treat a later shell heredoc as Python.
 _PY_START = r"(?:^|[\s;&|(])python3?\b"
 _NOT_NEXT_PY = r"(?:(?![\s;&|(]python3?\b)"
-PY_HEREDOC = re.compile(_PY_START + _NOT_NEXT_PY + r"[^;&|<>`\n])*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
-# Commands allowed to own a Python heredoc whose multi-word string literals are blanked as prose.
-PY_RUNNERS = {"uv", "uvx", "poetry", "pipenv", "pdm", "rye", "hatch", "conda", "pixi", "mise"}
+PY_HEREDOC = re.compile(_PY_START + _NOT_NEXT_PY + r"[^;&|<>`(\n])*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
+# Runners allowed to own a Python heredoc when the program they launch is python, mapped to
+# their required runner subcommands (empty tuple when the tool follows the runner directly).
+PY_RUNNERS = {
+    "uv": ("run",), "uvx": (), "poetry": ("run",), "pipenv": ("run",), "pdm": ("run",),
+    "rye": ("run",), "hatch": ("run",), "conda": ("run",), "pixi": ("run",), "mise": ("exec", "x", "run"),
+}
+PY_RUNNER_VALUE_OPTS = {
+    "-n", "--name", "-p", "--prefix", "--python", "-e", "--env", "--environment",
+    "-w", "--with", "--with-editable", "--with-requirements", "--from",
+    "-C", "--directory", "--project", "--group", "--extra", "--package", "--manifest-path", "--cwd",
+}
+PY_RUNNER_BOOL_OPTS = {
+    "-q", "--quiet", "-v", "--verbose", "--frozen", "--locked", "--offline", "--isolated",
+    "--no-project", "--no-sync", "--no-dev", "--no-editable", "--no-config", "--active",
+    "--no-capture-output", "--live-stream", "--all-extras", "--all-groups", "--all-packages",
+}
 PY_COMMAND = re.compile(r"^python3?(?:\.\d+)?$")
 # `compile` is left out: it only builds code, and `re.compile` is in most editing scripts.
 SPAWNS = {"subprocess", "system", "popen", "Popen", "eval", "pty", "__import__",
@@ -383,7 +399,8 @@ SPAWNS = {"subprocess", "system", "popen", "Popen", "eval", "pty", "__import__",
 
 
 def _is_python_cmd(text, m):
-    """True when the command owning the heredoc matched by m is python or a Python runner."""
+    """True when the command owning the heredoc matched by m is python or a Python runner
+    launching python."""
     line_start = text.rfind("\n", 0, m.start()) + 1
     opener = text.find("<<", m.start(), m.end())
     seg = STAGE_SPLIT.split(text[line_start:opener])[-1]
@@ -391,7 +408,32 @@ def _is_python_cmd(text, m):
     if not words:
         return False
     cmd = os.path.basename(words[0]).lower()
-    return bool(PY_COMMAND.match(cmd)) or cmd in PY_RUNNERS
+    if PY_COMMAND.match(cmd):
+        return True
+    if cmd not in PY_RUNNERS:
+        return False
+    subs, need_sub, i = PY_RUNNERS[cmd], bool(PY_RUNNERS[cmd]), 1
+    while i < len(words):
+        a = words[i]
+        if a == "--":
+            i += 1
+            break
+        if a in PY_RUNNER_VALUE_OPTS:
+            i += 2
+            continue
+        if a in PY_RUNNER_BOOL_OPTS or (a.startswith("-") and "=" in a):
+            i += 1
+            continue
+        if a.startswith("-"):
+            return False
+        if need_sub and a in subs:
+            need_sub = False
+            i += 1
+            continue
+        break
+    if need_sub or i >= len(words):
+        return False
+    return bool(PY_COMMAND.match(os.path.basename(words[i]).lower()))
 
 
 def _python_prose(text):
@@ -1885,6 +1927,9 @@ def names_harness(text):
     return any(harness_target(t) for t in re.findall(r"[^\s'\";&|<>()=]+", text))
 
 
+_UNQUOTE = str.maketrans("", "", "'\"\\")
+
+
 def hookspath_set(cmd):
     """True when the command sets or unsets core.hooksPath, not when it reads it. Reading it is
     how a session checks the hooks are installed (`git config --get core.hooksPath` was
@@ -1898,10 +1943,10 @@ def hookspath_set(cmd):
     if re.search(r"-c\s*core\.hookspath\s*=|git_config_(?:key|parameters|count)", low):
         return True
     for seg in segments(cmd):
-        if any("hookspath" in before.lower() for before in piped_shell_inputs(seg)):
+        if any("hookspath" in before.lower().translate(_UNQUOTE) for before in piped_shell_inputs(seg)):
             return True
         for stage in pipeline(seg):
-            if "hookspath" not in stage.lower():
+            if "hookspath" not in stage.lower().translate(_UNQUOTE):
                 continue
             words = split_words(REDIRECTION.sub(" ", stage))
             if words is None:
@@ -1917,7 +1962,7 @@ def hookspath_set(cmd):
             if words and os.path.basename(words[0]) == "git":
                 sub = git_subcommand(words[1:])[1]
                 gopts = words[1:len(words) - len(sub)]
-                if any(o.startswith(("core.hookspath", "--config-env=core.hookspath")) for o in gopts):
+                if any(o.startswith(("core.hookspath", "-ccore.hookspath", "--config-env=core.hookspath")) for o in gopts):
                     return True
             if not words or os.path.basename(words[0]) != "git" or "config" not in words:
                 continue
@@ -1990,7 +2035,7 @@ def hook_bypass(cmd):
     # every hook (Portal audit). Setting it is refused; naming, reading and unsetting it are not.
     if any(n == "lefthook_bin" for n, v in assigns):
         return "LEFTHOOK_BIN=... replaces the program lefthook's git hooks run, so it skips the git hooks gate. " + FIX_THE_HOOK
-    if "hookspath" in low and hookspath_set(cmd):
+    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):
         return "overriding core.hooksPath bypasses the installed git hooks. " + FIX_THE_HOOK
     for seg in pieces(cmd):
         if commit_n(seg):

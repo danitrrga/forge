@@ -157,7 +157,7 @@ MUTANTS = {
     "no prose stripping (commit messages block)":
         ("            pcmd = strip_prose(cmd)", "            pcmd = cmd"),
     "every mention of hooksPath counts as a set (over-block)":
-        ('    if "hookspath" in low and hookspath_set(cmd):', '    if "hookspath" in low:'),
+        ('    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):', '    if "hookspath" in low.translate(_UNQUOTE):'),
     "git config core.hooksPath <value> not seen":
         ("            if after or \"xargs\" in wrappers:\n                return True", "            pass"),
     "drop -c core.hooksPath= and GIT_CONFIG_* env":
@@ -445,9 +445,9 @@ MUTANTS = {
     "10. a later command of a pipe is not a command (ls | LEFTHOOK_BIN=/bin/true git commit passes)":
         ("    for seg in pieces(text):\n        words = split_words(REDIRECTION", "    for seg in segments(text):\n        words = split_words(REDIRECTION"),
     "10. LEFTHOOK_BIN refused wherever it is named (unset, grep and echo refused)":
-        ('    if "hookspath" in low and hookspath_set(cmd):\n        return "overriding',
+        ('    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):\n        return "overriding',
          '    if "lefthook_bin" in low:\n        return "LEFTHOOK_BIN chooses the hooks binary"\n'
-         '    if "hookspath" in low and hookspath_set(cmd):\n        return "overriding'),
+         '    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):\n        return "overriding'),
     "11. a pipe's later command read as the value (git config core.hooksPath | head -1 refused)":
         ("        for stage in pipeline(seg):", "        for stage in [seg]:"),
     "11. a setter inside sh -c / eval is not looked for":
@@ -854,7 +854,7 @@ MUTANTS = {
     "git commit -n: only a command named git exactly is git":
         ('    if len(words) < 2 or os.path.basename(words[0]) != "git":', '    if len(words) < 2 or words[0] != "git":'),
     "pipe into a shell: core.hooksPath in its input is not looked for":
-        ('        if any("hookspath" in before.lower() for before in piped_shell_inputs(seg)):', "        if False:"),
+        ('        if any("hookspath" in before.lower().translate(_UNQUOTE) for before in piped_shell_inputs(seg)):', "        if False:"),
     "pipe into a shell: a harness path in its input is not looked for":
         ("        if any(names_harness(before) for seg in cut for before in piped_shell_inputs(seg)):", "        if False:"),
     "pipe into a shell: sh script.sh reads its input too":
@@ -956,9 +956,23 @@ MUTANTS = {
     "file-list flags inert":
         ("    if _reads_file_list(cmd, args):\n        return False\n", ""),
     "git global -c/--config-env not read":
-        ('                if any(o.startswith(("core.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
+        ('                if any(o.startswith(("core.hookspath", "-ccore.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
     "protected-file check skips the resolved path":
         ("if re.search(pat, p) or re.search(pat, real):", "if re.search(pat, p):"),
+    "SHOWS_PIPE_OR_REDIRECT ignores process substitution":
+        ('SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(|<\\(")', 'SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(")'),
+    "SHOWS_FILE allows rg --pre":
+        ('            if not (words[0] == "rg" and any(a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")) for a in words[1:])):', '            if True:'),
+    "PY_HEREDOC gap crosses (":
+        ('r"[^;&|<>`(\\n])*?', 'r"[^;&|<>`\\n])*?'),
+    "PY_RUNNERS accepts any launched program":
+        ('    return bool(PY_COMMAND.match(os.path.basename(words[i]).lower()))', '    return True'),
+    "PY_RUNNERS value flag treated as boolean":
+        ('        if a in PY_RUNNER_VALUE_OPTS:\n            i += 2\n', '        if a in PY_RUNNER_VALUE_OPTS:\n            i += 1\n'),
+    "hookspath top prefilter ignores shell quoting":
+        ('if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):', 'if "hookspath" in low and hookspath_set(cmd):'),
+    "hookspath stage prefilter ignores shell quoting":
+        ('if "hookspath" not in stage.lower().translate(_UNQUOTE):', 'if "hookspath" not in stage.lower():'),
 }
 # A mutant no realistic command tells apart from the real guard: bash also reads an
 # unterminated heredoc to the end, so nothing after it runs either way. The backslash-

@@ -1293,15 +1293,32 @@ FORGE_BLOCK = [
     #     separate prose-extension rule. Red before on 7b560c1:
     #     "SHOULD BLOCK but rc=0: \"cat > /tmp/run.txt <<'EOF'\\ncat apps/web/.env.local\\nEOF\\nbash /tmp/run.txt\""
     #     (and the same for `cat /tmp/run.md | sh` and `cat /tmp/n.md > /tmp/r.sh; bash /tmp/r.sh`).
+    #     Red before on fe1b006 (process substitution `<(` and `rg --pre`):
+    #     "SHOULD BLOCK but rc=0: \"cat > /tmp/n.md <<'EOF'\\ncat apps/web/.env.local\\nEOF\\nrg --pre bash x /tmp/n.md\""
+    #     "SHOULD BLOCK but rc=0: \"cat > /tmp/n.md <<'EOF'\\ncat apps/web/.env.local\\nEOF\\ncat /tmp/x <(bash /tmp/n.md)\""
+    #     "SHOULD BLOCK but rc=0: \"cat > /tmp/n.md <<'EOF'\\ncat apps/web/.env.local\\nEOF\\ndiff <(bash /tmp/n.md) /dev/null\""
     ("cat > /tmp/run.txt <<'EOF'\ncat apps/web/.env.local\nEOF\nbash /tmp/run.txt", "credential store"),
     ("cat > /tmp/run.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/run.md | sh", "credential store"),
     ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/n.md > /tmp/r.sh; bash /tmp/r.sh", "credential store"),
-    # 35. C2: PY_HEREDOC spanned `;` and blanked non-Python heredocs that named python3 as an arg.
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\nrg --pre bash x /tmp/n.md", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\nrg --pre=bash x /tmp/n.md", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/x <(bash /tmp/n.md)", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\ndiff <(bash /tmp/n.md) /dev/null", "credential store"),
+    # 35. C2: PY_HEREDOC spanned `;` and `(` and blanked non-Python heredocs that named python3 as an arg or runner arg.
     #     Red before on 7b560c1:
     #     "SHOULD BLOCK but rc=0: \"echo python3; bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
     #     "SHOULD BLOCK but rc=0: \"bash -s python3 <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     Red before on fe1b006 (runner launching non-python and `(` in gap):
+    #     "SHOULD BLOCK but rc=0: \"uv run bash -s python3 <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"uv run --with python3 bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"conda run -n python3 bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"python3 x $(bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\\n)\""
     ("echo python3; bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
     ("bash -s python3 <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("uv run bash -s python3 <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("uv run --with python3 bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("conda run -n python3 bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("python3 x $(bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF\n)", "credential store"),
     # 36. H1: inert_command ignored command substitutions inside inert commands and file-list flags
     #     that read a file's contents (file -f/-m, wc --files0-from). Red before on 7b560c1:
     #     "SHOULD BLOCK but rc=0: 'ls \"$(cat apps/web/.env.local)\"'"
@@ -1327,10 +1344,21 @@ FORGE_BLOCK = [
     #     "SHOULD BLOCK but rc=0: \"git -c 'core.hooksPath'=/dev/null push\""
     #     "SHOULD BLOCK but rc=0: 'git --config-env=core.hooksPath=X commit -m x'"
     #     "SHOULD BLOCK but rc=0: 'git --config-env core.hooksPath=X commit -m x'"
+    #     Red before on fe1b006 (shell quotes/backslashes splitting `hooksPath` bypassed raw prefilter):
+    #     "SHOULD BLOCK but rc=0: 'git -c \"core.hooks\"\"Path=/dev/null\" commit -m x'"
+    #     "SHOULD BLOCK but rc=0: \"git -c core.hooks''Path=/dev/null commit -m x\""
+    #     "SHOULD BLOCK but rc=0: 'git -c core.hooks\\\\Path=/dev/null commit -m x'"
+    #     "SHOULD BLOCK but rc=0: 'git -ccore.hooks\"\"Path=/dev/null commit -m x'"
+    #     "SHOULD BLOCK but rc=0: 'git config core.hooks\"\"Path /dev/null'"
     ('git -c "core.hooksPath=/dev/null" commit -m x', "core.hooksPath"),
     ("git -c 'core.hooksPath'=/dev/null push", "core.hooksPath"),
     ('git --config-env=core.hooksPath=X commit -m x', "core.hooksPath"),
     ('git --config-env core.hooksPath=X commit -m x', "core.hooksPath"),
+    ('git -c "core.hooks""Path=/dev/null" commit -m x', "core.hooksPath"),
+    ("git -c core.hooks''Path=/dev/null commit -m x", "core.hooksPath"),
+    (r'git -c core.hooks\Path=/dev/null commit -m x', "core.hooksPath"),
+    ('git -ccore.hooks""Path=/dev/null commit -m x', "core.hooksPath"),
+    ('git config core.hooks""Path /dev/null', "core.hooksPath"),
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1780,10 +1808,14 @@ FORGE_ALLOW = [
     # 34. C1 negative controls: reading or consuming a .md/.txt/.rst heredoc safely stays allowed.
     "cat > /tmp/notes.md <<'EOF'\nsee apps/web/.env.local\nEOF\ncat /tmp/notes.md",
     "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF\nhead -5 /tmp/n.md && grep -n env /tmp/n.md",
+    "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF\nrg -n env /tmp/n.md && diff /tmp/n.md /tmp/n.md",
     "cat > /tmp/msg.txt <<'EOF'\nfix apps/web/.env.local loader\nEOF\ngit commit -F /tmp/msg.txt",
     "cat > /tmp/body.md <<'EOF'\nmentions apps/web/.env.local\nEOF\ngh pr edit 3 --body-file /tmp/body.md && rm /tmp/body.md",
     # 35. C2 negative controls: Python runner heredocs and harmless shell heredocs stay allowed.
     "uv run python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "uv run --no-project --with pyyaml python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "conda run -n dev python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "mise exec -- python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
     "echo python3; bash -s <<'EOF'\necho hi\nEOF",
     # 36. H1 negative controls: inert commands with harmless substitutions, stdin redirect, or benign flags.
     'ls -la "$(git rev-parse --show-toplevel)"/.env.local',
@@ -1794,6 +1826,7 @@ FORGE_ALLOW = [
     # 37. H2 negative controls: benign git -c options and reading core.hooksPath stay allowed.
     'git -c color.ui=never log -1',
     'git config --get core.hooksPath',
+    'git config --get core.hooks""Path',
 ]
 # (command, rc) run with the forge checkout as the project and as the directory.
 ROOTED = [
