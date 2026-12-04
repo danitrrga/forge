@@ -76,7 +76,7 @@ def good_plan(tasks=None):
     return front({"size": {"tag": "small", "parts": 1, "agents": 1},
                   "criteria": [{"id": "C1", "text": "it works", "measure": "t.py exits 0"},
                                {"id": "C2", "text": "it is fast", "measure": "time t.py"}],
-                  "tasks": tasks or [t], "not_built": [], "later": []},
+                  "tasks": tasks or [t], "not_built": [], "later": [], "security_review": False},  # a small plan says it (plan lint, wave new)
                  "## Goal\nBuild it.\n\n## Approach\nT1; carries out D1.\n\n## Size\nSmall.\n")
 
 

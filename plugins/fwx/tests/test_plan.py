@@ -284,7 +284,7 @@ case("a postmortem with no frontmatter", phase(extra={"postmortem.md": "## Verdi
 raises("load_premortem: an invalid file raises", lambda: plan.load_premortem(os.path.join(phase(extra={"premortem.md": fm_text(dict(PRE, verdict="x"))}), "premortem.md")), field="verdict")
 
 # ---- warnings: they do not change the exit
-five = lambda f: (f["size"].update(tag="small", agents=1), f.update(tasks=[
+five = lambda f: (f["size"].update(tag="small", agents=1), f.update(security_review=False, tasks=[
     {"id": "T%d" % i, "part": 1, "type": "feature", "wave": i, "files": ["f%d.py" % i], "depends_on": ["T%d" % (i - 1)] if i > 1 else [],
      "tests": [test()], "size": "small", "ui": False} for i in range(1, 6)]))
 case("more tasks than the band", mutated(five), warnings=["plan.md: tasks: 5 tasks, the small band is 4"], exact=(0, 1))
