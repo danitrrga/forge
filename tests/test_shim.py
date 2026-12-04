@@ -16,11 +16,9 @@ arguments and hands `shim` to the copy's real bin/forge, so the probe is the rea
 FORGE_PROFILE. Arguments reach the shell as positional parameters, never inside script text, so spaces, quotes, a leading dash,
 `$HOME`, `*` and an empty argument arrive as the test wrote them.
 
-Controls, each a mutation of the printed function, seen failing once in every shell (the message each produced is below):
-  always wraps         `claude` is `forge start "$@"`          -> "wrapped a project without profiles"
-  takes any @x         the probe taken out                      -> "file mention taken for a profile"
-  probes on every one  the `@` guard taken out                  -> "probed without @"
-  splits arguments     `forge start "$@"` without its quotes    -> "odd arguments after a profile: forge got ..."
+Controls: the four mutations of the printed function (always wraps, takes any @x, probes on every claude, splits arguments) that ran
+the cases against a changed copy in every shell are cut (the owner's cut of inline mutants to security and data-loss invariants); the
+cases themselves stay as the plain checks.
 The shell that is not installed prints `NOT RUN, NOT ARMED: <shell> not found` and the test exits 77; the test runs itself
 once with an empty search path to see that (control of that line).
 
@@ -221,11 +219,9 @@ def judge(label, kind, calls, want_forge, want_claude):
     return out
 
 
-def run_cases(w, tmp, bin_dir, shell_path, shell, funcfile, only_controls=False):
+def run_cases(w, tmp, bin_dir, shell_path, shell, funcfile):
     messages = []
-    for label, kind, cwd, args, want_forge, want_claude, control in cases(w):
-        if only_controls and not control:
-            continue
+    for label, kind, cwd, args, want_forge, want_claude, _control in cases(w):
         rc, calls, err = run_case(w, tmp, bin_dir, shell_path, shell, funcfile, cwd, args)
         got = judge(label, kind, calls, want_forge, want_claude)
         if not got and rc != 0:
@@ -255,23 +251,6 @@ def end_to_end(w, tmp, bin_dir, shell_path, shell, funcfile):
           and "--settings" in reached[0]["argv"], "exit %s, calls %r, stderr %r" % (rc, calls, err[:300]))
 
 
-def mutants(text, shell):
-    """(control name, the failure it must produce, the mutated function text): each a change of the printed function, its anchor
-    asserted to be there once."""
-    def sub(old, new):
-        assert text.count(old) == 1, "the control's anchor %r is not once in the %s function" % (old, shell)
-        return text.replace(old, new)
-    if shell == "fish":
-        return [("always wraps", "wrapped a project without profiles", "function claude\n    forge start $argv\nend\n"),
-                ("takes any @x", "file mention taken for a profile", sub('\n        and forge shim --check "$argv[1]" 2>/dev/null', "")),
-                ("probes on every claude", "probed without @", sub("string match -qr -- '^@.' -- \"$argv[1]\"", "true")),
-                ("joins the arguments into one", "odd arguments after a profile", sub("forge start $argv", 'forge start "$argv"'))]
-    return [("always wraps", "wrapped a project without profiles", 'claude() {\n    forge start "$@"\n}\n'),
-            ("takes any @x", "file mention taken for a profile", sub('forge shim --check "$1" 2>/dev/null && ', "")),
-            ("probes on every claude", "probed without @", sub("@?*)", "*)")),
-            ("splits the arguments again", "odd arguments after a profile", sub('forge start "$@"', "forge start $@"))]
-
-
 def shell_cases(w, found):
     tmp = sandbox.mkdtemp("shim-")
     bin_dir = make_fakes(tmp, w)
@@ -284,17 +263,6 @@ def shell_cases(w, found):
             check("%s: the function behaves" % shell, False, msg)
         status_cases(w, tmp, bin_dir, shell_path, shell, funcfile)
         end_to_end(w, tmp, bin_dir, shell_path, shell, funcfile)
-        if not text:
-            continue  # nothing to mutate: the cases above already failed
-        for name, expected, mutated in mutants(text, shell):
-            mfile = os.path.join(tmp, "mutant-%s.txt" % shell)
-            with open(mfile, "w") as fh:
-                fh.write(mutated)
-            got = run_cases(w, tmp, bin_dir, shell_path, shell, mfile, only_controls=True)
-            check("%s: control '%s' is seen failing with '%s'" % (shell, name, expected), any(g.startswith(expected) for g in got),
-                  "it produced %r" % got[:3])
-            if any(g.startswith(expected) for g in got):
-                print("control %s / %s: FAIL %s" % (shell, name, next(g for g in got if g.startswith(expected))))
 
 
 def main():

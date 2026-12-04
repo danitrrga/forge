@@ -15,6 +15,8 @@ to every issue), 78 checks, 6 failed:
   FAIL: create two: no label unless the issue carries it: got [['lab-factory'], ['lab-factory', 'lab-mini-plan']], want [[], ['lab-mini-plan']]
   FAIL: no key (unset): exit 2: got 77, want 2
   FAIL: no key (unset): says LINEAR_API_KEY is not set, with the fix: stderr 'NOT RUN, NOT ARMED: no LINEAR_API_KEY\n ...
+(The owner cut the inline mutants to security and data-loss invariants (kept: the endpoint outside 127.0.0.1, another project, another project's label): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls, each seen red (the first FAIL of the case it was made for); the run is 86 checks, the last 8 being these:
   behaviour
   - `--json` printing the text form:          FAIL: list --json is not JSON: Expecting value: line 1 column 1 (char 0)
@@ -423,20 +425,6 @@ CMD = "lib/fwx/commands/linear.py"
 LIB = "lib/fwx/linear.py"
 # control name -> (case it must fail, the first fail's needle, {file: [(old, new)]})
 CONTROLS = [
-    ("`--json` printing the text form", case_list, "list --json is not JSON",
-     {CMD: [("    if as_json:\n        print(json.dumps(issues, indent=2))\n    else:\n        for i in issues:",
-             "    if False:\n        print(json.dumps(issues, indent=2))\n    else:\n        for i in issues:")]}),
-    ("a random comment id (the client)", case_comment, "comment twice: one comment on the issue",
-     {LIB: [('cid = comment_id(ref["identifier"], kind, hashlib.sha256(body.encode("utf-8")).hexdigest())',
-             'cid = comment_id(ref["identifier"], kind, hashlib.sha256(body.encode("utf-8")).hexdigest(), str(time.time_ns()))')]}),
-    ("create sending only the first issue", case_create, "create two: two identifiers",
-     {CMD: [("client.create(template, items)", "client.create(template, items[:1])")]}),
-    ("create adding factory to every issue", case_create, "create two: no label unless the issue carries it",
-     {CMD: [("        for got in client.create(template, items):",
-             '        for i in items:\n            i["labels"] = ["factory"] + [l for l in i.get("labels") or [] if l != "factory"]\n'
-             "        for got in client.create(template, items):")]}),
-    ("no key, the request made anyway", case_no_key, "no key: no request reached Linear",
-     {CMD: [("key = os.environ.get(KEY)\n", 'key = os.environ.get(KEY) or "anonymous"\n')]}),
     ("an endpoint outside 127.0.0.1 accepted", case_endpoint, "no request reached it",
      {LIB: [("if endpoint != ENDPOINT and not loopback:", "if False:")]}),
     ("`--project` other than the configured one accepted", case_project, "--project other-project: exit 2",

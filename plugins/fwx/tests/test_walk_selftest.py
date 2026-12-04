@@ -13,6 +13,8 @@ Seen red before the subcommand existed (python3 tests/test_walk_selftest.py; `fw
   FAIL: selftest green: stdout is JSON: got <not JSON: ''>, want an object
   (and the same two lines for each of the red cases; the clean-browser cases failed on `--executable-path` missing from every call)
 
+(The owner cut the inline mutants to security and data-loss invariants (kept: the clean-browser flag the caller may not pass): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/ and lib/ with one line of walk.py or config.py changed (`MUTANTS`, each `old` is in
 its file exactly once) and must fail with the text shown; the good code passes first. The FAIL line each mutant produced:
   app answers any status:        FAIL: app not answering: exit: got 0, want 1
@@ -525,42 +527,8 @@ WALK = "lib/fwx/commands/walk.py"
 CONFIG = "lib/fwx/config.py"
 # (name, case, file, old text, new text, the FAIL text it must produce); each `old` is in its file exactly once.
 MUTANTS = [
-    ("app answers: any status", case_red_app, WALK, 'if got != "200":', "if False:", "app not answering: exit: got 0, want 1"),
-    ("app answers: probe outside the prefix", case_prefix, WALK, 'argv = prefix + ["python3" if prefix else sys.executable, "-c", PROBE, url]',
-     'argv = [sys.executable, "-c", PROBE, url]', "prefix: the probe of the url ran through the rig prefix"),
-    ("snapshot: empty counted as one", case_red_snapshot, WALK, "return sum(1 for line", "return 1 + sum(1 for line", "empty snapshot: exit: got 0, want 1"),
-    ("snapshot: no wait for the page", case_cold_start, WALK, "while True:  # settle", "while False:  # settle", "cold start, blank twice: exit"),
-    ("snapshot: ready marker unchecked", case_login_skeleton, WALK, 'if n and ready and ready not in got["snapshot"]:', "if False:", "login skeleton, ready set: exit"),
-    ("snapshot: wait for the marker dropped", case_login_skeleton, WALK, "(not ready or ready in out)", "(not ready or True)", "skeleton then app, ready set: exit"),
-    ("snapshot: ready type unchecked", case_login_skeleton, WALK, "not isinstance(ready, str)", "False", "ready of the wrong type"),
-    ("snapshot: only a bare [ref=eN] counts", case_real_snapshot, WALK, 're.search(r"\\bref=e\\d+\\b|@e\\d+", line)', 're.search(r"\\[ref=e\\d+\\]|@e\\d+", line)',
-     "the selftest counts the 7 elements"),
-    ("capture: blank not compared", case_red_blank, WALK, "elif b[2] == p[2]:", "elif False:", "screenshot blank: exit: got 0, want 1"),
-    ("capture: blank taken after open", case_green, WALK, '(("blank", ["screenshot", blank]), ("open", ["open", url]),',
-     '(("open", ["open", url]), ("blank", ["screenshot", blank]),', "selftest green: the blank reference is taken before the page is opened"),
-    ("down: left not counted", case_red_down, WALK, 'left = len(res["left"])', "left = 0", "process left: stderr names the check and says '1 process left'"),
-    ("down: left passes", case_red_down, WALK, 'rec("down", res["looked"], detail, not left and not code)', 'rec("down", res["looked"], detail, True)',
-     "process left: exit: got 0, want 1"),
-    ("not armed: exit 0", case_not_armed, WALK, "return 2  # `up` said why on stderr: NOT RUN, NOT ARMED, and 2 is not green", "return 0",
-     "not armed, no app_run: exit 2: got 0, want 2"),
-    ("not armed: stale result kept", case_not_armed, WALK, "os.remove(result_file)", "pass", "an old one is removed"),
-    ("clean browser: flag not added", case_clean_browser, WALK, 'common += ["--executable-path", run["browser_executable"]]', "pass",
-     "clean browser: every call carries --executable-path"),
-    ("clean browser: key not stored", case_clean_browser, WALK, '"hosts": hosts, "browser_executable": exe,', '"hosts": hosts, "browser_executable": None,',
-     "clean browser: every call carries --executable-path"),
     ("clean browser: caller may pass it", case_clean_browser, WALK, '"--init-script", "--executable-path")', '"--init-script")',
      "clean browser: the caller passing --executable-path still exits 2"),
-    ("clean browser: missing file ignored", case_clean_browser, WALK, "if exe and not os.path.isfile(exe):", "if False:", "clean browser missing: armed false"),
-    ("clean browser: key type unchecked", case_clean_browser, CONFIG, "if exe is not None and (not isinstance(exe, str) or not exe.strip()):", "if False:",
-     "clean browser: key 5 is a configuration error"),
-    ("login: every app needs a session", case_no_login, WALK, 'return bool((config.load(run["repo"])["project"].get("app_run") or {}).get("login"))', "return True",
-     "no login: exit: got 1, want 0"),
-    ("login: an empty text is a login", case_no_login, WALK, 'return bool((config.load(run["repo"])["project"].get("app_run") or {}).get("login"))',
-     'return "login" in (config.load(run["repo"])["project"].get("app_run") or {})', "login '', no session: exit"),
-    ("login: only a text is a login", case_no_login, WALK, 'return bool((config.load(run["repo"])["project"].get("app_run") or {}).get("login"))',
-     'return isinstance((config.load(run["repo"])["project"].get("app_run") or {}).get("login"), str)', "login 5, no session: exit"),
-    ("login: no app has a login", case_no_login, WALK, 'return bool((config.load(run["repo"])["project"].get("app_run") or {}).get("login"))', "return False",
-     "login declared, no session: exit: got 0, want 1"),
 ]
 if __name__ == "__main__":
     W.CWD[0] = helpers.mkdtemp("fwx-walk-cwd-")

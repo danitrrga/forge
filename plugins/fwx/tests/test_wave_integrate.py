@@ -41,6 +41,8 @@ The controls of that case, first FAIL of each (the retry's item, a pass counted 
 Red before the gate ignored what the default branch brought (case_integrate_default_merge):
   FAIL: default merge: master's CI and protected edits are not the part's: got (['The pull request edits CI workflows (.github/workflows/ci.yml).'], ['.github/workflows/ci.yml', 'src/secret/k.py']), want ([], [])
 
+(The owner cut the inline mutants to security and data-loss invariants (kept: the default-branch gate and the cleanup that must not delete a live run's worktrees): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/ and lib/ with one line of the code changed (`MUTANTS` below, each `old` must be in
 its file exactly once), and must fail with the text in `MUTANTS`; the good code passes first (138 checks, 170 with the controls).
 The first FAIL line of each mutant, seen red:
@@ -1293,69 +1295,13 @@ C = "lib/fwx/execute/cleanup.py"
 W = "lib/fwx/commands/wave.py"
 LIVE = 'return "live" if alive(pid, start) else "stale"'
 MUTANTS = [
-    ("integrate spends a round on a conflict", case_integrate_conflict, I, 'result["conflict"] = {"branch": b, "files": files}',
-     'result["conflict"] = {"branch": b, "files": files}; rounds.record(part_dir, "use", "conflict")', "rounds 1/3 after integrate"),
-    ("liveness reads only `locked`", case_integrate_lock, C, LIVE, 'return "live"', "refused a stale lock"),
-    ("liveness never sees a live agent", case_integrate_lock, C, LIVE, 'return "stale"', "merged a locked worktree"),
-    ("a commit may carry two findings", case_integrate_findings, I, "if len(ids) > 1:", "if False:", "one commit for two findings: refused"),
-    ("integrate --final needs a branch", case_integrate_gate_only, W, '(() if parsed and "--final" in parsed[0] else ("--branches",))', '("--branches",)',
-     "integrate --final with no branch: exit"),
     ("the gate reads the default branch's edits as the part's", case_integrate_default_merge, I, "names &= _diff_names(top, mb, to)", "pass",
      "default merge: master's CI and protected edits are not the part's"),
-    ("a refused attempt's fixer is pointed at the oldest brief that names the findings", case_next, I, "for _n, name in sorted(found):", "for _n, name in sorted(found, reverse=True):",
-     "a later fix round: the brief has"),
-    ("the agent's unit is not returned", case_next, I, 'result["unit"], result["brief"] = _write_brief(', '_u, result["brief"] = _write_brief(',
-     "unit of the resolver that follows"),
-    ("fix-round never spends", case_fix_round, I, 'rounds.record(part_dir, "use", why)', "pass", "a conflict with nothing counted: rounds 0/3"),
-    ("fix-round spends on a counted failure", case_fix_round, I, "if not counted:", "if True:", "red evidence of HEAD: rounds 2/3"),
-    ("fix-round decides by the counter after", case_fix_round, I, "before = rounds.count(rows[:at] + rows[at + 1:]) if counted else rounds.count(rows)",
-     "before = rounds.count(rows)", "fix-round exit 1 with 2 of 3 rounds used before this failure"),
-    ("fix-round spends before looking", case_fix_round, I, "if before >= cap:", 'rounds.record(part_dir, "use", why)\n    if before >= cap:', "rounds 4/3"),
-    ("fix-round writes a stage row", case_fix_round, I, "spent = True", 'spent = True\n        state.append_audit(part_dir, "stage", detail="executing", sha=head)',
-     "stage rows written: 1"),
     ("cleanup deletes by prefix", case_cleanup, C, "return bool(owned) or branch in recorded", 'return branch.startswith("worktree-")',
      "removed a worktree of another run"),
-    ("cleanup keeps a stale-locked worktree", case_cleanup, C, LIVE, 'return "live"', "kept a stale-locked worktree"),
     ("cleanup without /proc runs on", case_cleanup_no_proc, C, "if not os.path.isdir(PROC):", "if False:", "cleanup, no /proc: exit"),
     ("cleanup takes a live run's worktrees", case_cleanup_live_run, C, 'if st.get("state") == "active" and', 'if False and', "live run: exit"),
     ("cleanup refuses its own driver", case_cleanup_live_run, C, "and pid != os.getpid()", "and True", "driver: its own end-of-run cleanup still removes"),
-    ("cleanup keeps the run's scratch", case_cleanup_scratch, C, "    scratch = _scratch(top, run)", "    scratch = []", "the run's scratch folder is removed and listed"),
-    ("cleanup leaves the ignore file", case_cleanup_scratch, C, "            os.rmdir(root)", "            pass", "`.fwx-agent/` and its .gitignore are gone too"),
-    ("summary ignores the exit of the evidence", case_summary, I, 'gate = "pass" if rc == "0" and sha == head and not why else "fail"', 'gate = "pass" if sha == head and not why else "fail"',
-     "red evidence: gate"),
-    ("summary ignores the sha of the evidence", case_summary, I, 'gate = "pass" if rc == "0" and sha == head and not why else "fail"', 'gate = "pass" if rc == "0" and not why else "fail"',
-     "evidence of another sha: gate"),
-    ("summary compares with the cwd's HEAD", case_summary, I, '% branch) or "") if branch else verify.head(top)', '% branch) or "") if False else verify.head(top)',
-     "summary, from the main checkout: gate"),
-    ("summary falls back to the cwd's HEAD for a recorded branch that is gone", case_summary, I, 'refs/heads/%s^{commit}" % branch) or ""', 'refs/heads/%s^{commit}" % branch) or verify.head(top)',
-     "a recorded branch that does not exist"),
-    ("summary takes any run's gate", case_summary, I, "(_own_gate(run, steps) if run else None)", "None", "an earlier run that never ran the gate"),
-    ("summary ignores a red gate of the run", case_summary, I, 'if last.get("exit") != 0 or', "if False and", "the run's own last gate is red"),
-    ("summary never finds the part", case_summary, W, 'if rec.get("args", {}).get("part_dir"):', "if False:", "from the run files: gate"),
-    ("the report keeps a retry's outside items", case_summary_report, I, 'if step == "report" and res.get("next") == "merge":', 'if step == "report":',
-     "fwx wave --run R: outside"),
-    ("the report counts a pass at its verify call too", case_summary_report, I, 'if res.get("next") in ("fix", "owner", "done"):', "if True:",
-     "fwx wave --run R: findings"),
-    ("the report counts a round that was refused", case_summary_report, I, 'elif step == "fix-round" and res.get("ok") is True:', 'elif step == "fix-round":',
-     "fwx wave --run R: tried"),
-    ("the report takes a refused merge's findings as fixed", case_summary_report, I, 'if args.get("findings") and res.get("ok") is True:', 'if args.get("findings"):',
-     "fwx wave --run R: findings"),
-    ("the report names no commit of a fixed finding", case_summary_report, I, "commit.setdefault(i, sha)", "commit.setdefault(i, None)", "fwx wave --run R: findings"),
-    ("the report takes a gap of no call", case_summary_report, I, 'gaps.append(res["gap"])', "pass", "fwx wave --run R: gaps"),
-    ("step files all numbered 0", case_step_files, W, "n = 1 + max(", "n = 0 * max(", "step files: one per call, numbered"),
-    ("a conflict goes to a fixer", case_next, I, 'return "resolve", "the branch', 'return "fix", "the branch', "a conflict says next resolve"),
-    ("a verify that could not run is fixed", case_next_rules, I, 'if v["rc"] != 1:', "if False:", "a verify that could not run says next owner"),
-    ("trusted edits go to the review", case_next, I, 'if result["trusted"]:', "if False:", "trusted edits say next owner"),
-    ("the last wave is never the final one", case_next, I, "if not final:", "if True:", "a green final merge says next review"),
-    ("a live lock is not named", case_next, I, 'if result["locked"]:\n        return "owner"', 'if False:\n        return "owner"',
-     "a live lock: why names the branch"),
-    ("the resolver starts from another base", case_next, I, 'facts = brief.resolver_facts(c, result["head"],', 'facts = brief.resolver_facts(c, "0" * 40,',
-     "resolver: the brief has 'fwx base"),
-    ("the resolver's task trailer is not read", case_next, I, '_trailer_of(top, c["branch"], _branch(top))', "None", "resolver: the brief has 'Fwx-Task: 01-alpha/two'"),
-    ("a brief that cannot be written stops the merge", case_next, I, "except (WaveError, config.ConfigError, state.StateError, OSError) as e:\n            result[\"next\"]",
-     "except config.ConfigError as e:\n            result[\"next\"]", "no plan to scope the resolver from: exit"),
-    ("a second brief overwrites no file but is no new unit", case_next, I, 'unit, path = brief.next_unit(folder, kind)', 'unit, path = kind + "-1", os.path.join(folder, "briefs", "_%s-1.md" % kind)',
-     "a second resolver's brief is a new file"),
 ]
 
 

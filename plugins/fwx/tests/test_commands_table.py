@@ -22,6 +22,8 @@ Seen red with the rows `wave review` and `wave findings` (09.5 T53) in this tabl
   FAIL: wave findings: routes to wave ['findings', 'A', 'B']: got 'STUB wave ["summary", "findings", "A", "B"]', want 'STUB wave ["findings", "A", "B"]'
   FAIL: --help lists `fwx wave review`: got False, want True
 
+(The owner cut the inline mutants to security and data-loss invariants (kept: none): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls, each a copy of lib/fwx/routes.py changed in one place, seen red on the check named (the scenario is run on the copy):
   - the row `phase new` removed:
       FAIL: phase new: routes to state ['new-phase', 'A', 'B']: got ['fwx phase: unknown verb: new'], want 'STUB state ["new-phase", "A", "B"]'
@@ -93,8 +95,8 @@ DEFAULTS = [
 OWN_HELP = "state"
 
 
-def build(mutate=None):
-    """A toy copy of bin/fwx and lib/fwx whose command modules are stubs; `mutate(routes_text)` changes the copy of routes.py."""
+def build():
+    """A toy copy of bin/fwx and lib/fwx whose command modules are stubs."""
     work = helpers.mkdtemp("fwx-table-")
     os.makedirs(os.path.join(work, "bin"))
     shutil.copy(os.path.join(helpers.ROOT, "bin", "fwx"), os.path.join(work, "bin", "fwx"))
@@ -106,14 +108,6 @@ def build(mutate=None):
             module = f[:-3]
             helpers.write(commands, f, '"""Stub of %s."""\nimport json\n\n\ndef main(argv):\n    print("STUB %s " + json.dumps(argv))\n'
                           '    return 0\n' % (module, module))
-    if mutate:
-        path = os.path.join(work, "lib", "fwx", "routes.py")
-        with open(path) as fh:
-            text = fh.read()
-        new = mutate(text)
-        assert new != text, "the control changed nothing"
-        with open(path, "w") as fh:
-            fh.write(new)
     return work
 
 
@@ -285,29 +279,6 @@ else:
          ("context" in routes.DEFAULTS, routes.refusal(["context-base", "build"])), (False, None))
     s.eq("the table has the rows of the decided table, no more, no fewer",
          sorted((r[0], r[1], r[2], r[3]) for r in routes.ROWS), sorted((n, o, m, a) for n, o, m, a in DECIDED))
-
-# the controls: the same scenario on a copy of routes.py with one line broken must go red on the named check
-CONTROLS = (
-    ("a row removed", lambda t: re.sub(r'    \("phase new".*\n', "", t), "phase new: routes to"),
-    ("a row pointed at another handler", lambda t: t.replace('("wave merge", "wave integrate", "wave", ["integrate"]',
-                                                             '("wave merge", "wave integrate", "wave", ["cleanup"]'),
-     "wave merge: routes to"),
-    ("an old name forgotten", lambda t: t.replace('("wave new", "wave prepare"', '("wave new", None'), "old name `wave prepare` is refused"),
-    ("the refusal of `fwx test` forgotten", lambda t: t.replace('("test",): "\'forge test fwx\'"', '("testx",): "\'forge test fwx\'"'),
-     "old `fwx test` is refused"),
-    ("the refusal of `fwx decision` forgotten", lambda t: re.sub(r"GONE = \{[^}]*\}", "GONE = {}", t, count=1),
-     "old `fwx decision new"),
-    ("the refusal of `fwx project state` forgotten", lambda t: re.sub(r"GONE = \{[^}]*\}", "GONE = {}", t, count=1),
-     "old `fwx project state"),
-    ("`--help` after a verb left to the handler", lambda t: t.replace("and row[2] != OWN_HELP", "and False"),
-     "`--help` after a verb prints help"),
-    ("a flag row gone", lambda t: re.sub(r'    \("linear list --waiting".*\n', "", t), "linear list --waiting: routes to"),
-    ("the default of an object gone", lambda t: t.replace('("wave", "wave summary", "wave", ["summary"]', '("wave summary", None, "wave", ["summary"]'),
-     "default of `wave --run R`"),
-)
-for name, mutate, label in CONTROLS if os.path.exists(ROUTES) else ():
-    bad = failures(scenario(build(mutate)))
-    s.ok("control (%s) is seen red on `%s...` (%d failed)" % (name, label, len(bad)), any(b[0].startswith(label) for b in bad), bad[:2])
 
 # ---- the texts agents read name no command that is gone ------------------------------------------------------------------
 # A removed command (`fwx capacity`, D90) lived on in a playbook line nothing read, and the workflow no longer did what it said.

@@ -16,6 +16,8 @@ first word and exited 2 with its usage):
   FAIL: a good report: exit: got 2, want 0
   FAIL: a good report: stdout is JSON: got <not JSON: ''>, want an object
 
+(The owner cut the inline mutants to security and data-loss invariants (kept: the report path checks and the claimed-file rule): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/ and lib/ with one line of the code changed (`MUTANTS` below, each `old` must be in
 its file exactly once) and must fail with the text in `MUTANTS`; the good code passes first (238 checks with the controls). The first
 FAIL line of each, seen red (cut at 120 characters):
@@ -468,58 +470,12 @@ CASES = [case_good, case_misses, case_outside, case_branching, case_setup, case_
 R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"
 MUTANTS = [
-    ("a report is read once and never relaunched", case_misses, R_, "    if n >= 1:\n", "    if True:\n",
-     "an unreadable first report (a line that is not a report) relaunches the executor -> next stop"),
     ("no claimed-file rule", case_scope, R_, " and f in claimed and claimed[f] != unit:", " and False:",
      "a file another branch of the wave changed is a breach -> next merge"),
-    ("the rejection note dropped", case_outside, R_, 'note = "\\nYour last report was rejected, so write it again: %s." % rejection if rejection else ""', 'note = ""',
-     "the relaunch note says the report was rejected"),
-    ("the miss count never ends at a new attempt", case_misses, R_, '        if res.get("next") != "relaunch":\n            break\n', '        if res.get("next") != "relaunch":\n            continue\n',
-     "a miss after a new attempt is a first miss again"),
-    ("the misses of every unit are one count", case_misses, R_, ' or (rec.get("args") or {}).get("unit") != unit:', ":",
-     "a miss is counted per unit"),
-    ("the status of the line not compared with the report", case_misses, R_, ' or rep.get("status") != m.group(1):', ":",
-     "(a status that differs from the line) relaunches"),
     ("any path that names a report is read", case_misses, R_, 'if not ("/" + path).endswith(tail) or ".." in path.split("/"):', "if False:",
      "(the report of another unit) relaunches"),
     ("a path that climbs is read", case_misses, R_, ' or ".." in path.split("/"):', ":",
      "(a path that climbs out of a scratch folder) relaunches"),
-    ("a `done` with no branch is merged", case_misses, R_, 'not (isinstance(rep.get("branch"), str) and rep["branch"])', "False",
-     "(a `done` with no branch) relaunches"),
-    ("a `question` with no question is asked", case_misses, R_, 'not _text(rep.get("question"))', "False",
-     "(a `question` with no question) relaunches"),
-    ("the `outside` shape is not checked", case_outside, R_, 'why = outside_problem(rep, "executor", linear)', "why = None",
-     "a malformed `outside` (no fix) relaunches the executor -> next merge"),
-    ("a second rejection says `did not return`", case_outside, R_, 'if rejection else "executor did not return: %s" % unit', 'if False else "executor did not return: %s" % unit',
-     "the reason is the rejection, not `did not return`"),
-    ("Linear is always off", case_outside, R_, 'linear = bool(config.load(top)["project"].get("linear_project"))', "linear = False",
-     "no issue, Linear on) relaunches the executor -> next merge"),
-    ("a question goes to a new attempt", case_branching, R_, 'return 0, _result("owner", why=rep["question"])', 'return 0, _result("retry", why=rep["question"])',
-     "question asks the owner -> next retry"),
-    ("a failure has no reason to give", case_branching, R_, 'rep.get("reason") or "no reason given"', 'rep.get("reason")',
-     "failed with no reason: why"),
-    ("the record of a failed setup ignored", case_setup, R_, 'if isinstance(rec, dict) and _text(rec.get("setup_failed")):', "if False:",
-     "a setup record in the worktree (session) -> next retry"),
-    ("the plane ignored: a failed setup always asks the owner", case_setup, R_, '_result("owner" if plane == "session" else "stop", why=setup)', '_result("owner", why=setup)',
-     "a setup record in the worktree (factory) -> next owner"),
-    ("the start of the reason is no second net", case_setup, R_, 'SETUP_FAILED.match(str(rep.get("reason")))', "False",
-     "the start of the reason is the second net"),
-    ("the second net is case sensitive", case_setup, R_, 're.compile(r"\\s*worktree setup failed:", re.I)', 're.compile(r"\\s*worktree setup failed:")',
-     "no record, reason 'Worktree Setup Failed: npm ci'"),
-    ("a file of a task beside it is no breach", case_scope, R_, "        if owner:\n", "        if False:\n",
-     "a file of a task beside it is a breach -> next merge"),
-    ("a serial wave reads its diff", case_scope, R_, 'if any(c["wave"] == task["wave"] for c in plan._clashes("plan.md", data)) or len(wave) < 2:', "if len(wave) < 2:",
-     "a serial wave reads no diff"),
-    ("renames are followed", case_scope, R_, '"--name-only", "--no-renames", "-z"', '"--name-only", "-z"',
-     "a rename away from a task's file shows both paths, so it is a breach"),
-    ("a diff that cannot be read passes", case_scope, R_, "    if r.returncode != 0:\n", "    if False:\n",
-     "a branch whose diff cannot be read -> next merge"),
-    ("a claim binds the tasks of every wave", case_scope, R_, 'ids = {t["id"] for t in wave}', 'ids = {t["id"] for t in tasks}',
-     "a claim of wave 1 binds nobody in wave 2 -> next retry"),
-    ("a fixer is judged against the plan", case_good, R_, "    if task is None:\n", "    if False:\n",
-     "a fixer or resolver report (fix-1)"),
-    ("any plane is taken", case_usage, W_, ' or parsed[0]["--plane"] not in ("session", "factory")', "",
-     "usage (a plane that is neither)"),
 ]
 
 if __name__ == "__main__":

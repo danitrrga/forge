@@ -20,8 +20,8 @@ Seen red on unfixed execute/run.py (7b560c1):
   FAIL: SIGINT: state.json state is failed: got 'active', want 'failed'
   FAIL: SIGINT: state.json why names SIGINT: result=None
 
-Control (mutant removing the signal handler install in run.py `drive()`):
-  FAIL: SIGTERM: exits cleanly with code 1: got -15, want 1
+(The three controls that ran these cases against a copy of run.py without its signal handling are cut: the owner's cut of inline mutants to
+security and data-loss invariants; the cases are the plain checks.)
 
 Seen red on 6801f69 before Run.call interrupt propagation and full-exit finish() signal guard:
   FAIL: gate grandchild: sleep grandchild dies within 2.0 s: grandchild pid 11292 still alive after SIGTERM to wave run
@@ -308,26 +308,4 @@ if __name__ == "__main__":
     if not os.path.isdir("/proc"):
         s.not_run("no /proc: cleanup cannot tell a live agent from a stale lock")
     case_all_signals(ROOT, s)
-    mutants = [
-        ("removing signal handler install makes SIGTERM fail",
-         "prev[s] = signal.signal(s, _on_signal)", "pass",
-         case_signal, (signal.SIGTERM,), "SIGTERM: exits cleanly with code 1"),
-        ("removing SIGINT propagation in Run.call leaks check grandchild",
-         "p.send_signal(signal.SIGINT)", "pass",
-         case_check_grandchild, (), "gate grandchild: sleep grandchild dies within"),
-        ("removing SIG_IGN guard before finish() lets signals abort cleanup",
-         "signal.signal(s, signal.SIG_IGN)", "pass",
-         case_finish_signal_guard, (), "finish signal guard: probe exited 0"),
-    ]
-    for label, old, new, fn, extra, needle in mutants:
-        tree = twr.mutant_tree("lib/fwx/execute/run.py", old, new)
-        try:
-            m = helpers.FirstFail(lambda f, needle=needle: needle in f)
-            m.run(fn, tree, m, *extra)
-            s.ok("control: %s" % label, bool(m.fails),
-                 "the mutant passed all %d checks" % m.checks)
-            s.ok("control: fails with %r" % needle, any(needle in f for f in m.fails),
-                 "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
-        finally:
-            helpers.remove(tree)
     s.done()

@@ -23,9 +23,8 @@ part. Each control is the same check run against a fake whose bad version it mus
         and FAIL: comment twice: comments carrying the body: got 2, want 1
   - `comment` that stores the body without the mark:
       control comment-nomark: caught: FAIL: the mark is still in the body read back: Linear's body does not keep ...
-  - without the key, a copy of this file whose exit code is 0 instead of 77 (`NOT_RUN_EXIT = 0`):
-      control exit0-no-key: caught: FAIL: no key: exit: got 0, want 77
-      control exit0-no-project: caught: FAIL: no project: exit: got 0, want 77
+  - (cut by the owner, who kept only security and data-loss mutants: a copy of this file whose exit code is 0 instead of 77 run with
+      no key and no project, `control exit0-no-key` and `control exit0-no-project`; the real file's exit 77 is still checked.)
 Point 4 can write when the client is wrong (the label `mini-plan` on a real issue of another project); the test says so
 in the FAIL and names the issue.
 """
@@ -125,19 +124,6 @@ def run_controls(s):
     here = os.path.realpath(__file__)
     s.ok("the unarmed exit of this file is 77 with `NOT RUN, NOT ARMED:` last", not unarmed_failures(here, helpers.ROOT),
          str(unarmed_failures(here, helpers.ROOT)))
-    src = open(here, encoding="utf-8").read()
-    old = "NOT_RUN_EXIT = 77\n"
-    assert old in src, "control: the exit code line moved"
-    mutant_dir = helpers.mkdtemp("fwx-live-mutant-")
-    os.mkdir(os.path.join(mutant_dir, "tests"))
-    os.symlink(os.path.join(os.path.dirname(here), "helpers.py"), os.path.join(mutant_dir, "tests", "helpers.py"))
-    mutant = os.path.join(mutant_dir, "tests", "test_linear_live.py")
-    with open(mutant, "w", encoding="utf-8") as f:
-        f.write(src.replace(old, "NOT_RUN_EXIT = 0\n", 1))
-    fails = unarmed_failures(mutant, mutant_dir)
-    for label in ("no key", "no project"):
-        s.ok("control exit0-%s: caught" % label.replace("no ", "no-"),
-             "FAIL: %s: exit: got 0, want 77" % label in fails, "fails: %s" % fails)
 
 
 # --- the live part ------------------------------------------------------------------------------------------------

@@ -4,8 +4,11 @@ registers it, exactly as before. Everything runs in a toy world of tests/sandbox
 its own config/forge.json), W/home, W/projects (the `projects_dir` of that forge.json) and W/cwd (an empty directory
 every command runs from, so no argument names a directory by accident).
 
-Assertions, each seen failing once (the control of each is run on every run, in a world whose engine copy is mutated
-in one line; the control's failure message is what is quoted here, and the assertion must produce it):
+Assertions, each seen failing once (the control of each was a world whose engine copy is mutated in one line; the control's
+failure message is what is quoted here, and the assertion must produce it). Only the controls of the security and data-loss
+invariants still run on every run (CONTROLS: a target outside the world or inside the checkout, a non-empty folder or a link
+written into, GIT_DIR, a stray file in HOME, a lost skill_keep.extras row, a stack .gitignore without .env, the registry's
+recovery copy and its restore, a registry entry replaced); the owner cut the other controls, whose assertions stay as plain checks:
   - no terminal and no --stack: exit 2 naming --stack, nothing created, with and without --apply.
       control (the check ahead of the first write, and the cleanup, taken out):
       `left a partial folder: <W>/projects/demo`
@@ -1430,7 +1433,6 @@ FAIL_RESTORE_REGISTRY = (NEW, "                try:\n                    lib.wri
 OTHER_MEMORY = (os.path.join("scripts", "sync", "memory_doctor.py"), '                db = os.path.join(want, "claude-mem-lite.db")\n',
                 '                check(name, "memory-backend", False, "injected second backend")\n                db = os.path.join(want, "claude-mem-lite.db")\n')
 # (label, assertion, mutations as (file, old text, new text), message the assertion must give)
-REFRESH = 'project["plugins_keep"] = ask.with_memory_plugin(framework_plugins(stack["plugins"], doc), ans)\n'
 # The user enables a plugin while the questions are asked: the first thing ask.gather does, in the world's copy of the engine.
 LATE = (os.path.join("forge", "ask.py"), "    problems = []\n    if ctx.error:\n        return Answers(), [ctx.error]\n",
         "    import json as _j, os as _o\n    _p = _o.path.join(_o.environ['HOME'], '.claude', 'settings.json')\n"
@@ -1443,107 +1445,24 @@ INJECT = (os.path.join("forge", "cli.py"), '        ("framework fields", lambda:
           '        ("toy check", lambda: lib.Result("FAIL", "toy check", "injected failure"), ""),\n')
 
 CONTROLS = [
-    ("no check ahead of the first write, no cleanup", a_missing_stack,
-     [(NEW, "if problems:", "if False:"), (NEW, "complete = rollback(undo)", "complete = True"),
-      # the stack is read by the same check, so with it gone the plan has a stack to print and the write finds none after the mkdir
-      (NEW, "stack = files = warnings = None", 'stack = {"description": "", "servers": [], "plugins": [], "checks": [], "skill_sets": []}\n    files, warnings = None, []')],
-     "left a partial folder: "),
-    ("a CLAUDE.md written", a_generic_created,
-     [(NEW, 'write_file(undo, target, "README.md", text)', 'write_file(undo, target, "README.md", text); write_file(undo, target, "CLAUDE.md", text)')],
-     "wrote outside the allowed list: "),
-    ("a dry-run that goes on", a_dry_run, [(NEW, "if not a.apply:", "if False:")], "dry-run changed the tree"),
-    ("a reserved list of verbs", a_list_created,
-     [(NEW, "if not KEBAB.match(name):", 'if not KEBAB.match(name) or name in ("list", "new", "doctor"):')], "project named 'list' rejected"),
-    ("no name check", a_bad_names, [(NEW, "if not KEBAB.match(name):", "if False:")], "project named '-x' created"),
-    ("a path taken for a name", a_path_not_name, [(NEW, "if path_like(arg):", "if False:")], "'./nope' was not refused as a path"),
-    ("a bare directory registered silently", a_name_or_path, [(NEW, 'print("forge new: ./%s exists here', '(lambda *x: None)("forge new: ./%s exists here')],
-     "name taken for a path silently"),
-    ("a bare directory with a creation flag not refused", a_name_or_path, [(NEW, "if creation_flags(a):\n        return refuse(2, \"./%s", "if False:\n        return refuse(2, \"./%s")],
-     "want 2 and nothing written"),
-    ("a registered project taken for a plain directory", a_rerun_in_projects, [(NEW, 'if prof.get("project_path") and', 'if False and')],
-     "already exists and is registered"),
-    ("no lock", a_lock, [(NEW, "with stopped_means_rollback(), creation_lock():", "with stopped_means_rollback():")],
-     "wrote while another run held the lock"),
-    ("no lock, no second check, two runs for one name", a_two_same_name,
-     [(NEW, "with stopped_means_rollback(), creation_lock():", "with stopped_means_rollback():"),
-      (NEW, "                if why:\n                    return refuse(2, \"another forge new", "                if False:\n                    return refuse(2, \"another forge new"),
-      # the checks sit a second before the first write: both runs are past them when either writes (without it the late one is refused by chance)
-      (NEW, "    ok, why = lib.may_write()", "    time.sleep(1)\n    ok, why = lib.may_write()")],
-     "two runs for one name"),
     ("no lock and no re-read, two names", a_two_names, [(NEW, "with stopped_means_rollback(), creation_lock():", "with stopped_means_rollback():"),
                                                         (NEW, "doc, row = skills_doc(key)  # read again", "pass  # read again")],
      "lost a skill_keep.extras row"),
     ("no guard for a world", a_path_outside_world, [(NEW, "why = world_error(target)\n    if why:", "why = None\n    if why:")], "made outside the world"),
     ("a target inside the checkout", a_path_in_checkout, [(NEW, "if (target + os.sep).startswith(os.path.realpath(lib.ROOT) + os.sep):", "if False:")],
      "inside the checkout: exit"),
-    ("an empty --path", a_path_in_checkout, [(NEW, "if not a.parent_dir.strip():", "if False:")], "an empty --path: exit"),
-    ("--framework not checked", a_framework, [(NEW, "why = lib.project_error(project) or framework.plan(project, name).error", "why = None")],
-     "--framework wrote a project that sync refuses"),
-    ("a handover that never names checks_quick", a_framework_made, [(os.path.join("examples", "new-handoff.md"), "checks_quick", "the quick checks", True)],
-     "handoff misses checks_quick"),
-    ("no framework fields row", a_framework_made, [(CLI, '    ("framework fields", framework_fields_row, ""),\n', ""),
-                                                   (CLI, '        ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),\n', "")],
-     "want one `framework fields` row"),
-    ("a framework project with the three unarmed fields written", a_framework_made, [(NEW, "factory=\"off\", checks=", "factory=\"off\", protected_paths=[\"**\"], checks=")],
-     "protected_paths was written into the project file"),
-    ("a handover written into the project", a_framework_made,
-     [(NEW, '    print(handoff.rstrip("\\n"))\n', '    open(os.path.join(target, "HANDOFF.md"), "w").write(handoff)\n    print(handoff.rstrip("\\n"))\n')],
-     "the project folder holds"),
-    ("doctor's result swallowed", a_doctor_fail, [INJECT, (NEW, "    return 1 if other else 0", "    return 0")],
-     "a FAIL row other than instruction files did not make forge new exit 1"),
-    ("a handover from the stack's checks", a_framework_checks, [(NEW, "handoff = handoff_text(name, target, a.stack, project[\"checks\"])",
-                                                                    "handoff = handoff_text(name, target, a.stack, stack[\"checks\"])")],
-     "handover names a check the project file does not hold"),
-    ("plugins_keep of the stack alone", a_framework_made, [(NEW, "plugins_keep=framework_plugins(stack[\"plugins\"], doc)", "plugins_keep=list(stack[\"plugins\"])"), (NEW, REFRESH, "pass\n")],
-     "project file: plugins_keep is"),
-    ("a doctor and closing line for every project", a_framework_made, [(NEW, "    if not a.framework:\n        return 0\n", "")],
-     "without --framework: forge doctor's report or the closing line was printed"),
-    ("app_run asked of a project without a screen", a_framework_fields, [(os.path.join("forge", "framework.py"), 'if prof.get("ui") is True', "if True")],
-     "a project without a screen and two fields set: want PASS"),
-    ("the plugin list read before the questions", a_late_plugin, [LATE, (NEW, REFRESH, "pass\n")],
-     "a plugin enabled while the questions run is not in plugins_keep"),
-    ("a relative projects_dir", a_bad_projects_dir, [(NEW, "not os.path.isabs(os.path.expanduser(configured))", "False")],
-     "a relative projects_dir was used"),
-    ("no handler for TERM", a_signals, [(NEW, "with stopped_means_rollback(), creation_lock():", "with creation_lock():")], "left behind after SIGTERM"),
     ("a stray file in HOME", a_generic_created, [(NEW, "git_init(target)\n", 'git_init(target)\n                open(os.path.join(lib.HOME, "stray"), "w").close()\n')],
      "wrote outside the allowed list"),
     ("a non-empty folder written into", a_target_exists, [(NEW, "if os.listdir(target):", "if False:")], "wrote into a non-empty folder"),
     ("a link followed", a_target_exists, [(NEW, "if os.path.islink(target):", "if False:"), (NEW, "if os.listdir(target):", "if False:")],
      "wrote through a link"),
     ("git init that follows GIT_DIR", a_git_env, [(NEW, ", env=lib.git_env())", ")")], "git init followed GIT_DIR"),
-    ("a trailing newline in a name (creation)", a_bad_names, [(NEW, '(-[a-z0-9]+)*\\Z")', '(-[a-z0-9]+)*$")')],
-     "project named 'demo\\n' created"),
-    ("a trailing newline in a name (registration)", a_bad_registration_name, [(NEW, '(-[a-z0-9]+)*\\Z")', '(-[a-z0-9]+)*$")')],
-     "registered under a name with a trailing newline"),
-    ("mkdir recorded for rollback after record", a_record_fails_after_mkdir,
-     [FAIL_RECORD, (NEW, '                    undo.append(("dir", target))  # before anything else that can fail or be interrupted\n                    lib.record("mkdir", target)\n',
-                    '                    lib.record("mkdir", target)\n                    undo.append(("dir", target))\n')],
-     "left behind: "),
-    ("no cleanup after git fails", a_git_fails, [(NEW, "complete = rollback(undo)", "complete = True")], "left behind: "),
-    ("no cleanup after forge.json fails", a_forge_json_fails, [(NEW, "complete = rollback(undo)", "complete = True")], "left behind: "),
-    ("a substituter that lets {{X}} through", a_unresolved, UNRESOLVED + [(NEW, "if unresolved:", "if False:")], "placeholder left in .gitignore"),
     ("a stack whose .gitignore forgets .env", a_stacks_created, [(os.path.join("examples", "stacks", "rust", "gitignore"), ".env\n.env.*\n", "env-not-here\n")],
      ".gitignore of stack rust does not ignore .env"),
-    ("a stack.json with a key missing", a_stack_files, [(os.path.join("examples", "stacks", "tauri", "stack.json"), '"skill_sets"', '"skill_set"')],
-     "stack tauri: stack.json has the keys"),
-    ("a stack.json not checked", a_bad_stack_json, BROKEN + [(NEW, "if missing:", "if False:")], "a stack.json without checks"),
-    ("an unused argument not warned about", a_unused_argument, [(NEW, "if unused else []", "if False else []")], "an unused argument not warned about"),
-    # 4.4 U9
-    ("an existing extras row beside --no-baseline", a_no_baseline_existing_row, [(NEW, "    if a.no_baseline and not row:", "    if a.no_baseline and held:")],
-     "--no-baseline with an existing empty extras row"),
     ("the recovery copy deleted before a failed restore", a_registry_copy_kept,
      [FAIL_AFTER_REGISTRY, FAIL_RESTORE_REGISTRY, (NEW, '            if kind == "restore":  # a file that existed: put back what it held\n',
                                                    '            if kind == "restore":  # a file that existed: put back what it held\n                forget(rest[1])\n')],
      "named by the hint is gone"),
-    ("the creation flags allowed on a registered directory", a_parity_flags_by_mode,
-     [(NEW, "or bool(a.account_server) or a.no_baseline\n            or a.no_git or answer_flags(a))", "or answer_flags(a))")], "want 2 saying the flag belongs to making"),
-    ("--worktree-guard not an answer flag", a_parity_flags_by_mode, [(NEW, '"ui", "command_guard", "worktree_guard"))\n\n\ndef creation_flags', '"ui", "command_guard"))\n\n\ndef creation_flags')],
-     "want 2 saying the flag belongs to making"),
-    ("a profile allowed the flags of making", a_parity_flags_by_mode,
-     [(NEW, ',\n                                      ("--account-server", a.account_server), ("--no-baseline", a.no_baseline), ("--no-git", a.no_git)) if given]', ") if given]")],
-     "want 2 saying the flag belongs to making"),
-    ("every memory failure tolerated", a_other_memory_fail, [OTHER_MEMORY, (NEW, "    return [l for l in r.stdout.splitlines() if l.startswith(\"FAIL\")] == [EXPECTED_MEMORY_FAIL % name]", "    return True")],
-     "another memory failure was tolerated"),
     ("the registry put back at the umask default", a_account_server_rollback,
      [FAIL_AFTER_REGISTRY, (NEW, 'lib.write_text(path, rest[0], mode="keep")', "lib.write_text(path, rest[0])")], "mcp-registry.json"),
     ("forge.json written at the umask default", a_generic_created,
@@ -1552,18 +1471,6 @@ CONTROLS = [
     ("the registry not put back", a_account_server_rollback, [FAIL_AFTER_REGISTRY, (NEW, 'undo.append(("restore", REGISTRY, account.text, saved))', "pass")], "left behind: "),
     ("a registry entry with another URL replaced", a_account_server_existing, [(ACCOUNTS, 'if current is not None and current.get("url") != row["url"]:', "if False:")],
      "a registry entry with another url"),
-    ("the account servers not listed", a_account_server,
-     [(NEW, 'project["servers"] = list(project["servers"]) + [n for n in account.names if n not in project["servers"]]', "pass")], "the project's servers are"),
-    ("--memory lite without the plugin", a_memory_lite, [(ASK, "    if ans.memory == LITE:\n        ctx.proj", "    if False:\n        ctx.proj")], "--memory lite: plugins_keep"),
-    ("--memory lite refused beside common_plugins", a_memory_lite_common, [(ASK, "ans.memory and ans.memory != LITE and ", "ans.memory and ")],
-     "--memory lite with the plugin in common_plugins"),
-    ("--memory lite lost in a framework project", a_memory_lite_framework, [(NEW, 'ask.with_memory_plugin(framework_plugins(stack["plugins"], doc), ans)',
-                                                                            'framework_plugins(stack["plugins"], doc)')], "--framework --memory lite"),
-    ("--worktree-guard not written", a_worktree_guard, [(ASK, '    if st["worktree_guard"]:\n        ctx.proj["worktree_guard"] = True\n', "")], "--worktree-guard: exit"),
-    ("--no-baseline still writes the row", a_no_baseline, [(NEW, '(not a.no_baseline and (row or extras)) or lifted', "row or extras or lifted"),
-                                                         (NEW, 'del doc["skill_keep"]["extras"][key]', "pass")], "--no-baseline: exit 0, forge.json changed True"),
-    ("--no-baseline beside skills", a_no_baseline, [(NEW, "if a.no_baseline and extras != held:", "if False and extras != held:")], "--no-baseline with --skills alpha"),
-    ("--no-git still runs git init", a_no_git, [(NEW, "                if not a.no_git:\n", "                if True:\n")], "--no-git: exit 0, the folder holds"),
 ]
 
 
@@ -1584,13 +1491,6 @@ def main():
             n_checks[0] += 1
         finally:
             w.close()
-        cw = World("g182c", mutate=[(os.path.join("examples", "stacks", "generic", "gitignore"), ".idea/\n", ".idea\n")])
-        try:
-            got = cw.anchors_missing or a_generic_as_182(cw, r.stdout)
-            check("control: a changed generic .gitignore is caught", any("differs from 182's head" in g for g in got), "got %s" % got[:2])
-            print("control %-45s -> %s" % ("generic .gitignore changed", (got[0] if got else "NOT SEEN FAILING")[:110]))
-        finally:
-            cw.close()
     else:
         notrun.append("generic compared with 182's head: revision %s is not in this clone (%s)" % (HEAD_182, r.stderr.strip()[:80]))
 
@@ -1640,13 +1540,6 @@ def main():
             failures.append("registration as master -- %s" % why)
         n_checks[0] += 1
         w.close()
-        # Control: one more key in the project file it writes.
-        cw = World("regc", mutate=[(CLI, "project.update(project=name, project_path=path, writes_tracked_files=bool(a.writes_tracked_files))",
-                                    "project.update(project=name, project_path=path, writes_tracked_files=bool(a.writes_tracked_files), x=1)")])
-        got = cw.anchors_missing or a_registration_as_master(cw, master_cli)
-        check("control: a changed registration is caught", any("differs from master" in g for g in got), "got %s" % got[:2])
-        print("control %-45s -> %s" % ("one more key in the project file", (got[0] if got else "NOT SEEN FAILING")[:110]))
-        cw.close()
     for label, fn, mutate, needle in CONTROLS:
         if fn is a_forge_json_fails and os.geteuid() == 0:
             notrun.append("control '%s': a read-only folder does not stop root" % label)

@@ -50,48 +50,16 @@ Cases (S = the session id the first run was started with):
 
 Negative controls (a copy of the engine with one line broken, run through the same scenario; the check must fail with the
 message after the arrow, which is what the version without the behaviour printed). They run at the end of this file as
-CONTROLS, so the harness is reused and nothing is kept as a one-off script:
-  b  a loop that ignores the request            -> "relaunch missing: 1 run(s), want 2"
+CONTROLS, so the harness is reused and nothing is kept as a one-off script. Only the controls of the boundaries that protect a
+process or the restrictions of a session are kept (the owner's cut of inline mutants to security and data-loss invariants); every
+other scenario above is a plain check that was seen failing first:
   c  a loop that accepts an old request         -> "stale request obeyed: 2 run(s), want 1"
   c  a loop that accepts another pid's request  -> "foreign request obeyed: 2 run(s), want 1"
-  d  a switch that needs no launcher            -> "request written for a session without a launcher"
   d  a switch that signals the record's pid     -> "killed a session it did not launch" (the sleeping child is the witness)
-  e  a start/switch that skips the name check   -> "e: an unknown name: exit 2, one line, the closest: (2, 1, False), want (2, 1, True)"
-     (resolve() still refuses the unknown name, so no request is written; what is lost is the closest-name hint)
-  e  a switch with no name check and no profile build (resolve() is the second guard, through _flags)
-                                                 -> "request written for an unknown profile: [], 2 run(s)"
-  h  a launcher that starts claude again after TERM/HUP -> "SIGTERM to the launcher during a switch: claude was started again: 2 run(s), want 1"
-  i  a relaunch without the carried options     -> "i: --model keeps its value: None, want haiku"
-  i  a relaunch that names nothing it dropped   -> "i: what is dropped is named on the launcher's line: False, want True"
-  j  a switch that does not look at -p          -> "j: -p: the switch is refused with one line naming -p: (0, 0, False, ...), want (2, 1, True, '')"
-  k  a loop that never kills                    -> "k: a claude that ignores TERM was not killed: the launcher took 10.2 s with KILL_AFTER 1 ..."
   f  a launcher that does not look at the pid   -> "request of session 1 relaunched launcher 2"
-  l  an `except` that is ProfileError and OSError only -> "l: a failure that is no ProfileError: claude comes back ..."
-  m  a launcher that looks the profile up in the project as it was at the start -> "m: a profile added while the session runs ..."
-  n  a launcher that reads the request again after claude ended -> "n: an accepted request is honoured after a slow end ..."
-  o  a named launcher that keeps the outer session's variables -> "o: a named launcher ..."
-  p  a start that records no id of a resume       -> "p: --resume ID: relaunch missing: 1 run(s), want 2"
-  h  a watch that never fires                     -> "h: SIGTERM: the switch did not end claude with TERM ... the case looked at nothing"
-  i  tool lists left out of the carried options   -> "i: --disallowedTools keeps all its values"
-  i  options carried at the first relaunch only   -> "i: a second switch carries the options again: None, want haiku"
-  a  a list that does not mark                  -> "current not marked"
-
-The red of the external review's round (cases against 4c5e2de): "m: ... (2, 'toy-b', 'toy-b.json'), want (2, 'late', 'late.json')", "n: ... (1, []),
-want (2, 'list')", "o: ... (1, 'outer-session', '4242'), want (1, None, None)", "p: --resume ID: relaunch missing: 1 run(s), want 2". Case l cannot be
-red against 4c5e2de: its launcher looked the profile up in the project as it was at the start, so only the new lookup reaches the failing
-build; its control (the narrow `except` back) prints "l: a failure that is no ProfileError ...: (1, [], []), want (2, 'list', True)".
-The four test findings: a ("a: a list outside any session: exit 0 and the profiles: (2, []), want (0, ['code', 'list', 'toy-b'])" when that list
-exits 2), f part B (a fake that dies before writing: "f: both foreign requests were written, as meant: [], want [...]", "f: both launchers
-exit 0: (1, 0), want (0, 0)"), h and the second relaunch (controls below). The base head also failed `control f` intermittently: the
-peer file was read half written.
-
-The red of the fix round (the cases h, i and j against b56990f): "SIGTERM to the launcher during a switch: claude was started again:
-2 run(s), want 1", "i: --model keeps its value: None, want haiku", "j: -p: ... (0, 0, False, ...), want (2, 1, True, '')". Case f's part B
-had read the info file of part A's launcher 2 (gone) as its peer; it has a file of its own now.
-
-The red before forge switch existed (the plan's cases against master at 14a340f, `switch` not a subcommand):
-  "FAIL b: relaunch missing: 1 run(s), want 2", "FAIL d: exit of a switch outside a session: 2, ... invalid choice: 'switch'"
-  (an argparse exit 2 that passes the exit code by accident, so each d/e case also checks the message and the files)."""
+  i  tool lists left out of the carried options -> "i: --disallowedTools keeps all its values"
+  i  the carried options dropped from the second switch on -> "i: a second switch carries the options again"
+"""
 import json
 import os
 import signal
@@ -734,40 +702,17 @@ def scenarios(c):
 
 # (name of the scenario, file, text to replace, replacement, the message the scenario must print)
 CONTROLS = (
-    ("b", "forge/launch.py", "taken = profiles.take_switch(sid, me)", "taken = None", "relaunch missing", (("forge/launch.py", "req = profiles.pending_switch(sid, me)", "req = None"),)),
     ("c", "forge/profiles.py", "now - req[\"at\"] > SWITCH_TTL", "False", "stale request obeyed"),
     ("c", "forge/profiles.py", "req[\"launcher_pid\"] != pid", "False", "foreign request obeyed"),
-    ("d", "forge/launch.py", "rec = _launcher_above(sid)", "rec = _launcher_above(sid) or {\"launcher_pid\": 1, \"project\": project, \"profile\": \"x\"}",
-     "request written for a session without a launcher"),
     ("d", "forge/launch.py", "rec = _launcher_above(sid)", "rec = _launcher_above(sid)\n    if rec is None and profiles.read_session(sid):\n        os.kill(profiles.read_session(sid)[\"launcher_pid\"], 15)",
      "killed a session it did not launch"),
-    ("e", "forge/launch.py", "if profile not in known:", "if False:", "e: an unknown name: exit 2, one line, the closest"),
-    # resolve() (reached through _flags) refuses an unknown name too, so the name check alone cannot make "a request is written for an
-    # unknown profile" fail: both are taken out here, and then the launcher honours the request (a second run, the old profile's).
-    ("e", "forge/launch.py", "if profile not in known:", "if False:", "request written for an unknown profile",
-     (("forge/launch.py", "_flags(project, prof, profile)  # a profile that cannot", "(project, prof, profile)  # a profile that cannot"),)),
-    ("h", "forge/launch.py", "if not req or stopped:", "if not req:", "claude was started again"),
-    ("i", "forge/launch.py", "argv = flags + list(carry) + [\"--resume\"", "argv = flags + [\"--resume\"", "--model keeps its value"),
-    ("i", "forge/launch.py", "if dropped else \"\"", "if False else \"\"", "named on the launcher's line"),
     # the tool lists left out of the carried options (the first relaunch already lacks them): the restriction would be gone
     ("i", "forge/launch.py", "VARIADIC = (\"--add-dir\", \"--allowedTools\", \"--allowed-tools\", \"--disallowedTools\", \"--disallowed-tools\")",
      "VARIADIC = (\"--add-dir\", \"--allowedTools\", \"--allowed-tools\")", "i: --disallowedTools keeps all its values"),
     # carried at the first relaunch and dropped from the second on: the diagnostic is the second-switch assertion's, not the first one's
     ("i", "forge/launch.py", "argv = flags + list(carry) + [\"--resume\", _resume_id(req, sid)]",
      "argv = flags + list(carry) + [\"--resume\", _resume_id(req, sid)]\n        carry = ()", "i: a second switch carries the options again"),
-    ("l", "forge/launch.py", "except Exception as e:  # not only", "except (profiles.ProfileError, OSError) as e:  # not only",
-     "l: a failure that is no ProfileError"),
-    ("m", "forge/launch.py", "now = lib.projects().get(project) or {}", "now = _stale",
-     "m: a profile added while the session runs", (("forge/launch.py", "    me = os.getpid()\n    note = ", "    me = os.getpid()\n    _stale = lib.projects().get(project)\n    note = "),)),
-    ("n", "forge/launch.py", "req = seen[0] if seen else taken", "req = taken", "n: an accepted request is honoured after a slow end"),
-    ("o", "forge/launch.py", "    # not a session of a profile launcher, so not the switchable one it may run inside: a `forge switch` from here would restart that one\n    for var in (",
-     "    for var in () and (", "o: a named launcher"),
-    ("p", "forge/launch.py", "else None if forks(args) else resumes  #", "else None  #", "p: --resume ID: relaunch missing"),
-    ("h", "forge/launch.py", "watch=watch, stopped=stopped)", "watch=lambda: False, stopped=stopped)", "the case looked at nothing"),
-    ("j", "forge/launch.py", "if rec.get(\"print\"):", "if False:", "j: -p: the switch is refused"),
-    ("k", "forge/launch.py", "child.kill()", "pass", "was not killed", (KILL_1S,)),
     ("f", "forge/profiles.py", "req[\"launcher_pid\"] != pid", "False", "relaunched launcher 2"),
-    ("a", "forge/profiles.py", "r[\"current\"] = r[\"name\"] == current", "r[\"current\"] = False", "current not marked"),
 )
 
 
@@ -792,7 +737,7 @@ def control(row):
 
 
 def run_all():
-    # The controls are independent worlds (about half of this file's 330 s on a 4-CPU runner): they run 4 at a time, started first, and
+    # The controls are independent worlds: they run 4 at a time, started first, and
     # their lines come after the real run's, in the order of CONTROLS, as when they ran one after the other.
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
         controls = []

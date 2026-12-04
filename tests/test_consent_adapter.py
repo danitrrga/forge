@@ -21,18 +21,14 @@ Seen failing before the timeout fix (live: blocked after 116.8 s as `declined`; 
   FAIL f: gum timing out unanswered (exit 1 after its --timeout) writes timeout -- result='no' rc=130
   FAIL f: nobody answers the window: the adapter exits 4 (timeout), not 1 (declined) -- rc=1 after 1.1 s, stderr=''
   FAIL f: a timeout answer in the result file: exit 4 -- rc=1 after 0.1 s   (and "e: gum exit 124 writes timeout")
-Control of (f), asserted in this file: the viewer's `timed_out = ...` line replaced by `timed_out = False` (a viewer
-that writes no on timeout again) gives exit 1 in case (f), so the check can fail.
 Negative controls, each a one-line mutation of the finished adapter (FAIL counts of this file):
   answer == "yes" -> always 0 (3): "c: no: exit 1 -- rc=0 after 0.2 s"
   WAYLAND_DISPLAY check removed (2): "d: no WAYLAND_DISPLAY: exit 3 ... -- rc=4 after 2.05 s"
   gum --default=false -> true (1): "confirm --default=true --timeout=1s Run it?"
   viewer writes yes whatever gum said (4): "e: gum exit 1 writes no ... -- result='yes'"
   launcher not killed at the deadline (1): "a: the launcher it started is not left running -- alive=[True]"
-Control, the finished adapter with its wait-loop deadline taken out (`while time.monotonic() < deadline:` ->
-`while True:`), case (a) run against that copy: red on time, as designed --
-  FAIL (the control, expected): still running after 6.0 s (timeout_s 4), rc=None -- the harness killed it
-and the same harness is green on the real adapter (exit 4 after 2.0 s). The control is asserted inside this file."""
+(The two controls that ran this file against a copy of the adapter, without its deadline and without its `timed_out` line, are cut: the owner's
+cut of inline mutants to security and data-loss invariants; cases (a) and (f) stay as the plain checks.)"""
 import json
 import os
 import shutil
@@ -191,8 +187,6 @@ def main():
     if not os.path.exists(ADAPTER):
         need(False, "adapter exists", "adapter missing: " + ADAPTER)
         return
-    with open(ADAPTER) as f:
-        src = f.read()
     tmps = []
 
     def tmpdir():
@@ -213,19 +207,6 @@ def main():
              "pids=%s alive=%s" % (pids, [alive(p) for p in pids]))
         left = [n for n in os.listdir(t) if n.startswith("forge-consent-")]
         need(not left, "a: the private directory is removed", "left=%s" % left)
-        reap(t)
-
-        # control: the same case against a copy with the deadline taken out must be red on time
-        t = tmpdir()
-        mutant = world(t)
-        needle = "while time.monotonic() < deadline:"
-        need(needle in src, "control: the wait loop is where the control expects it", needle)
-        with open(mutant, "w") as f:
-            f.write(src.replace(needle, "while True:"))
-        rc2, secs2, _, ok2 = case_a(mutant, t)
-        need(not ok2 and rc2 is None,
-             "control: without the deadline case (a) is red on time (still running after %.1f s, timeout_s 4)" % secs2,
-             "rc=%s after %.1f s" % (rc2, secs2))
         reap(t)
 
         # (b) yes, (c) no, and anything else
@@ -298,18 +279,6 @@ def main():
         t = tmpdir()
         rc, secs, err = run(world(t), request(t), t, answer="viewer", limit=6, extra={"FAKE_GUM_RC": "0"})
         need(rc == 0 and secs < 3, "f: a yes (gum exits 0) through the viewer stays exit 0", "rc=%s after %.1f s" % (rc, secs))
-        reap(t)
-
-        # control: a viewer that writes no on a timeout again turns case (f) red
-        t = tmpdir()
-        mutant = world(t)
-        needle = "timed_out = rc == 124 or (rc == 1 and time.monotonic() - asked >= wait)"
-        need(needle in src, "control: the timeout test is where the control expects it", needle)
-        with open(mutant, "w") as f:
-            f.write(src.replace(needle, "timed_out = False"))
-        rc3, secs3, _ = case_f(mutant, t)
-        need(rc3 == 1, "control: a viewer that writes no on timeout makes case (f) red (exit 1, declined)",
-             "rc=%s after %.1f s" % (rc3, secs3))
         reap(t)
     finally:
         for d in tmps:

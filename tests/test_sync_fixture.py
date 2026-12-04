@@ -15,8 +15,6 @@ file manifest (path, type, mode, sha256); --compare DIR fails when any of them d
 
 Every scope and freeze check first seeds the stale value an in-scope run would rewrite, and each
 has a positive run beside it that does rewrite it, so none can pass by writing nothing anywhere.
---controls proves --compare can fail: a changed USER_HOOKS timeout and a changed indent in
-forge/lib.py's write_json must each turn it red.
 
 bin/forge session-start runs on a sandbox of its own (session_cases): every path its steps change
 must be in the write log forge/lib.py keeps (lib.record), a second run logs and says nothing, and a
@@ -71,16 +69,6 @@ else:  # the `from` and `to` of tests/fixtures/config/project-relocations.json
     APP, DUP, MEMAPP, OTHER, FROZEN = "app", "dup", "memapp", "other", "frozen-app"
     OLD_KEY, NEW_KEY = "/srv/toy/old-app", "/srv/toy/new-app"
 PORTAL_KEY = {"mcpServers": {"stale-portal": {"command": "stale"}}}
-# (what, the file it mutates, anchor, replacement). Keyed by file because the refactor moves each
-# anchor out of the generator: the indent row goes to forge/lib.py at S2, the timeout row to
-# forge/hooks.py at S6.
-CONTROLS = [
-    ("a USER_HOOKS timeout", os.path.join("forge", "hooks.py"), 'ref_corpus_router.py" % HOOK_DIR, 10,',
-     'ref_corpus_router.py" % HOOK_DIR, 12,'),
-    ("the write_json indent", os.path.join("forge", "lib.py"),
-     "return json.dumps(data, ensure_ascii=ensure_ascii, indent=2)",
-     "return json.dumps(data, ensure_ascii=ensure_ascii, indent=3)"),
-]
 # lib.write_text's recorder call, which the session-start control deletes.
 RECORDER = (os.path.join("forge", "lib.py"), '    record("wrote", path)\n', "")
 
@@ -651,9 +639,6 @@ def main(argv):
     check("the generator runs with no network: a loopback listener on the host is unreachable", ok, detail)
     # Before any sandbox exists: an exit from inside one left every sandbox built so far in /tmp,
     # with no 'sandbox kept:' line to say where.
-    for what, rel, old, new in (CONTROLS if "--controls" in argv else []):
-        if read(os.path.join(sandbox.FORGE, rel)).count(old) != 1:
-            sys.exit("control anchor must occur exactly once in %s: %r" % (rel, old))
     sandboxes = []
     if ok:
         sb = Sandbox()
@@ -675,18 +660,6 @@ def main(argv):
         # Passing, the message is the evidence, so it is printed too.
         results.append(("PASS" if red else "FAIL", "control: without write_text's recorder the session-start "
                         "case fails", detail if red or not mut else "it stayed green: " + detail))
-        if "--controls" in argv:
-            ref = sb.artifacts()
-            sink = lambda *a: None
-            sink.xfail = sink
-            for what, rel, old, new in CONTROLS:
-                mut = Sandbox((rel, old, new))
-                sandboxes.append(mut)
-                exercise(mut, sink)
-                msgs = compare(ref, mut.artifacts(), "the clean run")
-                # Passing, the messages are the evidence, so they are printed too.
-                results.append(("PASS" if msgs else "FAIL", "control: %s turns --compare red" % what,
-                                "\n      ".join([""] + msgs) if msgs else "--compare stayed green"))
 
     for level, name, detail in results:
         print("%-5s %s%s" % (level, name, (": " + str(detail)) if detail else ""))

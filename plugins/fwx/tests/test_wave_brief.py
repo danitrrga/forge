@@ -23,6 +23,8 @@ Red before the briefs of the resolver and the fixer existed (09.5 T52, case_agen
   FAIL: agents: the child made the briefs: child rc 1: ... AttributeError: module 'fwx.execute.brief' has no attribute 'render_agent'
   FAIL: the fixer brief names the files it may write -> missing   (the control with an empty file list)
 
+(The owner cut the inline mutants to security and data-loss invariants (kept: the task id check): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/, lib/, data/ and templates/ with one line of the code changed (`MUTANTS`, each
 line in its file exactly once), and must fail with the text in `MUTANTS`; the good code passes first. The first FAIL line of each,
 seen red:
@@ -559,69 +561,7 @@ P = "lib/fwx/execute/prepare.py"
 T = "data/executor-brief.md"
 CASES = [case_briefs, case_template, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk, case_fix_walk_steps_list, case_revert, case_agents]
 MUTANTS = [
-    ("SCOPE not checked", case_module, B, '    if not facts["files"]:', "    if False:", "the empty SCOPE is named"),
-    ("UI task refused", case_ui, B, '    if not facts["ui"]:', "    if True:", "ui task refused"),
-    ("UI reference dropped", case_ui_reference, B, '(_ui_reference(facts) if facts["ui"] else [])', "[]", "ACCEPTANCE gives the settled page's absolute path"),
-    ("settled page left relative", case_ui_reference, B, "else os.path.join(folder, m.group(0))", "else m.group(0)", "ACCEPTANCE gives the settled page's absolute path"),
-    ("no page and no waiver, no question", case_ui_reference, B, "    if not page and not waiver:", "    if False:", "ACCEPTANCE says to return status question"),
-    ("a waiver needs no screen", case_ui_reference, B, 'WAIVER = re.compile(r"^[-*\\s]*none:\\s*[^:\\s][^:]*:\\s*\\S", re.I)', 'WAIVER = re.compile(r"^[-*\\s]*none:", re.I)',
-     "ui with a bare waiver (no screen named)"),
-    ("a URL joined to the phase folder", case_ui_reference, B, '"://" in m.group(0) or os.path.isabs', "os.path.isabs", "a URL ending in .html is left as it is"),
-    ("a placeholder read as a page", case_ui_reference, B, 'if skipping or x.lstrip().startswith("<"):', "if False:", "it is not read as a page"),
-    ("brief.missing not asked", case_refused, P, "        problems += brief.missing(facts)", "        problems += []",
-     "a CONTEXT file that is not there: exit"),
-    ("empty VERIFY not refused", case_module, B, "        if not _verify(facts):", "        if False:", "a non-UI task with no tests misses"),
-    ("context file not looked for", case_refused, B, "if not os.path.exists(p)]", "if False]", "a CONTEXT file that is not there: exit"),
-    ("briefs written before the base is run", case_refused, P,
-     '    red = None if gating else _base_is_green(top, base, recipe, {part, phase}, say, cfg["project"]["check_timeout_s"], part, cfg)',
-     '    _write(made, folder)\n    red = None if gating else _base_is_green(top, base, recipe, {part, phase}, say, cfg["project"]["check_timeout_s"], part, cfg)',
-     "a red base writes no brief"),
     ("task id not checked", case_refused, P, 'if not brief.ID.match(t["id"]):', "if False:", "a task id that cannot name a file: exit"),
-    ("fields out of order", case_briefs, T, "## ACCEPTANCE\n$acceptance\n\n## VERIFY\n", "## VERIFY\n$verify\n\n## ACCEPTANCE\n$acceptance\n\n## OLD\n",
-     "the nine fields in the order of the template"),
-    ("trailers dropped", case_briefs, T, "\n$trailers", "", "SCOPE lists its file, the run and both trailers"),
-    ("a sha back in the brief", case_briefs, T, "Base: the `BASE` line of your prompt,", "Base: 0123456789abcdef0123456789abcdef01234567 (the `BASE` line of your prompt),",
-     "no sha is in the brief"),
-    ("report back under .git", case_briefs, T, "Write it as JSON to `report.json` directly in your scratch folder, not in its `tmp/` (the file-write tool is enough).",
-     "Write it as JSON to .git/fwx/reports/T1.json, with a heredoc.", "REPORT names report.json in the scratch folder"),
-    ("big task at 40 minutes", case_briefs, B, '"big": 60', '"big": 40', "T2 TIMEBOX is 60 minutes"),
-    ("every wave runs beside it", case_briefs, P, 'brief.task_facts(t, [x for x in data["tasks"] if x["wave"] == t["wave"]], ctx)',
-     'brief.task_facts(t, data["tasks"], ctx)', "SCOPE says nothing of wave 2's files"),
-    ("no referent in the header", case_template, T, "referent: pstack", "referent: none", "the header names its referent"),
-    ("shared file named in the template", case_template, T, "## CONTEXT\n$context", "## CONTEXT\nRead context.md.\n$context",
-     "it does not spell the shared files"),
-    ("UI task without its sentence", case_ui, B, 'NO_TEST = "none: a UI task carries no test; the owner walks it"', 'NO_TEST = "none"',
-     "the brief says a UI task carries no test"),
-    ("previous report left out", case_module, B, '(["- The report of the previous attempt, read it before anything else: %s" % previous] if previous else [])', "[]",
-     "a relaunch puts the previous report in CONTEXT"),
-    ("severity not checked", case_fix, B, 'if f.get("severity") not in SEVERITY:', "if False:", "a severity that is not low, medium or high: exit"),
-    ("steps list dropped", case_fix_walk_steps_list, B, "if isinstance(v, list):", "if False:", "the claim carries the steps, in order"),
-    ("walk rows not normalized", case_fix_walk, P, "    return brief.normalize(data)", "    return data", "the findings reach the brief in plan C.5's keys"),
-    ("null file allowed", case_fix_walk, B, 'if walk and f.get("file") is None:\n            found.append', 'if False:\n            found.append',
-     "a walk finding with file null: exit"),
-    ("walk keys allowed on any finding", case_fix_walk, B, "def is_walk(f):\n    return isinstance(f, dict) and bool(set(f) & set(WALK_KEYS))",
-     "def is_walk(f):\n    return isinstance(f, dict)", "a hand-written finding (no walk key) still needs an integer line"),
-    ("a repeated finding id allowed", case_fix, B, 'elif f["id"] in seen:', "elif False:", "a repeated id in --control-findings: exit"),
-    ("the plan's tasks briefed under --fix", case_fix, P, "    if fix:\n        facts = brief.fix_facts", "    if False:\n        facts = brief.fix_facts",
-     "the plan's tasks get no brief"),
-    ("revert ids not checked", case_revert, P, "    if not ids or bad:", "    if False:", "an id with a space: exit"),
-    ("revert launches", case_revert, P, "size, quick, revert is None and not gating)", "size, quick, True)", "nothing is launched, so no brief is written"),
-    ("the fixer's SCOPE lists no file", case_agents, B, r':\n" + "\n".join("- %s" % f for f in facts["files"]) +', r':\n" + "" +',
-     "the fixer brief names the files it may write -> missing"),
-    ("BASE is not the head", case_agents, B, '% (facts["head"], facts["head"])', '% ("0" * 40, "0" * 40)', "BASE is the head it was given"),
-    ("rebase not forbidden", case_agents, B, '"no rebase, no push, no PR retargets or merges", ', '"no push, no PR retargets or merges", ',
-     "FORBIDDEN bans rebase, push, PR retargets and merges"),
-    ("the resolver's Fwx-Task dropped", case_agents, B, '(["Fwx-Task: %s" % trailer] if trailer else [])', "[]", "resolver: TRAILERS carry Fwx-Task of the branch"),
-    ("a test is always asked for", case_agents, B, 'tests = not tasks or any(not t["ui"] for t in tasks)', "tests = True", "a UI-only part: no test file"),
-    ("a quoted failure keeps its lines", case_agents, B, 'def _line(text):\n    return " ".join(str(text).split())', "def _line(text):\n    return str(text)",
-     "does not make a field"),
-    ("every brief is the first of its kind", case_agents, B, "max(taken, default=0) + 1", "1", "units: the first of each kind, then the next free one"),
-    ("a fixer with no file is complete", case_agents, B, 'if len(facts["files"]) == 0:', "if False:", "a fixer with no file in its scope is named"),
-    ("the findings' files are not in scope", case_agents, B, '"the file of each finding and " if findings else ""', '""', "SCOPE adds the file of each finding"),
-    ("the findings fixer has no Fwx-Finding trailer", case_agents, B, '(["Fwx-Finding: <id>, the id of the one finding that commit fixes"] if findings else [])', "[]",
-     "the trailers are Fwx-Finding: <id> and Fwx-Run"),
-    ("every report is for the fixer's unit", case_agents, B, '% (facts["run"], facts["unit"])', '% (facts["run"], "fix-1")', "resolve: REPORT is the scratch order"),
-    ("the resolver may fix outside its merge", case_agents, B, "outside=OUTSIDE_IN_MERGE)", "outside=OUTSIDE_MAY_FIX)", "resolver: OUTSIDE says to fix nothing outside the merge"),
 ]
 
 if __name__ == "__main__":

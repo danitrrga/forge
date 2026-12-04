@@ -35,9 +35,8 @@ is exit 2 -- exit 1, stderr 'Traceback (most recent call last): ...", "FAIL c: e
 Negative controls, each a mutation made by hand, run once and not kept (the first message each produced):
   a  the generator's loop (forge/sync.py) adding a key to a project that has `profiles` -> "FAIL a: a project with `profiles`
      generates the same as one without -- output of doctor differs; projects/app/.claude/settings.local.json differs; ...".
-     The case also carries its own control, a world with that mutation in its engine copy, which must differ from the plain one
-     ("a: the control ... is seen"); aimed first at lib.projects(), which sync.py bypasses, it turned red with
-     "projects/app/.claude/settings.local.json did not differ: the comparison cannot fail ([])".
+     (The case once carried its own control, a world with that mutation in its engine copy, which had to differ from the plain one;
+     it is cut: the owner's cut of inline mutants to security and data-loss invariants.)
   b  resolve() without the `@SET` expansion -> "FAIL b: toy-b resolves to the expected lists -- got None (forge list: profile
      'toy-b' of project 'multi': unknown skill '@TOYSET' (no folder of that name in ~/.claude/skills)"
   c  the server-kind check taken out -> "FAIL c: err-kind is exit 2 -- exit 1, stderr 'Traceback (most recent call last): ..."
@@ -183,11 +182,8 @@ def case_a():
     """The generator ignores `profiles`: the same projects, with and without the field, give the same dry-run, the same
     files and the same doctor. (That a project without it is what the branch point gave is the cmp of the pull request.)"""
     with_profiles = {"profiles": {"default": "code", "offered": {"list": {}}}}
-    anchor = "        bad = lib.project_error(prof)\n"
-    loader = "        if 'profiles' in prof:\n            prof.setdefault('env', {})['PROFILES_LOADED'] = '1'\n"
     out, rows, paragraph = {}, {}, {}
-    for label, kw in (("plain", {}), ("profiles", {"extra": with_profiles}),
-                      ("mutated", {"extra": with_profiles, "mutate": ("forge/sync.py", anchor, loader + anchor)})):
+    for label, kw in (("plain", {}), ("profiles", {"extra": with_profiles})):
         w = World(["app", "plain"], **kw)
         doc = w.forge_cmd(["doctor"])
         # The doctor's `profiles` row is rightly different (SKIP without the field, PASS with it, tests/test_doctor_profiles.py), and so
@@ -214,7 +210,7 @@ def case_a():
     # generates the same as one without -- projects/app/CLAUDE.md differs". Control for the cut: it must have found the paragraph in
     # the world with the field and not in the plain one, or it removed nothing and the comparison above looked at nothing.
     check("a: the CLAUDE.md block of a project with `profiles` holds the hand-over paragraph, and a plain one does not",
-          paragraph == {"plain": False, "profiles": True, "mutated": True}, paragraph)
+          paragraph == {"plain": False, "profiles": True}, paragraph)
     # The row itself: one line in each doctor; without the field a SKIP saying it did not run, with it a PASS (a FAIL naming claude
     # where claude is not installed, as on a machine that only runs the suite).
     want = "PASS" if shutil.which("claude") else "FAIL"
@@ -224,10 +220,6 @@ def case_a():
           len(rows["profiles"]) == 1 and rows["profiles"][0].startswith(want) and "2 project(s)" in rows["profiles"][0], rows["profiles"])
     check("a: the world generated a settings.local.json to compare", "projects/app/.claude/settings.local.json" in out["plain"],
           sorted(out["plain"]))
-    # The control: a loader that adds a key when the field is there must turn the comparison red.
-    check("a: the control (a loader that adds a key to the generated settings) is seen",
-          "projects/app/.claude/settings.local.json" in differs("mutated"),
-          "projects/app/.claude/settings.local.json did not differ: the comparison cannot fail (%s)" % differs("mutated"))
 
 
 def lists_of(w, profile, project="multi"):

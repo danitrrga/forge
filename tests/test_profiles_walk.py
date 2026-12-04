@@ -24,15 +24,9 @@ theirs; the interactive turns are not metered here.
 
 NOT RUN, NOT ARMED (exit 77, never a pass): no tmux, no claude binary, no measurement token, or no Linux /proc.
 
-Controls (CONTROLS, at the end of this file; the harness is reused, each is an engine copy with one line broken, run through the same walk,
-and the walk must end in the failure named there). Seen, in one run of the file:
-  `forge new` ignores --profiles (forge/ask.py, `ans.profiles = flags.profiles` -> `[]`): the walk ends at step 1 with "FAIL 1: forge new
-      exits 0 -- exit 2"; the pane of that run shows "! forge new: nothing written, --skills @a: that is not one of the profiles of this run
-      (none: no profile is being made); --skills @b: ...". No session was started.
-  a switch keeps the old FORGE_PROFILE (forge/launch.py, the line that sets it after a switch is `env = dict(env)`): the record and the flags say
-      a, the restarted claude's environment says b, and the walk ends at step 3 with "FAIL walk stopped: timed out after 20s: the session to
-      be in profile a". A first mutant of this control, FORGE_PROFILE fixed to 'b' in session_env, did not fail the walk (the switch sets
-      the variable on its own line): "FAIL control: ... the walk ends in 'walk stopped: ...' -- failures []"; it was replaced by this one.
+Controls: the two engine copies with one line broken (`forge new` ignoring --profiles, a switch keeping the old FORGE_PROFILE) that
+each ran the whole walk again, a minute and a few cents each, are cut (the owner's cut of inline mutants to security and data-loss
+invariants: neither is one); the walk itself is the plain check.
 Not armed: no tmux, no claude executable, no measurement token, no /proc prints `NOT RUN, NOT ARMED: <what>` and exits 77 (seen for each of
 the first three). A run costs a few cents on haiku (the transcript's tokens are printed) and about a minute; wherever the checkout's store holds
 the measurement token, `forge test` runs it live.
@@ -474,40 +468,12 @@ def main():
     after = login_stat()
     say("real login file after:  %s" % (after,))
     check("the machine's login file is untouched (inode, size, mtime)", before == after, "%s -> %s" % (before, after))
-    # CONTROLS ---------------------------------------------------------------------------------------------------------
-    control(binary, token)
     if failures:
         say("%d FAIL" % len(failures))
         sandbox.cleanup()
         sys.exit(1)
     sandbox.cleanup()
     say("ok: the walk passed")
-
-
-# (what is broken, (file, the line, its replacement), the failure the walk must end in)
-CONTROLS = [
-    ("`forge new` ignores --profiles", ("forge/ask.py", "        ans.profiles = flags.profiles\n", "        ans.profiles = []\n"),
-     "1: forge new exits 0"),
-    ("a switch keeps the old FORGE_PROFILE in the restarted claude's environment, the record and the flags saying the new one",
-     ("forge/launch.py", "            env = dict(env, FORGE_PROFILE=profile)\n", "            env = dict(env)\n"),
-     "walk stopped: timed out after 20s: the session to be in profile a"),
-]
-
-
-def control(binary, token):
-    """The walk against an engine copy with one line broken must end in the failure named in CONTROLS (the first of each is kept in the
-    docstring of this file); steps after it must not have been reached for the first, and the claude it started must be gone."""
-    for what, mutate, want in CONTROLS:
-        mark = len(failures)
-        MODE[0] = "(control, expected) "
-        wk = walk(binary, token, mutate=mutate, switch_wait=20)
-        MODE[0] = ""
-        left = reap(wk)
-        mine = failures[mark:]
-        del failures[mark:]
-        say("control message (%s): %s" % (what, mine))
-        check("control: with %s the walk ends in %r" % (what, want), want in mine, "failures %s" % mine)
-        check("control: nothing was left running", not left, str(left))
 
 
 if __name__ == "__main__":

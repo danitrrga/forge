@@ -21,15 +21,9 @@ Cases (the plan's control (h), and the brief's):
 Written first and run against fe9246a (the first half, whose `forge config NAME` with no flag and a terminal is exit 2 "nothing to change"): 26 FAIL,
 the first "FAIL h: the screen run for toy-d exits 0 -- exit 2, shown 'forge config: nothing to change: give --on TYPE:NAME or --off TYPE:NAME ...'".
 Negative controls, each a text replacement in the world's copy of the engine (World(mutate=...)), run once with `python3 tests/test_configure_screen.py
-mutants` (which is expected to print these FAILs and exit 1):
-  h  the toggled row read as another (toy-d as toy-e, toy-common as toy-a) -> "FAIL h: the screen for toy-d and --off skill:toy-d --apply leave the same
-     files -- screen and flags differ: ['forge/config/projects/plain.claude.json', ...]"
-  t  selector.run() without the restore of the terminal attributes -> "FAIL t: terminal left in raw mode (selector without its restore) -- terminal left in raw mode"
-  e  screen() returning a change for a cancelled selector -> "FAIL e: Esc exits 0 and says nothing was written -- exit 0, shown ..." (the screen went on to ask [y/N])
+mutants` (which is expected to print its FAIL and exit 1). Only the one that guards the owner's files is kept (the owner's cut of inline mutants to
+security and data-loss invariants); the cases h, t, e and m stay as plain checks, each seen failing first:
   n  the question of change() answered yes without asking -> "FAIL n: n at [y/N] writes nothing -- wrote without asking: ['forge/config/projects/plain.claude.json', ...]"
-  m  every change landing on the first toggled row (after the append in screen(): flags[-1] = (flags[-1][0], flags[-1][1], flags[0][2])) passed
-     the whole suite before case m existed (no case toggled two rows); now -> "FAIL m: the screen for three rows and the three flags --apply leave the same files -- screen and
-     flags differ: ['forge/config/projects/plain.claude.json', 'forge/forge/configure.py', ...]" (the run itself exits 2, the flags collapsing on one row)
 Left out of the file comparison: the toy HOME's state folder (time of each write; checksums of files that name the world's own root).
 """
 import os
@@ -122,15 +116,14 @@ def flags_world(args):
     return w
 
 
-def case_h(mutate=None):
+def case_h():
     """The screen and the flags write the same. Rows of `plain`, in order: skills toy-a toy-b toy-c toy-common toy-d toy-e (alphabetical,
     one group: it has no extras row), then sets, servers, options."""
     for skill, downs in (("toy-d", 4), ("toy-common", 3)):
         want = flags_world(["plain", "--off", "skill:" + skill])
-        w = World(mutate)
+        w = World()
         pristine = files(w)
         code, shown, restored = run_screen(w, ["config", "plain"], DOWN * downs + SPACE + ENTER, b"y\r")
-        # Control: a screen that toggles the wrong row (the mutation above) fails with `screen and flags differ`.
         check("h: the screen run for %s exits 0" % skill, code == 0, "exit %d, shown %r" % (code, shown))
         check("h: the screen run for %s wrote something (looking at nothing is a failure)" % skill, files(w) != pristine, "the world did not change; shown %r" % shown)
         got, expect = files(w), files(want)
@@ -142,8 +135,8 @@ def case_h(mutate=None):
         sandbox.rmtree(want.root)
 
 
-def case_e(mutate=None):
-    w = World(mutate)
+def case_e():
+    w = World()
     before = files(w)
     for label, keys in (("Esc", DOWN + SPACE + ESC), ("Ctrl-C", DOWN + SPACE + CTRL_C)):
         code, shown, restored = run_screen(w, ["config", "plain"], keys)
@@ -174,17 +167,16 @@ def case_n(mutate=None):
     sandbox.rmtree(w.root)
 
 
-def case_m(mutate=None):
+def case_m():
     """Rows of `plain`: skills 0-5 (toy-d is 4), sets SOLO 6 and TOYSET 7, servers toy-echo 8 and toy-two 9, options ui 10 and command_guard 11. One run toggles
     toy-d (off), toy-two (not listed: on) and command_guard (off: on), one row of each kind."""
     args = ["plain", "--off", "skill:toy-d", "--on", "server:toy-two", "--on", "option:command_guard"]
     want = flags_world(args)
-    w = World(mutate)
+    w = World()
     pristine = files(w)
     keys = DOWN * 4 + SPACE + DOWN * 5 + SPACE + DOWN * 2 + SPACE + ENTER
     code, shown, restored = run_screen(w, ["config", "plain"], keys, b"y\r")
     flat = " ".join(shown.split())
-    # Control: every change landing on the first toggled row (the mutation above) fails with `screen and flags differ`.
     check("m: the three-row screen run exits 0", code == 0, "exit %d, shown %r" % (code, shown))
     check("m: it wrote something (looking at nothing is a failure)", files(w) != pristine, "the world did not change; shown %r" % shown)
     got, expect = files(w), files(want)
@@ -238,14 +230,6 @@ def case_p():
     sandbox.rmtree(wf.root)
 
 
-def case_terminal(mutate):
-    """A selector that does not restore the terminal is seen failing: the first h run, with the mutation, reports it."""
-    w = World(mutate)
-    code, shown, restored = run_screen(w, ["config", "plain"], ESC)
-    check("t: terminal left in raw mode (selector without its restore)", restored, "terminal left in raw mode")
-    sandbox.rmtree(w.root)
-
-
 def attempt(fn, *args):
     try:
         fn(*args)
@@ -255,16 +239,8 @@ def attempt(fn, *args):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    if mode == "mutants":  # the controls: each is expected to print its FAIL
-        wrong_row = ("forge/configure.py", "        typ, _, item = row.partition(\":\")\n",
-                     "        typ, _, item = row.partition(\":\")\n        item = {\"toy-d\": \"toy-e\", \"toy-common\": \"toy-a\"}.get(item, item)\n")
-        attempt(case_h, wrong_row)
-        attempt(case_terminal, ("forge/selector.py", "termios.tcsetattr(fd_in, termios.TCSADRAIN, before)", "pass"))
-        attempt(case_e, ("forge/configure.py", "    if got is None:\n        return None\n", "    if got is None:\n        return [(\"off\", \"skill\", \"toy-d\")]\n"))
+    if mode == "mutants":  # the control: it is expected to print its FAIL
         attempt(case_n, ("forge/configure.py", "go = _ask(\"write these changes? [y/N] \")", "go = True"))
-        first_row = ("forge/configure.py", "            flags.append((\"on\" if now else \"off\", typ, item))\n",
-                     "            flags.append((\"on\" if now else \"off\", typ, item))\n            flags[-1] = (flags[-1][0], flags[-1][1], flags[0][2])\n")
-        attempt(case_m, first_row)
     else:
         for fn in (case_h, case_e, case_m, case_n, case_r, case_p):
             attempt(fn)
