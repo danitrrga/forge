@@ -50,8 +50,8 @@ MUTANTS = {
     "drop KEYRING_DUMP check":
         ("if KEYRING_DUMP.search(low) and not REDIRECT_TO_FILE.search(cmd):", "if False:"),
     "drop PROTECTED_FILES check (Read/Write/Edit)":
-        # Rewritten in forge: the loop also takes the config's secret_paths.
-        ("            for pat in PROTECTED_FILES + secrets:\n                if re.search(pat, p):\n                    deny(",
+        # Rewritten in forge: the loop also takes the config's secret_paths and resolves realpath (H4).
+        ("            for pat in PROTECTED_FILES + secrets:\n                if re.search(pat, p) or re.search(pat, real):\n                    deny(",
          "            for pat in PROTECTED_FILES + secrets:\n                if False:\n                    deny("),
     "drop harness write block":
         ("            if harness_write(pcmd):", "            if False:"),
@@ -113,7 +113,7 @@ MUTANTS = {
     "prose split ignores pipes (gh pr list | sh -c '...' passes)":
         ('PROSE_SEP = re.compile(r"&&|\\|\\||[;&|\\n]")', 'PROSE_SEP = re.compile(r"&&|\\|\\||[;\\n]")'),
     "script heredocs treated as prose (cat > run.sh <<EOF passes)":
-        (r'[^\s;&|<>`()]+\.(?:md|txt|rst)\s*" + _DELIM', r'[^\s;&|<>`()]+\s*" + _DELIM'),
+        (r'r"cat\s*>>?\s*(?P<t>[^\s;&|<>`()]+)\s*" + _DELIM', r'r"cat\s*>>?\s*[^\s;&|<>`()]+\s*" + _DELIM'),
     "unquoted prose heredocs lose their substitutions":
         ('            if not quoted and ("$(" in body', '            if False and ("$(" in body'),
     "a prose heredoc line may carry another command before the idiom":
@@ -157,7 +157,7 @@ MUTANTS = {
     "no prose stripping (commit messages block)":
         ("            pcmd = strip_prose(cmd)", "            pcmd = cmd"),
     "every mention of hooksPath counts as a set (over-block)":
-        ('    if "hookspath" in low and hookspath_set(cmd):', '    if "hookspath" in low:'),
+        ('    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):', '    if "hookspath" in low.translate(_UNQUOTE):'),
     "git config core.hooksPath <value> not seen":
         ("            if after or \"xargs\" in wrappers:\n                return True", "            pass"),
     "drop -c core.hooksPath= and GIT_CONFIG_* env":
@@ -165,7 +165,7 @@ MUTANTS = {
     "drop .git/config from the harness paths":
         ('    r"|(?:^|/)\\.git/config$"\n', ""),
     "drop interpreter heredocs":
-        ("+ [m.group(2) for m in HEREDOC_CODE.finditer(cmd)]", ""),
+        ("+ list(heredoc_code(cmd))", ""),
     "drop pipe split in harness writes":
         ("        for part in split_pipes(seg):", "        for part in [seg]:"),
     "harness scope: any path counts, scratch copies too (over-block)":
@@ -400,7 +400,7 @@ MUTANTS = {
     "8e. every later command leaves the written file alone":
         ("        if words and (words[0] in LEAVES_FILE or", "        if words and (True or"),
     "8e. git add reads the written file back (over-block)":
-        ('(words[0] == "git" and git_subcommand(words[1:])[1][:1] == ["add"])', "False"),
+        ('        if sub[:1] == ["add"]:\n            return True\n', '        if False:\n            return True\n'),
     "8e. text fed to grep is code (over-block)":
         ('    re.compile(_LEAD + r"(?:grep|rg)\\b" + _PLAIN + _DELIM),\n', ""),
     "8e. a file of any kind is code (over-block)":
@@ -445,9 +445,9 @@ MUTANTS = {
     "10. a later command of a pipe is not a command (ls | LEFTHOOK_BIN=/bin/true git commit passes)":
         ("    for seg in pieces(text):\n        words = split_words(REDIRECTION", "    for seg in segments(text):\n        words = split_words(REDIRECTION"),
     "10. LEFTHOOK_BIN refused wherever it is named (unset, grep and echo refused)":
-        ('    if "hookspath" in low and hookspath_set(cmd):\n        return "overriding',
+        ('    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):\n        return "overriding',
          '    if "lefthook_bin" in low:\n        return "LEFTHOOK_BIN chooses the hooks binary"\n'
-         '    if "hookspath" in low and hookspath_set(cmd):\n        return "overriding'),
+         '    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):\n        return "overriding'),
     "11. a pipe's later command read as the value (git config core.hooksPath | head -1 refused)":
         ("        for stage in pipeline(seg):", "        for stage in [seg]:"),
     "11. a setter inside sh -c / eval is not looked for":
@@ -854,7 +854,7 @@ MUTANTS = {
     "git commit -n: only a command named git exactly is git":
         ('    if len(words) < 2 or os.path.basename(words[0]) != "git":', '    if len(words) < 2 or words[0] != "git":'),
     "pipe into a shell: core.hooksPath in its input is not looked for":
-        ('        if any("hookspath" in before.lower() for before in piped_shell_inputs(seg)):', "        if False:"),
+        ('        if any("hookspath" in before.lower().translate(_UNQUOTE) for before in piped_shell_inputs(seg)):', "        if False:"),
     "pipe into a shell: a harness path in its input is not looked for":
         ("        if any(names_harness(before) for seg in cut for before in piped_shell_inputs(seg)):", "        if False:"),
     "pipe into a shell: sh script.sh reads its input too":
@@ -943,6 +943,36 @@ MUTANTS = {
          "    return bool(re.search(r\"\\$\\(|`|<\", seg))\n    rest, last = [], 0\n    for a, b in _quoted_spans(seg):\n        rest.append(seg[last:a])\n"),
     "fp: a substitution inside double quotes reads nothing":
         ("        if seg[a] == '\"':\n", "        if False:\n"),
+    # PR-S1 security council fixes (C1, C2, H1, H2, H4).
+    "SHOWS_FILE ignores pipes and redirects":
+        ("and not SHOWS_PIPE_OR_REDIRECT.search(seg):", "and True:"),
+    "prose-extension heredoc never checked by runs_later":
+        ('        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):',
+         '        if m.groupdict().get("t") and not m.group("t").lower().endswith(PROSE_EXT) and runs_later(m.group("t"), lines[end + 1:]):'),
+    "PY heredoc blanked whatever its command word":
+        ("        if not _is_python_cmd(text, m):\n            continue\n", ""),
+    "inert_command ignores substitutions":
+        ("    while SUBSTITUTES.search(clean):\n", "    while False:\n"),
+    "file-list flags inert":
+        ("    if _reads_file_list(cmd, args):\n        return False\n", ""),
+    "git global -c/--config-env not read":
+        ('                if any(o.startswith(("core.hookspath", "-ccore.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
+    "protected-file check skips the resolved path":
+        ("if re.search(pat, p) or re.search(pat, real):", "if re.search(pat, p):"),
+    "SHOWS_PIPE_OR_REDIRECT ignores process substitution":
+        ('SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(|<\\(")', 'SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(")'),
+    "SHOWS_FILE allows rg --pre":
+        ('            if not (words[0] == "rg" and any(a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")) for a in words[1:])):', '            if True:'),
+    "PY_HEREDOC gap crosses (":
+        ('r"[^;&|<>`(\\n])*?', 'r"[^;&|<>`\\n])*?'),
+    "PY_RUNNERS accepts any launched program":
+        ('    return bool(PY_COMMAND.match(os.path.basename(words[i]).lower()))', '    return True'),
+    "PY_RUNNERS value flag treated as boolean":
+        ('        if a in PY_RUNNER_VALUE_OPTS:\n            i += 2\n', '        if a in PY_RUNNER_VALUE_OPTS:\n            i += 1\n'),
+    "hookspath top prefilter ignores shell quoting":
+        ('if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):', 'if "hookspath" in low and hookspath_set(cmd):'),
+    "hookspath stage prefilter ignores shell quoting":
+        ('if "hookspath" not in stage.lower().translate(_UNQUOTE):', 'if "hookspath" not in stage.lower():'),
 }
 # A mutant no realistic command tells apart from the real guard: bash also reads an
 # unterminated heredoc to the end, so nothing after it runs either way. The backslash-

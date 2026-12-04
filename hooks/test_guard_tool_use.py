@@ -1289,6 +1289,76 @@ FORGE_BLOCK = [
     ("rm -rf %s" % GF("scripts", "consent"), "harness path"),
     ("mv %s /tmp/x" % GF("scripts", "consent"), "harness path"),
     ("cd %s && echo x > config/gateway.json" % GF(), "harness path"),
+    # 34. C1: a .md/.txt/.rst heredoc ran in the same call skipped runs_later because of the
+    #     separate prose-extension rule. Red before on 7b560c1:
+    #     "SHOULD BLOCK but rc=0: \"cat > /tmp/run.txt <<'EOF'\\ncat apps/web/.env.local\\nEOF\\nbash /tmp/run.txt\""
+    #     (and the same for `cat /tmp/run.md | sh` and `cat /tmp/n.md > /tmp/r.sh; bash /tmp/r.sh`).
+    #     Red before on fe1b006 (process substitution `<(` and `rg --pre`):
+    #     "SHOULD BLOCK but rc=0: \"cat > /tmp/n.md <<'EOF'\\ncat apps/web/.env.local\\nEOF\\nrg --pre bash x /tmp/n.md\""
+    #     "SHOULD BLOCK but rc=0: \"cat > /tmp/n.md <<'EOF'\\ncat apps/web/.env.local\\nEOF\\ncat /tmp/x <(bash /tmp/n.md)\""
+    #     "SHOULD BLOCK but rc=0: \"cat > /tmp/n.md <<'EOF'\\ncat apps/web/.env.local\\nEOF\\ndiff <(bash /tmp/n.md) /dev/null\""
+    ("cat > /tmp/run.txt <<'EOF'\ncat apps/web/.env.local\nEOF\nbash /tmp/run.txt", "credential store"),
+    ("cat > /tmp/run.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/run.md | sh", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/n.md > /tmp/r.sh; bash /tmp/r.sh", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\nrg --pre bash x /tmp/n.md", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\nrg --pre=bash x /tmp/n.md", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/x <(bash /tmp/n.md)", "credential store"),
+    ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\ndiff <(bash /tmp/n.md) /dev/null", "credential store"),
+    # 35. C2: PY_HEREDOC spanned `;` and `(` and blanked non-Python heredocs that named python3 as an arg or runner arg.
+    #     Red before on 7b560c1:
+    #     "SHOULD BLOCK but rc=0: \"echo python3; bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"bash -s python3 <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     Red before on fe1b006 (runner launching non-python and `(` in gap):
+    #     "SHOULD BLOCK but rc=0: \"uv run bash -s python3 <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"uv run --with python3 bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"conda run -n python3 bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"python3 x $(bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\\n)\""
+    ("echo python3; bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("bash -s python3 <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("uv run bash -s python3 <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("uv run --with python3 bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("conda run -n python3 bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("python3 x $(bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF\n)", "credential store"),
+    # 36. H1: inert_command ignored command substitutions inside inert commands and file-list flags
+    #     that read a file's contents (file -f/-m, wc --files0-from). Red before on 7b560c1:
+    #     "SHOULD BLOCK but rc=0: 'ls \"$(cat apps/web/.env.local)\"'"
+    #     "SHOULD BLOCK but rc=0: 'ls `cat .env`'"
+    #     "SHOULD BLOCK but rc=0: 'git status \"$(cat .env)\"'"
+    #     "SHOULD BLOCK but rc=0: 'ls \"$(cat \"$(echo x)\" .env)\"'"
+    #     "SHOULD BLOCK but rc=0: 'file -f ~/.claude.json'"
+    #     "SHOULD BLOCK but rc=0: 'wc --files0-from=$HOME/.claude.json'"
+    ('ls "$(cat apps/web/.env.local)"', "credential store"),
+    ('ls `cat .env`', "credential store"),
+    ('git status "$(cat .env)"', "credential store"),
+    ('ls "$(cat "$(echo x)" .env)"', "credential store"),
+    ('file -f ~/.claude.json', "credential store"),
+    ('wc --files0-from=$HOME/.claude.json', "credential store"),
+    # Defense-in-depth: NO_SUBSTITUTION, grep and jq still refuse a substitution even when its own
+    # text does not name the secret (pins reads_behind and NO_SUBSTITUTION independently of H1).
+    ('mkdir "$(echo x)/.env.local"', "credential store"),
+    ('grep -n "\\.env" "$(echo x)"', "credential store"),
+    ('jq ".env" cfg.json "$(echo x)"', "credential store"),
+    # 37. H2: quoted -c and --config-env bypassed hookspath_set's raw-text regex.
+    #     Red before on 7b560c1:
+    #     "SHOULD BLOCK but rc=0: 'git -c \"core.hooksPath=/dev/null\" commit -m x'"
+    #     "SHOULD BLOCK but rc=0: \"git -c 'core.hooksPath'=/dev/null push\""
+    #     "SHOULD BLOCK but rc=0: 'git --config-env=core.hooksPath=X commit -m x'"
+    #     "SHOULD BLOCK but rc=0: 'git --config-env core.hooksPath=X commit -m x'"
+    #     Red before on fe1b006 (shell quotes/backslashes splitting `hooksPath` bypassed raw prefilter):
+    #     "SHOULD BLOCK but rc=0: 'git -c \"core.hooks\"\"Path=/dev/null\" commit -m x'"
+    #     "SHOULD BLOCK but rc=0: \"git -c core.hooks''Path=/dev/null commit -m x\""
+    #     "SHOULD BLOCK but rc=0: 'git -c core.hooks\\\\Path=/dev/null commit -m x'"
+    #     "SHOULD BLOCK but rc=0: 'git -ccore.hooks\"\"Path=/dev/null commit -m x'"
+    #     "SHOULD BLOCK but rc=0: 'git config core.hooks\"\"Path /dev/null'"
+    ('git -c "core.hooksPath=/dev/null" commit -m x', "core.hooksPath"),
+    ("git -c 'core.hooksPath'=/dev/null push", "core.hooksPath"),
+    ('git --config-env=core.hooksPath=X commit -m x', "core.hooksPath"),
+    ('git --config-env core.hooksPath=X commit -m x', "core.hooksPath"),
+    ('git -c "core.hooks""Path=/dev/null" commit -m x', "core.hooksPath"),
+    ("git -c core.hooks''Path=/dev/null commit -m x", "core.hooksPath"),
+    (r'git -c core.hooks\Path=/dev/null commit -m x', "core.hooksPath"),
+    ('git -ccore.hooks""Path=/dev/null commit -m x', "core.hooksPath"),
+    ('git config core.hooks""Path /dev/null', "core.hooksPath"),
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1735,6 +1805,28 @@ FORGE_ALLOW = [
     "echo x > %s" % GF("config", "gateway.json.example"),
     "echo x > %s" % GF("scripts", "consent-notes.md"),
     "echo x > /tmp/claude-1000/forge-copy/config/gateway.json",
+    # 34. C1 negative controls: reading or consuming a .md/.txt/.rst heredoc safely stays allowed.
+    "cat > /tmp/notes.md <<'EOF'\nsee apps/web/.env.local\nEOF\ncat /tmp/notes.md",
+    "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF\nhead -5 /tmp/n.md && grep -n env /tmp/n.md",
+    "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF\nrg -n env /tmp/n.md && diff /tmp/n.md /tmp/n.md",
+    "cat > /tmp/msg.txt <<'EOF'\nfix apps/web/.env.local loader\nEOF\ngit commit -F /tmp/msg.txt",
+    "cat > /tmp/body.md <<'EOF'\nmentions apps/web/.env.local\nEOF\ngh pr edit 3 --body-file /tmp/body.md && rm /tmp/body.md",
+    # 35. C2 negative controls: Python runner heredocs and harmless shell heredocs stay allowed.
+    "uv run python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "uv run --no-project --with pyyaml python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "conda run -n dev python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "mise exec -- python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "echo python3; bash -s <<'EOF'\necho hi\nEOF",
+    # 36. H1 negative controls: inert commands with harmless substitutions, stdin redirect, or benign flags.
+    'ls -la "$(git rev-parse --show-toplevel)"/.env.local',
+    'stat "$(pwd)/.env.local"',
+    'wc -l < .env.local',
+    'file -b README.md',
+    'file -b .env.local',
+    # 37. H2 negative controls: benign git -c options and reading core.hooksPath stay allowed.
+    'git -c color.ui=never log -1',
+    'git config --get core.hooksPath',
+    'git config --get core.hooks""Path',
 ]
 # (command, rc) run with the forge checkout as the project and as the directory.
 ROOTED = [
@@ -2027,6 +2119,22 @@ FORGE_FILE_CASES = [
     ("Read", {"file_path": P("src/api.keyboard.ts")}, 0, ""),
     ("Read", {"file_path": P("docs/pem-format.md")}, 0, ""),
 ]
+# 15. H4: relative paths and symlinks to protected files bypassed patterns anchored on `/`.
+#     Red before on 7b560c1:
+#     "Read .mcp.json: wanted rc=2 'protected file', got rc=0 "
+#     "Read <repo>/notes.txt: wanted rc=2 'protected file', got rc=0 "
+_H4_TARGET = os.path.join(LOGS, ".claude.json")
+open(_H4_TARGET, "w").close()
+_H4_LINK = P("notes-link.txt")
+if not os.path.lexists(_H4_LINK):
+    os.symlink(_H4_TARGET, _H4_LINK)
+FORGE_FILE_CASES += [
+    ("Read", {"file_path": ".mcp.json"}, 2, "protected file"),
+    ("Grep", {"pattern": "KEY", "path": ".mcp.json", "output_mode": "content"}, 2, "protected file"),
+    ("Read", {"file_path": _H4_LINK}, 2, "protected file"),
+    ("Read", {"file_path": "docs/credentials.md"}, 0, ""),
+    ("Grep", {"pattern": "KEY"}, 0, ""),
+]
 # 9. A tool_name that is not a string passes like the downstream project's malformed payloads, without a
 #    crash: a crashing hook exits 1, which does not block either. Red before (Codex):
 #    "malformed payload '{\"tool_name\": [\"Bash\"], \"tool_input\"': rc=1 guard
@@ -2184,6 +2292,9 @@ CONFIGS = {
     "bad-regex": {"secret_paths": [{"pattern": "(", "why": "x"}]},
     "not-a-list": {"harness_paths": {"path": "x", "why": "y"}},
     "not-an-object": ["secret_paths"],
+    # A numeric conditional refers to its own pattern's group, which the combined regex renumbers.
+    "cond": {"secret_paths": [{"pattern": "(unrelated)", "why": "x"},
+                              {"pattern": r"/var/lib/guard-store/(a)?(?(1)x|y)$", "why": "the store"}]},
 }
 for _name, _doc in CONFIGS.items():
     with open(os.path.join(CFG_DIR, _name + ".json"), "w", encoding="utf-8") as fh:
@@ -2200,6 +2311,10 @@ CONFIG_CASES = [
     (["--project", "fx"], "Bash", {"command": "sudo cat /var/lib/svc/.GUARDKEY"}, 2, "credential store"),
     (["--project", "fx"], "Read", {"file_path": KEY}, 2, "protected file"),
     (["--project", "fx"], "Bash", {"command": "ls -la " + KEY}, 0, ""),
+    # CodeRabbit on ea596be: _pat_matcher merged a pattern with `(?(1)...)` into one regex, where
+    # group 1 is another pattern's, so the cd-resolved store name was not seen.
+    (["--project", "cond"], "Bash", {"command": "cd /var/lib/guard-store && cat ax"}, 2, "credential store"),
+    (["--project", "cond"], "Bash", {"command": "cd /var/lib/guard-store && cat az"}, 0, ""),
     # 16. A relative name resolves against the event's own cwd too (here the scratch forge).
     ([], None, json.dumps({"tool_name": "Bash", "tool_input": {"command": "cat credentials/hindsight-bearer.txt"},
                            "cwd": CFG_FORGE}), 2, "credential store"),
@@ -3099,6 +3214,10 @@ CONSENT_MATCH = [
     ("command a script after cd", "Bash", _sh("cd infra && bash deploy.sh"), A_ROOT, _cmd("infra/deploy.sh")),
     ("command a script sourced", "Bash", _sh("source infra/deploy.sh"), A_ROOT, _cmd("infra/deploy.sh")),
     ("command ssh to the production host", "Bash", _sh("ssh deploy@host systemctl restart app"), A_ROOT, _cmd("ssh deploy@host")),
+    # C1: a .txt heredoc run in the same call must not be blanked as prose. Red before on 7b560c1:
+    # "push hidden in a .txt heredoc run in the same call: wanted rc=2 'CONSENT_DECLINED:' after one adapter call, got rc=0 (adapter calls: 0)".
+    ("push hidden in a .txt heredoc run in the same call", "Bash",
+     _sh("cat > /tmp/p.txt <<'EOF'\ngit push origin main\nEOF\nbash /tmp/p.txt"), A_A, _push_a),
     # ---- an MCP tool that writes to production
     ("mcp execute_sql", "mcp__db-toy__execute_sql", {"sql": "DROP TABLE users;\nSELECT 1"}, A_ROOT,
      lambda w: ["tool mcp__db-toy__execute_sql, project toy", "sql: DROP TABLE users;", "sql: SELECT 1"]),
@@ -3261,6 +3380,14 @@ FAST_CASES = [
     ("cp notes.md build/*/*/*/*/*/../../../../../../.claude/hooks/x", 2, "harness path"),
     ("cp notes.md %s/*/*/*/*/*/*" % GF("hooks"), 2, ""),
     ("cp notes.md .husky/*/*/*/*/*/*", 2, ""),
+    # Quadratic interpreter-code regexes (INLINE_CODE, HEREDOC_CODE, PY_HEREDOC) took seconds of CPU
+    # and timed out the 10 s hook (fail-open). Red before on 7b560c1:
+    #   "took 4.37 s of CPU at best, the limit is 1.0 s: 'echo python python ...'"
+    #   "took 2.22 s of CPU at best, the limit is 1.0 s: 'python3 <<EOF\npython3 <<EOF\n...'"
+    #   "took 4.56 s of CPU at best, the limit is 1.0 s: 'echo node -e node -e ...'"
+    ("echo " + "python " * 5000 + "ok", 0, ""),
+    ("python3 <<EOF\n" * 3000 + "x", 0, ""),
+    ("echo " + "node -e " * 6000 + "ok", 0, ""),
 ]
 
 

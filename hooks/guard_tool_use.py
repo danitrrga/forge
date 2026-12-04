@@ -25,7 +25,9 @@ does close, and the ones it does not are listed there too.
 Every check always ENFORCES. There is no off switch inside a tool call: the project turns
 the guard off, and a command it refuses that the user wants run, the user runs himself.
 """
+import bisect
 import datetime
+import functools
 import glob
 import hashlib
 import io
@@ -235,6 +237,12 @@ INERT_GIT = {"check-ignore", "ls-files", "status", "rm"}
 RELOCATE_COMMANDS = {"mv", "cp", "ln", "rsync", "install"}
 NO_SUBSTITUTION = {"cd", "pushd", "mkdir"}
 SUBSTITUTES = re.compile(r"\$\(|`|<\(")
+# Innermost command/process substitution: no nested parens or backticks inside, so a loop peels
+# nested substitutions inside-out (`ls "$(cat "$(echo x)" .env)"`).
+INNER_SUBST = re.compile(r"(?:\$|<)\(([^()`]*)\)|`([^`$()]*)`")
+# Options that read a list of filenames or magic definitions from a file, printing its contents or
+# parsing error lines back to stdout even on otherwise-inert metadata commands (wc, du, file).
+FILE_LIST_LONG = ("--files0-from", "--files-from", "--fromfile", "--magic-file")
 # awk's program, in the single quotes the shell leaves alone: its $6 is a field, not an
 # argument (that replay: `ls -l ~/.claude.json | awk '{print $6}'` was refused).
 AWK_PROGRAM = re.compile(r"(\b[gmn]?awk\s+(?:-\S+\s+)*)('[^']*')")
@@ -260,14 +268,12 @@ _WORD = r"[^\s'\"`$()<>*?\[\]{}\\;&|]+"
 ONE_WORD_MESSAGE = re.compile(
     r"^(\s*git\s+commit(?:\s+(?:-[aqsv]+|--(?:amend|no-edit|all|quiet|signoff|allow-empty|verbose)))*"
     r"\s+(?:-m|--message)\s+)(?:%s|'%s'|\"%s\")(?=\s|$)" % (_WORD, _WORD, _WORD))
-# A heredoc body is prose only when the whole line that opens it is one of three idioms,
+# A heredoc body is prose only when the whole line that opens it is one of four idioms,
 # with nothing else on the line: a commit or PR message through `"$(cat <<'EOF'` or
-# `-F - <<'EOF'` (in forge also with a pathspec after the `-`), or a notes file written with
-# `cat > notes.md <<'EOF'`. A heredoc fed to anything else (`git commit -am x && python3 -
-# <<'EOF'`) is code and stays checked, and so does one written to a script (`cat > run.sh
-# <<'EOF'`), which the next command may run. forge adds two, from the replay of one project's commands:
-# text fed to grep or rg, and a file of any other kind that nothing later in
-# the same call runs, reads back or names in a glob (runs_later).
+# `-F - <<'EOF'` (in forge also with a pathspec after the `-`), text fed to grep or rg, or
+# a file written with `cat > path <<'EOF'` that nothing later in the same call runs, reads
+# into a pipe or redirect, or names in a glob (runs_later). A heredoc fed to anything else
+# (`git commit -am x && python3 - <<'EOF'`) is code and stays checked.
 # Commands before the idiom stay in the checked text; only the body is blanked. They may
 # not contain a `<` (another heredoc whose body would be swallowed) and must end in && or ;.
 _LEAD = r"^(?P<lead>(?:[^<\n]*?(?:&&|;))?)\s*"
@@ -278,27 +284,49 @@ _DELIM = r"<<-?\s*(?P<q>['\"]?)(?P<d>\w+)(?P=q)\s*$"
 PROSE_HEREDOC = [
     re.compile(_LEAD + _VERB + _PLAIN + r"\"\$\(cat\s*" + _DELIM),
     re.compile(_LEAD + _VERB + _PLAIN + r"(?:-F|--file)\s*-(?=\s|<)" + _PLAIN + _DELIM),
-    re.compile(_LEAD + r"cat\s*>>?\s*[^\s;&|<>`()]+\.(?:md|txt|rst)\s*" + _DELIM),
     re.compile(_LEAD + r"(?:grep|rg)\b" + _PLAIN + _DELIM),
     re.compile(_LEAD + r"cat\s*>>?\s*(?P<t>[^\s;&|<>`()]+)\s*" + _DELIM),
 ]
+PROSE_EXT = (".md", ".txt", ".rst")
 # What a later command may do to a file a heredoc wrote without running or reading it.
-LEAVES_FILE = {"chmod", "ls", "stat", "ln", "wc", "file"}
+LEAVES_FILE = {"chmod", "ls", "stat", "ln", "wc", "file", "rm"}
+# What a later command may use to display a prose file (.md/.txt/.rst) without executing it.
+SHOWS_FILE = {"cat", "head", "tail", "less", "grep", "rg", "diff"}
+SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\$\(|<\(")
 # Files a shell runs by itself in every later call, so writing one is running it.
 SHELL_STARTUP = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zshenv",
                  ".zprofile", ".zlogin", "config.fish", ".envrc"}
 
 
+def _consumes_prose_file(words):
+    """True when words is git add, git commit/tag with -F/--file, or gh pr/issue with --body-file."""
+    if words[0] == "git":
+        sub = git_subcommand(words[1:])[1]
+        if sub[:1] == ["add"]:
+            return True
+        if sub[:1] in (["commit"], ["tag"]):
+            return any(a in ("-F", "--file") or a.startswith(("-F", "--file=")) for a in sub[1:])
+    if words[0] == "gh" and words[1:2] in (["pr"], ["issue"]):
+        return any(a == "--body-file" or a.startswith("--body-file=") for a in words[2:])
+    return False
+
+
 def runs_later(target, rest):
     """True when a command after the heredoc may run or read the file it wrote: it names the
-    file, or holds a glob that might, and is not chmod, ls, stat, ln, wc, file or git add."""
+    file, or holds a glob that might, and is not in LEAVES_FILE, git add, a message-file
+    consumer (git commit|tag -F, gh pr|issue --body-file), or a plain viewer of a .md/.txt/.rst
+    file with no pipe, redirect or substitution."""
     name = os.path.basename(target.strip("'\""))
     if name in SHELL_STARTUP:
         return True
+    prose = name.lower().endswith(PROSE_EXT)
     for seg in SEGMENT_SPLIT.split("\n".join(rest)):
         words = strip_prefix(split_words(seg) or [])
-        if words and (words[0] in LEAVES_FILE or (words[0] == "git" and git_subcommand(words[1:])[1][:1] == ["add"])):
+        if words and (words[0] in LEAVES_FILE or _consumes_prose_file(words)):
             continue
+        if prose and words and words[0] in SHOWS_FILE and not SHOWS_PIPE_OR_REDIRECT.search(seg):
+            if not (words[0] == "rg" and any(a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")) for a in words[1:])):
+                continue
         if not name or name in seg or GLOB.search(seg):
             return True
     return False
@@ -343,16 +371,78 @@ def _prose_heredocs(cmd):
 # of `.env.local` in that prose was blocked as a read. A bare
 # literal such as `open('.env.local')` has no space in it and stays checked. So does the
 # whole script when it can start a process: then a string may be a shell command.
-PY_HEREDOC = re.compile(r"(?:^|[\s;&|(])python3?\b[^\n]*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
+# The gap stops at the next python word (linear time) and cannot cross shell separators,
+# redirects, subshells, backticks or newlines (`;&|<>`(\n`), so `echo python3; bash -s <<'EOF'`
+# and `python3 x $(bash -s <<'EOF'...)` never treat a later shell heredoc as Python.
+_PY_START = r"(?:^|[\s;&|(])python3?\b"
+_NOT_NEXT_PY = r"(?:(?![\s;&|(]python3?\b)"
+PY_HEREDOC = re.compile(_PY_START + _NOT_NEXT_PY + r"[^;&|<>`(\n])*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
+# Runners allowed to own a Python heredoc when the program they launch is python, mapped to
+# their required runner subcommands (empty tuple when the tool follows the runner directly).
+PY_RUNNERS = {
+    "uv": ("run",), "uvx": (), "poetry": ("run",), "pipenv": ("run",), "pdm": ("run",),
+    "rye": ("run",), "hatch": ("run",), "conda": ("run",), "pixi": ("run",), "mise": ("exec", "x", "run"),
+}
+PY_RUNNER_VALUE_OPTS = {
+    "-n", "--name", "-p", "--prefix", "--python", "-e", "--env", "--environment",
+    "-w", "--with", "--with-editable", "--with-requirements", "--from",
+    "-C", "--directory", "--project", "--group", "--extra", "--package", "--manifest-path", "--cwd",
+}
+PY_RUNNER_BOOL_OPTS = {
+    "-q", "--quiet", "-v", "--verbose", "--frozen", "--locked", "--offline", "--isolated",
+    "--no-project", "--no-sync", "--no-dev", "--no-editable", "--no-config", "--active",
+    "--no-capture-output", "--live-stream", "--all-extras", "--all-groups", "--all-packages",
+}
+PY_COMMAND = re.compile(r"^python3?(?:\.\d+)?$")
 # `compile` is left out: it only builds code, and `re.compile` is in most editing scripts.
 SPAWNS = {"subprocess", "system", "popen", "Popen", "eval", "pty", "__import__",
           "importlib", "getattr", "runpy", "ctypes", "startfile", "sh", "plumbum"}
+
+
+def _is_python_cmd(text, m):
+    """True when the command owning the heredoc matched by m is python or a Python runner
+    launching python."""
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    opener = text.find("<<", m.start(), m.end())
+    seg = STAGE_SPLIT.split(text[line_start:opener])[-1]
+    words = strip_prefix(ungroup(split_words(seg) or []))
+    if not words:
+        return False
+    cmd = os.path.basename(words[0]).lower()
+    if PY_COMMAND.match(cmd):
+        return True
+    if cmd not in PY_RUNNERS:
+        return False
+    subs, need_sub, i = PY_RUNNERS[cmd], bool(PY_RUNNERS[cmd]), 1
+    while i < len(words):
+        a = words[i]
+        if a == "--":
+            i += 1
+            break
+        if a in PY_RUNNER_VALUE_OPTS:
+            i += 2
+            continue
+        if a in PY_RUNNER_BOOL_OPTS or (a.startswith("-") and "=" in a):
+            i += 1
+            continue
+        if a.startswith("-"):
+            return False
+        if need_sub and a in subs:
+            need_sub = False
+            i += 1
+            continue
+        break
+    if need_sub or i >= len(words):
+        return False
+    return bool(PY_COMMAND.match(os.path.basename(words[i]).lower()))
 
 
 def _python_prose(text):
     out, pos = [], 0
     for m in PY_HEREDOC.finditer(text):
         if m.start() < pos:
+            continue
+        if not _is_python_cmd(text, m):
             continue
         delim = m.group(2) or m.group(3)
         end = re.compile(r"^\t*" + delim + r"[ \t]*$", re.M).search(text, m.end())
@@ -389,6 +479,8 @@ def _blank_py_strings(body):
 
 def _quoted_spans(seg):
     """(start, end) of each quoted string in seg that is not inside another one."""
+    if "'" not in seg and '"' not in seg:
+        return []
     spans, i, n = [], 0, len(seg)
     while i < n:
         c = seg[i]
@@ -435,11 +527,17 @@ def strip_prose(cmd):
     return "".join(out)
 
 
-def split_words(seg):
+@functools.lru_cache(maxsize=4096)
+def _split_words_cached(seg):
     try:
-        return shlex.split(seg)
+        return tuple(shlex.split(seg))
     except ValueError:
         return None
+
+
+def split_words(seg):
+    res = _split_words_cached(seg)
+    return list(res) if res is not None else None
 
 
 SHELL_KEYWORDS = ("do", "then", "else", "if", "elif", "while", "until", "!")
@@ -569,7 +667,7 @@ def split_unquoted(text, pattern):
 
 def pipeline(seg):
     """seg split at each `|` that is outside quotes and not part of `||`."""
-    return split_unquoted(seg, PIPE)
+    return [seg] if "|" not in seg else split_unquoted(seg, PIPE)
 
 
 def segments(text):
@@ -811,12 +909,34 @@ def lists_names_only(cmd, args):
     return False
 
 
+def _reads_file_list(cmd, args):
+    """True when args pass a file-list or magic-file option that reads file contents."""
+    base = os.path.basename(cmd)
+    for a in args:
+        if a.startswith(FILE_LIST_LONG):
+            return True
+        if base == "file" and a.startswith("-") and not a.startswith("--") and ("f" in a[1:] or "m" in a[1:]):
+            return True
+    return False
+
+
 def inert_command(pat, part):
     """One command of a pipeline, which names the secret: does it only list or count?"""
-    words = strip_prefix(split_words(part) or [])
+    clean = part
+    while SUBSTITUTES.search(clean):
+        m = INNER_SUBST.search(clean)
+        if not m:
+            return False
+        body = m.group(1) if m.group(1) is not None else m.group(2)
+        if seg_names_secret(pat, body) or re.search(pat, re.sub(r"['\"\\]", "", body)):
+            return False
+        clean = clean[:m.start()] + "x" + clean[m.end():]
+    words = strip_prefix(split_words(clean) or [])
     if not words:
         return False
     cmd, args = words[0], words[1:]
+    if _reads_file_list(cmd, args):
+        return False
     if cmd == "git" and args:
         _, rest = git_subcommand(args)
         if not rest:
@@ -1045,6 +1165,23 @@ def store_dir_file(path):
     return None
 
 
+@functools.lru_cache(maxsize=8)
+def _pat_matcher(pats):
+    """Return a predicate matching any regex in tuple pats, combining them when safe."""
+    if not pats:
+        return lambda _: False
+    # A backreference, a named group or a numeric conditional `(?(1)` refers to a group by its
+    # number or name, which the combined regex renumbers or repeats: those compile one by one.
+    if not any(re.search(r"\\[1-9]|\(\?P[<=]|\(\?\(", p) for p in pats):
+        parts = ["(?i:%s)" % p[4:] if p.startswith("(?i)") else "(?:%s)" % p for p in pats]
+        try:
+            return re.compile("|".join(parts)).search
+        except re.error:
+            pass
+    compiled = tuple(re.compile(p) for p in pats)
+    return lambda s: any(r.search(s) for r in compiled)
+
+
 def cd_resolved(cmd, pats):
     """cmd with each relative word that a cd of the command points at a store replaced by its
     absolute path, so the secret check sees `cd credentials && cat x.txt` as a read of
@@ -1057,6 +1194,7 @@ def cd_resolved(cmd, pats):
     absolute path names a store and whose own text does not is replaced, so a grep pattern or
     an awk program keeps the reading it had. The caller checks the original text as well."""
     segs, seps = SEGMENT_SPLIT.split(cmd), SEGMENT_SPLIT.findall(cmd)
+    pat_match = _pat_matcher(tuple(pats))
     start_cwd = CWD[0]
     bases, unsure, env, out = [CWD[0]], False, {"HOME": HOME}, []
     groups, closing = [], []
@@ -1121,12 +1259,12 @@ def cd_resolved(cmd, pats):
                 if hit:
                     seg = re.sub(r"(?<![\w./-])" + re.escape(w) + r"(?![\w./-])", lambda _, h=hit: h, seg, count=1)
                 continue
-            if GLOB.search(w) or e is None or re.search(r"[$`]", e) or any(re.search(p, w.lower()) for p in pats):
+            if GLOB.search(w) or e is None or re.search(r"[$`]", e) or pat_match(w.lower()):
                 continue
             paths = [os.path.normpath(os.path.join(b, e)) for b in bases]
             if unsure and not os.path.isabs(e) and STORE_SHAPED_NAME.search(e.lower()):
                 paths.append(os.path.join(FORGE, "credentials", e))
-            hit = next((a for a in paths if any(re.search(p, a.lower()) for p in pats)), None)
+            hit = next((a for a in paths if pat_match(a.lower())), None)
             # A directory that holds a store, given to a command that reads what is inside it, is
             # rewritten to a store file in it. Each word is replaced in turn, so `grep -r config
             # config` rewrites the operand as well as the pattern.
@@ -1207,9 +1345,15 @@ RUNS_QUOTED = re.compile(r"\b(?:(?:ba|z|da|k|fi|c|a|tc|pw)?sh|eval|su|xargs|watc
 # An interpreter's own code: the argument of -c / -e / -p / --eval, or a heredoc body.
 # Running a script that lives in the harness (`node .claude/hooks/test_x.mjs`) is not a
 # write, so only the code text counts, never the rest of the command line.
+# Ported from worktree_guard.py: the gap stops at the next interpreter word, which is itself a
+# start that finds the same flag or opener, so each character is read by one gap; and a heredoc's
+# closing line is looked up in an index of lines (heredoc_code) instead of searched from every opener.
 _INTERP = r"(?:python3?|node|perl|ruby|deno|bun|php)"
-INLINE_CODE = re.compile(r"(?:^|[\s;&|(/])" + _INTERP + r"\b[^\n'\"]*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S)
-HEREDOC_CODE = re.compile(r"(?:^|[\s;&|(/])" + _INTERP + r"\b[^\n]*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)\n\s*\1\s*(?:\n|$)", re.S)
+_START = r"(?:^|[\s;&|(/])" + _INTERP + r"\b"
+_NOT_NEXT_START = r"(?:(?![\s;&|(/]" + _INTERP + r"\b)"
+INLINE_CODE = re.compile(_START + _NOT_NEXT_START + r"[^\n'\"])*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S)
+HEREDOC_OPEN = re.compile(_START + _NOT_NEXT_START + r"[^\n])*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n")
+HEREDOC_END = re.compile(r"^[^\S\n]*(\w+)[^\S\n]*$", re.M)
 WRITEISH = re.compile(
     r"open\([^)]*,\s*['\"][^'\"]*[wax+]|write|unlink|remove|rename|replace\(|truncate"
     r"|copy|move|symlink|rmsync|rmtree|rmdir|chmod")
@@ -1568,6 +1712,27 @@ def substitution_in_harness(t):
     return harness_target(before[:before.rfind("/") + 1] or ".", WRITE)
 
 
+def heredoc_code(cmd):
+    """The body of each interpreter heredoc of cmd, as HEREDOC_CODE (a regex searching on from every
+    opener for its closing line) found it: the lines holding only a delimiter are indexed once, and
+    each opener takes the first one after its own line."""
+    ends = {}
+    for m in HEREDOC_END.finditer(cmd):
+        ends.setdefault(m.group(1), []).append(m.start())
+    pos = 0
+    while True:
+        m = HEREDOC_OPEN.search(cmd, pos)
+        if not m:
+            return
+        starts = ends.get(m.group(1), [])
+        k = bisect.bisect_right(starts, m.end())
+        if k == len(starts):
+            pos = m.start() + 1  # no closing line: a later interpreter word on this line may still open one
+            continue
+        yield cmd[m.end():starts[k] - 1]
+        pos = cmd.find("\n", starts[k]) + 1 or len(cmd)
+
+
 def _harness_write(cmd):
     text = re.sub(r"\\\r?\n", " ", cmd)
     # Two cuts of the same command, as in segments(): the one that leaves quotes whole
@@ -1584,7 +1749,7 @@ def _harness_write(cmd):
         if any(names_harness(before) for seg in cut for before in piped_shell_inputs(seg)):
             return True
     # An interpreter's inline code or heredoc that names a harness path and writes.
-    code = [m.group(2) for m in INLINE_CODE.finditer(cmd)] + [m.group(2) for m in HEREDOC_CODE.finditer(cmd)]
+    code = [m.group(2) for m in INLINE_CODE.finditer(cmd)] + list(heredoc_code(cmd))
     # Only a string literal that is a bare path counts. Code that edits a document which
     # merely MENTIONS `.claude/settings.json` in prose was the main false positive when
     # 8,735 recorded commands were replayed through this rule.
@@ -1789,6 +1954,9 @@ def names_harness(text):
     return any(harness_target(t) for t in re.findall(r"[^\s'\";&|<>()=]+", text))
 
 
+_UNQUOTE = str.maketrans("", "", "'\"\\")
+
+
 def hookspath_set(cmd):
     """True when the command sets or unsets core.hooksPath, not when it reads it. Reading it is
     how a session checks the hooks are installed (`git config --get core.hooksPath` was
@@ -1802,10 +1970,10 @@ def hookspath_set(cmd):
     if re.search(r"-c\s*core\.hookspath\s*=|git_config_(?:key|parameters|count)", low):
         return True
     for seg in segments(cmd):
-        if any("hookspath" in before.lower() for before in piped_shell_inputs(seg)):
+        if any("hookspath" in before.lower().translate(_UNQUOTE) for before in piped_shell_inputs(seg)):
             return True
         for stage in pipeline(seg):
-            if "hookspath" not in stage.lower():
+            if "hookspath" not in stage.lower().translate(_UNQUOTE):
                 continue
             words = split_words(REDIRECTION.sub(" ", stage))
             if words is None:
@@ -1818,6 +1986,11 @@ def hookspath_set(cmd):
                 continue
             if words and words[0] == "eval":
                 words = words[1:]
+            if words and os.path.basename(words[0]) == "git":
+                sub = git_subcommand(words[1:])[1]
+                gopts = words[1:len(words) - len(sub)]
+                if any(o.startswith(("core.hookspath", "-ccore.hookspath", "--config-env=core.hookspath")) for o in gopts):
+                    return True
             if not words or os.path.basename(words[0]) != "git" or "config" not in words:
                 continue
             rest = words[words.index("config") + 1:]
@@ -1889,7 +2062,7 @@ def hook_bypass(cmd):
     # every hook (Portal audit). Setting it is refused; naming, reading and unsetting it are not.
     if any(n == "lefthook_bin" for n, v in assigns):
         return "LEFTHOOK_BIN=... replaces the program lefthook's git hooks run, so it skips the git hooks gate. " + FIX_THE_HOOK
-    if "hookspath" in low and hookspath_set(cmd):
+    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):
         return "overriding core.hooksPath bypasses the installed git hooks. " + FIX_THE_HOOK
     for seg in pieces(cmd):
         if commit_n(seg):
@@ -2999,8 +3172,9 @@ def main(argv=None):
         path = str(ti.get("path" if tool == "Grep" else "file_path") or "")
         if path:
             p = path.lower().replace("\\", "/")
+            real = os.path.realpath(os.path.join(CWD[0], os.path.expanduser(path))).lower().replace("\\", "/")
             for pat in PROTECTED_FILES + secrets:
-                if re.search(pat, p):
+                if re.search(pat, p) or re.search(pat, real):
                     deny("protected file or directory: %s. Instead, check it with ls or stat in "
                          "Bash, or ask the user to read or change it themselves" % path)
 
