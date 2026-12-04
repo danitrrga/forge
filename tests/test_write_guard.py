@@ -60,7 +60,23 @@ with HOME set to the namespace's own home, which is also tmpfs-covered and count
 machine. Before the sandbox-HOME rule, on it "wrote ['/home/user/dev/.claude',
 '/home/user/dev/.claude/AGENT-SYSTEM.md', '/home/user/dev/AGENTS.md',
 '/home/user/dev/CLAUDE.md', ...]: 54 change(s) applied". All of it landed in the tmpfs, and
-`find -newer` found no real file touched."""
+`find -newer` found no real file touched.
+
+A toy HOME also cannot escape by running from a copy placed beside the real installed checkout
+(so its world holds both the real checkout and the real projects, leaving the projects-outside
+check silent). DRIVER mounts a writable tmpfs over the namespace's own pw_dir and seeds a
+synthetic real `~/.claude/settings.json` there with zero contact with the host HOME. Seen failing
+on 502ab18 before `may_write()` checked `installed_root(real_home)`:
+  "FAIL toy-HOME sibling copy beside real installed checkout: exit 1, no refusal message, wrote
+   ['/tmp/forge-h6-real-.../app/.claude', '/tmp/forge-h6-real-.../app/.claude/AGENT-SYSTEM.md',
+   '/tmp/forge-h6-real-.../app/AGENTS.md', '/tmp/forge-h6-real-.../app/CLAUDE.md']: ... 3 change(s) applied."
+  "FAIL toy-HOME with corrupt real settings.json: exit 1, wrote ['/tmp/forge-guard-.../projects/forge',
+   '/tmp/forge-guard-.../projects/forge/.claude', '/tmp/forge-guard-.../projects/forge/.claude/AGENT-SYSTEM.md',
+   ...]: ... 3 change(s) applied."
+Mutant (replacing `if common in (world_dir, real_installed):` with `if False:` in `forge/lib.py`):
+kills the sibling-copy escape test with the same `wrote [.../app/.claude/AGENT-SYSTEM.md, ...]`
+failure (`1 failure(s) over 13 cases`), while the separate-world positive control and the corrupt
+real `settings.json` case stay green."""
 import glob
 import json
 import os
@@ -77,13 +93,15 @@ NAME = "guard-probe"
 # `forge new` makes the probe project: it needs only the engine files and the fixtures (its stacks are examples/stacks).
 NEW = "bin/forge"
 # Runs inside `unshare -rmn`: an empty tmpfs over every real project tree (and over the namespace's
-# own pw_dir for the positive control), verified before anything runs, then the command, then
-# what changed under those mounts. The mounts die with the namespace, so a broken guard writes
-# into memory that no one else can see.
+# own pw_dir for the positive control or when seeding a synthetic real ~/.claude/settings.json),
+# verified before anything runs, then the command, then what changed under those mounts. The mounts
+# die with the namespace, so a broken guard writes into memory that no one else can see.
 DRIVER = r"""
 import hashlib, json, os, pwd, subprocess, sys
 spec = json.loads(sys.argv[1])
-tops = spec["tops"] + ([pwd.getpwuid(os.getuid()).pw_dir] if spec["real_home"] else [])
+pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+mount_pw = spec["real_home"] or bool(spec.get("real_installed")) or spec.get("real_settings_text") is not None
+tops = list(spec["tops"]) + ([pw_dir] if mount_pw and pw_dir not in spec["tops"] else [])
 for t in tops:
     subprocess.run(["mount", "-t", "tmpfs", "forge-guard", t], check=True)
     with open("/proc/self/mounts") as f:
@@ -91,6 +109,16 @@ for t in tops:
             sys.exit("no empty tmpfs on %s -- refusing to run" % t)
 for p in spec["projects"]:
     os.makedirs(p, exist_ok=True)
+if spec.get("real_settings_text") is not None or spec.get("real_installed"):
+    settings = os.path.join(pw_dir, ".claude", "settings.json")
+    os.makedirs(os.path.dirname(settings), exist_ok=True)
+    if spec.get("real_settings_text") is not None:
+        with open(settings, "w", encoding="utf-8") as f:
+            f.write(spec["real_settings_text"])
+    else:
+        cmd = "python3 %s/bin/forge session-start || printf '%%s\\n' x" % spec["real_installed"]
+        with open(settings, "w", encoding="utf-8") as f:
+            json.dump({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": cmd}]}]}}, f)
 def snap():
     out = {}
     for t in tops:
@@ -101,7 +129,7 @@ def snap():
                 body = open(p, "rb").read() if os.path.isfile(p) and not os.path.islink(p) else b""
                 out[p] = [st.st_mode, st.st_mtime_ns, hashlib.sha256(body).hexdigest()]
     return out
-env = dict(spec["env"], HOME=tops[-1]) if spec["real_home"] else spec["env"]
+env = dict(spec["env"], HOME=pw_dir) if spec["real_home"] else spec["env"]
 before = snap()
 r = subprocess.run(spec["cmd"], cwd=spec["cwd"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 after = snap()
@@ -251,6 +279,56 @@ def main():
             failures.append("control: the incident copy with a real, empty HOME wrote nothing: %s"
                             % tail(got["out"]))
 
+    # Toy-HOME sandbox escape: a copy sitting beside the real installed checkout (so its world
+    # contains both the real installed checkout and the real projects) with HOME set to an empty
+    # scratch dir. Every project in the copy lies inside its world, so the projects-outside check
+    # does not fire; may_write() must also read the uid's real home and refuse a world that holds
+    # the installed checkout. A separate temp dir holds the fake real world so `copy` under `tmp`
+    # does not contain `h6_installed` and stays a clean positive control.
+    h6_real = sandbox.mkdtemp("forge-h6-real-")
+    h6_installed = os.path.join(h6_real, "forge")
+    h6_copy = os.path.join(h6_real, "forge-copy")
+    h6_app = os.path.join(h6_real, "app")
+    h6_home = os.path.join(tmp, "h6-home")
+    os.makedirs(os.path.join(h6_installed, "bin"))
+    open(os.path.join(h6_installed, "bin", "forge"), "w").close()
+    os.makedirs(h6_app)
+    os.makedirs(h6_home)
+    shutil.copytree(copy, h6_copy, symlinks=True)
+    for p in sorted(glob.glob(os.path.join(h6_copy, "config", "projects", "*.claude.json"))):
+        name = os.path.basename(p)[:-len(".claude.json")]
+        with open(p, encoding="utf-8") as f:
+            prof = json.load(f)
+        prof["project_path"] = h6_app if name == "app" else os.path.join(h6_real, "missing-" + name)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(prof, f, indent=2)
+    h6_env = sandbox.bare_env(h6_home, tmp, stub)
+    got = namespace({"tops": [h6_app], "projects": [h6_app], "real_home": False,
+                     "real_installed": h6_installed, "cwd": h6_copy, "env": h6_env,
+                     "cmd": [sys.executable, os.path.join(h6_copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
+    h6_msg = ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine runs (%s) "
+              "-- nothing written" % (h6_home, h6_real, h6_installed))
+    if got["moved"] != [] or h6_msg not in got["out"]:
+        failures.append("toy-HOME sibling copy beside real installed checkout: exit %s, %s, wrote %s: %s"
+                        % (got["rc"], "said why" if h6_msg in got["out"] else "no refusal message",
+                           (got["moved"] or [])[:6], tail(got["out"])))
+    # Positive control: a separate toy world whose world_dir does not contain h6_installed still writes.
+    got = namespace({"tops": [projects], "projects": [os.path.join(projects, "forge")], "real_home": False,
+                     "real_installed": h6_installed, "cwd": copy, "env": h6_env,
+                     "cmd": [sys.executable, os.path.join(copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
+    want_doc = os.path.join(projects, "forge", ".claude", "AGENT-SYSTEM.md")
+    if not got["moved"] or want_doc not in got["moved"]:
+        failures.append("control: separate toy world with real installed checkout elsewhere did not write %s: exit %s, wrote %s: %s"
+                        % (want_doc, got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
+    # Corrupt real_home/.claude/settings.json fails closed even for a separate toy world.
+    got = namespace({"tops": [projects], "projects": [os.path.join(projects, "forge")], "real_home": False,
+                     "real_settings_text": "{not json", "cwd": copy, "env": h6_env,
+                     "cmd": [sys.executable, os.path.join(copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
+    if (got["moved"] != [] or "cannot tell which checkout" not in got["out"]
+            or "-- nothing written" not in got["out"]):
+        failures.append("toy-HOME with corrupt real settings.json: exit %s, wrote %s: %s"
+                        % (got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
+
     doc = os.path.join(projects, "forge", ".claude", "AGENT-SYSTEM.md")
     install(other)
     refused("sync_system_doc.py --apply from a copy", "scripts/sync/sync_system_doc.py", "--apply")
@@ -313,7 +391,7 @@ def main():
 
     for msg in failures:
         print("FAIL", msg)
-    print("%d failure(s) over 10 cases" % len(failures))
+    print("%d failure(s) over 13 cases" % len(failures))
     sandbox.cleanup(failures)
     sys.exit(1 if failures else 0)
 

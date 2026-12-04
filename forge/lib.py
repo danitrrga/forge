@@ -937,9 +937,10 @@ def resolve_project(path):
 SESSION_START = re.compile(r"(\S+)/bin/forge session-start(?:\s|$)")
 
 
-def installed_root():
+def installed_root(home=None):
     """The forge checkout this machine runs: the realpath of the one whose bin/forge the
     SessionStart hook in ~/.claude/settings.json calls (forge/hooks.py's USER_HOOKS row).
+    `home` defaults to HOME; pass the uid's real home when HOME is a sandbox.
     None when there is no such checkout -- no settings.json, no forge entry (a fresh machine, or
     the sandbox harness's toy HOME before its first apply, which is what installs the hook), or an
     entry whose bin/forge is gone (forge relocated; the new checkout's apply repoints the hook).
@@ -950,7 +951,7 @@ def installed_root():
     fixed by hand -- which costs nothing forge could do anyway, since the generator already
     refuses to rewrite a settings.json it cannot parse (read_owned). A fresh machine is unaffected:
     it has no file, or one without the entry."""
-    settings = os.path.join(HOME, ".claude", "settings.json")
+    settings = os.path.join(HOME if home is None else home, ".claude", "settings.json")
     try:
         doc = read_owned(settings, missing=None)
     except Unreadable as e:  # each case keeps the text it had before read_owned
@@ -986,7 +987,8 @@ def may_write():
     Nor does a plain copy: two copies in /tmp rewrote ~20 projects' CLAUDE.md
     pointers with their own path, and one registered a project in master.
     A toy HOME (one that is not the uid's own) writes a toy world only: its projects, and every
-    variable of WRITE_ENV that is set, must lie under the HOME or beside the checkout."""
+    variable of WRITE_ENV that is set, must lie under the HOME or beside the checkout, and the
+    world beside the checkout must not contain the checkout the uid's real HOME runs."""
     if git_dir(ROOT)[1]:
         return False, "forge: %s is a linked worktree -- nothing written; apply from the main checkout" % ROOT
     try:
@@ -1009,7 +1011,29 @@ def may_write():
         return False, ("forge: uid %d has no passwd entry, so whether HOME (%s) is a sandbox is unknown "
                        "-- nothing written" % (os.getuid(), HOME))
     if os.path.realpath(HOME) != os.path.realpath(real_home):
-        world = os.path.dirname(os.path.realpath(ROOT)) + os.sep
+        world_dir = os.path.dirname(os.path.realpath(ROOT))
+        try:
+            real_installed = installed_root(real_home)
+        except PermissionError:
+            # Under `unshare -rn`, uid 0 maps to /root (0700 host-owned -> EACCES; not traversable).
+            # Only treat that unreachable real_home as "no installed checkout visible"; a readable
+            # real_home whose settings.json itself is unreadable/corrupt still fails closed below.
+            if os.access(real_home, os.X_OK):
+                return False, ("forge: HOME is a sandbox (%s) and cannot tell which checkout %s runs: "
+                               "permission denied -- nothing written" % (HOME, real_home))
+            real_installed = None
+        except (OSError, ValueError) as e:
+            return False, ("forge: HOME is a sandbox (%s) and cannot tell which checkout %s runs: %s "
+                           "-- nothing written" % (HOME, real_home, e))
+        if real_installed:
+            try:
+                common = os.path.commonpath((real_installed, world_dir))
+            except ValueError:
+                common = None
+            if common in (world_dir, real_installed):
+                return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
+                               "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
+        world = world_dir + os.sep
         out = [n for n, p in projects().items()
                if p.get("project_path") and not os.path.realpath(p["project_path"]).startswith(world)]
         if out:
@@ -1018,7 +1042,7 @@ def may_write():
         # The environment can point a write outside the world too: a toy HOME that kept the real
         # XDG_CONFIG_HOME had `forge toolchain --fix` replace the real mise file. Whole path components:
         # /a/b is not inside /a/bc.
-        inside = (os.path.realpath(HOME), os.path.dirname(os.path.realpath(ROOT)))
+        inside = (os.path.realpath(HOME), world_dir)
         for var in WRITE_ENV:
             val = os.environ.get(var)
             if val and not any(os.path.commonpath((os.path.realpath(val), d)) == d for d in inside):
