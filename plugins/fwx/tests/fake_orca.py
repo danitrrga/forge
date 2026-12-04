@@ -211,8 +211,14 @@ def _dispatch(argv):
     def done_log(**kw):
         save_state()
         log.update(kw)
-        with open(os.path.join(DIR, "calls.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(log) + "\n")
+        line = (json.dumps(log) + "\n").encode("utf-8")
+        fd = os.open(os.path.join(DIR, "calls.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            view = memoryview(line)
+            while view:
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
 
     if argv[:2] == ["repo", "list"]:
         done_log()

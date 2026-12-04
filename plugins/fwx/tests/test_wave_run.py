@@ -133,8 +133,10 @@ class World:
 
     def calls(self):
         try:
-            with open(os.path.join(self.dir, "calls.jsonl"), encoding="utf-8") as f:
-                return [json.loads(line) for line in f if line.strip()]
+            with open(os.path.join(self.dir, "state.lock"), "a+", encoding="utf-8") as lock_f:
+                fcntl.flock(lock_f, fcntl.LOCK_SH)
+                with open(os.path.join(self.dir, "calls.jsonl"), encoding="utf-8") as f:
+                    return [json.loads(line) for line in f if line.strip()]
         except OSError:
             return []
 
@@ -1378,11 +1380,13 @@ def case_fake_orca(root, S):
 
 def case_fake_orca_lock(root, S):
     """Concurrent calls to fake_orca.py serialize on state.lock so a slow git-running call cannot overwrite a concurrent update to state.json
-    (e.g. clobbering a woken ask worker back to mode="ask"), and read-only polls (`check --peek`, `worker-read`) do not rewrite state.json.
-    Seen red on unfixed fake_orca.py (no state.lock, unconditional save on every call):
+    (e.g. clobbering a woken ask worker back to mode="ask"), read-only polls (`check --peek`, `worker-read`) do not rewrite state.json,
+    and `w.calls()` acquires `LOCK_SH` on `state.lock` so it never reads a half-written `calls.jsonl` line.
+    Seen red on unfixed fake_orca.py / w.calls() (no state.lock, unconditional save on every call, unlocked calls.jsonl read):
       FAIL: fake lock: concurrent status send during ask wake preserves both woken mode and chat: got ('woken', 0), want ('woken', 1)
       FAIL: fake lock: concurrent worker-start does not clobber woken ask dispatch back to ask: got ('ask', None, True), want ('woken', 'green', True)
-      FAIL: fake lock: read-only check --peek and worker-read do not rewrite state.json: got 74101, want 62670"""
+      FAIL: fake lock: read-only check --peek and worker-read do not rewrite state.json: got 74101, want 62670
+      FAIL: fake lock: w.calls() waits on state.lock instead of reading a partial calls.jsonl line: got ('JSONDecodeError: Unterminated string starting at: line 1 column 29 (char 28)', None), want (None, 'part1 part2')"""
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "which one?"}}})
     git_dir = helpers.git(w.cwd, "rev-parse", "--absolute-git-dir").strip()
     helpers.write(git_dir, "fwx-worker.json", json.dumps({"role": "executor", "run": "01-alpha-0000000-1", "unit": "T1"}))
@@ -1426,6 +1430,35 @@ def case_fake_orca_lock(root, S):
         orchestra(w, "orchestration", "check", "--terminal", term, "--run", run_id, "--peek", "--types", "question,escalation")
         orchestra(w, "orchestration", "worker-read", "--dispatch", did1)
         S.eq("fake lock: read-only check --peek and worker-read do not rewrite state.json", os.stat(state_path).st_ino, ino_before)
+    # 4. w.calls() takes LOCK_SH on state.lock so it waits for an in-flight writer instead of reading a half-written calls.jsonl line.
+    calls_path = os.path.join(w.dir, "calls.jsonl")
+    lock_path = os.path.join(w.dir, "state.lock")
+    mid_write = threading.Event()
+
+    def split_append():
+        with open(lock_path, "a+", encoding="utf-8") as lf:
+            fcntl.flock(lf, fcntl.LOCK_EX)
+            fd = os.open(calls_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+            try:
+                os.write(fd, b'{"argv": ["probe"], "note": "part1')
+                mid_write.set()
+                time.sleep(0.25)
+                os.write(fd, b' part2"}\n')
+            finally:
+                os.close(fd)
+
+    t_wr = threading.Thread(target=split_append)
+    t_wr.start()
+    mid_write.wait(5)
+    got_note, err = None, None
+    try:
+        rows = w.calls()
+        got_note = rows[-1].get("note") if rows else None
+    except ValueError as e:
+        err = "%s: %s" % (type(e).__name__, e)
+    finally:
+        t_wr.join(5)
+    S.eq("fake lock: w.calls() waits on state.lock instead of reading a partial calls.jsonl line", (err, got_note), (None, "part1 part2"))
 
 
 def case_steer_asking(root, S):
