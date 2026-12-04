@@ -308,7 +308,6 @@ def write_manifest(rows):
         if r.checksum:
             entry["options"]["checksum"] = r.checksum
     lib.write_text(toolchain.MANIFEST, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
-    lib.record("wrote", toolchain.MANIFEST)
 
 
 def step_toolchain():

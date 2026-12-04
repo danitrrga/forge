@@ -55,8 +55,8 @@ def main():
         for old, new in RENAMED.items():
             for extra in ([], ["--all"], ["some-arg", "--name", "x"]):
                 code, out, err = forge(tmp, old, *extra)
-                want("old name %s %s: (exit, stdout, stderr)" % (old, " ".join(extra)), (code, out, err),
-                     (2, "", "forge %s: now 'forge %s'\n" % (old, new)))
+                want("old name %s %s: (exit, stdout, 'invalid choice' on stderr)" % (old, " ".join(extra)),
+                     (code, out, "invalid choice: '%s'" % old in err), (2, "", True))
             cmd = new.split()[0]  # `update --check` is a flag of update: its --help is update's
             code, out, err = forge(tmp, cmd, "--help")
             want("new name %s --help: exit" % cmd, code, 0)
@@ -66,7 +66,7 @@ def main():
         code, out, err = forge(tmp, "log")
         want("forge log is gone: (exit, 'invalid choice' on stderr)", (code, "invalid choice: 'log'" in err), (2, True))
         want("help does not list log", "log" in names, False)
-        # the old name is refused before anything runs, also where the new one would refuse for a missing world
+        # the old name is refused by the parser before anything runs, also where the new one would refuse for a missing world
         code, out, err = forge(tmp, "add", os.path.join(tmp, "nowhere"))
         want("old add with a path that is not a directory: it never gets to say so", "directory" in out + err, False)
     if failures:
