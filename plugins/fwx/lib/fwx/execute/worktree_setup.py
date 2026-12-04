@@ -273,24 +273,40 @@ def _run_one(command, cwd, log, timeout, cap, written):
                                 stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:
         return "could not start: %s" % e, written
-    pump = _Pump(proc.stdout.fileno(), log, cap, written + len(("$ %s\n" % command).encode("utf-8")), proc)
-    pump.start()
-    why = None
-    try:
+    pump, why = None, None
+    try:  # from here on an interrupt too (`_interruptible`) kills the group: nothing the command started runs on
+        pump = _Pump(proc.stdout.fileno(), log, cap, written + len(("$ %s\n" % command).encode("utf-8")), proc)
+        pump.start()
         rc = proc.wait(timeout=timeout)
         if rc:
             why = "exit %d" % rc
     except subprocess.TimeoutExpired:
         why = "timed out after %d s" % timeout
+    finally:
         _kill_tree(proc.pid)
-    _kill_tree(proc.pid)
-    proc.wait()
-    pump.join(2)  # the pipe closes with the last process that holds it; a child that outlives the group is let go of
-    pump.stop()
-    proc.stdout.close()
+        proc.wait()
+        if pump is not None and pump.ident is not None:  # started
+            pump.join(2)  # the pipe closes with the last process that holds it; a child that outlives the group is let go of
+            pump.stop()
+        proc.stdout.close()
     if pump.over:
         why = "output past %d bytes" % cap
     return why, pump.written
+
+
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def _interruptible():
+    """{signal: old handler} of the signals now turned into KeyboardInterrupt. `fwx base` and `fwx wave setup` are processes of their own,
+    where SIGTERM and SIGHUP keep their default action: Python dies with no `finally`, and the command's group, a session of its own, runs
+    on. Only a signal at its default action is taken, in the main thread: a handler already set (`fwx wave run`'s raises KeyboardInterrupt
+    and names the signal) is kept."""
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    sigs = [s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if s is not None]
+    return {s: signal.signal(s, _interrupt) for s in sigs if signal.getsignal(s) is signal.SIG_DFL}
 
 
 def run(cwd, commands, force=False, timeout=TIMEOUT_S, log_cap=LOG_CAP):
@@ -317,6 +333,7 @@ def run(cwd, commands, force=False, timeout=TIMEOUT_S, log_cap=LOG_CAP):
     except OSError as e:
         raise WaveError("cannot remove %s: %s" % (marker_path, e))
     before = _ignored(top)
+    swapped = _interruptible()
     try:
         with open(log_path, "wb") as log:
             written = 0
@@ -330,6 +347,8 @@ def run(cwd, commands, force=False, timeout=TIMEOUT_S, log_cap=LOG_CAP):
         raise WaveError("cannot write the log of the setup, %s: %s" % (log_path, e))
     finally:
         _remember(made_path, made, before, top)
+        for s, old in swapped.items():
+            signal.signal(s, old)
     left = sorted(_status(top))
     if left:
         raise SetupFailed("worktree setup failed: the worktree is not clean after the commands, which every clean-tree check would "

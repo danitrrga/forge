@@ -894,6 +894,11 @@ def case_base_ci(R, S):
     sc = scene()
     r, n = go(sc, tool_dir(stub(sc, [("other", "x", "y"), ("%s" % ".github/workflows/checks.yml", "completed", "success"), ok])))
     S.eq("ci green: runs of other workflows are ignored", (r.returncode, n, "CI passed" in r.stderr), (0, 0, True))
+    # GitHub may give a run's path with its ref, as ci_gate._runs already allows. Red before the strip:
+    #   FAIL: ci green: a run path that carries its ref is the workflow's: got (0, 1, False), want (0, 0, True)
+    sc = scene()
+    r, n = go(sc, tool_dir(stub(sc, [(CI + "@refs/heads/master", "completed", "success")])))
+    S.eq("ci green: a run path that carries its ref is the workflow's", (r.returncode, n, "CI passed" in r.stderr), (0, 0, True))
     for label, lines, tail in [
             ("only a pull request run (the push query finds nothing)", [], ""),
             ("another workflow's push run is green", [(".github/workflows/checks.yml", "completed", "success")], ""),
@@ -1066,7 +1071,7 @@ MUTANTS = [
      "prepare exit 0 on a red base"),
     ("CI: a run that is not completed and green is trusted", case_base_ci, CG, "    if bad:\n", "    if False:\n",
      "ci not used, the push run is in progress: the checks run here"),
-    ("CI: another workflow's run counts", case_base_ci, CG, "for x in rows if x[0] == CI_WORKFLOW]", "for x in rows]",
+    ("CI: another workflow's run counts", case_base_ci, CG, "for x in rows if x[0].split(\"@\")[0] == CI_WORKFLOW]", "for x in rows]",
      "ci not used, another workflow's push run is green: the checks run here"),
     ("CI: the query sees pull request runs", case_base_ci, CG, "head_sha=%s&event=push&branch=%s", "head_sha=%s&branch=%s",
      "ci green: the checks are not run here"),

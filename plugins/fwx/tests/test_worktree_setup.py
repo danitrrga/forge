@@ -444,6 +444,41 @@ def case_detached_child(R, S):
     S.ok("detached child: no process is left (pid %s)" % pid, gone)
 
 
+def case_interrupted(R, S):
+    """A setup cut by SIGTERM or SIGHUP kills what it started. `fwx wave setup` and `fwx base` are processes of their own, where both signals
+    keep their default action: Python dies on the spot, and the command's process group (a session of its own) runs on with no one waiting
+    for it. The setup turns them into KeyboardInterrupt while its commands run, so its cleanup kills the group.
+
+    Red on the first fix (a `finally` in `_run_one`, no handler; the signal killed fwx before it ran):
+      FAIL: interrupted by SIGTERM: no process is left (pid N)
+    """
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        name = signal.Signals(sig).name
+        pidfile = os.path.join(helpers.mkdtemp("fwx-pids-"), "s.pid")
+        sc = Scene(setup=["sleep 300 & echo $! > %s; wait" % pidfile])
+        p = subprocess.Popen([sys.executable, os.path.join(R.root, "bin", "fwx"), "wave", "setup"], cwd=sc.wt, env=helpers.clean_env(**sc.env),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(200):
+            if os.path.exists(pidfile) and open(pidfile).read().strip():
+                break
+            time.sleep(0.05)
+        p.send_signal(sig)
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            helpers.deliberate_kill("test_worktree_setup")
+            p.kill()
+            p.wait()
+        pid = int(open(pidfile).read().strip()) if os.path.exists(pidfile) and open(pidfile).read().strip() else None
+        S.ok("interrupted by %s: its pid was written" % name, pid is not None)
+        gone = pid is not None and _gone(pid)
+        if not gone and pid:
+            helpers.deliberate_kill("test_worktree_setup")
+            os.kill(pid, 9)
+        S.ok("interrupted by %s: no process is left (pid %s)" % (name, pid), gone)
+
+
 def case_log_cap(R, S):
     """The log has a size cap: a command that writes past it is killed and the setup fails, naming the cap and the log.
 
@@ -811,7 +846,7 @@ def case_gaps(R, S):
 
 
 CASES = [case_run, case_none, case_second_call, case_failing, case_dirty, case_main_checkout, case_config, case_timeout, case_check_base,
-         case_prepare, case_unrelated_config, case_integrate_setup, case_io_errors, case_detached_child, case_log_cap, case_marker_validity, case_toolchain_files, case_revert_setup,
+         case_prepare, case_unrelated_config, case_integrate_setup, case_io_errors, case_detached_child, case_interrupted, case_log_cap, case_marker_validity, case_toolchain_files, case_revert_setup,
          case_integrate_trusted, case_failure_record, case_marker_after_failure, case_symlink_root, case_walk_cycle, case_gaps]
 
 # ---------------------------------------------------------------------------------------------------- the controls
@@ -867,7 +902,7 @@ MUTANTS = [
     ("the log takes the whole chunk", case_gaps, W, "self.log.write(chunk[:room])", "self.log.write(chunk)", "log cap: the log holds the cap and the trailer"),
     ("stderr is not in the log", case_gaps, W, "stderr=subprocess.STDOUT, start_new_session=True)", "stderr=subprocess.DEVNULL, start_new_session=True)", "stderr is in the log"),
     ("the pump is joined without a limit", case_gaps, W, "pump.join(2)", "pump.join()", "a child that outlives the command and holds the pipe"),
-    ("no kill after a normal exit", case_gaps, W, "    _kill_tree(proc.pid)\n    proc.wait()\n", "    proc.wait()\n", "a command that exits by itself and leaves a same-group child"),
+    ("no kill after a normal exit", case_gaps, W, "        _kill_tree(proc.pid)\n        proc.wait()\n", "        proc.wait()\n", "a command that exits by itself and leaves a same-group child"),
     ("the digest ignores untracked lockfiles", case_marker_validity, W, '"--cached", "--others", "--exclude-standard", "--",', '"--cached", "--",',
      "marker: a new untracked lockfile"),
     ("a failure to write the log is a traceback", case_io_errors, W, "    except OSError as e:\n        raise WaveError(\"cannot write the log of the setup",
