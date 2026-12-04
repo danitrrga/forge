@@ -38,7 +38,7 @@ from fwx import config, plan, state
 from fwx.core import evidence
 from fwx.execute import brief, integrate, prepare
 from fwx.execute.base import WaveError, git, out, require_top
-from fwx.execute.report import last_line, norm_path, outside_problem, recorded_file
+from fwx.execute.report import match_reply, norm_path, outside_problem
 from fwx.util import nonblank
 
 THRESHOLD = 3
@@ -115,10 +115,6 @@ def review(cwd, part_dir, run, frm, to, security, steps):
 
 # ---------------------------------------------------------------------------------------------------- reading a reviewer
 
-def _tail(run, unit):
-    return "/.fwx-agent/%s/%s/report.json" % (run, unit)
-
-
 def _valid(f):
     return (isinstance(f, dict) and all(nonblank(f.get(k)) for k in ("id", "file", "claim", "evidence"))
             and isinstance(f.get("line"), int) and not isinstance(f.get("line"), bool) and f.get("severity") in brief.SEVERITY)
@@ -127,14 +123,13 @@ def _valid(f):
 def _read_review(top, line, run, unit, want=()):
     """None when the line names no report of `unit`; else (report, rejection): the report is None for a miss, and the rejection is the
     reason when the report was read but is one to write again. `want` are the criterion ids the report must answer (the general reviewer's)."""
-    m = REVIEW_LINE.match(last_line(line))
-    path = m.group(1).replace("\\", "/") if m else ""
-    if not ("/" + path).endswith(_tail(run, unit)) or ".." in path.split("/"):
+    m, file = match_reply(REVIEW_LINE, 1, top, line, run, unit)
+    if not m:
         return None
     if int(m.group(2)) == 0:
         return None, None
     try:
-        with open(recorded_file(top, run, unit, m.group(1)), encoding="utf-8") as f:
+        with open(file, encoding="utf-8") as f:
             rep = json.load(f)
     except (OSError, ValueError):
         return None, None
@@ -389,12 +384,11 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
 
 def _read_verdicts(top, line, run, unit, items):
     """(by, note): `by` is {id: verdict} when the line names the verifier's report and it covers every item; else None and the reason."""
-    m = VERDICT_LINE.match(last_line(line))
-    path = m.group(1).replace("\\", "/") if m else ""
-    if not ("/" + path).endswith(_tail(run, unit)) or ".." in path.split("/"):
+    m, file = match_reply(VERDICT_LINE, 1, top, line, run, unit)
+    if not m:
         return None, ""
     try:
-        with open(recorded_file(top, run, unit, m.group(1)), encoding="utf-8") as f:
+        with open(file, encoding="utf-8") as f:
             rep = json.load(f)
     except (OSError, ValueError):
         return None, ""

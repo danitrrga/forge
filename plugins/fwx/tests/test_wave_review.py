@@ -774,16 +774,17 @@ def case_goal_and_ui(R, S):
 
 CASES = [case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui]
 V_ = "lib/fwx/execute/review.py"
+R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"
 MUTANTS = [
     ("an empty looked_at is a review", case_misses, V_, ' or not rep["looked_at"]', "",
      "a report where looked_at is empty relaunches"),
     ("looked_at=0 on the line is read", case_misses, V_, "    if int(m.group(2)) == 0:\n        return None, None\n", "    if False:\n        return None, None\n",
      "looked_at=0 on the line is not read"),
-    ("any path that names a report is read", case_misses, V_, 'if not ("/" + path).endswith(_tail(run, unit)) or ".." in path.split("/"):\n        return None\n',
-     'if ".." in path.split("/"):\n        return None\n',
+    ("any path that names a report is read", case_misses, R_, 'if not ("/" + path).endswith(tail) or ".." in path.split("/"):',
+     'if ".." in path.split("/"):',
      "the report of another unit is not read"),
-    ("a path that climbs is read", case_misses, V_, '.endswith(_tail(run, unit)) or ".." in path.split("/"):\n        return None\n', '.endswith(_tail(run, unit)):\n        return None\n',
+    ("a path that climbs is read", case_misses, R_, '.endswith(tail) or ".." in path.split("/"):', '.endswith(tail):',
      "a path that climbs out of the folder is not read"),
     ("`--security` does nothing", case_security, V_, '(["--security"] if security else [])', "[]",
      "--security launches the security reviewer too"),

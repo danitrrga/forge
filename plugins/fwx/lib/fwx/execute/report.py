@@ -130,17 +130,30 @@ def recorded_file(top, run, unit, echoed):
     return os.path.join(worktree, ".fwx-agent", run, unit, "report.json")
 
 
+def report_tail(run, unit):
+    """The path suffix every agent's report.json must end with."""
+    return "/.fwx-agent/%s/%s/report.json" % (run, unit)
+
+
+def match_reply(pattern, path_group, top, line, run, unit):
+    """(match, file) when `last_line(line)` matches `pattern` and its echoed path ends with `report_tail(run, unit)` with no `..`; else (None, None)."""
+    m = pattern.match(last_line(line))
+    if not m:
+        return None, None
+    raw = m.group(path_group)
+    path = raw.replace("\\", "/")
+    tail = report_tail(run, unit)
+    if not ("/" + path).endswith(tail) or ".." in path.split("/"):
+        return None, None
+    return m, recorded_file(top, run, unit, raw)
+
+
 def _read(top, line, run, unit, linear):
     """(report, worktree, rejection): the report the line names, or None for a miss. `rejection` is the reason when the report was read but
     is one to write again (its `outside`), and then the report is None too."""
-    m = EXEC_LINE.match(last_line(line))
+    m, file = match_reply(EXEC_LINE, 2, top, line, run, unit)
     if not m:
         return None, None, None
-    path = m.group(2).replace("\\", "/")
-    tail = "/.fwx-agent/%s/%s/report.json" % (run, unit)
-    if not ("/" + path).endswith(tail) or ".." in path.split("/"):
-        return None, None, None
-    file = recorded_file(top, run, unit, m.group(2))
     try:
         with open(file, encoding="utf-8") as f:
             rep = json.load(f)
@@ -155,7 +168,7 @@ def _read(top, line, run, unit, linear):
     why = outside_problem(rep, "executor", linear)
     if why:
         return None, None, why
-    return rep, file.replace("\\", "/")[:-len(tail)], None
+    return rep, file.replace("\\", "/")[:-len(report_tail(run, unit))], None
 
 
 def _chain(steps, unit):
