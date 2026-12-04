@@ -50,6 +50,10 @@ The flow after the discussion is two commands the owner types, each `disable-mod
 
 `/fwx:catch-up` is pstack's `recall` skill under the name the owner chose (`skills/catch-up/SKILL.md`; source and adapted passages in its header and in `NOTICE`): it rebuilds where the work stands from `.fwx/`, git, `gh` and the project's open issues, hands back a short brief, never starts or binds a session, and ends by naming the command to type for a phase, from its stage (`playbooks/stage-commands.md`), without running it. `/fwx:gather-context` investigates the codebase and the whole project around a theme, at the start of a discuss and on demand, with researchers on separate angles, and runs the `council` skill when one is available and a fork needs it. The owner starts either, or the model does when it needs the context (upstream `recall` is owner-only).
 
+## Where the documents go
+
+A phase keeps its documents in its own folder, `.fwx/[subprojects/<name>/]milestones/vN/phases/NN-slug/`. Work that is not a phase (a batch review, a cleanup, a dependency sweep) keeps its `plan.md` (what is being done and why, the items or waves) and its `status.md` (the live state, updated as the work moves) in `milestones/vN/maintenance/NN-slug/` of the current milestone, and any audit or note in that folder's `research/`: `NN` is the next number in the milestone and the slug is lower-case words joined by hyphens. Do not put such a plan in `.fwx/research/` or outside `.fwx/`. A maintenance folder is documents only: it has no `audit.tsv` and no stage, no command lists it as a phase, and `plan lint` is for phase plans. `lib/fwx/layout.py` is the rule; `forge commit` runs it over every `.fwx/` path it commits and refuses a bad one, saying where it belongs.
+
 ## Agents
 
 Each agent gets, by path in its brief, only what its job needs; nothing is injected into every agent. A critic or a reviewer gets files, never the author's reasoning. The agent files are `agents/<role>.md`; the fixer and the conflict resolver are modes of the executor, chosen by the brief.
