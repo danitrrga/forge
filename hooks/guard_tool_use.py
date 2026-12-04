@@ -27,6 +27,7 @@ the guard off, and a command it refuses that the user wants run, the user runs h
 """
 import bisect
 import datetime
+import functools
 import glob
 import hashlib
 import io
@@ -478,6 +479,8 @@ def _blank_py_strings(body):
 
 def _quoted_spans(seg):
     """(start, end) of each quoted string in seg that is not inside another one."""
+    if "'" not in seg and '"' not in seg:
+        return []
     spans, i, n = [], 0, len(seg)
     while i < n:
         c = seg[i]
@@ -524,11 +527,17 @@ def strip_prose(cmd):
     return "".join(out)
 
 
-def split_words(seg):
+@functools.lru_cache(maxsize=4096)
+def _split_words_cached(seg):
     try:
-        return shlex.split(seg)
+        return tuple(shlex.split(seg))
     except ValueError:
         return None
+
+
+def split_words(seg):
+    res = _split_words_cached(seg)
+    return list(res) if res is not None else None
 
 
 SHELL_KEYWORDS = ("do", "then", "else", "if", "elif", "while", "until", "!")
@@ -658,7 +667,7 @@ def split_unquoted(text, pattern):
 
 def pipeline(seg):
     """seg split at each `|` that is outside quotes and not part of `||`."""
-    return split_unquoted(seg, PIPE)
+    return [seg] if "|" not in seg else split_unquoted(seg, PIPE)
 
 
 def segments(text):
@@ -1156,6 +1165,21 @@ def store_dir_file(path):
     return None
 
 
+@functools.lru_cache(maxsize=8)
+def _pat_matcher(pats):
+    """Return a predicate matching any regex in tuple pats, combining them when safe."""
+    if not pats:
+        return lambda _: False
+    if not any(re.search(r"\\[1-9]|\(\?P[<=]", p) for p in pats):
+        parts = ["(?i:%s)" % p[4:] if p.startswith("(?i)") else "(?:%s)" % p for p in pats]
+        try:
+            return re.compile("|".join(parts)).search
+        except re.error:
+            pass
+    compiled = tuple(re.compile(p) for p in pats)
+    return lambda s: any(r.search(s) for r in compiled)
+
+
 def cd_resolved(cmd, pats):
     """cmd with each relative word that a cd of the command points at a store replaced by its
     absolute path, so the secret check sees `cd credentials && cat x.txt` as a read of
@@ -1168,6 +1192,7 @@ def cd_resolved(cmd, pats):
     absolute path names a store and whose own text does not is replaced, so a grep pattern or
     an awk program keeps the reading it had. The caller checks the original text as well."""
     segs, seps = SEGMENT_SPLIT.split(cmd), SEGMENT_SPLIT.findall(cmd)
+    pat_match = _pat_matcher(tuple(pats))
     start_cwd = CWD[0]
     bases, unsure, env, out = [CWD[0]], False, {"HOME": HOME}, []
     groups, closing = [], []
@@ -1232,12 +1257,12 @@ def cd_resolved(cmd, pats):
                 if hit:
                     seg = re.sub(r"(?<![\w./-])" + re.escape(w) + r"(?![\w./-])", lambda _, h=hit: h, seg, count=1)
                 continue
-            if GLOB.search(w) or e is None or re.search(r"[$`]", e) or any(re.search(p, w.lower()) for p in pats):
+            if GLOB.search(w) or e is None or re.search(r"[$`]", e) or pat_match(w.lower()):
                 continue
             paths = [os.path.normpath(os.path.join(b, e)) for b in bases]
             if unsure and not os.path.isabs(e) and STORE_SHAPED_NAME.search(e.lower()):
                 paths.append(os.path.join(FORGE, "credentials", e))
-            hit = next((a for a in paths if any(re.search(p, a.lower()) for p in pats)), None)
+            hit = next((a for a in paths if pat_match(a.lower())), None)
             # A directory that holds a store, given to a command that reads what is inside it, is
             # rewritten to a store file in it. Each word is replaced in turn, so `grep -r config
             # config` rewrites the operand as well as the pattern.
