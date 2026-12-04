@@ -507,9 +507,6 @@ def drift_cases(tmp):
     want("the drift check writes nothing", sandbox.manifest(portal) == before, True)
     want("...not even a .bak", sorted(os.listdir(os.path.join(portal, "projects", "p", ".claude"))),
          ["settings.local.json"])
-    # The recorder that stands in for lib.write_json during the call is put back, or every later write in
-    # the process (a session start's own sync) would be swallowed.
-    want("lib.write_json is back after the call", lib.write_json.__name__, "write_json")
 
     # Equal: the file already holds what forge would write (and a key forge has no opinion on).
     same = drift_world(tmp, "drift-same", {
@@ -530,6 +527,19 @@ def drift_cases(tmp):
     deny_ok = drift_world(tmp, "drift-deny-ok", {
         "p": ({"frozen": True, "servers": ["s"]}, {"permissions": {"deny": ["mcp__s__t"]}})})
     want("a deny row already there", drift(deny_ok)[0], "PASS")
+
+    # A file the generator would leave unwritten (it resolves elsewhere and an env value comes from a secret,
+    # skills.settings_document's `NOT written` line) is not compared, and the line says why: taken as current, it
+    # passed. Seen failing on a99aa50: "a frozen file that resolves elsewhere = ('PASS', False), want ('FAIL', True)".
+    linked = drift_world(tmp, "drift-linked", {"p": ({"frozen": True, "env": {"TOK": "${TOY_SECRET}"}}, None)})
+    with open(os.path.join(linked, "config", "secrets.json"), "w") as fh:
+        json.dump({"TOY_SECRET": "toy-value"}, fh)
+    elsewhere = os.path.join(linked, "elsewhere.json")
+    with open(elsewhere, "w") as fh:
+        json.dump({"permissions": {"allow": ["Bash(rm:*)"]}}, fh)
+    os.symlink(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
+    res = drift(linked)
+    want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
 
     # Only frozen projects are compared; an unfrozen one with the same drift is the generated row's.
     mixed = drift_world(tmp, "drift-mixed", {

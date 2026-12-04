@@ -137,18 +137,21 @@ def nested_project_roots(only=None, profs=None):
 
 def settings_forge_would_write(name, prof, registry, secrets=None):
     """The settings.local.json document the generator would write for `prof` as if the project were not frozen, or None
-    when it would write nothing: the file is already what it says, or the project's settings are not written at all
-    (the generator's `NOT written` line). Built by the generator's own two steps (sync.settings_inputs,
-    skills.settings_document), in memory and as a dry-run: no byte reaches the project, its memory store or the
-    ownership record. Raises lib.Unreadable, as reading the file does, when the generator would stop the project."""
+    when it would write nothing because the file is already what it says. Built by the generator's own two steps
+    (sync.settings_inputs, skills.settings_document), in memory and as a dry-run: no byte reaches the project, its
+    memory store or the ownership record. Raises lib.Unreadable, its reason the generator's own line, when the
+    generator would stop the project or leave its file unwritten (a file that resolves elsewhere while an env value
+    comes from a secret): then there is nothing to compare, and taking the file as current would pass it."""
     from forge import sync  # not at import: it reads config/forge.json through hooks
     sel = [s for s in prof.get("servers", []) if s in registry]
     pf = os.path.join(lib.PROJECTS, name + ".claude.json")
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
-        raise lib.Unreadable(pf, inputs.strip())
+        raise lib.Unreadable(pf, inputs.strip().lstrip("! "))
     built = skills.settings_document(inputs.prof, secrets, None, inputs.hooks, inputs.framework)
-    if not isinstance(built, skills.Settings) or (lib.dumps(built.doc) == built.before and os.path.exists(built.path)):
+    if isinstance(built, str):
+        raise lib.Unreadable(pf, built.strip().lstrip("! "))
+    if built is None or (lib.dumps(built.doc) == built.before and os.path.exists(built.path)):
         return None
     return built.doc
 
@@ -197,8 +200,8 @@ def frozen_drift(only=None):
         try:
             disk = lib.read_owned(slp)
             wanted = settings_forge_would_write(name, prof, registry, secrets)
-        except lib.Unreadable:
-            unread.append(name)
+        except lib.Unreadable as e:
+            unread.append("%s (%s)" % (name, e.reason))
             continue
         compared += 1
         wanted = disk if wanted is None else wanted

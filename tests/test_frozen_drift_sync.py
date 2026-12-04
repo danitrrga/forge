@@ -82,11 +82,16 @@ pf = os.path.join(root, "config", "projects", "fz.claude.json")
 with open(pf, "w") as fh:
     json.dump(dict(PROJECT, project="fz", project_path=os.path.dirname(os.path.dirname(slp)), frozen=True), fh)
 before = sandbox.manifest(os.path.dirname(os.path.dirname(slp)))
+store = os.path.join(root, "data", "memory-lite", "fz")
+want("the sync made the project's memory store", os.path.isdir(store), True)
+os.rmdir(store)
 code, lines = forge(root, env, "doctor", "fz")
 row = drift_row(lines)
 want("a synced project, then frozen: no drift", (row[0], row[1].startswith("compared 1 frozen project(s), each")), ("PASS", True))
 want("the doctor writes nothing in the project", sandbox.manifest(os.path.dirname(os.path.dirname(slp))) == before, True)
-want("no data/ made by the doctor beyond the sync's", os.path.isdir(os.path.join(root, "data", "memory-lite", "fz")), True)
+# The doctor computes the store's env as a dry-run: it makes no directory. Seen failing with lib.Ctx(True, ...) in
+# cli.settings_forge_would_write: "the doctor makes no memory store = True, want False".
+want("the doctor makes no memory store", os.path.isdir(store), False)
 
 # Control: a hand edit after the freeze is drift, so the row above could have failed.
 doc["env"]["TOK"] = "edited"
