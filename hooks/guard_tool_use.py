@@ -25,6 +25,7 @@ does close, and the ones it does not are listed there too.
 Every check always ENFORCES. There is no off switch inside a tool call: the project turns
 the guard off, and a command it refuses that the user wants run, the user runs himself.
 """
+import bisect
 import datetime
 import glob
 import hashlib
@@ -343,7 +344,11 @@ def _prose_heredocs(cmd):
 # of `.env.local` in that prose was blocked as a read. A bare
 # literal such as `open('.env.local')` has no space in it and stays checked. So does the
 # whole script when it can start a process: then a string may be a shell command.
-PY_HEREDOC = re.compile(r"(?:^|[\s;&|(])python3?\b[^\n]*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
+# The gap stops at the next python word, which is itself a start that finds the same `<<`,
+# so repeated `python` words stay linear instead of scanning to end-of-line from each one.
+_PY_START = r"(?:^|[\s;&|(])python3?\b"
+_NOT_NEXT_PY = r"(?:(?![\s;&|(]python3?\b)"
+PY_HEREDOC = re.compile(_PY_START + _NOT_NEXT_PY + r"[^\n])*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
 # `compile` is left out: it only builds code, and `re.compile` is in most editing scripts.
 SPAWNS = {"subprocess", "system", "popen", "Popen", "eval", "pty", "__import__",
           "importlib", "getattr", "runpy", "ctypes", "startfile", "sh", "plumbum"}
@@ -1207,9 +1212,15 @@ RUNS_QUOTED = re.compile(r"\b(?:(?:ba|z|da|k|fi|c|a|tc|pw)?sh|eval|su|xargs|watc
 # An interpreter's own code: the argument of -c / -e / -p / --eval, or a heredoc body.
 # Running a script that lives in the harness (`node .claude/hooks/test_x.mjs`) is not a
 # write, so only the code text counts, never the rest of the command line.
+# Ported from worktree_guard.py: the gap stops at the next interpreter word, which is itself a
+# start that finds the same flag or opener, so each character is read by one gap; and a heredoc's
+# closing line is looked up in an index of lines (heredoc_code) instead of searched from every opener.
 _INTERP = r"(?:python3?|node|perl|ruby|deno|bun|php)"
-INLINE_CODE = re.compile(r"(?:^|[\s;&|(/])" + _INTERP + r"\b[^\n'\"]*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S)
-HEREDOC_CODE = re.compile(r"(?:^|[\s;&|(/])" + _INTERP + r"\b[^\n]*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)\n\s*\1\s*(?:\n|$)", re.S)
+_START = r"(?:^|[\s;&|(/])" + _INTERP + r"\b"
+_NOT_NEXT_START = r"(?:(?![\s;&|(/]" + _INTERP + r"\b)"
+INLINE_CODE = re.compile(_START + _NOT_NEXT_START + r"[^\n'\"])*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S)
+HEREDOC_OPEN = re.compile(_START + _NOT_NEXT_START + r"[^\n])*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n")
+HEREDOC_END = re.compile(r"^[^\S\n]*(\w+)[^\S\n]*$", re.M)
 WRITEISH = re.compile(
     r"open\([^)]*,\s*['\"][^'\"]*[wax+]|write|unlink|remove|rename|replace\(|truncate"
     r"|copy|move|symlink|rmsync|rmtree|rmdir|chmod")
@@ -1568,6 +1579,27 @@ def substitution_in_harness(t):
     return harness_target(before[:before.rfind("/") + 1] or ".", WRITE)
 
 
+def heredoc_code(cmd):
+    """The body of each interpreter heredoc of cmd, as HEREDOC_CODE (a regex searching on from every
+    opener for its closing line) found it: the lines holding only a delimiter are indexed once, and
+    each opener takes the first one after its own line."""
+    ends = {}
+    for m in HEREDOC_END.finditer(cmd):
+        ends.setdefault(m.group(1), []).append(m.start())
+    pos = 0
+    while True:
+        m = HEREDOC_OPEN.search(cmd, pos)
+        if not m:
+            return
+        starts = ends.get(m.group(1), [])
+        k = bisect.bisect_right(starts, m.end())
+        if k == len(starts):
+            pos = m.start() + 1  # no closing line: a later interpreter word on this line may still open one
+            continue
+        yield cmd[m.end():starts[k] - 1]
+        pos = cmd.find("\n", starts[k]) + 1 or len(cmd)
+
+
 def _harness_write(cmd):
     text = re.sub(r"\\\r?\n", " ", cmd)
     # Two cuts of the same command, as in segments(): the one that leaves quotes whole
@@ -1584,7 +1616,7 @@ def _harness_write(cmd):
         if any(names_harness(before) for seg in cut for before in piped_shell_inputs(seg)):
             return True
     # An interpreter's inline code or heredoc that names a harness path and writes.
-    code = [m.group(2) for m in INLINE_CODE.finditer(cmd)] + [m.group(2) for m in HEREDOC_CODE.finditer(cmd)]
+    code = [m.group(2) for m in INLINE_CODE.finditer(cmd)] + list(heredoc_code(cmd))
     # Only a string literal that is a bare path counts. Code that edits a document which
     # merely MENTIONS `.claude/settings.json` in prose was the main false positive when
     # 8,735 recorded commands were replayed through this rule.

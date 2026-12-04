@@ -3261,6 +3261,14 @@ FAST_CASES = [
     ("cp notes.md build/*/*/*/*/*/../../../../../../.claude/hooks/x", 2, "harness path"),
     ("cp notes.md %s/*/*/*/*/*/*" % GF("hooks"), 2, ""),
     ("cp notes.md .husky/*/*/*/*/*/*", 2, ""),
+    # Quadratic interpreter-code regexes (INLINE_CODE, HEREDOC_CODE, PY_HEREDOC) took seconds of CPU
+    # and timed out the 10 s hook (fail-open). Red before on 7b560c1:
+    #   "took 4.37 s of CPU at best, the limit is 1.0 s: 'echo python python ...'"
+    #   "took 2.22 s of CPU at best, the limit is 1.0 s: 'python3 <<EOF\npython3 <<EOF\n...'"
+    #   "took 4.56 s of CPU at best, the limit is 1.0 s: 'echo node -e node -e ...'"
+    ("echo " + "python " * 5000 + "ok", 0, ""),
+    ("python3 <<EOF\n" * 3000 + "x", 0, ""),
+    ("echo " + "node -e " * 6000 + "ok", 0, ""),
 ]
 
 

@@ -165,7 +165,7 @@ MUTANTS = {
     "drop .git/config from the harness paths":
         ('    r"|(?:^|/)\\.git/config$"\n', ""),
     "drop interpreter heredocs":
-        ("+ [m.group(2) for m in HEREDOC_CODE.finditer(cmd)]", ""),
+        ("+ list(heredoc_code(cmd))", ""),
     "drop pipe split in harness writes":
         ("        for part in split_pipes(seg):", "        for part in [seg]:"),
     "harness scope: any path counts, scratch copies too (over-block)":
