@@ -788,6 +788,7 @@ def spawn_state(args, top, branch, flags):
 
 def drive(args, top, flags, state=None):
     """(status, why, result line): the run end to end. `state` is a resumed run's; a refusal before any worker is `Refused` (exit 2)."""
+    import signal
     folder = os.path.join(runs_folder(top), args["run"])
     os.makedirs(folder, exist_ok=True)
     st = state or spawn_state(args, top, args["branch"], flags)
@@ -797,13 +798,29 @@ def drive(args, top, flags, state=None):
     r.note("run %s %s: %s, branch %s, %d wave%s" % (args["run"], "resumed" if state else "started", os.path.basename(args["part_dir"]), args["branch"],
                                                       len(args["waves"]), "" if len(args["waves"]) == 1 else "s"))
     status, why, fenced = "failed", "", False
+    prev, got_sig = {}, [None]
     try:
+        if threading.current_thread() is threading.main_thread():
+            sigs = [s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if s is not None]
+
+            def _on_signal(signum, frame):
+                got_sig[0] = signal.Signals(signum).name
+                for s in sigs:
+                    signal.signal(s, signal.SIG_IGN)
+                raise KeyboardInterrupt
+
+            for s in sigs:
+                prev[s] = signal.signal(s, _on_signal)
         why = r.execute()
         status = "done"
     except Fenced as e:
         status, why, fenced = "needs-owner", str(e), True
     except Stop as e:
         status, why = e.status, e.reason
+    except KeyboardInterrupt:
+        for s in prev:
+            signal.signal(s, signal.SIG_IGN)
+        status, why = "failed", "interrupted by %s" % (got_sig[0] or "SIGINT")
     except orca.OrcaError as e:
         status, why = "failed", "orca: %s" % e
     except WaveError as e:
@@ -811,7 +828,11 @@ def drive(args, top, flags, state=None):
     except Exception as e:  # nothing may end the run without its cleanup and its line
         status, why = "failed", "script error: %s: %s" % (type(e).__name__, e)
     finally:
-        kept = finish(r, st, folder, status, why) if not fenced else {"kept": [], "removed": []}
+        try:
+            kept = finish(r, st, folder, status, why) if not fenced else {"kept": [], "removed": []}
+        finally:
+            for s, old in prev.items():
+                signal.signal(s, old)
     if fenced:  # nothing is released or removed and the state stays active: the resume carries on from it
         r.save()
         return "needs-owner", "run %s needs-owner: %s" % (args["run"], why), []

@@ -126,6 +126,13 @@ def run_check(command, cwd, timeout=CHECK_TIMEOUT_S):
                     pass
                 proc.wait()
                 note, timed_out = ("\ntimed out after %d s; raise `project.check_timeout_s` if the check needs longer" % timeout), True
+            except BaseException:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                proc.wait()
+                raise
         out.seek(0, os.SEEK_END)
         out.seek(max(0, out.tell() - 4 * KEEP_CHARS))
         text = out.read().decode("utf-8", "replace")[-KEEP_CHARS:]
