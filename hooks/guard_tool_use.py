@@ -363,20 +363,37 @@ def _prose_heredocs(cmd):
 # of `.env.local` in that prose was blocked as a read. A bare
 # literal such as `open('.env.local')` has no space in it and stays checked. So does the
 # whole script when it can start a process: then a string may be a shell command.
-# The gap stops at the next python word, which is itself a start that finds the same `<<`,
-# so repeated `python` words stay linear instead of scanning to end-of-line from each one.
+# The gap stops at the next python word (linear time) and cannot cross shell operators or quotes,
+# so `echo python3; bash -s <<'EOF'` never treats the later shell heredoc as Python.
 _PY_START = r"(?:^|[\s;&|(])python3?\b"
 _NOT_NEXT_PY = r"(?:(?![\s;&|(]python3?\b)"
-PY_HEREDOC = re.compile(_PY_START + _NOT_NEXT_PY + r"[^\n])*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
+PY_HEREDOC = re.compile(_PY_START + _NOT_NEXT_PY + r"[^;&|<>`\n])*?<<-?\s*(?:(['\"])(\w+)\1|\\(\w+))[^\n]*\n")
+# Commands allowed to own a Python heredoc whose multi-word string literals are blanked as prose.
+PY_RUNNERS = {"uv", "uvx", "poetry", "pipenv", "pdm", "rye", "hatch", "conda", "pixi", "mise"}
+PY_COMMAND = re.compile(r"^python3?(?:\.\d+)?$")
 # `compile` is left out: it only builds code, and `re.compile` is in most editing scripts.
 SPAWNS = {"subprocess", "system", "popen", "Popen", "eval", "pty", "__import__",
           "importlib", "getattr", "runpy", "ctypes", "startfile", "sh", "plumbum"}
+
+
+def _is_python_cmd(text, m):
+    """True when the command owning the heredoc matched by m is python or a Python runner."""
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    opener = text.find("<<", m.start(), m.end())
+    seg = STAGE_SPLIT.split(text[line_start:opener])[-1]
+    words = strip_prefix(ungroup(split_words(seg) or []))
+    if not words:
+        return False
+    cmd = os.path.basename(words[0]).lower()
+    return bool(PY_COMMAND.match(cmd)) or cmd in PY_RUNNERS
 
 
 def _python_prose(text):
     out, pos = [], 0
     for m in PY_HEREDOC.finditer(text):
         if m.start() < pos:
+            continue
+        if not _is_python_cmd(text, m):
             continue
         delim = m.group(2) or m.group(3)
         end = re.compile(r"^\t*" + delim + r"[ \t]*$", re.M).search(text, m.end())

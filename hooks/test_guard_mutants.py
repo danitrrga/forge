@@ -949,6 +949,8 @@ MUTANTS = {
     "prose-extension heredoc never checked by runs_later":
         ('        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):',
          '        if m.groupdict().get("t") and not m.group("t").lower().endswith(PROSE_EXT) and runs_later(m.group("t"), lines[end + 1:]):'),
+    "PY heredoc blanked whatever its command word":
+        ("        if not _is_python_cmd(text, m):\n            continue\n", ""),
 }
 # A mutant no realistic command tells apart from the real guard: bash also reads an
 # unterminated heredoc to the end, so nothing after it runs either way. The backslash-

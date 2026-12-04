@@ -1296,6 +1296,12 @@ FORGE_BLOCK = [
     ("cat > /tmp/run.txt <<'EOF'\ncat apps/web/.env.local\nEOF\nbash /tmp/run.txt", "credential store"),
     ("cat > /tmp/run.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/run.md | sh", "credential store"),
     ("cat > /tmp/n.md <<'EOF'\ncat apps/web/.env.local\nEOF\ncat /tmp/n.md > /tmp/r.sh; bash /tmp/r.sh", "credential store"),
+    # 35. C2: PY_HEREDOC spanned `;` and blanked non-Python heredocs that named python3 as an arg.
+    #     Red before on 7b560c1:
+    #     "SHOULD BLOCK but rc=0: \"echo python3; bash -s <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    #     "SHOULD BLOCK but rc=0: \"bash -s python3 <<'EOF'\\nbash -c 'cat apps/web/.env.local'\\nEOF\""
+    ("echo python3; bash -s <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
+    ("bash -s python3 <<'EOF'\nbash -c 'cat apps/web/.env.local'\nEOF", "credential store"),
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1747,6 +1753,9 @@ FORGE_ALLOW = [
     "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF\nhead -5 /tmp/n.md && grep -n env /tmp/n.md",
     "cat > /tmp/msg.txt <<'EOF'\nfix apps/web/.env.local loader\nEOF\ngit commit -F /tmp/msg.txt",
     "cat > /tmp/body.md <<'EOF'\nmentions apps/web/.env.local\nEOF\ngh pr edit 3 --body-file /tmp/body.md && rm /tmp/body.md",
+    # 35. C2 negative controls: Python runner heredocs and harmless shell heredocs stay allowed.
+    "uv run python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
+    "echo python3; bash -s <<'EOF'\necho hi\nEOF",
 ]
 # (command, rc) run with the forge checkout as the project and as the directory.
 ROOTED = [
