@@ -171,6 +171,133 @@ if os.path.exists(LOCK):
 code, out = versions()
 want("versions with no lock file: exit 1 naming forge lock", (code, "forge lock" in out), (1, True))
 
+# Non-object JSON in installed_plugins.json, mcp-registry.json and config/forge.lock.json returns cleanly
+# with empty sections instead of crashing with AttributeError (each reader checked independently).
+# Red on 502ab18 (19 failures across plugins/mcp/cmd_lock/rows):
+#   FAIL plugins() with non-object JSON ([]) = ("AttributeError: 'list' object has no attribute 'get'", None), want (None, {})
+#   FAIL mcp() with non-object JSON ([]) = ("AttributeError: 'list' object has no attribute 'get'", None), want (None, {})
+#   FAIL plugins() with non-list / empty installs = ("AttributeError: 'str' object has no attribute 'get'", None), want (None, {})
+#   FAIL mcp() with non-dict server entry = ("AttributeError: 'str' object has no attribute 'get'", None), want (None, {})
+#   FAIL cmd_lock() with non-object lock ([]) = ("AttributeError: 'list' object has no attribute 'get'", None), want (None, 0)
+#   FAIL rows() with non-object lock ([]) = ("AttributeError: 'list' object has no attribute 'get'", False), want (None, True)
+#   FAIL rows() with non-dict lock sections = ("AttributeError: 'list' object has no attribute 'items'", False), want (None, True)
+plugins_path = os.path.join(home, ".claude", "plugins", "installed_plugins.json")
+reg_path = os.path.join(root, "config", "mcp-registry.json")
+
+
+def try_call(fn, *args):
+    try:
+        return fn(*args), None
+    except Exception as ex:
+        return None, "%s: %s" % (type(ex).__name__, ex)
+
+
+for bad_json in ("[]", "null", '"x"', "42"):
+    put(plugins_path, bad_json)
+    val, err = try_call(lockfile.plugins)
+    want("plugins() with non-object JSON (%s)" % bad_json, (err, val), (None, {}))
+    put(reg_path, bad_json)
+    val, err = try_call(lockfile.mcp)
+    want("mcp() with non-object JSON (%s)" % bad_json, (err, val), (None, {}))
+put(plugins_path, json.dumps({"plugins": {"bad-str@m": "nope", "empty@m": []}}))
+val, err = try_call(lockfile.plugins)
+want("plugins() with non-list / empty installs", (err, val), (None, {}))
+put(reg_path, json.dumps({"servers": {"bad": "not-a-dict"}}))
+val, err = try_call(lockfile.mcp)
+want("mcp() with non-dict server entry", (err, val), (None, {}))
+# Valid inputs for collect() so cmd_lock() reaches reading config/forge.lock.json even before plugins/mcp are fixed.
+put(plugins_path, "{}")
+put(reg_path, "{}")
+for bad_json in ("[]", "null", '"x"', "42"):
+    put(LOCK, bad_json)
+    val, err = try_call(run, lockfile.cmd_lock, argparse.Namespace(apply=False))
+    want("cmd_lock() with non-object lock (%s)" % bad_json, (err, val and val[0]), (None, 0))
+    val, err = try_call(lockfile.rows)
+    want("rows() with non-object lock (%s)" % bad_json,
+         (err, val is not None and not any(r[0] in ("plugins", "skills", "mcp") for r in val)), (None, True))
+put(LOCK, json.dumps({"plugins": [], "skills": None, "mcp": 42}))
+val, err = try_call(lockfile.rows)
+want("rows() with non-dict lock sections",
+     (err, val is not None and not any(r[0] in ("plugins", "skills", "mcp") for r in val)), (None, True))
+
+# Inner shape hardening: mixed lastUpdated types, bad npx args, non-dict sections in changes(),
+# and malformed entries inside dict sections in rows().
+# Red on 3ec0431 (6 failures):
+#   FAIL plugins() with mixed lastUpdated types and non-dict install items = ("TypeError: '>' not supported between instances of 'int' and 'NoneType'", None), ...
+#   FAIL mcp() with None, non-list, and non-string args = ("TypeError: 'NoneType' object is not iterable", None), ...
+#   FAIL changes() with non-dict sections in old vs dict in new = ("AttributeError: 'list' object has no attribute 'get'", False), ...
+#   FAIL changes() with dict in old vs non-dict in new = ("AttributeError: 'list' object has no attribute 'get'", False), ...
+#   FAIL changes() with non-dict in old vs empty dict in new reports diff = ("AttributeError: 'list' object has no attribute 'get'", False), ...
+#   FAIL rows() skips malformed lock entries and keeps valid ones = ("TypeError: string indices must be integers, not 'str'", []), ...
+put(plugins_path, json.dumps({"plugins": {
+    "mixed@m": [
+        "not-a-dict",
+        {"version": "1.0.0", "lastUpdated": None},
+        {"version": "2.0.0", "lastUpdated": 999999},
+        {"version": "3.0.0", "lastUpdated": "2026-01-01T00:00:00Z"},
+    ],
+    "all-bad-ts@m": [
+        {"version": "0.1.0", "lastUpdated": None},
+        {"version": "0.2.0", "lastUpdated": 123},
+    ],
+}}))
+val, err = try_call(lockfile.plugins)
+want("plugins() with mixed lastUpdated types and non-dict install items",
+     (err, val), (None, {"mixed@m": {"version": "3.0.0"}, "all-bad-ts@m": {"version": "0.1.0"}}))
+
+put(reg_path, json.dumps({"servers": {
+    "none-args": {"command": "npx", "args": None},
+    "str-args": {"command": "npx", "args": "not-a-list"},
+    "int-args": {"command": "npx", "args": 42},
+    "mixed-args": {"command": "npx", "args": ["-y", None, 123, "@scope/ok@1.2.3"]},
+    "only-bad-args": {"command": "npx", "args": [None, 123]},
+}}))
+val, err = try_call(lockfile.mcp)
+want("mcp() with None, non-list, and non-string args", (err, val), (None, {"@scope/ok": "1.2.3"}))
+
+val, err = try_call(lockfile.changes,
+                    {"plugins": ["bad"], "mcp": 42},
+                    {"plugins": {"p@m": {"version": "1.0"}}, "mcp": {"pkg": "1.0"}})
+want("changes() with non-dict sections in old vs dict in new",
+     (err, bool(val and len(val) == 2 and any("plugins:" in line for line in val) and any("mcp:" in line for line in val))),
+     (None, True))
+val, err = try_call(lockfile.changes, {"plugins": {"p@m": {"version": "1.0"}}}, {"plugins": ["bad"]})
+want("changes() with dict in old vs non-dict in new",
+     (err, bool(val and len(val) == 1 and "plugins:" in val[0])), (None, True))
+val, err = try_call(lockfile.changes, {"plugins": ["bad"]}, {"plugins": {}})
+want("changes() with non-dict in old vs empty dict in new reports diff",
+     (err, bool(val and len(val) == 1 and "plugins:" in val[0])), (None, True))
+
+put(LOCK, json.dumps({
+    "plugins": {
+        "bad-str@m": "not-a-dict",
+        "no-ver@m": {"sha": SHA_A},
+        "int-ver@m": {"version": 123},
+        "int-sha@m": {"version": "1.0.0", "sha": 1234567},
+        "good@m": {"version": "2.0.0", "sha": SHA_A},
+    },
+    "skills": {
+        "bad-str": "not-a-dict",
+        "empty": {},
+        "bad-commit": {"repo": "https://github.com/o/r", "commit": 123},
+        "good-npm": {"npm": "pkg@1.0.0"},
+        "good-git": {"repo": "https://github.com/o/r", "commit": SHA_A},
+    },
+    "mcp": {
+        "bad-ver": 123,
+        "good-pkg": "1.0.0",
+    },
+}))
+val, err = try_call(lockfile.rows)
+lock_rows = [r for r in (val or []) if r[0] in ("plugins", "skills", "mcp")]
+want("rows() skips malformed lock entries and keeps valid ones", (err, lock_rows), (None, [
+    ("plugins", "int-sha@m", "1.0.0"),
+    ("plugins", "good@m", "2.0.0 (%s)" % SHA_A[:7]),
+    ("skills", "good-npm", "pkg@1.0.0"),
+    ("skills", "good-git", "o/r@%s" % SHA_A[:7]),
+    ("mcp", "good-pkg", "1.0.0"),
+]))
+
 for msg in failures:
     print("FAIL", msg)
 print("%d failure(s)" % len(failures))

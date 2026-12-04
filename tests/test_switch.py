@@ -39,7 +39,7 @@ Cases (S = the session id the first run was started with):
      flag is named on the launcher's line (`; not carried over: --agent, --odd`), and nothing is said when nothing was dropped.
   j  a session started with -p (or --print): `forge switch` exits 2 with one line naming -p, no request, no relaunch.
   k  a claude that ignores TERM is killed after KILL_AFTER (1 s in that world, so the case takes seconds) and the new one starts.
-  l  whatever fails while a switch is honoured (here the registry is no object: an AttributeError), claude comes back with the profile
+  l  whatever fails while a switch is honoured (here a registry server entry is no object: an AttributeError), claude comes back with the profile
      it had, resumed, and one line says why; no traceback.
   m  the profile asked for is looked up in the project file as it is now: one added since the start can be switched to.
   n  a request the watch accepted is honoured although claude took seconds to end and the request is older than the limit by then.
@@ -639,17 +639,19 @@ REGISTRY = "config/mcp-registry.json"
 def scenario_l(c):
     """whatever fails while a switch is honoured, claude comes back with the profile it had, resumed, and one line says why."""
     out = []
-    # The registry becomes something that is no object while claude runs (an edit gone wrong): building the target's files raises an
+    # A registry server entry becomes something that is no object while claude runs (an edit gone wrong): resolve() sees the server name
+    # in `servers` and succeeds, then building the target's files calls mcp.resolved_server() on the non-object entry and raises an
     # AttributeError, which is neither a ProfileError nor an OSError. (A server named in the project and missing from the registry is the
     # KeyError CodeRabbit found; resolve() checks every server of a profile against the registry first, so only an edit between its look and
-    # the next one reaches it, and no case can place one there.) The request is for the profile the session is on, written by hand.
+    # the next one reaches it, and no case can place one there.)
     with restored(c, REGISTRY):
-        code, so, se, log, _ = c.run([{"do": [["edit", REGISTRY, {"=": ["not", "an", "object"]}], ["request", {"to": "list", "pid": "ppid", "age": 1}],
+        code, so, se, log, _ = c.run([{"do": [["edit", REGISTRY, {"=": {"servers": {"toy-echo": "not-an-object"}}}],
+                                              ["request", {"to": "toy-b", "pid": "ppid", "age": 1}],
                                               ["sleep", 60]]}, {}], args=("@list",))
     rs = runs(log)
     want("l: a failure that is no ProfileError: claude comes back with the old profile, resumed",
          (len(rs), rs[1:] and rs[1]["profile"], rs[1:] and flag(rs[1]["argv"], "--resume") == flag(rs[0]["argv"], "--session-id")), (2, "list", True))
-    want("l: one line says why, no traceback, the launcher exits 0", ("cannot switch to @list" in se and "AttributeError" in se, "Traceback" in se, code),
+    want("l: one line says why, no traceback, the launcher exits 0", ("cannot switch to @toy-b" in se and "AttributeError" in se, "Traceback" in se, code),
          (True, False, 0))
     return out
 

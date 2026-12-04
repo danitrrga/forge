@@ -29,7 +29,7 @@ os.environ["HOME"] = HOME  # before the import: lib.STATE is computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
-from forge import lib, owned  # noqa: E402
+from forge import gitblock, lib, owned  # noqa: E402
 lib.SETTINGS = os.path.join(TOY, "forge.json")  # a toy forge.json: the worktree has none
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
@@ -142,6 +142,45 @@ short = lib.short(slp)
 check("an unreadable claimed file is named once -- %d occurrence(s) in: %s" % (detail.count(os.path.basename(os.path.dirname(os.path.dirname(slp)))), detail),
       level == "WARN" and detail.count(os.path.basename(os.path.dirname(os.path.dirname(slp)))) == 1, r)
 check("and the reason is there", "Expecting" in detail and "could not read: %s (" % short in detail, r)
+
+# 7. A block claim in .gitignore is cached under "text", not "json", so a .gitignore holding both a line
+# claim and a block claim is read once (not twice). Red on 502ab18 (_loaded checked owned.is_line instead of
+# owned.is_text):
+#   FAIL a block claim caches under 'text', not 'json' -- ['json'] -- ['json']
+#   FAIL a .gitignore with a line claim and a block claim is read once -- 2 read(s) -- 2
+os.remove(owned.path())
+p = os.path.join(TOY, "proj4")
+os.makedirs(p)
+gi = os.path.join(p, ".gitignore")
+block_lines = gitblock.lines_for("fwx")
+with open(gi, "w", encoding="utf-8") as fh:
+    fh.write(".mcp.json\n" + gitblock.text_of(block_lines) + "\n")
+line_claim = owned.claim("item", ["line", ".mcp.json"], ".mcp.json", "toy")
+block_claim = owned.claim("item", owned.block_at(), gitblock.text_of(block_lines), "toy")
+owned.record(gi, [line_claim, block_claim], True)
+loaded = {}
+cli._loaded(loaded, gi, block_claim)
+check("a block claim caches under 'text', not 'json' -- %r" % (list(loaded),), list(loaded) == ["text"], list(loaded))
+text_reads, real_read_text = [], lib.read_text
+
+
+def counting_read_text(path):
+    text_reads.append(path)
+    return real_read_text(path)
+
+
+lib.read_text = counting_read_text
+try:
+    r, level, detail = row()
+finally:
+    lib.read_text = real_read_text
+n_gi = text_reads.count(gi)
+check("a .gitignore with a line claim and a block claim is read once -- %d read(s)" % n_gi, n_gi == 1, n_gi)
+check("and the row passes over both ignore claims -- %r" % (r,), level == "PASS" and "2 claim(s) in 1 file(s)" in detail, r)
+with open(gi, "w", encoding="utf-8") as fh:
+    fh.write(".mcp.json\n" + gitblock.text_of(block_lines[:-1] + ["edited", block_lines[-1]]) + "\n")
+r, level, detail = row()
+check("an edited block claim still WARNs -- %r" % (r,), level == "WARN" and json.dumps(owned.block_at()) in detail, r)
 
 print("%d checks, %d failed" % (n_checks[0], len(failures)))
 sandbox.cleanup(bool(failures))

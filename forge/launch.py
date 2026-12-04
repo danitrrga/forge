@@ -200,8 +200,10 @@ def session_files(project, prof, profile, lists):
         on.add(fw.plugin)  # the framework's plugin is the project's, whatever the profile
     enabled = {p: p in on for p in skills.plugin_universe()}
     enabled.update({p: True for p in on})
-    registry = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json")).get("servers") or {}
-    secrets = {k: v for k, v in lib.read_json(os.path.join(lib.ROOT, "config", "secrets.json")).items() if not k.startswith("_")}
+    reg_doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))
+    registry = reg_doc.get("servers") if isinstance(reg_doc, dict) and isinstance(reg_doc.get("servers"), dict) else {}
+    sec_doc = lib.read_json(os.path.join(lib.ROOT, "config", "secrets.json"))
+    secrets = {k: v for k, v in sec_doc.items() if not k.startswith("_")} if isinstance(sec_doc, dict) else {}
     errors, servers, env, from_secrets = [], {}, {}, set()
     for name in lists["servers"]:
         if name not in registry:
