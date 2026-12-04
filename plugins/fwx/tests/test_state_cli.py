@@ -329,14 +329,14 @@ for label, target in (("the milestones folder", os.path.join(c, ".fwx", "milesto
 s.ok("cancel of a wrong target deleted nothing", os.path.isdir(os.path.join(c, ".fwx", "milestones")) and os.path.exists(os.path.join(c, "README")))
 clean("cancel without an argument", st(c, "phase", "remove"), 2)
 
-# ---- a maintenance folder is no phase ----------------------------------------------------------------------------------------
-# `.fwx/milestones/vN/maintenance/NN-slug/` (plan.md, status.md, research/: lib/fwx/layout.py) sits beside `phases/`, and every walker of the
+# ---- a heal folder is no phase ----------------------------------------------------------------------------------------
+# `.fwx/milestones/vN/heal/NN-slug/` (plan.md, status.md, research/: lib/fwx/layout.py) sits beside `phases/`, and every walker of the
 # state layer reads `phases/` only. With such folders in a milestone the phase list, the session, the numbering of new phases and the layout
-# check give what they give without them, and `phase remove`, `session attach` and `subphase new` refuse a maintenance folder. This HELD on
-# master, so there was no red first. The control, seen red (3 FAIL lines): `state.phases` also taking the `NN-slug` folders of `maintenance/`:
-#   FAIL: a milestone with maintenance folders: phase list, plain list and session are what they were without them: got [('--json', 0, '{ ...
-#   FAIL: a milestone holding only maintenance work lists no phase: got [('v1', [{'name': '01-batch-review', 'dir': '<repo>/.fwx/milestones/v1/maintenance/01-batch-review', ...
-#   FAIL: session in it: no phase and no candidate, exit 1: got (0, '<repo>/.fwx/milestones/v1/maintenance/01-batch-review', ['<repo>/...'], 'v1'), want (1, None, [], 'v1')
+# check give what they give without them, and `phase remove`, `session attach` and `subphase new` refuse a heal folder. This HELD on
+# master, so there was no red first. The control, seen red (3 FAIL lines): `state.phases` also taking the `NN-slug` folders of `heal/`:
+#   FAIL: a milestone with heal folders: phase list, plain list and session are what they were without them: got [('--json', 0, '{ ...
+#   FAIL: a milestone holding only heal work lists no phase: got [('v1', [{'name': '01-batch-review', 'dir': '<repo>/.fwx/milestones/v1/heal/01-batch-review', ...
+#   FAIL: session in it: no phase and no candidate, exit 1: got (0, '<repo>/.fwx/milestones/v1/heal/01-batch-review', ['<repo>/...'], 'v1'), want (1, None, [], 'v1')
 mt = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
 st(mt, "phase", "new", "alpha", session="s-m")
 st(mt, "phase", "new", "beta", session="s-m")
@@ -353,32 +353,32 @@ def walked(repo, session):
 plain = walked(mt, "s-m")
 s.ok("the walk read the two phases and the bound session", '"01-alpha"' in plain[0][2] and '"02-beta"' in plain[0][2]
      and "01-alpha" in plain[1][2] and '"phase_dir"' in plain[2][2] and plain[2][1] == 0, repr(plain))
-mroot = os.path.join(mt, ".fwx", "milestones", "v1", "maintenance")
+mroot = os.path.join(mt, ".fwx", "milestones", "v1", "heal")
 for slug in ("01-batch-review", "07-dep-sweep"):
     for f in ("plan.md", "status.md", "research/audit.md"):
         helpers.write(mroot, "%s/%s" % (slug, f), "x\n")
-s.eq("a milestone with maintenance folders: phase list, plain list and session are what they were without them", walked(mt, "s-m"), plain)
+s.eq("a milestone with heal folders: phase list, plain list and session are what they were without them", walked(mt, "s-m"), plain)
 lines, looked = layout.check(os.path.join(mt, ".fwx"), [os.path.relpath(os.path.join(d, n), os.path.join(mt, ".fwx"))
                                                         for d, _, ns in os.walk(os.path.join(mt, ".fwx")) for n in ns])
-s.eq("the layout check passes that whole tree, the maintenance folders in it", lines, [])
-s.ok("the layout check looked at the phases' files and the six maintenance files", looked >= 12, "looked at %d" % looked)
+s.eq("the layout check passes that whole tree, the heal folders in it", lines, [])
+s.ok("the layout check looked at the phases' files and the six heal files", looked >= 12, "looked at %d" % looked)
 
 mtree, msess = tree(mt), session_file(mt, "s-m")
 for label, args in (("phase remove", ["phase", "remove"]), ("session attach", ["session", "attach"]), ("subphase new", ["subphase", "new"])):
     extra = ["x"] if label == "subphase new" else []
     r = st(mt, *(args + [os.path.join(mroot, "01-batch-review")] + extra), session="s-m")
-    clean("%s of a maintenance folder" % label, r, 1)
-    s.ok("%s of a maintenance folder: says it is no phase folder" % label, "is not a phase folder" in r.stderr, r.stderr)
+    clean("%s of a heal folder" % label, r, 1)
+    s.ok("%s of a heal folder: says it is no phase folder" % label, "is not a phase folder" in r.stderr, r.stderr)
 s.eq("the refusals leave every file as it was", tree(mt), mtree)
 s.eq("the refusals leave the session as it was", session_file(mt, "s-m"), msess)
-clean("new-phase numbers past the phases, not the maintenance folders (07-dep-sweep is there)", st(mt, "phase", "new", "gamma", session="s-m2"), 0,
+clean("new-phase numbers past the phases, not the heal folders (07-dep-sweep is there)", st(mt, "phase", "new", "gamma", session="s-m2"), 0,
       os.path.join(mphases, "03-gamma"))
 
-# a milestone that holds only maintenance work has no phase, and the first phase made in it is 01
+# a milestone that holds only heal work has no phase, and the first phase made in it is 01
 mo = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
-helpers.write(mo, ".fwx/milestones/v1/maintenance/01-batch-review/plan.md", "x\n")
+helpers.write(mo, ".fwx/milestones/v1/heal/01-batch-review/plan.md", "x\n")
 got = js(st(mo, "phase", "list", "--json").stdout)
-s.eq("a milestone holding only maintenance work lists no phase", [(m["name"], m["phases"]) for m in got.get("milestones", [])], [("v1", [])])
+s.eq("a milestone holding only heal work lists no phase", [(m["name"], m["phases"]) for m in got.get("milestones", [])], [("v1", [])])
 r = st(mo, "session", "--json", session="s-o")
 got = js(r.stdout)
 s.eq("session in it: no phase and no candidate, exit 1", (r.returncode, got.get("phase_dir"), got.get("candidates"), got.get("milestone")), (1, None, [], "v1"))
