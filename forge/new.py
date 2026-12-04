@@ -294,7 +294,7 @@ def rollback(steps):
         try:
             if kind == "restore":  # a file that existed: put back what it held
                 try:
-                    lib.write_text(path, rest[0])
+                    lib.write_text(path, rest[0], mode="keep")  # its mode too: the umask default turned a 0600 registry 0644
                 except OSError as e:
                     unrestored.append((path, rest[1], e))
                     continue

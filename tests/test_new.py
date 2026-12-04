@@ -776,7 +776,9 @@ def a_account_server_existing(w):
 
 def a_account_server_rollback(w):
     """The registry is written before the project file; when a later step fails (the world's forge.json write is made to) the registry,
-    the project file, the folder and forge.json are as they were. Exit 1."""
+    the project file, the folder and forge.json are as they were, the registry's mode included. Exit 1.
+    Control: with the restore at the umask default this was `left behind: .../config/mcp-registry.json` (0600 came back 0644)."""
+    os.chmod(w.path("config", "mcp-registry.json"), 0o600)  # not the umask default, so a restore that drops the mode shows
     before = w.snapshot()
     code, out = w.forge("new", "demo", "--stack", "generic", "--account-server", "notion", "--apply")
     bad = []
@@ -1407,8 +1409,8 @@ FAIL_RECORD = (LIB, '    log = os.environ.get("FORGE_WRITE_LOG")\n    if log:\n 
 FAIL_AFTER_REGISTRY = (NEW, '                    lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n")  # atomic',
                        '                    raise OSError("injected after the registry")  # atomic')
 # The rollback cannot write the registry back (a double fault): the recovery copy is then the only way back.
-FAIL_RESTORE_REGISTRY = (NEW, "                try:\n                    lib.write_text(path, rest[0])\n",
-                         "                try:\n                    if path.endswith('mcp-registry.json'):\n                        raise OSError('disk full')\n                    lib.write_text(path, rest[0])\n")
+FAIL_RESTORE_REGISTRY = (NEW, "                try:\n                    lib.write_text(path, rest[0], ",
+                         "                try:\n                    if path.endswith('mcp-registry.json'):\n                        raise OSError('disk full')\n                    lib.write_text(path, rest[0], ")
 # A second memory failure on a fresh lite project, beside the empty store.
 OTHER_MEMORY = (os.path.join("scripts", "sync", "memory_doctor.py"), '                db = os.path.join(want, "claude-mem-lite.db")\n',
                 '                check(name, "memory-backend", False, "injected second backend")\n                db = os.path.join(want, "claude-mem-lite.db")\n')
