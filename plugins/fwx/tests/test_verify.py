@@ -78,6 +78,7 @@ import os
 import shlex
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -500,6 +501,75 @@ finally:
         os.environ["TMPDIR"] = saved_tmp
 s.eq("the line for a report names a missing exit", core_verify.evidence_line("a" * 40, [{"cmd": "x", "rc": None}]),
      "evidence %s x=none" % ("a" * 40))
+
+# Interrupting a running `run_check` kills its whole process group (not just Python), leaving no orphan grandchild.
+# Seen red on unfixed core/verify.py (7b560c1):
+#   FAIL: interrupted run_check: grandchild dies with the process group within 2 s: grandchild pid 160758 still alive after SIGINT
+# Control: removing `except BaseException:` in core/verify.py `run_check()` reproduces the FAIL above.
+sig_dir = helpers.mkdtemp("fwx-verify-sig-")
+pid_file = os.path.join(sig_dir, "grandchild.pid")
+sig_cmd = "sleep 60 & p=$!; printf '%%d\\n' \"$p\" > %s.tmp && mv %s.tmp %s; wait" % (
+    shlex.quote(pid_file), shlex.quote(pid_file), shlex.quote(pid_file))
+sig_runner = ("import signal, sys; signal.signal(signal.SIGINT, signal.default_int_handler); "
+              "sys.path.insert(0, %r); from fwx.core import verify; "
+              "verify.run_check(%r, %r, timeout=60)") % (os.path.join(ROOT, "lib"), sig_cmd, sig_dir)
+
+
+def _pid_dead(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except OSError:
+        return True
+
+
+gpid = None
+sig_child = subprocess.Popen([sys.executable, "-c", sig_runner], env=helpers.clean_env(),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    deadline = time.monotonic() + 10.0 * helpers.time_scale()
+    while time.monotonic() < deadline and not os.path.exists(pid_file) and sig_child.poll() is None:
+        time.sleep(0.05)
+    if os.path.exists(pid_file):
+        text = open(pid_file, encoding="utf-8").read().strip()
+        if text.isdigit():
+            gpid = int(text)
+    s.ok("interrupted run_check: grandchild pid recorded", gpid is not None and not _pid_dead(gpid),
+         "gpid=%r poll=%r" % (gpid, sig_child.poll()))
+    sig_child.send_signal(signal.SIGINT)
+    try:
+        sig_child.wait(timeout=5.0 * helpers.time_scale())
+    except subprocess.TimeoutExpired:
+        helpers.deliberate_kill("test_verify sigint child timeout")
+        sig_child.kill()
+        sig_child.wait()
+    dead = False
+    if gpid is not None:
+        end = time.monotonic() + 2.0 * helpers.time_scale()
+        while time.monotonic() < end:
+            if _pid_dead(gpid):
+                dead = True
+                break
+            time.sleep(0.05)
+    s.ok("interrupted run_check: grandchild dies with the process group within 2 s", dead,
+         "grandchild pid %r still alive after SIGINT" % (gpid,))
+finally:
+    if gpid is not None and not _pid_dead(gpid):
+        try:
+            helpers.deliberate_kill("test_verify sigint grandchild cleanup")
+            os.kill(gpid, signal.SIGKILL)
+        except OSError:
+            pass
+    if sig_child.poll() is None:
+        helpers.deliberate_kill("test_verify sigint child cleanup")
+        sig_child.kill()
+        sig_child.wait()
 
 # ---- the comment on the PR, through a fake gh ------------------------------------------------------------------------
 
