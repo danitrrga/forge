@@ -45,7 +45,7 @@ import sys
 import tempfile
 import time
 
-from forge import accounts, completion, configure, launch, lib, lockfile, mcp, owned, profiles, run, shim, skills, toolchain, update, usage
+from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, toolchain, update, usage
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its dry-run flag, its apply flag,
@@ -135,24 +135,31 @@ def nested_project_roots(only=None, profs=None):
     return lib.Result("PASS", "project roots", "read %d project(s), none hides its own skills behind an enclosing project%s" % (read, note))
 
 
-def settings_forge_would_write(name, prof, registry):
-    """The settings.local.json document the generator would write for `prof` (the dict forge/sync.py
-    hands skills.write_settings_local, as if the project were not frozen), or None when it would write
-    nothing because the file is already what it says. Computed in memory: lib.write_json is replaced by
-    a recorder for the call, so no byte reaches the project, no .bak and no ownership record either; the
-    document is the last one recorded for a path other than the record's (owned.path()). The recorder is
-    restored in a finally."""
-    from forge import hooks, owned  # not at import: hooks reads config/forge.json
+def one_line(text):
+    """The generator's `!` lines as one row's reason: each line without its leading `!`, `-` and spaces, joined with `; `
+    (the memory invariant's header and its bullets, the framework's permission errors)."""
+    return "; ".join(l.strip().lstrip("!- ") for l in text.splitlines() if l.strip())
+
+
+def settings_forge_would_write(name, prof, registry, secrets=None):
+    """The settings.local.json document the generator would write for `prof` as if the project were not frozen, or None
+    when it would write nothing because the file is already what it says. Built by the generator's own two steps
+    (sync.settings_inputs, skills.settings_document), in memory and as a dry-run: no byte reaches the project, its
+    memory store or the ownership record. Raises lib.Unreadable, its reason the generator's own line, when the
+    generator would stop the project or leave its file unwritten (a file that resolves elsewhere while an env value
+    comes from a secret): then there is nothing to compare, and taking the file as current would pass it."""
+    from forge import sync  # not at import: it reads config/forge.json through hooks
     sel = [s for s in prof.get("servers", []) if s in registry]
-    wanted, real = [], lib.write_json
-    lib.write_json = lambda path, data, **kw: wanted.append((path, data))
-    try:
-        skills.write_settings_local(lib.Ctx(True, {name}, False), mcp.with_denied_tools(prof, sel, registry), None, None,
-                                    hooks.project_hooks(prof))
-    finally:
-        lib.write_json = real
-    docs = [data for path, data in wanted if path != owned.path()]
-    return docs[-1] if docs else None
+    pf = os.path.join(lib.PROJECTS, name + ".claude.json")
+    inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
+    if isinstance(inputs, str):
+        raise lib.Unreadable(pf, one_line(inputs))
+    built = skills.settings_document(inputs.prof, secrets, None, inputs.hooks, inputs.framework)
+    if isinstance(built, str):
+        raise lib.Unreadable(pf, one_line(built))
+    if built is None or (lib.dumps(built.doc) == built.before and os.path.exists(built.path)):
+        return None
+    return built.doc
 
 
 ABSENT = object()
@@ -186,6 +193,10 @@ def frozen_drift(only=None):
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "frozen drift", "config/mcp-registry.json has no servers object, so nothing was compared")
+    # The secrets the generator resolves a project's `${NAME}` env values from (mcp.load_inputs, without its lines); the
+    # row prints a key's size, never a value.
+    secrets = lib.read_json(os.path.join(lib.ROOT, "config", "secrets.json"), quiet=True)
+    secrets = {k: v for k, v in secrets.items() if not k.startswith("_")} if isinstance(secrets, dict) else {}
     drifts, unread, compared = [], [], 0
     for name, prof in sorted(frozen.items()):
         if not prof.get("project_path") or not os.path.isdir(prof["project_path"]):
@@ -194,9 +205,9 @@ def frozen_drift(only=None):
         slp = os.path.join(prof["project_path"], ".claude", "settings.local.json")
         try:
             disk = lib.read_owned(slp)
-            wanted = settings_forge_would_write(name, prof, registry)
-        except lib.Unreadable:
-            unread.append(name)
+            wanted = settings_forge_would_write(name, prof, registry, secrets)
+        except lib.Unreadable as e:
+            unread.append("%s (%s)" % (name, e.reason))
             continue
         compared += 1
         wanted = disk if wanted is None else wanted

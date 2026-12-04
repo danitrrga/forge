@@ -71,7 +71,7 @@ INTEGRATIONS = {"codex": True, "gsd": True, "hindsight": True}
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": INTEGRATIONS}, fh)
-from forge import cli, hooks, skills  # noqa: E402
+from forge import cli, hooks, skills, sync  # noqa: E402
 
 APPLY = lib.Ctx(True, None, False)
 SERVER = "hindsight-coding-agents"
@@ -138,11 +138,15 @@ def all_commands(doc):
 
 
 def run(prof):
-    """write_settings_local with the rows forge/sync.py hands it."""
+    """write_settings_local with what forge/sync.py hands it (sync.settings_inputs: the rows, and the `deny` rules on
+    forge that the doctor's drift row also computes)."""
     rows = attempt(hooks.project_hooks, prof) if hasattr(hooks, "project_hooks") else ()
     if isinstance(rows, tuple) and rows and rows[0] in ("raised", "exit"):
         return rows
-    return attempt(skills.write_settings_local, APPLY, prof, None, None, rows)
+    inputs = attempt(sync.settings_inputs, APPLY, prof["project"], prof, prof["project"] + ".claude.json", [], {}, {})
+    if isinstance(inputs, str) or not hasattr(inputs, "prof"):
+        return inputs
+    return attempt(skills.write_settings_local, APPLY, inputs.prof, None, None, inputs.hooks)
 
 
 def group(cmd, timeout):

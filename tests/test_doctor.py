@@ -165,7 +165,7 @@ FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
 # config/forge.json (a copy_engine copy has none; red there before, M1: "! config/forge.json missing -- run
 # bin/forge init" at the import of forge.hooks).
 lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
-from forge import cli, hooks, skills  # noqa: E402,F401  (hooks: imported here, under the fixture config, so a toy one is never cached)
+from forge import cli, hooks, skills, sync  # noqa: E402,F401  (hooks: imported here, under the fixture config, so a toy one is never cached)
 
 SCRIPT = "scripts/sync/sync_skill_keep.py"
 # The skills a toy HOME holds in keep_world: the gsd-* ones the baseline is made of, toy-common (the fixture
@@ -452,16 +452,27 @@ def clash_cases(tmp):
 DRIFT_REGISTRY = {"servers": {"s": {"deny_tools": ["t"]}}}
 
 
-def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY):
+def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
     """A toy ROOT with a registry and one project per project in `projects`: {project: (project fields,
-    settings.local.json content, or None for no file)}. The project's directory is root/projects/<project>."""
+    settings.local.json content, or None for no file)}. The project's directory is root/projects/<project>.
+    The ROOT is a git repository, as the generator needs (sync.forge_deny lists what it tracks, or the project
+    is not written), and each file already holds the `deny` rules on forge the generator writes, unless
+    `forge_deny` is false."""
     root = os.path.join(tmp, name)
     os.makedirs(os.path.join(root, "config", "projects"))
     with open(os.path.join(root, "config", "mcp-registry.json"), "w") as fh:
         json.dump(registry, fh)
+    sandbox.git(root, "init", "-q")
+    sandbox.git(root, "add", "-A")
     for proj, (extra, settings) in projects.items():
         path = os.path.join(root, "projects", proj)
         os.makedirs(os.path.join(path, ".claude"))
+        if settings is not None and forge_deny:
+            with toy(root):
+                rules, _ = sync.forge_deny(proj, {"project_path": path})
+            perms = dict(settings.get("permissions") or {})
+            perms["deny"] = (perms.get("deny") or []) + rules
+            settings = dict(settings, permissions=perms)
         if settings is not None:
             with open(os.path.join(path, ".claude", "settings.local.json"), "w") as fh:
                 json.dump(settings, fh)
@@ -496,9 +507,6 @@ def drift_cases(tmp):
     want("the drift check writes nothing", sandbox.manifest(portal) == before, True)
     want("...not even a .bak", sorted(os.listdir(os.path.join(portal, "projects", "p", ".claude"))),
          ["settings.local.json"])
-    # The recorder that stands in for lib.write_json during the call is put back, or every later write in
-    # the process (a session start's own sync) would be swallowed.
-    want("lib.write_json is back after the call", lib.write_json.__name__, "write_json")
 
     # Equal: the file already holds what forge would write (and a key forge has no opinion on).
     same = drift_world(tmp, "drift-same", {
@@ -514,11 +522,34 @@ def drift_cases(tmp):
     want("...named, and the added permission is not", drift(stale)[2].split(";")[0], "p: env (1 on disk, absent from forge)")
 
     # The deny rows a granted server declares (mcp.with_denied_tools) are part of what forge would write.
-    deny = drift_world(tmp, "drift-deny", {"p": ({"frozen": True, "servers": ["s"]}, {})})
+    deny = drift_world(tmp, "drift-deny", {"p": ({"frozen": True, "servers": ["s"]}, {})}, forge_deny=False)
     want("a deny row forge would add", drift(deny)[2].split(";")[0], "p: permissions (absent on disk, 1 from forge)")
     deny_ok = drift_world(tmp, "drift-deny-ok", {
         "p": ({"frozen": True, "servers": ["s"]}, {"permissions": {"deny": ["mcp__s__t"]}})})
     want("a deny row already there", drift(deny_ok)[0], "PASS")
+
+    # A file the generator would leave unwritten (it resolves elsewhere and an env value comes from a secret,
+    # skills.settings_document's `NOT written` line) is not compared, and the line says why: taken as current, it
+    # passed. Seen failing on a99aa50: "a frozen file that resolves elsewhere = ('PASS', False), want ('FAIL', True)".
+    linked = drift_world(tmp, "drift-linked", {"p": ({"frozen": True, "env": {"TOK": "${TOY_SECRET}"}}, None)})
+    with open(os.path.join(linked, "config", "secrets.json"), "w") as fh:
+        json.dump({"TOY_SECRET": "toy-value"}, fh)
+    elsewhere = os.path.join(linked, "elsewhere.json")
+    with open(elsewhere, "w") as fh:
+        json.dump({"permissions": {"allow": ["Bash(rm:*)"]}}, fh)
+    os.symlink(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
+    res = drift(linked)
+    want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
+
+    # The generator's reason for stopping a project can be several lines (the memory invariant's header and one bullet per
+    # error); the row stays one line, each of them a `; `-separated part. Seen failing on 3914df9: "a frozen project the
+    # memory invariant stops = (True, False, False), want (True, True, True)".
+    memviol = drift_world(tmp, "drift-memviol", {"p": ({"frozen": True, "plugins_keep": ["claude-mem-lite@sdsrss"],
+                                                          "env": {"CLAUDE_MEM_DIR": "/elsewhere"}}, {})})
+    res = drift(memviol)
+    want("a frozen project the memory invariant stops",
+         (res[0] == "FAIL", "memory INVARIANT VIOLATED -- no writes for this project:; p.claude.json declares CLAUDE_MEM_DIR" in res[2],
+          "\n" not in res[2]), (True, True, True))
 
     # Only frozen projects are compared; an unfrozen one with the same drift is the generated row's.
     mixed = drift_world(tmp, "drift-mixed", {

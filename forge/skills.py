@@ -4,6 +4,7 @@ The global skills live in forge's skills/ and reach ~/.claude/skills through rel
 links; a project trims them, and the plugins, per project in <project>/.claude/settings.local.json
 (write_settings_local). A project's own .claude/skills are Claude Code's alone until they are
 linked into .agents/skills, the root Codex reads (mirror_for_codex)."""
+import collections
 import copy
 import functools
 import os
@@ -305,8 +306,14 @@ def _prune_excludes(sl, c, slp_short):
     return 1
 
 
-def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(), framework=None):
-    """Owns <project>/.claude/settings.local.json: everything the project says goes there, merged
+# settings_document's document: the file's path, the document, the file as it was read (lib.dumps), the claims to
+# record (forge/owned.py), the summary line, and how many env values came from the secrets.
+Settings = collections.namedtuple("Settings", "path doc before claims summary from_secrets")
+
+
+def settings_document(prof, secrets=None, errors=None, project_hooks=(), framework=None):
+    """What <project>/.claude/settings.local.json should hold, built in memory and written nowhere (write_settings_local
+    writes it; the frozen drift row of `forge doctor` compares it): everything the project says goes there, merged
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
       * enabledPlugins -- full canonical map (kept=True, rest=False; whole-object,
         because CC ignores per-key partial overrides). Written ONLY if `plugins_keep` set.
@@ -339,7 +346,8 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
         stays and is named) while the whole enabledPlugins map goes by declaration as ever. The same plan sets
         worktree.baseRef to "head", also an owned claim: without it a worktree starts from origin's default branch,
         not from the checkout's HEAD, and the framework's wave refuses to run.
-    Returns a one-line summary string, or None if the project carries none of those keys and the
+    Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
+    the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
     which go when the project stops declaring them.
 
@@ -627,6 +635,16 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     summary = "overrides -> %s (%s%s%s%s%s%s%s)" % (
         slp_short, skill_summary, removed_summary, perm_summary, env_summary, hooks_summary, mcp_summary + excludes_summary,
         pruned_summary)
+    return Settings(slp, sl, sl_before, now, summary, from_secrets)
+
+
+def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(), framework=None):
+    """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
+    (forge/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document."""
+    built = settings_document(prof, secrets, errors, project_hooks, framework)
+    if not isinstance(built, Settings):
+        return built
+    slp, sl, sl_before, now, summary, from_secrets = built
     # The file carries resolved secrets from here on, so it is 0600 (mcp.loose_secrets, the rule
     # ~/.claude.json follows): set when written, and corrected when the content is current but the
     # mode is not, since Claude Code rewrites this file too.
