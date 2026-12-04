@@ -1,6 +1,14 @@
-"""The groups of `forge test GROUP`: a suite that is run on its own, with its own exit codes. `fwx` is the plugin's suite (plugins/fwx/tests).
+"""The runner of `forge test`, and the groups of `forge test GROUP`: a suite that is run on its own, with its own exit codes. `fwx` is the
+plugin's suite (plugins/fwx/tests).
 
-`forge test` with no group never reaches this file. A group runs every tests/test_*.py of its folder and summarises: PASS, FAIL, or
+`execute` is the one runner: `forge test` with no group (forge/cli.py, which lists the files and prints the lines of its own report) and a
+group (`run_group` below) both start their children, order them, stop them on a signal and read their exit codes there, so a change to how
+a test file is run is made once. Each child is `python -u FILE` behind `ionice -c3` and `nice -n 19` (lib.low_argv: a foreground tool keeps
+its cores; -u keeps a traceback in its place among the lines printed before it), with the environment minus every GIT_* variable (inside a
+git hook GIT_DIR points at the repository being committed, and a test that builds its own repositories must not reach it) and a TMPDIR that is
+outside any checkout.
+
+A group runs every tests/test_*.py of its folder and summarises: PASS, FAIL, or
 NOT RUN, NOT ARMED. Each test is a plain script that runs itself, prints its FAIL lines and exits 1 on any; one that cannot run (a tool,
 a key or the network is missing) prints `NOT RUN, NOT ARMED: <reason>` as its last line and exits 77. Each test runs with the group's
 folder as working directory, so every path here (the listing, `--expect-not-run`) is relative to it: `tests/test_x.py`.
@@ -23,7 +31,8 @@ first, to slices 1, 2, .. N, 1, 2, ..: the slices together are every file, once,
 first line printed says how much the slice looked at (`shard I/N: K of M test file(s)`); a slice that gets no file is a failure.
 `--shard` is a usage error (exit 2) for anything but `I/N` of whole numbers, and given twice.
 
-`--jobs N` runs up to N files at once (default: the CPUs this process may use, at most 8; `--jobs 1` is one file after another).
+`--jobs N` runs up to N files at once (default: the CPUs this process may use, at most 8 for a group and 4 for `forge test` with no group;
+`--jobs 1` is one file after another).
 Each file is still its own process with its own exit code, its output captured whole, so a failing file's lines are never mixed with
 another's. What a reader sees does not depend on N: the per-file lines and the summary are printed in the order of the file names, each
 as soon as it and every file before it has finished, so for a given set of results the output and the exit code are the same at any N.
@@ -49,7 +58,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from .tmpscope import clean_env, inside_checkout, private_tmp  # noqa: F401  (inside_checkout and private_tmp: cli.py and the tests reach them here)
+from . import lib
+from .tmpscope import clean_env, inside_checkout, private_tmp  # noqa: F401  (clean_env, inside_checkout and private_tmp: cli.py and the tests reach them here)
 
 NOT_RUN = "NOT RUN, NOT ARMED"
 EXPECTED = "EXPECTED NOT RUN"
@@ -158,9 +168,10 @@ FWX_SLOW_FIRST = (
 )
 
 
-def start_order(files, root):
-    """The order the files start in and are dealt to the slices in: FWX_SLOW_FIRST, then the largest first, ties by name."""
-    return sorted(files, key=lambda f: (f not in FWX_SLOW_FIRST, FWX_SLOW_FIRST.index(f) if f in FWX_SLOW_FIRST else 0,
+def start_order(files, root, slow_first=FWX_SLOW_FIRST):
+    """The order the files start in and are dealt to the slices in: `slow_first` (the group's FWX_SLOW_FIRST unless the caller has its own
+    list), then the largest first, ties by name."""
+    return sorted(files, key=lambda f: (f not in slow_first, slow_first.index(f) if f in slow_first else 0,
                                         -_size(os.path.join(root, f)), f))
 
 
@@ -173,12 +184,13 @@ def take_shard(order, shard):
     return list(order)[i - 1::n]
 
 
-def default_jobs():
+def default_jobs(cap=MAX_DEFAULT_JOBS):
+    """How many files run at once when --jobs is not given: the CPUs this process may use (a taskset or a cpuset counts), at most `cap`."""
     try:
         cpus = len(os.sched_getaffinity(0))
     except AttributeError:
         cpus = os.cpu_count() or 1
-    return max(1, min(cpus, MAX_DEFAULT_JOBS))
+    return max(1, min(cpus, cap))
 
 
 class Interrupted(Exception):
@@ -211,7 +223,7 @@ class Children:
             if self.stopped:
                 return None, "", 0.0
             began = time.monotonic()
-            p = subprocess.Popen([sys.executable, rel], cwd=root, env=env, stdin=subprocess.DEVNULL,
+            p = subprocess.Popen(lib.low_argv([sys.executable, "-u", rel]), cwd=root, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
             self.live[p.pid] = p
         try:
@@ -252,6 +264,43 @@ def _group_alive(pgid):
     except OSError:
         return False
     return True
+
+
+def execute(files, start, root, env, jobs, handle, name):
+    """The one runner. Run the test files `files` (paths relative to `root`, which is each child's working directory; `start` is the same
+    files in the order they begin in) with `env`, up to `jobs` at once, and call `handle(rel, code, output, seconds, why)` for each, in
+    the order of `files`, as soon as it and every file before it has finished (so what a reader sees does not depend on `jobs`). `output`
+    is a child's stdout and stderr in one string; `why` is what ended its first run when a second was made (Children.run), else None.
+    Returns None when every file was handled, or, when a signal stopped the run, 128 + the signal, after a line on stderr naming `name`
+    and the signal: every child's process group has been ended by then. Any other exception ends the children too, and goes on."""
+    children = Children()
+    pool = ThreadPoolExecutor(max_workers=jobs)
+
+    def stop(signum, frame):
+        raise Interrupted(signum)
+
+    old = {s: signal.signal(s, stop) for s in STOP}  # before the first child starts: no window in which a signal leaves one running
+    try:
+        futures = {rel: pool.submit(children.run, rel, root, env) for rel in start}
+        for rel in files:
+            code, output, secs, why = futures[rel].result()
+            handle(rel, code, output, secs, why)
+    except Interrupted as e:
+        for s in STOP:  # no second signal may cut the cleanup short
+            signal.signal(s, signal.SIG_IGN)
+        n = children.kill_all()
+        pool.shutdown(wait=True, cancel_futures=True)
+        sys.stderr.write("%s: interrupted by %s; ended %d running test file(s)\n" % (name, signal.Signals(e.signum).name, n))
+        return 128 + e.signum
+    except BaseException:  # a child that could not start, a closed stdout: leave nothing running either
+        children.kill_all()
+        pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+    pool.shutdown(wait=True)
+    return None
 
 
 def main(root, expect_values, jobs_values, label, shard_values=None):
@@ -304,52 +353,33 @@ def run_group(root, expect_values, jobs_values, label, shard_values, env):
         sys.stdout.flush()
         files = [f for f in files if f in mine]
         start = [f for f in start if f in mine]
-    children = Children()
-    pool = ThreadPoolExecutor(max_workers=jobs)
 
-    def stop(signum, frame):
-        raise Interrupted(signum)
+    def handle(rel, code, output, secs, why):
+        nonlocal passed, failed, not_run, expected
+        if code == 0:
+            passed += 1
+            print("PASS  %s  %.1fs" % (rel, secs))
+            if why:
+                print("WARN  %s: passed on the second run (the first: %s)" % (rel, why))
+        elif code == 77 and rel in expect:
+            expected += 1
+            print("%s: %s: %s" % (EXPECTED, rel, reason(output)))
+        elif code == 77:
+            not_run += 1
+            print("%s: %s: %s" % (NOT_RUN, rel, reason(output)))
+        else:
+            failed += 1
+            print("FAIL  %s (exit %s)" % (rel, code))
+            if why:
+                print("    (run twice: the first run was %s, the second failed too)" % why)
+            for line in output.splitlines():
+                print("    " + line)
+            failures.append((rel, output))
+        sys.stdout.flush()
 
-    old = {s: signal.signal(s, stop) for s in STOP}  # before the first child starts: no window in which a signal leaves one running
-    try:
-        futures = {rel: pool.submit(children.run, rel, root, env) for rel in start}
-        for rel in files:
-            code, output, secs, why = futures[rel].result()
-            if code == 0:
-                passed += 1
-                print("PASS  %s  %.1fs" % (rel, secs))
-                if why:
-                    print("WARN  %s: passed on the second run (the first: %s)" % (rel, why))
-            elif code == 77 and rel in expect:
-                expected += 1
-                print("%s: %s: %s" % (EXPECTED, rel, reason(output)))
-            elif code == 77:
-                not_run += 1
-                print("%s: %s: %s" % (NOT_RUN, rel, reason(output)))
-            else:
-                failed += 1
-                print("FAIL  %s (exit %s)" % (rel, code))
-                if why:
-                    print("    (run twice: the first run was %s, the second failed too)" % why)
-                for line in output.splitlines():
-                    print("    " + line)
-                failures.append((rel, output))
-            sys.stdout.flush()
-    except Interrupted as e:
-        for s in STOP:  # no second signal may cut the cleanup short
-            signal.signal(s, signal.SIG_IGN)
-        n = children.kill_all()
-        pool.shutdown(wait=True, cancel_futures=True)
-        sys.stderr.write("%s: interrupted by %s; ended %d running test file(s)\n" % (NAME, signal.Signals(e.signum).name, n))
-        return 128 + e.signum
-    except BaseException:  # a child that could not start, a closed stdout: leave nothing running either
-        children.kill_all()
-        pool.shutdown(wait=True, cancel_futures=True)
-        raise
-    finally:
-        for s, h in old.items():
-            signal.signal(s, h)
-    pool.shutdown(wait=True)
+    stopped = execute(files, start, root, env, jobs, handle, NAME)
+    if stopped is not None:
+        return stopped
     total = passed + failed + not_run + expected
     for line in failed_lines(failures):  # the last lines of the output: a tail of it names every failed file
         print(line)

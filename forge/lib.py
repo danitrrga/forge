@@ -1153,15 +1153,20 @@ def lock(timeout=60):
         yield
 
 
-def run_low(argv, **kw):
-    """subprocess.run(argv, **kw) at the lowest CPU priority (nice 19) and, where `ionice` exists, in the
-    idle I/O class: the one place forge starts a heavy child that must not take the machine from a
-    foreground tool (forge test; a voice detector once went from 0.3 s to 50+ s under it).
+def low_argv(argv):
+    """`argv` behind `ionice -c3` and `nice -n 19` (each only where the program exists): the command line of a heavy child that must not
+    take the machine from a foreground tool (forge test; a voice detector once went from 0.3 s to 50+ s under it).
     The priority is inherited by the child's own children. It is set by the `nice` and `ionice` programs, not by a
     `preexec_fn`: `forge test --jobs N` starts these children from threads, and Python's docs say a preexec_fn can
-    deadlock the child when threads exist. (`nice -n 19` adds 19 to the parent's value, which the kernel caps at 19.)"""
+    deadlock the child when threads exist. (`nice -n 19` adds 19 to the parent's value, which the kernel caps at 19.)
+    Both programs exec the command, so the process that was started is the command: its pid, its process group and its exit code."""
     ionice, nice = shutil.which("ionice"), shutil.which("nice")
-    return subprocess.run(([ionice, "-c3"] if ionice else []) + ([nice, "-n", "19"] if nice else []) + list(argv), **kw)
+    return ([ionice, "-c3"] if ionice else []) + ([nice, "-n", "19"] if nice else []) + list(argv)
+
+
+def run_low(argv, **kw):
+    """subprocess.run(argv, **kw) at the lowest CPU priority (low_argv)."""
+    return subprocess.run(low_argv(argv), **kw)
 
 
 def run(args, capture=False, env=None, low=False):

@@ -1378,18 +1378,10 @@ SLOW_FIRST = (
 )
 
 
-def _size(path):
-    """Bytes of a file, 0 for one that is not there: it still gets its FAIL line from running it."""
-    try:
-        return os.path.getsize(path)
-    except OSError:
-        return 0
-
-
 def start_order(files):
     """The order --jobs N starts the files in: SLOW_FIRST, then the largest (the slow ones are mostly the large), then by name."""
-    return sorted(files, key=lambda f: (f not in SLOW_FIRST, SLOW_FIRST.index(f) if f in SLOW_FIRST else 0,
-                                        -_size(os.path.join(lib.ROOT, f)), f))
+    from forge import testgroup
+    return testgroup.start_order(files, lib.ROOT, SLOW_FIRST)
 
 
 # The lines of a failing file's output that `forge test` prints under its FAIL line. A test's verdict (its FAIL lines, a traceback) comes last,
@@ -1420,12 +1412,9 @@ def failure_tail(output, code=None):
 def default_workers():
     """How many files the run with no group starts at once when --jobs is not given: min(4, CPUs this process may use), 1 where the count is
     unknown. Four is what CI runs (--jobs 4) and what test_run, test_switch and test_messages use inside for their mutants; every child is niced
-    (lib.run_low), so a foreground tool still gets its cores. Serial is --jobs 1."""
-    try:
-        cpus = len(os.sched_getaffinity(0))  # a taskset or a cpuset counts, as in forge/testgroup.py
-    except AttributeError:
-        cpus = os.cpu_count() or 1
-    return min(4, cpus)
+    (lib.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
+    from forge import testgroup
+    return testgroup.default_jobs(4)
 
 
 def cmd_test(a):
@@ -1473,7 +1462,7 @@ def cmd_test(a):
     listed = set()
     for label, git in histories:
         try:
-            r = lib.run_low(git + ["ls-files", "-z", "*test_*.py"], cwd=lib.ROOT, text=True, capture_output=True)
+            r = lib.run_low(git + ["ls-files", "-z", "*test_*.py"], cwd=lib.ROOT, text=True, capture_output=True, env=testgroup.clean_env())
         except OSError as e:
             return lib.report([lib.Result("FAIL", label, "git could not run: %s" % e)])
         if r.returncode:
@@ -1512,59 +1501,35 @@ def cmd_test(a):
         todo = [f for f in todo if f in mine]
 
     failed_output = {}  # file -> its output, for the lines that end the run
-    import threading
-    stopping = threading.Event()
 
-    def run_one(f):
-        # nice 19 and idle I/O: a foreground tool keeps its cores. stderr joins stdout, as in a terminal: a traceback is on stderr, and -u (unbuffered)
-        # keeps its place against the stdout lines printed before it.
-        def go():
-            return lib.run_low([sys.executable, "-u", f], cwd=lib.ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env)
-
-        began = time.monotonic()
-        r = go()
-        first = testgroup.killed(r.returncode, r.stdout)  # a file killed by a signal is run once more, never twice more
-        if first and not stopping.is_set():
-            r = go()
-        secs = time.monotonic() - began
-        if r.returncode == lib.NOT_RUN:
+    def handle(f, code, output, secs, first):
+        """The line of one finished file (testgroup.execute calls this in the order of `todo`); `first` is what ended its first run when it
+        was run once more, else None."""
+        name = os.path.basename(f)
+        if code == lib.NOT_RUN:
             # A test that lacks a tool or the network says so and exits 77: yellow, never a pass
             # (CLAUDE.md, rule 4). Its last line is why, after "NOT RUN: ".
-            why = (r.stdout.strip().splitlines() or [f])[-1].removeprefix("NOT RUN: ")
-            return lib.Result("WARN", os.path.basename(f), "NOT RUN, NOT ARMED: %s" % why)
-        if r.returncode == 0:
+            why = (output.strip().splitlines() or [f])[-1].removeprefix("NOT RUN: ")
+            results.append(lib.Result("WARN", name, "NOT RUN, NOT ARMED: %s" % why))
+        elif code == 0:
             if first:  # green only on the second run: a warning in the summary, never a quiet pass
-                return lib.Result("WARN", os.path.basename(f), "passed on the second run (the first: %s)  %s  %.1fs" % (first, f, secs))
-            return lib.Result("PASS", os.path.basename(f), "%s  %.1fs" % (f, secs))  # success is silent: its output is dropped; its seconds are not
-        failed_output[f] = r.stdout
-        again = "\n    (run twice; the first: %s, the second failed too)" % first if first else ""
-        return lib.Result("FAIL", os.path.basename(f), "python3 %s%s%s" % (f, again, failure_tail(r.stdout, r.returncode)))
+                results.append(lib.Result("WARN", name, "passed on the second run (the first: %s)  %s  %.1fs" % (first, f, secs)))
+            else:
+                results.append(lib.Result("PASS", name, "%s  %.1fs" % (f, secs)))  # success is silent: its output is dropped; its seconds are not
+        else:
+            failed_output[f] = output
+            again = "\n    (run twice; the first: %s, the second failed too)" % first if first else ""
+            results.append(lib.Result("FAIL", name, "python3 %s%s%s" % (f, again, failure_tail(output, code))))
 
-    with testgroup.private_tmp(os.environ) as child_env:  # TMPDIR outside any checkout for the children, and gone after
-        run_all(todo, workers, run_one, results, stopping)
+    # The one runner (forge/testgroup.py): the children are niced, in their own process groups, without GIT_*, and a signal ends them all.
+    # The lines are printed in the order of the file names whatever --jobs is, so the report and the exit code do not depend on it; the slow
+    # files start first, then the largest (start_order), so the last worker does not begin the one long file.
+    with testgroup.private_tmp(testgroup.clean_env()) as child_env:  # TMPDIR outside any checkout for the children, and gone after
+        stopped = testgroup.execute(todo, start_order(todo), lib.ROOT, child_env, workers, handle, "forge test")
+    if stopped is not None:
+        return stopped
     # The failed files named last (before the SUMMARY line): a reader that keeps only the tail of the output, as fwx's gate does, still sees them.
     return lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
-
-
-def run_all(todo, workers, run_one, results, stopping=None):
-    """Run `todo` with run_one, `workers` at once, appending the results to `results` in the order of `todo`."""
-    if workers == 1:
-        results.extend(run_one(f) for f in todo)
-    else:
-        # --jobs N: up to N files at once, each its own process with its own captured output. The lines are still printed in the order of
-        # the file names, whatever N, so the report and the exit code do not depend on it. The slow files start first, then the largest
-        # (start_order), so the last worker does not begin the one long file.
-        from concurrent.futures import ThreadPoolExecutor
-        pool = ThreadPoolExecutor(max_workers=workers)
-        try:
-            futures = {f: pool.submit(run_one, f) for f in start_order(todo)}
-            results.extend(futures[f].result() for f in todo)
-        except BaseException:
-            if stopping is not None:
-                stopping.set()
-            raise
-        finally:
-            pool.shutdown(wait=True, cancel_futures=True)  # an interrupt: the running files finish, the queued ones never start
 
 
 def transcript_key(project_path):

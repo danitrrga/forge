@@ -873,13 +873,13 @@ def cli_test_cases(tmp):
         # preexec_fn runs Python between fork and exec, which Python's docs say can deadlock the child when other threads exist: with
         # --jobs N the children are started from pool threads, so no child of forge test gets one, with or without --jobs.
         lib.ROOT = toy("nopreexec", ["test_p%d.py" % i for i in range(4)])
-        started, real_run = [], subprocess.run
+        started, real_popen = [], subprocess.Popen
 
-        def spy(*a, **k):
+        def spy(*a, **k):  # every process starts through Popen, subprocess.run's own and the runner's (forge/testgroup.py) alike
             started.append(k.get("preexec_fn"))
-            return real_run(*a, **k)
+            return real_popen(*a, **k)
 
-        subprocess.run = spy
+        subprocess.Popen = spy
         try:
             for jobs in (None, ["2"]):
                 del started[:]
@@ -888,7 +888,7 @@ def cli_test_cases(tmp):
                 want("forge test, jobs %s: the 4 files and the file list ran, none with a preexec_fn" % jobs,
                      (rc, len(started), [c for c in started if c is not None], o.getvalue().count("PASS  test_p")), (0, 6, [], 4))  # 6 runs: the file list, testgroup.private_tmp's probe, the 4 files
         finally:
-            subprocess.run = real_run
+            subprocess.Popen = real_popen
         os.environ["PATH"] = os.path.join(tmp, "cmdtest", "no-bin")
         got = raised(forge_test)
         want("forge test with no git on PATH", (got[0], "git" in got[1]) if isinstance(got[0], int) else got[:2], (1, True))
