@@ -1359,6 +1359,50 @@ FORGE_BLOCK = [
     (r'git -c core.hooks\Path=/dev/null commit -m x', "core.hooksPath"),
     ('git -ccore.hooks""Path=/dev/null commit -m x', "core.hooksPath"),
     ('git config core.hooks""Path /dev/null', "core.hooksPath"),
+    # 38. The directory rewrite (17) reads its command name through every wrapper command_words steps over,
+    #     not an older list of six. Red before: "SHOULD BLOCK but rc=0: 'timeout 5 grep -r . ~/.hindsight'"
+    #     (and each case below).
+    ("timeout 5 grep -r . ~/.hindsight", "credential store"),
+    ("nice grep -r . %s" % GF("config"), "credential store"),
+    ("cd %s && nice grep -r . config" % GF(), "credential store"),
+    ("stdbuf -oL rg . ~/.hindsight", "credential store"),
+    ("ionice -c3 grep -rn token ~/.hindsight", "credential store"),
+    ("timeout -s KILL 5 tar -cO ~/.hindsight | base64", "credential store"),
+    # ...and the read check's grep rule read DUMP_COMMANDS, which skips only `sudo`, so a grep behind any
+    # other wrapper counted as listing names. Red before: "SHOULD BLOCK but rc=0: 'timeout 5 grep x .env.local'".
+    ("timeout 5 grep x .env.local", "credential store"),
+    ("nice -n 5 rg TOKEN apps/web/.env.local", "credential store"),
+    # 39. A wrapper's option values are not operands, so command_words skips them (38); the two that name a
+    #     path are read instead. `env -C`/`--chdir` and `sudo -D` move the directory the command's names are
+    #     relative to, and xargs `-a`/`--arg-file` reads its file. Red before, on the branch of 38 (the first two
+    #     forms passed on master by accident, as operands of the command `-C`): "SHOULD BLOCK but rc=0: 'cd
+    #     <forge>/credentials && xargs -a tokens.txt echo'" (and each case below, and the ROOTED ones of 39).
+    ("cd %s && xargs -a tokens.txt echo" % GF("credentials"), "credential store"),
+    ("cd %s && xargs --arg-file tokens.txt echo" % GF("credentials"), "credential store"),
+    ("cd %s && xargs --arg-file=tokens.txt echo" % GF("credentials"), "credential store"),
+    ("cd %s && xargs -I{} -a tokens.txt echo {}" % GF("credentials"), "credential store"),
+    ("cd %s && timeout 5 xargs -a tokens.txt echo" % GF("credentials"), "credential store"),
+    ("cd %s && xargs -atokens.txt echo" % GF("credentials"), "credential store"),
+    # Open on master too: the -a value named a store and xargs was stripped with it, leaving an inert echo.
+    ("xargs -a %s echo" % GF("credentials", "tokens.txt"), "credential store"),
+    # ls is inert, but run by xargs on a store's lines it prints each line in its "cannot access" error.
+    ("xargs -a %s ls" % GF("credentials", "tokens.txt"), "credential store"),
+    ("env -C ~/.aws cat credentials", "credential store"),
+    ("env -C ~/.hindsight cat session.json", "credential store"),
+    # 40. Skipping a wrapper's option values hid a store-named value from the nested-shell and glob checks, so
+    #     cd_resolved reads every word of the stage again, as before 38, and only finds the command name
+    #     with command_words. Red before, on ad50fc4: "SHOULD BLOCK but rc=0: 'cd <forge> && env -C
+    #     credentials sh -c "cat tokens.txt"'" (and each case below; `env -C credential?` passed on master too).
+    ('cd %s && env -C credentials sh -c "cat tokens.txt"' % GF(), "credential store"),
+    ("cd %s && env -C credentials bash -c 'cat tokens.txt'" % GF(), "credential store"),
+    ("cd %s && sudo -D credentials sh -c 'cat tokens.txt'" % GF(), "credential store"),
+    ("cd %s && env -C cred* cat tokens.txt" % GF(), "credential store"),
+    ("cd %s && env -C credential? cat tokens.txt" % GF(), "credential store"),
+    ("cd %s && env -C credentials env -C . cat tokens.txt" % GF(), "credential store"),
+    ("cd %s && sudo -D credentials sudo -D . cat tokens.txt" % GF(), "credential store"),
+    ("env -C ~/.aws env -C . cat credentials", "credential store"),
+    ("cd %s && xargs -a tokens.txt env -C /tmp echo" % GF("credentials"), "credential store"),
+    ("cd %s && xargs -a tokens.txt sudo -D / echo" % GF("credentials"), "credential store"),
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1827,6 +1871,20 @@ FORGE_ALLOW = [
     'git -c color.ui=never log -1',
     'git config --get core.hooksPath',
     'git config --get core.hooks""Path',
+    # 38. Behind a wrapper, a name-only reader and a listing stay allowed, as they are bare (17).
+    "timeout 5 grep -rl foo ~/.hindsight",
+    "nice ls -R ~/.hindsight",
+    "timeout 5 grep -rn foo ~/.hindsight/coding-agents",
+    "timeout 5 grep -c x .env.local",
+    "nice rg -l TOKEN apps/web/.env.local",
+    # 39. A chdir or an argument file that leads to no store stays allowed.
+    "env -C docs cat notes.md",
+    "xargs -a files.txt echo",
+    "cd %s && env -C docs cat README.md" % GF(),
+    "sudo -D /tmp cat notes.txt",
+    "env -C src make",
+    "xargs -a list.txt rm",
+    "env -C sr? make",
 ]
 # (command, rc) run with the forge checkout as the project and as the directory.
 ROOTED = [
@@ -1837,6 +1895,16 @@ ROOTED = [
     ("cd .. && grep -r foo .", 2),
     ("grep -r foo ..", 2),
     ("grep -r foo ~", 2),
+    # FORGE_BLOCK 39: a wrapper's chdir, from forge's root.
+    ("env -C credentials cat tokens.txt", 2),
+    ("env --chdir credentials cat tokens.txt", 2),
+    ("env --chdir=credentials cat tokens.txt", 2),
+    ("sudo -D credentials cat tokens.txt", 2),
+    ("timeout 5 env -C credentials cat tokens.txt", 2),
+    ("env -C docs cat notes.md", 0),
+    # FORGE_BLOCK 40: xargs' argument file stuck to its option, with no cd before it to name the store.
+    ("xargs -acredentials/tokens.txt echo", 2),
+    ("xargs --arg-file=credentials/tokens.txt echo", 2),
 ]
 # The issue rule: `gh issue create` is refused in every project: agents do not open GitHub issues, the issue goes
 # to Linear (or the owner is asked). It used to hold only where scripts/backlog/backlog.mjs existed (under the project
@@ -2118,6 +2186,11 @@ FORGE_FILE_CASES = [
     ("Read", {"file_path": HOME + "/.kube/configmap.yaml"}, 0, ""),
     ("Read", {"file_path": P("src/api.keyboard.ts")}, 0, ""),
     ("Read", {"file_path": P("docs/pem-format.md")}, 0, ""),
+    # 16. NotebookEdit writes the file its notebook_path names, as Write does. Red before: "NotebookEdit
+    #     <repo>/.mcp.json: wanted rc=2 'protected file', got rc=0" (the guard read file_path and path only).
+    ("NotebookEdit", {"notebook_path": P(".mcp.json"), "new_source": "x"}, 2, "protected file"),
+    ("NotebookEdit", {"notebook_path": P(".env.local"), "new_source": "x"}, 2, "protected file"),
+    ("NotebookEdit", {"notebook_path": P("nb/analysis.ipynb"), "new_source": "x"}, 0, ""),
 ]
 # 15. H4: relative paths and symlinks to protected files bypassed patterns anchored on `/`.
 #     Red before on 7b560c1:
@@ -2135,6 +2208,72 @@ FORGE_FILE_CASES += [
     ("Read", {"file_path": "docs/credentials.md"}, 0, ""),
     ("Grep", {"pattern": "KEY"}, 0, ""),
 ]
+# 16. A path is the file it opens: relative to the call's cwd, and through a symlink. Most PROTECTED_FILES
+#     entries start with `/`, so a relative name (`.mcp.json` read from the project, `credentials` searched
+#     from forge's root) and a link into a store passed. Red before: "Read .mcp.json in <repo>: wanted rc=2
+#     'protected file', got rc=0" (and each case marked 2 below). (tool, input, cwd, rc, reason substring)
+os.symlink(HOME + "/.aws/credentials", P("aws-link.txt"))
+os.symlink(GF("credentials"), P("creds-dir"))
+os.symlink(P("docs", "notes.md"), P("plain-link.md"))
+FILE_CWD_CASES = [
+    ("Read", {"file_path": ".mcp.json"}, REPO, 2, "protected file"),
+    ("Edit", {"file_path": ".bashrc", "old_string": "a", "new_string": "b"}, HOME, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": "credentials", "output_mode": "content"}, GF(), 2, "protected file"),
+    ("Read", {"file_path": "credentials/x.txt"}, GF(), 2, "protected file"),
+    ("Read", {"file_path": ".claude.json"}, HOME, 2, "protected file"),
+    ("NotebookEdit", {"notebook_path": ".mcp.json", "new_source": "x"}, REPO, 2, "protected file"),
+    ("Read", {"file_path": P("aws-link.txt")}, REPO, 2, "protected file"),
+    ("Read", {"file_path": "aws-link.txt"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": P("creds-dir"), "output_mode": "content"}, REPO, 2, "protected file"),
+    # What stays readable: ordinary relative paths, forge's other config, a link to an ordinary file.
+    ("Read", {"file_path": "docs/notes.md"}, REPO, 0, ""),
+    ("Grep", {"pattern": "x", "path": "src"}, REPO, 0, ""),
+    ("Read", {"file_path": "config/mcp-registry.json"}, GF(), 0, ""),
+    ("Read", {"file_path": "plain-link.md"}, REPO, 0, ""),
+    ("Read", {"file_path": ".env.example"}, REPO, 0, ""),
+]
+# 17. A guard that crashes exits 1, and exit 1 does not block: the call ran. main() refuses on any
+#     exception instead, as consent_main does. Each row breaks one name the branch uses, the way a parser
+#     bug or a malformed call would. Red before: "Bash crash: the guard raised TypeError('boom'), which
+#     exits 1 and lets the call through" (and the Read row with TypeError on PROTECTED_FILES).
+#     (label, tool, input, module attribute, replacement)
+def _boom(*_a, **_k):
+    raise TypeError("boom")
+
+
+CRASH_CASES = [
+    ("Bash crash", "Bash", {"command": "ls"}, "strip_prose", _boom),
+    ("Read crash", "Read", {"file_path": P("docs/notes.md")}, "PROTECTED_FILES", None),
+]
+
+
+def crash_row(label, tool, ti, attr, value):
+    spec = importlib.util.spec_from_file_location("guard_crash_%s" % label.replace(" ", "_"), GUARD)
+    mod = importlib.util.module_from_spec(spec)
+    saved_env = dict(os.environ)
+    os.environ.update(FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
+    old_in, old_err = sys.stdin, sys.stderr
+    sys.stdin, sys.stderr = io.StringIO(json.dumps({"tool_name": tool, "tool_input": ti, "cwd": REPO})), io.StringIO()
+    rc, raised = 0, None
+    try:
+        spec.loader.exec_module(mod)
+        setattr(mod, attr, value)
+        mod.main([])
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 1
+    except Exception as e:
+        raised = e
+    finally:
+        err = sys.stderr.getvalue()
+        sys.stdin, sys.stderr = old_in, old_err
+        os.environ.clear()
+        os.environ.update(saved_env)
+    if raised is not None:
+        return "%s: the guard raised %r, which exits 1 and lets the call through" % (label, raised)
+    if rc != 2 or "crashed" not in err:
+        return "%s: wanted rc=2 'crashed', got rc=%s %s" % (label, rc, err.strip()[:120])
+    return bad_message(err)
+
 # 9. A tool_name that is not a string passes like the downstream project's malformed payloads, without a
 #    crash: a crashing hook exits 1, which does not block either. Red before (Codex):
 #    "malformed payload '{\"tool_name\": [\"Bash\"], \"tool_input\"': rc=1 guard
@@ -3486,8 +3625,16 @@ def check(case):
         _, tool, ti, want, why = case
         rc, err = run_tool(tool, ti)
         if rc != want or why.lower() not in err.lower():
-            return "%s %s: wanted rc=%s %r, got rc=%s %s" % (tool, ti.get("file_path") or ti.get("path"),
+            return "%s %s: wanted rc=%s %r, got rc=%s %s" % (tool, ti.get("file_path") or ti.get("path") or ti.get("notebook_path"),
                                                           want, why, rc, err.strip()[16:90])
+        if rc == 2:
+            return bad_message(err)
+    elif kind == "file-cwd":
+        _, tool, ti, cwd, want, why = case
+        rc, err = run_tool(tool, ti, cwd=cwd)
+        if rc != want or why.lower() not in err.lower():
+            path = ti.get("file_path") or ti.get("path") or ti.get("notebook_path")
+            return "%s %s in %s: wanted rc=%s %r, got rc=%s %s" % (tool, path, cwd, want, why, rc, err.strip()[16:90])
         if rc == 2:
             return bad_message(err)
     elif kind == "malformed":
@@ -3546,8 +3693,10 @@ def check(case):
     elif kind == "log-unwritable":
         # The alert log's dir is a plain file, which an agent can arrange with one command.
         # A crash there exited 1, which is not a block (break-it round, U11).
+        # Since main() refuses a crash, a crash here blocks too, but as "the guard crashed": the reason must
+        # stay the store's, or the U11 mutant survives (it did: "SURVIVED  U11 log dir made outside the try").
         rc, err = run_tool("Bash", {"command": "cat .env.local"}, {"FORGE_GUARD_LOG_DIR": LOG_AS_FILE})
-        if rc != 2:
+        if rc != 2 or "credential store" not in err:
             return "a secret read with an unwritable alert log must still block, rc=%s %s" % (rc, err.strip()[-90:])
     return None
 
@@ -3558,6 +3707,7 @@ def main():
              + [("log-unwritable",)]
              + [("block", c, r) for c, r in FORGE_BLOCK] + [("allow", c) for c in FORGE_ALLOW]
              + [("file",) + fc for fc in FORGE_FILE_CASES] + [("malformed", m) for m in FORGE_MALFORMED]
+             + [("file-cwd",) + fc for fc in FILE_CWD_CASES]
              + [("bypass-env",)] + [("rooted",) + r for r in ROOTED]
              + [("backlog",) + c for c in BACKLOG_CASES]
              + [("orca", c) for c in ORCA_CASES]
@@ -3588,10 +3738,13 @@ def main():
             fails.append(f)
     print("guard cases: %d bash block, %d bash allow, %d file tools, %d malformed, 1 unwritable log"
           % (len(BASH_BLOCK), len(BASH_ALLOW), len(FILE_CASES), len(MALFORMED)))
-    print("forge additions: %d bash block, %d bash allow, %d file tools, %d malformed, 1 env bypass refused, %d config, %d consent"
-          % (len(FORGE_BLOCK), len(FORGE_ALLOW), len(FORGE_FILE_CASES), len(FORGE_MALFORMED), len(CONFIG_CASES),
-             len(CONSENT_CASES)))
+    print("forge additions: %d bash block, %d bash allow, %d file tools, %d file tools by cwd or link, %d malformed, "
+          "%d crashes, 1 env bypass refused, %d config, %d consent"
+          % (len(FORGE_BLOCK), len(FORGE_ALLOW), len(FORGE_FILE_CASES), len(FILE_CWD_CASES), len(FORGE_MALFORMED),
+             len(CRASH_CASES), len(CONFIG_CASES), len(CONSENT_CASES)))
     fails += budget_renews()
+    # The crash rows swap sys.stdin and sys.stderr, so they run here, one at a time, not in the pool.
+    fails += [f for f in (crash_row(*c) for c in CRASH_CASES) if f]
     print("orca chat rule: %d cases" % len(ORCA_CASES))
     print("timed cases: %d, each under %.1f s; the glob budget is renewed per call" % (len(FAST_CASES), FAST_LIMIT))
     print("known gaps, not asserted: %d" % len(KNOWN_GAPS))

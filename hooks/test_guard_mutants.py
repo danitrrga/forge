@@ -43,16 +43,61 @@ MUTANTS = {
     "relocate: the source keeps the secret name, not the destination":
         ("bool(re.search(pat, paths[-1]))", "bool(re.search(pat, paths[0]))"),
     "grep and rg always inert (content search of a secret)":
-        ("        return not re.search(DUMP_COMMANDS, part) or only_pattern_names(pat, cmd, args, part)", "        return True"),
+        # Rewritten in forge: the dump test also reads the words past the wrappers (FORGE_BLOCK 38).
+        ("        return not dumps or only_pattern_names(pat, cmd, args, part)", "        return True"),
     "drop the process.env / import.meta.env lookbehind (over-block)":
         # Rewritten in forge: the env pattern carries ENV_TEMPLATE (addition 1).
         (r'r"(?<!process)(?<!process\\)(?<!meta)(?<!meta\\)\.env(?!(?:', r'r"\.env(?!(?:'),
     "drop KEYRING_DUMP check":
         ("if KEYRING_DUMP.search(low) and not REDIRECT_TO_FILE.search(cmd):", "if False:"),
     "drop PROTECTED_FILES check (Read/Write/Edit)":
-        # Rewritten in forge: the loop also takes the config's secret_paths and resolves realpath (H4).
-        ("            for pat in PROTECTED_FILES + secrets:\n                if re.search(pat, p) or re.search(pat, real):\n                    deny(",
+        # Rewritten in forge: the loop also takes the config's secret_paths and every spelling of the path
+        # (as given, joined to the cwd, its realpath: H4 and PR #329).
+        ("            for pat in PROTECTED_FILES + secrets:\n                if any(re.search(pat, p) for p in spellings):\n"
+         "                    deny(",
          "            for pat in PROTECTED_FILES + secrets:\n                if False:\n                    deny("),
+    # A file tool's path resolved against the cwd and through its links, NotebookEdit's path, and a crash
+    # that refuses instead of exiting 1 (FORGE_FILE_CASES 16, FILE_CWD_CASES, CRASH_CASES).
+    "file tools match the path as given only (a relative path passes)":
+        ("    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))", "    spellings = (path,)"),
+    "file tools do not follow a symlink (also H4's protected-file check skips the resolved path)":
+        ("    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))",
+         "    spellings = (path, os.path.normpath(joined))"),
+    "NotebookEdit's notebook_path is not read":
+        ('FILE_PATH_KEYS = {"Grep": "path", "NotebookEdit": "notebook_path"}', 'FILE_PATH_KEYS = {"Grep": "path"}'),
+    "a crash in main exits 1 (the call runs)":
+        ("        guard_main(args)\n    except Exception as e:\n", "        guard_main(args)\n    except ZeroDivisionError as e:\n"),
+    # FORGE_BLOCK 38: the directory rewrite reads the command name past the wrappers.
+    "cd_resolved takes a wrapper for the command name":
+        ("                _, cw, _, chdir = command_words(words[k:end], reads)\n",
+         "                cw, chdir = words[k:end], \"\"\n"),
+    # FORGE_BLOCK 39 and ROOTED: a wrapper's chdir moves the stage, xargs' argument file is read.
+    "cd_resolved ignores env -C and sudo -D":
+        ("                    here = bases + moved + [x for a in moved if GLOB.search(a) for x in globbed_store_dirs(a)]\n",
+         "                    here = bases\n"),
+    "cd_resolved skips xargs' argument file stuck to its option":
+        ('                read_words = {x: v for x in words[k:end] if x.startswith("-") for v in reads if v and x.endswith(v)}\n',
+         "                read_words = {}\n"),
+    # FORGE_BLOCK 40: every word of the stage is read, a glob chdir names store directories, nested chdirs add up.
+    "cd_resolved skips the words before the command name (a wrapper's option values)":
+        ("            if k == name_at:\n                continue\n", "            if k <= name_at:\n                continue\n"),
+    "a glob chdir names no store directory":
+        ("                    here = bases + moved + [x for a in moved if GLOB.search(a) for x in globbed_store_dirs(a)]\n",
+         "                    here = bases + moved\n"),
+    "a nested env -C replaces the outer one":
+        ("                            chdir = os.path.join(chdir, value) if chdir else value\n",
+         "                            chdir = value\n"),
+    "command_words does not report xargs -a":
+        ('                        elif (name, c) == ("xargs", "a") and reads is not None:', "                        elif False:"),
+    "command_words does not report xargs --arg-file":
+        ('                elif a.split("=", 1)[0] == "--arg-file" and name == "xargs" and reads is not None:',
+         "                elif False:"),
+    "inert_command ignores xargs' argument file":
+        ("    if any(re.search(pat, r) for r in reads):\n        return False  #", "    if False:\n        return False  #"),
+    "echoes counts xargs -a FILE echo as an echo":
+        ("    return not reads and bool(words) and", "    return bool(words) and"),
+    "the read check's grep rule skips only sudo (FORGE_BLOCK 38)":
+        ('re.search(DUMP_COMMANDS, part) or re.search(DUMP_COMMANDS, " ".join(words))', "re.search(DUMP_COMMANDS, part)"),
     "drop harness write block":
         ("            if harness_write(pcmd):", "            if False:"),
     "drop DANGEROUS_SHELL loop":
@@ -179,7 +224,8 @@ MUTANTS = {
     "drop git rm / git mv of harness files":
         ('        elif sub and sub[0] in ("rm", "mv"):', "        elif False:"),
     "drop the Grep path check":
-        (' or tool == "Grep":', ":"),
+        # Rewritten in forge: Grep's key is a row of FILE_PATH_KEYS, beside NotebookEdit's.
+        ('FILE_PATH_KEYS = {"Grep": "path", ', "FILE_PATH_KEYS = {"),
     # Rules added in the fix round after the break-it round on PR #23.
     "U11 log dir made outside the try (an unwritable log exits 1)":
         # Rewritten in forge: the variable is FORGE_GUARD_LOG_DIR.
@@ -483,7 +529,7 @@ MUTANTS = {
     "16. a cd after || replaces the places the command may be in":
         ('bases = bases + [where] if i and seps[i - 1] == "||" else [where]', "bases = [where]"),
     "16. a relative word is not resolved against a cd to something unreadable":
-        ("            if unsure and not os.path.isabs(e) and STORE_SHAPED_NAME.search(e.lower()):", "            if False:"),
+        ("            if stage_unsure and not os.path.isabs(e) and STORE_SHAPED_NAME.search(e.lower()):", "            if False:"),
     "16. an absolute cd leaves the guard unsure":
         ("                unsure = unsure and not os.path.isabs(d)\n", "                unsure = unsure\n"),
     "16. a glob or substitution in a cd's path is readable":
@@ -496,7 +542,7 @@ MUTANTS = {
         # Rewritten in forge: the character class lost `*?[`, which a glob branch reads (round 9).
         ('            if w.startswith("-") or re.search(r"[\\s{},;<>()|&`]", w):\n                continue\n', ""),
     "16. git's subcommand is resolved as a path (git log in credentials/ refused)":
-        ('                subcommand = w == "git"\n', '                subcommand = False\n'),
+        ('                subcommand = cmdname == "git"\n', '                subcommand = False\n'),
     "16. a segment of only a closing parenthesis crashes cd_resolved":
         ("        if not words:\n            out.append(seg)\n            continue\n        env[\"PWD\"]", "        env[\"PWD\"]"),
     # The per-project config file, one or more per key and per refusal.
@@ -761,7 +807,7 @@ MUTANTS = {
     "store globs: `*` as a file name is the string, not any name":
         ('        if name != "*" and not (fnmatch', '        if not (fnmatch'),
     "store globs: a glob after a cd is not resolved against the directory it moved to":
-        ("store_glob(os.path.normpath(os.path.join(b, e))) for b in bases)", "store_glob(os.path.normpath(os.path.join(PROJECT, e))) for b in bases)"),
+        ("store_glob(os.path.normpath(os.path.join(b, e))) for b in here)", "store_glob(os.path.normpath(os.path.join(PROJECT, e))) for b in here)"),
     # Round 9b.
     "nested shells: the body is not walked as a command of its own (cd, variables)":
         ("            if _nested_write(part, base, env):\n                return True\n", ""),
@@ -781,10 +827,10 @@ MUTANTS = {
     "wrappers: an option's value is read as the command (env -u NAME)":
         ('"sudo": "ughpCDRTU", "env": "uCS",', '"sudo": "ughpCDRTU", "env": "CS",'),
     "wrappers: env -C and sudo -D do not move the command":
-        ('                        if (name, c) in (("env", "C"), ("sudo", "D")):\n                            chdir = value',
+        ('                        if (name, c) in (("env", "C"), ("sudo", "D")):\n                            chdir = os.path.join(chdir, value) if chdir else value',
          '                        if (name, c) in (("env", "C"), ("sudo", "D")):\n                            pass'),
     "wrappers: env --chdir does not move the command":
-        ('                if a.split("=", 1)[0] == "--chdir":\n                    chdir = value', '                if a.split("=", 1)[0] == "--chdir":\n                    pass'),
+        ('                if a.split("=", 1)[0] == "--chdir":\n                    chdir = os.path.join(chdir, value) if chdir else value','                if a.split("=", 1)[0] == "--chdir":\n                    pass'),
     "wrappers: env -S is not split into a command":
         ('                            spliced = split_words(value) or []\n                        break', '                            spliced = []\n                        break'),
     "braces in a read: the expanded text is not checked":
@@ -957,8 +1003,6 @@ MUTANTS = {
         ("    if _reads_file_list(cmd, args):\n        return False\n", ""),
     "git global -c/--config-env not read":
         ('                if any(o.startswith(("core.hookspath", "-ccore.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
-    "protected-file check skips the resolved path":
-        ("if re.search(pat, p) or re.search(pat, real):", "if re.search(pat, p):"),
     "SHOWS_PIPE_OR_REDIRECT ignores process substitution":
         ('SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(|<\\(")', 'SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(")'),
     "SHOWS_FILE allows rg --pre":
