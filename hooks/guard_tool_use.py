@@ -1170,7 +1170,9 @@ def _pat_matcher(pats):
     """Return a predicate matching any regex in tuple pats, combining them when safe."""
     if not pats:
         return lambda _: False
-    if not any(re.search(r"\\[1-9]|\(\?P[<=]", p) for p in pats):
+    # A backreference, a named group or a numeric conditional `(?(1)` refers to a group by its
+    # number or name, which the combined regex renumbers or repeats: those compile one by one.
+    if not any(re.search(r"\\[1-9]|\(\?P[<=]|\(\?\(", p) for p in pats):
         parts = ["(?i:%s)" % p[4:] if p.startswith("(?i)") else "(?:%s)" % p for p in pats]
         try:
             return re.compile("|".join(parts)).search

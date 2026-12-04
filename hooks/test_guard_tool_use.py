@@ -2292,6 +2292,9 @@ CONFIGS = {
     "bad-regex": {"secret_paths": [{"pattern": "(", "why": "x"}]},
     "not-a-list": {"harness_paths": {"path": "x", "why": "y"}},
     "not-an-object": ["secret_paths"],
+    # A numeric conditional refers to its own pattern's group, which the combined regex renumbers.
+    "cond": {"secret_paths": [{"pattern": "(unrelated)", "why": "x"},
+                              {"pattern": r"/var/lib/guard-store/(a)?(?(1)x|y)$", "why": "the store"}]},
 }
 for _name, _doc in CONFIGS.items():
     with open(os.path.join(CFG_DIR, _name + ".json"), "w", encoding="utf-8") as fh:
@@ -2308,6 +2311,10 @@ CONFIG_CASES = [
     (["--project", "fx"], "Bash", {"command": "sudo cat /var/lib/svc/.GUARDKEY"}, 2, "credential store"),
     (["--project", "fx"], "Read", {"file_path": KEY}, 2, "protected file"),
     (["--project", "fx"], "Bash", {"command": "ls -la " + KEY}, 0, ""),
+    # CodeRabbit on ea596be: _pat_matcher merged a pattern with `(?(1)...)` into one regex, where
+    # group 1 is another pattern's, so the cd-resolved store name was not seen.
+    (["--project", "cond"], "Bash", {"command": "cd /var/lib/guard-store && cat ax"}, 2, "credential store"),
+    (["--project", "cond"], "Bash", {"command": "cd /var/lib/guard-store && cat az"}, 0, ""),
     # 16. A relative name resolves against the event's own cwd too (here the scratch forge).
     ([], None, json.dumps({"tool_name": "Bash", "tool_input": {"command": "cat credentials/hindsight-bearer.txt"},
                            "cwd": CFG_FORGE}), 2, "credential store"),
