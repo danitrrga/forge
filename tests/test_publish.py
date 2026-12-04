@@ -390,6 +390,9 @@ def public_cases():
          forge_publish.public_hits("https://api.github.com/users/octocat"), [])
     want("public_hits, GET /users/me passes",
          forge_publish.public_hits("GET /users/me HTTP/1.1"), [])
+    # Negative control: with KEY_RE as "-----BEGIN [A-Z0-9 ]+-----|---- BEGIN SSH2 [A-Z ]+ ----" and the
+    # `"PRIVATE KEY" in line` prefilter as `"BEGIN" in line`, each of the four public headers below fails, e.g.
+    # "public_hits, PGP public key block passes = [('private key', '-----BEGIN PGP PUBLIC KEY BLOCK-----')], want []".
     want("public_hits, PGP public key block passes",
          forge_publish.public_hits(j("-----BEGIN ", "PGP PUBLIC KEY BLOCK-----")), [])
     want("public_hits, PGP signature passes",
