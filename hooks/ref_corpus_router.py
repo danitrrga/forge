@@ -1,31 +1,27 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit: routes the third-party corpus in `ref/` towards the work.
+"""UserPromptSubmit: routes a third-party reference corpus in `ref/` towards the work.
 
-THE PROBLEM IT SOLVES — measured
-===============================================
-An ERP project has 1,140 files and ~32 MB of third-party material
-in `ref/` and had ZERO automatic points of contact: neither CLAUDE.md, nor a hook,
-nor a skill told anyone to read it. It was read by hand twice in two phases; Phase 3
-did not touch it. A line in CLAUDE.md asking for it please does not fix it: Anthropic's
-"Steering Claude Code" is explicit that an "every time
-X, always Y" belongs in a hook, not in the memory file, because a stated rule
-fails exactly when there is pressure.
+THE PROBLEM IT SOLVES
+=====================
+Projects with a large third-party reference corpus under `ref/` need deterministic routing
+into planning, research, review and coding. A prose instruction in CLAUDE.md is routinely
+skipped under load, whereas an unconditional "every time X, always Y" lookup rule belongs
+in a hook.
 
 WHAT IT DOES
 ============
-It crosses the ERP module names that appear in the work IN PROGRESS (the user's request
+It crosses module names that appear in the work IN PROGRESS (the user's prompt
 and the documents of the open phase) against `infra/ref/ref-index.tsv`,
 and emits the corpus paths that talk about those modules. Nothing more: paths and
-counts, never third-party content — citing is by file and line (O-15).
+counts, never third-party content — citing is by file and line.
 
 WHY IT IS NOT EXPENSIVE
 =======================
-- Inert outside this project: without `infra/ref/ref-index.tsv` it exits silently.
+- Inert outside projects that maintain an index: without `infra/ref/ref-index.tsv` it exits silently.
 - Inert when there is no match: most requests do not name
-  modules and it emits nothing.
+  indexed modules and it emits nothing.
 - It does not repeat itself: it remembers per session which modules it already routed and only talks about the
-  new ones. Chroma ("Context Rot") measures that a single distractor degrades
-  performance; repeating the same block every turn IS the distractor.
+  new ones, avoiding redundant context bloat on every turn.
 - Hard ceiling of MAX_MODULOS lines.
 
 OUTPUT
@@ -83,12 +79,10 @@ def fase_abierta(raiz: Path) -> Path | None:
     phase to consult it must not turn it into "the phase in progress".
 
     ⛔ And the name is required to START WITH A NUMBER. Sorting by string seems
-    equivalent and is not: the corpus sync script created
-    `.planning/phases/ICT-integracion-vertical-ict/` to leave its divergence
-    report there, "ICT" sorts after "03", and this router started looking at
-    an empty folder and going quiet. It went quiet silently and successfully: exit 0, no
-    output, indistinguishable from "there were no matches". A folder that does not start
-    with a number is not a phase.
+    equivalent and is not: a non-numeric folder such as `.planning/phases/notes/`
+    sorts after `"03"`, which would make the router inspect an unrelated folder
+    and exit 0 with no output (indistinguishable from "no matches"). A folder that
+    does not start with a number is not a phase.
     """
     fases = raiz / ".planning" / "phases"
     if not fases.is_dir():

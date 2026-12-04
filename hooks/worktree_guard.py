@@ -4,22 +4,19 @@ that worktree, to scratch (/tmp, $TMPDIR) or to a folder its project names, and 
 creates goes under the main checkout's .claude/worktrees/ (or a folder its project names).
 Outside a linked worktree it only keeps the project's new worktrees there. Exit 2 + stderr blocks.
 
-forge's copy of the downstream project's .claude/hooks/worktree_guard.py at 77d2255e, made
-neutral (a research note on worktree guards). Run as
-`python3 <forge>/hooks/worktree_guard.py --project NAME`, the entry the project's
+Run as `python3 <forge>/hooks/worktree_guard.py --project NAME`, the entry the project's
 `worktree_guard` line wires (forge/skills.py). Each call reads <forge>/config/projects/NAME.claude.json:
   * project_path: the project's main checkout, whose worktrees the placement rule keeps. Not
     CLAUDE_PROJECT_DIR, and not this file's folder, which is forge.
   * worktree_guard: true, or an object (its `on` decides only whether forge wires the hook):
       write_roots    [{"path": ...} or {"prefix": ...}, each with its "why"]: folders outside the
-                     worktree it may write to. A prefix is every folder whose name starts so and
-                     goes on (`~/.cache/elp-` gives ~/.cache/elp-<name>/). The downstream project's two
-                     exceptions, its shared notes and its ~/.cache/elp-*/, are this parameter.
+                     worktree it may write to. A prefix matches every folder whose name starts with
+                     it (for example, `~/.cache/app-` matches `~/.cache/app-<name>/`).
       worktree_dirs  [{"path": ...} or {"prefix": ...}, each with its "why"]: where the project's
                      worktrees may live besides <main checkout>/.claude/worktrees. A worktree goes
                      directly under a path; a prefix names the worktree folder itself, so
-                     `/tmp/sv-` admits /tmp/sv-<name> and nothing deeper (GSD's code fixer makes
-                     its worktree with `mktemp -d /tmp/sv-<phase>-reviewfix-XXXXXX`).
+                     `/tmp/sv-` admits /tmp/sv-<name> and nothing deeper (for tools that make
+                     worktrees with `mktemp -d /tmp/sv-<phase>-reviewfix-XXXXXX`).
     Paths are absolute or ~/..., compared resolved, so a symlink inside one that points out is
     refused like any other outside write.
 A project that cannot be read or has a wrong shape is a crash of this hook: refused inside a
@@ -39,19 +36,18 @@ git internals is refused; the path field is read typed, so a non-string cannot c
 hook into an allow.
 
 Changed, each on purpose:
-  * GSD acts only on `agent-*` / `worktree-agent-*` branches. That would make it a no-op
-    in any worktree whose branch was renamed, the downstream project's day-5 worktree among them. Here
-    every linked worktree counts: each one has a single writer.
+  * GSD acts only on `agent-*` / `worktree-agent-*` branches, which would make it a no-op
+    in any worktree whose branch was renamed. Here every linked worktree counts: each one has
+    a single writer.
   * GSD allows any write outside a git repository (~/anything). Here only the worktree,
     scratch, the project's write_roots and the /dev sinks a redirect uses are allowed.
   * GSD reads only Edit, Write and MultiEdit. NotebookEdit (`notebook_path`) and the Bash
     tool's writes are read too: redirects, tee, cp, mv (both ends), ln, rsync, install,
-    rm, touch, truncate, mkdir, sed -i, dd of=, and a nested `sh -c '...'`; since Codex's
-    run of also downloads and unpacks (curl -o/-O/--output-dir, wget -O/-P/-o and
-    a bare wget, tar -x into -C or the cwd and tar -c into -f, unzip -d or the cwd), the
-    commands inside $(...), backticks, <(...) and >(...), quoted or not, and an interpreter's
-    inline code or heredoc (python, node, perl, ruby, deno, bun, php) that writes a literal
-    absolute or ~ path (see interpreter_writes).
+    rm, touch, truncate, mkdir, sed -i, dd of=, a nested `sh -c '...'`, downloads and unpacks
+    (curl -o/-O/--output-dir, wget -O/-P/-o and a bare wget, tar -x into -C or the cwd and
+    tar -c into -f, unzip -d or the cwd), commands inside $(...), backticks, <(...) and >(...),
+    quoted or not, and an interpreter's inline code or heredoc (python, node, perl, ruby, deno,
+    bun, php) that writes a literal absolute or ~ path (see interpreter_writes).
   * GSD compares `git rev-parse --show-toplevel` of the file and the worktree, two git
     spawns a call. Here the worktree is read from its `.git` file and the target is
     compared by realpath, which also resolves a symlink inside the worktree that points
@@ -66,36 +62,30 @@ Changed, each on purpose:
     blocks, elsewhere it allows. A worktree made outside that folder and whose `.git` file
     is unreadable is therefore let through.
   * The location rule is new: `git worktree add` and `git worktree move` in THE PROJECT'S
-    project repository must land directly under <main checkout>/.claude/worktrees/ or a
-    worktree_dirs folder, from a worktree and from the main checkout alike (Portal,
-    supervising session). It is the only thing this hook does outside a
-    worktree. It touches no other command and no other repository: a scratch repository
-    in /tmp or a scratch folder makes its worktrees wherever it likes. In the downstream project it
-    refused 6 of 9,343 recorded commands, all scratch verification worktrees made in /tmp and ~/dev.
-    Since the downstream project's review the target is read through `$(mktemp -d ...)`
-    (a template, -p DIR, --tmpdir, -t, bare) and `$(pwd)`, in an assignment of the same command or
-    inline, and a target it cannot read (a variable set outside the command, any other command's
-    output, in any folder of the path) is refused instead of let through: `wt=$(mktemp -d)` had
-    passed unchecked, because shlex cut the assignment in two words and walk() recorded only a
-    one-word one. Replayed over the 17,034 distinct recorded commands that run from a worktree
-    or name `worktree` (49 add or move one), it refused none the hook before allowed.
-    Round 10 closed three more ways past it: a `git worktree add` inside $(...), backticks or <(...)
-    is judged like the bare command; a `-C` it cannot read is taken for the cwd's repository; and a
-    command's output in the target's last name is refused (`$(printf ../../x)`, a branch `feature/x`).
-    Left open: a bare unknown $VAR in the last name, whose value may hold a `/`; and a scratch
-    repository reached by an unreadable `-C` from this project's checkout, which is refused with it.
-    GSD workspaces (`~/gsd-workspaces/<ws>/<repo>`) sit two folders below their root, which
-    neither a path (direct child) nor a prefix (the worktree folder itself) admits. A `depth`
-    on a path entry (`{"path": "~/gsd-workspaces", "depth": 2, "why": ...}`) fits them and keeps
-    the rule exact; a prefix spanning any depth would also admit a worktree nested in another.
-    Not built: no ~/gsd-workspaces folder exists on this machine.
+    repository must land directly under <main checkout>/.claude/worktrees/ or a
+    worktree_dirs folder, from a worktree and from the main checkout alike. It is the only
+    thing this hook does outside a worktree. It touches no other command and no other
+    repository: a scratch repository in /tmp or a scratch folder makes its worktrees wherever
+    it likes. The target is read through `$(mktemp -d ...)` (a template, -p DIR, --tmpdir,
+    -t, bare) and `$(pwd)`, in an assignment of the same command or inline, and a target it
+    cannot read (a variable set outside the command, any other command's output, in any folder
+    of the path) is refused instead of let through: `wt=$(mktemp -d)` must be recorded even
+    when shlex would otherwise split it. A `git worktree add` inside $(...), backticks or
+    <(...) is judged like the bare command; an unreadable `-C` is taken for the cwd's
+    repository; and a command's output in the target's last name is refused (`$(printf ../../x)`,
+    a branch `feature/x`). Left open: a bare unknown $VAR in the last name, whose value may
+    hold a `/`; and a scratch repository reached by an unreadable `-C` from this project's
+    checkout, which is refused with it.
+    Workspaces nested two folders below a root (such as `<root>/<ws>/<repo>`) fit neither a
+    direct-child path entry nor a single-level prefix; supporting them would require an explicit
+    depth parameter rather than an unbounded prefix (which would admit nested worktrees).
   * Folders outside the worktree are writable only when the project's write_roots names
     them. Claude's memory folder stays blocked.
 
-The Bash reading copies the shell parser of the downstream project's guard_tool_use.py at d8cc6912 (the
-quote-aware segment cut, pipes, prefix words, nested shells, `cd` and `NAME=` followed
-within one command; the wrappers with their options, `timeout 5`, `nice -n 5`, `command -p`, `stdbuf -oL`,
-`env -i`, `sudo -u root`, as of 2bb8472). It is copied, not imported, so this hook stands alone. Like the guard,
+The Bash reading mirrors the shell parser of guard_tool_use.py (quote-aware segment cut, pipes,
+prefix words, nested shells, `cd` and `NAME=` followed within one command; wrappers with their
+options such as `timeout 5`, `nice -n 5`, `command -p`, `stdbuf -oL`, `env -i`, `sudo -u root`).
+It is self-contained rather than imported so this hook stands alone. Like the command guard,
 it is a pattern check and does not close every shape.
 
 Where the line is. This hook stops an agent's mistakes, not an adversary: the case it exists
@@ -103,13 +93,10 @@ for is a path copied from the main checkout into a write. So it reads every shap
 writes such a path in (the list above), and judges nothing that is not written: a read of
 the main checkout is never refused, inside an interpreter's code included (`open('/main/a')`
 beside `open('out', 'w')` passes; the command guard's coarser rule, any write-ish code naming
-the path, would refuse it). A replay of the 15,722 distinct Bash commands recorded from a
-worktree cwd in this machine's transcripts refused none that the hook before
-these shapes allowed, once the downstream project's ~/.cache/elp-*/ was given as its write_roots prefix;
-the two shapes it first refused (`d + '/ticket.yml'`, `homedir() + '/.cache/x'`, read as
-absolute paths) are cases now.
+the path, would refuse it). Suffix expressions (`d + '/ticket.yml'`, `homedir() + '/.cache/x'`)
+are excluded so they are not mistaken for literal absolute paths.
 
-Known limits (from the downstream project's list, day-5 batch 1, less what a later round closed):
+Known limits:
   * Not seen, so allowed: an interpreter writing a path it computes (`open(base + '/x', 'w')`,
     a variable, an argv) or a script file it runs (`python3 tool.py`, `node x.mjs`); a path
     method on an expression (`Path(a).rename('/x')`); other archivers and downloaders (7z,
@@ -119,8 +106,7 @@ Known limits (from the downstream project's list, day-5 batch 1, less what a lat
     command; `find -exec`; and a `cd` in an earlier Bash call when the harness keeps the
     shell's directory. Claude Code resets a subagent's directory between calls, and refuses
     git commands aimed outside an isolated worktree on its own. A text guard cannot close
-    these: real containment is Claude Code's sandbox (Portal, supervising session,
-    after Codex's review of PR #30).
+    these: real containment requires an OS sandbox.
   * Refused, though it may be meant: a `node_modules` (or any folder) symlinked into the
     worktree from the main checkout. The target is compared by realpath, so a write
     through the link lands in the main checkout and is blocked, as the `link-to-main`
@@ -163,8 +149,8 @@ CFG = None  # set in main() from the project, before any rule reads it
 
 def tilde(p):
     """p with a leading ~ read as the shell reads it: `~` and `~/...` are this HOME, `~name/...`
-    that user's home, and `~name` naming no user is left as written (a relative file). Joining
-    HOME to the rest turned `~notes.txt` into /home/<user>notes.txt (Codex)."""
+    that user's home, and `~name` naming no user is left as written (a relative file). Blindly
+    joining HOME to the rest would turn `~notes.txt` into `<HOME>notes.txt`."""
     if p == "~" or p.startswith("~/"):
         return HOME + p[1:]
     return os.path.expanduser(p) if p.startswith("~") else p
@@ -324,7 +310,7 @@ def outside_reason(raw, base, wt):
 
 
 # ------------------------------------------------------------------ shell reading
-# Copied from guard_tool_use.py at d8cc6912; see the module docstring for why.
+# Standalone mirror of guard_tool_use.py's shell parser; see the module docstring for why.
 
 SEGMENT_SPLIT = re.compile(r"&&|\|\||;|(?<![>&])&(?![>&])|\n")
 PIPE = re.compile(r"(?<!\|)\|(?!\|)")
@@ -389,11 +375,9 @@ def split_words(seg):
 SHELL_KEYWORDS = ("do", "then", "else", "if", "elif", "while", "until", "!")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # What runs another command after options of its own, with the short options that take a value (in
-# the next word or stuck to the option) and the long ones that take it in the next word. Copied from
-# guard_tool_use.py at 2bb8472 (round 9b item 1), minus xargs, which write_targets reads on its own:
-# strip_prefix knew sudo, command, nohup, time, env and exec only without options, so `timeout 5 rm F`,
-# `nice tee F` and `command -p cp a F` were read as the commands `timeout`, `nice` and `command`
-# (round 10 lead).
+# the next word or stuck to the option) and the long ones that take it in the next word. Mirrors
+# guard_tool_use.py minus xargs (which write_targets reads on its own), so wrappers with options
+# such as `timeout 5 rm F`, `nice tee F` and `command -p cp a F` resolve to the wrapped command.
 WRAPPER_VALUE_OPTS = {
     "sudo": "ughpCDRTU", "env": "uCS", "nice": "n", "timeout": "sk", "exec": "a", "stdbuf": "ioe",
     "time": "fo", "ionice": "cnpPu", "setsid": "", "command": "", "nohup": "",
@@ -499,10 +483,9 @@ def drop_comments(text):
 
 def segments(text):
     """The commands of text, cut at ; && || & and newlines outside quotes. Unlike the
-    guard, this hook does not also use the quote-blind cut: that cut turns an awk program
-    (`'/x/{p=0}'`) or an arrow function in `node -e "..."` into redirects, and a false
-    block here stops a worktree agent. Heredoc bodies and comments are removed first,
-    which were the reason the guard kept it (replay of 9,343 recorded commands)."""
+    command guard, this hook does not also use the quote-blind cut: that cut turns an awk
+    program (`'/x/{p=0}'`) or an arrow function in `node -e "..."` into redirects, and a false
+    block here stops a worktree agent. Heredoc bodies and comments are removed first."""
     return split_unquoted(text, SEGMENT_SPLIT)
 
 
@@ -851,9 +834,8 @@ ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
 def walk(cmd, start, visit):
     """Calls visit(piece_text, base, env) for every command of cmd, following `cd`,
     `pushd` and `NAME=value` (also after export, local, declare, readonly) within it. $PWD is
-    the event's cwd, moved by each tracked cd, as in the command guard since 29eafec: the hook
-    process's own PWD is wherever Claude Code spawned it, the main checkout for a subagent in a
-    worktree (Codex)."""
+    the event's cwd, moved by each tracked cd: the hook process's own PWD is wherever Claude
+    Code spawned it, which is the main checkout for a subagent in a worktree."""
     text = drop_heredoc_bodies(re.sub(r"\\\r?\n", " ", cmd))
     text = drop_comments(text)
     for segs in (segments(text),):
@@ -870,8 +852,8 @@ def walk(cmd, start, visit):
                 seg = seg.rstrip()
                 while opened and seg.endswith(")"):
                     seg, opened = seg[:-1], opened - 1
-            # Read with its substitutions replaced, so `wt=$(mktemp -d)` (two words to shlex until
-            # then, and never recorded) is one assignment of a known folder (the downstream project's review, s80).
+            # Read with its substitutions replaced, so `wt=$(mktemp -d)` (two words to shlex before
+            # substitution) is recorded as a single assignment of a known folder.
             words = split_words(substitute(seg, base, env)) or []
             assigns = words[1:] if words[:1] in (["export"], ["local"], ["declare"], ["readonly"]) else \
                 words if len(words) == 1 else []
@@ -898,12 +880,10 @@ def walk(cmd, start, visit):
 # link (a move's source too), seen through path.join() / Path() wrappers and Path(...).write_text().
 _INTERP = r"(?:python3?|node|perl|ruby|deno|bun|php)"
 #
-# These were copied with a lazy `[^\n]*?` gap from each interpreter word to its flag, which reads to
-# the end of the line from every interpreter word: `python ` x 10,000 took 14 s (round 10). The gap
-# now stops at the next interpreter word, which is itself a start that finds the same flag, so each
-# character is read by one gap; and a heredoc's closing line is looked up in an index of the
-# command's lines (heredoc_code) instead of searched for from every opener. The same matches, on
-# the seeded corpus of the test suite.
+# A lazy `[^\n]*?` gap from each interpreter word to its flag would scan to the end of the line
+# quadratically on repeated interpreter words (`python ` x 10,000). Stopping the gap at the next
+# interpreter word keeps scanning linear, and indexing heredoc closing lines once (heredoc_code)
+# avoids rescanning from every opener.
 _START = r"(?:^|[\s;&|(/])" + _INTERP + r"\b"
 _NOT_NEXT_START = r"(?:(?![\s;&|(/]" + _INTERP + r"\b)"
 INLINE_CODE = re.compile(_START + _NOT_NEXT_START + r"[^\n'\"])*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S)
@@ -954,8 +934,8 @@ def _call_around(masked, start):
                 continue
             if c != "(":
                 return None
-            # Backwards over the name: re.search(r"[\w$.]*$", masked[:j]) retried from every
-            # position of a long name that a space separates from the paren (round 10).
+            # Scan backwards over the name in linear time: a regex anchored at the end would
+            # retry from every position of a long identifier separated from the paren by spaces.
             a = j
             while a and NAME_CHAR.match(masked[a - 1]):
                 a -= 1
@@ -1121,7 +1101,7 @@ def check_worktree_location(piece, base, env):
         return
     repo = checkout_of(at)
     # Only this project's repository: a session here that makes a worktree of another
-    # repo (`git -C ~/dev/Projects/forge worktree add ...`) follows that repo's rules.
+    # repo (`git -C /path/to/other-repo worktree add ...`) follows that repo's rules.
     if not repo or main_root(repo[2]) != CFG.root:
         return
     where_ok = "directly under %s%s" % (" or ".join(CFG.worktree_dirs), "".join(
@@ -1167,7 +1147,7 @@ def main(argv=None):
         # Which checkout this is could not be read (a NUL in the cwd, a `.git` file that is
         # not UTF-8), so there is no worktree to compare against. A cwd spelled under a
         # .claude/worktrees/ folder is taken as a worktree and refused; anywhere else the
-        # call is allowed, as a crash outside a worktree is (review of PR #30, m1).
+        # call is allowed, as a crash outside a worktree is.
         if "/.claude/worktrees/" in cwd.replace("\\", "/") + "/":
             deny("the guard could not judge this call (%r), so it is refused inside a worktree" % e)
         return

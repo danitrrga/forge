@@ -17,7 +17,7 @@ What a `true` project gets, all of it per project and none of it at user scope:
     `permissions.additionalDirectories` the main checkout, so a session in a linked worktree may reach it. Both go in
     as the project's own permissions do (with_permissions), so forge/skills.py claims them item by item, writes them and
     takes them out when the project turns the framework off; a rule put by hand stays. The list is linted first
-    (permission_errors): a rule that is too broad, one that overlaps an `only_daniel` prefix or a `production.commands`
+    (permission_errors): a rule that is too broad, one that overlaps an `owner_only` prefix or a `production.commands`
     of the project, a role that is not a key of `framework.models`, or a file that is not schema 1 is one `!` line and
     nothing is written for that project. Without the file the step prints `NOT RUN, NOT ARMED` and writes only the
     main checkout.
@@ -55,6 +55,7 @@ LINEAR_KEY = "LINEAR_API_KEY"
 INTEGRATIONS = ("consent", "notifications", "agent_browser")
 PERMISSIONS_FILE = "framework-permissions.json"
 PERMISSIONS_SCHEMA = 1
+OWNER_ONLY_KEYS = ("owner_only", "only_daniel")  # legacy spelling accepted during migration
 # A command that runs whatever follows it: `Bash(<one of these>:*)` allows any program or package script.
 RUNNERS = frozenset("""python python3 node nodejs deno bun ruby perl php lua bash sh zsh fish dash env sudo xargs eval exec
                        npm npx pnpm pnpx yarn pip pip3 pipx uv uvx poetry cargo gem bundle composer mise""".split())
@@ -237,7 +238,8 @@ def permission_errors(doc, roles, production):
     """The errors of a framework-permissions list, as text, [] when it is clean (3.6 Appendix C): `doc` is the parsed
     file, `roles` the keys of `framework.models`, `production` the project's `production.commands`. Shape (schema 1,
     `allow` a list of rows with a `rule` string and non-empty `roles`), then per rule: too broad, overlapping an
-    `only_daniel` prefix or a production command (one is a prefix of the other), a role that is not in `roles`."""
+    `owner_only` (or legacy `only_daniel`) prefix or a production command (one is a prefix of the other), a role that
+    is not in `roles`."""
     if not isinstance(doc, dict):
         return ["the list is not a JSON object"]
     errs = []
@@ -245,15 +247,19 @@ def permission_errors(doc, roles, production):
         errs.append("schema is %r, not %d" % (doc.get("schema"), PERMISSIONS_SCHEMA))
     if not isinstance(doc.get("allow"), list):
         return errs + ["allow is not a list"]
-    for key in ("not_allowed", "only_daniel"):
+    for key in ("not_allowed",) + OWNER_ONLY_KEYS:
         if key in doc and not (isinstance(doc[key], list) and all(isinstance(r, dict) for r in doc[key])):
             errs.append("%s is not a list of objects" % key)
     prefixes = []
-    for r in doc.get("only_daniel") if isinstance(doc.get("only_daniel"), list) else ():
-        if isinstance(r, dict) and isinstance(r.get("prefix"), str) and r["prefix"].strip():
-            prefixes.append(r["prefix"])
-        else:
-            errs.append("an only_daniel row has no `prefix` string")
+    for key in OWNER_ONLY_KEYS:
+        if not isinstance(doc.get(key), list):
+            continue
+        for r in doc[key]:
+            if isinstance(r, dict) and isinstance(r.get("prefix"), str) and r["prefix"].strip():
+                prefixes.append(r["prefix"])
+            else:
+                errs.append("an %s row has no `prefix` string" % key)
+    prefixes = list(dict.fromkeys(prefixes))
     for i, r in enumerate(doc["allow"]):
         rule = r.get("rule") if isinstance(r, dict) else None
         if not isinstance(rule, str) or not rule.strip():
@@ -266,7 +272,7 @@ def permission_errors(doc, roles, production):
         head = _norm(rule)
         for pre in prefixes:
             if head.startswith(pre) or pre.startswith(head):
-                errs.append("`%s` overlaps the only_daniel prefix `%s`" % (rule, pre))
+                errs.append("`%s` overlaps the owner_only prefix `%s`" % (rule, pre))
         if rule.startswith("Bash("):
             body = head[len("Bash("):]
             for cmd in production:

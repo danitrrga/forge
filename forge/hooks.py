@@ -33,11 +33,11 @@ BOTH = (CLAUDE, CODEX)
 #
 # WHY USER SCOPE, for all of them: hooks in ~/.claude/settings.json fire in EVERY session
 # whatever the project dir, and hook arrays concatenate across scopes, so one entry covers
-# every project without touching twenty projects, and a gate cannot be dodged by opening a
-# repo that lacks it (D-03). Emitting them from the generator makes the wiring reproducible on
-# a fresh machine and survive SessionStart regeneration (D-04). Every command is an ABSOLUTE
-# interpreter + path (Linux interpreter rule, AGENT-SYSTEM.md -- relative paths broke
-# historically). Scripts that only matter in one project self-gate inside the script.
+# every project without editing each project individually, and a gate cannot be dodged by opening a
+# repo that lacks it. Emitting them from the generator makes the wiring reproducible on
+# a fresh machine and survive SessionStart regeneration. Every command is an ABSOLUTE
+# interpreter + path (relative paths break when cwd differs). Scripts that only matter in one
+# project self-gate inside the script.
 #
 # WHY ~/.codex/hooks.json GETS NONE BY DEFAULT: a Codex used as a reviewer, not as an orchestrator, should
 # not be configured like Claude Code. `codex_harness` (config/forge.json, only read with the codex
@@ -45,25 +45,20 @@ BOTH = (CLAUDE, CODEX)
 # writes none and write_codex_hooks removes exactly those commands, whether the row is on or off, and
 # nothing else.
 _CODE_ROWS = [
-    # ref/ corpus router. one project carries 1,140 files of third-party
-    # reference material under ref/ and, measured, had zero automated touchpoints
-    # into planning, research, review or coding; it had been read by hand twice in two phases.
-    # Segner (Anthropic, "Steering Claude Code"): an "every time X, always Y" rule
-    # belongs in a hook, because a stated rule is the first thing to fail under pressure. The
-    # script self-gates on infra/ref/ref-index.tsv, so it is inert in every other project.
+    # ref/ corpus router: projects with a large third-party reference corpus under ref/ need
+    # deterministic routing into context on prompt submit, because prose instructions to check
+    # reference material are skipped under load. Self-gates on infra/ref/ref-index.tsv, so it
+    # is inert in every other project.
     ("UserPromptSubmit", "python3 %s/ref_corpus_router.py" % HOOK_DIR, 10,
      "ref_corpus_router.py", None, BOTH),
 
     # Prompt-injection guard: the read scanner is forge's own (derived from GSD's, MIT, see NOTICE) and a core row.
-    # one project reads a 32 MB third-party corpus under ref/, routed into context automatically
-    # -- someone else's repository entering an agent's context is the exact threat
-    # this was written for, and CLAUDE.md had a "prompt-injection posture" heading with no
-    # mechanism under it. Segner: a "never do this" needs a deterministic hook,
-    # because a prompted rule fails under prompt injection, which is precisely when it is being
-    # attacked. It is ADVISORY (additionalContext, never block, exit 0 on any internal error): a guard that can
-    # deadlock the workflow gets disabled the first time it is wrong, and then guards nothing.
-    # The marker carries "hooks/" so it does not match GSD's own gsd-read-injection-scanner.js entry,
-    # which GSD's installer may have written into ~/.claude/settings.json (reconcile matches by marker).
+    # Scanning files read into agent context catches prompt injection from untrusted repositories or
+    # third-party docs via a deterministic hook rather than a prose rule (which can be overridden by
+    # the injected text itself). It is ADVISORY (additionalContext, never block, exit 0 on any internal
+    # error): a guard that can deadlock the workflow gets disabled on a false positive, and then guards
+    # nothing. The marker carries "hooks/" so it does not match GSD's own gsd-read-injection-scanner.js
+    # entry, which GSD's installer may have written into ~/.claude/settings.json (reconcile matches by marker).
     ("PostToolUse", "node %s/read-injection-scanner.js" % HOOK_DIR, 10,
      "hooks/read-injection-scanner.js", "Read", BOTH),
 
@@ -89,23 +84,19 @@ _CODE_ROWS = [
      "guard_tool_use.py --consent", "Bash|mcp__.*", (CLAUDE,)),
 
     # Session sync. A session brings its OWN project's generated config up to date and nothing
-    # else; a forge session also the user-scope files (forge/lib.py context). Once
-    # four generators sat in forge's and a sibling project's settings, ran in parallel
-    # (Claude Code runs a hook group concurrently), and rewrote all 19 projects from whichever of
-    # those sessions started -- hot-reloading another project's running sessions. Silent unless it
-    # wrote something, never fails the session.
+    # else; a forge session also updates the user-scope files (forge/lib.py context). Scoping
+    # sync to the current project avoids running parallel generators that rewrite unrelated
+    # projects and hot-reload other running sessions. Silent unless it wrote something, never
+    # fails the session.
     ("SessionStart", "python3 %s/bin/forge session-start || printf '%%s\\n' "
      "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'" % ROOT, lib.SESSION_START_TIMEOUT,
      "forge session-start", "startup", (CLAUDE,)),
 
-    # Memory health gate. It sweeps all nineteen projects in under a second (--hook took 978 and
-    # 831 ms, measured), so running it only in forge would cover the machine -- but
-    # the failure is discovered working in another project, when the agent does not know
-    # something it knew yesterday, so it fires everywhere like its two sisters above. --hook:
-    # silent when healthy, always exit 0 so a broken store never blocks a session, and the known
-    # backlog (config/memory-known-empty.json) stays quiet too: a warning printed every session
-    # stops being read, the exact failure. Marker without the flag, so a changed flag
-    # is repaired.
+    # Memory health gate. Sweeps configured projects quickly on SessionStart so a broken memory
+    # store surfaces in whichever project is opened, not only in forge. --hook: silent when
+    # healthy, always exits 0 so a broken store never blocks a session, and keeps the known
+    # backlog (config/memory-known-empty.json) quiet so recurring warnings do not become noise.
+    # Marker without the flag, so a changed flag is repaired.
     ("SessionStart", "python3 %s/memory_doctor.py --hook" % SYNC_DIR, 15,
      "memory_doctor.py", None, (CLAUDE,)),
 
@@ -263,12 +254,10 @@ def project_hooks(prof):
 
 # Hooks removed from EVERY event on every run. The hindsight package installs a third hook,
 # SessionStart, which writes `deferInitialReflect` into the session cache whenever the bank has
-# no knowledge pages -- and this bank has none by design (no seed, no survey,
-# manageBankConfig false). With it, the FIRST prompt of every session is injected nothing
-# (measured 0 bytes on turn 1 against 9,636 on turn 2), and some projects' sessions are often a single
-# exchange. It is warded rather than deleted once because `npx
-# @vectorize-io/hindsight-coding-agents install claude-code` is also how the package updates,
-# and it re-merges all three hooks without a word.
+# no knowledge pages -- and an unseeded bank has none by design (manageBankConfig false). With it,
+# the first prompt of every session receives no memory injection, breaking single-exchange sessions.
+# It is warded rather than deleted once because `npx @vectorize-io/hindsight-coding-agents install
+# claude-code` is also how the package updates, and it re-merges all three hooks without a word.
 #
 # reap_claude_mem_worker.py: the claude-mem schema audit fired on every SessionStart until claude-mem
 # was retired. Warded, not just dropped from USER_HOOKS,
@@ -284,12 +273,12 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 # Files no Claude session should read, as native permission rules (settings.json permissions.deny),
 # so the refusal comes from the harness and not from a hook that can be skipped. Unioned in order
 # after whatever deny rules are already there, so one added by hand survives. A Read rule
-# refuses Edit, Grep and `cat` of the same path too (measured by T0, in the data history: docs/archive/designs/hooks-phase-design.md);
+# refuses Edit, Grep and `cat` of the same path too;
 # the generators are unaffected, they read these files as subprocesses. `//` is an absolute path,
 # `~/` is HOME, and `*` does not cross a slash.
-# ~/.hindsight/ is three rules and not Read(~/.hindsight/*): T0 measured that the
-# single rule also refused hs/sub/ok.txt ("File is in a directory that is denied by your permission
-# settings."), which would have shut coding-agents/ and coding-agents-logs/. These three refuse the
+# ~/.hindsight/ is three rules and not Read(~/.hindsight/*): the single rule also refuses
+# files under subdirectories ("File is in a directory that is denied by your permission
+# settings."), which would block coding-agents/ and coding-agents-logs/. These three refuse the
 # top-level files (the .json and its .bak, the .token, the .env) and leave subdirectories readable.
 # ~/.hindsight/profiles/ holds the daemon's coding-agent.env and its .bak-* copies: a fourth rule takes
 # those, and its lock, log and metadata files stay readable.
@@ -303,11 +292,10 @@ SECRET_DENY = [
     "Read(~/.hindsight/profiles/*.env*)",
     "Read(//**/.mcp.json)",
     "Read(//**/.codex/config.toml)",
-    # The machine's credential stores, from a frozen project's tracked .claude/settings.json (npm, gh, git,
-    # Vercel, Supabase, aws credentials, kube, docker, the two ssh keys it names; same strings), plus
-    # ~/.aws/config and the other two default ssh key names. The ssh keys are named and not `id_*`:
-    # a glob would refuse id_*.pub too, and known_hosts and config stay readable. Several of these
-    # files do not exist on every machine; a rule for an absent file refuses nothing.
+    # Common user-level credential stores (npm, gh, git, Vercel, Supabase, AWS, kube, docker,
+    # and the default private SSH key paths). The SSH keys are named explicitly rather than
+    # `id_*`: a glob would refuse id_*.pub too, and known_hosts and config stay readable.
+    # Several of these files do not exist on every machine; a rule for an absent file refuses nothing.
     "Read(~/.npmrc)",
     "Read(~/.config/gh/hosts.yml)",
     "Read(~/.git-credentials)",
@@ -406,15 +394,13 @@ def reconcile(doc, agent):
     conforming, all of ours go and one fresh group is appended. Entries without a marker are
     never touched. Returns one note per change; no notes means the document is unchanged.
 
-    Two lessons from adversarial testing of the Codex mirror are why it is this
-    strict. An exact command under the WRONG matcher, or with a superseded timeout, must count
-    as stale: comparing commands only inside groups whose matcher already matched left a
-    wrong-matcher copy in place and appended a second one on every run -- and for the curfew
-    that copy stops the gate for everything its matcher excludes. And a hand-edited or foreign
-    file can hold a non-list event or non-dict entries; `.setdefault(event, [])` does not replace
-    a non-list value, so iterating a dict's keys crashed the whole run. Malformed parts of the
-    events we own are dropped instead: losing an unreadable array beats a traceback that leaves
-    every later hook unwired."""
+    Strict matching prevents two failure modes. An exact command under the WRONG matcher, or with a
+    superseded timeout, must count as stale: comparing commands only inside groups whose matcher
+    already matched leaves a wrong-matcher copy in place and appends a second one on every run.
+    And a hand-edited or foreign file can hold a non-list event or non-dict entries; `.setdefault(event, [])`
+    does not replace a non-list value, so iterating a dict's keys crashes the whole run. Malformed
+    parts of the events we own are dropped instead: losing an unreadable array beats a traceback
+    that leaves every later hook unwired."""
     notes = []
     hooks = doc.get("hooks")
     if not isinstance(hooks, dict):
@@ -569,32 +555,24 @@ def _not_run(what, integration):
 def write_user_settings(ctx):
     """Everything forge owns in ~/.claude/settings.json, in one load and one write.
 
-    Once thirteen functions each loaded and rewrote this file; now the hooks come
-    from USER_HOOKS and the plain keys and env from config/forge.json's `user_settings` (what they
-    are on this machine, and why, is that file's). lib.read_owned() preserves every other key
-    (enabledPlugins, theme, extraKnownMarketplaces, statusLine...).
+    Hooks come from USER_HOOKS and the plain keys and env from config/forge.json's `user_settings`.
+    lib.read_owned() preserves every other key (enabledPlugins, theme, extraKnownMarketplaces,
+    statusLine...).
 
-    MODEL DEFAULTS. A session defaults to Sonnet; Opus is chosen by hand at launch and never
-    mid-session, because a model switch re-reads the whole history uncached. The advisor tool is
-    disabled with CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1: each advisor call re-reads the full
-    transcript uncached (measured $0.15 a consult against $0.05 for the rest of the turn). Both
-    sit in config/forge.json's `user_settings`, so user scope reaches every project.
+    MODEL DEFAULTS. Plain model defaults and flags such as CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+    (to avoid uncached full-transcript consults) live in config/forge.json's `user_settings`, so
+    user scope reaches every project.
 
     MEM_NO_AUTO_ADOPT=1. From v3.13 claude-mem-lite writes a slug-scoped managed block into each
     project's own CLAUDE.md -- a committed file -- on EVERY SessionStart, plus a detail file under
-    .claude/. forge owns those files across nineteen directories, so that is a generator fighting
-    a generator. The variable is the package's own global escape hatch. User scope is the RIGHT
-    scope here, not a leak: it must hold in directories forge does not manage too, because the
-    block lands in whatever CLAUDE.md the session finds. Written rather than hand-set because
-    its absence is silent -- a committed file simply grows a block nobody wrote.
+    .claude/. Because forge manages project instruction files across repositories, that conflicts
+    with the generator. Setting this variable at user scope suppresses auto-adoption everywhere,
+    including directories forge does not manage.
 
-    ENABLE_CLAUDEAI_MCP_SERVERS=false. Every connector on the claude.ai account (15 on
-    when measured: Gmail, Drive, Calendar, Claude Docs, Slack, Notion, Figma...) otherwise loads into
-    every project, whatever its file says, and the connected ones bring their tools and
-    instructions into context. Nothing here uses them -- the gmail and calendar skills go through
-    forge's own `google` server. Measured: honoured from user-scope `env` (one project
-    went from 15 claude.ai entries to 0), NOT overridable from a project's settings.local.json
-    (user false + project true still gave 0), so it is all-or-nothing and lives here."""
+    ENABLE_CLAUDEAI_MCP_SERVERS=false. Without this flag, every cloud connector enabled on the
+    claude.ai account loads into every project regardless of project configuration, injecting extra
+    tools and instructions into context. It is honoured from user-scope `env` and cannot be
+    overridden from a project's settings.local.json, so it is configured at user scope."""
     s = lib.read_owned(USER_SETTINGS)
     wanted = lib.settings().get("user_settings")
     wanted = wanted if isinstance(wanted, dict) else {}
