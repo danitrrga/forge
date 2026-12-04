@@ -143,7 +143,7 @@ def framework_plugins(stack_plugins, forge):
     would have on without it. A project with no plugins_keep has no plugin map and so inherits the user scope's, so those come first;
     then the stack's, then skill_keep.common_plugins (sync adds those to a project that keeps plugins). Turning the framework on never
     turns a plugin off; the framework plugin itself is turned on by forge, not listed."""
-    user = lib.read_json(os.path.join(lib.HOME, ".claude", "settings.json"), quiet=True).get("enabledPlugins")
+    user = lib.read_json(lib.user_settings(), quiet=True).get("enabledPlugins")
     on = [p for p, enabled in user.items() if enabled is True] if isinstance(user, dict) else []
     common = ((forge.get("skill_keep") or {}).get("common_plugins") or [])
     return list(dict.fromkeys(on + list(stack_plugins) + [p for p in common if isinstance(p, str)]))

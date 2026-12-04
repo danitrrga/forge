@@ -33,7 +33,7 @@ import shutil
 
 from forge import gitblock, hooks, lib, mcp, owned, skills, system_doc
 
-USER_SETTINGS = os.path.join(lib.HOME, ".claude", "settings.json")
+USER_SETTINGS = lib.user_settings()
 CLAUDE_JSON = os.path.join(lib.HOME, ".claude.json")
 CODEX_HOOKS = os.path.join(lib.CODEX_HOME, "hooks.json")
 HINDSIGHT = os.path.join(lib.HOME, ".hindsight", "coding-agent.json")

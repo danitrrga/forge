@@ -21,7 +21,6 @@ file is generated whole and forge's own is a generated file too. A fresh folder 
 Nothing here removes a registration, and nothing calls `claude plugin install` (it writes enabledPlugins in the user's
 settings, so a project that does not list the plugin would get it) or `claude plugin list` (it shows nothing for a plugin
 loaded without install, so it is no check)."""
-import json
 import os
 import re
 import shlex
@@ -40,12 +39,10 @@ TEMP = "a temporary folder"
 def plugin_name(path):
     """(the plugin's name, why not): the marketplace's `name`, which the marketplace must list as a plugin too."""
     mf = os.path.join(path, ".claude-plugin", "marketplace.json")
-    try:
-        with open(mf, encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except FileNotFoundError:
+    doc, e = lib.json_or_error(mf)
+    if isinstance(e, FileNotFoundError):
         return None, "%s does not exist: the plugin source is not a marketplace" % lib.short(mf)
-    except (OSError, ValueError) as e:
+    if e is not None:
         return None, "%s cannot be read (%s)" % (lib.short(mf), e)
     name = doc.get("name") if isinstance(doc, dict) else None
     if not isinstance(name, str) or not NAME.match(name):

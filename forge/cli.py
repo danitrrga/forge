@@ -202,7 +202,7 @@ def frozen_drift(only=None):
         if not prof.get("project_path") or not os.path.isdir(prof["project_path"]):
             unread.append(name)
             continue
-        slp = os.path.join(prof["project_path"], ".claude", "settings.local.json")
+        slp = lib.local_settings(prof["project_path"])
         try:
             disk = lib.read_owned(slp)
             wanted = settings_forge_would_write(name, prof, registry, secrets)
@@ -318,10 +318,8 @@ def guard_config_error(name):
     if not os.path.exists(path):
         return None
     where = "config/guard/%s.json" % name
-    try:
-        with open(path, encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except (OSError, ValueError) as e:
+    doc, e = lib.json_or_error(path)
+    if e is not None:
         return "%s does not parse (%s)" % (where, e)
     if not isinstance(doc, dict):
         return "%s is not a JSON object" % where
@@ -359,7 +357,7 @@ def guard_hook_entries(hooks, script):
 def settings_guard_entries(prof, script):
     """The guard entries of the project's settings.local.json: (path, entries, None), the
     entries as guard_hook_entries lists them, or (path, None, why) when the file cannot be read."""
-    slp = os.path.join(prof["project_path"], ".claude", "settings.local.json")
+    slp = lib.local_settings(prof["project_path"])
     try:
         with open(slp, encoding="utf-8") as fh:
             return slp, guard_hook_entries(json.load(fh).get("hooks"), script), None
@@ -413,8 +411,7 @@ def guard_project_errors(field, only=None):
     did not ask for, so the guard's smoke check FAILs a row for each. `only` scopes it to one."""
     skipped = []
     lib.projects(skipped)
-    return sorted((f[:-len(".claude.json")], why) for f, why in skipped
-                  if field in why and only in (None, f[:-len(".claude.json")]))
+    return sorted((n, why) for n, why in lib.unreadable_projects(skipped).items() if field in why and only in (None, n))
 
 
 def command_guard_smoke(only=None):
@@ -709,11 +706,7 @@ CONSENT_SMOKE_BENIGN = "git status"
 def _consent_guard():
     """hooks/guard_tool_use.py of this checkout, loaded by path: it holds consent_config and production_error,
     the one definition of what gateway.json and a project's `production` may say."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "guard_tool_use.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return lib.load_module("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "guard_tool_use.py"))
 
 
 def consent_probe(command, cwd, payload_command, timeout, want_code, want_text=None):
@@ -1244,7 +1237,7 @@ def cmd_sync(a):
     if a.project:
         skipped = []
         known = lib.projects(skipped)
-        if a.project not in known and a.project not in {f[:-len(".claude.json")] for f, _ in skipped}:
+        if a.project not in known and a.project not in lib.unreadable_projects(skipped):
             print("! forge sync: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(known))))
             return 1
     return run_steps("sync", SYNC, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
@@ -1366,7 +1359,7 @@ def cmd_doctor(a):
     if project is not None:
         skipped = []
         known = lib.projects(skipped)
-        unreadable = {f[:-len(".claude.json")]: why for f, why in skipped}
+        unreadable = lib.unreadable_projects(skipped)
         if project not in known and project not in unreadable:
             print("! forge doctor: unknown project: %s (known: %s)" % (project, ", ".join(sorted(known))))
             return 1

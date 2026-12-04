@@ -66,7 +66,7 @@ def project_named(name):
     known = lib.projects(skipped)
     if name in known:
         return name, known[name]
-    why = {f[:-len(".claude.json")]: w for f, w in skipped}.get(name)
+    why = lib.unreadable_projects(skipped).get(name)
     if why:
         raise Refusal("project '%s' cannot be read (%s)" % (name, why))
     raise Refusal(suggest.message("project", name, known))
@@ -176,7 +176,7 @@ def cmd_list(a):
         _say("forge list: --names is for forge list (the projects' names) and forge list @ (a project's profiles)", err=True)
         return 2
     if target not in known:
-        why = {f[:-len(".claude.json")]: w for f, w in skipped}.get(target)
+        why = lib.unreadable_projects(skipped).get(target)
         _say("forge list: %s" % ("project '%s' cannot be read (%s)" % (target, why) if why else suggest.message("project", target, known)),
              err=True)
         return 2

@@ -104,12 +104,10 @@ def load():
     """(claims, warning): the registry's {file: [claim]}, and "" or one "  ! " line. A missing file is
     ({}, ""). One that cannot be read or parsed, has another version or the wrong shape is ({}, line)."""
     p = path()
-    try:
-        with open(p, encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except FileNotFoundError:
+    doc, e = lib.json_or_error(p)
+    if isinstance(e, FileNotFoundError):
         return {}, ""
-    except (OSError, ValueError) as e:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+    if e is not None:
         return {}, "  ! could not read %s: %s -- no ownership record, nothing will be removed" % (p, e)
     why = _valid(doc)
     if why:
