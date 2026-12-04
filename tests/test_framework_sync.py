@@ -18,8 +18,10 @@ field absent it writes nothing and takes out only what it wrote itself.
     makes no call, a dry-run none, and no `claude` on PATH is a `!` line.
   * `forge uninstall NAME` takes the file and the keys out.
   * examples/forge.json's `framework.models` equal the framework repo's config.py DEFAULTS. The comparison runs over a
-    toy repo in the temp world (equal, and one alias changed as its control); with FRAMEWORK_REPO set it also runs
-    against the real repo, an extra and never a condition: the suite runs every check without it.
+    toy repo in the temp world (equal, and one alias changed as its control), then against the real repo: plugins/fwx
+    of this checkout, or the one FRAMEWORK_REPO names.
+  * The file the sync writes from examples/forge.json's framework section is read by plugins/fwx's own config.py
+    (_merge over DEFAULTS, then its checks), with one unknown role as the negative control.
 
 Everything runs in-process against a toy HOME, a toy forge.json and toy projects. `claude` is a fake on PATH: PATH is
 the fake directory alone (python3 and git linked into it), never the system's behind it, so the real `claude` is
@@ -42,7 +44,6 @@ Seen failing on 57655b6 (master, this file as it is): 32 of 186 checks red. Firs
   fields: "fields: default_branch_protected true reaches project.default_branch_protected -- missing from fwx.json"
 Negative controls, each mutation put back: baseRef never pruned (2 red); an edited baseRef removed anyway (1); baseRef not claimed (3);
 `..` allowed in dockerfile (2); unknown keys of app_run/ui_image allowed (2); default_branch_protected always false (1).
-With FRAMEWORK_REPO set there is one more check: the real repo's models comparison.
 app_run.ready / ready_timeout_s (the keys the plugin's walk selftest reads). Seen failing on dacc4e9 (master, this file as it is): 5 of 204
 checks red, first message: "project_error accepts app_run with ready -- app_run.ready is not a key of app_run (known: container, down,
 login, run, up, url)"; the others: ready_timeout_s 45 and 12.5, both keys together, and "fields: app_run.ready and ready_timeout_s reach
@@ -802,11 +803,58 @@ check("m15 control (toy repo): one alias changed is found, naming its role", why
 why, diff = seed_diff(os.path.join(TOY, "no-such-repo"))
 check("m15 control: a repo without config.py cannot be compared, and says so", why is not None and diff is None, (why, diff))
 
-# The real repo, when FRAMEWORK_REPO names it: an extra run, never a condition of the suite.
-repo = os.environ.get("FRAMEWORK_REPO")
-if repo:
-    why, diff = seed_diff(repo)
-    check("m15: examples/forge.json's framework.models equal the framework repo's DEFAULTS", why is None and diff == {}, (why, diff))
+# The real repo: plugins/fwx of this checkout (FRAMEWORK_REPO names another one). It was an extra run only when FRAMEWORK_REPO
+# was set, which nothing set, so the comparison never ran. Seen failing on 444f9ee with the default in place and one alias of
+# examples/forge.json changed (planner.small opus -> sonnet), which the suite passed before:
+#   "m15: examples/forge.json's framework.models equal the framework repo's DEFAULTS -- (None, {'planner': ({'small': 'sonnet', ..."
+FWX = os.path.join(sandbox.FORGE, "plugins", "fwx")
+repo = os.environ.get("FRAMEWORK_REPO") or FWX
+why, diff = seed_diff(repo)
+check("m15: examples/forge.json's framework.models equal the framework repo's DEFAULTS (%s)" % repo, why is None and diff == {}, (why, diff))
+
+# --------------------------------------------------------------------------- 7b. the generated file through fwx's own reader
+# The file `forge sync` writes for a project with examples/forge.json's framework section, read the way plugins/fwx's
+# config.load reads .claude/fwx.json: laid over DEFAULTS (_merge), retired roles dropped, then every check load runs that needs
+# no git (_validate, _check_walk, _check_setup, _check_timeout). Nothing tested the seam: each side had its own suite.
+# Negative control: the same file with one role fwx does not know. Seen failing on 444f9ee with the role added to the
+# generated file (the control's own mutation, as the negative control is written here):
+#   "fwx reads the generated file -- ConfigError: configuration: unknown role 'no-such-role' in models (roles: orchestrator, ..."
+fwx_spec = importlib.util.spec_from_file_location("fwx_config_seam", os.path.join(FWX, "lib", "fwx", "config.py"))
+fwx_config = importlib.util.module_from_spec(fwx_spec)
+fwx_spec.loader.exec_module(fwx_config)
+
+
+def fwx_reads(data):
+    """None when fwx's reader accepts `data` as its .claude/fwx.json, else the error it raises, as text."""
+    import copy
+    cfg = copy.deepcopy(fwx_config.DEFAULTS)
+    try:
+        fwx_config._merge(cfg, data)
+        fwx_config._drop_retired(cfg)
+        for step in (fwx_config._validate, fwx_config._check_walk, fwx_config._check_setup, fwx_config._check_timeout):
+            step(cfg, "fwx.json")
+    except fwx_config.ConfigError as e:
+        return "ConfigError: %s" % e
+    return None
+
+
+seed_fw = dict(load(os.path.join(sandbox.FORGE, "examples", "forge.json"))["framework"])
+seed_fw["plugin_source"] = {"source": "directory", "path": "~/plug/" + NAME}
+forge_json(fw=seed_fw, integrations=INTEGRATIONS_ON)
+plugin_dir()
+pseam = project()
+wseam = World()
+wseam.put(project_file(pseam, name="seam"))
+code, out = wseam.run()
+generated = load(fwfile(pseam))
+check("seam: the sync writes the file -- exit %d" % code, code == 0 and isinstance(generated, dict), out)
+generated = generated or {}
+check("seam: fwx reads the generated file, over %d roles" % len(generated.get("models", {})),
+      fwx_reads(generated) is None and len(generated.get("models", {})) > 0, fwx_reads(generated))
+bad = json.loads(json.dumps(generated))
+bad.setdefault("models", {})["no-such-role"] = {"small": "sonnet", "normal": "sonnet", "big": "sonnet"}
+why = fwx_reads(bad)
+check("seam control: a role fwx does not know is refused, naming it -- %s" % why, why is not None and "no-such-role" in why, why)
 
 # ------------------------------------------------------------------ 7. 3.6 U3b: baseRef and the four project fields
 forge_json(integrations=INTEGRATIONS_ON)

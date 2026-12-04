@@ -8,6 +8,7 @@ The block is the framework's (forge/fwxignore.py says why each line is there):
     # BEGIN FORGE-FWX (managed by forge, do not edit inside)
     !/.fwx/**/*.md
     !/.fwx/**/*.tsv
+    !/.fwx/**/demo/**/*.html
     /.claude/<plugin>.json
     /.claude/worktrees/
     # END FORGE-FWX
@@ -62,10 +63,13 @@ def _glob_escape(prefix):
 def lines_for(plugin, prefix="", tag=""):
     """The block's lines. `prefix` is where the project sits in its repository ("" or "sub/dir/"), for a block in
     .git/info/exclude, whose patterns are anchored at the repository's root; `tag` names the block in a file several
-    projects share. The tsv files get a line too: a project's own `*.tsv`, or a `*` allowlist, ignores them."""
+    projects share. The `!` lines un-ignore what fwx commits of .fwx/ (the `find` of
+    plugins/fwx/skills/execute/SKILL.md: the .md and .tsv files and the demo/ pages), which a project's own rule, or a `*`
+    allowlist, can ignore; nothing more, so a project's rules still hide the rest (.env, logs, screenshots, node_modules/).
+    tests/test_framework_ignore_block.py section 19 ties the two."""
     p = "/" + _glob_escape(prefix)
-    return [begin(tag), "!%s.fwx/**/*.md" % p, "!%s.fwx/**/*.tsv" % p, "%s.claude/%s.json" % (p, plugin),
-            "%s.claude/worktrees/" % p, end(tag)]
+    return [begin(tag), "!%s.fwx/**/*.md" % p, "!%s.fwx/**/*.tsv" % p, "!%s.fwx/**/demo/**/*.html" % p,
+            "%s.claude/%s.json" % (p, plugin), "%s.claude/worktrees/" % p, end(tag)]
 
 
 def text_of(lines):
