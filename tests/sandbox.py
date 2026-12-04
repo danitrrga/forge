@@ -326,19 +326,28 @@ def _unsplit_gitignore(dst):
             f.write(text.split(GITIGNORE_MARK, 1)[1])
 
 
-def copy_engine(dst):
+# Left out of a copy_engine world unless the suite names them in `trees`, for speed, not safety: about 85% of the
+# tracked files (the skill-bench tasks, the fwx plugin and its suite, the suites and their fixtures, the docs), which
+# no world reads. Each World copied all of them and some then git-committed them. A world that reads one (`forge init`
+# points framework.plugin_source at plugins/fwx when it is there) passes it: copy_engine(dst, trees=("plugins",)).
+SPARE = {"benchmarks", "docs", "plugins", "tests"}
+
+
+def copy_engine(dst, trees=()):
     """The engine files only, as they are on disk: what git tracks (`ls-files -c`) less what
     publish/engine.gitignore leaves out (`ls-files -c -i --exclude-from=...`), which is what a
-    stranger's checkout holds (docs/portable-design.md section 10). No config/forge.json, no
-    projects, no skills/. Not a git repo: a suite that needs one runs `git init` itself. Where there is
-    no publish/engine.gitignore (a checkout that is already an engine, after the split, or a copy of one
-    that a suite is running in) every tracked file is an engine file: copy_checkout(untracked=False)."""
+    stranger's checkout holds (docs/portable-design.md section 10), less the SPARE trees not named in
+    `trees`. No config/forge.json, no projects, no skills/. Not a git repo: a suite that needs one runs
+    `git init` itself. Where there is no publish/engine.gitignore (a checkout that is already an engine, after
+    the split, or a copy of one that a suite is running in) every tracked file is an engine file:
+    copy_checkout(untracked=False)."""
+    left_out = SPARE - set(trees)
     if not os.path.exists(os.path.join(FORGE, "publish", "engine.gitignore")):
-        return copy_checkout(dst, untracked=False, skip=())
+        return copy_checkout(dst, untracked=False, skip=left_out)
 
     def listed(*args):
         return {f for f in git(FORGE, "ls-files", "-z", "-c", *args).split("\0") if f}
-    _copy_files(sorted(listed() - listed("-i", "--exclude-from=publish/engine.gitignore")), dst, NEVER_COPY)
+    _copy_files(sorted(listed() - listed("-i", "--exclude-from=publish/engine.gitignore")), dst, NEVER_COPY | left_out)
 
 
 def seed(dst):

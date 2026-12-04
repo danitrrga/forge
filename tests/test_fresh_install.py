@@ -108,7 +108,8 @@ class World:
         self.tmp = os.path.join(self.top, "tmp")
         for d in (self.home, self.logs, self.tmp, self.demo):
             os.makedirs(d)
-        sandbox.copy_engine(self.root)
+        # A stranger's checkout carries plugins/fwx, and `forge init` points framework.plugin_source at it when it is there.
+        sandbox.copy_engine(self.root, trees=("plugins",))
         allow = os.path.join(sandbox.FORGE, "publish", "engine.gitignore")
         if os.path.exists(allow):
             # Before the split this checkout's own ignore file is not the engine's: the allowlist becomes it then, and
