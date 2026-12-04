@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The forge command grammar: `forge add` is `forge new`, `forge launch` is `forge start`, `forge check-public` is
-`forge lint`. `forge versions` is `forge update --check` (it prints the pins and the lock). The other commands keep their names. An old name is removed, not aliased: it exits 2 with one line on
-stderr naming the new one (`forge check-public: now 'forge lint'`), and runs nothing (no stdout, no side effect).
+`forge lint`. `forge versions` is `forge update --check` (it prints the pins and the lock). The other commands keep their names. An old name is removed, not aliased: the parser exits 2 with
+`invalid choice` on stderr, and runs nothing (no stdout, no side effect).
 `forge --help` lists the new names and not the old.
 
 What each new name does is checked where it always was, under the new name: tests/test_fresh_install.py (new),
@@ -11,8 +11,8 @@ githooks that call it).
 Written first, run on master (the old names only): 18 FAIL lines, among them "help lists the new names: missing: got
 ['lint', 'new', 'start'], want []", "help still lists the old names: got ['add', 'check-public', 'launch'], want []",
 "old name check-public --all: (exit, stdout, stderr): got (0, 'PASS check-public: 796 file(s) checked (...)', ''), want
-(2, '', \"forge check-public: now 'forge lint'\\n\")" and "new name lint --help: exit: got 2, want 0". Negative control: with
-the old-name table of forge/cli.py emptied the "old name" cases fail again as on master, and with `add` put back as a
+(2, '', \"forge check-public: now 'forge lint'\\n\")" and "new name lint --help: exit: got 2, want 0" (the refusal table has since
+been deleted: the "old name" cases now expect argparse's `invalid choice`). Negative control: with `add` put back as a
 subparser the help cases fail with "help still lists the old names: got ['add'], want []". The mutations are not kept.
 """
 import os

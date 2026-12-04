@@ -37,7 +37,7 @@ Stranger's table (section 10), seen failing on 8c4a9c3 before the gates, 11 of 3
     'ref_corpus_router.py']
   stranger: GSD's own entries stay -- PreToolUse [('node <forge>/hooks/gsd-prompt-guard.js', 'Write|Edit', 10)]: replaced
   stranger: forge's own old copy goes by its exact command, GSD's entry stays -- GSD's entry gone
-  house_hooks absent, house_hooks true, house_hooks "yes", hindsight off:
+  gsd_patches true / house_hooks absent, house_hooks true / gsd_patches false, house_hooks "yes", hindsight off:
     each still held all of the markers above
 GSD's hook rows left forge/hooks.py: this file, rewritten for it, was run against the hooks.py that still had them,
 4 of 52 checks red: "no GSD hook row: ... USER_HOOKS and OFF_HOOKS still hold ['gsd-agent-isolation-guard.js',
