@@ -360,6 +360,16 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     all_skills = "*" in skills_keep
     ppath = prof["project_path"]
     slp = os.path.join(ppath, ".claude", "settings.local.json")
+    prof_env = prof.get("env")
+    refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.match(v)} if prof_env else {}
+    got = mcp.resolve_secrets(refs, secrets or {}, [], "") if refs else {}
+    from_secrets = len(got)
+    if from_secrets:
+        # lib.write_text replaces a link's target, so a planted settings.local.json link, or a
+        # .claude that is one, would send the resolved secrets wherever it points (write_codex_project_mcp).
+        where = os.path.realpath(slp)
+        if where != os.path.join(os.path.realpath(ppath), ".claude", "settings.local.json"):
+            return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
     declared = (trim or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
                 or prof.get("worktree_guard") or prof.get("mcpjson_approved") is not None or prof.get("mcpjson_disabled") is not None
                 or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None
@@ -483,24 +493,20 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     # sent claude-mem's capture into another project's store for months). Whole-key overwrite is
     # intentional: stale memory variables must disappear when dropped from the project -- which is
     # how the retired CLAUDE_MEM_DATA_DIR / CLAUDE_MEM_WORKER_PORT left every project when claude-mem was retired.
-    env_summary, from_secrets = "", 0
-    prof_env = prof.get("env")
+    env_summary = ""
     if prof_env:
         # Sorted, not insertion-ordered: CLAUDE_MEM_DIR is derived and appended by
         # derive_lite_env(), so insertion order would depend on whether a project happened to
         # declare it and where. Sorting makes the output a function of the content alone.
         #
-        # A value of the exact form ${NAME} is a secret, resolved here from the same secrets the
+        # A value of the exact form ${NAME} is a secret, resolved above from the same secrets the
         # MCP servers' env is (mcp.resolve_secrets), never copied as text: the project's sessions
         # get the real value in their environment. A NAME the secrets lack is an error and the
         # key is not written, so a session never sees the literal "${NAME}" as a password. The
         # line only counts them; a value is never printed.
-        refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.match(v)}
-        got = mcp.resolve_secrets(refs, secrets or {}, [], "")
         for k in refs:
             if k not in got and errors is not None:
                 errors.append("env %s -> secret %s is EMPTY/missing" % (k, mcp.VARRE.match(refs[k]).group(1)))
-        from_secrets = len(got)
         sl["env"] = {k: got.get(k, prof_env[k]) for k in sorted(prof_env) if k not in refs or k in got}
         env_summary = ", env %d%s" % (len(prof_env), " (%d from secrets)" % from_secrets if from_secrets else "")
         written.append(("key", ["env"], sl["env"], None))  # only its digest is kept (owned.claim): it holds secrets

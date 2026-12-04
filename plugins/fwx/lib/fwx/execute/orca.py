@@ -299,13 +299,19 @@ def prepare_worker(main, worktree, role, run, unit):
     env = settings.setdefault("env", {})
     env["FORCE_PROMPT_CACHING_5M"] = "1"
     dest = os.path.join(worktree, SETTINGS)
+    where = os.path.realpath(dest)
+    if where != os.path.join(os.path.realpath(worktree), SETTINGS):
+        raise WaveError("%s NOT written: it resolves to %s" % (dest, where))
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     gitdir, common = (out(worktree, "rev-parse", "--path-format=absolute", x) for x in ("--absolute-git-dir", "--git-common-dir"))
     if not gitdir or not common:
         raise WaveError("%s is not a worktree" % worktree)
     try:
-        # 0600: the copy holds the project's `env`, and a file made with the default mode would be readable by other users
-        with open(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        # 0600: the copy holds the project's `env`, and a file made with the default mode would be readable by other users.
+        # O_NOFOLLOW refuses a link at the final component only: the realpath check above refuses a planted link, and a
+        # same-UID process replacing a parent directory between the two is out of scope (it can read the source already).
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        with open(os.open(dest, flags, 0o600), "w", encoding="utf-8") as f:
             os.fchmod(f.fileno(), 0o600)
             json.dump(settings, f, indent=1)
             f.write("\n")
