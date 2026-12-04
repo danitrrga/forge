@@ -153,8 +153,9 @@ PROJECT_FIELDS = {
     "frozen": bool, "ui": bool, "writes_tracked_files": bool, "enableAllProjectMcpServers": bool, "command_guard": bool,
     "worktree_guard": frozenset({bool, dict}),
     "verdict_command": str,
-    # The project whose claude-mem-lite store this one shares (forge/memory.py lite_store_name checks it is a slug).
-    "memory_lite_store": str,
+    # The project whose claude-mem-lite store this one shares (forge/memory.py lite_store_name checks it is a slug); null
+    # is the key absent there, the one field where it is.
+    "memory_lite_store": frozenset({str, type(None)}),
     # {"branches": [str], "commands": [str]}: what the consent window treats as production. The shape is the guard's
     # (production_error), asked from project_error so there is one definition.
     "production": dict,
@@ -201,7 +202,8 @@ UI_IMAGE_KEYS = (("dockerfile", str, True, False), ("expect", str, True, False))
 # The values a string field may hold, checked after its type. Kept beside PROJECT_FIELDS and read only for a field
 # that has a row there, so a field without its row is not checked at all.
 PROJECT_CHOICES = {"factory": ("off", "trial")}
-_TYPE_NAMES = {str: "string", bool: "boolean", list: "list", dict: "JSON object", float: "positive number", int: "positive whole number"}
+_TYPE_NAMES = {str: "string", bool: "boolean", list: "list", dict: "JSON object", float: "positive number", int: "positive whole number",
+               type(None): "null"}
 
 
 def worktree_guard_on(prof):

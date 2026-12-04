@@ -173,7 +173,10 @@ def project_type_cases(tmp):
             # memory_lite_store, read by forge/memory.py, names another project's store. Red on 444f9ee:
             # "project_error(memory_lite_store 7) = None, want 'memory_lite_store is not a string'".
             ("memory_lite_store a name", {"memory_lite_store": "shared"}, None),
-            ("memory_lite_store 7", {"memory_lite_store": 7}, "memory_lite_store is not a string"),
+            ("memory_lite_store 7", {"memory_lite_store": 7}, "memory_lite_store is not a null or a string"),
+            # null is the key absent to forge/memory.py (lite_store_name), so the project must not leave every sync for it.
+            # Red with the plain str row: "project_error(memory_lite_store null) = 'memory_lite_store is not a string', want None".
+            ("memory_lite_store null", {"memory_lite_store": None}, None),
             ("ui true", {"ui": True}, None),
             ("ui \"yes\"", {"ui": "yes"}, "ui is not a boolean"),
             ("ui 1", {"ui": 1}, "ui is not a boolean"),

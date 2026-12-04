@@ -1,6 +1,6 @@
 """What a project's agent really uses, counted from its Claude Code transcripts, and the check of an applied
 project by the difference of two `init` captures. `forge metrics NAME --usage` and `--init-diff` (cli.cmd_metrics)
-are thin over this module; it imports the standard library only and reads no configuration of its own.
+are thin over this module; it imports forge.lib only for git's environment and reads no configuration of its own.
 
 Usage (`collect`, `report`)
   Folders  : under the projects directory, the transcript folder of the project path, of every worktree
