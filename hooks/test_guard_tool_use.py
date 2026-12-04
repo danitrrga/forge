@@ -684,8 +684,8 @@ FORGE_BLOCK = [
     # forge's credentials/ under any spelling of its path; the path has capitals, the
     # checked text is lowercased.
     ("cat %s" % GF("credentials", "hindsight-bearer.txt"), "credential store"),
-    ("cat $HOME/dev/Projects/%s/credentials/a.json" % os.path.basename(GF()), "credential store"),
-    ("cd ~/dev/Projects && cat %s/credentials/a.json" % os.path.basename(GF()), "credential store"),
+    ("cat $HOME/dev/Work-Example/%s/credentials/a.json" % os.path.basename(GF()), "credential store"),
+    ("cd ~/dev/Work-Example && cat %s/credentials/a.json" % os.path.basename(GF()), "credential store"),
     # 5. husky git hook manager, alongside lefthook. Red before: "SHOULD BLOCK but
     #    rc=0: 'HUSKY=0 git commit -m wip'".
     ("HUSKY=0 git commit -m wip", "HUSKY=0"),
@@ -1749,7 +1749,7 @@ FORGE_ALLOW = [
     "du -sh ~",
     "grep foo ~",
     "cp -r dist ~/",
-    "cp x ~/dev/Projects/",
+    "cp x ~/dev/Work-Example/",
     "cp -r dist %s/" % os.path.dirname(GF()),  # a copy INTO the directory above the checkout
     "rsync -a dist/ ~/",
     "grep -rn foo ~/Documents",

@@ -33,7 +33,7 @@ permissions.additionalDirectories is a union in forge/skills.py (was an overwrit
 Negative controls on the finished code, each mutation put back from a copy, the checks that went red (17 mutations, each red):
 no lint at all (crash: the file did not finish); a lint error that does not stop the project (20: "nothing written for the project");
 rules not passed to settings.local.json (11); main checkout not passed (5); no `+` lines (3); no NOT RUN line (1); no production
-overlap (4); no only_daniel overlap (6) or only one direction of it (2); no role check (2); no runner check (13: `python3:*` and the
+overlap (4); no owner_only overlap (6) or only one direction of it (2); no role check (2); no runner check (13: `python3:*` and the
 rest); no bare-tool check (11: `Edit`, `Agent`, `Workflow`); no `*`-only check (6: `Bash(*)`, `Monitor(*)`); a false project served
 (9); schema not checked (2); roles not required (crash); malformed JSON ignored (2).
 """

@@ -7,8 +7,8 @@ Mirrors (links):  ~/.claude/skills   (Claude Code)
                   frontmatter format, added so both agents see the identical skill set)
 
 Non-destructive & idempotent: only CREATES / REPOINTS symlinks and PRUNES
-dangling ones. Never deletes or overwrites real skill content. Safe to run on
-every session start. Run manually after adding a skill:  python relink_skills.py
+dangling ones. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
+from `forge skills`, `forge init` and `forge update`. Run manually after adding a skill:  python relink_skills.py
 
 Project-dependent technical skills do NOT live here — they belong in the
 consuming project's .claude/skills (e.g. Tauri skills -> an-app/.claude/skills).

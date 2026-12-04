@@ -716,7 +716,7 @@ class Counting(list):
 
 # The fixed scans take 0.1 to 0.3 s on an idle core; the quadratic ones took 11 to 17 s. The limit sits between, and wide on the
 # slow side: `forge test --jobs 4` runs this file at nice 19 beside three more CPU-bound files, and under that load a 1 s limit
-# failed one case in two (DTC-67: 8 of 10 runs on 4 cores with six busy loops, "rc=0 after 1.02 s .. 1.47 s, wanted rc 0 under 1 s").
+# failed one case in two (8 of 10 runs on 4 cores with six busy loops, "rc=0 after 1.02 s .. 1.47 s, wanted rc 0 under 1 s").
 WALL_LIMIT_S = 5.0
 
 
