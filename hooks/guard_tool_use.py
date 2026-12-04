@@ -1914,6 +1914,11 @@ def hookspath_set(cmd):
                 continue
             if words and words[0] == "eval":
                 words = words[1:]
+            if words and os.path.basename(words[0]) == "git":
+                sub = git_subcommand(words[1:])[1]
+                gopts = words[1:len(words) - len(sub)]
+                if any(o.startswith(("core.hookspath", "--config-env=core.hookspath")) for o in gopts):
+                    return True
             if not words or os.path.basename(words[0]) != "git" or "config" not in words:
                 continue
             rest = words[words.index("config") + 1:]

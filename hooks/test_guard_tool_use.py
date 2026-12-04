@@ -1321,6 +1321,16 @@ FORGE_BLOCK = [
     ('mkdir "$(echo x)/.env.local"', "credential store"),
     ('grep -n "\\.env" "$(echo x)"', "credential store"),
     ('jq ".env" cfg.json "$(echo x)"', "credential store"),
+    # 37. H2: quoted -c and --config-env bypassed hookspath_set's raw-text regex.
+    #     Red before on 7b560c1:
+    #     "SHOULD BLOCK but rc=0: 'git -c \"core.hooksPath=/dev/null\" commit -m x'"
+    #     "SHOULD BLOCK but rc=0: \"git -c 'core.hooksPath'=/dev/null push\""
+    #     "SHOULD BLOCK but rc=0: 'git --config-env=core.hooksPath=X commit -m x'"
+    #     "SHOULD BLOCK but rc=0: 'git --config-env core.hooksPath=X commit -m x'"
+    ('git -c "core.hooksPath=/dev/null" commit -m x', "core.hooksPath"),
+    ("git -c 'core.hooksPath'=/dev/null push", "core.hooksPath"),
+    ('git --config-env=core.hooksPath=X commit -m x', "core.hooksPath"),
+    ('git --config-env core.hooksPath=X commit -m x', "core.hooksPath"),
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1781,6 +1791,9 @@ FORGE_ALLOW = [
     'wc -l < .env.local',
     'file -b README.md',
     'file -b .env.local',
+    # 37. H2 negative controls: benign git -c options and reading core.hooksPath stay allowed.
+    'git -c color.ui=never log -1',
+    'git config --get core.hooksPath',
 ]
 # (command, rc) run with the forge checkout as the project and as the directory.
 ROOTED = [

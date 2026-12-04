@@ -955,6 +955,8 @@ MUTANTS = {
         ("    while SUBSTITUTES.search(clean):\n", "    while False:\n"),
     "file-list flags inert":
         ("    if _reads_file_list(cmd, args):\n        return False\n", ""),
+    "git global -c/--config-env not read":
+        ('                if any(o.startswith(("core.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
 }
 # A mutant no realistic command tells apart from the real guard: bash also reads an
 # unterminated heredoc to the end, so nothing after it runs either way. The backslash-
