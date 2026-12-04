@@ -5,10 +5,12 @@ upper-case letter or a space (the job key under `factory/` is a Linear key, writ
 `<path>: <reason>; belongs in <where>`.
 
   root of a scope (`.fwx/`, `subprojects/<name>/`)  project.md tree.excalidraw progress.excalidraw progress.spec.json, adr/NNNN-slug.md, research/ durable/ (any file),
-                                                    milestones/vN/milestone.md, milestones/vN/phases/NN-slug/,
+                                                    milestones/vN/milestone.md, milestones/vN/phases/NN-slug/, milestones/vN/heal/NN-slug/,
                                                     subprojects/<name>/ (the same inside), factory/<KEY>/ (a working folder)
   working folder (phase, subphase, factory job)     the files of `state.phase_paths`, research/ and demo/ (any file);
                                                     a closed or cancelled one also state.md and report-<n>.md
+  heal folder (work that is not a phase)            plan.md, status.md, research/ (any file), and nothing else: documents only, with no audit file
+                                                    and no stage, so it is never a phase
 A subphase counts as closed when its enclosing phase is: `closing.md` writes `closed` on the phase folder only.
 
 `check` reads each folder's audit file (through `state`) for the stages. As a module, `python3 -m fwx.layout [ROOT]` (with `lib/` on PYTHONPATH)
@@ -28,6 +30,8 @@ _DIRS = ("research", "demo")
 WORK_FILES = tuple(p.name for k, p in state.phase_paths(".").items() if k not in _DIRS)
 _REPORT = re.compile(r"report-\d+\.md\Z")
 _ADR = re.compile(r"\d{4}-[a-z0-9-]+\.md\Z")
+_HEAL = re.compile(r"\d\d+-[a-z0-9]+(-[a-z0-9]+)*\Z")  # NN-slug, the slug lower-case words joined by hyphens, like a phase's
+HEAL_FILES = ("plan.md", "status.md")
 
 
 def _exempt(parts, i):
@@ -61,12 +65,27 @@ def _phase(root, folder, parts):
     return _work(parts, _closed(root, folder))
 
 
+def _heal(parts):
+    """`parts` are the components under `heal/`: `NN-slug/plan.md`, `NN-slug/status.md` or `NN-slug/research/<any file>`."""
+    if len(parts) < 2 or not _HEAL.match(parts[0]):  # one component is a file straight under heal/, whatever its name
+        return ("%s is not a heal folder (a folder named NN-slug)" % "/".join(["heal"] + parts),
+                "heal/NN-slug/ of the milestone, with plan.md, status.md and research/")
+    rest = parts[1:]
+    if (len(rest) == 1 and rest[0] in HEAL_FILES) or (rest[:1] == ["research"] and len(rest) > 1):
+        return None
+    return ("%s is not a file of a heal folder" % "/".join(rest),
+            "plan.md, status.md or research/%s of heal/%s/" % ("/".join(rest), parts[0]))
+
+
 def _milestone(root, folder, parts):
     if parts == ["milestone.md"]:
         return None
     if len(parts) >= 3 and parts[0] == "phases" and state._PHASE.match(parts[1]):
         return _phase(root, folder / "phases" / parts[1], parts[2:])
-    return ("%s is not in a milestone" % "/".join(parts), "milestone.md, or phases/NN-slug/ of the milestone")
+    if parts[0] == "heal":
+        return _heal(parts[1:])
+    return ("%s is not in a milestone" % "/".join(parts),
+            "milestone.md, phases/NN-slug/ of the milestone, or heal/NN-slug/ for work that is not a phase (plan.md, status.md, research/)")
 
 
 def _scope(root, folder, parts):

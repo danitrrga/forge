@@ -100,6 +100,17 @@ if catch_up:
     must("catch-up's header lists the open-issues sentence", head, r"open-issues sentence")
     entry = next((b for b in re.split(r"\n\s*\n", notice) if "skills/catch-up" in b), "")
     must("NOTICE lists the open-issues sentence", entry, r"open-issues sentence")
+    # Review of PR 341: `fwx phase list` lists phases only, so a heal session (work that is not a phase: its plan.md and status.md sit in
+    # milestones/vN/heal/NN-slug/ of the milestone) was hidden from the brief. The paragraph naming the documents lists the heal folders, step 3 reads
+    # their status.md, and the header and NOTICE declare the passage as adapted. Seen red on the text before (each, then the three declarations):
+    #   FAIL: catch-up lists the heal folders among the documents -> no match for 'one folder per heal session[^.]*`plan\.md` and `status\.md`'
+    #   FAIL: catch-up step 3 reads the status.md of each heal folder of the current milestone -> no match for ...
+    #   FAIL: catch-up's header lists the heal-status sentence -> no match for 'heal-status sentence'
+    must("catch-up lists the heal folders among the documents", catch_up, r"one folder per heal session[^.]*`plan\.md` and `status\.md`")
+    must("catch-up step 3 reads the status.md of each heal folder of the current milestone", step(catch_up, 3),
+         r"`status\.md` of each `heal/NN-slug/` folder.{0,80}current milestone")
+    must("catch-up's header lists the heal-status sentence", head, r"heal-status sentence")
+    must("NOTICE lists the heal-status sentence", entry, r"heal-status sentence")
     # Review of PR 293: the description is the one passage that decides what each skill is started for, so it names its source (`.fwx/` documents, not chat
     # history) and leaves "before starting or resuming work" to gather-context's trigger; the header and NOTICE declare it as adapted.
     desc = description(catch_up)
