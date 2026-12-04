@@ -1014,13 +1014,10 @@ def settings_cases(tmp):
     fw = fw if isinstance(fw, dict) else {}
     seed = {r: {z: "sonnet" for z in ("small", "normal", "big")} for r in (
         "orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem", "executor",
-        "reviewer", "review-verifier", "security-reviewer", "ui-walker", "ui-verifier", "skill-proposer",
-        "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision", "runner")}
+        "reviewer", "review-verifier", "security-reviewer", "ui-walker", "ui-verifier", "skill-proposer", "runner")}
     seed["planner"] = {z: "opus" for z in seed["planner"]}
-    seed["detector"] = {z: "haiku" for z in seed["detector"]}
     seed["runner"] = {z: "haiku" for z in seed["runner"]}
     seed["ui-walker"]["small"] = "haiku"
-    seed["analytics-verifier"]["big"] = "opus"
     want("examples/forge.json framework.models is the seed of the model table", fw.get("models"), seed)
     want("examples/forge.json framework.plugin_source is a documentation value",
          fw.get("plugin_source"), {"source": "git", "url": "https://example.org/fwx.git"})
@@ -1028,8 +1025,8 @@ def settings_cases(tmp):
     want("examples/forge.json framework: limits off, rounds 3, unattended critique rounds 2, paths empty",
          (fw.get("limits"), fw.get("rounds"), fw.get("critique_rounds_unattended"), fw.get("paths")),
          ({"on": False, "per_project": {}, "ram_min_free_gb": 0}, 3, 2, {}))
-    want("examples/forge.json framework.factory and weekly", (fw.get("factory"), fw.get("weekly")),
-         ({"watchdog_nudge_min": 30, "watchdog_fail_min": 30, "cost_warn_x_median": 3}, {"on": True, "min_sessions": 5}))
+    # The factory's thresholds and the weekly improvement's switches went with fwx's keys for them, which nothing read.
+    want("examples/forge.json framework has no factory or weekly table", (fw.get("factory"), fw.get("weekly")), (None, None))
     want("examples/forge.json skill_keep tables are empty",
          {k: v for k, v in theirs.get("skill_keep", {}).items()
           if not k.startswith("_") and any(v.values() if isinstance(v, dict) else v)}, {})

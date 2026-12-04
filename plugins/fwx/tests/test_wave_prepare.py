@@ -430,7 +430,7 @@ def case_small_plan(R, S):
     sec = ok_args(S, "small, security_review false, a task on a protected path", guarded.prepare(R)).get("security") or {}
     S.eq("small: a protected path forces the review", sec.get("needed"), True)
     S.ok("small: why names the protected path", "protected" in sec.get("why", "") and "src/a.py" in sec.get("why", ""), repr(sec))
-    for name in ("src/auth/login.py", ".github/workflows/x.yml"):  # the defaults decide and integrate use, with no project glob
+    for name in ("src/auth/login.py", ".github/workflows/x.yml"):  # the defaults plan lint and integrate use, with no project glob
         d = Scene(postmortem=False, size="small", tasks=[task("T1", 1, [name])], plan_extra={"security_review": False})
         sec = ok_args(S, "small, security_review false, default protected path %s" % name, d.prepare(R)).get("security") or {}
         S.eq("small: a default protected path forces the review (%s)" % name, sec.get("needed"), True)

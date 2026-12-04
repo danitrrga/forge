@@ -25,9 +25,10 @@ SCHEMA = 1
 FILE = os.path.join(".claude", "fwx.json")
 ROLES = ("orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem",
          "executor", "reviewer", "review-verifier", "security-reviewer", "ui-walker", "ui-verifier",
-         "skill-proposer", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier",
-         "vision", "runner")
-RETIRED_ROLES = ("state", "decisions")  # a role the engine dropped: a generated file written before that still names it, and loads
+         "skill-proposer", "runner")
+# A role the engine dropped: a generated file written before that (or from a config/forge.json that still seeds it) names it, and loads.
+# The last six were reserved for phases that were never built: no agent file, no launch and no `fwx model` call named them.
+RETIRED_ROLES = ("state", "decisions", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision")
 SIZES = ("small", "normal", "big")
 ALIASES = ("sonnet", "opus", "haiku", "fable")  # a model is one of these, never a full id
 REPO_KEYS = ("checks", "checks_quick", "worktree_setup", "protected_paths", "default_branch")  # what a `repos` entry replaces
@@ -35,15 +36,12 @@ MAX_CHECK_TIMEOUT_S = 7 * 24 * 3600  # the most project.check_timeout_s may be; 
 
 
 def _seed():
-    """Sonnet for every role, then the seed's exceptions: the planner decides direction (Opus), the detector and the
-    runner (an agent that only runs one shell command and returns its output) are
-    mechanical (Haiku), the UI walker starts cheap, the analytics verifier escalates on a big job."""
+    """Sonnet for every role, then the seed's exceptions: the planner decides direction (Opus), the runner (an agent that only
+    runs one shell command and returns its output) is mechanical (Haiku), the UI walker starts cheap."""
     models = {r: {z: "sonnet" for z in SIZES} for r in ROLES}
     models["planner"] = {z: "opus" for z in SIZES}
-    for r in ("detector", "runner"):
-        models[r] = {z: "haiku" for z in SIZES}
+    models["runner"] = {z: "haiku" for z in SIZES}
     models["ui-walker"]["small"] = "haiku"
-    models["analytics-verifier"]["big"] = "opus"
     return models
 
 
@@ -54,10 +52,7 @@ DEFAULTS = {
                 "factory_branch": "factory", "checks": [], "protected_paths": [],
                 "production": {"branches": [], "commands": []}, "verdict_command": None, "ui": False,
                 "checks_quick": [], "app_run": None, "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}},
-    "factory": {"mode": "off", "ui_bugs": False, "watchdog_nudge_min": 30, "watchdog_fail_min": 30,
-                "cost_warn_x_median": 3, "tick_trigger": None, "classifier": "suggest"},
-    "weekly": {"on": True, "min_sessions": 5, "trigger": None, "precision_low": 0.7, "precision_min_marks": 20,
-               "cost_target": 0.05, "improve": {}, "projects": []},
+    "factory": {"ui_bugs": False},
     "models": _seed(),
     "limits": {"per_project": {}, "default_cap": {"supervised": 3, "unattended": 4}},
     "rounds": 3,

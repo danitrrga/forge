@@ -309,7 +309,7 @@ case("a protected path with security_review true", phase(ci, post_fm=dict(POST, 
 case("a protected folder", phase(lambda f: task(f, "T2").update(files=["./.github/workflows/"])),
      ["postmortem.md: security_review: task T2 touches a protected path (.github/workflows/**): security_review must be true"])
 case("a path that is not protected", phase(lambda f: task(f, "T1").update(files=["docs/CODEOWNERS", "src/workflows/x.yml"])), exact=(0, 0))
-# the default protected paths of the decide table apply with no project glob, as `fwx decide` and `wave new` read them
+# the default protected paths (plan_form.DEFAULT_PROTECTED_PATHS) apply with no project glob, as `wave new` and `wave integrate` read them
 case("a default protected path with security_review false", phase(lambda f: task(f, "T1").update(files=["src/auth/login.py"])),
      ["postmortem.md: security_review: task T1 touches a protected path (**/auth/**): security_review must be true"])
 case("a default protected path with security_review true", phase(lambda f: task(f, "T1").update(files=["src/auth/login.py"]),

@@ -217,7 +217,7 @@ control("an invented subcommand in prose", real + "\nRun `fwx teleport` first.\n
 control("a dead path", real + "\nSee `lib/fwx/no_such_module.py`.\n", "paths named and missing")
 control("a constant that does not exist", real + "\nSet `NO_SUCH_TABLE`.\n", "never assigned")
 control("a README with no path", re.sub(r"`[^`\s]*/[^`\s]*`", "`x`", real), "read zero paths")
-control("a README with no constant", re.sub(r"`(?:DEFAULTS|ROLES|SIZES)`", "`x`", real), "read zero constants")
+control("a README with no constant", re.sub(r"`(?:DEFAULTS|ROLES|SIZES|DEFAULT_PROTECTED_PATHS)`", "`x`", real), "read zero constants")
 
 routes = os.path.join(toy, "lib", "fwx", "routes.py")
 with open(routes, encoding="utf-8") as fh:

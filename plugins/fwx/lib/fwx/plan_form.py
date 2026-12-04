@@ -14,7 +14,7 @@ repository, the main checkout when it has none); a plan's `repo` is a repo of `p
 body, and `plan.md` has no required heading. `premortem.md`: `## Verdict`, `## Failure reasons`, and the verdict matches the failure
 reasons listed. `postmortem.md`: `## Verdict`, `## Findings` and `## Needs from the owner before executing`; each finding (a list item under `## Findings`) has a severity and an `evidence:` field, a blocker or warning
 with `unproven` evidence is an error, and the verdict matches the findings; `security_review` is true when a task writes a file
-that the decide table's default protected paths or `project.protected_paths` cover (the `protected_paths` of the part's repo instead, when it has one); with no `postmortem.md`, the same rule applies to `plan.md`'s own `security_review` when it is false, and a small plan must say it.
+that `DEFAULT_PROTECTED_PATHS` or `project.protected_paths` cover (the `protected_paths` of the part's repo instead, when it has one); with no `postmortem.md`, the same rule applies to `plan.md`'s own `security_review` when it is false, and a small plan must say it.
 
 A heading is required only where a script reads it (`## Verdict`, `## Findings`, `## Failure reasons` and the post-mortem's needs
 section); no order of headings is checked.
@@ -23,14 +23,14 @@ What cannot run says so: a cite with no main checkout to look in, and a protecte
 `NOT RUN, NOT ARMED` warning (neither a pass nor an error). A cite or a protected path the plan does not have is nothing to look at
 and gives nothing.
 
-Imports the standard library, `config`, `plan`, `core.decide` and `core.globs`; the checks that need git or the configuration reach them only when
+Imports the standard library, `config`, `plan` and `core.globs`; the checks that need git or the configuration reach them only when
 a cite or a task asks.
 """
 import os
 import re
 
 from fwx import config, plan
-from fwx.core import decide, globs
+from fwx.core import globs
 
 HEADINGS = {
     "premortem.md": ("Verdict", "Failure reasons"),
@@ -271,6 +271,12 @@ def _postmortem(f, rel, data, sections):
         f.error(rel, "findings", "verdict objections without a blocker or warning finding")
 
 
+# copied-from: marshal-factory lib/merge-decision.ts @999ad209598517a4c826073b5a0edc2a4097a4fa (`DEFAULT_PROTECTED_PATHS` as it stood
+# at `ee22770^`, word for word): the globs a task may not write without the security review, in every project.
+DEFAULT_PROTECTED_PATHS = ("drizzle/**", "**/migrations/**", "**/auth/**", "**/permissions/**", "**/billing/**", "**/payments/**",
+                           ".github/**", "vercel.json", "vercel.ts", "**/.env*")
+
+
 def protected_glob(protected, name):
     """The first glob of `protected` that covers the file or folder `name` of a task, else None (`fwx wave new` asks the same question)."""
     p = plan._norm(name) if isinstance(name, str) else ""
@@ -279,11 +285,11 @@ def protected_glob(protected, name):
 
 def protected_paths(cfg, repo=None):
     """The globs a task may not write without the security review: `project.protected_paths` (the `protected_paths` of the entry
-    of `project.repos` that `repo` names, which replaces the workspace's), then the decide table's defaults (what `fwx decide` and
-    `fwx wave integrate` read, so a plan is judged by the same list they are)."""
+    of `project.repos` that `repo` names, which replaces the workspace's), then `DEFAULT_PROTECTED_PATHS` (the list `fwx wave new` and
+    `fwx wave integrate` read too, so a plan is judged by the same list they are)."""
     own = (cfg["project"].get("repos") or {}).get(repo, cfg["project"]).get("protected_paths")
     own = [g for g in own if isinstance(g, str)] if isinstance(own, list) else []
-    return own + list(decide.load_table()["default_protected_paths"])
+    return own + list(DEFAULT_PROTECTED_PATHS)
 
 
 def _security(f, rel, seen):

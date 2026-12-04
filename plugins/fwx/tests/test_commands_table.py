@@ -54,7 +54,7 @@ s = helpers.Suite()
 DECIDED = [
     ("model", None, "model", []),
     ("rounds", None, "rounds", []), ("stage", None, "stage", []),
-    ("decide", None, "decide", []), ("verify", None, "verify", []),
+    ("verify", None, "verify", []),
     ("walk capture", "screenshot", "screenshot", []),
     ("session", "state resolve", "state", ["resolve"]), ("session attach", "state use", "state", ["use"]),
     ("phase list", "state list", "state", ["list"]), ("phase new", "state new-phase", "state", ["new-phase"]),

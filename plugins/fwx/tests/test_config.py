@@ -207,6 +207,28 @@ if isinstance(cfg_dec, dict):
 s.ok("`decisions` is no role", "decisions" not in config.ROLES)
 s.ok("`decisions` is a retired role", "decisions" in config.RETIRED_ROLES)
 
+# --- the six roles reserved for phases that were never built (no agent file, no launch, no `fwx model` call names them) are retired
+# as `state` was. A user's config/forge.json made from the old template still seeds them, so a generated file that names them loads,
+# with the roles dropped.
+# Seen red on master (89ca85c, they were still in ROLES), 15 of 301 checks failed:
+#   FAIL: the retired reserved roles are dropped from models: got ['analytics-verifier', 'classifier', 'detector', 'factory-orchestrator', 'intake', 'vision'], want []
+#   FAIL: `detector` is no role
+#   FAIL: `detector` is a retired role
+#   FAIL: 14 roles: got 20, want 14
+RESERVED = ("factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision")
+old_reserved = helpers.toy_repo()
+put(old_reserved, {"schema": 1, "models": dict({r: {"small": "haiku"} for r in RESERVED}, executor={"small": "haiku"}),
+                   "limits": {"per_project": dict({r: 2 for r in RESERVED}, executor=2)}})
+cfg_res, _ = load(old_reserved)
+s.ok("a file whose models hold the reserved roles loads", isinstance(cfg_res, dict), "load raised: %s" % cfg_res)
+if isinstance(cfg_res, dict):
+    s.eq("the retired reserved roles are dropped from models", sorted(set(RESERVED) & set(cfg_res["models"])), [])
+    s.eq("the retired reserved roles are dropped from limits.per_project", sorted(set(RESERVED) & set(cfg_res["limits"]["per_project"])), [])
+    s.eq("the other roles of that file are still read", config.model(cfg_res, "executor", "small"), "haiku")
+for r in RESERVED:
+    s.ok("`%s` is no role" % r, r not in config.ROLES)
+    s.ok("`%s` is a retired role" % r, r in config.RETIRED_ROLES)
+
 # --- outside a git repo
 outside = helpers.mkdtemp_nogit()
 cfg, _ = load(outside)
@@ -225,9 +247,9 @@ except config.ConfigError:
 
 # --- roles, sizes, model()
 s.eq("sizes", config.SIZES, ("small", "normal", "big"))
-s.eq("20 roles", len(config.ROLES), 20)
+s.eq("14 roles", len(config.ROLES), 14)
 s.ok("`state` is no role", "state" not in config.ROLES)
-for role in ("orchestrator", "pre-mortem", "planner", "executor", "review-verifier", "ui-walker", "vision", "runner"):
+for role in ("orchestrator", "pre-mortem", "planner", "executor", "review-verifier", "ui-walker", "skill-proposer", "runner"):
     s.ok("role %s" % role, role in config.ROLES)
 s.eq("the seed has every role and size", sorted((r, z) for r in config.ROLES for z in config.SIZES),
      sorted((r, z) for r, v in config.DEFAULTS["models"].items() for z in v))
@@ -236,7 +258,6 @@ s.ok("every seeded model is an alias",
 cfg = config.DEFAULTS
 s.eq("seed: planner is opus", config.model(cfg, "planner", "normal"), "opus")
 s.eq("seed: pre-mortem is sonnet", config.model(cfg, "pre-mortem", "normal"), "sonnet")
-s.eq("seed: detector is haiku", config.model(cfg, "detector", "normal"), "haiku")
 s.ok("seed: planner is opus at every size", all(config.model(cfg, "planner", z) == "opus" for z in config.SIZES))
 s.eq("seed: executor is sonnet", config.model(cfg, "executor", "big"), "sonnet")
 s.eq("seed: runner is haiku at every size", [config.model(cfg, "runner", z) for z in config.SIZES], ["haiku"] * 3)

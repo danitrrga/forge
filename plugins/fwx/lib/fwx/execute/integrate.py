@@ -28,14 +28,14 @@ allowed only when fewer than `rounds` were spent before it: the third round is f
 (`setup` in the result on a failure). `summary(...)` says whether the gate
 of the run passes, and carries what the part report reads, from the run's own recorded calls (`_kept`; 09.5 T54): `findings` ({reported, fix, consider, note, dismissed, fixed: [{id, commit, severity}], outside}: the passes `wave findings` ended,
 and the commits of the `Fwx-Finding` trailers of the findings a `wave merge --findings` merged), `criteria`, `outside` (the items of the reports
-that were merged, each with its `issue` key or null), `tried` (one line per round spent), `gaps` and `protected`. Imports the standard library, fwx.state, fwx.config, fwx.plan, fwx.plan_step, fwx.core and execute.base, brief, cleanup and worktree_setup.
+that were merged, each with its `issue` key or null), `tried` (one line per round spent), `gaps` and `protected`. Imports the standard library, fwx.state, fwx.config, fwx.plan, fwx.plan_form, fwx.plan_step, fwx.core and execute.base, brief, cleanup and worktree_setup.
 """
 import json
 import os
 import re
 
-from fwx import config, plan, plan_step, state
-from fwx.core import decide, evidence, globs, rounds, trusted, verify
+from fwx import config, plan, plan_form, plan_step, state
+from fwx.core import evidence, globs, rounds, trusted, verify
 from fwx.execute import brief, cleanup, worktree_setup
 from fwx.execute.base import WaveError, git, linked, out, require_top
 
@@ -395,8 +395,7 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
             package_json = (_show(top, base, trusted.PACKAGE_JSON), _show(top, "HEAD", trusted.PACKAGE_JSON))
             manifest = package_json if setup else None
             result["trusted"] = trusted.trusted_edits(changed, recipe, package_json=package_json, setup=setup, manifest=manifest)
-            protected = list(decide.load_table()["default_protected_paths"]) + list(cfg["project"]["protected_paths"])
-            result["protected"] = [p for p in changed if globs.matches_any(p, protected)]
+            result["protected"] = [p for p in changed if globs.matches_any(p, plan_form.protected_paths(cfg))]
     return (0 if result["ok"] else 1), result
 
 

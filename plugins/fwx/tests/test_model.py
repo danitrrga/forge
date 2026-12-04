@@ -60,7 +60,7 @@ helpers.write(own, ".claude/fwx.json", '{"schema": 1, "models": {"runner": {"sma
 check("runner small the file sets: that value", own, ["runner", "small"], 0, "sonnet\n")
 check("runner normal the file leaves out: the seed", own, ["runner", "normal"], 0, "haiku\n")
 
-check("nosuch small", main, ["nosuch", "small"], 2, "", ("nosuch", "executor", "planner", "vision"))
+check("nosuch small", main, ["nosuch", "small"], 2, "", ("nosuch", "executor", "planner", "runner"))
 check("executor huge", main, ["executor", "huge"], 2, "", ("huge", "small", "normal", "big"))
 check("without arguments", main, [], 2, "", ("usage",))
 check("with one argument", main, ["executor"], 2, "", ("usage",))

@@ -19,7 +19,6 @@ python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>
 python3 bin/fwx plan lint <dir>    # the structure of a phase's plan.md (and each subphase's), premortem.md and postmortem.md; exit 1 on an error; --json
 python3 bin/fwx discuss --json    # what the discuss opens with: the configuration, the phases, the models and what waits in Linear; read-only
 python3 bin/fwx linear list --label factory --json    # the project's Linear issues; needs LINEAR_API_KEY
-python3 bin/fwx decide --facts <file>    # the merge decision for the facts of a PR: merge, handover or pending, with the rule behind each reason
 python3 bin/fwx wave run --part-dir <dir> --plane session --branch <phase branch>    # runs a whole part: validates it and checks its base, then every wave, the gate and the review, each agent an Orca worker; prints `run <R> <done|failed|needs-owner>: <why>` and exits 0, 1 or 3 (before any worker: 1 a red base, 77 a base check out of time, 2 a refusal); `--fix F`, `--revert IDS`, `--from gate` and `--resume R` take a correction, a revert, the gate again and a cut run up; `--orchestrator orca_session_id:<uuid>` (the chat that starts the run; session plane only) sends that chat each worker's question and one status line per wave and at the end, and `orca orchestration send --to dispatch:<D>` answers the worker; `wave list` shows the runs
 python3 bin/fwx wave new --part-dir <dir> --plane session --branch <phase branch>    # only the validation and the base checks of `wave run`, printing the part's args; `wave merge`, `wave fix`, `wave revert`, `wave remove`, `wave report`, `wave review` and `wave findings` are the steps `wave run` makes, each recorded in the run's files, `wave` alone says whether the gate passed; `wave setup [--force]` runs the project's `worktree_setup` in the current worktree (exit 1: it failed)
 python3 bin/fwx base <sha>    # an executor's step 0: exit 0 when the worktree starts at that commit, 42 when not, 43 when the project's `worktree_setup` failed in it
@@ -132,14 +131,13 @@ Every key of `DEFAULTS` (`config.py`), with what it changes and its default; a k
 - `schema`: the file's format; must be `1`.
 - `framework` (default `true`): whether the project runs on the framework; `fwx discuss` stops when it is `false`.
 - `project`: the project's own facts, one line each below.
-- `models`: the model alias for each role and size, seeded by `_seed()` in `config.py` (the planner on `opus`, the detector on `haiku`, the rest `sonnet` with the exceptions that function lists); `fwx model <role> <size>` prints one.
+- `models`: the model alias for each role and size, seeded by `_seed()` in `config.py` (the planner on `opus`, the runner on `haiku`, the rest `sonnet` with the exceptions that function lists); `fwx model <role> <size>` prints one.
 - `limits`: the most agents at once, above.
 - `rounds` (default `3`): the cap of rounds a job may use; `fwx rounds <dir>` counts against it.
 - `critique_rounds_unattended` (default `2`): the cap of critique rounds of a plan when nobody is present.
 - `linear`: `linear.labels` maps neutral label names to the names in your Linear workspace (default none).
 - `walk`: the UI walk's keys, above.
-- `factory`: the factory's switches. `mode` (default `"off"`) is the project's factory mode; `ui_bugs` (`false`) sends mechanical UI fixes to it, and `fwx discuss` reads it. `watchdog_nudge_min` (`30`), `watchdog_fail_min` (`30`), `cost_warn_x_median` (`3`), `tick_trigger` (`null`) and `classifier` (`"suggest"`) are kept for the factory's loop; no command of this plugin reads them yet.
-- `weekly`: the weekly improvement cycle's switches: `on` (`true`), `min_sessions` (`5`), `trigger` (`null`), `precision_low` (`0.7`), `precision_min_marks` (`20`), `cost_target` (`0.05`), `improve` (`{}`) and `projects` (`[]`). No command of this plugin reads them yet.
+- `factory`: `ui_bugs` (`false`) sends mechanical UI fixes to the factory, and `fwx discuss` reads it. Any other key of the table is ignored.
 - `integrations`: which optional tools are armed, each `false` by default: `consent` (the consent window), `notifications` and `agent_browser` (`fwx walk start` is `NOT RUN, NOT ARMED` without it). forge writes them from its own switches and has none for `notifications`, so that one stays `false`.
 - `paths` (default `{}`): where a project's own tools are; `paths.verdict` is the verdict tool `fwx discuss` reports to the demo agent.
 
@@ -149,7 +147,7 @@ The `project` table:
 - `project.linear_project`: the Linear project the framework files issues in (default none; forge uses the project file's `linear_project`, else the remote's name).
 - `project.default_branch`: the branch pull requests go to, which `fwx verify` treats as the default branch (forge reads it from git); `project.factory_branch` (default `"factory"`) is where factory work lands.
 - `project.checks` (default `[]`): the commands that gate a wave; `project.checks_quick` (`[]`) are the quick ones `fwx wave` runs in each worktree. At the end of a part the gate is GitHub CI when it can answer: with a GitHub origin, `gh` signed in and a workflow file named `ci.yml` in the repository's .github/workflows folder, fwx pushes the phase branch (`fwx/<milestone>-<phase>`, never forced) to `origin`, opens a draft pull request for it and takes the CI run on it for `project.checks`, so it needs push rights; with no GitHub origin, no such file or no answer, `project.checks` run here. A check CI cannot run goes in `checks_quick`, which always runs here.
-- `project.protected_paths` (`[]`): globs a task may not write without the security review, added to the decide table's own.
+- `project.protected_paths` (`[]`): globs a task may not write without the security review, added to the defaults (`DEFAULT_PROTECTED_PATHS` in `plan_form.py`).
 - `project.production` (`{"branches": [], "commands": []}`): the branches a merge ships to users from and the commands that deploy; a deploy runs only through the consent window.
 - `project.verdict_command` (default none): the command the demo agent runs to show a UI change in the app.
 - `project.ui` (`false`): whether the project has a screen, so the UI walk applies.
@@ -160,11 +158,11 @@ The `project` table:
 
 ### Changing a key
 
-The file is generated, so change its source and not the file. To change one, ask an agent: say which key and which value, and it edits the setup tool's source (for forge, `config/projects/<name>.json` for a `project` key, `config/forge.json`'s `framework` section for any other), then runs `forge sync --apply NAME` (plain `forge sync` only shows what would change). Not every key reads from there, and editing the source forge ignores changes nothing: `factory.mode` is the project file's `factory` and `factory.ui_bugs` its `factory_ui_bugs` (the `framework` section's `factory` table fills only the other `factory` keys); `project.name` is the project file's `project`; `project.default_branch` is read from git, so it changes with the repository's branch and not with a file; `project.factory_branch` is fixed at `"factory"`; and each `integrations` switch is forge's own switch for that tool in `config/forge.json`, not a key of the `framework` section. Where no setup tool writes the file, it edits `.claude/fwx.json` by hand to the schema above. Either way, for a model it ends by running `fwx model <role> <size>` to show the new value is the one in force; no command reads the other keys back, so for those it re-reads the file.
+The file is generated, so change its source and not the file. To change one, ask an agent: say which key and which value, and it edits the setup tool's source (for forge, `config/projects/<name>.json` for a `project` key, `config/forge.json`'s `framework` section for any other), then runs `forge sync --apply NAME` (plain `forge sync` only shows what would change). Not every key reads from there, and editing the source forge ignores changes nothing: `factory.ui_bugs` is the project file's `factory_ui_bugs`; `project.name` is the project file's `project`; `project.default_branch` is read from git, so it changes with the repository's branch and not with a file; `project.factory_branch` is fixed at `"factory"`; and each `integrations` switch is forge's own switch for that tool in `config/forge.json`, not a key of the `framework` section. Where no setup tool writes the file, it edits `.claude/fwx.json` by hand to the schema above. Either way, for a model it ends by running `fwx model <role> <size>` to show the new value is the one in force; no command reads the other keys back, so for those it re-reads the file.
 
 ### What is not configurable
 
-The fixed core is code and text, changed by a change to this plugin and never by a key: the stage table (`data/stages.json`), the plan's format, the blocks that stay in every plan and report, the merge rules of `fwx decide`, and the texts of the agents and skills.
+The fixed core is code and text, changed by a change to this plugin and never by a key: the stage table (`data/stages.json`), the plan's format, the blocks that stay in every plan and report, the default protected paths, and the texts of the agents and skills.
 
 ### Platform
 

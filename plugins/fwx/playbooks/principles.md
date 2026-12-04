@@ -25,7 +25,7 @@ The order is the owner's. A proposal at `check`, `prose` or `skill` names each s
 3. **Each thing is said in one place and the rest point to it.** pstack's plan playbook points to the rebase playbook instead of copying its steps; see writing guide principle 2. Guideline.
 4. **Who checks is not who made it, and may find nothing.** In marshal's demo the agent reported itself confident right after its own visual check had failed; see writing guide principle 12. Guideline.
 5. **A risk is a claim to judge, not something to build.** Every: "Risk has no natural limit: any design has one more way to fail." A critic's objection is checked against the code before the plan changes; see writing guide principle 5. Guideline.
-6. **What the system can fix alone, it fixes.** The owner receives only what needs judgment. Enforced by: `fwx decide` and its rule file.
+6. **What the system can fix alone, it fixes.** The owner receives only what needs judgment. Guideline.
 7. **What always loads costs the most: delete before adding.** A study of repository context files (arXiv 2602.11988) found they tend to lower task success and raise cost by over 20%; see writing guide principle 24. The five-step improvement pass (question, delete, simplify, accelerate, automate) runs in that order. Guideline.
 8. **Success is silent; only failure speaks.** A passing check prints nothing an agent must read.
    Source: HumanLayer, "Skill issue: harness engineering for coding agents": "success is silent, and only failures produce verbose output." Guideline.
