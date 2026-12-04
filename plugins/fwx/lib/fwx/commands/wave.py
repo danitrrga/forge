@@ -389,6 +389,7 @@ def do_step(step, argv):
         argv = textopts.expand(argv, ("why",), "fwx " + routes.shown("wave", [step]))
         if argv is None:
             return 2
+        argv = [w for a in argv for w in (["--why", a[len("--why="):]] if a.startswith("--why=") else [a])]  # `--why=TEXT`, as `fwx rounds --use=TEXT`
     if step == "summary" and "--facts" in argv:
         return do_facts(argv)
     flags = {"integrate": ("--final",), "review": ("--security",), "summary": ("--json",)}.get(step, ())  # summary: JSON is its only output

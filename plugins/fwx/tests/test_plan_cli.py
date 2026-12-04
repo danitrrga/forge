@@ -345,6 +345,14 @@ r = run(repo, "status", ph)
 s.ok("chain, an invalid plan: `plan: failed` with the reason", "\nplan: failed: " in r.stdout and "plan.md" in r.stdout, r.stdout)
 s.ok("chain, an invalid plan: not finished", r.stdout.startswith("chain: not finished:"), r.stdout)
 
+# the post-mortem is done but plan.md no longer validates: the chain is not finished (wave new would refuse the plan). Seen red on master:
+#   FAIL: chain, a done post-mortem over an invalid plan: not finished: 'chain: finished (stage postmortem)\npremortem: done, round 1\nplan: failed: ...'
+repo, ph = world({"premortem.md": premortem("ok"), "plan.md": "---\nnot json\n---\n", "postmortem.md": postmortem("ok")})
+rows(repo, ph, "premortem", "planning", "postmortem")
+r = run(repo, "status", ph)
+s.ok("chain, a done post-mortem over an invalid plan: not finished", r.stdout.startswith("chain: not finished:"), r.stdout)
+s.ok("chain, a done post-mortem over an invalid plan: `plan: failed`", "\nplan: failed: " in r.stdout, r.stdout)
+
 # two parts: each part's plan.md is read, and the phase says so
 sub1, sub2 = "01.1-first", "01.2-second"
 repo, ph = world({"premortem.md": premortem("ok", size="normal", parts=2),

@@ -91,7 +91,11 @@ if catch_up:
     s4 = step(catch_up, 4)
     must("catch-up reads the open issues at every run", s4, r"open issues at every run")
     must("catch-up says what it saw of the tracker", s4, r"labelled subset only")
-    must("catch-up reads GitHub issues and the labelled list when no tracker tool is there", s4, r"`fwx linear list`.*`gh issue list`")
+    must("catch-up reads GitHub issues and the labelled list when no tracker tool is there", s4, r"`fwx linear list[^`]*`.*`gh issue list`")
+    # Every `fwx linear list` the skill tells an agent to run is one the CLI takes: `list` needs `--label L` or `--waiting`, bare it exits 2.
+    # Seen red on master: FAIL: catch-up runs no bare `fwx linear list` (it exits 2): ['`fwx linear list`']
+    bare = [c for c in re.findall(r"`fwx linear list[^`]*`", catch_up) if "--label" not in c and "--waiting" not in c]
+    check("catch-up runs no bare `fwx linear list` (it exits 2)", re.search(r"`fwx linear list[^`]*`", catch_up) is not None and not bare, repr(bare))
     must("catch-up says a project with no tracker gets no line", s4, r"no tracker")
     must("catch-up's header lists the open-issues sentence", head, r"open-issues sentence")
     entry = next((b for b in re.split(r"\n\s*\n", notice) if "skills/catch-up" in b), "")

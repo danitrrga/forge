@@ -55,11 +55,6 @@
         "normal": "sonnet",
         "big": "sonnet"
       },
-      "decisions": {
-        "small": "haiku",
-        "normal": "haiku",
-        "big": "haiku"
-      },
       "demo": {
         "small": "sonnet",
         "normal": "sonnet",

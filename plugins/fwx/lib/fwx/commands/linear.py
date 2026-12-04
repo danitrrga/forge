@@ -159,7 +159,7 @@ def main(argv):
         key = os.environ.get(KEY)
         if not key:
             sys.stderr.write("%s is not set: forge puts it in the environment of a project with the framework (run "
-                             "`forge sync`); without forge, export your own Linear personal API key as %s. Nothing was sent.\n"
+                             "`forge sync --apply --all`); without forge, export your own Linear personal API key as %s. Nothing was sent.\n"
                              % (KEY, KEY))
             return 2
         client = linear.Client(key, project, cfg, endpoint=os.environ.get(ENDPOINT) or linear.ENDPOINT)

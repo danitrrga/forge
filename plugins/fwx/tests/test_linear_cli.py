@@ -342,6 +342,9 @@ def case_no_key(s, root, repo, bare):
         s.eq("no key (%s): exit 2" % label, r.returncode, 2)
         s.ok("no key (%s): says LINEAR_API_KEY is not set, with the fix" % label,
              r.stderr.startswith("LINEAR_API_KEY is not set: ") and "forge" in r.stderr, "stderr %r" % r.stderr)
+        # the fix names the command that writes, as config.py's does (`forge sync` alone is a dry-run). Seen red on master:
+        #   FAIL: no key (unset): the fix is `forge sync --apply --all`: stderr 'LINEAR_API_KEY is not set: ... (run `forge sync`); ...'
+        s.ok("no key (%s): the fix is `forge sync --apply --all`" % label, "`forge sync --apply --all`" in r.stderr, "stderr %r" % r.stderr)
     r = cli(root, repo, f, "comment", "TOY-1", "--kind", "claim", stdin="x", key=None)
     s.eq("no key, a write: exit 2", r.returncode, 2)
     s.eq("no key: no request reached Linear", len(f.requests), 0)

@@ -192,6 +192,21 @@ r = helpers.fwx(old_state, "model", "state", "small")
 s.ok("fwx model state small exits 2 with the unknown-role line",
      r.returncode == 2 and r.stderr.startswith("fwx model: unknown role 'state' (roles: "), repr((r.returncode, r.stderr)))
 
+# --- the `decisions` role is retired as `state` was: the discuss records decisions itself (`fwx decision new`) and no agent runs under it.
+# A file forge wrote before that still names it loads, with the role dropped. Seen red on master (it was still in ROLES):
+#   FAIL: `decisions` is no role
+#   FAIL: the retired `decisions` role is dropped from models: models: [..., 'decisions', ...]
+old_decisions = helpers.toy_repo()
+put(old_decisions, {"schema": 1, "models": {"decisions": {"small": "haiku"}, "executor": {"small": "haiku"}},
+                    "limits": {"per_project": {"decisions": 2, "executor": 2}}})
+cfg_dec, _ = load(old_decisions)
+s.ok("a file whose models hold the retired `decisions` role loads", isinstance(cfg_dec, dict), "load raised: %s" % cfg_dec)
+if isinstance(cfg_dec, dict):
+    s.ok("the retired `decisions` role is dropped from models", "decisions" not in cfg_dec["models"], "models: %s" % sorted(cfg_dec["models"]))
+    s.ok("limits.per_project holds no `decisions`", "decisions" not in cfg_dec["limits"]["per_project"], str(cfg_dec["limits"]))
+s.ok("`decisions` is no role", "decisions" not in config.ROLES)
+s.ok("`decisions` is a retired role", "decisions" in config.RETIRED_ROLES)
+
 # --- outside a git repo
 outside = helpers.mkdtemp_nogit()
 cfg, _ = load(outside)
@@ -210,7 +225,7 @@ except config.ConfigError:
 
 # --- roles, sizes, model()
 s.eq("sizes", config.SIZES, ("small", "normal", "big"))
-s.eq("21 roles", len(config.ROLES), 21)
+s.eq("20 roles", len(config.ROLES), 20)
 s.ok("`state` is no role", "state" not in config.ROLES)
 for role in ("orchestrator", "pre-mortem", "planner", "executor", "review-verifier", "ui-walker", "vision", "runner"):
     s.ok("role %s" % role, role in config.ROLES)
@@ -222,9 +237,6 @@ cfg = config.DEFAULTS
 s.eq("seed: planner is opus", config.model(cfg, "planner", "normal"), "opus")
 s.eq("seed: pre-mortem is sonnet", config.model(cfg, "pre-mortem", "normal"), "sonnet")
 s.eq("seed: detector is haiku", config.model(cfg, "detector", "normal"), "haiku")
-s.ok("seed: decisions is haiku at every size",
-     all(config.model(cfg, "decisions", z) == "haiku" for z in config.SIZES),
-     "got %r" % [config.model(cfg, "decisions", z) for z in config.SIZES])
 s.ok("seed: planner is opus at every size", all(config.model(cfg, "planner", z) == "opus" for z in config.SIZES))
 s.eq("seed: executor is sonnet", config.model(cfg, "executor", "big"), "sonnet")
 s.eq("seed: runner is haiku at every size", [config.model(cfg, "runner", z) for z in config.SIZES], ["haiku"] * 3)
