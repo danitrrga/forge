@@ -260,7 +260,8 @@ ONE_WORD_MESSAGE = re.compile(
 # A heredoc body is prose only when the whole line that opens it is one of three idioms,
 # with nothing else on the line: a commit or PR message through `"$(cat <<'EOF'` or
 # `-F - <<'EOF'` (in forge also with a pathspec after the `-`), or text fed to grep or rg. What
-# they read is a message or a pattern, never a file the same call can run. A heredoc that WRITES a
+# they read is a message or a pattern, which they do not write to a file, with one known exception
+# that is not handled: after `exec >/tmp/r.sh`, `grep . <<EOF` prints its body into that file. A heredoc that WRITES a
 # file (`cat > path <<'EOF'`) is not on the list: its body is matched like any other text. Hiding
 # it unless a later command named the file (runs_later) let through every way of running the file
 # without naming it (a link, a name built at run time, make, npm, pytest: owner decision, option b),
@@ -282,7 +283,9 @@ PROSE_HEREDOC = [
 PROSE_SEP = re.compile(r"&&|\|\||[;&|\n]")
 # The line that opens a heredoc, and what makes it a file-writing one: a redirect or tee on that line.
 HEREDOC_LINE = re.compile(r"^.*?(?<!<)<<(?!<)-?\s*['\"\\]?\w.*$", re.M)
-FILE_WRITE_ON_LINE = re.compile(r">|\btee\b")
+# A redirect of stderr or another fd (`2>&1`, `2>/dev/null`), a duplication (`>&2`) and a redirect to /dev/null
+# (`&> /dev/null`) write no file, so they are not one: `python3 - <<'EOF' 2>&1` got the Write tool hint.
+FILE_WRITE_ON_LINE = re.compile(r"(?:^|[^\d&>])[&1]?>>?\|?(?!&)(?!\s*/dev/null\b)|\btee\b")
 WRITE_HINT = (" If this heredoc only writes a document that mentions it, write the file with "
               "the Write tool instead of a heredoc.")
 
@@ -293,16 +296,51 @@ def writes_file_heredoc(cmd):
     return any(FILE_WRITE_ON_LINE.search(m.group().replace("<<", " ", 1)) for m in HEREDOC_LINE.finditer(cmd))
 
 
+# Any heredoc opener, prose idiom or not, quoted or not: `<<` (not `<<<`), an optional `-`, and the
+# delimiter word, whose quotes and backslashes bash removes.
+HEREDOC_OPENER = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*((?:[^\s;&|<>()'\"\\]|\\.|'[^'\n]*'|\"[^\"\n]*\")+)")
+_DELIM_QUOTING = re.compile(r"\\(.)|'([^']*)'|\"([^\"]*)\"")
+
+
+def _heredoc_reach(lines, at, terminators):
+    """The index of the last line that a heredoc opened on line `at` can hold in its body, by bash's rule: the
+    first later line equal to the delimiter (`<<-`: after leading tabs are stripped), each heredoc of the line
+    after the one before it; len(lines) when one has no terminator. A `<<` inside quotes counts too: a heredoc
+    that may not exist only widens the reach, which only keeps more text checked."""
+    last = at
+    for o in HEREDOC_OPENER.finditer(lines[at]):
+        delim = _DELIM_QUOTING.sub(lambda q: next(g for g in q.groups() if g is not None), o.group(2))
+        rows = terminators[bool(o.group(1))].get(delim, ())
+        k = bisect.bisect_right(rows, last)
+        if k == len(rows):
+            return len(lines)
+        last = rows[k]
+    return last
+
+
 def _prose_heredocs(cmd):
     lines, out, i = cmd.split("\n"), [], 0
     # Each idiom line re-parses everything before it, so thousands of them take seconds
     # (break-it round, U63). Past 20 the text is kept whole: stricter, never looser.
     if sum(1 for ln in lines if any(r.match(ln) for r in PROSE_HEREDOC)) > 20:
         return cmd
+    # The scan follows bash's heredocs: a line inside the body of any heredoc opened above it (an idiom's or
+    # not, `cat > f <<'EOF'`, `tee f <<EOF`, `python3 - <<EOF`) is text, never an idiom. Walking such a body
+    # took a line like `grep . <<'X'` in it for an idiom and blanked everything up to an X line after the real
+    # EOF, where bash runs live commands (review of PR #342).
+    terminators = ({}, {})
+    for n, ln in enumerate(lines):
+        terminators[0].setdefault(ln, []).append(n)
+        terminators[1].setdefault(ln.lstrip("\t"), []).append(n)
+    covered = -1
     while i < len(lines):
         line = lines[i]
         out.append(line)
         i += 1
+        inside = i - 1 <= covered
+        covered = max(covered, _heredoc_reach(lines, i - 1, terminators))
+        if inside:
+            continue
         m = next(filter(None, (r.match(line) for r in PROSE_HEREDOC)), None)
         if not m:
             continue
@@ -3094,6 +3132,8 @@ def main(argv=None):
 
 
 def guard_main(args):
+    # First: the guard-config refusal below must not carry the previous in-process call's hint.
+    DENY_NOTE[0] = ""
     try:
         secrets, PROJECT_HARNESS[:] = project_config(args)
     except ValueError as e:
@@ -3119,7 +3159,6 @@ def guard_main(args):
         CWD[0] = payload["cwd"]
 
     # 1. Shell commands
-    DENY_NOTE[0] = ""
     if tool in SHELL_TOOLS:
         cmd = str(ti.get("command") or "")
         if cmd:

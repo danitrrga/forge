@@ -454,6 +454,16 @@ MUTANTS = {
     # (the idiom as it stood), and FORGE_BLOCK 42's five same-call bypasses must kill it.
     "8e. a file-writing heredoc's body is blanked again (same-call bypass)":
         ('PROSE_HEREDOC = [\n', 'PROSE_HEREDOC = [\n    re.compile(_LEAD + r"cat\\s*>>?\\s*(?P<t>[^\\s;&|<>`()]+)\\s*" + _DELIM),\n'),
+    # The prose scan follows bash's heredocs (FORGE_BLOCK 43): walking a non-idiom body blanks live commands again.
+    "8f. the scan walks a non-idiom heredoc's body (an idiom-looking line in it blanks live commands)":
+        ("        if inside:\n            continue\n", ""),
+    "8f. a terminator with leading spaces ends a << body (bash strips nothing there)":
+        ("terminators[0].setdefault(ln, [])", "terminators[0].setdefault(ln.strip(), [])"),
+    "8f. the Write tool hint keys on any > (fd redirects included)":
+        ('FILE_WRITE_ON_LINE = re.compile(r"(?:^|[^\\d&>])[&1]?>>?\\|?(?!&)(?!\\s*/dev/null\\b)|\\btee\\b")',
+         'FILE_WRITE_ON_LINE = re.compile(r">|\\btee\\b")'),
+    "8f. the hint is not reset before the guard-config refusal":
+        ('    DENY_NOTE[0] = ""\n    try:', "    try:"),
     "8e. text fed to grep is code (over-block)":
         ('    re.compile(_LEAD + r"(?:grep|rg)\\b" + _PLAIN + _DELIM),\n', ""),
     "8e. a pathspec after -F - makes the message code (over-block)":
