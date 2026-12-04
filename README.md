@@ -371,7 +371,7 @@ ignore goes to the engine history, every other path to your data history when yo
 ## Requirements
 
 - Linux.
-- Python 3.10 or newer, git, and Claude Code (`claude`).
+- Python 3.11 or newer, git, and Claude Code (`claude`).
 - Optional: `codex` for the Codex integration, `node` for the Hindsight hooks.
 
 `forge init` checks each one and says which are missing.

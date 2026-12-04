@@ -38,6 +38,8 @@ Seen failing before `init` existed (this file as it is): the first command died 
 `forge: error: argument cmd: invalid choice: 'init' (choose from 'sync', 'doctor', 'metrics', 'test',
 'toolchain', 'session-start', 'check-public', 'commit')`, exit 2. The red messages of each later change are
 in the commit that made it. Not here: the byte-identity of the real dry-runs (scripts/dev/gate.py)."""
+import contextlib
+import io
 import json
 import os
 import pwd
@@ -385,6 +387,11 @@ def main_world():
 
     fj = read_json(w.path("config", "forge.json")) or {}
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
+    # Red on 7b560c1: "FAIL forge.json: framework.plugin_source points at the bundled plugins/fwx directory -- {'source': 'git', 'url': 'https://example.org/fwx.git'}, want {'source': 'directory', 'path': '.../forge/plugins/fwx'}"
+    want("the toy checkout carries the bundled plugins/fwx", os.path.isdir(w.path("plugins", "fwx")), True)
+    want("forge.json: framework.plugin_source points at the bundled plugins/fwx directory",
+         (fj.get("framework") or {}).get("plugin_source"),
+         {"source": "directory", "path": w.path("plugins", "fwx")})
     prof = read_json(w.path("config", "projects", "forge.claude.json")) or {}
     want("the checkout's own project", {k: prof.get(k) for k in ("project", "project_path", "servers", "writes_tracked_files")},
          {"project": "forge", "project_path": w.root, "servers": [], "writes_tracked_files": False})
@@ -465,6 +472,25 @@ def main_world():
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
     check("forge new put the project's key in the world's ~/.claude.json", w.demo in keys, "keys: %s" % sorted(keys))
     check("the add output names the project it wrote", "config/projects/demo.claude.json" in out, tail(out))
+
+    # Turning framework on for a project in a fresh install works out of the box without editing plugin_source.
+    # Red on 7b560c1: "FAIL forge sync demo with framework: true succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config"
+    # (agent config printed: "! framework -> framework.plugin_source is a `git` source; only `directory` is supported until the repository is published").
+    dp_path = w.path("config", "projects", "demo.claude.json")
+    orig_dp = open(dp_path, encoding="utf-8").read()
+    try:
+        fw_dp = json.loads(orig_dp)
+        fw_dp["framework"] = True
+        fw_dp["plugins_keep"] = ["fwx@fwx"]
+        write_json(dp_path, fw_dp)
+        code, out = w.forge("sync", "demo")
+    finally:
+        with open(dp_path, "w", encoding="utf-8") as fh:
+            fh.write(orig_dp)
+    bangs = [l.strip() for l in out.splitlines() if l.lstrip().startswith("!")]
+    check("forge sync demo with framework: true succeeds against the bundled plugins/fwx",
+          code == 0 and "only `directory` is supported" not in out and "! framework" not in out and "framework ->" in out,
+          "exit %d: %s" % (code, " | ".join(bangs) if bangs else tail(out, 12)))
 
     refusals = (("a second init", ["init", "--yes", "--without", "codex"], "already initialised -- run forge doctor"),
                 ("new of a directory that is not there", ["new", os.path.join(w.top, "projects", "nope")], "is not a directory"),
@@ -655,8 +681,29 @@ def other_checkout_world():
     check("and writes nothing", changed_since(before, w.snapshot()) == [], "changed: %s" % changed_since(before, w.snapshot())[:5])
 
 
+def preflight_cases():
+    """init_preflight enforces the proven Python 3.11 floor: 3.10 fails, 3.11 passes.
+    Red on 7b560c1: "FAIL init_preflight on Python 3.10.14 -> FAIL (3.11 or newer is needed) -- broken=False, line='PASS  python   3.10.14'"."""
+    real_ver = sys.version_info
+    try:
+        for ver, want_level, want_broken, want_msg in (
+            ((3, 10, 14), "FAIL", True, "3.11 or newer is needed"),
+            ((3, 11, 0), "PASS", False, "3.11.0"),
+        ):
+            sys.version_info = ver
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                _, broken = cli.init_preflight()
+            py_line = next((l for l in buf.getvalue().splitlines() if " python " in l), "")
+            check("init_preflight on Python %d.%d.%d -> %s (%s)" % (ver[0], ver[1], ver[2], want_level, want_msg),
+                  py_line.startswith(want_level) and want_msg in py_line and (broken if want_broken else True),
+                  "broken=%r, line=%r" % (broken, py_line))
+    finally:
+        sys.version_info = real_ver
+
+
 def main():
-    for part in (choice_cases, doctor_row_cases, main_world, track_world, pnpm_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, pnpm_world, kept_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run
