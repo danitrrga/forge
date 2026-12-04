@@ -107,7 +107,7 @@ def fence(pdir):
             sys.exit("FENCE: %s names %s, outside the toy world %s -- nothing run" % (f, pp, TOY))
 
 
-def case(name, projects, relocations=(), only=None, globals_=False, secrets_link=True, registry=None):
+def case(name, projects, relocations=(), only=None, globals_=False, secrets_link=True, registry=None, secrets=None):
     """A fresh toy config/ and project dirs; returns (exit code, stdout, {name: project dir}).
     A project given as a string is written as that text, unparsed, and so is `relocations` given
     as a string. `registry` is the registry's text, written unparsed; None is an empty servers
@@ -119,7 +119,7 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
     if registry is not False:
         seed(os.path.join(cfg, "mcp-registry.json"), '{"servers": {}}' if registry is None else registry)
     with open(os.path.join(base, "secrets.json"), "w") as f:
-        f.write("{}")
+        f.write("{}" if secrets is None else json.dumps(secrets))
     # A symlink, as on the machine; "copy" makes the stale plain file of case 15b.
     if secrets_link == "copy":  # a stale copy: credentials/ has a key the copy lacks
         seed(os.path.join(base, "credentials", "secrets.json"), '{"ADDED_SINCE": "fake"}')
@@ -1334,6 +1334,67 @@ for name in (".ssh/id_ed25519.pub", ".ssh/id_rsa.pub", ".ssh/known_hosts", ".ssh
              ".supabase/telemetry.json", ".aws/cli/cache/x.json", ".kube/cache/x", ".npmrc.example",
              ".vercel/project.json"):
     check(not any(home_match(r, name) for r in store_rules), "a machine-store rule covers ~/%s, which must stay readable" % name)
+
+# 30. settings.local.json carries resolved secrets when `env` resolves `${VAR}` (from_secrets > 0).
+# lib.write_text replaces a symlink's target, so a planted settings.local.json link or a .claude
+# directory link would write secrets wherever it points. Refuse both when from_secrets is non-zero,
+# leaving target and link untouched; allow normal files (at 0600) and linked .claude with no secrets.
+# Red on 7b560c1 (4 failure(s) over 346 checks) and with skills.py's resolve check mutated to
+# `if False:` (same 4 failure(s) over 346 checks; plant removed):
+#   FAIL settings.local.json with secrets through symlinked settings.local.json (dry-run): exit 0, ... lines ['   would write overrides -> .../settings.local.json ... (1 from secrets))']
+#   FAIL settings.local.json with secrets through symlinked settings.local.json (apply): exit 0, leak.txt '{..."env": {"K": "fake-secret"}...}', ...
+#   FAIL settings.local.json with secrets through symlinked .claude (dry-run): exit 0, ...
+#   FAIL settings.local.json with secrets through symlinked .claude (apply): exit 0, ... escape_dir ['settings.local.json'], ...
+for label, rel, to in (("settings.local.json", os.path.join(".claude", "settings.local.json"), os.path.join("..", "leak.txt")),
+                       (".claude", ".claude", os.path.join("..", "escape_dir"))):
+    reset_home()
+    name = "sl-link-" + label.strip(".").replace(".", "-")
+    d = os.path.join(TOY, name, "projects", "a")
+    leak = os.path.join(d, "leak.txt")
+    escape = os.path.join(TOY, name, "projects", "escape_dir")
+    seed(leak, "{}\n")
+    os.makedirs(escape)
+    os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+    os.symlink(to, os.path.join(d, rel))
+    for apply in (False, True):
+        run_ctx = run_ctx._replace(apply=apply)
+        code, out, _ = case(name + ("-apply" if apply else "-dry"),
+                            {"a": {"project_path": d, "env": {"K": "${K}"}}}, secrets={"K": "fake-secret"})
+        run_ctx = run_ctx._replace(apply=True)
+        said = [l for l in out.splitlines() if "overrides ->" in l]
+        check(code == 1 and read(leak) == "{}\n" and not os.listdir(escape)
+              and os.path.islink(os.path.join(d, rel))
+              and len(said) == 1 and said[0].lstrip().startswith("! overrides ->")
+              and "NOT written: it resolves to" in said[0],
+              "settings.local.json with secrets through symlinked %s (%s): exit %r, leak.txt %r, "
+              "escape_dir %r, link kept %s, lines %r"
+              % (label, "apply" if apply else "dry-run", code, read(leak), os.listdir(escape),
+                 os.path.islink(os.path.join(d, rel)), said))
+
+# Negative controls for case 30: (a) a normal settings.local.json with secrets is still written at
+# 0600; (b) a deliberately symlinked .claude with NO secrets (from_secrets == 0) is still written.
+os.umask(0o022)
+reset_home()
+code, out, dirs = case("sl-normal-secret", {"a": {"env": {"K": "${K}"}}}, secrets={"K": "fake-secret"})
+slp = os.path.join(dirs["a"], ".claude", "settings.local.json")
+check(code == 0 and os.path.isfile(slp) and not os.path.islink(slp) and mode_of(slp) == 0o600
+      and json.loads(read(slp)).get("env") == {"K": "fake-secret"},
+      "normal settings.local.json with secret: exit %r, mode %s, env %r"
+      % (code, mode_of(slp) and "%o" % mode_of(slp), json.loads(read(slp)).get("env") if os.path.exists(slp) else None))
+
+reset_home()
+d = os.path.join(TOY, "sl-link-nosecret", "projects", "a")
+shared = os.path.join(TOY, "sl-link-nosecret", "projects", "shared_claude")
+os.makedirs(shared)
+os.makedirs(d, exist_ok=True)
+os.symlink(os.path.join("..", "shared_claude"), os.path.join(d, ".claude"))
+code, out, _ = case("sl-link-nosecret", {"a": {"project_path": d, "env": {"PLAIN": "hello"}}})
+target_slp = os.path.join(shared, "settings.local.json")
+check(code == 0 and os.path.islink(os.path.join(d, ".claude")) and os.path.exists(target_slp)
+      and json.loads(read(target_slp)).get("env") == {"PLAIN": "hello"} and "NOT written" not in out,
+      "symlinked .claude with no secrets: exit %r, link kept %s, target exists %s, output %r"
+      % (code, os.path.islink(os.path.join(d, ".claude")), os.path.exists(target_slp),
+         [l for l in out.splitlines() if "overrides ->" in l]))
 
 for msg in failures:
     print("FAIL", msg)
