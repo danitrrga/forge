@@ -232,8 +232,10 @@ r2 = toy({"models": {"researcher": {"small": "haiku", "normal": "opus"}, "demo":
                                                                     "verdict_command": "make verdict"},
           "paths": {"verdict": "/tool/design.py"}})
 d = discuss.build(load(r2), cwd=r2, now=NOW)
-s.eq("models: each role's size from config.model", d["models"],
-     {"researcher": {"small": "haiku", "normal": "opus"}, "demo": {"normal": "opus"}, "decisions": {"small": "fable"}})
+# The retired `decisions` role (still in a file forge wrote before) is not in the block: no agent runs under it. Seen red on master:
+#   FAIL: models: each role's size from config.model, and no retired `decisions`: got {..., 'decisions': {'small': 'fable'}}
+s.eq("models: each role's size from config.model, and no retired `decisions`", d["models"],
+     {"researcher": {"small": "haiku", "normal": "opus"}, "demo": {"normal": "opus"}})
 s.eq("ui, verdict_command, verdict_tool follow the configuration", (d["ui"], d["verdict_command"], d["verdict_tool"]),
      (True, "make verdict", "/tool/design.py"))
 d = discuss.build(load(on), cwd=on, now=NOW)

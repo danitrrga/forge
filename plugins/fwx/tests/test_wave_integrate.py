@@ -601,6 +601,14 @@ def case_fix_round(R, S):
     ok_json(S, "fix-round, red evidence of another sha", fix(R, f))
     S.eq("fix-round, evidence of another sha is not this failure: it spends", f.rounds(), "rounds 2/3")
 
+    # `--why=TEXT` is `--why TEXT`, as `fwx rounds --use=TEXT` takes it. Seen red on master:
+    #   FAIL: fix-round, --why=TEXT: exit 0 and the round spent: got (2, ''), want (0, 'rounds 1/3')
+    h = Scene()
+    r = h.call(R, "fix-round", "--part-dir", h.part, "--why=-x merge conflict", "--run", h.run)
+    S.eq("fix-round, --why=TEXT: exit 0 and the round spent", (r.returncode, h.rounds()), (0, "rounds 1/3"))
+    S.ok("fix-round, --why=TEXT: the motive is the text after =", any("-x merge conflict" in (row.get("detail") or "") for row in h.audit()),
+         repr(h.audit()))
+
     g = Scene()
     r = g.call(R, "fix-round", "--part-dir", g.part, "--why", "  ")
     S.eq("fix-round, a blank reason: exit 2 and nothing written", (r.returncode, g.audit()), (2, []))

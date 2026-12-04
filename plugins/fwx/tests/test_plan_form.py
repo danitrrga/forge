@@ -321,6 +321,19 @@ case("no postmortem, plan security_review false on a protected path", phase(smal
      ["plan.md: security_review: task T1 touches a protected path (.github/workflows/**): security_review must be true"])
 case("no postmortem, plan security_review true on a protected path", phase(small_ci(True), post=None), exact=(0, 0))
 case("no postmortem, plan security_review false on no protected path", phase(lambda f: f.update(security_review=False), post=None), exact=(0, 0))
+# A small plan with no post-mortem must say security_review, as `wave new` (execute/prepare.py) refuses it otherwise; lint said nothing.
+# Seen red on master: FAIL: error: no postmortem, a small plan without security_review: 'plan.md: security_review: missing: ...' not in []
+small = lambda f: f["size"].update(tag="small")
+SMALL_PRE = dict(PRE, size_tag="small")
+case("no postmortem, a small plan without security_review", phase(small, post=None, pre_fm=SMALL_PRE),
+     ["plan.md: security_review: missing: a small plan that skips the post-mortem says whether it needs the security review (true or false)"])
+case("no postmortem, a small plan with security_review false", phase(lambda f: (small(f), f.update(security_review=False)), post=None, pre_fm=SMALL_PRE),
+     exact=(0, 0))
+case("a postmortem, a small plan without security_review: the post-mortem's value decides", phase(small, pre_fm=SMALL_PRE), exact=(0, 0))
+# A multi-part phase's index plan.md is never read by `wave new` (each subphase's plan is), so its missing key is no error.
+# Seen red before the parts guard (review of PR 332): FAIL: a multi-part index plan, small, no postmortem: no security_review error: got ['plan.md: security_review: missing: ...'], want []
+r = plan.check_phase(phase(lambda f: f["size"].update(tag="small", parts=2), post=None, pre_fm=dict(SMALL_PRE, parts=2)))
+s.eq("a multi-part index plan, small, no postmortem: no security_review error", [e for e in r["errors"] if "security_review" in e], [])
 r = plan.check_phase(phase(small_ci(False)))
 s.eq("a postmortem decides: plan.md's value is not judged beside it", [e for e in r["errors"] if "security_review" in e],
      ["postmortem.md: security_review: task T1 touches a protected path (.github/workflows/**): security_review must be true"])

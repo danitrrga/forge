@@ -23,11 +23,11 @@ import sys
 
 SCHEMA = 1
 FILE = os.path.join(".claude", "fwx.json")
-ROLES = ("orchestrator", "researcher", "decisions", "demo", "pre-mortem", "planner", "post-mortem",
+ROLES = ("orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem",
          "executor", "reviewer", "review-verifier", "security-reviewer", "ui-walker", "ui-verifier",
          "skill-proposer", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier",
          "vision", "runner")
-RETIRED_ROLES = ("state",)  # a role the engine dropped: a generated file written before that still names it, and loads
+RETIRED_ROLES = ("state", "decisions")  # a role the engine dropped: a generated file written before that still names it, and loads
 SIZES = ("small", "normal", "big")
 ALIASES = ("sonnet", "opus", "haiku", "fable")  # a model is one of these, never a full id
 REPO_KEYS = ("checks", "checks_quick", "worktree_setup", "protected_paths", "default_branch")  # what a `repos` entry replaces
@@ -35,12 +35,12 @@ MAX_CHECK_TIMEOUT_S = 7 * 24 * 3600  # the most project.check_timeout_s may be; 
 
 
 def _seed():
-    """Sonnet for every role, then the seed's exceptions: the planner decides direction (Opus), the detector, the
-    decisions log and the runner (an agent that only runs one shell command and returns its output) are
+    """Sonnet for every role, then the seed's exceptions: the planner decides direction (Opus), the detector and the
+    runner (an agent that only runs one shell command and returns its output) are
     mechanical (Haiku), the UI walker starts cheap, the analytics verifier escalates on a big job."""
     models = {r: {z: "sonnet" for z in SIZES} for r in ROLES}
     models["planner"] = {z: "opus" for z in SIZES}
-    for r in ("detector", "decisions", "runner"):
+    for r in ("detector", "runner"):
         models[r] = {z: "haiku" for z in SIZES}
     models["ui-walker"]["small"] = "haiku"
     models["analytics-verifier"]["big"] = "opus"

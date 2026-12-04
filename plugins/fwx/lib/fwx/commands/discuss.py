@@ -141,7 +141,7 @@ def build(cfg, cwd=None, session=None, phase=None, now=None):
             "verdict_tool": (cfg.get("paths") or {}).get("verdict"), "factory_ui_bugs": bool(cfg["factory"]["ui_bugs"]),
             "subprojects": state.subprojects(root), "bound": _bound(cwd, session, phase), "open_phases": _open_phases(root),
             "models": {"researcher": {"small": m("researcher", "small"), "normal": m("researcher", "normal")},
-                       "demo": {"normal": m("demo", "normal")}, "decisions": {"small": m("decisions", "small")}},
+                       "demo": {"normal": m("demo", "normal")}},
             "waiting": waiting(cfg, now)}
 
 

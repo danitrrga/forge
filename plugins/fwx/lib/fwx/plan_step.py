@@ -341,7 +341,8 @@ def _part_plans(d):
 
 
 def chain(dir):
-    """The lines of `fwx plan status <dir>`; see the module's text. The chain is finished when the stage is `postmortem` and its status is `done`, or
+    """The lines of `fwx plan status <dir>`; see the module's text. The chain is finished when the stage is `postmortem` and both its status and the
+    plan's are `done`, or
     the stage is `planning`, every part's plan is `small` (the post-mortem is skipped) and the plan's status is `done`."""
     d = resolve(dir)
     stage = state.last_stage(d)
@@ -351,12 +352,14 @@ def chain(dir):
     plan_done = words["plan"][2] == "done"
     if stage in PAST:
         head = "passed (stage %s)" % stage
-    elif stage == "postmortem" and words["postmortem"][2] == "done":
+    elif stage == "postmortem" and words["postmortem"][2] == "done" and plan_done:
         head = "finished (stage postmortem)"
     elif stage == "planning" and plan_done and parts and all(t == "small" for t in tags):
         head = "finished (stage planning)"
     elif stage == "planning" and plan_done and parts:
         head = "not finished: the stage is planning and the plan is not small, so the post-mortem is owed"
+    elif stage == "postmortem" and words["postmortem"][2] == "done":
+        head = "not finished: the stage is postmortem and the plan is %s" % words["plan"][0]
     elif stage == "postmortem":
         head = "not finished: the stage is postmortem and the post-mortem is %s" % words["postmortem"][0]
     else:
