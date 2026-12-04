@@ -26,7 +26,12 @@ def global_skills():
 @functools.lru_cache(maxsize=None)
 def plugin_universe():
     """Every plugin ~/.claude/settings.json knows. Nothing in this run changes enabledPlugins."""
-    return list((lib.read_json(os.path.join(lib.HOME, ".claude", "settings.json")).get("enabledPlugins") or {}).keys())
+    return list(_user_plugins().keys())
+
+
+def _user_plugins():
+    """~/.claude/settings.json's enabledPlugins, {plugin: on}; {} when it has none."""
+    return lib.read_json(os.path.join(lib.HOME, ".claude", "settings.json")).get("enabledPlugins") or {}
 
 
 def _repo_root(path):
@@ -309,7 +314,9 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     """Owns <project>/.claude/settings.local.json: everything the project says goes there, merged
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
       * enabledPlugins -- full canonical map (kept=True, rest=False; whole-object,
-        because CC ignores per-key partial overrides). Written ONLY if `plugins_keep` set.
+        because CC ignores per-key partial overrides). Written ONLY while `plugins_keep` is non-empty, and
+        for a framework project with `plugins_keep` [], which is untrimmed: the user scope's map as it is, the
+        framework plugin on.
       * skillOverrides -- every user-global standalone skill, and every project skill of an
         ancestor or nested project in the same git repository (neighbour_skills), set to
         "off", EXCEPT the project's own .claude/skills/ names AND any in `skills_keep` (an
@@ -395,9 +402,12 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     written = []  # what this run writes into the file besides the project's lists and hooks: _claims
     pl_summary = "plugins unchanged"
     removed = []
-    if keep or (framework and keep is not None):  # the framework plan takes [] (no other plugin on): the map is still written
-        universe = plugin_universe()
-        enabled = {p: (p in keep) for p in universe}
+    untrimmed_fw = bool(framework) and keep == []  # untrimmed, as [] is without the framework, plus the framework plugin
+    if keep or untrimmed_fw:
+        if untrimmed_fw:  # turning the framework on never turns a plugin off (new.framework_plugins)
+            enabled = {p: v is True for p, v in _user_plugins().items()}
+        else:
+            enabled = {p: (p in keep) for p in plugin_universe()}
         for p in keep:               # keep entries not in the current universe -> still enable
             enabled.setdefault(p, True)
         if framework:
@@ -406,7 +416,8 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
         written.append(("key", ["enabledPlugins"], enabled, None))
         if framework:
             written.append(("key", ["enabledPlugins", framework.plugin], True, None))
-        pl_summary = "plugins %d/%d on" % (sum(1 for v in enabled.values() if v), len(enabled))
+        pl_summary = "plugins %d/%d on%s" % (sum(1 for v in enabled.values() if v), len(enabled),
+                                             " (the user scope's, untrimmed, and %s)" % framework.plugin if untrimmed_fw else "")
     elif sl.pop("enabledPlugins", None) is not None:
         # Written whole only while `plugins_keep` asks for it, like env: left behind, the map from
         # the last trimmed run keeps every plugin it switched off, off.
@@ -622,7 +633,7 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     now += [c for c in owned.stale(prev, now) if c["kind"] == "key" and owned.unchanged(slp, c, sl)]
     skill_summary = ("%s, skills off %d, kept-global %s"
                      % (pl_summary, len(overrides), "ALL (*)" if all_skills else len(skills_keep))
-                     if trim else "untrimmed (pass-through only)")
+                     if trim else "%s, skills untrimmed" % pl_summary if untrimmed_fw else "untrimmed (pass-through only)")
     removed_summary = ", %s removed" % " and ".join(removed) if removed else ""
     summary = "overrides -> %s (%s%s%s%s%s%s%s)" % (
         slp_short, skill_summary, removed_summary, perm_summary, env_summary, hooks_summary, mcp_summary + excludes_summary,

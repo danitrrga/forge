@@ -594,6 +594,14 @@ check("no plugins_keep: exit 1 and nothing written (no toyfw.json, no enabledPlu
 # Seen failing on 444f9ee (`not []` read as missing):
 #   "plugins_keep []: exit 0, toyfw.json written, no `!` -- exit 1, ['   ! framework -> framework is true but the project has no plugins_keep: ...']"
 #   "plugins_keep []: enabledPlugins turns toyfw@toyfw on and nothing else -- None"
+# [] with the framework on is untrimmed plus the framework plugin: the user scope's plugins keep their values (turning the
+# framework on never turns a plugin off, forge/new.py framework_plugins). Seen failing on 06b08ca, which wrote them all false:
+#   "plugins_keep []: enabledPlugins is the user scope's map as it is, plus toyfw@toyfw on -- {'userplug@u': False, 'offplug@u': False, 'toyfw@toyfw': True}"
+USER_SETTINGS = os.path.join(HOME, ".claude", "settings.json")
+user_before = raw(USER_SETTINGS)
+os.makedirs(os.path.dirname(USER_SETTINGS), exist_ok=True)
+with open(USER_SETTINGS, "w", encoding="utf-8") as fh:
+    json.dump({"enabledPlugins": {"userplug@u": True, "offplug@u": False}}, fh)
 w = World()
 pp = project()
 w.put(project_file(pp, name="emptykeep", plugins_keep=[]))
@@ -601,8 +609,18 @@ code, out = w.run()
 check("plugins_keep []: exit 0, toyfw.json written, no `!` -- exit %d, %s" % (code, bang(out)),
       code == 0 and os.path.exists(fwfile(pp)) and not bang(out), out)
 en = (load(slp(pp)) or {}).get("enabledPlugins")
-check("plugins_keep []: enabledPlugins turns toyfw@toyfw on and nothing else -- %s" % en,
-      isinstance(en, dict) and en.get("toyfw@toyfw") is True and not [k for k, v in en.items() if v and k != "toyfw@toyfw"], en)
+check("plugins_keep []: enabledPlugins is the user scope's map as it is, plus toyfw@toyfw on -- %s" % en,
+      en == {"userplug@u": True, "offplug@u": False, "toyfw@toyfw": True}, en)
+# The overrides line says so. Seen failing on 06b08ca: "plugins_keep []: the overrides line says the user scope's plugins are
+# untrimmed -- ['... (plugins 1/3 on, skills off 0, kept-global ALL (*), perms allow 0)']" (it read like a trim to one plugin).
+ov = [l for l in out.splitlines() if "overrides ->" in l]
+check("plugins_keep []: the overrides line says the user scope's plugins are untrimmed -- %s" % ov,
+      len(ov) == 1 and "(the user scope's, untrimmed, and toyfw@toyfw)" in ov[0], ov)
+if user_before is None:
+    os.remove(USER_SETTINGS)
+else:
+    with open(USER_SETTINGS, "wb") as fh:
+        fh.write(user_before)
 
 forge_json(fw={k: v for k, v in FW.items() if k != "plugin_source"}, integrations=INTEGRATIONS_ON)
 w = World()
@@ -698,6 +716,8 @@ code, out = w.run()
 check("branch B: the first apply calls `claude plugin marketplace add <path> --scope local` once, outside the project",
       [c["argv"] for c in calls()] == [want_argv]
       and not any((os.path.realpath(c["cwd"]) + os.sep).startswith(os.path.realpath(pp) + os.sep) for c in calls()), calls())
+check("branch B: the temporary folder the call ran in is gone afterwards -- %s" % [c["cwd"] for c in calls()],
+      calls() and not any(os.path.exists(c["cwd"]) for c in calls()), calls())
 check("branch B: the registration writes nothing in the project's settings.local.json -- fakeClaudeScopeLocal %s"
       % (load(slp(pp)) or {}).get("fakeClaudeScopeLocal"), "fakeClaudeScopeLocal" not in (load(slp(pp)) or {}), "")
 code, out = w.run()
