@@ -274,10 +274,22 @@ def a_one_error(w):
     return bad
 
 
+def forge_umask_022(w, *args):
+    """w.forge under umask 022, so a file written at the umask default comes out 0644 and a file the test set to 0600 shows a write
+    that dropped its mode (under umask 077 the default is 0600 too, and that check would see nothing)."""
+    old = os.umask(0o022)
+    try:
+        return w.forge(*args)
+    finally:
+        os.umask(old)
+
+
 def a_generic_created(w):
     bad = []
+    fj_path = w.path("config", "forge.json")
+    os.chmod(fj_path, 0o600)  # written with mode="keep": a write at the umask default turned it 0644
     before = w.snapshot()
-    code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
+    code, out = forge_umask_022(w, "new", "demo", "--stack", "generic", "--apply")
     target = w.project("demo")
     if code != 0:
         return ["forge new demo --stack generic --apply: exit %d: %s" % (code, tail(out, 10))]
@@ -323,7 +335,9 @@ def a_generic_created(w):
     want = {"project": "demo", "project_path": os.path.realpath(target), "writes_tracked_files": False, "servers": []}
     if got != want or "framework" in pf:
         bad.append("project file %s, want %s with no framework key" % (got, want))
-    fj = read_json(w.path("config", "forge.json")) or {}
+    if stat.S_IMODE(os.stat(fj_path).st_mode) != 0o600:
+        bad.append("config/forge.json is %o after forge new, was 600" % stat.S_IMODE(os.stat(fj_path).st_mode))
+    fj = read_json(fj_path) or {}
     if (fj.get("skill_keep") or {}).get("extras", {}).get("demo.claude.json") != []:
         bad.append("no skill_keep.extras row for demo.claude.json in forge.json")
     orig = read_json(os.path.join(w.root, "examples", "forge.json"))
@@ -489,11 +503,12 @@ def a_forge_json_fails(w):
         fh.write("n\n")
     before = w.snapshot()
     cfg = w.path("config")
+    held = stat.S_IMODE(os.stat(cfg).st_mode)  # put back as it was: a hardcoded 0o755 failed under umask 077, where the folder is 0700
     os.chmod(cfg, 0o555)
     try:
         code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
     finally:
-        os.chmod(cfg, 0o755)
+        os.chmod(cfg, held)
     if code != 1 or "forge.json" not in out:
         bad.append("forge.json not writable: exit %d, want 1 naming forge.json: %s" % (code, tail(out)))
     after = w.snapshot()
@@ -778,9 +793,9 @@ def a_account_server_rollback(w):
     """The registry is written before the project file; when a later step fails (the world's forge.json write is made to) the registry,
     the project file, the folder and forge.json are as they were, the registry's mode included. Exit 1.
     Control: with the restore at the umask default this was `left behind: .../config/mcp-registry.json` (0600 came back 0644)."""
-    os.chmod(w.path("config", "mcp-registry.json"), 0o600)  # not the umask default, so a restore that drops the mode shows
+    os.chmod(w.path("config", "mcp-registry.json"), 0o600)  # not the umask default under umask 022, so a restore that drops the mode shows
     before = w.snapshot()
-    code, out = w.forge("new", "demo", "--stack", "generic", "--account-server", "notion", "--apply")
+    code, out = forge_umask_022(w, "new", "demo", "--stack", "generic", "--account-server", "notion", "--apply")
     bad = []
     if code != 1 or "injected after the registry" not in out:
         bad.append("the injected failure did not stop the run: exit %d: %s" % (code, tail(out)))
@@ -1406,7 +1421,7 @@ FAIL_RECORD = (LIB, '    log = os.environ.get("FORGE_WRITE_LOG")\n    if log:\n 
                '    if what == "mkdir":\n        raise RuntimeError("record failed (test fault)")\n'
                '    log = os.environ.get("FORGE_WRITE_LOG")\n    if log:\n        try:\n            with open(log, "a"')
 # A step that fails after the registry and the project file are written: the forge.json write (what the account-server rollback is shown against).
-FAIL_AFTER_REGISTRY = (NEW, '                    lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n")  # atomic',
+FAIL_AFTER_REGISTRY = (NEW, '                    lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n", mode="keep")  # atomic',
                        '                    raise OSError("injected after the registry")  # atomic')
 # The rollback cannot write the registry back (a double fault): the recovery copy is then the only way back.
 FAIL_RESTORE_REGISTRY = (NEW, "                try:\n                    lib.write_text(path, rest[0], ",
@@ -1529,6 +1544,11 @@ CONTROLS = [
      "want 2 saying the flag belongs to making"),
     ("every memory failure tolerated", a_other_memory_fail, [OTHER_MEMORY, (NEW, "    return [l for l in r.stdout.splitlines() if l.startswith(\"FAIL\")] == [EXPECTED_MEMORY_FAIL % name]", "    return True")],
      "another memory failure was tolerated"),
+    ("the registry put back at the umask default", a_account_server_rollback,
+     [FAIL_AFTER_REGISTRY, (NEW, 'lib.write_text(path, rest[0], mode="keep")', "lib.write_text(path, rest[0])")], "mcp-registry.json"),
+    ("forge.json written at the umask default", a_generic_created,
+     [(NEW, 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n", mode="keep")', 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n")')],
+     "config/forge.json is 644 after forge new"),
     ("the registry not put back", a_account_server_rollback, [FAIL_AFTER_REGISTRY, (NEW, 'undo.append(("restore", REGISTRY, account.text, saved))', "pass")], "left behind: "),
     ("a registry entry with another URL replaced", a_account_server_existing, [(ACCOUNTS, 'if current is not None and current.get("url") != row["url"]:', "if False:")],
      "a registry entry with another url"),
