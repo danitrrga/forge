@@ -165,7 +165,7 @@ FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
 # config/forge.json (a copy_engine copy has none; red there before, M1: "! config/forge.json missing -- run
 # bin/forge init" at the import of forge.hooks).
 lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
-from forge import cli, hooks, skills  # noqa: E402,F401  (hooks: imported here, under the fixture config, so a toy one is never cached)
+from forge import cli, hooks, skills, sync  # noqa: E402,F401  (hooks: imported here, under the fixture config, so a toy one is never cached)
 
 SCRIPT = "scripts/sync/sync_skill_keep.py"
 # The skills a toy HOME holds in keep_world: the gsd-* ones the baseline is made of, toy-common (the fixture
@@ -452,16 +452,27 @@ def clash_cases(tmp):
 DRIFT_REGISTRY = {"servers": {"s": {"deny_tools": ["t"]}}}
 
 
-def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY):
+def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
     """A toy ROOT with a registry and one project per project in `projects`: {project: (project fields,
-    settings.local.json content, or None for no file)}. The project's directory is root/projects/<project>."""
+    settings.local.json content, or None for no file)}. The project's directory is root/projects/<project>.
+    The ROOT is a git repository, as the generator needs (sync.forge_deny lists what it tracks, or the project
+    is not written), and each file already holds the `deny` rules on forge the generator writes, unless
+    `forge_deny` is false."""
     root = os.path.join(tmp, name)
     os.makedirs(os.path.join(root, "config", "projects"))
     with open(os.path.join(root, "config", "mcp-registry.json"), "w") as fh:
         json.dump(registry, fh)
+    sandbox.git(root, "init", "-q")
+    sandbox.git(root, "add", "-A")
     for proj, (extra, settings) in projects.items():
         path = os.path.join(root, "projects", proj)
         os.makedirs(os.path.join(path, ".claude"))
+        if settings is not None and forge_deny:
+            with toy(root):
+                rules, _ = sync.forge_deny(proj, {"project_path": path})
+            perms = dict(settings.get("permissions") or {})
+            perms["deny"] = (perms.get("deny") or []) + rules
+            settings = dict(settings, permissions=perms)
         if settings is not None:
             with open(os.path.join(path, ".claude", "settings.local.json"), "w") as fh:
                 json.dump(settings, fh)
@@ -514,7 +525,7 @@ def drift_cases(tmp):
     want("...named, and the added permission is not", drift(stale)[2].split(";")[0], "p: env (1 on disk, absent from forge)")
 
     # The deny rows a granted server declares (mcp.with_denied_tools) are part of what forge would write.
-    deny = drift_world(tmp, "drift-deny", {"p": ({"frozen": True, "servers": ["s"]}, {})})
+    deny = drift_world(tmp, "drift-deny", {"p": ({"frozen": True, "servers": ["s"]}, {})}, forge_deny=False)
     want("a deny row forge would add", drift(deny)[2].split(";")[0], "p: permissions (absent on disk, 1 from forge)")
     deny_ok = drift_world(tmp, "drift-deny-ok", {
         "p": ({"frozen": True, "servers": ["s"]}, {"permissions": {"deny": ["mcp__s__t"]}})})

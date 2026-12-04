@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""The `frozen drift` doctor row (cli.frozen_drift) compares a frozen project's settings.local.json with what `forge sync` would
+write there if the project were not frozen. Both must build that document the same way: a project that `forge sync --apply`
+wrote and that is then frozen, untouched since, is no drift.
+
+The row once rebuilt the document with lib.write_json swapped for a recorder and skills.write_settings_local called without
+what forge/sync.py adds before that call (the memory store's CLAUDE_MEM_DIR, the secrets an `env` value names, the framework's
+env and permissions, the `deny` rules on forge), so a frozen project using any of them was reported as drift. Seen failing on
+master 444f9ee, this file as it is:
+  FAIL a synced project, then frozen: no drift = ('WARN', "fz: env (2 on disk, 0 from forge), permissions (1 on disk, absent
+  from forge); compared 1 frozen project(s) -- forge writes nothing there, [...]"), want ('PASS', ...)
+The control below (a hand edit after the freeze) is a WARN on both versions, so the row can still fail; on master it named env
+with "0 from forge", so its second check was red there too.
+
+Runs a copy of the engine in a toy HOME and toy projects (tests/sandbox.py); nothing real is read or written."""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+failures = []
+
+
+def want(label, got, expected):
+    if got != expected:
+        failures.append("%s = %r, want %r" % (label, got, expected))
+
+
+LITE_PLUGIN = "claude-mem-lite@sdsrss"  # forge/memory.py's LITE_PLUGIN: a project that keeps it gets CLAUDE_MEM_DIR derived
+PROJECT = {"servers": [], "plugins_keep": [LITE_PLUGIN], "skills_keep": ["*"], "env": {"TOK": "${TOY_SECRET}"}}
+
+
+def world(tmp):
+    """(forge copy, its env, the project's settings.local.json path), nothing synced yet."""
+    root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
+    sandbox.copy_engine(root)
+    sandbox.seed(root)
+    sandbox.git(root, "init", "-q")  # forge_deny lists what the checkout tracks
+    sandbox.git(root, "add", "-A")
+    projects = os.path.join(root, "config", "projects")
+    for f in os.listdir(projects):
+        os.remove(os.path.join(projects, f))
+    path = os.path.join(tmp, "projects", "fz")
+    os.makedirs(os.path.join(path, ".claude"))
+    sandbox.git(path, "init", "-q")
+    with open(os.path.join(projects, "fz.claude.json"), "w") as fh:
+        json.dump(dict(PROJECT, project="fz", project_path=path), fh)
+    os.makedirs(os.path.join(root, "credentials"))
+    with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
+        json.dump({"TOY_SECRET": "toy-value"}, fh)
+    os.chmod(os.path.join(root, "credentials", "secrets.json"), 0o600)
+    os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
+    sandbox.installed_settings(home, root)
+    return root, sandbox.bare_env(home, tmp), os.path.join(path, ".claude", "settings.local.json")
+
+
+def forge(root, env, *args):
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge")] + list(args), cwd=root, env=env,
+                       capture_output=True, text=True, timeout=300)
+    return r.returncode, (r.stdout + r.stderr).splitlines()
+
+
+def drift_row(lines):
+    rows = {l[6:28].strip(): (l[:4].strip(), l[29:]) for l in lines if len(l) > 29 and not l.startswith("SUMMARY")}
+    return rows.get("frozen drift", ("", ""))
+
+
+tmp = sandbox.mkdtemp("frozen-drift-sync")
+root, env, slp = world(tmp)
+code, out = forge(root, env, "sync", "--apply", "fz")
+with open(slp, encoding="utf-8") as fh:
+    doc = json.load(fh)
+# What the generator wrote, before the row is asked about it: each of the steps the row once left out is there.
+want("sync --apply exit code", code, 0)
+want("the steps the row once left out are in the file",
+     (doc.get("env", {}).get("TOK"), "CLAUDE_MEM_DIR" in doc.get("env", {}), bool(doc.get("permissions", {}).get("deny"))),
+     ("toy-value", True, True))
+pf = os.path.join(root, "config", "projects", "fz.claude.json")
+with open(pf, "w") as fh:
+    json.dump(dict(PROJECT, project="fz", project_path=os.path.dirname(os.path.dirname(slp)), frozen=True), fh)
+before = sandbox.manifest(os.path.dirname(os.path.dirname(slp)))
+code, lines = forge(root, env, "doctor", "fz")
+row = drift_row(lines)
+want("a synced project, then frozen: no drift", (row[0], row[1].startswith("compared 1 frozen project(s), each")), ("PASS", True))
+want("the doctor writes nothing in the project", sandbox.manifest(os.path.dirname(os.path.dirname(slp))) == before, True)
+want("no data/ made by the doctor beyond the sync's", os.path.isdir(os.path.join(root, "data", "memory-lite", "fz")), True)
+
+# Control: a hand edit after the freeze is drift, so the row above could have failed.
+doc["env"]["TOK"] = "edited"
+with open(slp, "w", encoding="utf-8") as fh:
+    json.dump(doc, fh)
+code, lines = forge(root, env, "doctor", "fz")
+want("a hand edit after the freeze is drift", drift_row(lines)[0], "WARN")
+want("...named as env", drift_row(lines)[1].startswith("fz: env (2 on disk, 2 from forge)"), True)
+
+sandbox.cleanup(bool(failures))
+for f in failures:
+    print("FAIL", f)
+print("%d failure(s)" % len(failures))
+sys.exit(1 if failures else 0)

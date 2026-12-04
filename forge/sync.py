@@ -36,6 +36,7 @@ Invariants (from a split-brain bug):
     claude-mem itself (thedotmack) was retired; RETIRED_MEMORY refuses a project
     that still grants it.
 """
+import collections
 import contextlib
 import os
 import subprocess
@@ -126,6 +127,39 @@ def with_forge_deny(prof, rules):
     have = cur.get("deny")
     cur["deny"] = list(dict.fromkeys((have if isinstance(have, list) else []) + rules))
     return dict(prof, permissions=cur)
+
+
+# What skills.write_settings_local is handed for one project (its `prof`, `project_hooks` and `framework` arguments),
+# with the framework's plan and permissions step and the `deny` rules on forge, whose lines the generator prints after the file.
+Inputs = collections.namedtuple("Inputs", "prof hooks framework fw fp denied")
+
+
+def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
+    """The Inputs of project `name` (its project file `pf`, its registry servers `sel`), or the lines that stop it:
+    then nothing is written for the project. The one place the arguments of skills.settings_document are put
+    together, for the generator and for the doctor's frozen drift row alike. `prof` gets memory.derive_lite_env's
+    env in place, and its store directory is made only under ctx.apply."""
+    # Memory invariant is checked BEFORE any write for this project. Unlike a secret error
+    # (which only blocks ~/.claude.json and still lets skill trimming through), a memory
+    # mismatch must also block settings.local.json -- that file is where the capture env
+    # lands, so writing it while inconsistent is precisely the failure being prevented.
+    mem_errs = memory.invariant(ctx, prof, pf)
+    if mem_errs:
+        return "   ! memory INVARIANT VIOLATED -- no writes for this project:\n" + "".join("     - %s\n" % e for e in mem_errs)
+
+    # What the framework step wants of this project, decided before anything is written: a permissions list that
+    # fails its lint writes nothing for the project (framework.permissions), as the memory invariant above.
+    fw = framework.plan(prof, name)
+    fp = framework.permissions(prof, fw, os.path.join(CFG, framework.PERMISSIONS_FILE))
+    if fp.errors:
+        return "\n".join(fp.errors) + "\n"
+
+    denied, deny_error = forge_deny(name, prof)
+    if deny_error:
+        return deny_error + "\n"
+    return Inputs(with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp), sel, registry),
+                                  denied),
+                  hooks.project_hooks(prof), fw if fw.on else None, fw, fp, denied)
 
 
 def _deny_lines(prof, rules):
@@ -283,30 +317,11 @@ def _run(argv, rule):
             print("   ! no project_path -- nothing written for this project\n")
             continue
 
-        # Memory invariant is checked BEFORE any write for this project. Unlike a secret error
-        # (which only blocks ~/.claude.json and still lets skill trimming through), a memory
-        # mismatch must also block settings.local.json -- that file is where the capture env
-        # lands, so writing it while inconsistent is precisely the failure being prevented.
-        mem_errs = memory.invariant(ctx, prof, pf)
-        if mem_errs:
-            print("   ! memory INVARIANT VIOLATED -- no writes for this project:")
-            for e in mem_errs:
-                print("     - " + e)
-            print()
+        inputs = settings_inputs(ctx, name, prof, pf, sel, registry, secrets)
+        if isinstance(inputs, str):
+            print(inputs)
             continue
-
-        # What the framework step wants of this project, decided before anything is written: a permissions list that
-        # fails its lint writes nothing for the project (framework.permissions), as the memory invariant above.
-        fw = framework.plan(prof, name)
-        fp = framework.permissions(prof, fw, os.path.join(CFG, framework.PERMISSIONS_FILE))
-        if fp.errors:
-            print("\n".join(fp.errors) + "\n")
-            continue
-
-        denied, deny_error = forge_deny(name, prof)
-        if deny_error:
-            print(deny_error + "\n")
-            continue
+        fw, fp, denied = inputs.fw, inputs.fp, inputs.denied
         deny_lines = _deny_lines(prof, denied)
 
         cj.project(prof, sel, registry, secrets, errors)
@@ -318,9 +333,7 @@ def _run(argv, rule):
         # marketplace, LINEAR_API_KEY, its permissions); the framework's own lines come after.
         settings_ok = True
         try:
-            ov = skills.write_settings_local(
-                ctx, with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp), sel, registry), denied),
-                secrets, env_errors, hooks.project_hooks(prof), fw if fw.on else None)
+            ov = skills.write_settings_local(ctx, inputs.prof, secrets, env_errors, inputs.hooks, inputs.framework)
         except lib.Unreadable as e:
             ov, settings_ok = _unreadable(e), False
         if ov:
