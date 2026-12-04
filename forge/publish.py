@@ -71,11 +71,13 @@ PRIVATE_NETS = [ipaddress.IPv4Network(n) for n in ((10 << 24, 8), ((172 << 24) |
 # Every quantifier that can meet a long line is bounded: a minified file is one line of megabytes.
 # A user name starts with a letter, a digit or an underscore: `/home/.claude` is a toy path, not a person.
 HOME_RE = re.compile(r"/(?:home|Users)/([A-Za-z0-9_][A-Za-z0-9._-]{0,63})")
+# Drive-letter Windows home paths match case-insensitively; Unix `/users/` stays excluded to avoid REST URL false positives.
+WIN_HOME_RE = re.compile(r"[A-Za-z]:\\(?:Users|home)\\([A-Za-z0-9_][A-Za-z0-9._-]{0,63})", re.IGNORECASE)
 # The local part must hold a letter or digit: a bare "-" (a diff marker) before @functools.lru_cache is a decorator, not an address.
 EMAIL_RE = re.compile(r"(?=[A-Za-z0-9._%+-]{0,63}[A-Za-z0-9])[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24})")
 IPV4_RE = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)")
-TAILNET_RE = re.compile(r"[A-Za-z0-9.-]{0,253}\.ts\.net(?![A-Za-z0-9-])")
-KEY_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
+TAILNET_RE = re.compile(r"[A-Za-z0-9.-]{0,253}\.ts\.net(?![A-Za-z0-9-])", re.IGNORECASE)
+KEY_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 # Exact technical tokens the private list does not apply to: one string a file format requires, with the
 # reason. The token is taken out of the line, case-sensitively and only where it stands alone (not inside a
 # longer word or name), before the private list runs; the same word anywhere else is still a hit, and the
@@ -93,9 +95,14 @@ class CheckError(Exception):
 def public_hits(line):
     """[(rule, matched text)] for one line, by the public list."""
     out = []
+    low = line.lower()
     if "/home/" in line or "/Users/" in line:
         for m in HOME_RE.finditer(line):
             if m.group(1) not in HOME_OK:
+                out.append(("home path", m.group(0)))
+    if "\\users\\" in low or "\\home\\" in low:
+        for m in WIN_HOME_RE.finditer(line):
+            if m.group(1).lower() not in HOME_OK:
                 out.append(("home path", m.group(0)))
     if "@" in line:
         for m in EMAIL_RE.finditer(line):
@@ -110,10 +117,10 @@ def public_hits(line):
                 continue
             if any(ip in net for net in PRIVATE_NETS):
                 out.append(("private ip", m.group(0)))
-    if "ts.net" in line:
+    if "ts.net" in low:
         for m in TAILNET_RE.finditer(line):
             out.append(("tailnet host", m.group(0)))
-    if "PRIVATE KEY-----" in line:
+    if "PRIVATE KEY" in line:
         for m in KEY_RE.finditer(line):
             out.append(("private key", m.group(0)))
     return out
