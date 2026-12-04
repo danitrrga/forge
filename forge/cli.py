@@ -202,7 +202,7 @@ def frozen_drift(only=None):
         if not prof.get("project_path") or not os.path.isdir(prof["project_path"]):
             unread.append(name)
             continue
-        slp = lib.local_settings(prof["project_path"])
+        slp = os.path.join(prof["project_path"], ".claude", "settings.local.json")
         try:
             disk = lib.read_owned(slp)
             wanted = settings_forge_would_write(name, prof, registry, secrets)
@@ -357,7 +357,7 @@ def guard_hook_entries(hooks, script):
 def settings_guard_entries(prof, script):
     """The guard entries of the project's settings.local.json: (path, entries, None), the
     entries as guard_hook_entries lists them, or (path, None, why) when the file cannot be read."""
-    slp = lib.local_settings(prof["project_path"])
+    slp = os.path.join(prof["project_path"], ".claude", "settings.local.json")
     try:
         with open(slp, encoding="utf-8") as fh:
             return slp, guard_hook_entries(json.load(fh).get("hooks"), script), None

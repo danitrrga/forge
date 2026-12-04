@@ -32,7 +32,7 @@ def plugin_universe():
 
 def _user_plugins():
     """~/.claude/settings.json's enabledPlugins, {plugin: on}; {} when it has none."""
-    return lib.read_json(lib.user_settings()).get("enabledPlugins") or {}
+    return lib.read_json(os.path.join(lib.HOME, ".claude", "settings.json")).get("enabledPlugins") or {}
 
 
 def _repo_root(path):
@@ -374,7 +374,7 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     # them. Listing them one by one would go stale the moment a new skill is authored here.
     all_skills = "*" in skills_keep
     ppath = prof["project_path"]
-    slp = lib.local_settings(ppath)
+    slp = os.path.join(ppath, ".claude", "settings.local.json")
     prof_env = prof.get("env")
     refs = {k: v for k, v in prof_env.items() if isinstance(v, str) and mcp.VARRE.match(v)} if prof_env else {}
     got = mcp.resolve_secrets(refs, secrets or {}, [], "") if refs else {}
@@ -383,7 +383,7 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
         # lib.write_text replaces a link's target, so a planted settings.local.json link, or a
         # .claude that is one, would send the resolved secrets wherever it points (write_codex_project_mcp).
         where = os.path.realpath(slp)
-        if where != lib.local_settings(os.path.realpath(ppath)):
+        if where != os.path.join(os.path.realpath(ppath), ".claude", "settings.local.json"):
             return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
     declared = (trim or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
                 or prof.get("worktree_guard") or prof.get("mcpjson_approved") is not None or prof.get("mcpjson_disabled") is not None

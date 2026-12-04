@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The small helpers of forge/lib.py that replaced copies of the same few lines in several components: json_or_error (open
 as UTF-8, json.load, and the OSError or ValueError handed back for the caller to word), load_module (a file of hooks/ or
-scripts/ loaded by path), user_settings and local_settings (the two settings.json paths), unreadable_projects (the names
+scripts/ loaded by path), unreadable_projects (the names
 lib.projects left out, with why). Each copy they replaced behaved the same: the sync fixture's --compare and the suites'
 counts are the evidence that nothing changed; this suite pins the helpers themselves.
 
@@ -9,8 +9,7 @@ Written before the helpers existed and seen failing on master: "AttributeError: 
 'json_or_error'". The controls, each seen failing on a mutated lib.py: a json_or_error catching Exception, "json_or_error(None)
 (a caller's bug, not an unreadable file) = (None, TypeError('expected str, bytes or os.PathLike object, not NoneType')),
 want 'raised TypeError'"; one reading latin-1, "json_or_error of a file that is not UTF-8 = (..., 'NoneType'), want (None,
-'UnicodeDecodeError')"; a user_settings on a HOME frozen at import, "user_settings reads HOME when called = '<the real
-HOME>/.claude/settings.json', want '<tmp>/home/.claude/settings.json'"."""
+'UnicodeDecodeError')"."""
 import os
 import sys
 import tempfile
@@ -58,16 +57,6 @@ def cases(tmp):
     want("load_module runs the file", (a.__name__, a.VALUE, a.LOADS), ("forge_toy_a", "toy", [1]))
     want("load_module loads afresh on every call (a caller that wants one copy caches it)", a is b, False)
     want("load_module puts nothing in sys.modules", "forge_toy_a" in sys.modules, False)
-
-    real_home = lib.HOME
-    try:
-        lib.HOME = os.path.join(tmp, "home")
-        want("user_settings reads HOME when called", lib.user_settings(), os.path.join(tmp, "home", ".claude", "settings.json"))
-    finally:
-        lib.HOME = real_home
-    want("user_settings under another home", lib.user_settings("/elsewhere"), os.path.join("/elsewhere", ".claude", "settings.json"))
-    want("local_settings", lib.local_settings("/p/app"), os.path.join("/p/app", ".claude", "settings.local.json"))
-    want("local_settings of an empty project_path", lib.local_settings(""), os.path.join(".claude", "settings.local.json"))
 
     want("unreadable_projects", lib.unreadable_projects([("a.claude.json", "why a"), ("b.c.claude.json", "why b")]),
          {"a": "why a", "b.c": "why b"})

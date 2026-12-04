@@ -405,7 +405,7 @@ def check_one_backend(projects: list, unreadable: list, armed: bool) -> None:
 
 def check_project(name: str, prof: dict) -> None:
     ppath = prof.get("project_path", "")
-    settings_path = lib.local_settings(ppath)
+    settings_path = os.path.join(ppath, ".claude", "settings.local.json")
     try:
         settings_local = lib.read_owned(settings_path)
     except lib.Unreadable as e:

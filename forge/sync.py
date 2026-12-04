@@ -164,7 +164,7 @@ def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
 
 def _deny_lines(prof, rules):
     """The `+ deny` lines for the rules the project's settings.local.json does not hold yet."""
-    cur = lib.read_json(lib.local_settings(prof["project_path"]), quiet=True)
+    cur = lib.read_json(os.path.join(prof["project_path"], ".claude", "settings.local.json"), quiet=True)
     cur = cur.get("permissions") if isinstance(cur, dict) else None
     have = cur.get("deny") if isinstance(cur, dict) and isinstance(cur.get("deny"), list) else []
     return ["  + deny %s  (%s)" % (r, FORGE_DENY_WHY) for r in rules if r not in have]

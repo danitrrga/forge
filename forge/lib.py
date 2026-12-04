@@ -432,16 +432,6 @@ def load_module(name, path):
     return mod
 
 
-def user_settings(home=None):
-    """~/.claude/settings.json under `home`, HOME when None (read when called: the tests patch it)."""
-    return os.path.join(HOME if home is None else home, ".claude", "settings.json")
-
-
-def local_settings(project_path):
-    """The settings.local.json of the project at `project_path`."""
-    return os.path.join(project_path, ".claude", "settings.local.json")
-
-
 def unreadable_projects(skipped):
     """{project name: why} of the (file name, why) pairs projects() appended to `skipped`."""
     return {f[:-len(".claude.json")]: why for f, why in skipped}
@@ -959,7 +949,7 @@ def installed_root(home=None):
     fixed by hand -- which costs nothing forge could do anyway, since the generator already
     refuses to rewrite a settings.json it cannot parse (read_owned). A fresh machine is unaffected:
     it has no file, or one without the entry."""
-    settings = user_settings(home)
+    settings = os.path.join(HOME if home is None else home, ".claude", "settings.json")
     try:
         doc = read_owned(settings, missing=None)
     except Unreadable as e:  # each case keeps the text it had before read_owned
