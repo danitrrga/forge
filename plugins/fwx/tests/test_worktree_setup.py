@@ -445,46 +445,38 @@ def case_detached_child(R, S):
 
 
 def case_interrupted(R, S):
-    """A setup cut by a signal kills what it started. `fwx wave run` turns SIGTERM and SIGHUP into KeyboardInterrupt (execute/run.py), which
-    reaches the setup inside its wait for the command; the command's process group must die then too, not run on with no one waiting for it.
+    """A setup cut by SIGTERM or SIGHUP kills what it started. `fwx wave setup` and `fwx base` are processes of their own, where both signals
+    keep their default action: Python dies on the spot, and the command's process group (a session of its own) runs on with no one waiting
+    for it. The setup turns them into KeyboardInterrupt while its commands run, so its cleanup kills the group.
 
-    Red before the fix (no `finally` in `_run_one`):
-      FAIL: interrupted: no process is left (pid N)
+    Red on the first fix (a `finally` in `_run_one`, no handler; the signal killed fwx before it ran):
+      FAIL: interrupted by SIGTERM: no process is left (pid N)
     """
-    ws = _load_ws(R, S)
-    if ws is None:
-        return
     import signal
-    import threading
-    sc = Scene()
-    pidfile = os.path.join(helpers.mkdtemp("fwx-pids-"), "s.pid")
-
-    def on_term(signum, frame):
-        raise KeyboardInterrupt
-
-    def send():
-        for _ in range(100):
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        name = signal.Signals(sig).name
+        pidfile = os.path.join(helpers.mkdtemp("fwx-pids-"), "s.pid")
+        sc = Scene(setup=["sleep 300 & echo $! > %s; wait" % pidfile])
+        p = subprocess.Popen([sys.executable, os.path.join(R.root, "bin", "fwx"), "wave", "setup"], cwd=sc.wt, env=helpers.clean_env(**sc.env),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(200):
             if os.path.exists(pidfile) and open(pidfile).read().strip():
                 break
             time.sleep(0.05)
-        os.kill(os.getpid(), signal.SIGTERM)
-
-    old = signal.signal(signal.SIGTERM, on_term)
-    try:
-        threading.Thread(target=send, daemon=True).start()
-        ws.run(sc.wt, ["sleep 300 & echo $! > %s; wait" % pidfile], timeout=60)
-        S.ok("interrupted: the interrupt reaches the caller", False, "it returned")
-    except KeyboardInterrupt:
-        S.ok("interrupted: the interrupt reaches the caller", True)
-    finally:
-        signal.signal(signal.SIGTERM, old)
-    pid = int(open(pidfile).read().strip()) if os.path.exists(pidfile) else None
-    S.ok("interrupted: its pid was written", pid is not None)
-    gone = pid is not None and _gone(pid)
-    if not gone and pid:
-        helpers.deliberate_kill("test_worktree_setup")
-        os.kill(pid, 9)
-    S.ok("interrupted: no process is left (pid %s)" % pid, gone)
+        p.send_signal(sig)
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            helpers.deliberate_kill("test_worktree_setup")
+            p.kill()
+            p.wait()
+        pid = int(open(pidfile).read().strip()) if os.path.exists(pidfile) and open(pidfile).read().strip() else None
+        S.ok("interrupted by %s: its pid was written" % name, pid is not None)
+        gone = pid is not None and _gone(pid)
+        if not gone and pid:
+            helpers.deliberate_kill("test_worktree_setup")
+            os.kill(pid, 9)
+        S.ok("interrupted by %s: no process is left (pid %s)" % (name, pid), gone)
 
 
 def case_log_cap(R, S):
