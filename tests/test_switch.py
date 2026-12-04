@@ -59,7 +59,26 @@ other scenario above is a plain check that was seen failing first:
   f  a launcher that does not look at the pid   -> "request of session 1 relaunched launcher 2"
   i  tool lists left out of the carried options -> "i: --disallowedTools keeps all its values"
   i  the carried options dropped from the second switch on -> "i: a second switch carries the options again"
-"""
+  o  a named launcher that keeps the outer session's variables -> "o: a named launcher ..."
+  h  a watch that never fires                   -> "h: SIGTERM: the switch did not end claude with TERM ... the case looked at nothing"
+  k  a loop that never kills                    -> "k: a claude that ignores TERM was not killed: the launcher took 10.2 s with KILL_AFTER 1 ..."
+
+The red of the external review's round (cases against 4c5e2de): "m: ... (2, 'toy-b', 'toy-b.json'), want (2, 'late', 'late.json')", "n: ... (1, []),
+want (2, 'list')", "o: ... (1, 'outer-session', '4242'), want (1, None, None)", "p: --resume ID: relaunch missing: 1 run(s), want 2". Case l cannot be
+red against 4c5e2de: its launcher looked the profile up in the project as it was at the start, so only the new lookup reaches the failing
+build; its control (the narrow `except` back, now cut) printed "l: a failure that is no ProfileError ...: (1, [], []), want (2, 'list', True)".
+The four test findings: a ("a: a list outside any session: exit 0 and the profiles: (2, []), want (0, ['code', 'list', 'toy-b'])" when that list
+exits 2), f part B (a fake that dies before writing: "f: both foreign requests were written, as meant: [], want [...]", "f: both launchers
+exit 0: (1, 0), want (0, 0)"), h and the second relaunch (controls above). The base head also failed `control f` intermittently: the
+peer file was read half written.
+
+The red of the fix round (the cases h, i and j against b56990f): "SIGTERM to the launcher during a switch: claude was started again:
+2 run(s), want 1", "i: --model keeps its value: None, want haiku", "j: -p: ... (0, 0, False, ...), want (2, 1, True, '')". Case f's part B
+had read the info file of part A's launcher 2 (gone) as its peer; it has a file of its own now.
+
+The red before forge switch existed (the plan's cases against master at 14a340f, `switch` not a subcommand):
+  "FAIL b: relaunch missing: 1 run(s), want 2", "FAIL d: exit of a switch outside a session: 2, ... invalid choice: 'switch'"
+  (an argparse exit 2 that passes the exit code by accident, so each d/e case also checks the message and the files)."""
 import json
 import os
 import signal
@@ -713,6 +732,10 @@ CONTROLS = (
     ("i", "forge/launch.py", "argv = flags + list(carry) + [\"--resume\", _resume_id(req, sid)]",
      "argv = flags + list(carry) + [\"--resume\", _resume_id(req, sid)]\n        carry = ()", "i: a second switch carries the options again"),
     ("f", "forge/profiles.py", "req[\"launcher_pid\"] != pid", "False", "relaunched launcher 2"),
+    ("o", "forge/launch.py", "    # not a session of a profile launcher, so not the switchable one it may run inside: a `forge switch` from here would restart that one\n    for var in (",
+     "    for var in () and (", "o: a named launcher"),
+    ("h", "forge/launch.py", "watch=watch, stopped=stopped)", "watch=lambda: False, stopped=stopped)", "the case looked at nothing"),
+    ("k", "forge/launch.py", "child.kill()", "pass", "was not killed", (KILL_1S,)),
 )
 
 

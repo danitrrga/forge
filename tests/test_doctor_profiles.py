@@ -228,6 +228,11 @@ def main():
                                    ("child, project", "noof", False), ("forge doctor noof", "noof", True)):
             lvl, det, out = row(e, only, whole)
             check("6: offered {} is a FAIL (%s)" % label, lvl == "FAIL" and "0 profile(s)" in det, "got %s %r" % (lvl, det))
+        anchor = '        for profile in prof["profiles"]["offered"]:  # the profiles looked at\n'
+        f = world(["good"], mutate=("forge/profiles.py", anchor, "        for profile in []:  # the profiles looked at\n"))
+        lvl, det, out = row(f, None, False)
+        check("6: a loop that looks at nothing, in a project with two profiles, is a FAIL", lvl == "FAIL" and "0 profile(s)" in det,
+              "got %s %r" % (lvl, det))
     finally:
         sandbox.cleanup()
     if failures:

@@ -22,7 +22,8 @@ Seen red before the code existed (python3 tests/test_wave_review.py: `review` an
 them as the summary's first word and exited 2 with its usage):
   FAIL: wave review: exit: got (2, ...), want (0, '')
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the report path checks, the protected-path rows and the default-branch gate): the mutants named below that are no longer in the table
+(The owner cut the inline mutants to security and data-loss invariants (kept: the report path checks, the protected-path rows and the default-branch gate; and, restored
+after review, the security review asked for, and a review that looked at nothing): the mutants named below that are no longer in the table
 were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/, lib/ and data/ with one line of the code changed (`MUTANTS` below, each `old` must be in
 its file exactly once) and must fail with the text in `MUTANTS`. The one the task predicted, the verifier on any item as at d348f8d
@@ -775,11 +776,19 @@ CASES = [case_review, case_default_merge, case_security, case_small_plan, case_t
 V_ = "lib/fwx/execute/review.py"
 W_ = "lib/fwx/commands/wave.py"
 MUTANTS = [
+    ("an empty looked_at is a review", case_misses, V_, ' or not rep["looked_at"]', "",
+     "a report where looked_at is empty relaunches"),
+    ("looked_at=0 on the line is read", case_misses, V_, "    if int(m.group(2)) == 0:\n        return None, None\n", "    if False:\n        return None, None\n",
+     "looked_at=0 on the line is not read"),
     ("any path that names a report is read", case_misses, V_, 'if not ("/" + path).endswith(_tail(run, unit)) or ".." in path.split("/"):\n        return None\n',
      'if ".." in path.split("/"):\n        return None\n',
      "the report of another unit is not read"),
     ("a path that climbs is read", case_misses, V_, '.endswith(_tail(run, unit)) or ".." in path.split("/"):\n        return None\n', '.endswith(_tail(run, unit)):\n        return None\n',
      "a path that climbs out of the folder is not read"),
+    ("`--security` does nothing", case_security, V_, '(["--security"] if security else [])', "[]",
+     "--security launches the security reviewer too"),
+    ("the post-mortem's security_review does nothing", case_security, V_, " + asked + ", " + [] + ",
+     "the post-mortem's security_review launches the security reviewer"),
     ("a protected path asks for no security review", case_security, V_, '(["the last final merge named a protected path"] if protected else [])', "[]",
      "a protected path of the last final merge launches the security reviewer"),
     ("the review reads the default branch's edits as the part's", case_default_merge, V_, "only = own if own !=", "only = None if True or own !=",

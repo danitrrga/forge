@@ -189,15 +189,6 @@ def check_edges(s):
     s.eq("lint: the toy passes the model lint named on the command line", r.returncode, 0)
 
 
-# (what is wrong with the stub, text in its source, text instead, the check that must go red)
-def check_controls(s):
-    if not s.ok("controls: the stub exists", os.path.exists(STUB)):
-        return
-    check_stub_good = helpers.Suite()
-    check_stub(STUB, check_stub_good)
-    s.eq("control: the real stub is green under the same checks", check_stub_good.fails, [])
-
-
 def check_no_node(s):
     """The test run with a PATH that holds no node: NOT RUN, NOT ARMED and 77; with node on it, the same run is armed."""
     fake = helpers.mkdtemp("fwx-fakepath-")
@@ -220,8 +211,7 @@ def main():
     check_stub(STUB, s)
     check_edges(s)
     check_runaway(STUB, s)
-    if not os.environ.get("FWX_STUB_NESTED"):  # the controls and the PATH run call this file again
-        check_controls(s)
+    if not os.environ.get("FWX_STUB_NESTED"):  # the PATH run calls this file again
         check_no_node(s)
     s.done()
 

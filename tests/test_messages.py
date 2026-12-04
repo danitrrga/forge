@@ -54,9 +54,10 @@ sweep (52 refusals now; the other `forge list` refusals, a name that cannot be o
 (Against 41bd475, the base of the pull request, the first round of this file saw 48 FAIL lines and the refusal of `forge switch` where it
 now opens a terminal.)
 Negative controls (CONTROLS: an engine copy with one line broken, the same scenario; the first message each printed, FORGE_MESSAGES_SHOW=1).
-Only the two that guard a session or its record are kept (the owner cut inline mutants to security and data-loss invariants); the
-wording and the other fork cases stay as plain checks of the scenarios:
+Only the three that guard a session, its record or its credentials are kept (the owner cut inline mutants to security and data-loss
+invariants); the wording and the other fork cases stay as plain checks of the scenarios:
   fork    a switch that signals the session (CLAUDE_PID)    -> "killed a session it did not launch: the session's process ended (-15)"
+  fork    one session name left in the environment          -> "fork: none of the session's variables reach the terminal: ['CLAUDE_CODE_MESSAGING_TOKEN'], want []"
   record  a fork with an id of the user's recorded under the original's -> "the record of the original session was overwritten: by a fork that gave its own --session-id, or one of -c or a title"
 """
 import json
@@ -612,6 +613,7 @@ CONTROLS = (
     ("fork", "forge/launch.py", "    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}",
      "    os.kill(int(os.environ['CLAUDE_PID']), 15)\n    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}",
      "killed a session it did not launch", {}),
+    ("fork", "forge/launch.py", '"CLAUDE_CODE_MESSAGING_TOKEN", "FORGE_SESSION"', '"FORGE_SESSION"', "none of the session's variables reach the terminal", {}),
     ("record", "forge/launch.py", "else None if forks(args) else resumes", "else resumes", "the record of the original session was overwritten", {}),
 )
 SCENARIOS = {"sweep": scenario_sweep, "fork": scenario_fork, "record": scenario_record, "inplace": scenario_inplace,

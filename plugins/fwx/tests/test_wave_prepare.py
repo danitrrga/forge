@@ -17,7 +17,8 @@ Red before `--from gate` existed (3.4 align):
 Red before `fwx scratch new` existed (3.4 U8 fix, F2; `case_scratch`):
   FAIL: scratch: exit, stderr: got (2, 'usage: fwx wave <prepare|check-base|integrate|fix-round|revert|cleanup|summary> ...\n'), want (0, '')
   FAIL: scratch: with a report and a TMPDIR file in it the worktree is clean: got '?? .fwx-agent/\n', want ''
-(The owner cut the inline mutants to security and data-loss invariants (kept: the default-branch, protected-path and fresh-checkout cleanliness rows): the mutants named below that are no longer in the table
+(The owner cut the inline mutants to security and data-loss invariants (kept: the default-branch, protected-path and fresh-checkout cleanliness rows; and, restored
+after review, the main checkout and reflog guards of check-base, the security_review triggers, and the red-base and CI fail-opens): the mutants named below that are no longer in the table
 were seen red when written and are cut; their cases stay as plain checks.)
 Controls added: the folder not ignored, the folder under `.git`.
 
@@ -1065,13 +1066,26 @@ CASES = [case_base, case_models, case_clash, case_red_base, case_ignored, case_d
 # whose `old` has gone is an error, never a silent pass.
 P, B, CG = "lib/fwx/execute/prepare.py", "lib/fwx/execute/base.py", "lib/fwx/core/ci_gate.py"  # CG: where the base check of CI lives (09.6 T64)
 MUTANTS = [
+    ("red base not run", case_red_base, P, "results = [verify.run_check(c, top, timeout) for c in recipe]", "results = []",
+     "prepare exit 0 on a red base"),
+    ("CI: gh's exit status ignored", case_base_ci, CG, "if r.returncode != 0:", "if False:",
+     "ci not used, gh exits non-zero, even after printing success: the checks run here"),
     ("default branch allowed", case_default_branch, P, "if branch in _defaults(top, cfg):", "if False:", "the refusal names the default branch"),
+    ("a normal plan may skip the postmortem", case_small_plan, P, 'if data["size"]["tag"] != "small":', "if False:",
+     "normal, no postmortem, with security_review: exit"),
+    ("a missing security_review defaults to false", case_small_plan, P, 'if "security_review" not in data:',
+     'if data.setdefault("security_review", False) is None:', "small, no postmortem, no security_review: exit"),
+    ("the planner's security_review ignored", case_small_plan, P, 'why = ["plan.md security_review is true"] if data["security_review"] else []',
+     "why = []", "small: security_review true on a file no glob protects"),
     ("a protected path does not force the review", case_small_plan, P, "        if hit:\n", "        if False:\n",
      "small: a protected path forces the review"),
     ("fresh: no cleanliness check", case_check_base_moves_fresh, B, 'if not branch or out(top, "status", "--porcelain", "--untracked-files=normal") != "":', "if not branch:",
      "moves-fresh: a modified file: exit 0, want 42"),
+    ("fresh: no reflog check", case_check_base_moves_fresh, B, 'return len(log.splitlines()) == 1 and log.startswith("branch: Created from")',
+     "return True", "moves-fresh: a commit of its own: exit 0, want 42"),
     ("fresh: default branch allowed", case_check_base_moves_fresh, B, "if branch in default:", "if False:",
      "moves-fresh: the default branch's name: exit 0, want 42"),
+    ("check-base in the main checkout", case_check_base, B, "if not linked(top):", "if False:", "the main checkout: exit 0, want 42"),
 ]
 
 

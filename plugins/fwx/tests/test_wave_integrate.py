@@ -41,7 +41,8 @@ The controls of that case, first FAIL of each (the retry's item, a pass counted 
 Red before the gate ignored what the default branch brought (case_integrate_default_merge):
   FAIL: default merge: master's CI and protected edits are not the part's: got (['The pull request edits CI workflows (.github/workflows/ci.yml).'], ['.github/workflows/ci.yml', 'src/secret/k.py']), want ([], [])
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the default-branch gate and the cleanup that must not delete a live run's worktrees): the mutants named below that are no longer in the table
+(The owner cut the inline mutants to security and data-loss invariants (kept: the default-branch gate and the cleanup that must not delete a live run's worktrees; and,
+restored after review, a live agent seen as stale and a summary that ignores a red exit): the mutants named below that are no longer in the table
 were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/ and lib/ with one line of the code changed (`MUTANTS` below, each `old` must be in
 its file exactly once), and must fail with the text in `MUTANTS`; the good code passes first (138 checks, 170 with the controls).
@@ -1295,6 +1296,7 @@ C = "lib/fwx/execute/cleanup.py"
 W = "lib/fwx/commands/wave.py"
 LIVE = 'return "live" if alive(pid, start) else "stale"'
 MUTANTS = [
+    ("liveness never sees a live agent", case_integrate_lock, C, LIVE, 'return "stale"', "merged a locked worktree"),
     ("the gate reads the default branch's edits as the part's", case_integrate_default_merge, I, "names &= _diff_names(top, mb, to)", "pass",
      "default merge: master's CI and protected edits are not the part's"),
     ("cleanup deletes by prefix", case_cleanup, C, "return bool(owned) or branch in recorded", 'return branch.startswith("worktree-")',
@@ -1302,6 +1304,8 @@ MUTANTS = [
     ("cleanup without /proc runs on", case_cleanup_no_proc, C, "if not os.path.isdir(PROC):", "if False:", "cleanup, no /proc: exit"),
     ("cleanup takes a live run's worktrees", case_cleanup_live_run, C, 'if st.get("state") == "active" and', 'if False and', "live run: exit"),
     ("cleanup refuses its own driver", case_cleanup_live_run, C, "and pid != os.getpid()", "and True", "driver: its own end-of-run cleanup still removes"),
+    ("summary ignores the exit of the evidence", case_summary, I, 'gate = "pass" if rc == "0" and sha == head and not why else "fail"', 'gate = "pass" if sha == head and not why else "fail"',
+     "red evidence: gate"),
 ]
 
 

@@ -36,6 +36,17 @@ The fix round (review of the pull request) was written first and run against for
 "FAIL 11: --permission-mode 'bypassPermissions': ...: (0, {'argv': [...", "FAIL 10: --timeout: ...: (2, '', 3, True, False, True), want
 (124, ...)", "FAIL 10: INT sent to forge run is passed on to the child ...: (False, None), want (True, 130)", "FAIL 10: forge run killed with
 SIGKILL: the child does not outlive it: False, want True", "FAIL 11: the child's FORGE_RUN_DEPTH is 1 when the caller has none: None, want 1".
+The cases that already passed (the weak ones the review named) were each seen failing on a one-line change of the engine (those mutants
+are cut, but for add-dir, tools-all and any-mode above; the cases stay):
+  the no-`result` branch removed  -> "FAIL 3: a result document with no `result` text: ...: (1, '', False, False, True), want (1, '', True, True, False)"
+  the non-zero exit branch removed -> "FAIL 3: a good document and a non-zero exit: ...: (3, 'the answer\n', False), want (3, '', True)"
+  the prompt encoded with os.fsencode -> "FAIL 11: a prompt that is not UTF-8 (a Latin-1 byte): ...: (0, {'argv': ..."
+  an empty --model accepted       -> "FAIL 11: an empty --model '': ...: (0, {'argv': ..."
+  no depth limit                  -> "FAIL 11: FORGE_RUN_DEPTH='2': refused ...: (0, {'argv': ..."
+  the child's depth not counted up -> "FAIL 11: the child's FORGE_RUN_DEPTH is 1 when the caller has none: 0, want 1"
+  the record without `print`      -> "FAIL 9: forge switch in a finished forge run session is refused because it was started with -p ...: (0, False, ['<sid>.json']), want (2, True, False)"
+  --timeout not applied           -> "FAIL 10: --timeout: ...: (0, 'the answer\n', 1, False, False, False), want (124, '', 1, True, False, True)"
+  no KILL after KILL_AFTER        -> "FAIL 10: a child that ignores TERM is killed KILL_AFTER later: ...: (124, False, False), want (124, False, True)"
 The external review's round (head d74e26b) was written first and run against forge/run.py and forge/launch.py as they were: 7 FAIL lines:
 "FAIL 10: a helper of the child's group that ignores TERM is killed too ...: (124, True, True, False, True), want (124, True, True, True, True)",
 "FAIL 10: a child that ends after --timeout but between two looks: ...: (0, 'the answer\n'), want (124, '')",
@@ -44,8 +55,7 @@ The external review's round (head d74e26b) was written first and run against for
 "FAIL 3: is_error with a `result` that is a list: ...: (1, '', False, True), want (1, '', True, False)" (a TypeError),
 "FAIL 3: --json with output that is no result: ...: (1, 'not json at all', True), want (1, '', True)",
 "FAIL 11: FORGE_RUN_DEPTH='999999999999': ...: (1, None, True, 10, False), want (2, None, True, 1, True)" (5000 digits: a ValueError).
-Two cases are weaker or stricter on purpose and
-say so when they cannot run: the `--cwd` that cannot be entered (a process that can enter a mode-000 folder) and the parent-death case
+Two cases are weaker or stricter on purpose and say so when they cannot run: the `--cwd` that cannot be entered (a process that can enter a mode-000 folder) and the parent-death case
 (not Linux) are NOT_ARMED, so the run ends with `NOT RUN, NOT ARMED: <why>` and exit 77, never a pass; before, on a platform without prctl
 the run exited 1 with "FAIL control orphan: the mutant did not fail the case '10: forge run killed' (it failed: [])" (shown with
 sys.platform set to darwin, one mutant: old rc=1, new rc=77; that mutant is cut, the case stays). The timed-out child's checks now require a dump (`d is not None and not alive`).

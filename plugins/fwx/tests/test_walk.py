@@ -14,7 +14,8 @@ Seen red before the command existed (python3 tests/test_walk.py; `fwx walk` was 
   FAIL: up, the base case: stdout is JSON: got <not JSON: ''>, want an object
   (and the same first line for each of the 11 cases of the unit)
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the host and URL boundary, the refused flags and words, the guard bypasses, the pw proxy and offline rules, the screen checks, the path guards): the mutants named below that are no longer in the table
+(The owner cut the inline mutants to security and data-loss invariants (kept: the host and URL boundary, the refused flags and words, the guard bypasses, the pw proxy and offline rules, the screen checks, the path guards; and, restored after review,
+the refused commands and the empty screen list): the mutants named below that are no longer in the table
 were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/ and lib/ with one line of walk.py changed (`MUTANTS`, each `old` is in the file
 exactly once) and must fail with the text shown; the good code passes first (363 checks). The unit's eleven controls, the FAIL
@@ -2905,6 +2906,7 @@ MUTANTS = [
      "ab guard: snapshot --namespace other: exit"),
     ("3 caller's AGENT_BROWSER_ kept", case_ab_guard, 'e = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BROWSER_")}',
      "e = dict(os.environ)", "ab guard: AGENT_BROWSER_PROFILE from the caller is dropped"),
+    ("ab: commands refused", case_ab_commands, 'REFUSED_COMMANDS = (', 'REFUSED_COMMANDS = () and (', "ab commands: inspect: exit 2 naming the word"),
     ("pw: not offline", case_pw, '"npx", "--offline", "--no-install", ', '"npx", "--no-install", ', "pw: offline, no install, the pinned CLI"),
     ("arm-control: any screen", case_arm_control, 'if host_of(screen) not in run["hosts"]:', "if False:", "arm-control: a screen outside the app is refused"),
     ("8 temp capture path allowed", case_hygiene, 'return temp_path_problem(args, run, pw, run["shots"] if pw else run["repo"])', "return None",
@@ -2925,6 +2927,7 @@ MUTANTS = [
     ("check-screens: a redirect off the app is followed", case_check_screens,
      'return super().redirect_request(req, fp, code, msg, headers, newurl) if host in LOCAL or host.endswith(".localhost") else None',
      "return super().redirect_request(req, fp, code, msg, headers, newurl)", "check-screens: a redirect to a host that is not local is not followed: it names the screen"),
+    ("check-screens: an empty list is a pass", case_check_screens, "or not screens or not all(", "or not all(", "check-screens: an empty list: exit 2 and a usage line"),
     ("check-screens: a screen is not quoted", case_check_screens, "got = ask(quote(u, safe=SAFE_URL), app[\"run\"], run[\"repo\"])", "got = ask(u, app[\"run\"], run[\"repo\"])",
      "check-screens: a space and non-ASCII characters are quoted: exit"),
     ("check-screens: every screen through the first app's prefix", case_check_screens_apps, 'got = ask(quote(u, safe=SAFE_URL), app["run"], run["repo"])',

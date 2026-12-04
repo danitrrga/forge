@@ -7,7 +7,8 @@ A question is answered by recorded keys and lines through tests' own driver (a s
 Assertions, each seen failing once: the control of each was a world whose engine copy is mutated in one place; its failure message is
 what is quoted, and the assertion must produce it. Only the controls of the security and data-loss invariants still run on every run
 (CONTROLS: a project's account server never taken by a shorter name, an extras row or a definition edited meanwhile never overwritten,
-`n` at the confirmation never writes, a frozen project never changed); the owner cut the other controls, whose assertions stay as plain checks.
+`n` at the confirmation never writes, a frozen project never changed,
+the rollback done before the lock is released); the owner cut the other controls, whose assertions stay as plain checks.
   - the questions come in the owner's order: profiles, sets, skills, servers, memory, stack.
       control (the servers block moved before the skills block): `order: servers before skills`
   - the same data by flags and by recorded keys and lines writes the same project file and the same forge.json row.
@@ -847,6 +848,13 @@ CONTROLS = [
     ("the own server is always its own", a_own_account_server,
      [(ASK, "    best = max(named, key=len)\n    return None if best == project else best\n",
        "    if project in named:\n        return None\n    return max(named, key=len)\n")], "taken by a shorter name", {}),
+    ("the rollback after the lock", a_lock_through_rollback,
+     [(NEW, "                complete = rollback(steps=undo)  # still", "                complete = True  # still"),
+      (NEW, '    except BaseException as e:\n        if not isinstance(e, Exception):\n            print("! forge new: stopped%s" % end_note(made, complete))\n            raise\n'
+            '        print("! forge new: %s%s" % (e, end_note(made, complete)))\n        return 2 if isinstance(e, TimeoutError) else 1\n    print("start it',
+       '    except BaseException as e:\n        rollback(steps=undo)\n        if not isinstance(e, Exception):\n            raise\n'
+       '        print("! forge new: %s" % e)\n        return 2 if isinstance(e, TimeoutError) else 1\n    print("start it')],
+     "lock released before rollback", {}),
     ("an extras row overwritten", a_extras_row_edited,
      [(NEW, "                if skills_read(doc, key) != skills_read(ctx.draft.start[\"forge\"], key):", "                if False:")],
      "an extras row edited meanwhile", {}),

@@ -16,7 +16,8 @@ Orchestrator steering (`--orchestrator`; case_steer*, case_fake_orca; Orca 1.4.2
   FAIL: unreachable: needs-owner naming the address, exit 3 -> exit 2, got ''
   FAIL: refusals: --plane factory: stderr names the orchestrator: stderr 'usage: fwx wave run ...'
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the forced removal, the settings copy and the sender checks): the mutants named below that are no longer in the table
+(The owner cut the inline mutants to security and data-loss invariants (kept: the forced removal, the settings copy and the sender checks; and, restored after
+review, the worktree made in the part's repo and `wave remove` in the run's checkout): the mutants named below that are no longer in the table
 were seen red when written and are cut; their cases stay as plain checks.)
 Controls, each a copy of lib/ with one line changed (MUTANTS), seen red on the case named:
   the cap read as unlimited:                  FAIL: never more open workers than the cap -> 2 open, cap 1
@@ -1380,7 +1381,8 @@ def case_steer_lines(root, S):
     """Routine `worker_done` mail never reaches the orchestrator (the peek asks for `question,escalation` only and Orca keeps the rest unread); it gets one line per wave's
     merge and one final line sent before the run's terminal is closed; executors are told to `ask`, reviewers are not.
     Seen red before the code: FAIL: lines: the run is done -> got 'usage: fwx wave run ...'
-    Control: the peek types read `question,escalation,worker_done` (MUTANTS): FAIL: routine worker_done never reaches the orchestrator -> ['done T1', ...]"""
+    Control, seen red when written (its MUTANTS row is cut: only security and data-loss mutants are kept): the peek types read
+    `question,escalation,worker_done`: FAIL: routine worker_done never reaches the orchestrator -> ['done T1', ...]"""
     w = world()
     r = w.run("--orchestrator", ORCH, root=root)
     m = line_of(r)
@@ -1427,7 +1429,8 @@ def case_steer_off(root, S):
     no Orca call), on a resumed factory run too. The `off:` checks describe today's behaviour and passed on the old code; the refusals passed on exit code alone there (a usage
     error is exit 2 too), and went red on what they say, seen on the code before `--orchestrator` existed:
       FAIL: refusals: --plane factory: stderr names the orchestrator: stderr 'usage: fwx wave run --part-dir D --plane session|factory ...'
-    Control: the ask line is added whether or not there is an orchestrator (MUTANTS): FAIL: off: no executor is told to ask -> 4 starts"""
+    Control, seen red when written (its MUTANTS row is cut: only security and data-loss mutants are kept): the ask line is added whether
+    or not there is an orchestrator: FAIL: off: no executor is told to ask -> 4 starts"""
     w = world()
     r = w.run(root=root)
     S.eq("off: the run is done", (r.returncode, bool(line_of(r))), (0, True))
@@ -1800,6 +1803,10 @@ MUTANTS = [
      "an executor worktree with unmerged commits stays -> removed"),
     ("the settings copied as they are", case_loop, "lib/fwx/execute/orca.py", "env[\"FORCE_PROMPT_CACHING_5M\"] = \"1\"", "pass",
      "the worker's settings write the cache at 5 minutes -> env has no FORCE_PROMPT_CACHING_5M"),
+    ("a worker's worktree made in the workspace's repo", case_nested, "lib/fwx/execute/run.py", "orca.make_worktree(self.repo,", "orca.make_worktree(self.main,",
+     "nested: the run is done"),
+    ("wave remove in the current folder, not the run's checkout", case_nested, "lib/fwx/commands/wave.py", 'cleanup.cleanup(where if where and os.path.isdir(where) else ".",', 'cleanup.cleanup(".",',
+     "nested: `wave remove` from a worktree of repo b removes repo a's leftover worktree: exit"),
     ("no look at the sender before a worker-start", case_fenced, "lib/fwx/execute/run.py", 'if not orca.terminal_alive(self.st["terminal"]):', "if False:",
      "fenced (plain): the run stops needs-owner naming its closed terminal"),
     ("steer skips sender check when peek_questions fails", case_fenced, "lib/fwx/execute/run.py",

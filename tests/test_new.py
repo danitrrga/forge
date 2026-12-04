@@ -8,7 +8,8 @@ Assertions, each seen failing once (the control of each was a world whose engine
 failure message is what is quoted here, and the assertion must produce it). Only the controls of the security and data-loss
 invariants still run on every run (CONTROLS: a target outside the world or inside the checkout, a non-empty folder or a link
 written into, GIT_DIR, a stray file in HOME, a lost skill_keep.extras row, a stack .gitignore without .env, the registry's
-recovery copy and its restore, a registry entry replaced); the owner cut the other controls, whose assertions stay as plain checks:
+recovery copy and its restore, a registry entry replaced, a registry or forge.json mode lost, a dry-run that writes, two runs
+for one name; and the generic and registration comparisons' own controls); the owner cut the other controls, whose assertions stay as plain checks:
   - no terminal and no --stack: exit 2 naming --stack, nothing created, with and without --apply.
       control (the check ahead of the first write, and the cleanup, taken out):
       `left a partial folder: <W>/projects/demo`
@@ -1445,6 +1446,13 @@ INJECT = (os.path.join("forge", "cli.py"), '        ("framework fields", lambda:
           '        ("toy check", lambda: lib.Result("FAIL", "toy check", "injected failure"), ""),\n')
 
 CONTROLS = [
+    ("a dry-run that goes on", a_dry_run, [(NEW, "if not a.apply:", "if False:")], "dry-run changed the tree"),
+    ("no lock, no second check, two runs for one name", a_two_same_name,
+     [(NEW, "with stopped_means_rollback(), creation_lock():", "with stopped_means_rollback():"),
+      (NEW, "                if why:\n                    return refuse(2, \"another forge new", "                if False:\n                    return refuse(2, \"another forge new"),
+      # the checks sit a second before the first write: both runs are past them when either writes (without it the late one is refused by chance)
+      (NEW, "    ok, why = lib.may_write()", "    time.sleep(1)\n    ok, why = lib.may_write()")],
+     "two runs for one name"),
     ("no lock and no re-read, two names", a_two_names, [(NEW, "with stopped_means_rollback(), creation_lock():", "with stopped_means_rollback():"),
                                                         (NEW, "doc, row = skills_doc(key)  # read again", "pass  # read again")],
      "lost a skill_keep.extras row"),
@@ -1491,6 +1499,13 @@ def main():
             n_checks[0] += 1
         finally:
             w.close()
+        cw = World("g182c", mutate=[(os.path.join("examples", "stacks", "generic", "gitignore"), ".idea/\n", ".idea\n")])
+        try:
+            got = cw.anchors_missing or a_generic_as_182(cw, r.stdout)
+            check("control: a changed generic .gitignore is caught", any("differs from 182's head" in g for g in got), "got %s" % got[:2])
+            print("control %-45s -> %s" % ("generic .gitignore changed", (got[0] if got else "NOT SEEN FAILING")[:110]))
+        finally:
+            cw.close()
     else:
         notrun.append("generic compared with 182's head: revision %s is not in this clone (%s)" % (HEAD_182, r.stderr.strip()[:80]))
 
@@ -1540,6 +1555,13 @@ def main():
             failures.append("registration as master -- %s" % why)
         n_checks[0] += 1
         w.close()
+        # Control: one more key in the project file it writes.
+        cw = World("regc", mutate=[(CLI, "project.update(project=name, project_path=path, writes_tracked_files=bool(a.writes_tracked_files))",
+                                    "project.update(project=name, project_path=path, writes_tracked_files=bool(a.writes_tracked_files), x=1)")])
+        got = cw.anchors_missing or a_registration_as_master(cw, master_cli)
+        check("control: a changed registration is caught", any("differs from master" in g for g in got), "got %s" % got[:2])
+        print("control %-45s -> %s" % ("one more key in the project file", (got[0] if got else "NOT SEEN FAILING")[:110]))
+        cw.close()
     for label, fn, mutate, needle in CONTROLS:
         if fn is a_forge_json_fails and os.geteuid() == 0:
             notrun.append("control '%s': a read-only folder does not stop root" % label)

@@ -22,8 +22,15 @@ Written first and run against fe9246a (the first half, whose `forge config NAME`
 the first "FAIL h: the screen run for toy-d exits 0 -- exit 2, shown 'forge config: nothing to change: give --on TYPE:NAME or --off TYPE:NAME ...'".
 Negative controls, each a text replacement in the world's copy of the engine (World(mutate=...)), run once with `python3 tests/test_configure_screen.py
 mutants` (which is expected to print its FAIL and exit 1). Only the one that guards the owner's files is kept (the owner's cut of inline mutants to
-security and data-loss invariants); the cases h, t, e and m stay as plain checks, each seen failing first:
+security and data-loss invariants); the cases h, t, e and m stay as plain checks:
   n  the question of change() answered yes without asking -> "FAIL n: n at [y/N] writes nothing -- wrote without asking: ['forge/config/projects/plain.claude.json', ...]"
+The cut ones, each seen failing on its one-line change when it was written:
+  h  the toggled row read as another (toy-d as toy-e, toy-common as toy-a) -> "FAIL h: the screen for toy-d and --off skill:toy-d --apply leave the same
+     files -- screen and flags differ: ['forge/config/projects/plain.claude.json', ...]"
+  e  screen() returning a change for a cancelled selector -> "FAIL e: Esc exits 0 and says nothing was written -- exit 0, shown ..." (the screen went on to ask [y/N])
+  m  every change landing on the first toggled row (after the append in screen(): flags[-1] = (flags[-1][0], flags[-1][1], flags[0][2])) passed
+     the whole suite before case m existed (no case toggled two rows); then -> "FAIL m: the screen for three rows and the three flags --apply leave the same files -- screen and
+     flags differ: ['forge/config/projects/plain.claude.json', 'forge/forge/configure.py', ...]" (the run itself exits 2, the flags collapsing on one row)
 Left out of the file comparison: the toy HOME's state folder (time of each write; checksums of files that name the world's own root).
 """
 import os
