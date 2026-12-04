@@ -324,6 +324,32 @@ def _heredoc_reach(lines, at, terminators):
     return last
 
 
+def _terminators(lines):
+    """For _heredoc_reach: the indexes of the lines that end a << body (the line as it is) and a <<- body
+    (leading tabs stripped), by line text."""
+    terminators = ({}, {})
+    for n, ln in enumerate(lines):
+        terminators[0].setdefault(ln, []).append(n)
+        terminators[1].setdefault(ln.lstrip("\t"), []).append(n)
+    return terminators
+
+
+def blank_file_heredocs(cmd):
+    """cmd with the body lines of its file-writing heredocs emptied, for the Write tool hint's re-check in deny():
+    a refusal that this version still gets was caused by something else. It only chooses the hint, never whether
+    the call runs, so a reach that is too wide costs a missing hint and nothing more."""
+    lines = cmd.split("\n")
+    terminators = _terminators(lines)
+    covered = -1
+    for n in range(len(lines)):
+        if n <= covered:
+            continue
+        covered = _heredoc_reach(lines, n, terminators)
+        if writes_file_heredoc(lines[n]):
+            lines[n + 1:covered] = [""] * len(lines[n + 1:covered])
+    return "\n".join(lines)
+
+
 def _prose_heredocs(cmd):
     lines, out, i = cmd.split("\n"), [], 0
     # Each idiom line re-parses everything before it, so thousands of them take seconds
@@ -334,10 +360,7 @@ def _prose_heredocs(cmd):
     # not, `cat > f <<'EOF'`, `tee f <<EOF`, `python3 - <<EOF`) is text, never an idiom. Walking such a body
     # took a line like `grep . <<'X'` in it for an idiom and blanked everything up to an X line after the real
     # EOF, where bash runs live commands (review of PR #342).
-    terminators = ({}, {})
-    for n, ln in enumerate(lines):
-        terminators[0].setdefault(ln, []).append(n)
-        terminators[1].setdefault(ln.lstrip("\t"), []).append(n)
+    terminators = _terminators(lines)
     covered = -1
     while i < len(lines):
         line = lines[i]
@@ -3095,17 +3118,45 @@ def file_tool_paths(path):
     return list(dict.fromkeys(p.lower().replace("\\", "/") for p in spellings))
 
 
-# Appended to every refusal of the call in hand: WRITE_HINT when it opens a file-writing heredoc, set per call
-# in guard_main (and reset there, so an in-process run never carries it into the next call).
+# Appended to every refusal of the call in hand: WRITE_HINT when the body of a file-writing heredoc caused it,
+# set in deny() and reset in guard_main, so an in-process run never carries it into the next call.
 DENY_NOTE = [""]
+# (cmd, secrets) while shell_checks runs on a command that opens a file-writing heredoc; None otherwise.
+HINT_FOR = [None]
+# True during the hint's re-check: deny() raises Refused and prints nothing, log_alert writes nothing.
+QUIET = [False]
+
+
+class Refused(Exception):
+    pass
+
+
+def body_caused(cmd, secrets):
+    """True when cmd, refused, passes shell_checks with its file-writing heredocs' bodies blanked: the refusal
+    came from a body, and the Write tool is the way out. A crash in the re-check counts as still refused."""
+    QUIET[0] = True
+    try:
+        shell_checks(blank_file_heredocs(cmd), secrets)
+    except Exception:
+        return False
+    finally:
+        QUIET[0] = False
+    return True
 
 
 def deny(reason):
+    if QUIET[0]:
+        raise Refused()
+    if HINT_FOR[0] is not None:
+        (cmd, secrets), HINT_FOR[0] = HINT_FOR[0], None
+        DENY_NOTE[0] = WRITE_HINT if body_caused(cmd, secrets) else ""
     sys.stderr.write("guard_tool_use: BLOCKED - %s%s\n" % (reason, DENY_NOTE[0]))
     sys.exit(2)
 
 
 def log_alert(severity, reason, detail):
+    if QUIET[0]:
+        return
     from datetime import datetime
     alert = {
         "ts": datetime.now().astimezone().isoformat(timespec="milliseconds"),
@@ -3135,6 +3186,78 @@ def main(argv=None):
     except Exception as e:
         deny("the guard crashed on this call (%s: %s), so it is refused. Instead of retrying or going around "
              "it, tell the user what you wanted to run" % (type(e).__name__, _one_line(str(e), 200)))
+
+
+def shell_checks(cmd, secrets):
+    """Every check of a shell command; each refusal goes through deny()."""
+    low = cmd.lower()
+    pcmd = strip_prose(cmd)
+    for pat, reason in DANGEROUS_SHELL:
+        if re.search(pat, low):
+            if (reason.startswith("base64 decode") and not PIPE_TO_SHELL.search(blank_grep_patterns(low))
+                    and not any(piped_shell_inputs(seg) for seg in segments(low))):
+                continue
+            deny(reason)
+    for d in OOB_DOMAINS:
+        if re.search(d, low):
+            deny("out-of-band exfiltration domain matched (%s). Instead, send nothing "
+                 "there; ask the user if a collector is really needed" % d)
+    if harness_write(pcmd):
+        if OVER_BUDGET[0]:
+            deny("this command names more glob or brace alternatives than the guard can check against "
+                 "the harness paths (%d), so it is refused as if it wrote one. Instead, name "
+                 "the paths, or split the glob or the braces over several commands" % CANDIDATE_BUDGET)
+        deny("shell write to a protected harness path (hooks, skills, agents, "
+             "settings.json, lefthook or husky config, git hooks, forge's guard and "
+             "its config, or the directories that hold them). Instead, edit harness files "
+             "with the Edit or Write tool, so the change is a reviewable diff in the "
+             "transcript. Deleting or renaming one (rm, mv, git rm, git mv) is "
+             "the user's to run: ask them.")
+    reason = hook_bypass(pcmd)
+    if reason:
+        deny(reason)
+    reason = issue_create_refusal(pcmd)
+    if reason:
+        deny(reason)
+    reason = orca_chat_refusal(pcmd) if "orca" in low else None
+    if reason:
+        deny(reason)
+    if KEYRING_DUMP.search(low) and not REDIRECT_TO_FILE.search(cmd):
+        log_alert("critical", "keyring_dump_blocked", "cmd=%s" % cmd[:200])
+        deny(
+            "this would print a credential from the system keyring into the "
+            "transcript. The keyring is not a file, so no path check can catch it. "
+            "Instead, redirect it straight into a file the rotation tool reads "
+            "(secret-tool lookup ... > \"$T\"), and never into stdout."
+        )
+    # What the command keeps out (`--exclude='.env*'`, `':!.mcp.json'`) names no store it reads.
+    scmd = blank_exclusions(pcmd)
+    plow = scmd.lower()
+    resolved = cd_resolved(scmd, SECRET_FILES + secrets).lower()
+    # The command as the shell reads it after brace expansion, for the names it builds.
+    BUDGET[0] = CANDIDATE_BUDGET
+    try:
+        braced = brace_text(scmd)
+    except OverBudget:
+        deny("this command names more brace alternatives than the guard can check against the "
+             "credential stores (%d), so it is refused as if it read one. Instead, name the "
+             "paths, or split the braces over several commands" % CANDIDATE_BUDGET)
+    texts = [plow, resolved]
+    if braced != scmd:
+        texts += [braced.lower(), cd_resolved(braced, SECRET_FILES + secrets).lower()]
+    texts = list(dict.fromkeys(texts))
+    for pat in SECRET_FILES + secrets:
+        if any(secret_dump(pat, t) for t in texts):
+            log_alert("critical", "secret_dump_blocked", "cmd=%s" % cmd[:200])
+            deny(
+                "this would print a credential store into the transcript "
+                "(matched %s). Transcripts are captured into long-term memory, "
+                "and a failed redaction is indistinguishable from a working one. "
+                "No interpreter or pipeline is an exception: a pattern check "
+                "cannot tell 'read one field' from 'print the whole file'. Instead, use "
+                "ls / stat / git check-ignore to confirm the file exists and is "
+                "ignored, or ask the user to read the value themselves.%s" % (pat, HINTS.get(pat, ""))
+            )
 
 
 def guard_main(args):
@@ -3168,76 +3291,12 @@ def guard_main(args):
     if tool in SHELL_TOOLS:
         cmd = str(ti.get("command") or "")
         if cmd:
-            if writes_file_heredoc(cmd):
-                DENY_NOTE[0] = WRITE_HINT
-            low = cmd.lower()
-            pcmd = strip_prose(cmd)
-            for pat, reason in DANGEROUS_SHELL:
-                if re.search(pat, low):
-                    if (reason.startswith("base64 decode") and not PIPE_TO_SHELL.search(blank_grep_patterns(low))
-                            and not any(piped_shell_inputs(seg) for seg in segments(low))):
-                        continue
-                    deny(reason)
-            for d in OOB_DOMAINS:
-                if re.search(d, low):
-                    deny("out-of-band exfiltration domain matched (%s). Instead, send nothing "
-                         "there; ask the user if a collector is really needed" % d)
-            if harness_write(pcmd):
-                if OVER_BUDGET[0]:
-                    deny("this command names more glob or brace alternatives than the guard can check against "
-                         "the harness paths (%d), so it is refused as if it wrote one. Instead, name "
-                         "the paths, or split the glob or the braces over several commands" % CANDIDATE_BUDGET)
-                deny("shell write to a protected harness path (hooks, skills, agents, "
-                     "settings.json, lefthook or husky config, git hooks, forge's guard and "
-                     "its config, or the directories that hold them). Instead, edit harness files "
-                     "with the Edit or Write tool, so the change is a reviewable diff in the "
-                     "transcript. Deleting or renaming one (rm, mv, git rm, git mv) is "
-                     "the user's to run: ask them.")
-            reason = hook_bypass(pcmd)
-            if reason:
-                deny(reason)
-            reason = issue_create_refusal(pcmd)
-            if reason:
-                deny(reason)
-            reason = orca_chat_refusal(pcmd) if "orca" in low else None
-            if reason:
-                deny(reason)
-            if KEYRING_DUMP.search(low) and not REDIRECT_TO_FILE.search(cmd):
-                log_alert("critical", "keyring_dump_blocked", "cmd=%s" % cmd[:200])
-                deny(
-                    "this would print a credential from the system keyring into the "
-                    "transcript. The keyring is not a file, so no path check can catch it. "
-                    "Instead, redirect it straight into a file the rotation tool reads "
-                    "(secret-tool lookup ... > \"$T\"), and never into stdout."
-                )
-            # What the command keeps out (`--exclude='.env*'`, `':!.mcp.json'`) names no store it reads.
-            scmd = blank_exclusions(pcmd)
-            plow = scmd.lower()
-            resolved = cd_resolved(scmd, SECRET_FILES + secrets).lower()
-            # The command as the shell reads it after brace expansion, for the names it builds.
-            BUDGET[0] = CANDIDATE_BUDGET
+            # The hint is decided in deny(), on the refusal path only (HINT_FOR).
+            HINT_FOR[0] = (cmd, secrets) if writes_file_heredoc(cmd) else None
             try:
-                braced = brace_text(scmd)
-            except OverBudget:
-                deny("this command names more brace alternatives than the guard can check against the "
-                     "credential stores (%d), so it is refused as if it read one. Instead, name the "
-                     "paths, or split the braces over several commands" % CANDIDATE_BUDGET)
-            texts = [plow, resolved]
-            if braced != scmd:
-                texts += [braced.lower(), cd_resolved(braced, SECRET_FILES + secrets).lower()]
-            texts = list(dict.fromkeys(texts))
-            for pat in SECRET_FILES + secrets:
-                if any(secret_dump(pat, t) for t in texts):
-                    log_alert("critical", "secret_dump_blocked", "cmd=%s" % cmd[:200])
-                    deny(
-                        "this would print a credential store into the transcript "
-                        "(matched %s). Transcripts are captured into long-term memory, "
-                        "and a failed redaction is indistinguishable from a working one. "
-                        "No interpreter or pipeline is an exception: a pattern check "
-                        "cannot tell 'read one field' from 'print the whole file'. Instead, use "
-                        "ls / stat / git check-ignore to confirm the file exists and is "
-                        "ignored, or ask the user to read the value themselves.%s" % (pat, HINTS.get(pat, ""))
-                    )
+                shell_checks(cmd, secrets)
+            finally:
+                HINT_FOR[0] = None
 
     # 2. Protected files. Grep takes a `path` and NotebookEdit a `notebook_path`, not a `file_path`; for Grep the
     # native Read deny rules are the primary control and this is the extra layer.

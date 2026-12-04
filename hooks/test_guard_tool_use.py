@@ -1491,6 +1491,12 @@ NO_WRITE_HINT = [
     "cat <<'EOF' 2>/dev/null\nsee apps/web/.env.local\nEOF",
     "cat <<'EOF' &> /dev/null\nsee apps/web/.env.local\nEOF",
     "cat <<'EOF' >&2\nsee apps/web/.env.local\nEOF",
+    # A file-writing heredoc whose body holds nothing protected, refused for a command after its EOF: the hint
+    # was set for any call that opens one, so the hook-bypass and the store-read refusals said to use the Write
+    # tool. Red before, on 9ac80f8: "a refusal of \"cat > /tmp/n.txt <<'EOF'\\nplain\\nEOF\\ngit push
+    # --no-verify\" must not point at the Write tool, rc=2" and the same for the read (CodeRabbit, PR #342).
+    "cat > /tmp/n.txt <<'EOF'\nplain\nEOF\ngit push --no-verify",
+    "cat > /tmp/n.txt <<'EOF'\nplain\nEOF\ncat apps/web/.env.local",
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
