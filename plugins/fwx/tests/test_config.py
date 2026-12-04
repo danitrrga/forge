@@ -65,7 +65,7 @@ def refuses(label, cwd, needle):
     if not s.ok("%s is a ConfigError" % label, isinstance(cfg, config.ConfigError), "load accepted it"):
         return
     s.ok("%s: the message names %r" % (label, needle), needle in str(cfg), "message: %s" % cfg)
-    s.ok("%s: the message names the fix" % label, "forge sync" in str(cfg), "message: %s" % cfg)
+    s.ok("%s: the message names the fix" % label, "forge sync --apply --all" in str(cfg), "message: %s" % cfg)
 
 
 # --- the file of the main checkout, found from a worktree
@@ -146,6 +146,24 @@ cfg, _ = load(bad)
 s.ok("an alias the engine knows is accepted (fable)", isinstance(cfg, dict), str(cfg))
 for alias in ("sonnet", "opus", "haiku", "fable"):
     s.ok("%s is an alias" % alias, alias in config.ALIASES)
+
+# --- _bad() suggests `forge sync --apply --all` (plain `forge sync` is a dry-run, and `--apply` alone exits 2)
+# Seen red on origin/master (b919211, 23 of 282 checks failed):
+#   FAIL: schema 2: the message names the fix: message: <tmp>/.claude/fwx.json: schema is 2, this fwx reads schema 1; run `forge sync`, or edit the file by hand to the schema in README.md
+#   FAIL: _bad(path, ...): names `forge sync --apply --all`: message: toy/.claude/fwx.json: schema is 2; run `forge sync`, or edit the file by hand to the schema in README.md
+#   FAIL: _bad(None, ...): names `forge sync --apply --all`: message: configuration: limits is 'many'; run `forge sync`
+bad_with_path = config._bad("toy/.claude/fwx.json", "schema is 2")
+s.ok("_bad(path, ...): returns ConfigError", isinstance(bad_with_path, config.ConfigError), repr(bad_with_path))
+s.ok("_bad(path, ...): names the path", "toy/.claude/fwx.json" in str(bad_with_path), "message: %s" % bad_with_path)
+s.ok("_bad(path, ...): names `forge sync --apply --all`",
+     "forge sync --apply --all" in str(bad_with_path), "message: %s" % bad_with_path)
+s.ok("_bad(path, ...): mentions README.md", "README.md" in str(bad_with_path), "message: %s" % bad_with_path)
+bad_no_path = config._bad(None, "limits is 'many'")
+s.ok("_bad(None, ...): returns ConfigError", isinstance(bad_no_path, config.ConfigError), repr(bad_no_path))
+s.ok("_bad(None, ...): starts with configuration", str(bad_no_path).startswith("configuration:"), "message: %s" % bad_no_path)
+s.ok("_bad(None, ...): names `forge sync --apply --all`",
+     "forge sync --apply --all" in str(bad_no_path), "message: %s" % bad_no_path)
+s.ok("_bad(None, ...): does not mention README.md", "README.md" not in str(bad_no_path), "message: %s" % bad_no_path)
 
 # --- a generated file that still names the retired `state` role (the other projects' files, until `forge sync --apply` rewrites
 # them) loads: the role is dropped on read, from `models` and from `limits.per_project`, and `fwx model` answers for the others
