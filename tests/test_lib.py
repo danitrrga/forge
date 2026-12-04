@@ -1017,6 +1017,96 @@ def settings_cases(tmp):
     return failures, want.count()
 
 
+def may_write_real_home_cases(tmp):
+    """Toy-HOME may_write() branches for real_home permission handling (forge/lib.py:1021)
+    and nested-checkout containment (forge/lib.py:1033).
+
+    Seen failing by mutation on forge/lib.py:
+    - Replacing `if os.access(real_home, os.X_OK):` with `if False:`:
+      "FAIL may_write traversable real_home with 0000 .claude = (True, ''), want (False, True)"
+      (1 failure(s) over 318 cases).
+    - Replacing `if os.access(real_home, os.X_OK):` with `if True:`:
+      "FAIL may_write untraversable 0000 real_home allows separate toy world = (False, 'forge: HOME is a sandbox (.../h6-real-home/toy-home) and cannot tell which checkout .../h6-real-home/fake-real-home runs: permission denied -- nothing written'), want (True, '')"
+      (1 failure(s) over 318 cases).
+    - Replacing `if common in (world_dir, real_installed):` with `if common == world_dir:`:
+      "FAIL may_write nested copy inside real_installed = (True, ''), want (False, True)"
+      (1 failure(s) over 318 cases)."""
+    want, failures = checker()
+    base = os.path.join(tmp, "h6-real-home")
+    toy_home = os.path.join(base, "toy-home")
+    toy_forge = os.path.join(base, "toy-world", "forge")
+    empty_projects = os.path.join(base, "empty-projects")
+    os.makedirs(toy_home)
+    os.makedirs(toy_forge)
+    os.makedirs(empty_projects)
+
+    real_root, real_home, real_projects, saved_user_lookup = lib.ROOT, lib.HOME, lib.PROJECTS, lib.pwd
+    saved_env = {var: os.environ.get(var) for var in lib.WRITE_ENV}
+    toy_env = sandbox.bare_env(toy_home, base)
+    try:
+        lib.HOME = toy_home
+        lib.PROJECTS = empty_projects
+        for var in lib.WRITE_ENV:
+            if var in toy_env:
+                os.environ[var] = toy_env[var]
+            else:
+                os.environ.pop(var, None)
+
+        # Traversable real_home (0700) with unreadable .claude (0000) fails closed with
+        # "permission denied"; untraversable real_home itself (0000, as host /root under
+        # `unshare -rn`) treats real_installed as None and allows a separate toy world.
+        if os.geteuid() != 0:  # root (CAP_DAC_OVERRIDE) bypasses mode-000 directories
+            fake_real_home = os.path.join(base, "fake-real-home")
+            claude_dir = os.path.join(fake_real_home, ".claude")
+            os.makedirs(claude_dir)
+            with open(os.path.join(claude_dir, "settings.json"), "w") as f:
+                f.write("{}")
+            os.chmod(fake_real_home, 0o700)
+            lib.ROOT = toy_forge
+            lib.pwd = types.SimpleNamespace(getpwuid=lambda uid: types.SimpleNamespace(pw_dir=fake_real_home))
+            try:
+                os.chmod(claude_dir, 0o000)
+                ok, msg = lib.may_write()
+                got = (ok, True) if (not ok and "permission denied" in msg and fake_real_home in msg) else (ok, msg)
+                want("may_write traversable real_home with 0000 .claude", got, (False, True))
+
+                os.chmod(claude_dir, 0o700)
+                os.chmod(fake_real_home, 0o000)
+                want("may_write untraversable 0000 real_home allows separate toy world",
+                     lib.may_write(), (True, ""))
+            finally:
+                os.chmod(fake_real_home, 0o700)
+                os.chmod(claude_dir, 0o700)
+
+        # A copy nested inside real_installed has world_dir strictly under real_installed, so
+        # commonpath((real_installed, world_dir)) == real_installed != world_dir; may_write()
+        # must refuse and name real_installed.
+        real_home_nested = os.path.join(base, "real-home-nested")
+        real_installed = os.path.realpath(os.path.join(base, "real", "forge"))
+        nested_copy = os.path.join(real_installed, "sub", "copy")
+        os.makedirs(os.path.join(real_installed, "bin"))
+        open(os.path.join(real_installed, "bin", "forge"), "w").close()
+        os.makedirs(nested_copy)
+        sandbox.installed_settings(real_home_nested, real_installed)
+        lib.pwd = types.SimpleNamespace(getpwuid=lambda uid: types.SimpleNamespace(pw_dir=real_home_nested))
+        lib.ROOT = nested_copy
+        ok, msg = lib.may_write()
+        got = (ok, True) if (not ok and real_installed in msg) else (ok, msg)
+        want("may_write nested copy inside real_installed", got, (False, True))
+
+        # Positive control: a disjoint toy world beside the same real_home_nested is allowed.
+        lib.ROOT = toy_forge
+        want("control: may_write disjoint toy world beside real_installed", lib.may_write(), (True, ""))
+    finally:
+        lib.ROOT, lib.HOME, lib.PROJECTS, lib.pwd = real_root, real_home, real_projects, saved_user_lookup
+        for var, val in saved_env.items():
+            if val is None:
+                os.environ.pop(var, None)
+            else:
+                os.environ[var] = val
+    return failures, want.count()
+
+
 def main():
     # The world's forge.json is the toy all-on fixture, never this checkout's config/forge.json: a
     # stranger's engine copy has none. Red there before (M1, in the data history: docs/archive/audits/portable-measure.md):
@@ -1439,7 +1529,7 @@ def main():
 
     more = 0
     for part in (read_cases, project_type_cases, holds_cases, write_cases, git_cases, symlink_cases,
-                 record_cases, cli_test_cases, settings_cases):
+                 record_cases, cli_test_cases, settings_cases, may_write_real_home_cases):
         f, n = part(tmp)
         failures += f
         more += n
