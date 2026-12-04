@@ -24,11 +24,6 @@ python3 bin/fwx wave new --part-dir <dir> --plane session --branch <phase branch
 python3 bin/fwx base <sha>    # an executor's step 0: exit 0 when the worktree starts at that commit, 42 when not, 43 when the project's `worktree_setup` failed in it
 python3 bin/fwx scratch new <run> <unit>    # makes the folder git ignores, in its own worktree where an agent writes its report
 python3 bin/fwx verify    # runs the checks on a clean tree at HEAD and records the evidence row; exit 0 green, 1 red, 2 cannot prove the commit
-python3 bin/fwx walk start --dir <phase dir> --part N --round R    # UI walk: starts the seeded local app, drives browsers with guards (`walk ab`, `walk pw`), checks that every screen answers (`walk check-screens`; not for an app that declares `app_run.login`), merges findings (`walk converge`) and closes with a process count (`walk stop`, `walk stop --orphans`); NOT RUN, NOT ARMED without `app_run` or `agent_browser`
-python3 bin/fwx control new --run <run dir> --screen <url>    # plants the control the walkers must find: a link that leads to a page that does not exist (`--kind hierarchy`: a title shrunk to body size, for the critic); `control judge --run <run dir> <findings files>` says, by code, whether a finding names it
-python3 bin/fwx review new --run <run dir> --fixed <file>    # builds the review page of the fixes; `review read --run <run dir> <file>` sorts the owner's answers
-python3 bin/fwx walk selftest [--json]    # proves the walk environment works, on the host or inside an image: `walk start`, the app answers 200, `agent-browser` opens it with the demo session (only an app that declares `app_run.login` has one), a non-blank capture, `walk stop` leaves 0 processes; exit 0 all pass, 1 a check failed, 2 NOT RUN, NOT ARMED
-python3 bin/fwx walk capture --run <run dir> [--screens JSON] [--out DIR]    # one 1440-wide capture per walked screen, through `walk ab` and its guards, no model; one line each, exit 1 naming the missing ones
 ```
 
 Free text (a reason) goes in with the `-file` twin of its option, which reads a file or, for `-`, stdin: `--why-file`, `--use-file`, `--reset-file`. Pasted into a double-quoted `--why "..."`, a backtick or `$(...)` in the text is run by the shell; from a file it is not. Give the option or its twin, not both (exit 2); the text is used as it is, less one trailing newline.
@@ -70,8 +65,6 @@ Each agent gets, by path in its brief, only what its job needs; nothing is injec
 | `review-verifier` | `fwx wave run` | the reviewer's findings and the diff; not the reasoning of whoever wrote them |
 | `researcher` | the orchestrator, in a discuss | one angle to read, `context.md`, and the file to write under the phase's `research/` |
 | `demo` | the orchestrator, in a discuss | one UI decision, `context.md`, the folder to write and the verdict tool and command from `fwx discuss` |
-| `ui-walker` | the `ui-walk` skill | one tramo of screens, its axis (`breaker` or `critic`), the session and the command to drive the browser; for the critic, each screen's approved reference; no code |
-| `ui-verifier` | the `ui-walk` skill | the mode (`tramos` or `verify`), the plan, the walkers' findings or the base commit, and the phase's `demo/` folder |
 | `skill-proposer` | `/fwx:execute` | `context.md`, `plan.md`, the phase branch and the base commit |
 
 ## Orca plugin
@@ -111,18 +104,13 @@ ones. `linear.labels` maps a label's neutral name in this repository to the name
 name with no entry is used as it is.
 
 `limits` is the most agents at once, a fixed number that nothing measures: `default_cap` is `{"supervised": 3, "unattended": 4}` (the
-owner present, nobody present) and `per_project` maps a role to its own number (`executor`, `ui-walker`). `fwx wave run` (and `wave new`) read the
-executor's as `cap` of the part's `args`, `fwx walk start` the walkers' as `capacity.cap`. A value that is not a positive whole number is an error that names the key, never "no limit". The agents of other sessions
+owner present, nobody present) and `per_project` maps a role to its own number (`executor`). `fwx wave run` (and `wave new`) read the
+executor's as `cap` of the part's `args`. A value that is not a positive whole number is an error that names the key, never "no limit". The agents of other sessions
 are not counted, and the older keys `on`, `ram_min_free_gb` and `ram_per_agent_mb` are ignored.
 
 `project.check_timeout_s` (default `1200`) is the seconds one check of `project.checks` or `checks_quick` may run before fwx stops it: `fwx verify`, the
 gate, `fwx wave new`'s base checks and `fwx wave merge` use it, and a base check stopped by it is `NOT RUN` and names the limit it had. A project whose suite
 needs longer sets it (forge's project field of the same name); anything but a positive whole number is an error that names the key.
-
-`walk.browser_executable` (default `null`) is the path of the browser the UI walk uses instead of the one `agent-browser`
-finds, for a machine where that one goes through a wrapper (an extension, a window flag): `fwx walk ab` then adds
-`--executable-path <path>` to every call. If the file is not there, `fwx walk start` is `NOT RUN, NOT ARMED` (exit 0, `armed: false`).
-It is ignored inside the factory image, which has its own browser.
 
 ### The keys
 
@@ -136,9 +124,8 @@ Every key of `DEFAULTS` (`config.py`), with what it changes and its default; a k
 - `rounds` (default `3`): the cap of rounds a job may use; `fwx rounds <dir>` counts against it.
 - `critique_rounds_unattended` (default `2`): the cap of critique rounds of a plan when nobody is present.
 - `linear`: `linear.labels` maps neutral label names to the names in your Linear workspace (default none).
-- `walk`: the UI walk's keys, above.
 - `factory`: `ui_bugs` (`false`) sends mechanical UI fixes to the factory, and `fwx discuss` reads it. Any other key of the table is ignored.
-- `integrations`: which optional tools are armed, each `false` by default: `consent` (the consent window), `notifications` and `agent_browser` (`fwx walk start` is `NOT RUN, NOT ARMED` without it). forge writes them from its own switches and has none for `notifications`, so that one stays `false`.
+- `integrations`: which optional tools are armed, each `false` by default: `consent` (the consent window) and `notifications`. forge writes them from its own switches and has none for `notifications`, so that one stays `false`.
 - `paths` (default `{}`): where a project's own tools are; `paths.verdict` is the verdict tool `fwx discuss` reports to the demo agent.
 
 The `project` table:
@@ -150,8 +137,7 @@ The `project` table:
 - `project.protected_paths` (`[]`): globs a task may not write without the security review, added to the defaults (`DEFAULT_PROTECTED_PATHS` in `plan_form.py`).
 - `project.production` (`{"branches": [], "commands": []}`): the branches a merge ships to users from and the commands that deploy; a deploy runs only through the consent window.
 - `project.verdict_command` (default none): the command the demo agent runs to show a UI change in the app.
-- `project.ui` (`false`): whether the project has a screen, so the UI walk applies.
-- `project.app_run` (default none): how the UI walk starts the app.
+- `project.ui` (`false`): whether the project has a screen; `fwx discuss` reports it.
 - `project.worktree_setup` (`[]`): the shell commands `fwx wave setup` runs in each new worktree, before any check.
 - `project.check_timeout_s` (`1200`): above.
 - `project.repos` (`{}`): the git repositories nested in the workspace's folder, each its own repository and no submodule: a table of a name to an entry with a `path` (relative to the workspace, a folder inside it) and, for that repository only, any of `checks`, `checks_quick`, `worktree_setup`, `protected_paths` and `default_branch`. An entry's key replaces the workspace's value and a key it leaves out is the default, never the workspace's: a plugin must not run the workspace's checks or setup. Every other `project` key stays the workspace's. A path outside the workspace or that is not a folder is a `ConfigError` naming the key. Run fwx in such a repository, or in a worktree of it, and the workspace is its home: `.claude/fwx.json`, `.fwx/` and everything fwx writes under `<workspace>/.git/fwx` (`config.fwx_dir`) stay at the workspace, while `config.repo_checkout` is the repository itself. A repository with a `.claude/fwx.json` of its own is its own project and is never re-homed.
@@ -166,7 +152,7 @@ The fixed core is code and text, changed by a change to this plugin and never by
 
 ### Platform
 
-fwx runs on Linux only: its cleanup, `worktree_setup` and UI walk read `/proc`. No key changes that.
+fwx runs on Linux only: its cleanup and `worktree_setup` read `/proc`. No key changes that.
 
 ## Install
 

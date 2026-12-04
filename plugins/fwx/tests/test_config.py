@@ -229,6 +229,21 @@ for r in RESERVED:
     s.ok("`%s` is no role" % r, r not in config.ROLES)
     s.ok("`%s` is a retired role" % r, r in config.RETIRED_ROLES)
 
+# --- the UI walk's roles are retired with the walk (deleted as parked code): a file forge wrote with them still loads, without them.
+# Seen red on master (both were still in ROLES):
+#   FAIL: the retired walk roles are dropped from models: models: [..., 'ui-verifier', 'ui-walker']
+#   FAIL: `ui-walker` and `ui-verifier` are no roles
+old_walk = helpers.toy_repo()
+put(old_walk, {"schema": 1, "models": {"ui-walker": {"small": "haiku"}, "ui-verifier": {"big": "opus"}, "executor": {"small": "haiku"}},
+               "limits": {"per_project": {"ui-walker": 5, "executor": 2}}})
+cfg_walk, _ = load(old_walk)
+s.ok("a file whose models hold the walk's roles loads", isinstance(cfg_walk, dict), "load raised: %s" % cfg_walk)
+if isinstance(cfg_walk, dict):
+    s.ok("the retired walk roles are dropped from models", not {"ui-walker", "ui-verifier"} & set(cfg_walk["models"]),
+         "models: %s" % sorted(cfg_walk["models"]))
+    s.ok("limits.per_project holds no `ui-walker`", "ui-walker" not in cfg_walk["limits"]["per_project"], str(cfg_walk["limits"]))
+s.ok("`ui-walker` and `ui-verifier` are no roles", not {"ui-walker", "ui-verifier"} & set(config.ROLES))
+
 # --- outside a git repo
 outside = helpers.mkdtemp_nogit()
 cfg, _ = load(outside)
@@ -247,9 +262,9 @@ except config.ConfigError:
 
 # --- roles, sizes, model()
 s.eq("sizes", config.SIZES, ("small", "normal", "big"))
-s.eq("14 roles", len(config.ROLES), 14)
+s.eq("12 roles", len(config.ROLES), 12)
 s.ok("`state` is no role", "state" not in config.ROLES)
-for role in ("orchestrator", "pre-mortem", "planner", "executor", "review-verifier", "ui-walker", "skill-proposer", "runner"):
+for role in ("orchestrator", "pre-mortem", "planner", "executor", "review-verifier", "skill-proposer", "runner"):
     s.ok("role %s" % role, role in config.ROLES)
 s.eq("the seed has every role and size", sorted((r, z) for r in config.ROLES for z in config.SIZES),
      sorted((r, z) for r, v in config.DEFAULTS["models"].items() for z in v))
@@ -298,17 +313,17 @@ s.ok("config.cap exists", has_cap, "no such function")
 if has_cap:
     s.eq("no limits in the file: the documented default, 3 with the owner present", config.cap(cfg, "executor"), 3)
     s.eq("no limits in the file: the documented default, 4 with nobody present", config.cap(cfg, "executor", unattended=True), 4)
-    s.eq("a role with no per_project row takes the default", config.cap(cfg, "ui-walker"), 3)
+    s.eq("a role with no per_project row takes the default", config.cap(cfg, "reviewer"), 3)
     # the old RAM keys, `on` and a key nobody knows are ignored, with no error and no change of the cap
     put(capdir, {"schema": 1, "limits": {"on": False, "ram_min_free_gb": 3, "ram_per_agent_mb": 512, "nosuch": 1,
-                                         "default_cap": {"supervised": 2, "unattended": 6}, "per_project": {"ui-walker": 5}}})
+                                         "default_cap": {"supervised": 2, "unattended": 6}, "per_project": {"reviewer": 5}}})
     old, _ = load(capdir)
     s.ok("a file with the removed limits keys loads", isinstance(old, dict), "ConfigError: %s" % old)
     if isinstance(old, dict):
         s.eq("the removed keys: the cap is read, supervised", config.cap(old, "executor"), 2)
         s.eq("the removed keys: the cap is read, unattended", config.cap(old, "executor", unattended=True), 6)
         s.eq("limits.on false is ignored: never an unlimited run", config.cap(old, "executor"), 2)
-        s.eq("per_project of a role wins over default_cap", (config.cap(old, "ui-walker"), config.cap(old, "ui-walker", unattended=True)), (5, 5))
+        s.eq("per_project of a role wins over default_cap", (config.cap(old, "reviewer"), config.cap(old, "reviewer", unattended=True)), (5, 5))
     # a value that is no positive whole number is an error that names the key, never "unlimited" (a missing, null, 0, text, float or boolean cap)
     for what, limits, needle in (("default_cap null", {"default_cap": None}, "limits.default_cap"),
                                  ("default_cap a number", {"default_cap": 3}, "limits.default_cap"),

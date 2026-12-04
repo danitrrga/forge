@@ -51,7 +51,7 @@ no path for a report: an agent writes in the folder `fwx scratch new` makes in i
 is empty stops the run with exit 2, naming task and field, before any file exists; the files are written once the base is green,
 so a refusal and a red base leave nothing behind. With `--fix` the one brief is the fixer's (`fix.brief`) and the tasks of the
 plan get none; with `--revert` nothing is launched, so there is none. `--fix` and `--control-findings` are lists of findings in the
-shape of plan C.5 (execute/brief.py `finding_problems`), or the rows of a walk's fix.json (`normalize`), `--revert` a list of finding ids; anything else is refused.
+shape of plan C.5 (execute/brief.py `finding_problems`), `--revert` a list of finding ids; anything else is refused.
 
 Imports the standard library (shutil: `need_orca` looks for `orca` on PATH), fwx.plan, plan_form, plan_step, state, config, core.ci_gate, core.evidence, core.rounds, core.verify and execute.base, execute.brief and execute.worktree_setup.
 """
@@ -254,7 +254,7 @@ def _findings(path, flag):
     problems = brief.finding_problems(data)
     if problems:
         raise WaveError("%s %s: %s" % (flag, path, "; ".join(problems)))
-    return brief.normalize(data)
+    return data
 
 
 def _revert_ids(ids):

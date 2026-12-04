@@ -86,7 +86,7 @@ rc, got = session(repo)
 s.eq("a phase with no stage row: progress 0 (it is in discuss)", got.get("progress", "MISSING"), 0.0)
 stage(phase, "executing part 1 branch fwx/x")
 rc, got = session(repo)
-s.eq("executing part 1 of 2: progress", got.get("progress", "MISSING"), 0.444)
+s.eq("executing part 1 of 2: progress", got.get("progress", "MISSING"), 0.5)
 s.eq("executing part 1 of 2: project, stage, part, parts, branch", new_keys(got), ("toy", "executing", 1, 2, "fwx/x"))
 s.eq("executing part 1 of 2: exit code", rc, 0)
 s.eq("executing part 1 of 2: the old keys are state.resolve's", {k: v for k, v in got.items() if k not in OWN},
@@ -101,19 +101,20 @@ stage(phase, "closing")
 rc, got = session(repo)
 s.eq("a last row with no part: stage moves on, the last part named stays", (got.get("stage"), got.get("part")), ("closing", 2))
 
-# ---- progress: the owner's rule, nine stages, a finished stage counts 1, `executing` counts by its parts done -----------------
-# 4 stages done and part 1 of 2 finished (part 2 executing) is 4.5 of 9; part 1 executing and none finished is 4 of 9.
-s.eq("progress: executing, part 1 of 2 in hand and none finished: 4 of 9", stages.progress("executing", 1, 2), 0.444)
-s.eq("progress: executing, part 2 of 2 (part 1 finished): 4.5 of 9", stages.progress("executing", 2, 2), 0.5)
+# ---- progress: the owner's rule, eight stages (nine until the UI walk's stage was deleted), a finished stage counts 1, `executing` counts by its parts done
+# 4 stages done and part 1 of 2 finished (part 2 executing) is 4.5 of 8; part 1 executing and none finished is 4 of 8.
+# Seen red on master (nine stages, `ui-walk` among them): FAIL: progress: executing, part 1 of 2 in hand and none finished: 4 of 8: got 0.444, want 0.5
+s.eq("progress: executing, part 1 of 2 in hand and none finished: 4 of 8", stages.progress("executing", 1, 2), 0.5)
+s.eq("progress: executing, part 2 of 2 (part 1 finished): 4.5 of 8", stages.progress("executing", 2, 2), 0.562)
 s.eq("progress: the stages before execution count 1 each", [stages.progress(k, None, 2) for k in stages.SESSION_ORDER[:4]],
-     [0.0, 0.111, 0.222, 0.333])
+     [0.0, 0.125, 0.25, 0.375])
 s.eq("progress: the checks of a part that is not the last add nothing past its executing share",
-     (stages.progress("reviewing", 1, 2), stages.progress("phase-review", 1, 2)), (0.5, 0.5))
-s.eq("progress: on the last part reviewing, ui-walk and phase-review are 5, 6 and 7 of 9",
-     [stages.progress(k, 2, 2) for k in ("reviewing", "ui-walk", "phase-review")], [0.556, 0.667, 0.778])
-s.eq("progress: closed is 9 of 9", stages.progress("closed", 2, 2), 1.0)
-s.eq("progress: no part named is part 1 of 1", (stages.progress("executing"), stages.progress("reviewing")), (0.444, 0.556))
-s.eq("progress: a part past the last is held at the last", stages.progress("executing", 9, 2), 0.5)
+     (stages.progress("reviewing", 1, 2), stages.progress("phase-review", 1, 2)), (0.562, 0.562))
+s.eq("progress: on the last part reviewing and phase-review are 5 and 6 of 8",
+     [stages.progress(k, 2, 2) for k in ("reviewing", "phase-review")], [0.625, 0.75])
+s.eq("progress: closed is 8 of 8", stages.progress("closed", 2, 2), 1.0)
+s.eq("progress: no part named is part 1 of 1", (stages.progress("executing"), stages.progress("reviewing")), (0.5, 0.625))
+s.eq("progress: a part past the last is held at the last", stages.progress("executing", 9, 2), 0.562)
 s.eq("progress: never goes down as the stage advances on a one-part phase",
      [stages.progress(k, 1, 1) for k in stages.SESSION_ORDER] == sorted(stages.progress(k, 1, 1) for k in stages.SESSION_ORDER), True)
 s.eq("progress: cancelled, a factory stage and an unknown stage have no place", [stages.progress(k, 1, 1) for k in ("cancelled", "claimed", "nope")],
@@ -147,8 +148,8 @@ row(sub1, "d3", "reviewing part 1")
 rc, got = session(par)
 s.eq("part 1 reviewing is the latest row: stage and part are its, the branch stays the last one named",
      new_keys(got), ("toy", "reviewing", 1, 2, "fwx/p2"))
-s.eq("progress follows the stage the summary reports (reviewing, part 1 of 2: 0.5), not the phase folder's own last row (executing: 0.444)",
-     (got.get("stage"), got.get("progress", "MISSING")), ("reviewing", 0.5))
+s.eq("progress follows the stage the summary reports (reviewing, part 1 of 2: 0.562), not the phase folder's own last row (executing: 0.5)",
+     (got.get("stage"), got.get("progress", "MISSING")), ("reviewing", 0.562))
 s.eq("part_stages names each part's own stage and branch",
      got.get("part_stages", "MISSING"),
      [{"part": 1, "stage": "reviewing", "branch": "fwx/p1"}, {"part": 2, "stage": "executing", "branch": "fwx/p2"}])

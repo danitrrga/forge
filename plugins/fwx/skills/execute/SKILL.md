@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Carries one phase from the owner's `/fwx:execute` to its close: the phase branch, execution by parts, UI walk, review and close. Use only when the owner types /fwx:execute (after the stop of /fwx:premortem), to continue a phase, or `retake <KEY>` for a job the factory returned.
+description: Carries one phase from the owner's `/fwx:execute` to its close: the phase branch, execution by parts, review and close. Use only when the owner types /fwx:execute (after the stop of /fwx:premortem), to continue a phase, or `retake <KEY>` for a job the factory returned.
 argument-hint: "[phase folder | retake <KEY>]"
 disable-model-invocation: true
 ---
@@ -16,7 +16,7 @@ Your argument is `$ARGUMENTS`: a phase folder (absolute path), `retake <KEY>`, o
 
 Each stage's reference below says what to do there; these three hold in all of them.
 
-- **Commits of `.fwx/`**, before each run of a part (`references/executing.md`) and at the close, always in `<main_checkout>` (the project's default branch) and never on the phase branch; `main_checkout` is a key of `fwx session --json`. When `git check-ignore -q .fwx/project.md` succeeds there (the history lives on the data side), commit `.fwx` the way the project's instructions say. Otherwise run `cd <main_checkout> && find .fwx -type f ! -name '.*' \( -name '*.md' -o -name '*.tsv' -o -path '*/demo/*.html' \) -print0 | git add --pathspec-from-file=- --pathspec-file-nul && git commit -m "<message>"`: it adds only the `.md` and `.tsv` files and the `demo/` pages and commits what it added, so the walk's `demo-state.json` (demo session cookies), logs and screenshots stay out of the commit, a tracked one that changed included. Local, never pushed.
+- **Commits of `.fwx/`**, before each run of a part (`references/executing.md`) and at the close, always in `<main_checkout>` (the project's default branch) and never on the phase branch; `main_checkout` is a key of `fwx session --json`. When `git check-ignore -q .fwx/project.md` succeeds there (the history lives on the data side), commit `.fwx` the way the project's instructions say. Otherwise run `cd <main_checkout> && find .fwx -type f ! -name '.*' \( -name '*.md' -o -name '*.tsv' -o -path '*/demo/*.html' \) -print0 | git add --pathspec-from-file=- --pathspec-file-nul && git commit -m "<message>"`: it adds only the `.md` and `.tsv` files and the `demo/` pages and commits what it added, so logs, captures and any other file stay out of the commit, a tracked one that changed included. Local, never pushed.
 - **Issues.** Only you open them (the executors file the defects they do not fix, `playbooks/principles.md` rule 12): `fwx linear new --template general` with one JSON object on stdin (`title`, `context`, `expected`, `origin`) and no labels, because a label would hand the issue to the factory. When the owner says the repo is a test repo, the title starts `[test] `. No `linear_project` or no key: say so; do not keep a local list, because issues live in Linear.
 - **Generated config.** When a setup tool generated `.claude/fwx.json` it is rewritten at every session start, so an edit of it is lost: a wrong value in it is a problem of the tool's source, so tell the owner the field and the value, and he changes it there; never edit the file. When the project writes it by hand (no setup tool), it is the project's own file: edit the field the owner names, then show the value in force (`fwx model <role> <size>` for a model, else re-read the file).
 
@@ -28,8 +28,7 @@ With `retake <KEY>`, follow `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/fac
 |---|---|---|
 | none, `discuss`, `premortem`, `planning`, `postmortem` | Start, below | it says whether the checks are finished |
 | `executing` | `references/executing.md` | on that part and branch. It is the cut: run it again, do not write the row again; a run that `fwx wave list` shows `active` with a dead pid is resumed with `fwx wave run --resume <R>`, not started again |
-| `reviewing` | `references/ui-walk.md` when the part has UI, else `references/phase-review.md` | UI is a `ui: true` task in the part's `plan.md` |
-| `ui-walk` | `references/ui-walk.md` | |
+| `reviewing` | `references/phase-review.md` | |
 | `phase-review` | `references/phase-review.md` | it ends at `references/closing.md` after the last part |
 | `closed`, `cancelled` | nothing | say so and stop |
 

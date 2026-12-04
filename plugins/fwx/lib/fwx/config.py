@@ -24,11 +24,12 @@ import sys
 SCHEMA = 1
 FILE = os.path.join(".claude", "fwx.json")
 ROLES = ("orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem",
-         "executor", "reviewer", "review-verifier", "security-reviewer", "ui-walker", "ui-verifier",
-         "skill-proposer", "runner")
+         "executor", "reviewer", "review-verifier", "security-reviewer", "skill-proposer", "runner")
 # A role the engine dropped: a generated file written before that (or from a config/forge.json that still seeds it) names it, and loads.
-# The last six were reserved for phases that were never built: no agent file, no launch and no `fwx model` call named them.
-RETIRED_ROLES = ("state", "decisions", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision")
+# The six after `decisions` were reserved for phases that were never built: no agent file, no launch and no `fwx model` call named them;
+# `ui-walker` and `ui-verifier` went with the UI walk.
+RETIRED_ROLES = ("state", "decisions", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision",
+                 "ui-walker", "ui-verifier")
 SIZES = ("small", "normal", "big")
 ALIASES = ("sonnet", "opus", "haiku", "fable")  # a model is one of these, never a full id
 REPO_KEYS = ("checks", "checks_quick", "worktree_setup", "protected_paths", "default_branch")  # what a `repos` entry replaces
@@ -37,11 +38,10 @@ MAX_CHECK_TIMEOUT_S = 7 * 24 * 3600  # the most project.check_timeout_s may be; 
 
 def _seed():
     """Sonnet for every role, then the seed's exceptions: the planner decides direction (Opus), the runner (an agent that only
-    runs one shell command and returns its output) is mechanical (Haiku), the UI walker starts cheap."""
+    runs one shell command and returns its output) is mechanical (Haiku)."""
     models = {r: {z: "sonnet" for z in SIZES} for r in ROLES}
     models["planner"] = {z: "opus" for z in SIZES}
     models["runner"] = {z: "haiku" for z in SIZES}
-    models["ui-walker"]["small"] = "haiku"
     return models
 
 
@@ -51,15 +51,14 @@ DEFAULTS = {
     "project": {"name": None, "main_checkout": None, "linear_project": None, "default_branch": None,
                 "factory_branch": "factory", "checks": [], "protected_paths": [],
                 "production": {"branches": [], "commands": []}, "verdict_command": None, "ui": False,
-                "checks_quick": [], "app_run": None, "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}},
+                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}},
     "factory": {"ui_bugs": False},
     "models": _seed(),
     "limits": {"per_project": {}, "default_cap": {"supervised": 3, "unattended": 4}},
     "rounds": 3,
     "critique_rounds_unattended": 2,
     "linear": {"labels": {}},
-    "walk": {"browser_executable": None},
-    "integrations": {"consent": False, "notifications": False, "agent_browser": False},
+    "integrations": {"consent": False, "notifications": False},
     "paths": {},
 }
 
@@ -287,17 +286,6 @@ def _check_timeout(cfg, path):
                    % (v if len(repr(v)) < 40 else "a number of %d digits" % len(str(v)), MAX_CHECK_TIMEOUT_S))
 
 
-def _check_walk(cfg, path):
-    """walk.browser_executable: null (the browser agent-browser finds) or the path of the browser the UI walk must use instead,
-    e.g. a headless shell, so that a wrapper around the system browser (an extension, a window flag) never reaches the walk."""
-    walk = cfg.get("walk")
-    if not isinstance(walk, dict):
-        raise _bad(path, "walk is not a table")
-    exe = walk.get("browser_executable")
-    if exe is not None and (not isinstance(exe, str) or not exe.strip()):
-        raise _bad(path, "walk.browser_executable is %r, not null or the path of a browser" % (exe,))
-
-
 def load(cwd=None, quiet=False):
     """The configuration: the main checkout's .claude/fwx.json laid over DEFAULTS, validated. `_source` is the
     path read, or None when the file is missing (then one line on stderr, once per process, unless `quiet`)."""
@@ -318,7 +306,6 @@ def load(cwd=None, quiet=False):
         _drop_retired(cfg)
         source = path
     _validate(cfg, source)
-    _check_walk(cfg, source)
     _check_setup(cfg, source)
     _declared(main, cfg["project"], source)
     if entry is not None:  # in a nested repository its own entry replaces these, and a key the entry leaves out is the default

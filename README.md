@@ -2,7 +2,7 @@
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png"><img src="docs/assets/banner.png" alt="forge: the word forge drawn as block letters on a grid of characters taken from the real project files, beside the tagline One source of truth for the Claude Code and Codex setup of every project on your machine, and what each project gets: ~/code/api gets the playwright MCP server with review on and release off; ~/code/site gets docs with both skills; ~/forge has no MCP server and both skills. Below, forge sync --apply --all reports 2 change(s) applied and forge doctor reports 9 passed, 0 warnings, 0 failures." width="100%"></picture>
 
-**An agentic development platform for Claude Code: it sets up every project from one checkout (skills, MCP servers, hooks, project files) and takes each change from discuss to plan, parallel worktree execution, review and UI walk.**
+**An agentic development platform for Claude Code: it sets up every project from one checkout (skills, MCP servers, hooks, project files) and takes each change from discuss to plan, parallel worktree execution and review.**
 
 [![ci](https://github.com/danitrrga/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/danitrrga/forge/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -16,7 +16,7 @@ generator writes every project's files from it, and a SessionStart hook brings t
 the session starts.
 
 **It runs the work with them.** fwx, forge's agentic workflow, takes a change from discuss to plan, runs it in parallel
-git worktrees, reviews it and walks the finished UI. It is the part of forge this README leads with:
+git worktrees and reviews it. It is the part of forge this README leads with:
 [The agentic workflow](#the-agentic-workflow).
 
 ## Why forge
@@ -31,7 +31,7 @@ git worktrees, reviews it and walks the finished UI. It is the part of forge thi
 - **Optional integrations that switch off cleanly.** Codex and Hindsight are each one switch.
   Turning one off removes only the entries forge wrote.
 - **An agentic workflow that forge installs and configures.** `plugins/fwx` is a Claude Code plugin that takes work
-  from discuss to plan, parallel worktree execution, review and UI walk. One project field, `framework`, turns it on
+  from discuss to plan, parallel worktree execution and review. One project field, `framework`, turns it on
   (see [The agentic workflow](#the-agentic-workflow)).
 - **A personal-data guard.** `forge lint` and the git hooks refuse a commit that carries a home path,
   an email address, a private IP or a private key, so your own config never leaks into a public repository.
@@ -55,11 +55,11 @@ behind every "built".
 ### Two ways in, one tree, and a loop
 
 - **A supervised session.** You open a chat. The work goes through discuss, pre-mortem, plan, post-mortem on the plan,
-  execution in git worktrees, review, a UI walk when the part touches UI, a report and the close. The orchestrator is
+  execution in git worktrees, review, a report and the close. The orchestrator is
   the only agent that talks to you. Every other agent gets, by path in its brief, what its job needs and returns a short answer
   with a path. Built and merged from discuss to close, the premortem and execute commands included. No real session has closed yet: three
   rehearsals on a clone of a real project reached the close, with an operator typing, and the first real session is still
-  to come. The UI walk is built and parked.
+  to come.
 - **The factory.** It takes a Linear issue labelled `factory` and runs the same steps with nobody watching, each job in
   its own container. Only work on a closed list of mechanical changes is offered to it, every change gets three
   attempts, and in the trial mode it never merges. Afterwards it merges into an integration branch, never into your
@@ -82,7 +82,7 @@ behind every "built".
 2. **Every deciding step is a command, not the model's judgement.** Whether the work
    is good is `fwx verify`, which runs the project's checks on a clean tree at the exact commit. How many fix rounds a
    job may spend is `fwx rounds`. How many agents of a role run at once is the cap in the configuration, a fixed number that
-   `fwx wave new` and `fwx walk start` print; nothing is measured. Which model a launch uses is `fwx model <role> <size>`, read from the project's file, never from a
+   `fwx wave new` prints; nothing is measured. Which model a launch uses is `fwx model <role> <size>`, read from the project's file, never from a
    prompt. Which stage may follow which is `fwx stage`, from a table. The orchestrator runs the command and acts on
    what it prints; it does not ask itself the question. Built.
 3. **A check is seen to fail before it is trusted.** A test is written first and run against the current code, and the
@@ -114,18 +114,6 @@ behind every "built".
    itself, also when it fails. Anything worth keeping is versioned, never left in a temp directory, and nothing assumes
    an operating system. Built as tests (`plugins/fwx/tests/test_temp_cleanup.py`).
 
-### The UI walk
-
-Many cheap agents tour the running app with seeded demo data, try to break every component they can reach, and judge
-the screens as a designer would. They do not measure, because taste is not a measurement: what a walker finds is a
-finding for you, and a difference from the approved design is reported, not failed. Two details come from experience.
-In an earlier trial of this idea the walkers missed a fault that had been planted as a control, so a walk plants one
-on a screen no walker is told about, and a walk that does not find it proves nothing and says so. And the walk touches
-only a local app with demo data and a demo account: its browser tool refuses any other address. The walk finds; the
-session fixes, one commit per finding. The walk is built and merged (the workflow `plugins/fwx/workflows/ui-walk.js`, the `fwx walk` command and the walker agents) and parked until forge is
-practically finished: in the live walks so far the planted fault was never found, so a walk says its result does not count.
-Its UI-system rebuild is the work that follows.
-
 ### Borrowed on purpose
 
 Most of the design is copied from people who do this well, kept short, and every playbook, skill and workflow names its
@@ -145,8 +133,7 @@ source in a `referent:` line.
 - **Built, on the default branch:** the discuss skill, the premortem and execute commands, and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
   (a part's waves of executors in worktrees, each agent an Orca worker, up to three fix rounds per job, the gate, reviewers, the verifier, the
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
-  client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); the UI walk
-  (`plugins/fwx/workflows/ui-walk.js`, `fwx walk`), parked; and forge's
+  client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); and forge's
   framework step that installs all of it. No real session has closed yet.
 - **Retired:** MemPalace, a memory store that was tried and removed. The code projects keep claude-mem-lite, and Hindsight
   stays an optional integration.

@@ -97,13 +97,13 @@ s.eq("a text still narrows an agent's scope to its brief (state the rule once, i
 s.eq("each agent file points at rule 12 and the agents that report a defect outside their task name `outside`", pointer_problems(read), [])
 looked = texts()
 s.ok("the narrowing check looked at the agent, skill, playbook and workflow texts (looking at nothing is a failure)",
-     len(looked) > 30 and "agents/executor.md" in looked and "workflows/ui-walk.js" in looked, str(len(looked)))
+     len(looked) > 30 and "agents/executor.md" in looked, str(len(looked)))
 
 # controls: each check, shown on a text that has the fault
 s.ok("control: the narrowing check finds the old executor sentence",
      narrowing({"agents/executor.md": "The bigger picture narrows your scope; it never widens it."}) != [])
 s.ok("control: ... and the old reviewer sentence", narrowing({"agents/reviewer.md": "not everything wrong in the files it touches"}) != [])
-s.ok("control: ... and the old FORBIDDEN line", narrowing({"workflows/ui-walk.js": "FORBIDDEN: no rebase, no fixes outside this work"}) != [])
+s.ok("control: ... and the old FORBIDDEN line", narrowing({"agents/executor.md": "FORBIDDEN: no rebase, no fixes outside this work"}) != [])
 s.ok("control: a rule 12 with no enforcer is found", rule_problems("12. **Agents own the result.** Source: the owner.\n") != [])
 s.ok("control: a missing rule 12 is found", rule_problems("11. **x.** y\n") != [])
 s.ok("control: an executor that does not point at the rule is found",

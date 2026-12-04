@@ -28,7 +28,7 @@ Controls (each is the real README with one change, in a toy copy of the repo, an
   - a constant that does not exist
   - a README with no path
   - a README with no constant
-  - the Configuration section without `walk`, without `project.check_timeout_s`, without each of the three phrases
+  - the Configuration section without `rounds` (once `walk`, a key since deleted), without `project.check_timeout_s`, without each of the three phrases
 Seen red, each on a copy of this test with one check switched off (`if <check>:` made `if False:`), 12 checks each:
   - subcommands named but not in the code:
       FAIL: control an invented subcommand: fails with 'named but not in the code': problems: []
@@ -96,7 +96,7 @@ def named_commands(text):
 
 
 def exists(name, have):
-    """A named command exists when a listed command is the start of it (`walk start` starts with `walk`)."""
+    """A named command exists when a listed command is the start of it (`wave new` starts with `wave`)."""
     return any(name[:len(h)] == h for h in have)
 
 
@@ -306,7 +306,7 @@ def agents_problems(readme, agents=os.path.join(helpers.ROOT, "agents")):
 #   FAIL: README.md has `## Agents` naming every agent file, the fixer and the resolver -> README.md has no `## Agents` section
 got = agents_problems(real)
 s.ok("README.md has `## Agents` naming every agent file, the fixer and the resolver" + (" -> " + "; ".join(got) if got else ""), not got)
-s.ok("`## Agents` reads the rows of the table", len(agent_rows(real)) >= 13, "%d rows" % len(agent_rows(real)))
+s.ok("`## Agents` reads the rows of the table", len(agent_rows(real)) >= 12, "%d rows" % len(agent_rows(real)))
 s.ok("control without the section: fails", agents_problems(real.replace("## Agents\n", "## Others\n", 1)) == ["README.md has no `## Agents` section"])
 for role in ("planner", "fixer", "resolver"):
     s.ok("control without the row of `%s`: fails" % role,
@@ -327,7 +327,7 @@ def config_control(name, text, which, needle):
     s.ok("control %s: fails naming %r" % (name, needle), needle in got, "missing: %r" % got)
 
 
-config_control("without walk", re.sub(r"`walk[.`][^`]*`?", "`x`", real), 0, "walk")
+config_control("without rounds", re.sub(r"`rounds`", "`x`", real), 0, "rounds")
 config_control("without project.check_timeout_s", re.sub(r"`(project\.)?check_timeout_s`", "`x`", real), 1, "check_timeout_s")
 # r1-F2: PHRASES held only the last three, so a section without the file's name or its setup tool still passed. Seen red before they joined it:
 #   FAIL: control without '.claude/fwx.json': fails naming '.claude/fwx.json': missing: []   (likewise 'setup tool', 'forge sync')

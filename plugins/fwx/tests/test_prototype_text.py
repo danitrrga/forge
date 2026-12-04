@@ -12,7 +12,6 @@ Review fix (the old demo.md said "Check each state at each width yourself"):
 Lane 6b (the discuss, the planner, the UI review and the close text), seen red on the tree before it:
   FAIL: discuss step 7 settles a UI screen by his yes in chat and shows small things inline -> no 'demo/settled' in step 7; no 'orca-visual' in step 7; no 'his yes' in step 7; no 'none:' in step 7; 'No UI choice is closed in chat' in step 7
   FAIL: planner.md sends a UI screen with no settled page back to the discuss, one criterion per settled page -> no 'back-to-discuss' in '## UI and review'; no 'pixel-level' in '## UI and review'; no 'none:' in '## UI and review'
-  FAIL: ui-review.md updates the settled page when a drift fix is rejected -> no 'settled page' in ui-review.md; no 'a `redo` changes no page' in ui-review.md
   FAIL: premortem/SKILL.md carries the D14 sentence (no settled page, no close) -> no 'does not waive it' in premortem/SKILL.md (seen red by changing that phrase in premortem/SKILL.md to 'waives it'; the sentence is already there from PR 299, so the pin is green on the tree)
 
 Seen red on the tree before the lane (no shell, no Settle, no UI section, no waiver):
@@ -22,7 +21,6 @@ Seen red on the tree before the lane (no shell, no Settle, no UI section, no wai
 Lane 6b review (the texts taught `none: <his words>`, brief.py parses `none: <screen>: <his words>`), red on the tree before the fix:
   FAIL: the four texts teach the waiver in the form brief.py parses (none: <screen>: <his words>) -> discuss step 7 has a bare 'none:' near 'none: <his words>' ...; planner.md has a bare 'none:' ...; premortem/SKILL.md has a bare 'none:' ...; context.md has a bare 'none: <the owner'...
 
-  FAIL: ui-review.md re-settles the page only after he answered 'revert it?' -> step 3 launches `demo` before step 4 asks 'revert it?'; no 'launch `demo`' with his keep in step 5
 
 Seen red on the tree before the lane (continued):
   FAIL: the context.md template names the none: waiver -> no 'none:' under '## Approved UI'
@@ -108,16 +106,6 @@ STEP7_BANNED = ("No UI choice is closed in chat",)  # a settled page and a small
 PLANNER = ("back-to-discuss", "pixel-level", "none: <screen>: <his words>")
 D14 = ("settled page listed under `## Approved UI`", "does not waive it", "none: <screen>: <his words>")
 
-def uireview_order_problems(text):
-    """The page is re-settled only after he answered 'revert it?' (step 5, on his keep), never while recording (step 3): the asking comes first."""
-    if text is None:
-        return ["ui-review.md is missing"]
-    return (["step 3 launches `demo` before step 4 asks 'revert it?'"] if "launch `demo`" in (step(text, 3) or "") else []) + \
-           (["no 'launch `demo`' with his keep in step 5"] if not all(w in (step(text, 5) or "") for w in ("launch `demo`", "keep")) else [])
-
-
-UIREVIEW = ("settled page", "not_defect", "`redo` changes no page")
-
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 from fwx.execute.brief import WAIVER  # noqa: E402  the code that reads the waiver: the texts must teach what it parses
 
@@ -147,11 +135,9 @@ for name, got in (("templates/settled-page.html is there and has its manifest, f
                   ("the context.md template names the none: waiver", context_problems(read("templates", "phase", "context.md"))),
                   ("discuss step 7 settles a UI screen by his yes in chat and shows small things inline", step_problems(read("skills", "discuss", "SKILL.md"), 7, STEP7, STEP7_BANNED)),
                   ("planner.md sends a UI screen with no settled page back to the discuss, one criterion per settled page", words_problems(read("agents", "planner.md"), "UI and review", PLANNER)),
-                  ("ui-review.md updates the settled page when a drift fix is rejected", plain_problems(read("skills", "execute", "references", "ui-review.md"), "ui-review.md", UIREVIEW)),
                   ("the four texts teach the waiver in the form brief.py parses (none: <screen>: <his words>)",
                    waiver_problems(step(read("skills", "discuss", "SKILL.md"), 7), "discuss step 7") + waiver_problems(section(read("agents", "planner.md") or "", "UI and review"), "planner.md")
                    + waiver_problems(read("skills", "premortem", "SKILL.md"), "premortem/SKILL.md") + waiver_problems(section(read("templates", "phase", "context.md") or "", "Approved UI"), "context.md")),
-                  ("ui-review.md re-settles the page only after he answered 'revert it?'", uireview_order_problems(read("skills", "execute", "references", "ui-review.md"))),
                   ("premortem/SKILL.md carries the D14 sentence (no settled page, no close)", plain_problems(read("skills", "premortem", "SKILL.md"), "premortem/SKILL.md", D14))):
     check(name, not got, "; ".join(got))
 
@@ -178,10 +164,6 @@ check("control: the full form passes", waiver_problems("a `none: <screen>: <his 
 check("control: the bare form fails", waiver_problems("a `none: <his words>` line", "x") != [])
 check("control: a bare none: next to a full one fails", waiver_problems("no `none:` line; `none: <screen>: <his words>`", "x") != [])
 check("control: no waiver at all fails", waiver_problems("nothing", "x") != [])
-GOOD_UIR = "3. record it.\n4. ask: revert it?\n5. on his keep, launch `demo` to settle.\n"
-check("control: the good ui-review order passes", uireview_order_problems(GOOD_UIR) == [])
-check("control: a re-settle in step 3 fails", uireview_order_problems(GOOD_UIR.replace("3. record it.", "3. record it, launch `demo` now.")) != [])
-check("control: no re-settle on his keep in step 5 fails", uireview_order_problems(GOOD_UIR.replace("on his keep, ", "")) != [])
 GOOD_SKILL = "6. x\n7. **UI.** " + " ".join(STEP7) + "\n8. **Close.** y\n"
 check("control: the good discuss toy passes", step_problems(GOOD_SKILL, 7, STEP7, STEP7_BANNED) == [])
 check("control: a step 7 with no settle path fails", step_problems(GOOD_SKILL.replace("demo/settled", ""), 7, STEP7, STEP7_BANNED) != [])
@@ -190,8 +172,6 @@ check("control: a word that is only in step 8 fails", step_problems(GOOD_SKILL.r
 GOOD_PLAN = "## UI and review\n" + " ".join(PLANNER) + "\n## Not built\nx\n"
 check("control: the good planner toy passes", words_problems(GOOD_PLAN, "UI and review", PLANNER) == [])
 check("control: a planner with no back-to-discuss fails", words_problems(GOOD_PLAN.replace("back-to-discuss", ""), "UI and review", PLANNER) != [])
-check("control: the good ui-review toy passes", plain_problems(" ".join(UIREVIEW), "x", UIREVIEW) == [])
-check("control: a ui-review with no settled page fails", plain_problems(" ".join(UIREVIEW).replace("settled page", ""), "x", UIREVIEW) != [])
 check("control: a premortem without the waiver sentence fails", plain_problems(" ".join(D14).replace("does not waive it", ""), "x", D14) != [])
 
 print("looked at %d checks" % looked[0])

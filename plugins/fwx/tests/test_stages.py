@@ -33,10 +33,6 @@ Controls, each seen red on a copy of the repo with one thing changed (351 checks
       FAIL: factory: planning -> discuss is allowed: got False
       FAIL: factory: planning -> executing is allowed: got False
   - the table lets planning go to closed (08.3 T31): `session: planning -> closed is forbidden` and `small phase: -> closed: exit` fail
-  - the table drops ui-walk -> discuss (1 failed):
-      FAIL: session: ui-walk -> discuss is allowed: got False
-  - the table lacks ui-walk -> executing (the walk's fixes go back to the executors; seen red on master, 1 failed):
-      FAIL: session: ui-walk -> executing is allowed: got False
   - the table lacks executing -> phase-review (an executor's question goes to the owner's review of the part; seen red on master, 1 failed):
       FAIL: session: executing -> phase-review is allowed: got False
   - the validator returns no problem for anything (12 failed):
@@ -73,9 +69,8 @@ SESSION = {
     "planning": ["postmortem", "executing", "discuss"],
     "postmortem": ["planning", "executing", "discuss"],
     "executing": ["reviewing", "phase-review"],
-    "reviewing": ["executing", "ui-walk", "phase-review"],
-    "ui-walk": ["phase-review", "discuss", "executing"],
-    "phase-review": ["executing", "closed", "discuss", "ui-walk", "planning"],
+    "reviewing": ["executing", "phase-review"],
+    "phase-review": ["executing", "closed", "discuss", "planning"],
 }
 FACTORY = {
     "claimed": ["intake"],
@@ -272,20 +267,18 @@ s.eq("a folder that is not there: exit 2, not a refusal by the table", r.returnc
 r = helpers.fwx(repo, "help")
 s.ok("`fwx help` lists stage", any(line.split()[:2] == ["fwx", "stage"] for line in r.stdout.splitlines()), r.stdout)
 
-# ---- after the owner's review of a part, the walk can be repeated with no false stage rows ---------------------------
+# ---- the UI walk's stage is gone with the walk (deleted as parked code): the table refuses it and writes no row ------------
 
-# Seen red on master (the table lacks phase-review -> ui-walk; the rehearsal hit this refusal and wrote three false rows):
-#   FAIL: session: phase-review -> ui-walk is allowed: got False
-#   FAIL: phase-review -> ui-walk: exit 0: got 1, want 0
+# Seen red on master (the stage `ui-walk` was in the table):
+#   FAIL: phase-review -> ui-walk: refused, exit 1: got (0, 'phase-review -> ui-walk'), want (1, '')
 rev = os.path.join(repo, ".fwx", "milestones", "v1", "phases", "05-review")
 os.makedirs(rev)
 for to in ("premortem", "planning", "postmortem", "executing", "phase-review"):
     step(rev, to, cwd=repo)
+rows_before = len(state.read_rows(state.phase_paths(rev)["audit"]))
 r = helpers.fwx(repo, "stage", rev, "ui-walk", "--why", "part 1 re-walk")
-s.eq("phase-review -> ui-walk: exit 0", (r.returncode, r.stderr), (0, ""))
-s.eq("phase-review -> ui-walk: says what it did", r.stdout.strip(), "phase-review -> ui-walk")
-s.eq("phase-review -> ui-walk: one row, the stage the owner asked for", state.read_rows(state.phase_paths(rev)["audit"])[-1]["detail"],
-     "ui-walk part 1 re-walk")
+s.eq("phase-review -> ui-walk: refused, exit 1", (r.returncode, r.stdout.strip()), (1, ""))
+s.eq("phase-review -> ui-walk: no row written", len(state.read_rows(state.phase_paths(rev)["audit"])), rows_before)
 # a decision of the owner's review that changes a fact the plan states sends the phase back to planning (the way the post-mortem's
 # replan goes), and the amended plan passes the post-mortem again before anything executes.
 # Seen red on master: FAIL: session: phase-review -> planning is allowed: got False
@@ -304,8 +297,6 @@ closed = os.path.join(repo, ".fwx", "milestones", "v1", "phases", "06-closed")
 os.makedirs(closed)
 for to in ("premortem", "planning", "postmortem", "executing", "phase-review", "closed"):
     step(closed, to, cwd=repo)
-r = helpers.fwx(repo, "stage", closed, "ui-walk")
-s.eq("closed -> ui-walk stays refused (negative control)", r.returncode, 1)
 r = helpers.fwx(repo, "stage", closed, "planning")
 s.eq("closed -> planning stays refused (negative control)", r.returncode, 1)
 

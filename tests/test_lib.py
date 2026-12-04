@@ -1014,10 +1014,9 @@ def settings_cases(tmp):
     fw = fw if isinstance(fw, dict) else {}
     seed = {r: {z: "sonnet" for z in ("small", "normal", "big")} for r in (
         "orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem", "executor",
-        "reviewer", "review-verifier", "security-reviewer", "ui-walker", "ui-verifier", "skill-proposer", "runner")}
+        "reviewer", "review-verifier", "security-reviewer", "skill-proposer", "runner")}
     seed["planner"] = {z: "opus" for z in seed["planner"]}
     seed["runner"] = {z: "haiku" for z in seed["runner"]}
-    seed["ui-walker"]["small"] = "haiku"
     want("examples/forge.json framework.models is the seed of the model table", fw.get("models"), seed)
     want("examples/forge.json framework.plugin_source is a documentation value",
          fw.get("plugin_source"), {"source": "git", "url": "https://example.org/fwx.git"})
