@@ -853,18 +853,15 @@ def codex_hooks_row():
     return lib.Result("PASS", "codex hooks", "%d entr%s in %s, none is forge's" % (len(entries), "y" if len(entries) == 1 else "ies", where))
 
 
-def secret_deny_row(windows=None):
+def secret_deny_row():
     """The `secret deny` row: every rule of hooks.SECRET_DENY is in permissions.deny of the user-scope
     settings.json (the harness's own refusal of the secret stores, which no hook can stand in for). FAIL naming each
     missing rule and the fix when one is, when the file is not there, unreadable, or holds a `permissions` or `deny`
-    of the wrong shape (nothing was looked at then, so never a PASS); PASS saying how many rules it looked at. SKIP,
-    NOT RUN, NOT ARMED, where the rules cannot be built for this machine (`windows` says which platform's form; the
-    default is this one's): the generator writes none there either, so there is nothing to compare."""
+    of the wrong shape, `null` included (nothing was looked at then, so never a PASS, and `forge sync` leaves that
+    shape alone, so the fix is by hand); PASS saying how many rules it looked at. A root the rules cannot be built
+    for raises ValueError when hooks is imported, which is loud enough: the row never runs then."""
     from forge import hooks  # not at import: it reads config/forge.json
-    try:
-        want = hooks.secret_deny(lib.ROOT, windows=(os.name == "nt") if windows is None else windows)
-    except ValueError as e:
-        return lib.Result("SKIP", "secret deny", NOT_ARMED + "the deny rules cannot be built for this machine, so none was looked at: %s" % e)
+    want = hooks.SECRET_DENY
     where, fix = lib.short(hooks.USER_SETTINGS), "forge sync --apply --all"
     try:
         doc = lib.read_owned(hooks.USER_SETTINGS, None)
@@ -873,14 +870,13 @@ def secret_deny_row(windows=None):
     if doc is None:
         return lib.Result("FAIL", "secret deny", "%s is not there, so none of the %d secret-read deny rules is in force -- %s"
                           % (where, len(want), fix))
-    perms = doc.get("permissions") if isinstance(doc, dict) else None
-    deny = perms.get("deny") if isinstance(perms, dict) else None
-    if perms is None or (isinstance(perms, dict) and deny is None):
-        deny = []  # no permissions or no deny: every rule is missing, which the next lines name
-    elif not isinstance(deny, list):
-        return lib.Result("FAIL", "secret deny", "%s has a %s where permissions.deny is a list, so its rules were not checked "
-                          "-- repair that by hand (forge leaves it alone), then %s" % (where, "permissions of the wrong shape" if not isinstance(perms, dict)
-                                                                                           else "deny of the wrong shape", fix))
+    perms = doc.get("permissions", {}) if isinstance(doc, dict) else None  # a key that is not there is `{}`; `null` is a wrong shape
+    deny = perms.get("deny", []) if isinstance(perms, dict) else None
+    if not isinstance(deny, list):
+        return lib.Result("FAIL", "secret deny", "%s has %s, so its rules were not checked -- forge sync leaves that shape alone: "
+                          "correct permissions.deny in %s by hand (a list of rules), then %s"
+                          % (where, "a permissions that is not an object" if not isinstance(perms, dict)
+                             else "a permissions.deny that is not a list", where, fix))
     missing = [r for r in want if r not in deny]
     if missing:
         return lib.Result("FAIL", "secret deny", "%d of %d secret-read deny rules are missing from %s: %s -- %s"

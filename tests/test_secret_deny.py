@@ -13,8 +13,10 @@
      FAIL doctor row: no `secret deny` row in cli.CHECKS
 2. Read(~/.claude/.credentials.json), Claude Code's own OAuth store, is a rule (it was in none).
 3. The `secret deny` row: FAIL naming the fix when the user-scope settings.json lacks a SECRET_DENY rule (or is not
-   there, or does not parse, or holds a `deny` that is not a list); PASS saying how many rules it looked at; SKIP
-   (NOT RUN, NOT ARMED) where the rules cannot be built for this machine.
+   there, or does not parse, or holds a `permissions` or `deny` that is not an object or a list, `null` included: the
+   fix is then by hand, since forge sync leaves that shape alone); PASS saying how many rules it looked at. There is no
+   SKIP: SECRET_DENY is built when hooks is imported, so a root the builder refuses raises ValueError there, before the
+   row can run.
 Negative controls, each mutation put back, each seen red: the old `"/%s/..." % ROOT` form for a Windows root (1: the
 two root rules come out `/C:\\work\\...`); the drive letter left upper-case (1); the OAuth rule dropped (the rule
 check and the row's PASS); the row comparing none of the rules (the FAIL checks)."""
@@ -126,9 +128,9 @@ def put(doc):
         fh.write(doc if isinstance(doc, str) else json.dumps(doc))
 
 
-def row(windows=None):
+def row():
     try:
-        return cli.secret_deny_row(windows=windows) if windows is not None else cli.secret_deny_row()
+        return cli.secret_deny_row()
     except Exception as e:
         return lib.Result("RAISED", "secret deny", "%s: %s" % (type(e).__name__, e))
 
@@ -164,15 +166,29 @@ for label, doc in (("deny is a string", {"permissions": {"deny": "Read(//x)"}}),
     put(doc)
     r = row()
     check("doctor row: %s is a FAIL, not a PASS over nothing" % label, r.level == "FAIL", (r.level, r.detail))
+# A shape forge sync leaves alone ("! permissions is not an object, left alone"; `null` included, which setdefault keeps) must
+# not be sent to `forge sync --apply --all`, which cannot repair it: the fix is by hand, then sync.
+# Seen failing on the previous commit (a null key was read as an absent one):
+#   FAIL doctor row: permissions is null: the fix is by hand, then forge sync -- ('FAIL', '24 of 24 secret-read deny rules
+#        are missing from ~/.claude/settings.json: Read(//tmp/...
+#   FAIL doctor row: deny is null: the fix is by hand, then forge sync -- (the same)
+for label, doc in (("permissions is null", {"permissions": None}), ("deny is null", {"permissions": {"deny": None}}),
+                   ("deny is a string", {"permissions": {"deny": "Read(//x)"}}), ("permissions is a list", {"permissions": ["x"]}),
+                   ("deny is an object", {"permissions": {"deny": {}}})):
+    put(doc)
+    r = row()
+    check("doctor row: %s: the fix is by hand, then forge sync" % label,
+          r.level == "FAIL" and "by hand" in r.detail and "permissions.deny" in r.detail and r.detail.rstrip().endswith("then forge sync --apply --all"),
+          (r.level, r.detail))
+for label, doc in (("permissions is absent", {"theme": "dark"}), ("deny is absent", {"permissions": {"allow": []}})):
+    put(doc)
+    r = row()  # a key that is not there is what sync does fix
+    check("doctor row: %s: sync alone is the fix (control: the by-hand wording is only for a wrong shape)" % label,
+          r.level == "FAIL" and "by hand" not in r.detail and r.detail.endswith("-- forge sync --apply --all"), (r.level, r.detail))
 drop()
 r = row()
 check("doctor row: no settings.json is a FAIL naming the fix", r.level == "FAIL" and "forge sync --apply --all" in r.detail,
       (r.level, r.detail))
-put({"permissions": {"deny": every}})
-r = row(windows=True)  # the checkout's own root is a POSIX path here: the rules cannot be built, so nothing was looked at
-check("doctor row: rules that cannot be built are a SKIP, NOT RUN, NOT ARMED, with the reason",
-      r.level == "SKIP" and r.detail.startswith(lib.NOT_ARMED) and "drive" in r.detail, (r.level, r.detail))
-
 if failures:
     print("%d of %d checks failed" % (len(failures), n_checks[0]))
     sys.exit(1)
