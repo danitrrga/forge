@@ -844,11 +844,11 @@ def codex_hooks_row():
 
 def _loaded(loaded, file, c):
     """The document owned.current wants for claim `c` of `file`, read into `loaded` the first time and reused:
-    the parsed JSON for a key, item or hook claim, the text for an ignore line, None for a whole-file claim
+    the parsed JSON for a key, item or hook claim, the text for an ignore line or block, None for a whole-file claim
     (current reads that one itself) and for a file that is not there (current says so). Raises lib.Unreadable."""
     if c["kind"] == "file":
         return None
-    kind = "text" if owned.is_line(c) else "json"
+    kind = "text" if owned.is_text(c) else "json"
     if kind not in loaded:
         loaded[kind] = owned.read_doc(file, c)
     return loaded[kind]

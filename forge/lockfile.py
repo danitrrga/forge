@@ -36,12 +36,16 @@ def dumps(doc):
 
 def plugins():
     """{"name@market": {"version", "sha"?}}: the entry with the newest lastUpdated of each plugin."""
-    doc = lib.read_json(os.path.join(lib.HOME, ".claude", "plugins", "installed_plugins.json")).get("plugins", {})
+    raw = lib.read_json(os.path.join(lib.HOME, ".claude", "plugins", "installed_plugins.json"))
+    doc = raw.get("plugins") if isinstance(raw, dict) and isinstance(raw.get("plugins"), dict) else {}
     out, skip = {}, lib.settings().get("lock_exclude") or []
     for name, installs in doc.items():
-        if name in skip:
+        if name in skip or not isinstance(installs, list):
             continue
-        newest = max(installs, key=lambda e: e.get("lastUpdated", ""))
+        entries = [e for e in installs if isinstance(e, dict) and "version" in e]
+        if not entries:
+            continue
+        newest = max(entries, key=lambda e: e.get("lastUpdated", ""))
         out[name] = {"version": newest["version"]}
         if newest.get("gitCommitSha"):
             out[name]["sha"] = newest["gitCommitSha"]
@@ -80,8 +84,10 @@ def mcp():
     """{package: version} for the `npx` servers of the registry: the first argument that is no flag, split at the
     version's `@` (a leading one is the scope's), "floating" when there is none or it is `latest`."""
     out = {}
-    for server in lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json")).get("servers", {}).values():
-        if server.get("command") == "npx":
+    raw = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))
+    servers = raw.get("servers") if isinstance(raw, dict) and isinstance(raw.get("servers"), dict) else {}
+    for server in servers.values():
+        if isinstance(server, dict) and server.get("command") == "npx":
             spec = next((a for a in server.get("args", []) if not a.startswith("-")), None)
             if spec:
                 name, _, version = spec.rpartition("@") if "@" in spec[1:] else (spec, "", "")
@@ -124,7 +130,8 @@ def cmd_lock(a):
         print("! %s" % p)
     if problems:
         return 1
-    old = lib.read_json(path())
+    raw_old = lib.read_json(path())
+    old = raw_old if isinstance(raw_old, dict) else {}
     diff = changes(old, doc)
     if not diff:
         print("config/forge.lock.json is up to date")
@@ -148,12 +155,13 @@ def rows():
     manifest, _ = toolchain.entries()
     out = [(sec, e["name"], e["version"]) for sec in toolchain.SECTIONS for e in manifest.get(sec, [])
            if sec != "tools" or toolchain.wanted(e)[0]]  # a tool whose `when` is off is not installed
-    lock = lib.read_json(path())
-    for name, p in lock.get("plugins", {}).items():
+    raw_lock = lib.read_json(path())
+    lock = raw_lock if isinstance(raw_lock, dict) else {}
+    for name, p in (lock.get("plugins") if isinstance(lock.get("plugins"), dict) else {}).items():
         out.append(("plugins", name, p["version"] + (" (%s)" % p["sha"][:7] if p.get("sha") else "")))
-    for name, p in lock.get("skills", {}).items():
+    for name, p in (lock.get("skills") if isinstance(lock.get("skills"), dict) else {}).items():
         out.append(("skills", name, p["npm"] if "npm" in p else "%s@%s" % (p["repo"].rsplit("github.com/", 1)[-1], p["commit"][:7])))
-    out += [("mcp", name, version) for name, version in lock.get("mcp", {}).items()]
+    out += [("mcp", name, version) for name, version in (lock.get("mcp") if isinstance(lock.get("mcp"), dict) else {}).items()]
     return out
 
 

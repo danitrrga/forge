@@ -171,6 +171,55 @@ if os.path.exists(LOCK):
 code, out = versions()
 want("versions with no lock file: exit 1 naming forge lock", (code, "forge lock" in out), (1, True))
 
+# Non-object JSON in installed_plugins.json, mcp-registry.json and config/forge.lock.json returns cleanly
+# with empty sections instead of crashing with AttributeError (each reader checked independently).
+# Red on 502ab18 (19 failures across plugins/mcp/cmd_lock/rows):
+#   FAIL plugins() with non-object JSON ([]) = ("AttributeError: 'list' object has no attribute 'get'", None), want (None, {})
+#   FAIL mcp() with non-object JSON ([]) = ("AttributeError: 'list' object has no attribute 'get'", None), want (None, {})
+#   FAIL plugins() with non-list / empty installs = ("AttributeError: 'str' object has no attribute 'get'", None), want (None, {})
+#   FAIL mcp() with non-dict server entry = ("AttributeError: 'str' object has no attribute 'get'", None), want (None, {})
+#   FAIL cmd_lock() with non-object lock ([]) = ("AttributeError: 'list' object has no attribute 'get'", None), want (None, 0)
+#   FAIL rows() with non-object lock ([]) = ("AttributeError: 'list' object has no attribute 'get'", False), want (None, True)
+#   FAIL rows() with non-dict lock sections = ("AttributeError: 'list' object has no attribute 'items'", False), want (None, True)
+plugins_path = os.path.join(home, ".claude", "plugins", "installed_plugins.json")
+reg_path = os.path.join(root, "config", "mcp-registry.json")
+
+
+def try_call(fn, *args):
+    try:
+        return fn(*args), None
+    except Exception as ex:
+        return None, "%s: %s" % (type(ex).__name__, ex)
+
+
+for bad_json in ("[]", "null", '"x"', "42"):
+    put(plugins_path, bad_json)
+    val, err = try_call(lockfile.plugins)
+    want("plugins() with non-object JSON (%s)" % bad_json, (err, val), (None, {}))
+    put(reg_path, bad_json)
+    val, err = try_call(lockfile.mcp)
+    want("mcp() with non-object JSON (%s)" % bad_json, (err, val), (None, {}))
+put(plugins_path, json.dumps({"plugins": {"bad-str@m": "nope", "empty@m": []}}))
+val, err = try_call(lockfile.plugins)
+want("plugins() with non-list / empty installs", (err, val), (None, {}))
+put(reg_path, json.dumps({"servers": {"bad": "not-a-dict"}}))
+val, err = try_call(lockfile.mcp)
+want("mcp() with non-dict server entry", (err, val), (None, {}))
+# Valid inputs for collect() so cmd_lock() reaches reading config/forge.lock.json even before plugins/mcp are fixed.
+put(plugins_path, "{}")
+put(reg_path, "{}")
+for bad_json in ("[]", "null", '"x"', "42"):
+    put(LOCK, bad_json)
+    val, err = try_call(run, lockfile.cmd_lock, argparse.Namespace(apply=False))
+    want("cmd_lock() with non-object lock (%s)" % bad_json, (err, val and val[0]), (None, 0))
+    val, err = try_call(lockfile.rows)
+    want("rows() with non-object lock (%s)" % bad_json,
+         (err, val is not None and not any(r[0] in ("plugins", "skills", "mcp") for r in val)), (None, True))
+put(LOCK, json.dumps({"plugins": [], "skills": None, "mcp": 42}))
+val, err = try_call(lockfile.rows)
+want("rows() with non-dict lock sections",
+     (err, val is not None and not any(r[0] in ("plugins", "skills", "mcp") for r in val)), (None, True))
+
 for msg in failures:
     print("FAIL", msg)
 print("%d failure(s)" % len(failures))

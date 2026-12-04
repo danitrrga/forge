@@ -266,7 +266,42 @@ def profile_cases():
     code, so, se, d, _ = start(["@toy-sec"])
     want("1: a secret the store lacks: exit 2, named, claude not run, nothing written", (code, "TOY_TOKEN" in se and "missing" in se, d, tree_of() == before_missing),
          (2, True, None, True))
+    # Non-object JSON in secrets.json or mcp-registry.json never crashes session_files with AttributeError/TypeError.
+    # Red on 502ab18:
+    #   FAIL 1: non-object secrets.json ([]): clean exit 2 refusal, no traceback, claude not run, nothing written: (1, False, None, True), want (2, True, None, True)
+    #   FAIL 1: non-object mcp-registry.json ([]) on @list --dry-run: exit 0, no traceback: (1, False, None), want (0, True, None)
+    #   FAIL 1: non-dict servers in mcp-registry.json raises ProfileError (not TypeError): (True, False, True), want (True, True, False)
+    reg_path = os.path.join(cfg, "mcp-registry.json")
+    with open(reg_path, encoding="utf-8") as fh:
+        saved_reg = fh.read()
+    for bad_json in ("[]", "null", '"x"', "42"):
+        with open(secrets, "w", encoding="utf-8") as fh:
+            fh.write(bad_json)
+        before_bad = tree_of()
+        code, so, se, d, _ = start(["@toy-sec"])
+        want("1: non-object secrets.json (%s): clean exit 2 refusal, no traceback, claude not run, nothing written" % bad_json,
+             (code, "TOY_TOKEN" in se and "missing" in se and "Traceback" not in se, d, tree_of() == before_bad),
+             (2, True, None, True))
     tp.write_json(secrets, {"TOY_TOKEN": SECRET})
+    # `@list` declares no server_kinds, so profiles.resolve passes and launch.session_files reads mcp-registry.json directly.
+    for bad_json in ("[]", "null", '"x"', "42"):
+        with open(reg_path, "w", encoding="utf-8") as fh:
+            fh.write(bad_json)
+        code, so, se, d, _ = start(["@list", "--dry-run"])
+        want("1: non-object mcp-registry.json (%s) on @list --dry-run: exit 0, no traceback" % bad_json,
+             (code, "Traceback" not in se, d), (0, True, None))
+    # A non-dict "servers" value in mcp-registry.json (e.g. a list holding the server's name) must raise ProfileError, not TypeError.
+    with open(reg_path, "w", encoding="utf-8") as fh:
+        fh.write('{"servers": ["toy-sec"]}')
+    check_sf = ("import sys; sys.path.insert(0, sys.argv[1]); from forge import launch, lib, profiles; "
+                "p = lib.projects()['multi']; "
+                "launch.session_files('multi', p, 'toy-sec', {'skills_keep': [], 'plugins_keep': [], 'servers': ['toy-sec'], 'permissions': {}, 'env': {}})")
+    r_sf = subprocess.run([sys.executable, "-c", check_sf, w.forge], env=env(), capture_output=True, text=True, timeout=60)
+    want("1: non-dict servers in mcp-registry.json raises ProfileError (not TypeError)",
+         (r_sf.returncode != 0, "ProfileError" in r_sf.stderr and "not in config/mcp-registry.json" in r_sf.stderr, "TypeError" in r_sf.stderr),
+         (True, True, False))
+    with open(reg_path, "w", encoding="utf-8") as fh:
+        fh.write(saved_reg)
 
     # (3) from a linked worktree of the toy project.
     code, so, se, d, pid = start(["@list"], cwd=tree)
