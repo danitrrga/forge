@@ -30,6 +30,7 @@ import subprocess
 import time
 
 from fwx.execute.base import WaveError, git, out
+from fwx.util import env_seconds
 
 PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 SESSION_VARS = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_STRUCTURED_SESSION")
@@ -44,13 +45,6 @@ REPLY_LINE = re.compile(
 
 
 DISCOVER_S, DISCOVER_POLL_S = 60.0, 1.0  # how long `start` waits for Orca to discover a worktree, and how often it asks; FWX_ORCA_DISCOVER_S / FWX_ORCA_DISCOVER_POLL_S
-
-
-def _seconds(name, default):
-    try:
-        return float(os.environ[name])
-    except (KeyError, ValueError):
-        return default
 
 
 class OrcaError(WaveError):
@@ -152,7 +146,7 @@ def _not_found(e):
 def _discover(attempt, never):
     """`attempt()` until Orca knows the worktree it names: a `selector_not_found` is retried for DISCOVER_S (every DISCOVER_POLL_S), any other OrcaError is raised,
     and past the bound the OrcaError says `never` and the last answer."""
-    bound, poll = _seconds("FWX_ORCA_DISCOVER_S", DISCOVER_S), _seconds("FWX_ORCA_DISCOVER_POLL_S", DISCOVER_POLL_S)
+    bound, poll = env_seconds("FWX_ORCA_DISCOVER_S", DISCOVER_S), env_seconds("FWX_ORCA_DISCOVER_POLL_S", DISCOVER_POLL_S)
     deadline = time.monotonic() + bound
     while True:
         try:

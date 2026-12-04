@@ -64,6 +64,7 @@ from fwx import config, state as audit
 from fwx.core import stages
 from fwx.execute import cleanup, orca
 from fwx.execute.base import WaveError
+from fwx.util import env_seconds
 
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
 LIMIT_S = {"executor": 90 * 60, "reviewer": 30 * 60, "security-reviewer": 30 * 60, "review-verifier": 15 * 60}
@@ -79,13 +80,6 @@ def progress(line):
     """One plain line of what the run is doing, on stdout and flushed at once: the owner watches the run scroll by in its terminal."""
     sys.stdout.write(" ".join(str(line).split()) + "\n")
     sys.stdout.flush()
-
-
-def _seconds(name, default):
-    try:
-        return float(os.environ[name])
-    except (KeyError, ValueError):
-        return default
 
 
 class Fenced(Exception):
@@ -244,8 +238,8 @@ class Run:
         self.cap = args["cap"]
         self.head = args["base"]
         self.seq, self.counts = 0, {}
-        self.poll_s, self.idle_s = _seconds("FWX_RUN_POLL_S", 5.0), _seconds("FWX_RUN_IDLE_S", 60.0)
-        self.limit_override = _seconds("FWX_RUN_LIMIT_S", 0.0)
+        self.poll_s, self.idle_s = env_seconds("FWX_RUN_POLL_S", 5.0), env_seconds("FWX_RUN_IDLE_S", 60.0)
+        self.limit_override = env_seconds("FWX_RUN_LIMIT_S", 0.0)
 
     # ---- state ----------------------------------------------------------------------------------------------------------------
     def save(self):

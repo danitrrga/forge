@@ -36,7 +36,7 @@ import re
 import shutil
 
 from fwx import config
-from fwx.execute.base import AGENT_DIR, WaveError, git, out
+from fwx.execute.base import AGENT_DIR, WaveError, git, out, require_top
 
 PROC = "/proc"
 _LOCK = re.compile(r"\(pid (\d+) start (\d+)\)\s*\Z")
@@ -265,10 +265,7 @@ def cleanup(cwd, run, recorded=(), owned=(), hold=None):
     """`{removed, kept, leftover, scratch}` for the run's worktrees, from the checkout `cwd` is in (on the phase branch). `hold` is {path: why}:
     a worktree there is kept with that reason whatever its state (a worker whose release is unconfirmed may still use it)."""
     _need_proc()
-    top = out(cwd, "rev-parse", "--show-toplevel")
-    if top is None:
-        raise WaveError("not inside a git repository: %s" % cwd)
-    top = os.path.realpath(top)
+    top = os.path.realpath(require_top(cwd))
     phase = out(top, "symbolic-ref", "--short", "-q", "HEAD")
     if phase is None:
         raise WaveError("the checkout %s is on no branch: cleanup runs from the phase branch's checkout" % top)

@@ -184,9 +184,7 @@ def do_run(argv):
     def say(line):
         sys.stderr.write("fwx wave run: %s\n" % line)
     try:
-        top = base.toplevel(os.getcwd())
-        if top is None:
-            raise base.WaveError("not inside a git repository: %s" % os.getcwd())
+        top = base.require_top(os.getcwd())
         saved = None
         if "--resume" in got:
             if not _RUN_NAME.match(got["--resume"]) or run_mod.load_state(top, got["--resume"]) is None:
@@ -241,9 +239,7 @@ def do_list(argv):
         sys.stderr.write(LIST_USAGE)
         return 2
     try:
-        top = base.toplevel(os.getcwd())
-        if top is None:
-            raise base.WaveError("not inside a git repository: %s" % os.getcwd())
+        top = base.require_top(os.getcwd())
         rows = run_mod.listing_json(top) if argv else run_mod.listing(top)
     except (base.WaveError, config.ConfigError) as e:
         sys.stderr.write("fwx wave list: %s\n" % e)
@@ -295,9 +291,7 @@ def do_setup(argv):
         sys.stderr.write(SETUP_USAGE)
         return 2
     try:
-        top = base.toplevel(os.getcwd())
-        if top is None:
-            raise base.WaveError("not inside a git repository: %s" % os.getcwd())
+        top = base.require_top(os.getcwd())
         result = worktree_setup.run(top, config.setup_commands(top), force="--force" in parsed[0])
     except worktree_setup.SetupFailed as e:
         sys.stderr.write("fwx wave setup: %s\n" % e)
@@ -372,9 +366,7 @@ def do_facts(argv):
         sys.stderr.write(USAGES["summary"])
         return 2
     try:
-        top = base.toplevel(os.getcwd())
-        if top is None:
-            raise base.WaveError("not inside a git repository: %s" % os.getcwd())
+        top = base.require_top(os.getcwd())
         code, text = facts.build(top, parsed[0]["--part-dir"], run_mod.all_states(top), lambda run: _steps(top, run))
     except (base.WaveError, config.ConfigError, state.StateError) as e:
         sys.stderr.write("fwx wave --facts: %s\n" % e)
@@ -415,9 +407,7 @@ def do_step(step, argv):
     def say(line):
         sys.stderr.write("fwx %s: %s\n" % (routes.shown("wave", [step]), line))
     try:
-        top = base.toplevel(os.getcwd())
-        if top is None:
-            raise base.WaveError("not inside a git repository: %s" % os.getcwd())
+        top = base.require_top(os.getcwd())
         if step == "integrate":
             branches = got.get("--branches", [])
             args = {"part_dir": part, "run": run, "branches": branches, "findings": findings, "final": "--final" in got}

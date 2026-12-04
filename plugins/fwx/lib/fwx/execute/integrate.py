@@ -37,14 +37,11 @@ import re
 from fwx import config, plan, plan_step, state
 from fwx.core import decide, evidence, globs, rounds, trusted, verify
 from fwx.execute import brief, cleanup, worktree_setup
-from fwx.execute.base import WaveError, git, linked, out
+from fwx.execute.base import WaveError, git, linked, out, require_top
 
 
 def _top(cwd):
-    top = out(cwd, "rev-parse", "--show-toplevel")
-    if top is None:
-        raise WaveError("not inside a git repository: %s" % cwd)
-    return os.path.realpath(top)
+    return os.path.realpath(require_top(cwd))
 
 
 def _branch(top):

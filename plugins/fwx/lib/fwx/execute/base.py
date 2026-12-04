@@ -47,6 +47,14 @@ def toplevel(cwd):
     return out(cwd, "rev-parse", "--show-toplevel")
 
 
+def require_top(cwd):
+    """The working tree `cwd` is in; WaveError outside a repository."""
+    top = toplevel(cwd)
+    if top is None:
+        raise WaveError("not inside a git repository: %s" % cwd)
+    return top
+
+
 def linked(top):
     """Whether `top` is a linked worktree: its git dir is not the common one."""
     gitdir = out(top, "rev-parse", "--path-format=absolute", "--git-dir")
@@ -114,9 +122,7 @@ def scratch(cwd, run, unit):
     for what, name in (("run", run), ("unit", unit)):
         if not NAME.match(name):
             raise WaveError("the %s %r cannot name a folder" % (what, name))
-    top = toplevel(cwd)
-    if top is None:
-        raise WaveError("not inside a git repository: %s" % cwd)
+    top = require_top(cwd)
     folder = os.path.join(os.path.realpath(top), AGENT_DIR, run, unit)
     try:
         agent_root(top)

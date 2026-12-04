@@ -37,8 +37,9 @@ import re
 from fwx import config, plan, state
 from fwx.core import evidence
 from fwx.execute import brief, integrate, prepare
-from fwx.execute.base import WaveError, git, out, toplevel
+from fwx.execute.base import WaveError, git, out, require_top
 from fwx.execute.report import last_line, norm_path, outside_problem, recorded_file
+from fwx.util import nonblank
 
 THRESHOLD = 3
 REVIEW_LINE = re.compile(r"reviewed (\S+) looked_at=(\d+) findings=(\d+) criteria_no=(\d+) criteria_unproven=(\d+)\Z")
@@ -47,17 +48,6 @@ VERDICTS = ("fix", "consider", "note", "dismiss")
 SEVERITIES = ("none", "low", "medium", "high")
 CATCHABLE = ("code", "check", "rule", "none")
 MET = ("yes", "no", "unproven")
-
-
-def _text(v):
-    return isinstance(v, str) and v.strip() != ""
-
-
-def _top(cwd):
-    top = toplevel(cwd)
-    if top is None:
-        raise WaveError("not inside a git repository: %s" % cwd)
-    return top
 
 
 def _protected(steps):
@@ -95,7 +85,7 @@ def _write(path, facts, text):
 
 def review(cwd, part_dir, run, frm, to, security, steps):
     """(0, result): the pass's briefs. Raises WaveError for what stops it before it writes anything."""
-    top = _top(cwd)
+    top = require_top(cwd)
     for ref in (frm, to):
         if out(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is None:
             raise WaveError("%s is not a commit of this repository" % ref)
@@ -130,7 +120,7 @@ def _tail(run, unit):
 
 
 def _valid(f):
-    return (isinstance(f, dict) and all(_text(f.get(k)) for k in ("id", "file", "claim", "evidence"))
+    return (isinstance(f, dict) and all(nonblank(f.get(k)) for k in ("id", "file", "claim", "evidence"))
             and isinstance(f.get("line"), int) and not isinstance(f.get("line"), bool) and f.get("severity") in brief.SEVERITY)
 
 
@@ -361,7 +351,7 @@ def _newest(steps, step, want=None):
 
 def findings(cwd, part_dir, run, lines, verdicts, control, steps):
     """(0, result) of `wave findings`: the reports of a pass (`lines`) or the verdicts of its verifier (`verdicts`), as the module's text says."""
-    top = _top(cwd)
+    top = require_top(cwd)
     if verdicts is not None:
         return 0, _judge(top, part_dir, run, verdicts, steps)
     passed = _newest(steps, "review")
@@ -413,7 +403,7 @@ def _read_verdicts(top, line, run, unit, items):
     by = {}
     for k, d in enumerate(rep["verdicts"], 1):
         bad = None
-        if not (isinstance(d, dict) and _text(d.get("id"))):
+        if not (isinstance(d, dict) and nonblank(d.get("id"))):
             bad = "it has no `id`"
         elif d.get("verdict") not in VERDICTS:
             bad = "`verdict` is one of %s, got %s" % (", ".join(VERDICTS), json.dumps(d.get("verdict")))

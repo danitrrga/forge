@@ -26,6 +26,7 @@ import time
 from urllib.parse import quote
 
 from fwx.core import evidence, gh
+from fwx.util import env_seconds
 
 CI_WORKFLOW = ".github/workflows/ci.yml"  # the workflow whose last job is `All checks`; on a push to the default branch it runs every suite
 CI_TIMEOUT_S = 20  # one `gh api` of the base check
@@ -49,13 +50,6 @@ def _git(root, *args, timeout=GIT_TIMEOUT_S):
 
 def _first_line(text, limit=160):
     return ((text or "").strip().splitlines() or [""])[0][:limit]
-
-
-def _seconds(name, default):
-    try:
-        return float(os.environ[name])
-    except (KeyError, ValueError):
-        return default
 
 
 def _repo(root):
@@ -190,7 +184,7 @@ def run(root, sha, cfg, say, timeout, protected):
     if pushed.returncode:
         return no("the push of %s failed: %s" % (branch, _first_line(pushed.stderr or pushed.stdout)))
     say("pushed %s at %s" % (branch, sha[:7]))
-    poll, patience, started = _seconds("FWX_CI_POLL_S", POLL_S), _seconds("FWX_CI_NO_RUN_S", NO_RUN_S), time.monotonic()
+    poll, patience, started = env_seconds("FWX_CI_POLL_S", POLL_S), env_seconds("FWX_CI_NO_RUN_S", NO_RUN_S), time.monotonic()
     try:
         number = _pull(root, owner, repo, branch, cfg, say, info)
         say("waiting for CI on pull request #%d" % number)
