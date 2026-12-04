@@ -261,14 +261,12 @@ _WORD = r"[^\s'\"`$()<>*?\[\]{}\\;&|]+"
 ONE_WORD_MESSAGE = re.compile(
     r"^(\s*git\s+commit(?:\s+(?:-[aqsv]+|--(?:amend|no-edit|all|quiet|signoff|allow-empty|verbose)))*"
     r"\s+(?:-m|--message)\s+)(?:%s|'%s'|\"%s\")(?=\s|$)" % (_WORD, _WORD, _WORD))
-# A heredoc body is prose only when the whole line that opens it is one of three idioms,
+# A heredoc body is prose only when the whole line that opens it is one of four idioms,
 # with nothing else on the line: a commit or PR message through `"$(cat <<'EOF'` or
-# `-F - <<'EOF'` (in forge also with a pathspec after the `-`), or a notes file written with
-# `cat > notes.md <<'EOF'`. A heredoc fed to anything else (`git commit -am x && python3 -
-# <<'EOF'`) is code and stays checked, and so does one written to a script (`cat > run.sh
-# <<'EOF'`), which the next command may run. forge adds two, from the replay of one project's commands:
-# text fed to grep or rg, and a file of any other kind that nothing later in
-# the same call runs, reads back or names in a glob (runs_later).
+# `-F - <<'EOF'` (in forge also with a pathspec after the `-`), text fed to grep or rg, or
+# a file written with `cat > path <<'EOF'` that nothing later in the same call runs, reads
+# into a pipe or redirect, or names in a glob (runs_later). A heredoc fed to anything else
+# (`git commit -am x && python3 - <<'EOF'`) is code and stays checked.
 # Commands before the idiom stay in the checked text; only the body is blanked. They may
 # not contain a `<` (another heredoc whose body would be swallowed) and must end in && or ;.
 _LEAD = r"^(?P<lead>(?:[^<\n]*?(?:&&|;))?)\s*"
@@ -279,26 +277,47 @@ _DELIM = r"<<-?\s*(?P<q>['\"]?)(?P<d>\w+)(?P=q)\s*$"
 PROSE_HEREDOC = [
     re.compile(_LEAD + _VERB + _PLAIN + r"\"\$\(cat\s*" + _DELIM),
     re.compile(_LEAD + _VERB + _PLAIN + r"(?:-F|--file)\s*-(?=\s|<)" + _PLAIN + _DELIM),
-    re.compile(_LEAD + r"cat\s*>>?\s*[^\s;&|<>`()]+\.(?:md|txt|rst)\s*" + _DELIM),
     re.compile(_LEAD + r"(?:grep|rg)\b" + _PLAIN + _DELIM),
     re.compile(_LEAD + r"cat\s*>>?\s*(?P<t>[^\s;&|<>`()]+)\s*" + _DELIM),
 ]
+PROSE_EXT = (".md", ".txt", ".rst")
 # What a later command may do to a file a heredoc wrote without running or reading it.
-LEAVES_FILE = {"chmod", "ls", "stat", "ln", "wc", "file"}
+LEAVES_FILE = {"chmod", "ls", "stat", "ln", "wc", "file", "rm"}
+# What a later command may use to display a prose file (.md/.txt/.rst) without executing it.
+SHOWS_FILE = {"cat", "head", "tail", "less", "grep", "rg", "diff"}
+SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\$\(")
 # Files a shell runs by itself in every later call, so writing one is running it.
 SHELL_STARTUP = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zshenv",
                  ".zprofile", ".zlogin", "config.fish", ".envrc"}
 
 
+def _consumes_prose_file(words):
+    """True when words is git add, git commit/tag with -F/--file, or gh pr/issue with --body-file."""
+    if words[0] == "git":
+        sub = git_subcommand(words[1:])[1]
+        if sub[:1] == ["add"]:
+            return True
+        if sub[:1] in (["commit"], ["tag"]):
+            return any(a in ("-F", "--file") or a.startswith(("-F", "--file=")) for a in sub[1:])
+    if words[0] == "gh" and words[1:2] in (["pr"], ["issue"]):
+        return any(a == "--body-file" or a.startswith("--body-file=") for a in words[2:])
+    return False
+
+
 def runs_later(target, rest):
     """True when a command after the heredoc may run or read the file it wrote: it names the
-    file, or holds a glob that might, and is not chmod, ls, stat, ln, wc, file or git add."""
+    file, or holds a glob that might, and is not in LEAVES_FILE, git add, a message-file
+    consumer (git commit|tag -F, gh pr|issue --body-file), or a plain viewer of a .md/.txt/.rst
+    file with no pipe, redirect or substitution."""
     name = os.path.basename(target.strip("'\""))
     if name in SHELL_STARTUP:
         return True
+    prose = name.lower().endswith(PROSE_EXT)
     for seg in SEGMENT_SPLIT.split("\n".join(rest)):
         words = strip_prefix(split_words(seg) or [])
-        if words and (words[0] in LEAVES_FILE or (words[0] == "git" and git_subcommand(words[1:])[1][:1] == ["add"])):
+        if words and (words[0] in LEAVES_FILE or _consumes_prose_file(words)):
+            continue
+        if prose and words and words[0] in SHOWS_FILE and not SHOWS_PIPE_OR_REDIRECT.search(seg):
             continue
         if not name or name in seg or GLOB.search(seg):
             return True

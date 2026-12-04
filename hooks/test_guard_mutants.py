@@ -113,7 +113,7 @@ MUTANTS = {
     "prose split ignores pipes (gh pr list | sh -c '...' passes)":
         ('PROSE_SEP = re.compile(r"&&|\\|\\||[;&|\\n]")', 'PROSE_SEP = re.compile(r"&&|\\|\\||[;\\n]")'),
     "script heredocs treated as prose (cat > run.sh <<EOF passes)":
-        (r'[^\s;&|<>`()]+\.(?:md|txt|rst)\s*" + _DELIM', r'[^\s;&|<>`()]+\s*" + _DELIM'),
+        (r'r"cat\s*>>?\s*(?P<t>[^\s;&|<>`()]+)\s*" + _DELIM', r'r"cat\s*>>?\s*[^\s;&|<>`()]+\s*" + _DELIM'),
     "unquoted prose heredocs lose their substitutions":
         ('            if not quoted and ("$(" in body', '            if False and ("$(" in body'),
     "a prose heredoc line may carry another command before the idiom":
@@ -400,7 +400,7 @@ MUTANTS = {
     "8e. every later command leaves the written file alone":
         ("        if words and (words[0] in LEAVES_FILE or", "        if words and (True or"),
     "8e. git add reads the written file back (over-block)":
-        ('(words[0] == "git" and git_subcommand(words[1:])[1][:1] == ["add"])', "False"),
+        ('        if sub[:1] == ["add"]:\n            return True\n', '        if False:\n            return True\n'),
     "8e. text fed to grep is code (over-block)":
         ('    re.compile(_LEAD + r"(?:grep|rg)\\b" + _PLAIN + _DELIM),\n', ""),
     "8e. a file of any kind is code (over-block)":
@@ -943,6 +943,12 @@ MUTANTS = {
          "    return bool(re.search(r\"\\$\\(|`|<\", seg))\n    rest, last = [], 0\n    for a, b in _quoted_spans(seg):\n        rest.append(seg[last:a])\n"),
     "fp: a substitution inside double quotes reads nothing":
         ("        if seg[a] == '\"':\n", "        if False:\n"),
+    # PR-S1 security council fixes (C1, C2, H1, H2, H4).
+    "SHOWS_FILE ignores pipes and redirects":
+        ("and not SHOWS_PIPE_OR_REDIRECT.search(seg):", "and True:"),
+    "prose-extension heredoc never checked by runs_later":
+        ('        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):',
+         '        if m.groupdict().get("t") and not m.group("t").lower().endswith(PROSE_EXT) and runs_later(m.group("t"), lines[end + 1:]):'),
 }
 # A mutant no realistic command tells apart from the real guard: bash also reads an
 # unterminated heredoc to the end, so nothing after it runs either way. The backslash-
