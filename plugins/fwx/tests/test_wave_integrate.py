@@ -635,23 +635,67 @@ def case_integrate_package_recipe(R, S):
     v = ok_json(S, "project.checks npm test, a dependency added", r)
     S.eq("project.checks npm test, a dependency added: nothing trusted", v.get("trusted"), [])
     sn.stop()
+    sx = Scene(checks=())  # a script the part deletes leaves the head's recipe, so the recipe is compared at both ends
+    two = lambda scripts: json.dumps({"name": "toy", "scripts": scripts}, indent=1) + "\n"
+    rebase_scene(sx, {"package.json": two({"test": "true", "lint": "true"})})
+    b = sx.agent("one", [("package.json", two({"lint": "true"}), None)])
+    r = R(sx.cwd, "wave", "merge", "--part-dir", sx.part, "--run", sx.run, "--branches", b, "--final", env=env)
+    v = ok_json(S, "no project.checks, scripts.test deleted", r)
+    S.ok("no project.checks, scripts.test deleted: trusted", any("package.json scripts.test" in t for t in v.get("trusted") or []),
+         "got %r, want a reason naming package.json scripts.test" % (v.get("trusted"),))
+    sx.stop()
+
+
+def commit_on(sc, rel, text, trailers):
+    helpers.write(sc.cwd, rel, text)
+    helpers.git(sc.cwd, "commit", "-q", "-am", "fix %s\n\n%s" % (rel, trailers))
+    return sc.head()
 
 
 def case_finding_scope(R, S):
-    """A finding id (`r1-F1`) repeats across runs and parts: a revert takes the commits of the newest run that fixed it, and the part
-    report names the commit of its own run. Seen red before:
+    """A finding id (`r1-F1`) repeats across runs and parts: a revert takes the commits of the part's newest run that fixed it (the run
+    `wave revert --run` names is the revert's own, so it does not decide), a commit of the id with no `Fwx-Run` in the part's range is
+    refused rather than guessed at, and the part report names the commit of its own run. Seen red before:
       FAIL: revert r1-F1: an earlier run's fix stays: got ('a\\n', 'b\\n'), want ('a-old\\n', 'b\\n')
-      FAIL: summary of the earlier run: the commit of its own fix: got [{'id': 'r1-F1', 'commit': <the later run's>, ...}]"""
+      FAIL: summary of the earlier run: the commit of its own fix: got [{'id': 'r1-F1', 'commit': <the later run's>, ...}]
+    and, after the first fix took the newest run on the whole branch (review of PR 327):
+      FAIL: revert alpha's r1-F1, beta's newer: alpha's fix is reverted, beta's stays: got ('a1\\n', 'b\\n'), want ('a\\n', 'b2\\n')
+      FAIL: revert r1-F1, a commit with no Fwx-Run in the part: refused: got 0, want 2
+      FAIL: merge, a finding commit with no Fwx-Run: refused: got 0, want 2"""
     sc = Scene()
-    helpers.write(sc.cwd, "src/a.py", "a-old\n")
-    helpers.git(sc.cwd, "commit", "-q", "-am", "old fix\n\nFwx-Finding: r1-F1\nFwx-Run: 00-other-%s-1" % sc.base[:7])
-    helpers.write(sc.cwd, "src/b.py", "b-new\n")
-    helpers.git(sc.cwd, "commit", "-q", "-am", "new fix\n\nFwx-Finding: r1-F1\nFwx-Run: %s" % sc.run)
+    commit_on(sc, "src/a.py", "a-old\n", "Fwx-Finding: r1-F1\nFwx-Run: 01-alpha-%s-0" % sc.base[:7])
+    commit_on(sc, "src/b.py", "b-new\n", "Fwx-Finding: r1-F1\nFwx-Run: %s" % sc.run)
     v = ok_json(S, "revert r1-F1", sc.call(R, "revert", "--part-dir", sc.part, "--run", "01-alpha-%s-2" % sc.base[:7], "--findings", "r1-F1"))
     S.eq("revert r1-F1: an earlier run's fix stays", (open(os.path.join(sc.cwd, "src/a.py")).read(), open(os.path.join(sc.cwd, "src/b.py")).read()),
          ("a-old\n", "b\n"))
     S.eq("revert r1-F1: one commit reverted", len(v.get("reverted") or []), 1)
     sc.stop()
+    sp = Scene()  # another part of the phase fixed its own r1-F1 later
+    commit_on(sp, "src/a.py", "a1\n", "Fwx-Finding: r1-F1\nFwx-Run: %s" % sp.run)
+    commit_on(sp, "src/b.py", "b2\n", "Fwx-Finding: r1-F1\nFwx-Run: 02-beta-%s-1" % sp.base[:7])
+    v = ok_json(S, "revert alpha's r1-F1, beta's newer", sp.call(R, "revert", "--part-dir", sp.part, "--run", sp.run, "--findings", "r1-F1"))
+    S.eq("revert alpha's r1-F1, beta's newer: alpha's fix is reverted, beta's stays",
+         (open(os.path.join(sp.cwd, "src/a.py")).read(), open(os.path.join(sp.cwd, "src/b.py")).read()), ("a\n", "b2\n"))
+    sp.stop()
+    sl = Scene()  # a commit of the id with no Fwx-Run after the part's first commit: which run it belongs to cannot be told
+    commit_on(sl, "src/a.py", "a1\n", "Fwx-Finding: r1-F1\nFwx-Run: %s" % sl.run)
+    loose = commit_on(sl, "src/b.py", "b2\n", "Fwx-Finding: r1-F1")
+    before = sl.head()
+    r = sl.call(R, "revert", "--part-dir", sl.part, "--run", sl.run, "--findings", "r1-F1")
+    S.eq("revert r1-F1, a commit with no Fwx-Run in the part: refused", r.returncode, 2)
+    S.eq("revert, a commit with no Fwx-Run: nothing reverted", sl.head(), before)
+    S.ok("revert, a commit with no Fwx-Run: the message names it", loose[:8] in r.stderr and "Fwx-Run" in r.stderr, r.stderr[-200:])
+    sl.stop()
+    sm = Scene()  # so a merged finding always has a run's commit for the part report
+    b = sm.agent("one", [])
+    helpers.write(sm.trees[b], "src/a.py", "a1\n")
+    helpers.git(sm.trees[b], "commit", "-q", "-am", "fix\n\nFwx-Finding: r1-F1")
+    before = sm.head()
+    r = sm.integrate(R, b, extra=("--findings", "r1-F1"))
+    S.eq("merge, a finding commit with no Fwx-Run: refused", r.returncode, 2)
+    S.ok("merge, a finding commit with no Fwx-Run: nothing merged, named",
+         sm.head() == before and any("Fwx-Run" in p for p in ((J(r) or {}).get("findings_check") or {}).get("problems", [])), r.stdout[-300:])
+    sm.stop()
     sk = Scene()
     b = sk.agent("one", [("src/a.py", "a1\n", ["r1-F1"])])
     tip = helpers.git(sk.repo, "rev-parse", "refs/heads/" + b).strip()

@@ -88,15 +88,17 @@ def _findings_check(top, phase, branches, wanted, merged=None):
     seen = {}
     for b in branches:
         rev = (merged[b] + "^2", "--not", merged[b] + "^1") if b in merged else ("refs/heads/" + b, "--not", phase)
-        for sha, found, _runs in _commits(top, *rev):
-            seen[sha] = found
+        for sha, found, runs in _commits(top, *rev):
+            seen[sha] = (found, runs)
     problems = []
-    for sha, found in seen.items():
+    for sha, (found, runs) in seen.items():
         ids = sorted(set(found))
         if len(ids) > 1:
             problems.append("commit %s carries %s: one commit per finding" % (sha[:8], " and ".join(ids)))
+        if ids and not runs:  # `revert` and the part report find a finding's commit by its run
+            problems.append("commit %s carries Fwx-Finding: %s and no Fwx-Run" % (sha[:8], ids[0]))
     for i in wanted:
-        if not any(i in found for found in seen.values()):
+        if not any(i in found for found, _runs in seen.values()):
             problems.append("%s: no commit carries Fwx-Finding: %s" % (i, i))
     return {"ok": not problems, "problems": problems}
 
@@ -390,8 +392,9 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
         if result["ok"]:
             changed = _changed(top, base, cfg)
             setup = cfg["project"]["worktree_setup"]
-            # the recipe the gate ran (with no project.checks, the package.json scripts), and package.json at both ends to compare them
-            recipe = evidence.plan_checks(cfg["project"]["checks"], top)
+            # With no project.checks the gate runs the package.json scripts (evidence.plan_checks); None is trusted's mode for that recipe,
+            # which reads the scripts at both ends, so a script the part deletes from the recipe still counts.
+            recipe = cfg["project"]["checks"] or None
             package_json = (_show(top, base, trusted.PACKAGE_JSON), _show(top, "HEAD", trusted.PACKAGE_JSON))
             manifest = package_json if setup else None
             result["trusted"] = trusted.trusted_edits(changed, recipe, package_json=package_json, setup=setup, manifest=manifest)
@@ -425,8 +428,8 @@ def fix_round(cwd, part_dir, why):
 
 
 def revert(cwd, part_dir, ids, say=lambda line: None):
-    """(exit code, result): {ok, head, reverted: [{id, commit, revert}], failed}. The commits of each finding are reverted,
-    newest first, with no round spent; a revert that conflicts is aborted (the earlier ones stay) and exits 1. As after a merge, the
+    """(exit code, result): {ok, head, reverted: [{id, commit, revert}], failed}. The commits of each finding (those of the part's newest
+    run that fixed it) are reverted, newest first, with no round spent; a revert that conflicts is aborted (the earlier ones stay) and exits 1. As after a merge, the
     worktree's setup runs again when a dependency file moved; a failure is exit 1 with `setup` in the result."""
     top = _top(cwd)
     _branch(top)
@@ -436,14 +439,23 @@ def revert(cwd, part_dir, ids, say=lambda line: None):
     history = _commits(top, "HEAD")
     order = [sha for sha, _, _ in history]
     carried = {sha: found for sha, found, _ in history}
+    # An id such as `r1-F1` comes back in every run and part: a finding's commits are those of the part's newest run that fixed it
+    # (`Fwx-Run: <part>-<sha>-<n>`, as prepare names a run), all of them, since a finding may be fixed in several commits. A commit of
+    # the id with no `Fwx-Run` since the part's first commit belongs to no run that can be told, so the revert is refused.
+    part = os.path.basename(os.path.normpath(part_dir))
+    ours = re.compile(re.escape(part) + r"-[0-9a-f]{7,40}-\d+\Z")
+    first = max((n for n, (_, _, runs) in enumerate(history) if any(ours.match(x) for x in runs)), default=-1)
     chosen = []
     for i in ids:
-        # A finding may be fixed in several commits: all of them are reverted, but only those of the newest run that fixed it (its
-        # `Fwx-Run`), since an id such as `r1-F1` comes back in every run and part. A newest commit with no `Fwx-Run` is reverted alone.
-        mine = [(sha, set(runs)) for sha, found, runs in history if i in found]
-        shas = {sha for sha, runs in mine if runs & mine[0][1]} | {mine[0][0]} if mine else set()
+        loose = [sha for sha, found, runs in history[:first + 1] if i in found and not runs]
+        if loose:
+            raise WaveError("%s: commit %s carries Fwx-Finding: %s and no Fwx-Run, so which run it fixed cannot be told: revert by hand"
+                            % (i, loose[0][:8], i))
+        mine = [(sha, {x for x in runs if ours.match(x)}) for sha, found, runs in history if i in found]
+        mine = [(sha, runs) for sha, runs in mine if runs]
+        shas = {sha for sha, runs in mine if runs & mine[0][1]}
         if not shas:
-            raise WaveError("%s: no commit of this branch carries Fwx-Finding: %s" % (i, i))
+            raise WaveError("%s: no commit of part %s carries Fwx-Finding: %s" % (i, part, i))
         for sha in shas:
             mixed = sorted(set(carried[sha]))
             if len(mixed) > 1:
