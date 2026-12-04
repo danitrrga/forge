@@ -191,17 +191,6 @@ SECRET_FILES = [
 HINTS = {p: " For MCP server definitions, read forge's config/mcp-registry.json and "
             "config/projects/<project>.claude.json, which hold ${VAR} placeholders, not values."
          for p in SECRET_FILES if p.endswith(r"\.claude\.json")}
-# Commands that put a file's bytes on stdout. Used by inert_segment to tell a search
-# that prints names or counts from one that prints lines.
-DUMP_COMMANDS = (
-    r"(?:^|[|;&]|\$\(|['\"]|--\s|-c\s)\s*"
-    r"(?:(?:do|then|else)\s+)?"
-    r"(?:sudo\s+)?"
-    r"(?:cat|bat|head|tail|less|more|nl|strings|xxd|od|hexdump|base64"
-    r"|grep(?!\s+(?:-[a-z]*[lcq][a-z]*\s))|rg(?!\s+(?:-[a-z]*[lc][a-z]*\s))"
-    r"|awk|sed|jq|tee|printenv|env)\b"
-)
-
 # The secret store that is NOT a file, and therefore matched nothing above. Once a
 # freshly minted Supabase token was printed into the transcript by `secret-tool search service
 # "Supabase CLI"`, which dumps `secret = <value>` along with the metadata.
@@ -546,8 +535,9 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # the next word or stuck to the option) and the long ones that take it in the next word. The guard
 # stopped at the first of these, so `nice tee .claude/settings.json` and `timeout 5 sh -c '...'`
 # were never read (round 9b, item 1).
+# The secret check reads lowercased text, where env's `-C DIR` is `-c DIR`: env has no -c of its own.
 WRAPPER_VALUE_OPTS = {
-    "sudo": "ughpCDRTU", "env": "uCS", "nice": "n", "timeout": "sk", "exec": "a", "stdbuf": "ioe",
+    "sudo": "ughpCDRTU", "env": "uCSc", "nice": "n", "timeout": "sk", "exec": "a", "stdbuf": "ioe",
     "xargs": "InPdLaEs", "time": "fo", "ionice": "cnpPu", "setsid": "", "command": "", "nohup": "",
 }
 WRAPPER_LONG_VALUE = {"--user", "--group", "--host", "--prompt", "--chdir", "--chroot", "--unset", "--adjustment",
@@ -970,9 +960,9 @@ def inert_command(pat, part):
         # `rg --files` prints the names of the files it would search and opens none of them.
         if lists_names_only(cmd, args):
             return True
-        # DUMP_COMMANDS skips only `sudo`; the words are past every wrapper (`timeout 5 grep x .env.local`).
-        dumps = re.search(DUMP_COMMANDS, part) or re.search(DUMP_COMMANDS, " ".join(words))
-        return not dumps or only_pattern_names(pat, cmd, args, part)
+        # Anything else prints lines. The list of dump commands that stood here as a shortcut skipped only `sudo` and
+        # read the lowercased `-C 3` (context) as a count: `timeout 5 grep x .env.local`, `grep -C 3 . .env.local` passed.
+        return only_pattern_names(pat, cmd, args, part)
     if cmd == "git grep":
         return only_pattern_names(pat, cmd, args, part)
     if cmd == "jq":
@@ -1060,13 +1050,13 @@ def loop_names(pat, low, segs):
     return low, segs, {s for s in segs if (h := FOR_HEADER.match(s)) and h.group(1) in names}
 
 
-def echoes(seg):
+def echoes(seg, pat=None):
     """True when seg is one echo or printf, with no pipe. `printf -v x NAME` prints nothing:
     it assigns the name to a variable a later `cat "$x"` reads."""
     parts, reads = pipeline(seg), []
     words = command_words(split_words(parts[0]) or [], reads)[1] if len(parts) == 1 else []
-    # `xargs -a FILE echo` prints FILE's contents, not names.
-    return not reads and bool(words) and (words[0] == "echo" or (words[0] == "printf" and not any(
+    # `xargs -a FILE echo` prints FILE's contents, not names: not an echo when FILE is the store.
+    return not any(pat is None or re.search(pat, r) for r in reads) and bool(words) and (words[0] == "echo" or (words[0] == "printf" and not any(
         w.startswith("-v") for w in words[1:])))
 
 
@@ -1309,7 +1299,7 @@ def cd_resolved(cmd, pats):
             # A directory that holds a store, given to a command that reads what is inside it, is
             # rewritten to a store file in it. Each word is replaced in turn, so `grep -r config
             # config` rewrites the operand as well as the pattern.
-            if not hit and cmdname in DIR_READERS:
+            if not hit and cmdname in DIR_READERS and k > name_at:
                 hit = next((a + "/" + f for a in paths if (f := store_dir_file(a))), None)
                 # A directory above a store, walked: the repository root and `.` there stay readable. The
                 # pattern word of a grep and a copy's destination are rewritten too, and stay allowed: the
@@ -1338,7 +1328,7 @@ def secret_dump(pat, low):
     low, segs, headers = loop_names(pat, low, segs)
     quiet = not LOUD.search(low)
     for seg in segs:
-        if seg in headers or (quiet and echoes(seg)):
+        if seg in headers or (quiet and echoes(seg, pat)):
             continue
         if seg_names_secret(pat, seg) and not inert_segment(pat, seg):
             return True
@@ -3231,8 +3221,13 @@ def guard_main(args):
     # native Read deny rules are the primary control and this is the extra layer.
     if tool in FILE_TOOLS or tool in FILE_PATH_KEYS:
         path = str(ti.get(FILE_PATH_KEYS.get(tool, "file_path")) or "")
+        if tool == "Grep":
+            path = path or "."  # with no path Grep searches the call's cwd, and its glob names the files it reads
         if path:
             spellings = file_tool_paths(path)
+            glob = ti.get("glob") if tool == "Grep" else None
+            if isinstance(glob, str) and glob:
+                spellings += file_tool_paths(os.path.join(path, glob))
             for pat in PROTECTED_FILES + secrets:
                 if any(re.search(pat, p) for p in spellings):
                     deny("protected file or directory: %s. Instead, check it with ls or stat in "

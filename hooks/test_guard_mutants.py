@@ -43,8 +43,9 @@ MUTANTS = {
     "relocate: the source keeps the secret name, not the destination":
         ("bool(re.search(pat, paths[-1]))", "bool(re.search(pat, paths[0]))"),
     "grep and rg always inert (content search of a secret)":
-        # Rewritten in forge: the dump test also reads the words past the wrappers (FORGE_BLOCK 38).
-        ("        return not dumps or only_pattern_names(pat, cmd, args, part)", "        return True"),
+        # Rewritten in forge: everything but a name-only reader prints lines (FORGE_BLOCK 38 and 41).
+        ("`grep -C 3 . .env.local` passed.\n        return only_pattern_names(pat, cmd, args, part)",
+         "`grep -C 3 . .env.local` passed.\n        return True"),
     "drop the process.env / import.meta.env lookbehind (over-block)":
         # Rewritten in forge: the env pattern carries ENV_TEMPLATE (addition 1).
         (r'r"(?<!process)(?<!process\\)(?<!meta)(?<!meta\\)\.env(?!(?:', r'r"\.env(?!(?:'),
@@ -95,9 +96,19 @@ MUTANTS = {
     "inert_command ignores xargs' argument file":
         ("    if any(re.search(pat, r) for r in reads):\n        return False  #", "    if False:\n        return False  #"),
     "echoes counts xargs -a FILE echo as an echo":
-        ("    return not reads and bool(words) and", "    return bool(words) and"),
-    "the read check's grep rule skips only sudo (FORGE_BLOCK 38)":
-        ('re.search(DUMP_COMMANDS, part) or re.search(DUMP_COMMANDS, " ".join(words))', "re.search(DUMP_COMMANDS, part)"),
+        ("    return not any(pat is None or re.search(pat, r) for r in reads) and bool(words) and", "    return bool(words) and"),
+    # FORGE_BLOCK 41, FORGE_ALLOW 41, FILE_CWD_CASES: the Neon review of a30fff2.
+    "the directory rewrite reaches a wrapper's -C value (env -C ~ grep -rn foo src refused)":
+        ("            if not hit and cmdname in DIR_READERS and k > name_at:\n",
+         "            if not hit and cmdname in DIR_READERS:\n"),
+    "the lowercased env -c is not an option with a value":
+        ('"env": "uCSc"', '"env": "uCS"'),
+    "echoes refuses every xargs argument file":
+        ("not any(pat is None or re.search(pat, r) for r in reads)", "not any(True for r in reads)"),
+    "Grep with no path is not checked":
+        ('            path = path or "."', "            path = path"),
+    "Grep's glob is not read":
+        ("            if isinstance(glob, str) and glob:\n", "            if False:\n"),
     "drop harness write block":
         ("            if harness_write(pcmd):", "            if False:"),
     "drop DANGEROUS_SHELL loop":
@@ -281,7 +292,8 @@ MUTANTS = {
     "find never inert (over-block)":
         ('    if cmd == "find":', "    if False:"),
     "U13 a grep for a secret's name counts as a read (over-block)":
-        (" or only_pattern_names(pat, cmd, args, part)", ""),
+        ("`grep -C 3 . .env.local` passed.\n        return only_pattern_names(pat, cmd, args, part)",
+         "`grep -C 3 . .env.local` passed.\n        return False"),
     "U13 every grep that names a secret is a search for its name":
         ("def only_pattern_names(pat, cmd, args, seg):\n", "def only_pattern_names(pat, cmd, args, seg):\n    return True\n"),
     "Python heredoc prose not blanked (over-block)":
@@ -434,7 +446,7 @@ MUTANTS = {
     "8c. a Python for loop read as a shell loop header":
         (r'''\s+in\s+([^`$<>()[\]{}:,]*?)\s*$")''', r'''\s+in\s+([^`$<>()]*?)\s*$")'''),
     "8c. echo and printf never inert (over-block)":
-        ("        if seg in headers or (quiet and echoes(seg)):", "        if seg in headers:"),
+        ("        if seg in headers or (quiet and echoes(seg, pat)):", "        if seg in headers:"),
     "8c. loop headers never skipped (over-block)":
         ("        if seg in headers or (quiet", "        if False or (quiet"),
     "8c. if is not a prefix (over-block)":
@@ -667,9 +679,9 @@ MUTANTS = {
         ("            os.killpg(proc.pid, signal.SIGKILL)", "            proc.kill()"),
     # Round 9: a directory that holds a store (FORGE_BLOCK and FORGE_ALLOW 17).
     "directory operands: no command reads the directory it is given":
-        ("if not hit and cmdname in DIR_READERS:", "if False:"),
+        ("if not hit and cmdname in DIR_READERS and k > name_at:", "if False:"),
     "directory operands: every command reads the directory (over-block)":
-        ("if not hit and cmdname in DIR_READERS:", "if not hit and cmdname:"),
+        ("if not hit and cmdname in DIR_READERS and k > name_at:", "if not hit and cmdname and k > name_at:"),
     "directory operands: ~/.hindsight/profiles is not a store directory":
         ('    if low == home + "/.hindsight/profiles":', "    if False:"),
     "directory operands: ~/.hindsight is not a store directory":
@@ -825,7 +837,7 @@ MUTANTS = {
     "wrappers: timeout's duration is read as the command":
         ('        i += 1 if name == "timeout" and i < len(words) else 0', "        i += 0"),
     "wrappers: an option's value is read as the command (env -u NAME)":
-        ('"sudo": "ughpCDRTU", "env": "uCS",', '"sudo": "ughpCDRTU", "env": "CS",'),
+        ('"sudo": "ughpCDRTU", "env": "uCSc",', '"sudo": "ughpCDRTU", "env": "CSc",'),
     "wrappers: env -C and sudo -D do not move the command":
         ('                        if (name, c) in (("env", "C"), ("sudo", "D")):\n                            chdir = os.path.join(chdir, value) if chdir else value',
          '                        if (name, c) in (("env", "C"), ("sudo", "D")):\n                            pass'),

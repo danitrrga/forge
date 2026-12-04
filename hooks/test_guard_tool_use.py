@@ -1403,6 +1403,17 @@ FORGE_BLOCK = [
     ("env -C ~/.aws env -C . cat credentials", "credential store"),
     ("cd %s && xargs -a tokens.txt env -C /tmp echo" % GF("credentials"), "credential store"),
     ("cd %s && xargs -a tokens.txt sudo -D / echo" % GF("credentials"), "credential store"),
+    # 41. grep and rg -C N print context lines, a dump; the check lowercases it to `-c N`, which DUMP_COMMANDS
+    #     read as a count (open on master too). Red before, on a30fff2: "SHOULD BLOCK but rc=0: 'grep -C 3 .
+    #     .env.local'" (and each case below).
+    ("grep -C 3 . .env.local", "credential store"),
+    ("timeout 5 grep -C 3 . .env.local", "credential store"),
+    ("nice rg -C 3 . .env.local", "credential store"),
+    ("grep -C 3 . .mcp.json", "credential store"),
+    ("timeout 5 grep -C 3 . ~/.aws/credentials", "credential store"),
+    ("grep -C 3 . ~/.hindsight/session.json", "credential store"),
+    ("timeout 5 grep -rC 3 . ~/.hindsight", "credential store"),
+    ("nice rg -C 3 . %s" % GF("credentials", "tokens.txt"), "credential store"),
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1885,6 +1896,22 @@ FORGE_ALLOW = [
     "env -C src make",
     "xargs -a list.txt rm",
     "env -C sr? make",
+    # 41. A wrapper's directory is where the command runs, not a directory it walks, and a store-free argument
+    #     file names no store: all allowed on master. Red before, on a30fff2: "SHOULD ALLOW but rc=2 (BLOCKED -
+    #     this would print a credential store ...): 'env -C ~ grep -rn foo myrepo/src'" (and each case below).
+    "env -C ~ grep -rn foo myrepo/src",
+    "env -C ~ rg foo myrepo/src",
+    "env -C ~ find myrepo/src -name '*.py'",
+    "env -C ~ tar -cf /tmp/a.tar myrepo/src",
+    "env -C ~ cp -r myrepo/src /tmp/backup",
+    "env -C ~ rsync -a myrepo/src /tmp/backup",
+    "env -C ~ zip -r /tmp/out.zip myrepo/src",
+    "env -C %s grep -n foo mcp-registry.json" % GF("config"),
+    "env -C %s cp mcp-registry.json /tmp/x" % GF("config"),
+    "env -C %s tar -cf /tmp/a.tar mcp-registry.json" % GF("config"),
+    "env -C ~/.hindsight cp coding-agents/README.md /tmp/out",
+    "env -C ~/.hindsight grep -rl foo .",
+    "xargs -a files.txt echo .env.local",
 ]
 # (command, rc) run with the forge checkout as the project and as the directory.
 ROOTED = [
@@ -2231,6 +2258,14 @@ FILE_CWD_CASES = [
     ("Read", {"file_path": "config/mcp-registry.json"}, GF(), 0, ""),
     ("Read", {"file_path": "plain-link.md"}, REPO, 0, ""),
     ("Read", {"file_path": ".env.example"}, REPO, 0, ""),
+    # Grep with no path searches the call's cwd, and its glob names the files it reads. Red before, on a30fff2:
+    # "Grep None in <forge>/credentials: wanted rc=2 'protected file', got rc=0" (and the glob cases).
+    ("Grep", {"pattern": "."}, GF("credentials"), 2, "protected file"),
+    ("Grep", {"pattern": ".", "glob": ".env.local"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": ".", "glob": ".mcp.json"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": ".", "path": ".", "glob": ".env.local"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": "foo", "glob": "*.py"}, REPO, 0, ""),
+    ("Grep", {"pattern": "foo", "glob": ".env.example"}, REPO, 0, ""),
 ]
 # 17. A guard that crashes exits 1, and exit 1 does not block: the call ran. main() refuses on any
 #     exception instead, as consent_main does. Each row breaks one name the branch uses, the way a parser
