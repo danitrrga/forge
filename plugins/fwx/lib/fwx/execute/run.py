@@ -52,7 +52,6 @@ Its status mail to the orchestrator has a short subject and a body that adds to 
 Imports the standard library, fwx.config, fwx.state, core.stages and execute.base, cleanup and orca.
 """
 import fcntl
-import hashlib
 import json
 import os
 import signal
@@ -120,8 +119,16 @@ def runs_folder(top):
     return os.path.join(config.fwx_dir(top), "runs")
 
 
-def lock_path(top, branch):
-    return os.path.join(runs_folder(top), ".lock-%s" % hashlib.sha1(branch.encode("utf-8")).hexdigest()[:16])
+lock_path = cleanup.lock_path
+
+
+def running(top, st):
+    """Whether the process of the run state `st` still runs: its pid answers and its branch's lock is held, since a dead run's pid reused by
+    another process holds no lock (`cleanup._refuse_live` decides the same way); a state that names no branch has only its pid."""
+    if not alive(st.get("pid")):
+        return False
+    branch = st.get("branch")
+    return not (isinstance(branch, str) and branch.strip()) or cleanup.branch_locked(top, branch)
 
 
 def lock_branch(top, branch):
@@ -161,7 +168,7 @@ def all_states(top):
 def holder(top, branch):
     """The state of a live run on `branch`, or None: one active run per branch."""
     for st in all_states(top):
-        if st.get("branch") == branch and st.get("state") == "active" and alive(st.get("pid")):
+        if st.get("branch") == branch and st.get("state") == "active" and running(top, st):
             return st
     return None
 
@@ -174,7 +181,7 @@ def listing(top):
         opened = [w for w in workers if not w.get("released")]
         rows.append("%s part=%s branch=%s %s pid=%s %s workers=%d/%d step=%s" % (
             st.get("run"), os.path.basename(st.get("part_dir") or "?"), st.get("branch"), st.get("state"), st.get("pid"),
-            "alive" if alive(st.get("pid")) else "dead", len(opened), len(workers), st.get("step") or "-"))
+            "alive" if running(top, st) else "dead", len(opened), len(workers), st.get("step") or "-"))
     return rows
 
 
@@ -197,7 +204,7 @@ def listing_json(top):
         part_dir = st.get("part_dir") if isinstance(st.get("part_dir"), str) else ""
         rows.append({
             "run": st.get("run"), "part": os.path.basename(part_dir or "?"), "branch": st.get("branch"), "state": st.get("state"),
-            "pid": pid, "alive": alive(pid), "step": st.get("step"), "started": st.get("started"), "orca_run": st.get("orca_run"),
+            "pid": pid, "alive": pid is not None and running(top, st), "step": st.get("step"), "started": st.get("started"), "orca_run": st.get("orca_run"),
             "waves": waves, "done": done, "workers": workers, "events": events, "result": st.get("result")})
     return rows
 
@@ -881,11 +888,11 @@ def drive(args, top, flags, state=None):
 def record_end(r, st, why):
     """A run that ends failed or needs-owner (not a fenced one, which resumes) leaves its reason in the part's audit log as a `stage` row that keeps the stage the part is in,
     so a retake on another machine reads it from the branch: the run's state.json is not committed. A row that cannot be written is recorded in the state, never raised."""
-    detail = "%s run %s %s: %s" % (stages.current(r.part), st["run"], st["state"], " ".join(str(why).split())[:600])
-    try:
+    try:  # the stage is the row's first word (`state.last_stage` reads it): with none known, no row is written
+        detail = "%s run %s %s: %s" % (stages.current(r.part), st["run"], st["state"], " ".join(str(why).split())[:600])
         audit.append_audit(r.part, "stage", detail=detail, cwd=r.top)
-    except (audit.StateError, OSError) as e:
-        st["audit_error"] = str(e)
+    except Exception as e:  # the run's end goes on whatever the part folder holds: state.json must not stay `active`
+        st["audit_error"] = "%s: %s" % (type(e).__name__, e)
 
 
 def finish(r, st, folder, status, why):
@@ -909,11 +916,11 @@ def finish(r, st, folder, status, why):
                 st.setdefault("release_errors", []).append("terminal %s: %s" % (st["terminal"], e))
             else:
                 st["terminal"] = None
-    branches, paths = cleanup.recorded_of(config.fwx_dir(r.top), st["run"])
     try:
+        branches, paths = cleanup.recorded_of(config.fwx_dir(r.top), st["run"])
         hold = {os.path.realpath(w["worktree"]): "its worker could not be released, so it may still be using it"
                 for w in st["workers"].values() if w.get("dispatch") and not w["released"]}
         got = cleanup.cleanup(r.top, st["run"], branches, paths, hold)
-    except (WaveError, cleanup.NoProc) as e:
+    except (WaveError, cleanup.NoProc, config.ConfigError, OSError) as e:
         return {"removed": [], "kept": [{"worktree": w["path"], "branch": w.get("branch"), "why": "cleanup could not run: %s" % e} for w in st["worktrees"]], "leftover": []}
     return got

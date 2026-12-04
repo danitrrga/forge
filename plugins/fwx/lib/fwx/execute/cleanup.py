@@ -21,12 +21,15 @@ The folder `fwx scratch new <run> <unit>` makes in the checkout (`<top>/.fwx-age
 worktree of their own, write) is removed with the run's worktrees: it is git-ignored, so nothing else would ever clear it. The
 folders of other runs and the ignore file stay; `scratch` in the result lists what was removed.
 
-A run whose `state.json` says `active` while its pid lives is another process's work in progress (a second session sweeping every
+A run whose `state.json` says `active` while its pid lives and its branch lock (`lock_path`, which `run.lock_branch` holds for the life of
+the driver) is held is another process's work in progress (a second session sweeping every
 run of the repo would take the worktrees and report folders of a live one): `cleanup` refuses it with a WaveError naming the run and the
 pid. The one exempt is the pid of the caller itself, which is the live driver cleaning up at the end of its own run.
 
 Imports the standard library, fwx.config and execute.base.
 """
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -208,12 +211,16 @@ def recorded_of(fwx_folder, run):
     return branches, paths
 
 
-def _branch_locked(top, branch):
-    """Whether another process currently holds `branch`'s exclusive run lock."""
-    import fcntl
-    from fwx.execute import run as run_mod
+def lock_path(top, branch):
+    """The file of `branch`'s one-run lock, under the fwx folder's `runs/`."""
+    return os.path.join(config.fwx_dir(top), "runs", ".lock-%s" % hashlib.sha1(branch.encode("utf-8")).hexdigest()[:16])
+
+
+def branch_locked(top, branch):
+    """Whether a process holds `branch`'s exclusive run lock: the one sign of a live run that a reused pid cannot fake. An unreadable fwx folder
+    or lock file counts as held."""
     try:
-        path = run_mod.lock_path(top, branch)
+        path = lock_path(top, branch)
     except config.ConfigError:
         return True
     try:
@@ -249,7 +256,7 @@ def _refuse_live(top, run):
     pid = st.get("pid")
     if st.get("state") == "active" and isinstance(pid, int) and not isinstance(pid, bool) and pid != os.getpid() and os.path.isdir(os.path.join(PROC, str(pid))):
         branch = st.get("branch")
-        if isinstance(branch, str) and branch.strip() and not _branch_locked(top, branch):
+        if isinstance(branch, str) and branch.strip() and not branch_locked(top, branch):
             return
         raise WaveError("run %s is still running (pid %d): its worktrees and report folders are in use; remove them after it ends" % (run, pid))
 

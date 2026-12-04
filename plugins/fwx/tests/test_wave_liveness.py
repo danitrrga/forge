@@ -21,6 +21,12 @@ Red before the fix (python3 plugins/fwx/tests/test_wave_liveness.py on 7b560c1, 
   FAIL: broken fwx.json (--json): exactly one stderr line: got 46, want 1
   FAIL: broken fwx.json (--json): stderr starts with fwx wave list:: stderr='Traceback (most recent call last):...'
   FAIL: broken fwx.json (--json): no Python traceback: stderr='Traceback (most recent call last):...'
+
+`fwx wave list` (plain and `--json`) and `run.holder` decide liveness by the same branch lock (`run.running`). Red before (on 444f9ee,
+they asked the pid alone; the live-lock-holder control passed):
+  FAIL: stale active + live unrelated pid: wave list --json alive: got [True], want [False]
+  FAIL: stale active + live unrelated pid: wave list says dead: stdout='01-alpha-ebe6de1-1 part=01-alpha branch=phase active pid=10830 alive workers=0/0 step=wave 1'
+  FAIL: stale active + live unrelated pid: run.holder: got '01-alpha-ebe6de1-1', want 'None'
 """
 import json
 import os
@@ -115,6 +121,20 @@ def stop_proc(proc):
         pass
 
 
+def check_list(wt, run_id, pid, want, label):
+    """`wave list --json`, `wave list` and `run.holder` agree with the branch lock on whether the run lives."""
+    got = helpers.fwx(wt, "wave", "list", "--json")
+    rows = [x for x in json.loads(got.stdout)["runs"] if x.get("run") == run_id] if got.returncode == 0 else []
+    s.eq("%s: wave list --json alive" % label, [x.get("alive") for x in rows], [want])
+    plain = helpers.fwx(wt, "wave", "list")
+    s.ok("%s: wave list says %s" % (label, "alive" if want else "dead"),
+         ("pid=%d %s " % (pid, "alive" if want else "dead")) in plain.stdout, "stdout=%r" % plain.stdout[:300])
+    probe = ("import sys\nsys.path.insert(0, %r)\nfrom fwx.execute import run\nst = run.holder(%r, 'phase')\nprint(st and st['run'])\n"
+             % (os.path.join(ROOT, "lib"), wt))
+    res = subprocess.run([PY, "-c", probe], cwd=wt, env=helpers.clean_env(), capture_output=True, text=True)
+    s.eq("%s: run.holder" % label, res.stdout.strip(), run_id if want else "None")
+
+
 def case_stale_active_reused_pid():
     """Case 1: stale active state.json naming a live unrelated PID (no branch lock held) blocks neither `wave remove` nor `wave run --resume`."""
     _, wt, head, part, run_id, run_dir = make_scene()
@@ -131,6 +151,9 @@ def case_stale_active_reused_pid():
         s.ok("stale active + live unrelated pid: wave remove is not refused as still running",
              "is still running" not in rem.stderr, "stderr=%r" % rem.stderr[:240])
         s.ok("stale active + live unrelated pid: wave remove cleared scratch", not os.path.exists(scratch), scratch)
+
+        write_active_state(run_dir, run_id, "phase", part, wt, head, proc.pid)
+        check_list(wt, run_id, proc.pid, False, "stale active + live unrelated pid")
 
         # Restore active state for --resume check
         write_active_state(run_dir, run_id, "phase", part, wt, head, proc.pid)
@@ -193,6 +216,7 @@ def case_live_lock_holder():
         s.ok("live lock holder: wave remove prints exact refusal", want_rem in rem.stderr,
              "got %r, want substring %r" % (rem.stderr[:300], want_rem))
         s.ok("live lock holder: scratch left untouched", os.path.exists(scratch), scratch)
+        check_list(wt, run_id, holder.pid, True, "live lock holder")
     finally:
         stop_proc(holder)
 

@@ -532,6 +532,45 @@ def case_end_row_shape(root, S):
     S.eq("end row: the stage is unchanged", stages_mod.current(w.part), before)
 
 
+def case_end_inner_raise(root, S):
+    """A run whose end cannot read the fwx folder (`config.fwx_dir` raises in `finish`) or the part's stage (`stages.current` raises in
+    `record_end`) still leaves state.json ended, never `active`: both calls sat outside their try. Seen red on the code before the fix:
+      FAIL: end: config.fwx_dir raises in finish(): state.json ends failed -> probe exited 1, state 'active'
+      FAIL: end: stages.current raises in record_end(): state.json ends failed -> probe exited 1, state 'active'"""
+    for label, patch in (("config.fwx_dir raises in finish()", "run_mod.config.fwx_dir = boom"),
+                         ("stages.current raises in record_end()", "run_mod.stages.current = boom")):
+        top = helpers.toy_repo()  # a real checkout, so the one call patched to raise is the only one that does
+        probe = r"""
+import json, os, sys
+sys.path.insert(0, %r)
+from fwx.execute import run as run_mod
+top = %r
+part = os.path.join(top, "part")
+os.makedirs(part, exist_ok=True)
+run_mod.runs_folder = lambda _t: os.path.join(top, "runs")
+run_mod.config.main_checkout = lambda _t: top
+run_mod.config.repo_checkout = lambda _t: top
+def boom(*a, **k):
+    raise run_mod.config.ConfigError("unreadable")
+def execute(self):
+    %s
+    raise run_mod.Stop("failed", "a worker failed")
+run_mod.Run.execute = execute
+args = {"run": "01-alpha-0000000-1", "branch": "phase", "part_dir": part, "plane": "session", "cap": 1, "base": "0" * 40, "waves": []}
+try:
+    run_mod.drive(args, top, {})
+finally:
+    print(json.load(open(os.path.join(top, "runs", args["run"], "state.json"), encoding="utf-8")).get("state"))
+""" % (os.path.join(root, "lib"), top, patch)
+        try:
+            res = subprocess.run([sys.executable, "-c", probe], env=helpers.clean_env(), capture_output=True, text=True, timeout=30 * T)
+        finally:
+            helpers.remove(top)
+        got = (res.stdout.strip().splitlines() or [""])[-1]
+        S.ok("end: %s: state.json ends failed -> probe exited %d, state %r" % (label, res.returncode, got), res.returncode == 0 and got == "failed",
+             res.stderr[-300:])
+
+
 def case_error(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "showfail"}})
     r = w.run(root=root)
@@ -685,12 +724,12 @@ def case_one_run(root, S):
     lock = run_mod.lock_branch(w.repo, "phase")
     try:
         r = w.run(root=root)
+        rows = [x for x in w.fwx("wave", "list").stdout.splitlines() if "01-alpha-0000000-9" in x]  # while the lock is held: the lock is the run's life
     finally:
         lock.close()
     S.ok("one run per branch: a second run exits 2 naming the run and --resume", r.returncode == 2 and "01-alpha-0000000-9" in r.stderr and "--resume" in r.stderr,
          "exit %d, stderr %r" % (r.returncode, r.stderr[-300:]))
     S.eq("one run per branch: it started nobody", w.starts(), [])
-    rows = [x for x in w.fwx("wave", "list").stdout.splitlines() if "01-alpha-0000000-9" in x]
     S.ok("`wave list` shows the live run", len(rows) == 1 and "alive" in rows[0], "got %r" % rows)
 
 
@@ -1686,7 +1725,7 @@ def case_orca_missing(root, S):
     S.eq("orca missing: a resumed run is refused", (r.returncode, "install Orca" in r.stderr, w.calls()), (2, True, []))
 
 
-CASES = [case_reply_line, case_loop, case_failure, case_end_row_shape, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
+CASES = [case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
          case_one_run, case_list_order, case_resume, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_waiting, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_fake_orca, case_fake_orca_lock, case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_steer_asking, case_reply_grace,
          case_nested, case_nested_resume, case_progress, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
