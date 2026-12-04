@@ -541,6 +541,16 @@ def drift_cases(tmp):
     res = drift(linked)
     want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
 
+    # The generator's reason for stopping a project can be several lines (the memory invariant's header and one bullet per
+    # error); the row stays one line, each of them a `; `-separated part. Seen failing on 3914df9: "a frozen project the
+    # memory invariant stops = (True, False, False), want (True, True, True)".
+    memviol = drift_world(tmp, "drift-memviol", {"p": ({"frozen": True, "plugins_keep": ["claude-mem-lite@sdsrss"],
+                                                          "env": {"CLAUDE_MEM_DIR": "/elsewhere"}}, {})})
+    res = drift(memviol)
+    want("a frozen project the memory invariant stops",
+         (res[0] == "FAIL", "memory INVARIANT VIOLATED -- no writes for this project:; p.claude.json declares CLAUDE_MEM_DIR" in res[2],
+          "\n" not in res[2]), (True, True, True))
+
     # Only frozen projects are compared; an unfrozen one with the same drift is the generated row's.
     mixed = drift_world(tmp, "drift-mixed", {
         "fz": ({"frozen": True, "mcpjson_approved": []}, {"enabledMcpjsonServers": ["a"]}),

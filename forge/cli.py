@@ -135,6 +135,12 @@ def nested_project_roots(only=None, profs=None):
     return lib.Result("PASS", "project roots", "read %d project(s), none hides its own skills behind an enclosing project%s" % (read, note))
 
 
+def one_line(text):
+    """The generator's `!` lines as one row's reason: each line without its leading `!`, `-` and spaces, joined with `; `
+    (the memory invariant's header and its bullets, the framework's permission errors)."""
+    return "; ".join(l.strip().lstrip("!- ") for l in text.splitlines() if l.strip())
+
+
 def settings_forge_would_write(name, prof, registry, secrets=None):
     """The settings.local.json document the generator would write for `prof` as if the project were not frozen, or None
     when it would write nothing because the file is already what it says. Built by the generator's own two steps
@@ -147,10 +153,10 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     pf = os.path.join(lib.PROJECTS, name + ".claude.json")
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
-        raise lib.Unreadable(pf, inputs.strip().lstrip("! "))
+        raise lib.Unreadable(pf, one_line(inputs))
     built = skills.settings_document(inputs.prof, secrets, None, inputs.hooks, inputs.framework)
     if isinstance(built, str):
-        raise lib.Unreadable(pf, built.strip().lstrip("! "))
+        raise lib.Unreadable(pf, one_line(built))
     if built is None or (lib.dumps(built.doc) == built.before and os.path.exists(built.path)):
         return None
     return built.doc
