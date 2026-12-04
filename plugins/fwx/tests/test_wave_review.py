@@ -22,6 +22,9 @@ Seen red before the code existed (python3 tests/test_wave_review.py: `review` an
 them as the summary's first word and exited 2 with its usage):
   FAIL: wave review: exit: got (2, ...), want (0, '')
 
+(The owner cut the inline mutants to security and data-loss invariants (kept: the report path checks, the protected-path rows and the default-branch gate; and, restored
+after review, the security review asked for, and a review that looked at nothing): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/, lib/ and data/ with one line of the code changed (`MUTANTS` below, each `old` must be in
 its file exactly once) and must fail with the text in `MUTANTS`. The one the task predicted, the verifier on any item as at d348f8d
 (`THRESHOLD = 0`): FAIL: 3 findings go to the fixer -> next verify.
@@ -773,26 +776,6 @@ CASES = [case_review, case_default_merge, case_security, case_small_plan, case_t
 V_ = "lib/fwx/execute/review.py"
 W_ = "lib/fwx/commands/wave.py"
 MUTANTS = [
-    ("the verifier runs on any item (the rule at d348f8d)", case_threshold, V_, "THRESHOLD = 3\n", "THRESHOLD = 0\n",
-     "3 findings go to the fixer -> next verify"),
-    ("the verifier runs from three items", case_threshold, V_, "if sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:", "if sum(not _uncommittable(top, i, outside_of) for i in items) >= THRESHOLD:",
-     "3 findings go to the fixer -> next verify"),
-    ("the verifier runs from five items", case_threshold, V_, "THRESHOLD = 3\n", "THRESHOLD = 4\n",
-     "4 findings go to the verifier -> next fix"),
-    ("the ids are not prefixed by the pass", case_threshold, V_, 'ident = "%s-%s" % (tag, ', 'ident = "%s%s" % ("", ',
-     "3 findings: the ids are numbered by the pass"),
-    ("a repeated id is kept", case_outside, V_, '        ident += ".x"\n', "        break\n",
-     "a repeated id is made unique"),
-    ("the outside items are dropped", case_outside, V_, 'for k, o in enumerate(rep["outside"], 1):', "for k, o in enumerate([], 1):",
-     "the outside items are numbered O1, O2 after the findings"),
-    ("a large outside item is fixed", case_outside, V_, 'return o is not None and o["size"] == "large"', "return False",
-     "a large outside item is not fixed: it is for the session to file"),
-    ("the control findings join every pass", case_control, V_, 'if tag == "r1" and control:', "if control:",
-     "a control finding is not added to the second pass"),
-    ("a report is read once and never relaunched", case_misses, V_, "    if prior >= 1:\n", "    if True:\n",
-     "a reply that is no line of a report relaunches the reviewer -> next stop"),
-    ("the misses of every unit are one count", case_misses, V_, 'if x.get("unit") == unit:', "if True:",
-     "a miss is counted per unit -> next stop"),
     ("an empty looked_at is a review", case_misses, V_, ' or not rep["looked_at"]', "",
      "a report where looked_at is empty relaunches"),
     ("looked_at=0 on the line is read", case_misses, V_, "    if int(m.group(2)) == 0:\n        return None, None\n", "    if False:\n        return None, None\n",
@@ -802,51 +785,16 @@ MUTANTS = [
      "the report of another unit is not read"),
     ("a path that climbs is read", case_misses, V_, '.endswith(_tail(run, unit)) or ".." in path.split("/"):\n        return None\n', '.endswith(_tail(run, unit)):\n        return None\n',
      "a path that climbs out of the folder is not read"),
-    ("the finding's shape is not checked", case_misses, V_, 'if any(not _valid(f) for f in rep["findings"]):', "if False:",
-     "a finding with a line that is no number relaunches"),
-    ("a reviewer's outside item may carry a key", case_misses, V_, 'outside_problem(rep, "reviewer", False)', 'outside_problem(rep, "executor", False)',
-     "a reviewer's outside item with a key is rejected: relaunch"),
-    ("the rejection is not the reason of the second miss", case_misses, V_, 'why = "%s returned a report that was rejected: %s" % (m["role"], rejected) if rejected else "%s did not return" % m["role"]',
-     'why = "%s did not return" % m["role"]',
-     "the reason is the rejection, not `did not return`"),
-    ("an unmet criterion needs no finding", case_misses, V_, 'if c["met"] == "no" and not any(', 'if False and not any(',
-     "a criterion that is not met and that no finding names relaunches"),
-    ("the evidence of a finding does not name a criterion", case_misses, V_, '"%s %s" % (f["claim"], f["evidence"])', 'f["claim"]',
-     "a criterion named in a finding's evidence is read"),
     ("`--security` does nothing", case_security, V_, '(["--security"] if security else [])', "[]",
      "--security launches the security reviewer too"),
     ("the post-mortem's security_review does nothing", case_security, V_, " + asked + ", " + [] + ",
      "the post-mortem's security_review launches the security reviewer"),
     ("a protected path asks for no security review", case_security, V_, '(["the last final merge named a protected path"] if protected else [])', "[]",
      "a protected path of the last final merge launches the security reviewer"),
-    ("a missing postmortem.md is an error again", case_small_plan, V_, 'asked = prepare._security_why(data, owner["postmortem"], cfg)',
-     'asked = plan.load_postmortem(owner["postmortem"]) and []', "small plan, no postmortem, security_review false: exit"),
     ("the review reads the default branch's edits as the part's", case_default_merge, V_, "only = own if own !=", "only = None if True or own !=",
      "default merge: the brief restricts the diff to the part's own files"),
-    ("the fixer's unit is the verifier's", case_verdicts, V_, "**dict(common, unit=unit))", "**common)",
-     "the unit of the fixer that follows the verifier"),
-    ("the fixer's unit is not returned", case_threshold, V_, "**dict(common, unit=unit))", "**dict(common, unit=None))",
-     "3 findings: the unit of the fixer that follows"),
-    ("a low `fix` verdict is fixed (D25 undone)", case_verdicts, V_, 'severity == "low")\n', 'severity == "never")\n',
-     "D25: a low `fix` verdict is not fixed, a medium and a high one are"),
-    ("a verdict `consider` is fixed", case_verdicts, V_, 'elif verdict == "consider":', 'elif verdict == "fix":',
-     "consider: id, file, line, claim, severity"),
-    ("the verdicts of any unit are read", case_verdicts, V_, 'if not ("/" + path).endswith(_tail(run, unit)) or ".." in path.split("/"):\n        return None, ""', 'if False:\n        return None, ""',
-     "the verdicts of another unit are not read"),
-    ("a verdict missing for an id is read", case_verdicts, V_, '    if missing:\n        return None, "no verdict', '    if False:\n        return None, "no verdict',
-     "a verdict missing for an id relaunches the verifier"),
-    ("a verdict that is none of the four groups is read", case_verdicts, V_, 'elif d.get("verdict") not in VERDICTS:', "elif False:",
-     "a verdict that is none of the four groups relaunches"),
     ("a protected path does not end the flow with the owner", case_verdicts, V_, ') if protected else ("done"', ') if False else ("done"',
      "nothing to fix but a protected path: the owner"),
-    ("a large outside item is filed when dismissed", case_verdicts, V_, 'if _large(outside_of, ident) and verdict == "fix" and not forced:', "if _large(outside_of, ident) and not forced:",
-     "a dismissed large outside item is not filed"),
-    ("the prototypes go to a part with no UI task", case_goal_and_ui, V_, 'if any(x["ui"] for x in data["tasks"]) else None', "if True else None",
-     "a part with no UI task: the reviewer's brief has no section of the approved prototypes"),
-    ("the reviewer gets no goal", case_goal_and_ui, V_, 'plan.section(owner["context"], "Intent")', "None",
-     "the reviewer's brief gives the phase goal"),
-    ("one of --report and --verdicts is not needed", case_usage, W_, '(("--report" in parsed[0]) == ("--verdicts" in parsed[0]))', '(("--report" in parsed[0]) and ("--verdicts" in parsed[0]))',
-     "usage (neither --report nor --verdicts)"),
 ]
 
 if __name__ == "__main__":

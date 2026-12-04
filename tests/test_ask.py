@@ -4,8 +4,11 @@ Every run is in a toy world of tests/sandbox.py (test_new.World): W/forge with i
 A question is answered by recorded keys and lines through tests' own driver (a script that replaces `ask.make_asker` and calls
 `forge.cli.main`), so what the owner would press is tested without a terminal, and the flags run through `bin/forge` as an agent runs them.
 
-Assertions, each seen failing once: the control of each runs on every run, in a world whose engine copy is mutated in one place; its
-failure message is what is quoted, and the assertion must produce it.
+Assertions, each seen failing once: the control of each was a world whose engine copy is mutated in one place; its failure message is
+what is quoted, and the assertion must produce it. Only the controls of the security and data-loss invariants still run on every run
+(CONTROLS: a project's account server never taken by a shorter name, an extras row or a definition edited meanwhile never overwritten,
+`n` at the confirmation never writes, a frozen project never changed,
+the rollback done before the lock is released); the owner cut the other controls, whose assertions stay as plain checks.
   - the questions come in the owner's order: profiles, sets, skills, servers, memory, stack.
       control (the servers block moved before the skills block): `order: servers before skills`
   - the same data by flags and by recorded keys and lines writes the same project file and the same forge.json row.
@@ -841,76 +844,10 @@ def a_help(w):
 INJECT_PROFILE = (NEW, '                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n',
                   '                raise OSError("injected")\n                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n')
 INJECT = (NEW, '                if (not a.no_baseline and (row or extras)) or lifted:\n', '                raise OSError("injected")\n                if (not a.no_baseline and (row or extras)) or lifted:\n')
-LISTS_BLOCK = '''    if interactive and not lists_answered(flags, scope):  # the two questions, or none of them
-        stack_sets = set(ctx.stack["skill_sets"]) if ctx.stack else set()
-        rows = [(s, ctx.set_label(s) + (" (the stack's)" if s in stack_sets else ""), False) for s in ctx.sets]
-        sets = asker.pick("sets", label + "skills, by sets of similar ones", rows)
-        members = {n for s in sets or [] for n in ctx.sets.get(s, [])}
-        skills = asker.pick("skills", label + "the final list of skills (the sets' members are on; add and remove)",
-                            [(n, n, n in members) for n in ctx.installed])
-'''
-SERVERS_BLOCK = '''    if servers is None and interactive:
-        rows = ctx.server_rows(definition_kinds)
-        servers = asker.pick("servers", label + "MCP servers (an account server is <service>-<project>)", [(s, s, False) for s in rows])
-'''
-KEYBOARD = (NEW, '    except KeyboardInterrupt:\n        return refuse(130, INTERRUPTED)\n    except ask.Cancelled as e:\n        return refuse(1, "%s -- nothing written" % e)\n'
-                 '    if bad:\n        return refuse(2, "nothing written, %s" % "; ".join(bad))\n    if rows:',
-             '    except ask.Cancelled as e:\n        return refuse(1, "%s -- nothing written" % e)\n'
-             '    if bad:\n        return refuse(2, "nothing written, %s" % "; ".join(bad))\n    if rows:')
-NO_RESOLVE = (ASK, "    if not problems:\n        check_resolves(ctx, rows, new_defs, problems)\n", "    if False:\n        check_resolves(ctx, rows, new_defs, problems)\n")
-HELP_CLI = "forge/cli.py"
 CONTROLS = [
-    ("servers asked before skills", a_order, [(ASK, LISTS_BLOCK + SERVERS_BLOCK, SERVERS_BLOCK + LISTS_BLOCK)], "order: servers before skills", {}),
-    ("the flags' list kept as typed", a_same_by_flags_and_prompts,
-     [(ASK, 'return sorted(set(target["skills"]))', 'return list(target["skills"])')], "flags and prompts differ", {}),
-    ("the edited list ignored", a_edited_list, [(ASK, '        skills = asker.pick("skills", ', '        _ = asker.pick("skills", ')],
-     "edited list did not reach the file", {}),
-    ("no definition written", a_profile_here, [(NEW, "    for pname, d in new_defs.items():", "    for pname, d in []:")],
-     "forge new @code left no definition", {}),
-    ("a reserved word list", a_profile_names, [(NEW, "    why = profiles.name_error(name)\n    if why:\n        return refuse(2, \"%s is not a profile name",
-                                                 "    why = profiles.name_error(name) or (\"reserved\" if name == \"list\" else None)\n    if why:\n        return refuse(2, \"%s is not a profile name")],
-     "profile named 'list' rejected", {}),
-    ("no name check", a_profile_names,
-     [(NEW, "    why = profiles.name_error(name)\n    if why:\n        return refuse(2, \"%s is not a profile name", "    why = None\n    if why:\n        return refuse(2, \"%s is not a profile name"),
-      (ASK, "        why = profiles.name_error(n)\n        if why:\n", "        why = None\n        if why:\n"),
-      (NEW, "    why = lib.project_error(doc)\n    if why:\n        return refuse(2, \"nothing written, the project file would not be valid: %s\" % why)\n    print(\"forge new @",
-       "    print(\"forge new @")],
-     "profile named '-x' created", {}),
-    ("a profile with nothing answered", a_nothing_answered, [NO_RESOLVE], "a profile with nothing was made", {}),
-    ("definitions' folder not undone", a_failure_after_write, [INJECT, (NEW, '        undo.append(("dir", folder))\n', "        pass\n")],
-     "left behind", {}),
-    ("@NAME's rollback taken out", a_profile_failure, [INJECT_PROFILE, (NEW, "                complete = rollback(steps=undo)  # still", "                complete = True  # still")], "left behind", {}),
-    ("the new-profile row does nothing", a_screen_row, [("forge/configure.py", "                return new_profile(name, prof)", "                return 0")],
-     "the new-profile row made no profile", {}),
-    ("a plan without the answers", a_plan_shows_answers, [(NEW, "    for line in describe(ctx, ans, rows, new_defs):\n        print(line)\n    print(\"  then",
-                                                           "    print(\"  then")],
-     "the plan does not show", {}),
-    ("a profile that is not resolved", a_resolves, [NO_RESOLVE], "unresolved profile was written", {}),
-    ("one answer, the others free", a_partial_answers, [(ASK, "    if given_some and not ask_on:", "    if False:")], "a partial answer", {}),
-    ("a stack flag is no answer", a_partial_answers,
-     [(ASK, "flags.memory is not None or flags.stack_given())))", "flags.memory is not None)))")], "a stack flag alone", {}),
-    ("the own account server taken for another's", a_own_account_server,
-     [(ASK, "for o in [project] + list(others) if", "for o in list(others) if")], "the own account server of my-other refused", {}),
     ("the own server is always its own", a_own_account_server,
      [(ASK, "    best = max(named, key=len)\n    return None if best == project else best\n",
        "    if project in named:\n        return None\n    return max(named, key=len)\n")], "taken by a shorter name", {}),
-    ("hindsight not a memory", a_memory_asked, [(ASK, 'MEMORY = {"hindsight": ("hindsight-coding-agents", "hindsight-recall"), LITE: ()}', "MEMORY = {}")],
-     "--memory hindsight: servers", {"hindsight": True}),
-    ("the memory servers not kept out of the rows", a_memory_asked,
-     [(ASK, "        return {s for servers in MEMORY.values() for s in servers}", "        return set()")], "asked: servers", {"hindsight": True}),
-    ("memory off not said", a_stack_and_memory, [(ASK, "    elif not memory_on(ans.memory):", "    elif False:")], "with the integration off", {}),
-    # The retired-name assertion of a_stack_and_memory: the old handling (mempalace a memory name whose integration is off) is put back.
-    # Seen: "control mempalace taken as a disabled integration -> --memory mempalace (retired): exit 2, want 2 as an unknown name, not 'off in config/forge.json': ..."
-    ("mempalace taken as a disabled integration", a_stack_and_memory,
-     [(ASK, "    if ans.memory not in MEMORY:", '    if ans.memory not in MEMORY and ans.memory != "mempalace":'),
-      (ASK, "    elif not memory_on(ans.memory):", '    elif ans.memory == "mempalace" or not memory_on(ans.memory):')],
-     "--memory mempalace (retired): exit 2, want 2 as an unknown name", {}),
-    ("two memory backends", a_one_backend, [(ASK, "    check_one_backend(ctx, ans, problems)\n", "    pass\n")], "two memory backends", {"hindsight": True}),
-    ("the common memory plugin not counted", a_common_memory_plugin,
-     [(ASK, "    common = list(keep.get(\"common_plugins\") or []) if plugins else []\n", "    common = []\n")],
-     "common memory plugin", {"hindsight": True}),
-    ("the restore failure said to remove the file", a_restore_fails, [(NEW, "                    unrestored.append((path, rest[1], e))\n", "                    stuck.append(path)\n")],
-     "the message does not say how to put the project file back", {}),
     ("the rollback after the lock", a_lock_through_rollback,
      [(NEW, "                complete = rollback(steps=undo)  # still", "                complete = True  # still"),
       (NEW, '    except BaseException as e:\n        if not isinstance(e, Exception):\n            print("! forge new: stopped%s" % end_note(made, complete))\n            raise\n'
@@ -918,51 +855,15 @@ CONTROLS = [
        '    except BaseException as e:\n        rollback(steps=undo)\n        if not isinstance(e, Exception):\n            raise\n'
        '        print("! forge new: %s" % e)\n        return 2 if isinstance(e, TimeoutError) else 1\n    print("start it')],
      "lock released before rollback", {}),
-    ("the opt-out lifted only in the plan", a_optout_persisted,
-     [(NEW, "                lifted = planned_opt != opt_out_row(ctx.draft.start[\"forge\"], key)", "                lifted = False")], "opt-out kept", {}),
     ("an extras row overwritten", a_extras_row_edited,
      [(NEW, "                if skills_read(doc, key) != skills_read(ctx.draft.start[\"forge\"], key):", "                if False:")],
      "an extras row edited meanwhile", {}),
     ("a definition not compared", a_definition_edited, [(NEW, "    for name, was in ctx.defs_read.items():", "    for name, was in []:")],
      "a definition edited meanwhile (@code)", {}),
-    ("set_docs not checked", a_set_docs_type, [(ASK, "        elif not isinstance(self.docs, dict):", "        elif False:")], "set_docs 'oops'", {}),
-    ("Ctrl-C at the profiles question", a_ctrl_c, [KEYBOARD], "Ctrl-C at the profiles question", {}),
-    ("Ctrl-C at the new profile's name", a_ctrl_c,
-     [("forge/configure.py", '    except KeyboardInterrupt:\n        _say("forge config: interrupted (Ctrl-C), nothing was written", err=True)\n        return 130\n', "")],
-     "Ctrl-C at the name of the new profile", {}),
-    ("--sets alone asks the final list", a_sets_alone,
-     [(ASK, "    return flags.of(flags.sets, scope) is not None or flags.of(flags.skills, scope) is not None\n",
-       "    return flags.of(flags.sets, scope) is not None and flags.of(flags.skills, scope) is not None\n")], "--sets alone in a terminal", {}),
-    ("the stack question always asked", a_stack_question,
-     [(ASK, "        if ask_on and not given_all and not flags.stack_given():", "        if ask_on and not flags.stack_given():")],
-     "every answer by flag: asked", {}),
-    ("the memory answer left out of given_all", a_stack_question,
-     [(ASK, "given_all = (flags.profiles is not None and flags.memory is not None and all(", "given_all = (flags.profiles is not None and all(")],
-     "memory unanswered: asked", {}),
-    ("scoping ignored", a_scoped, [(ASK, "        return table[scope] if scope in table else table.get(None)", "        return table.get(None)")],
-     "scoped sets: profiles", {}),
-    ("a scoped value added to the unscoped one", a_scoped,
-     [(ASK, "        return table[scope] if scope in table else table.get(None)",
-       "        return (table[scope] + (table.get(None) or [])) if scope in table else table.get(None)")], "scoped sets: profiles", {}),
     ("n at make it writes", a_confirm_no, [(NEW, '    print("nothing written")\n    return False', '    print("nothing written")\n    return True')],
      "n at make it", {}),
     ("a frozen project accepted", a_frozen, [(NEW, '    if doc.get("frozen"):\n        return refuse(2,', '    if False:\n        return refuse(2,')],
      "a profile in a frozen project", {}),
-    ("two servers of one kind", a_two_servers_one_kind, [(ASK, "            if kind in assigned:\n", "            if False:\n")],
-     "two servers of one kind", {}),
-    ("a profile named twice", a_profile_twice, [(ASK, "    if len(set(ans.profiles)) != len(ans.profiles):\n", "    if False:\n")],
-     "a profile named twice", {}),
-    ("the scoping help gone", a_help, [(HELP_CLI, "A scoped value replaces the unscoped one for that profile; it does not add to it",
-                                       "A scoped value is for that profile")], "'replaces the unscoped'", {}),
-    ("lite not a memory row", a_lite_and_guard_asked, [(ASK, "        return [m for m in MEMORY if memory_on(m)]", "        return [m for m in MEMORY if m != LITE and memory_on(m)]")],
-     "asked: plugins_keep", {}),
-    ("worktree_guard not a stack row", a_lite_and_guard_asked,
-     [(ASK, '                       ("worktree_guard", "option: worktree_guard", False)])', '                       ])')], "asked: plugins_keep", {}),
-    ("a profile takes --worktree-guard", a_lite_and_guard_asked,
-     [(ASK, '("--check, --plugin, --ui, --command-guard and --worktree-guard", flags.stack_given())', '("--check, --plugin, --ui, --command-guard and --worktree-guard", False)')],
-     "@code --worktree-guard: exit", {}),
-    ("the --yes help gone", a_help, [(HELP_CLI, "with one, every other question needs its flag", "with one, the others are free")],
-     "every other question needs its flag", {}),
 ]
 PLAIN = [("order", a_order, {}), ("flags and prompts", a_same_by_flags_and_prompts, {}), ("edited list", a_edited_list, {}),
          ("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}), ("nothing answered", a_nothing_answered, {}),

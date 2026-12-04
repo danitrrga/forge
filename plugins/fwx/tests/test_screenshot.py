@@ -11,6 +11,9 @@ Seen red before the command existed (python3 tests/test_screenshot.py; `fwx walk
   FAIL: all captured: no stderr: got "fwx: unknown command: screenshot\n\nusage: fwx <command> [args] ..."
   (and the same for each case: 45 FAILs, the 9 controls "built: ... screenshot.py ... No such file")
 
+(The owner cut the inline mutants to security and data-loss invariants (kept, restored after
+review: "calls agent-browser itself", which bypasses the `walk ab` URL guard, and "no screens is a pass"): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each case also runs on a copy of bin/ and lib/ with one line of screenshot.py changed (`MUTANTS`, each `old` is in the file
 exactly once) and must fail with the text shown; the good code passes first (60 checks). The unit's control, "a `screenshot` that
 ignores errors", is the first; the FAIL lines the mutants produced:
@@ -348,32 +351,9 @@ def case_json(R, S):
 CASES = [case_all_captured, case_one_fails, case_from_run, case_guards, case_screens_not_utf8, case_no_control, case_settled, case_json]
 # (name, case, old text, new text, the FAIL text it must produce); each `old` is in screenshot.py exactly once
 MUTANTS = [
-    ("ignores errors", case_one_fails, "            if why:\n                miss.append", "            if False:\n                miss.append",
-     "one screen fails: exit: got 0, want 1"),
-    ("trusts the exit code, not the file", case_one_fails, "if not os.path.isfile(stage) or not os.path.getsize(stage):", "if False:",
-     "no file: exit 1 naming /ghost"),
-    ("keeps the old file", case_one_fails, "            if os.path.lexists(dest):\n                os.remove(dest)\n", "",
-     "stale: an old PNG at the same name is not taken for a new capture"),
     ("calls agent-browser itself", case_guards, 'cmd = [sys.executable, os.path.join(walk.ROOT, "bin", "fwx"), "walk", "ab", "--run", run_dir, session]',
      'cmd = ["agent-browser", "--session", session]', "guard: a URL outside the app is missing"),
-    ("a top-level `viewport` command", case_all_captured, "steps.append(walk.set_viewport(WIDTH, HEIGHT))", 'steps.append(["viewport", str(WIDTH), str(HEIGHT)])',
-     "all captured: exit: got 1, want 0"),
-    ("`set media` always dark", case_all_captured, 'steps.append(["set", "media", sc["theme"]])', 'steps.append(["set", "media", "dark"])',
-     "all captured: a dark screen then a light one send their own `set media` value"),
-    ("a top-level `media` command", case_all_captured, 'steps.append(["set", "media", sc["theme"]])', 'steps.append(["media", sc["theme"]])',
-     "all captured: exit: got 1, want 0"),
-    ("theme ignored", case_all_captured, 'if sc["theme"] != state["theme"]:', "if False:", "the first screen is dark, at 1440 wide"),
-    ("width not set", case_all_captured, 'if not state["sized"]:', "if False:", "the first screen is dark, at 1440 wide"),
-    ("run.json screens ignored", case_from_run, 'else run.get("screens")', "else None", "run.json screens: exit"),
     ("no screens is a pass", case_from_run, "if not isinstance(raw, list) or not raw:", "if False:", "no screens anywhere: exit 2 and says so"),
-    ("77 flattened to missing", case_guards, "if rc == 77:", "if False:", "no agent-browser: NOT RUN, NOT ARMED and exit 77"),
-    ("non-UTF-8 file is a traceback", case_screens_not_utf8, "except (OSError, UnicodeDecodeError) as e:", "except OSError as e:",
-     "not UTF-8 --screens file: exit 2, nothing called, no traceback"),
-    ("capture session loads the control", case_no_control, ', env=dict(os.environ, FWX_WALK_NO_CONTROL="1"))', ")",
-     "control: the capture session's launch carries no init script"),
-    ("json ignores a missing screen's why", case_json, '{"status": "missing", "why": why}', '{"status": "missing", "why": ""}', "json: a missing screen says why"),
-    ("no wait after open", case_settled, '["open", sc["url"]], ["snapshot"], ["screenshot", stage]', '["open", sc["url"]], ["screenshot", stage]',
-     "settled: a page that never draws is missing"),
 ]
 
 

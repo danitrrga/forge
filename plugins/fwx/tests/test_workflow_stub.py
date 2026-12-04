@@ -20,6 +20,8 @@ Red before the stub existed (python3 tests/test_workflow_stub.py), the first lin
   FAIL: base: launches looked at: got 0, want 3
   FAIL: base: launch order: got [], want ['a', 'b', 'c']
 
+(The owner cut the inline mutants to security and data-loss invariants (kept: none): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: the checks run on a copy of the stub changed in one place (red seen, copy discarded). The first FAIL line of each:
   options not recorded:      FAIL: base: launch 1: model None, want 'm1'
   written only on success:   FAIL: throws: record exists after an exception: rc 1, no record
@@ -187,50 +189,6 @@ def check_edges(s):
     s.eq("lint: the toy passes the model lint named on the command line", r.returncode, 0)
 
 
-# (what is wrong with the stub, text in its source, text instead, the check that must go red)
-MUTANTS = [
-    ("options not recorded", "opts: clone(opts)", "opts: {}", "FAIL: base: launch 1: model None, want 'm1'"),
-    ("written only on success", ["function flush() {", "  } catch (e) {\n    rec.error = describe(e)\n  } finally {"],
-     ["function flush() { if (!rec.finished) return", "  } catch (e) {\n    throw e\n  } finally {"],
-     "FAIL: throws: record exists after an exception"),
-    ("parallel does not null", "/*P*/ return null", "/*P*/ throw e", "FAIL: parallel: a thunk that throws resolves to None"),
-    ("pipeline does not null", "/*L*/ return null", "/*L*/ throw e", "FAIL: pipeline: a stage that throws drops its item to None"),
-    ("null answered as {}", "return value === null ? null : clone(value)", "return clone(value ?? {})",
-     "FAIL: base: a null answer reaches the script as None"),
-    ("Date.now allowed", "/*D*/ throw new Error(", "/*D*/ return 0; new Error(", "FAIL: clock: Date.now() throws in the script"),
-    ("no launch limit", "const MAX_LAUNCHES = 400", "const MAX_LAUNCHES = 1e12", "FAIL: runaway: the stub ends a script that launches for ever"),
-]
-
-
-def mutate(src, old, new):
-    olds, news = (old, new) if isinstance(old, list) else ([old], [new])
-    for o, n in zip(olds, news):
-        if o not in src:
-            return None
-        src = src.replace(o, n)
-    return src
-
-
-def check_controls(s):
-    if not s.ok("controls: the stub exists", os.path.exists(STUB)):
-        return
-    with open(STUB, encoding="utf-8") as f:
-        src = f.read()
-    for name, old, new, want in MUTANTS:
-        m = mutate(src, old, new)
-        if not s.ok("control %s: the anchor is in the stub" % name, m is not None):
-            continue
-        path = helpers.write(helpers.mkdtemp("fwx-wfmut-"), "workflow_stub.mjs", m)
-        sub = helpers.Suite()
-        check_stub(path, sub)
-        check_runaway(path, sub)
-        s.ok("control %s: red with %r" % (name, want), any(f.startswith(want) for f in sub.fails),
-             "got %r" % (sub.fails[:2],))
-    check_stub_good = helpers.Suite()
-    check_stub(STUB, check_stub_good)
-    s.eq("control: the real stub is green under the same checks", check_stub_good.fails, [])
-
-
 def check_no_node(s):
     """The test run with a PATH that holds no node: NOT RUN, NOT ARMED and 77; with node on it, the same run is armed."""
     fake = helpers.mkdtemp("fwx-fakepath-")
@@ -253,8 +211,7 @@ def main():
     check_stub(STUB, s)
     check_edges(s)
     check_runaway(STUB, s)
-    if not os.environ.get("FWX_STUB_NESTED"):  # the controls and the PATH run call this file again
-        check_controls(s)
+    if not os.environ.get("FWX_STUB_NESTED"):  # the PATH run calls this file again
         check_no_node(s)
     s.done()
 

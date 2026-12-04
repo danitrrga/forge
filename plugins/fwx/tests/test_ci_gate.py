@@ -18,8 +18,11 @@ the only one:
   FAIL: a green CI run of the head is the gate: the local checks did not run: got 1, want 0
   FAIL: the phase branch is pushed to origin, at the head: got '', want '<sha>'
   FAIL: decide: a green CI row of the head is evidence for the recipe: got (['evidence-recipe'], 0), want ([], 0)
+(The owner cut the inline mutants to security and data-loss invariants (kept: the branch never pushed with a force, nor the default or a production branch; and, restored after
+review, the fail-opens of the CI gate): the mutants named below that are no longer in the table
+were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each of `MUTANTS` is a copy of lib/ with one line changed and must fail with the FAIL named there; the good code passes first
-(86 checks, 126 with the controls). Some of them, the FAIL seen:
+(91 checks, 107 with the eight controls). Some of them, the FAIL seen:
   a failed run is not red:        FAIL: a failed CI run is a red gate: exit and gate rc: got (0, 0), want (1, 1)
   verify takes CI by default:     FAIL: fwx verify by hand pushes nothing: got '<sha>', want ''
   the branch is pushed with a +:  FAIL: a rejected push is never forced: the remote branch is as it was: got '<sha>', want '<the remote's sha>'
@@ -403,41 +406,17 @@ CG, V, E, I, P = ("lib/fwx/core/ci_gate.py", "lib/fwx/core/verify.py", "lib/fwx/
 MUTANTS = [
     ("a failed run is not red", case_red, CG, 'failed = [r for r in runs if r.get("conclusion") == "failure"]', "failed = []",
      "a failed CI run is a red gate: exit and gate rc"),
-    ("a failed job is not named", case_red, CG, 'j.get("conclusion") == "failure" and j.get("name")', 'j.get("conclusion") == "success" and j.get("name")',
-     "the red row is CI's, rc 1, one command per failed job"),
-    ("verify takes CI by default", case_by_hand, V, "environ=None, ci=False):", "environ=None, ci=True):", "fwx verify by hand pushes nothing"),
-    ("the final merge keeps the local gate", case_green, I, "verify.verify(top, part_dir, say, ci=True)", "verify.verify(top, part_dir, say)",
-     "a green CI run of the head is the gate: the local checks did not run"),
     ("the branch is pushed with a +", case_fallback, CG, '"refs/heads/%s:refs/heads/%s" % (branch, branch)', '"+refs/heads/%s:refs/heads/%s" % (branch, branch)',
      "a rejected push is never forced"),
-    ("an open draft is not looked for", case_green, CG, "if isinstance(open_, list) and open_ and", "if False and", "the draft is opened once"),
-    ("the lookup of the draft names no owner", case_green, CG, 'quote("%s:%s" % (owner, branch), safe=":/")', 'quote(branch, safe=":/")', "the draft is opened once"),
-    ("a conflict is not seen", case_fallback, CG, '.get("mergeable") is False:', '.get("mergeable") is False and False:',
-     "a conflicting draft pull request: the local gate runs and is green"),
     ("the default branch is pushed", case_fallback, CG, "    if branch in protected:\n", "    if False:\n", "the default branch is never pushed"),
     ("a production branch is pushed", case_fallback, V, ' | set((cfg["project"].get("production") or {}).get("branches") or [])', "",
      "a production branch is never pushed"),
     ("no run is green", case_fallback, CG, "            if runs and all(r.get(", "            if all(r.get(", "no run within the window: the local gate runs and is green"),
     ("a cancelled run is green", case_fallback, CG, "    if odd:\n", "    if False:\n", "a cancelled run: the local gate runs and is green"),
-    ("a run in progress is waited for no longer", case_runs, CG, 'all(r.get("status") == "completed" for r in runs)', 'any(r.get("status") == "completed" for r in runs)',
-     "every run of the workflow is waited for"),
-    ("another workflow's run counts", case_runs, CG, ' and str(r.get("path") or "").split("@")[0] == CI_WORKFLOW]', "]",
-     "every run of the workflow is waited for"),
-    ("a run path with its ref is not the workflow's", case_runs, CG, 'str(r.get("path") or "").split("@")[0] == CI_WORKFLOW', 'str(r.get("path") or "") == CI_WORKFLOW',
-     "a run path that carries its ref is the workflow's"),
-    ("the poll sees every event", case_green, CG, "&event=pull_request&per_page=100", "&per_page=100", "a green CI run of the head is the gate: the local checks did not run"),
-    ("CI evidence is judged by the recipe", case_decide, E, "ci = evidence.get(\"source\") == CI_SOURCE and bool(rows)", "ci = False",
-     "decide: a green CI row of the head is evidence for the recipe"),
     ("CI evidence with no command is green", case_decide, E, 'evidence.get("source") == CI_SOURCE and bool(rows)', 'evidence.get("source") == CI_SOURCE',
      "decide: a CI row with no command proves nothing"),
     ("any green row stands in for the base", case_base_reuse, P, 'detail.get("source") == evidence.CI_SOURCE and got and', "got and",
      "a green row of other checks that is not CI's still stands in for nothing"),
-    ("a CI row's failed command is ignored", case_base_reuse, P, "got and all(rc == 0 for _, rc in got))", "got)",
-     "a CI row with a command that failed is not the base's checks"),
-    ("a red CI run's URL is dropped before the fixer", case_red, I, 'line + (" (%s)" % ", ".join(urls) if urls else "")', "line",
-     "a red CI run's URL reaches `why` and the fixer's brief"),
-    ("the waiting CI run's URL is never said", case_green, CG, 'say("CI run %s" % ", ".join(str(r.get("html_url") or r.get("id")) for r in runs))', "pass",
-     "the URL of the CI run is said while waiting"),
 ]
 
 

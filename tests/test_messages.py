@@ -53,22 +53,12 @@ After merging master (`forge config`, PR 185): `forge list` with no argument is 
 sweep (52 refusals now; the other `forge list` refusals, a name that cannot be one, outside a project, an unknown profile, stay).
 (Against 41bd475, the base of the pull request, the first round of this file saw 48 FAIL lines and the refusal of `forge switch` where it
 now opens a terminal.)
-Negative controls (CONTROLS: an engine copy with one line broken, the same scenario; the first message each printed, FORGE_MESSAGES_SHOW=1):
-  sweep   a doc pointer left out of the no-profiles reason  -> "sweep: start: a project without profiles: no next step in: ! forge start: project 'none' declares no profiles"
-  sweep   `forge start` that lets the OSError of a claude that cannot run go -> "sweep: start: claude is on PATH and cannot be executed: provoked, exit 1 ('Traceback ..."
-  sweep   `forge run`'s no-result line without its next step -> "no next step in: ! forge run: claude's output is not a result document (0 bytes)"
+Negative controls (CONTROLS: an engine copy with one line broken, the same scenario; the first message each printed, FORGE_MESSAGES_SHOW=1).
+Only the three that guard a session, its record or its credentials are kept (the owner cut inline mutants to security and data-loss
+invariants); the wording and the other fork cases stay as plain checks of the scenarios:
   fork    a switch that signals the session (CLAUDE_PID)    -> "killed a session it did not launch: the session's process ended (-15)"
-  fork    a fork without --fork-session                     -> "fork: terminal arguments end with `start @list --resume ID --fork-session`: [..., '--resume', 'ID'], want [..., '--fork-session']"
-  fork    a missing id taken as an id                       -> "a terminal was opened without a session id: exit 0, [{'argv': [..., '--resume', 'none', '--fork-session'], ...}]"
-  fork    a switch that waits for the terminal              -> "forge switch waited for the terminal: no exit in 15 s"
-  fork    a terminal that ends with an error taken as opened -> "fork: a terminal that ends at once with an error: exit, one line, and `forge start @list --resume ID --fork-session`: (0, True, 1), want (2, True, 1)"
-  fork    a terminal that stays in the session's process group -> "fork: the terminal is detached (a process group of its own): False, want True"
-  fork    an exit 0 that says nothing of the window         -> "fork: a terminal that hands the window over and ends with 0: exit, one line, and cannot see the window: (0, False, 1), want (0, True, 1)"
   fork    one session name left in the environment          -> "fork: none of the session's variables reach the terminal: ['CLAUDE_CODE_MESSAGING_TOKEN'], want []"
-  record  a fork that is not given an id of ours            -> "fork-record: claude gets --resume ID --fork-session and a --session-id of its own (a new uuid): (True, True, 0, False), want (True, True, 1, True)"
   record  a fork with an id of the user's recorded under the original's -> "the record of the original session was overwritten: by a fork that gave its own --session-id, or one of -c or a title"
-  inplace the fallback line without its next step           -> "fallback: one line, with the next step `forge switch @toy-b`: (1, False), want (1, True)"
-  register a folder named `My App` suggested without --name -> "register 'My App': the suggested `forge new '.../My App'` registers the folder (exit 0, project file my-app.claude.json): (1, False, None), want (0, True, True)"
 """
 import json
 import os
@@ -620,33 +610,11 @@ def scenario_register(c):
 # ---- the harness ----------------------------------------------------------------------------------------------------------------------
 
 CONTROLS = (
-    # (scenario, file, the line to break, what it becomes, the message that must appear)
-    ("sweep", "forge/profiles.py", '    return "declares no profiles (the `profiles` field is described in %s)" % DOC',
-     '    return "declares no profiles"', "no next step in: ! forge start: project 'none' declares no profiles", {}),
     ("fork", "forge/launch.py", "    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}",
      "    os.kill(int(os.environ['CLAUDE_PID']), 15)\n    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}",
      "killed a session it did not launch", {}),
-    ("fork", "forge/launch.py", '"--resume", sid, "--fork-session"]', '"--resume", sid]', "terminal arguments", {}),
-    ("fork", "forge/launch.py", 'sid = str(uuid.UUID(os.environ.get("CLAUDE_CODE_SESSION_ID") or ""))',
-     'sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or "none"', "a terminal was opened without a session id", {}),
-    ("fork", "forge/launch.py", "        code = child.wait(timeout=TERMINAL_LOOK)", "        code = child.wait()", "forge switch waited for the terminal", {}),
-    ("fork", "forge/launch.py", "        code = child.wait(timeout=TERMINAL_LOOK)", "        code = None",
-     "fork: a terminal that ends at once with an error", {}),
-    ("fork", "forge/launch.py", "stderr=subprocess.DEVNULL,\n                                 start_new_session=True)",
-     "stderr=subprocess.DEVNULL)", "fork: the terminal is detached (a process group of its own)", {}),
-    ("fork", "forge/launch.py", "if code == 0 else", "if False else", "fork: a terminal that hands the window over and ends with 0", {}),
     ("fork", "forge/launch.py", '"CLAUDE_CODE_MESSAGING_TOKEN", "FORGE_SESSION"', '"FORGE_SESSION"', "none of the session's variables reach the terminal", {}),
-    ("record", "forge/launch.py", "forked = not fresh and forks(args) and resumes is not None and not gave_session_id(args)", "forked = False",
-     "fork-record: claude gets --resume ID --fork-session and a --session-id of its own", {}),
     ("record", "forge/launch.py", "else None if forks(args) else resumes", "else resumes", "the record of the original session was overwritten", {}),
-    ("sweep", "forge/launch.py", '            profiles.drop_session(sid)\n        return cannot_exec("forge start", claude, e)\n',
-     "            profiles.drop_session(sid)\n        raise\n",
-     "sweep: start: claude is on PATH and cannot be executed: provoked, exit 1", {}),
-    ("sweep", "forge/run.py", '"! forge run: %s; `claude --resume %s` in this folder opens that session to see why" % (problem, sid)', '"! forge run: %s" % problem',
-     "no next step in: ! forge run: claude's output is not a result document", {}),
-    ("inplace", "forge/launch.py", "; fix that, then run `forge switch @%s` again\" % (\n                target, why, profile, note, target)",
-     "\" % (\n                target, why, profile, note)", "fallback: one line, with the next step", {}),
-    ("register", "forge/profiles.py", "    if not new.KEBAB.match(base):", "    if False:", "register 'My App': the suggested", {}),
 )
 SCENARIOS = {"sweep": scenario_sweep, "fork": scenario_fork, "record": scenario_record, "inplace": scenario_inplace,
              "register": scenario_register}
