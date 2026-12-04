@@ -70,14 +70,16 @@ PRIVATE_NETS = [ipaddress.IPv4Network(n) for n in ((10 << 24, 8), ((172 << 24) |
                                                     ((192 << 24) | (168 << 16), 16), ((100 << 24) | (64 << 16), 10))]
 # Every quantifier that can meet a long line is bounded: a minified file is one line of megabytes.
 # A user name starts with a letter, a digit or an underscore: `/home/.claude` is a toy path, not a person.
-HOME_RE = re.compile(r"/(?:home|Users)/([A-Za-z0-9_][A-Za-z0-9._-]{0,63})")
-# Drive-letter Windows home paths match case-insensitively; Unix `/users/` stays excluded to avoid REST URL false positives.
-WIN_HOME_RE = re.compile(r"[A-Za-z]:\\(?:Users|home)\\([A-Za-z0-9_][A-Za-z0-9._-]{0,63})", re.IGNORECASE)
+# Exclude a preceding drive letter (`C:/Users/...`) so Windows drive paths report once via WIN_HOME_RE.
+HOME_RE = re.compile(r"(?<![A-Za-z]:)/(?:home|Users)/([A-Za-z0-9_][A-Za-z0-9._-]{0,63})")
+# Drive-letter Windows home paths match case-insensitively across single/JSON-escaped backslashes and forward slashes;
+# Unix `/users/` stays excluded to avoid REST URL false positives.
+WIN_HOME_RE = re.compile(r"[A-Za-z]:(?:\\{1,2}|/)(?:Users|home)(?:\\{1,2}|/)([A-Za-z0-9_][A-Za-z0-9._-]{0,63})", re.IGNORECASE)
 # The local part must hold a letter or digit: a bare "-" (a diff marker) before @functools.lru_cache is a decorator, not an address.
 EMAIL_RE = re.compile(r"(?=[A-Za-z0-9._%+-]{0,63}[A-Za-z0-9])[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24})")
 IPV4_RE = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)")
 TAILNET_RE = re.compile(r"[A-Za-z0-9.-]{0,253}\.ts\.net(?![A-Za-z0-9-])", re.IGNORECASE)
-KEY_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
+KEY_RE = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|---- BEGIN SSH2 (?:ENCRYPTED )?PRIVATE KEY ----")
 # Exact technical tokens the private list does not apply to: one string a file format requires, with the
 # reason. The token is taken out of the line, case-sensitively and only where it stands alone (not inside a
 # longer word or name), before the private list runs; the same word anywhere else is still a hit, and the
@@ -100,7 +102,7 @@ def public_hits(line):
         for m in HOME_RE.finditer(line):
             if m.group(1) not in HOME_OK:
                 out.append(("home path", m.group(0)))
-    if "\\users\\" in low or "\\home\\" in low:
+    if ":" in line and ("\\users\\" in low or "\\home\\" in low or "/users/" in low or "/home/" in low):
         for m in WIN_HOME_RE.finditer(line):
             if m.group(1).lower() not in HOME_OK:
                 out.append(("home path", m.group(0)))

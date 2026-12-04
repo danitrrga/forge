@@ -80,10 +80,19 @@ USERS_DIR = j("/Us", "ers/")
 WIN_USERS_DIR = j("C:\\", "Users\\")
 WIN_USERS_LOW = j("D:\\", "users\\")
 WIN_HOME_DIR = j("C:\\", "home\\")
+WIN_USERS_ESC = j("C:\\\\", "Users\\\\")
+WIN_USERS_LOW_ESC = j("D:\\\\", "users\\\\")
+WIN_HOME_ESC = j("C:\\\\", "home\\\\")
+WIN_USERS_FWD = j("C:/", "Users/")
+WIN_USERS_LOW_FWD = j("C:/", "users/")
+WIN_USERS_URI_LOW = j("file:///c:/", "users/")
+WIN_USERS_URI_UP = j("file:///C:/", "Users/")
+WIN_HOME_FWD = j("D:/", "home/")
 TS_NET = j(".ts", ".net")
 TS_NET_UPPER = j(".TS", ".NET")
 KEY_HEAD = j("-----BEGIN ", "RSA PRIVATE KEY-----")
 PGP_KEY_HEAD = j("-----BEGIN ", "PGP PRIVATE KEY BLOCK-----")
+SSH2_KEY_HEAD = j("---- BEGIN ", "SSH2 ENCRYPTED PRIVATE KEY ----")
 NOREPLY = j("12345+someone@users", ".noreply.github.com")
 
 TMP = sandbox.mkdtemp("publish-test-")
@@ -204,9 +213,19 @@ PUBLIC_CASES = [
     ("home path, a Windows Users path", "a.txt", "x = " + WIN_USERS_DIR + "alice\\dev\\repo\n", "home path"),
     ("home path, a lowercase Windows users path", "a.txt", "x = " + WIN_USERS_LOW + "bob\\notes.md\n", "home path"),
     ("home path, a Windows home path", "a.txt", "x = " + WIN_HOME_DIR + "alice\\dev\n", "home path"),
+    ("home path, a JSON-escaped Windows Users path", "a.txt", 'x = "' + WIN_USERS_ESC + 'alice\\\\x"\n', "home path"),
+    ("home path, a JSON-escaped lowercase Windows users path", "a.txt", 'x = "' + WIN_USERS_LOW_ESC + 'bob\\\\notes.md"\n', "home path"),
+    ("home path, a JSON-escaped Windows home path", "a.txt", 'x = "' + WIN_HOME_ESC + 'alice\\\\repo"\n', "home path"),
+    ("home path, a forward-slash lowercase Windows users path", "a.txt", "x = " + WIN_USERS_LOW_FWD + "alice/dev\n", "home path"),
+    ("home path, a file URI lowercase Windows users path", "a.txt", WIN_USERS_URI_LOW + "alice/repo\n", "home path"),
+    ("home path, a forward-slash Windows home path", "a.txt", "x = " + WIN_HOME_FWD + "bob/dev\n", "home path"),
     ("home path, a Windows documentation name passes", "a.txt", "x = " + WIN_USERS_DIR + "user\\dev\n", None),
     ("home path, a Windows capitalized documentation name passes", "a.txt", "x = " + WIN_USERS_DIR + "User\\dev\n", None),
+    ("home path, a JSON-escaped Windows documentation name passes", "a.txt", 'x = "' + WIN_USERS_ESC + 'user\\\\dev"\n', None),
+    ("home path, a forward-slash Windows documentation name passes", "a.txt", "x = " + WIN_USERS_FWD + "user/dev\n", None),
+    ("home path, a forward-slash Windows capitalized documentation name passes", "a.txt", "x = " + WIN_USERS_FWD + "User/dev\n", None),
     ("home path, a Windows dot directory passes", "a.txt", "x = " + WIN_USERS_DIR + ".claude\\skills\n", None),
+    ("home path, a JSON-escaped Windows dot directory passes", "a.txt", 'x = "' + WIN_USERS_ESC + '.claude\\\\skills"\n', None),
     ("home path, a lowercase /users/ REST URL passes", "a.txt", "https://api.github.com/users/octocat\n", None),
     ("home path, a lowercase /users/ HTTP path passes", "a.txt", "GET /users/me HTTP/1.1\n", None),
     ("home path, lowercase /users/ beside an allowed home path passes", "a.txt", HOME_DIR + "user/dev https://api.github.com/users/octocat\n", None),
@@ -246,8 +265,12 @@ PUBLIC_CASES = [
     ("tailnet name, upper case TS.NETWORK passes", "a.txt", "ssh MYBOX.TS" + ".NETWORK now\n", None),
     ("private key header", "a.txt", KEY_HEAD + "\nabc\n", "private key"),
     ("private key header, PGP block", "a.txt", PGP_KEY_HEAD + "\nabc\n", "private key"),
+    ("private key header, SSH2 encrypted", "a.txt", SSH2_KEY_HEAD + "\nabc\n", "private key"),
     ("private key, a public key header passes", "a.txt", j("-----BEGIN ", "PUBLIC KEY-----") + "\n", None),
     ("private key, a PGP public key block passes", "a.txt", j("-----BEGIN ", "PGP PUBLIC KEY BLOCK-----") + "\n", None),
+    ("private key, a PGP signature block passes", "a.txt", j("-----BEGIN ", "PGP SIGNATURE-----") + "\n", None),
+    ("private key, a PGP message block passes", "a.txt", j("-----BEGIN ", "PGP MESSAGE-----") + "\n", None),
+    ("private key, an SSH2 public key header passes", "a.txt", j("---- BEGIN ", "SSH2 PUBLIC KEY ----") + "\n", None),
     ("a file over 1 MiB", "big.txt", "a" * (1024 * 1024 + 1), "size"),
     ("a file of exactly 1 MiB passes", "ok.txt", "a" * (1024 * 1024), None),
     ("font extension", "f.woff2", b"\x00\x01", "binary asset"),
@@ -292,18 +315,61 @@ def public_cases():
     want("public_hits, lowercase Windows users path",
          forge_publish.public_hits(WIN_USERS_LOW + "bob\\notes.md"),
          [("home path", WIN_USERS_LOW + "bob")])
+    want("public_hits, JSON-escaped Windows Users path",
+         forge_publish.public_hits(WIN_USERS_ESC + "alice\\\\x"),
+         [("home path", WIN_USERS_ESC + "alice")])
+    want("public_hits, JSON-escaped lowercase Windows users path",
+         forge_publish.public_hits(WIN_USERS_LOW_ESC + "bob\\\\notes.md"),
+         [("home path", WIN_USERS_LOW_ESC + "bob")])
+    want("public_hits, JSON-escaped Windows home path",
+         forge_publish.public_hits(WIN_HOME_ESC + "alice\\\\repo"),
+         [("home path", WIN_HOME_ESC + "alice")])
+    want("public_hits, forward-slash lowercase Windows users path",
+         forge_publish.public_hits(WIN_USERS_LOW_FWD + "alice/dev"),
+         [("home path", WIN_USERS_LOW_FWD + "alice")])
+    want("public_hits, file URI lowercase Windows users path",
+         forge_publish.public_hits(WIN_USERS_URI_LOW + "alice/repo"),
+         [("home path", j("c:/", "users/") + "alice")])
+    want("public_hits, forward-slash Windows Users path reports once",
+         forge_publish.public_hits(WIN_USERS_FWD + "alice/dev"),
+         [("home path", WIN_USERS_FWD + "alice")])
+    want("public_hits, file URI Windows Users path reports once",
+         forge_publish.public_hits(WIN_USERS_URI_UP + "alice/repo"),
+         [("home path", WIN_USERS_FWD + "alice")])
+    want("public_hits, forward-slash Windows home path reports once",
+         forge_publish.public_hits(WIN_HOME_FWD + "bob"),
+         [("home path", WIN_HOME_FWD + "bob")])
+    want("public_hits, forward-slash Windows documentation name passes",
+         forge_publish.public_hits(WIN_USERS_FWD + "user"), [])
+    want("public_hits, forward-slash Windows capitalized documentation name passes",
+         forge_publish.public_hits(WIN_USERS_FWD + "User"), [])
+    want("public_hits, Unix /Users/ path reports once",
+         forge_publish.public_hits(USERS_DIR + "alice/dev"),
+         [("home path", USERS_DIR + "alice")])
+    want("public_hits, Unix /home/ path reports once",
+         forge_publish.public_hits(HOME_DIR + "alice/dev"),
+         [("home path", HOME_DIR + "alice")])
     want("public_hits, uppercase tailnet host",
          forge_publish.public_hits("mybox" + TS_NET_UPPER),
          [("tailnet host", "mybox" + TS_NET_UPPER)])
     want("public_hits, PGP private key block",
          forge_publish.public_hits(PGP_KEY_HEAD),
          [("private key", PGP_KEY_HEAD)])
+    want("public_hits, SSH2 encrypted private key",
+         forge_publish.public_hits(SSH2_KEY_HEAD),
+         [("private key", SSH2_KEY_HEAD)])
     want("public_hits, GitHub /users/ REST URL passes",
          forge_publish.public_hits("https://api.github.com/users/octocat"), [])
     want("public_hits, GET /users/me passes",
          forge_publish.public_hits("GET /users/me HTTP/1.1"), [])
     want("public_hits, PGP public key block passes",
          forge_publish.public_hits(j("-----BEGIN ", "PGP PUBLIC KEY BLOCK-----")), [])
+    want("public_hits, PGP signature passes",
+         forge_publish.public_hits(j("-----BEGIN ", "PGP SIGNATURE-----")), [])
+    want("public_hits, PGP message passes",
+         forge_publish.public_hits(j("-----BEGIN ", "PGP MESSAGE-----")), [])
+    want("public_hits, SSH2 public key passes",
+         forge_publish.public_hits(j("---- BEGIN ", "SSH2 PUBLIC KEY ----")), [])
 
 
 # --- 1b. a reviewed asset: an image or font file is refused by its extension, since its bytes cannot
