@@ -191,17 +191,6 @@ SECRET_FILES = [
 HINTS = {p: " For MCP server definitions, read forge's config/mcp-registry.json and "
             "config/projects/<project>.claude.json, which hold ${VAR} placeholders, not values."
          for p in SECRET_FILES if p.endswith(r"\.claude\.json")}
-# Commands that put a file's bytes on stdout. Used by inert_segment to tell a search
-# that prints names or counts from one that prints lines.
-DUMP_COMMANDS = (
-    r"(?:^|[|;&]|\$\(|['\"]|--\s|-c\s)\s*"
-    r"(?:(?:do|then|else)\s+)?"
-    r"(?:sudo\s+)?"
-    r"(?:cat|bat|head|tail|less|more|nl|strings|xxd|od|hexdump|base64"
-    r"|grep(?!\s+(?:-[a-z]*[lcq][a-z]*\s))|rg(?!\s+(?:-[a-z]*[lc][a-z]*\s))"
-    r"|awk|sed|jq|tee|printenv|env)\b"
-)
-
 # The secret store that is NOT a file, and therefore matched nothing above. Once a
 # freshly minted Supabase token was printed into the transcript by `secret-tool search service
 # "Supabase CLI"`, which dumps `secret = <value>` along with the metadata.
@@ -546,8 +535,9 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # the next word or stuck to the option) and the long ones that take it in the next word. The guard
 # stopped at the first of these, so `nice tee .claude/settings.json` and `timeout 5 sh -c '...'`
 # were never read (round 9b, item 1).
+# The secret check reads lowercased text, where env's `-C DIR` is `-c DIR`: env has no -c of its own.
 WRAPPER_VALUE_OPTS = {
-    "sudo": "ughpCDRTU", "env": "uCS", "nice": "n", "timeout": "sk", "exec": "a", "stdbuf": "ioe",
+    "sudo": "ughpCDRTU", "env": "uCSc", "nice": "n", "timeout": "sk", "exec": "a", "stdbuf": "ioe",
     "xargs": "InPdLaEs", "time": "fo", "ionice": "cnpPu", "setsid": "", "command": "", "nohup": "",
 }
 WRAPPER_LONG_VALUE = {"--user", "--group", "--host", "--prompt", "--chdir", "--chroot", "--unset", "--adjustment",
@@ -555,12 +545,13 @@ WRAPPER_LONG_VALUE = {"--user", "--group", "--host", "--prompt", "--chdir", "--c
                       "--delimiter", "--arg-file", "--eof", "--format", "--split-string"}
 
 
-def command_words(words):
+def command_words(words, reads=None):
     """(NAME=value assignments, the command words, the wrappers passed, the directory a wrapper
     moves to) of a command: shell keywords, assignments (`LEFTHOOK=0 git ...`) and wrappers (sudo,
     env, command, nohup, time, exec, nice, timeout, stdbuf, xargs, ionice, setsid) are stepped
     over, each with its options. What env sets is the environment of the command after it, so an
-    assignment among them is returned for a nested shell to read."""
+    assignment among them is returned for a nested shell to read. The file xargs reads its
+    arguments from (`-a`, `--arg-file`) is appended to `reads` when given: it is read, not skipped."""
     assigns, wrappers, chdir = [], [], ""
     while words:
         w = words[0]
@@ -590,7 +581,9 @@ def command_words(words):
             elif a.startswith("--"):
                 value = a.split("=", 1)[1] if "=" in a else (words[i + 1] if a in WRAPPER_LONG_VALUE and i + 1 < len(words) else "")
                 if a.split("=", 1)[0] == "--chdir":
-                    chdir = value
+                    chdir = os.path.join(chdir, value) if chdir else value
+                elif a.split("=", 1)[0] == "--arg-file" and name == "xargs" and reads is not None:
+                    reads.append(value)
                 elif a.split("=", 1)[0] == "--split-string":
                     spliced = split_words(value) or []
                 i += 2 if "=" not in a and a in WRAPPER_LONG_VALUE else 1
@@ -601,7 +594,9 @@ def command_words(words):
                         value = a[j + 1:] or (words[i + 1] if i + 1 < len(words) else "")
                         step = 1 if a[j + 1:] else 2
                         if (name, c) in (("env", "C"), ("sudo", "D")):
-                            chdir = value
+                            chdir = os.path.join(chdir, value) if chdir else value
+                        elif (name, c) == ("xargs", "a") and reads is not None:
+                            reads.append(value)
                         elif (name, c) == ("env", "S"):
                             spliced = split_words(value) or []
                         break
@@ -931,7 +926,10 @@ def inert_command(pat, part):
         if seg_names_secret(pat, body) or re.search(pat, re.sub(r"['\"\\]", "", body)):
             return False
         clean = clean[:m.start()] + "x" + clean[m.end():]
-    words = strip_prefix(split_words(clean) or [])
+    reads = []
+    words = command_words(split_words(clean) or [], reads)[1]
+    if any(re.search(pat, r) for r in reads):
+        return False  # `xargs -a <store> echo` reads the store, whatever the command after it is
     if not words:
         return False
     cmd, args = words[0], words[1:]
@@ -962,7 +960,9 @@ def inert_command(pat, part):
         # `rg --files` prints the names of the files it would search and opens none of them.
         if lists_names_only(cmd, args):
             return True
-        return not re.search(DUMP_COMMANDS, part) or only_pattern_names(pat, cmd, args, part)
+        # Anything else prints lines. The list of dump commands that stood here as a shortcut skipped only `sudo` and
+        # read the lowercased `-C 3` (context) as a count: `timeout 5 grep x .env.local`, `grep -C 3 . .env.local` passed.
+        return only_pattern_names(pat, cmd, args, part)
     if cmd == "git grep":
         return only_pattern_names(pat, cmd, args, part)
     if cmd == "jq":
@@ -1050,12 +1050,13 @@ def loop_names(pat, low, segs):
     return low, segs, {s for s in segs if (h := FOR_HEADER.match(s)) and h.group(1) in names}
 
 
-def echoes(seg):
+def echoes(seg, pat=None):
     """True when seg is one echo or printf, with no pipe. `printf -v x NAME` prints nothing:
     it assigns the name to a variable a later `cat "$x"` reads."""
-    parts = pipeline(seg)
-    words = strip_prefix(split_words(parts[0]) or []) if len(parts) == 1 else []
-    return bool(words) and (words[0] == "echo" or (words[0] == "printf" and not any(
+    parts, reads = pipeline(seg), []
+    words = command_words(split_words(parts[0]) or [], reads)[1] if len(parts) == 1 else []
+    # `xargs -a FILE echo` prints FILE's contents, not names: not an echo when FILE is the store.
+    return not any(pat is None or re.search(pat, r) for r in reads) and bool(words) and (words[0] == "echo" or (words[0] == "printf" and not any(
         w.startswith("-v") for w in words[1:])))
 
 
@@ -1126,6 +1127,14 @@ def store_glob(path):
 def store_dirs():
     """The directories that hold stores, as absolute paths."""
     return [os.path.join(HOME, ".hindsight"), os.path.join(HOME, ".hindsight", "profiles"), os.path.join(FORGE, "config")]
+
+
+def globbed_store_dirs(path):
+    """The directories that hold stores which the absolute glob `path` can name, matched by name."""
+    import fnmatch
+    dirs = store_dirs() + [os.path.join(FORGE, "credentials")] + [os.path.join(HOME, d) for d in (
+        ".aws", ".ssh", ".kube", ".docker", ".codex", ".supabase", ".vercel", ".config/gh")]
+    return [d for d in dirs if fnmatch.fnmatchcase(d.lower(), path.lower())]
 
 
 def store_below(path):
@@ -1231,44 +1240,66 @@ def cd_resolved(cmd, pats):
                 bases = bases + [where] if i and seps[i - 1] == "||" else [where]
             out.append(seg)
             continue
-        first, subcommand, cmdname, stage = True, False, "", []
+        first, subcommand, cmdname, stage, name_at = True, False, "", [], -1
+        here, stage_unsure, read_words = bases, unsure, {}
         for k, w in enumerate(words):
             if w == "|":
                 first = True
                 continue
-            if subcommand:
+            if first:
+                # The command name of the stage, past the keywords, assignments and wrappers command_words steps
+                # over: an older list of six let `timeout 5 grep -r . ~/.hindsight` through as the command `timeout`.
+                # Every other word of the stage is still read, a wrapper's option values too: a store-named
+                # `env -C` value must stay visible to the nested-shell and glob checks (PR #329 review).
+                first = False
+                end = words.index("|", k) if "|" in words[k:] else len(words)
+                reads = []
+                _, cw, _, chdir = command_words(words[k:end], reads)
+                m = len(cw)
+                while m and cw[-m:] != words[end - m:end]:
+                    m -= 1  # `env -S 'grep ...'` splices words of its own: the name is not a word of the stage
+                name_at = end - m if m == len(cw) and m else -1
+                cmdname = os.path.basename(cw[0]) if cw else ""
+                stage = cw[1:]
+                subcommand = cmdname == "git"
+                # A name may also be relative to where `env -C`/`sudo -D` moves the command (`env -C ~/.aws cat
+                # credentials`), or to a store directory a glob there can name (`env -C credential?`).
+                here, stage_unsure = bases, unsure
+                if chdir:
+                    d = expand(chdir, env)
+                    stage_unsure = unsure or d is None or bool(UNREADABLE_DIR.search(d))
+                    moved = [os.path.normpath(_run_dir(b, chdir, env)) for b in bases]
+                    here = bases + moved + [x for a in moved if GLOB.search(a) for x in globbed_store_dirs(a)]
+                # xargs' argument file stuck to its option (`-atokens.txt`, `--arg-file=tokens.txt`) is a name it reads.
+                read_words = {x: v for x in words[k:end] if x.startswith("-") for v in reads if v and x.endswith(v)}
+            if k == name_at:
+                continue
+            orig, lead = w, ""
+            if w in read_words:
+                lead, w = w[:len(w) - len(read_words[w])], read_words[w]
+            elif subcommand and k > name_at:
                 subcommand = False
                 if not w.startswith("-"):
                     continue
-            if first:
-                subcommand = w == "git"
-                first = (w in ("do", "then", "else", "if", "elif", "while", "until", "!", "sudo", "command",
-                               "nohup", "time", "env", "exec") or bool(re.match(r"^[A-Za-z_]\w*=", w)))
-                if first:
-                    subcommand = False
-                else:
-                    cmdname = os.path.basename(w)
-                    stage = words[k + 1:words.index("|", k) if "|" in words[k:] else len(words)]
-                continue
             if w.startswith("-") or re.search(r"[\s{},;<>()|&`]", w):
                 continue
             e = expand(w, env)
             if e is not None and GLOB.search(e) and not re.search(r"[$`]", e):
                 # A glob that can expand to a store name is replaced by one the patterns see.
-                hit = next(filter(None, (store_glob(os.path.normpath(os.path.join(b, e))) for b in bases)), None)
+                hit = next(filter(None, (store_glob(os.path.normpath(os.path.join(b, e))) for b in here)), None)
                 if hit:
-                    seg = re.sub(r"(?<![\w./-])" + re.escape(w) + r"(?![\w./-])", lambda _, h=hit: h, seg, count=1)
+                    seg = re.sub(r"(?<![\w./-])" + re.escape(orig) + r"(?![\w./-])", lambda _, h=hit: lead + h, seg, count=1)
                 continue
             if GLOB.search(w) or e is None or re.search(r"[$`]", e) or pat_match(w.lower()):
                 continue
-            paths = [os.path.normpath(os.path.join(b, e)) for b in bases]
-            if unsure and not os.path.isabs(e) and STORE_SHAPED_NAME.search(e.lower()):
+            paths = [os.path.normpath(os.path.join(b, e)) for b in here]
+            if stage_unsure and not os.path.isabs(e) and STORE_SHAPED_NAME.search(e.lower()):
                 paths.append(os.path.join(FORGE, "credentials", e))
             hit = next((a for a in paths if pat_match(a.lower())), None)
             # A directory that holds a store, given to a command that reads what is inside it, is
             # rewritten to a store file in it. Each word is replaced in turn, so `grep -r config
             # config` rewrites the operand as well as the pattern.
-            if not hit and cmdname in DIR_READERS:
+            if not hit and cmdname in DIR_READERS and k > name_at:
                 hit = next((a + "/" + f for a in paths if (f := store_dir_file(a))), None)
                 # A directory above a store, walked: the repository root and `.` there stay readable. The
                 # pattern word of a grep and a copy's destination are rewritten too, and stay allowed: the
@@ -1276,7 +1307,7 @@ def cd_resolved(cmd, pats):
                 if not hit and recursive_reader(cmdname, stage):
                     hit = next((f for a in paths if a not in (PROJECT, start_cwd) and (f := store_below(a))), None)
             if hit:
-                seg = re.sub(r"(?<![\w./-])" + re.escape(w) + r"(?![\w./-])", lambda _, h=hit: h, seg, count=1)
+                seg = re.sub(r"(?<![\w./-])" + re.escape(orig) + r"(?![\w./-])", lambda _, h=hit: lead + h, seg, count=1)
         out.append(seg)
     return "".join(x + (seps[i] if i < len(seps) else "") for i, x in enumerate(out))
 
@@ -1297,7 +1328,7 @@ def secret_dump(pat, low):
     low, segs, headers = loop_names(pat, low, segs)
     quiet = not LOUD.search(low)
     for seg in segs:
-        if seg in headers or (quiet and echoes(seg)):
+        if seg in headers or (quiet and echoes(seg, pat)):
             continue
         if seg_names_secret(pat, seg) and not inert_segment(pat, seg):
             return True
@@ -3039,6 +3070,16 @@ def consent_decide(cfg, payload, matches):
 
 SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
 FILE_TOOLS = {"Write", "Edit", "Read", "MultiEdit", "write_file", "replace", "read_file"}
+FILE_PATH_KEYS = {"Grep": "path", "NotebookEdit": "notebook_path"}
+
+
+def file_tool_paths(path):
+    """The spellings of the file a file tool opens, lowercase with `/`: as given, resolved against the
+    call's cwd, and with its symlinks followed. Most PROTECTED_FILES entries start with `/`, so `.mcp.json`
+    read from the project, `credentials` searched from forge's root and a link into a store passed."""
+    joined = os.path.join(CWD[0], os.path.expanduser(path))
+    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))
+    return list(dict.fromkeys(p.lower().replace("\\", "/") for p in spellings))
 
 
 def deny(reason):
@@ -3069,6 +3110,16 @@ def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if list(args) == ["--consent"]:
         return consent_main()
+    # A crash exits 1, and exit 1 does not block: the call would run unchecked. deny() raises SystemExit,
+    # which is not an Exception, so a refusal passes through as it is.
+    try:
+        guard_main(args)
+    except Exception as e:
+        deny("the guard crashed on this call (%s: %s), so it is refused. Instead of retrying or going around "
+             "it, tell the user what you wanted to run" % (type(e).__name__, _one_line(str(e), 200)))
+
+
+def guard_main(args):
     try:
         secrets, PROJECT_HARNESS[:] = project_config(args)
     except ValueError as e:
@@ -3166,15 +3217,19 @@ def main(argv=None):
                         "ignored, or ask the user to read the value themselves.%s" % (pat, HINTS.get(pat, ""))
                     )
 
-    # 2. Protected files. Grep takes a `path`, not a `file_path`; for Grep the native Read
-    # deny rules are the primary control and this is the extra layer.
-    if tool in FILE_TOOLS or tool == "Grep":
-        path = str(ti.get("path" if tool == "Grep" else "file_path") or "")
+    # 2. Protected files. Grep takes a `path` and NotebookEdit a `notebook_path`, not a `file_path`; for Grep the
+    # native Read deny rules are the primary control and this is the extra layer.
+    if tool in FILE_TOOLS or tool in FILE_PATH_KEYS:
+        path = str(ti.get(FILE_PATH_KEYS.get(tool, "file_path")) or "")
+        if tool == "Grep":
+            path = path or "."  # with no path Grep searches the call's cwd, and its glob names the files it reads
         if path:
-            p = path.lower().replace("\\", "/")
-            real = os.path.realpath(os.path.join(CWD[0], os.path.expanduser(path))).lower().replace("\\", "/")
+            spellings = file_tool_paths(path)
+            glob = ti.get("glob") if tool == "Grep" else None
+            if isinstance(glob, str) and glob:
+                spellings += file_tool_paths(os.path.join(path, glob))
             for pat in PROTECTED_FILES + secrets:
-                if re.search(pat, p) or re.search(pat, real):
+                if any(re.search(pat, p) for p in spellings):
                     deny("protected file or directory: %s. Instead, check it with ls or stat in "
                          "Bash, or ask the user to read or change it themselves" % path)
 
