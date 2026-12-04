@@ -220,62 +220,63 @@ def case_check_grandchild(root, S):
 def case_finish_signal_guard(root, S):
     """`drive()` ignores SIGTERM, SIGHUP, and SIGINT before `finish()` through `r.save()` on all exit paths
     (normal done, KeyboardInterrupt/second SIGINT, and fenced), then restores all previous handlers."""
+    top = helpers.mkdtemp("fwx-sig-guard-")
     probe = r"""
-import json, os, shutil, signal, sys, tempfile
+import json, os, signal, sys
 sys.path.insert(0, %r)
 from fwx.execute import run as run_mod
 
-top = tempfile.mkdtemp(prefix="fwx-sig-guard-")
-try:
-    part = os.path.join(top, "part")
-    os.makedirs(part, exist_ok=True)
-    run_mod.runs_folder = lambda _t: os.path.join(top, "runs")
-    run_mod.config.main_checkout = lambda _t: top
-    run_mod.config.repo_checkout = lambda _t: top
-    run_mod.record_end = lambda r, st, why: None
+top = %r
+part = os.path.join(top, "part")
+os.makedirs(part, exist_ok=True)
+run_mod.runs_folder = lambda _t: os.path.join(top, "runs")
+run_mod.config.main_checkout = lambda _t: top
+run_mod.config.repo_checkout = lambda _t: top
+run_mod.record_end = lambda r, st, why: None
 
-    sigs = [s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None), signal.SIGINT) if s is not None]
-    for s in sigs:
-        signal.signal(s, signal.default_int_handler if s == signal.SIGINT else signal.SIG_DFL)
-    before = {s: signal.getsignal(s) for s in sigs}
+sigs = [s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None), signal.SIGINT) if s is not None]
+for s in sigs:
+    signal.signal(s, signal.default_int_handler if s == signal.SIGINT else signal.SIG_DFL)
+before = {s: signal.getsignal(s) for s in sigs}
 
-    results = {}
-    for mode in ("done", "interrupt", "fenced"):
-        seen = {"called": False, "all_ign": False, "survived_signals": False}
+results = {}
+for mode in ("done", "interrupt", "fenced"):
+    seen = {"called": False, "all_ign": False, "survived_signals": False}
 
-        def fake_execute(self, _mode=mode):
-            if _mode == "done":
-                return "ok"
-            if _mode == "interrupt":
-                raise KeyboardInterrupt
-            raise run_mod.Fenced("terminal closed")
+    def fake_execute(self, _mode=mode):
+        if _mode == "done":
+            return "ok"
+        if _mode == "interrupt":
+            raise KeyboardInterrupt
+        raise run_mod.Fenced("terminal closed")
 
-        def fake_finish(r, st, folder, status, why, _seen=seen):
-            _seen["called"] = True
-            _seen["all_ign"] = all(signal.getsignal(s) == signal.SIG_IGN for s in sigs)
-            for s in sigs:
-                os.kill(os.getpid(), s)
-            _seen["survived_signals"] = True
-            return {"kept": [], "removed": [], "leftover": []}
+    def fake_finish(r, st, folder, status, why, _seen=seen):
+        _seen["called"] = True
+        _seen["all_ign"] = all(signal.getsignal(s) == signal.SIG_IGN for s in sigs)
+        for s in sigs:
+            os.kill(os.getpid(), s)
+        _seen["survived_signals"] = True
+        return {"kept": [], "removed": [], "leftover": []}
 
-        run_mod.Run.execute = fake_execute
-        run_mod.finish = fake_finish
-        args = {"run": "01-alpha-0000000-" + mode, "branch": "phase", "part_dir": part, "plane": "session",
-                "cap": 1, "base": "0" * 40, "waves": []}
-        status, line, kept = run_mod.drive(args, top, {})
-        st_path = os.path.join(top, "runs", args["run"], "state.json")
-        st = json.load(open(st_path, encoding="utf-8"))
-        after = {s: signal.getsignal(s) for s in sigs}
-        results[mode] = {
-            "status": status, "state": st.get("state"), "why": (st.get("result") or {}).get("why"),
-            "finish_called": seen["called"], "all_ign": seen["all_ign"], "survived": seen["survived_signals"],
-            "restored": after == before,
-        }
-    print(json.dumps(results))
-finally:
-    shutil.rmtree(top, ignore_errors=True)
-""" % (os.path.join(root, "lib"),)
-    res = subprocess.run([sys.executable, "-c", probe], env=helpers.clean_env(), capture_output=True, text=True, timeout=20 * T)
+    run_mod.Run.execute = fake_execute
+    run_mod.finish = fake_finish
+    args = {"run": "01-alpha-0000000-" + mode, "branch": "phase", "part_dir": part, "plane": "session",
+            "cap": 1, "base": "0" * 40, "waves": []}
+    status, line, kept = run_mod.drive(args, top, {})
+    st_path = os.path.join(top, "runs", args["run"], "state.json")
+    st = json.load(open(st_path, encoding="utf-8"))
+    after = {s: signal.getsignal(s) for s in sigs}
+    results[mode] = {
+        "status": status, "state": st.get("state"), "why": (st.get("result") or {}).get("why"),
+        "finish_called": seen["called"], "all_ign": seen["all_ign"], "survived": seen["survived_signals"],
+        "restored": after == before,
+    }
+print(json.dumps(results))
+""" % (os.path.join(root, "lib"), top)
+    try:
+        res = subprocess.run([sys.executable, "-c", probe], env=helpers.clean_env(), capture_output=True, text=True, timeout=20 * T)
+    finally:
+        helpers.remove(top)
     S.ok("finish signal guard: probe exited 0", res.returncode == 0,
          "rc=%d stderr=%r" % (res.returncode, res.stderr[-400:]))
     if res.returncode != 0:
