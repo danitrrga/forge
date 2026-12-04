@@ -45,6 +45,7 @@ Visible runs (case_progress, case_own_terminal, case_fenced), seen red on the co
   FAIL: fenced: the run stops needs-owner naming its closed terminal: got '... run <id> failed: orca: orca orchestration worker-start failed (exit 1): consumer_fenced: ...'
   FAIL: fenced: exit 3 -> exit 1: got 1, want 3
 """
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import os
@@ -202,17 +203,45 @@ class World:
         for p in self.procs:
             if p.poll() is None:
                 helpers.deliberate_kill("test_wave_run")
-                p.kill()
+                try:
+                    if os.getpgid(p.pid) == p.pid:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    else:
+                        p.kill()
+                except ProcessLookupError:
+                    pass
                 p.wait()
 
 
 WORLDS = []
+WORLDS_LOCK = threading.Lock()
+_THREAD_WORLDS = threading.local()
 
 
 def world(**kw):
     w = World(**kw)
-    WORLDS.append(w)
+    with WORLDS_LOCK:
+        WORLDS.append(w)
+    scoped = getattr(_THREAD_WORLDS, "items", None)
+    if scoped is not None:
+        scoped.append(w)
     return w
+
+
+def _cleanup_world(w):
+    w.stop()
+    with WORLDS_LOCK:
+        if w in WORLDS:
+            WORLDS.remove(w)
+    dirs = [w.dir, w.scene.repo, w.scene.conf]
+    wt_parent = os.path.dirname(w.scene.cwd)
+    if os.path.basename(wt_parent).startswith("fwx-wt-"):
+        dirs.append(wt_parent)
+    stub = w.scene.env.get("PATH", "").split(os.pathsep)[0]
+    if stub and os.path.basename(stub).startswith("fwx-orca-stub-"):
+        dirs.append(stub)
+    for d in dirs:
+        helpers.remove(d)
 
 
 def line_of(r):
@@ -1617,14 +1646,54 @@ CASES = [case_reply_line, case_loop, case_failure, case_end_row_shape, case_erro
 def mutant_tree(path, old, new):
     """A copy of the plugin (what `fwx wave run` reads: bin, lib, data, templates, agents) with `old` replaced by `new` in `path`, once."""
     dest = helpers.mkdtemp("fwx-run-mutant-")
-    for d in ("bin", "lib", "data", "templates", "agents"):
-        if os.path.isdir(os.path.join(ROOT, d)):
-            shutil.copytree(os.path.join(ROOT, d), os.path.join(dest, d), ignore=shutil.ignore_patterns("__pycache__"))
-    p = os.path.join(dest, path)
-    text = open(p, encoding="utf-8").read()
-    assert text.count(old) == 1, "control: %r is in %s %d times, want 1" % (old, path, text.count(old))
-    open(p, "w", encoding="utf-8").write(text.replace(old, new))
+    try:
+        for d in ("bin", "lib", "data", "templates", "agents"):
+            if os.path.isdir(os.path.join(ROOT, d)):
+                shutil.copytree(os.path.join(ROOT, d), os.path.join(dest, d), ignore=shutil.ignore_patterns("__pycache__"))
+        p = os.path.join(dest, path)
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        assert text.count(old) == 1, "control: %r is in %s %d times, want 1" % (old, path, text.count(old))
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text.replace(old, new))
+    except BaseException:
+        helpers.remove(dest)
+        raise
     return dest
+
+
+def mutant_workers():
+    """Worker count for the mutant pool: min(4, CPUs) by default, overridden by FWX_MUTANT_JOBS (capped at CPUs)."""
+    cpus = os.cpu_count() or 1
+    raw = os.environ.get("FWX_MUTANT_JOBS")
+    if raw:
+        try:
+            n = int(raw)
+            if n >= 1:
+                return min(n, cpus)
+        except ValueError:
+            pass
+    return min(4, cpus)
+
+
+def check_mutant(row):
+    """Run one mutant control in its own temp plugin tree and clean up its worlds and tree before returning."""
+    name, case, path, old, new, needle = row
+    m = helpers.FirstFail(lambda f, needle=needle: needle in f)
+    try:
+        tree = mutant_tree(path, old, new)
+    except (AssertionError, OSError) as e:
+        return (name, needle, str(e), None)
+    scoped = []
+    _THREAD_WORLDS.items = scoped
+    try:
+        m.run(case, tree, m)
+    finally:
+        _THREAD_WORLDS.items = None
+        for w in scoped:
+            _cleanup_world(w)
+        helpers.remove(tree)
+    return (name, needle, None, m)
 
 
 MUTANTS = [
@@ -1712,19 +1781,21 @@ if __name__ == "__main__":
     if not os.path.isdir("/proc"):
         s.not_run("no /proc: cleanup cannot tell a live agent from a stale lock")
     try:
+        # Unmutated cases run sequentially first (case_alive patches os.kill and case_settings_mode sets os.umask);
+        # mutant controls use isolated temp trees and worlds, so they run in a bounded thread pool and report in MUTANTS order.
         for case in CASES:
             case(ROOT, s)
-        for name, case, path, old, new, needle in MUTANTS:
-            m = helpers.FirstFail(lambda f, needle=needle: needle in f)
-            try:
-                tree = mutant_tree(path, old, new)
-            except (AssertionError, OSError) as e:
-                s.ok("control %s: built" % name, False, str(e))
+        with ThreadPoolExecutor(max_workers=mutant_workers()) as pool:
+            results = list(pool.map(check_mutant, MUTANTS))
+        for name, needle, err, m in results:
+            if err is not None:
+                s.ok("control %s: built" % name, False, err)
                 continue
-            m.run(case, tree, m)
             s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
             s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails), "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     finally:
-        for w in WORLDS:
+        with WORLDS_LOCK:
+            worlds = list(WORLDS)
+        for w in worlds:
             w.stop()
     s.done()
