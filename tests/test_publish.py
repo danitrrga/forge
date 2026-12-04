@@ -88,6 +88,10 @@ WIN_USERS_LOW_FWD = j("C:/", "users/")
 WIN_USERS_URI_LOW = j("file:///c:/", "users/")
 WIN_USERS_URI_UP = j("file:///C:/", "Users/")
 WIN_HOME_FWD = j("D:/", "home/")
+WIN_USERS_MIX_BF = j("C:\\", "Users/")
+WIN_USERS_MIX_FB = j("C:/", "Users\\")
+WIN_HOME_MIX_BF = j("D:\\", "home/")
+WIN_HOME_MIX_FB = j("D:/", "home\\")
 TS_NET = j(".ts", ".net")
 TS_NET_UPPER = j(".TS", ".NET")
 KEY_HEAD = j("-----BEGIN ", "RSA PRIVATE KEY-----")
@@ -219,11 +223,19 @@ PUBLIC_CASES = [
     ("home path, a forward-slash lowercase Windows users path", "a.txt", "x = " + WIN_USERS_LOW_FWD + "alice/dev\n", "home path"),
     ("home path, a file URI lowercase Windows users path", "a.txt", WIN_USERS_URI_LOW + "alice/repo\n", "home path"),
     ("home path, a forward-slash Windows home path", "a.txt", "x = " + WIN_HOME_FWD + "bob/dev\n", "home path"),
+    # Red against 4f47dca before widening the WIN_HOME_RE pre-check (28 failures): the four mixed-separator
+    # Windows paths exited 0 ("PASS lint: 1 file(s) checked (public list)") under --all/--staged and public_hits() = [].
+    ("home path, a mixed-separator Windows Users path (backslash-slash)", "a.txt", "x = " + WIN_USERS_MIX_BF + "alice/dev\n", "home path"),
+    ("home path, a mixed-separator Windows Users path (slash-backslash)", "a.txt", "x = " + WIN_USERS_MIX_FB + "alice\\dev\n", "home path"),
+    ("home path, a mixed-separator Windows home path (backslash-slash)", "a.txt", "x = " + WIN_HOME_MIX_BF + "bob\n", "home path"),
+    ("home path, a mixed-separator Windows home path (slash-backslash)", "a.txt", "x = " + WIN_HOME_MIX_FB + "bob\n", "home path"),
     ("home path, a Windows documentation name passes", "a.txt", "x = " + WIN_USERS_DIR + "user\\dev\n", None),
     ("home path, a Windows capitalized documentation name passes", "a.txt", "x = " + WIN_USERS_DIR + "User\\dev\n", None),
     ("home path, a JSON-escaped Windows documentation name passes", "a.txt", 'x = "' + WIN_USERS_ESC + 'user\\\\dev"\n', None),
     ("home path, a forward-slash Windows documentation name passes", "a.txt", "x = " + WIN_USERS_FWD + "user/dev\n", None),
     ("home path, a forward-slash Windows capitalized documentation name passes", "a.txt", "x = " + WIN_USERS_FWD + "User/dev\n", None),
+    ("home path, a mixed-separator Windows documentation name passes (backslash-slash)", "a.txt", "x = " + WIN_USERS_MIX_BF + "user/dev\n", None),
+    ("home path, a mixed-separator Windows capitalized documentation name passes (slash-backslash)", "a.txt", "x = " + WIN_USERS_MIX_FB + "User\\dev\n", None),
     ("home path, a Windows dot directory passes", "a.txt", "x = " + WIN_USERS_DIR + ".claude\\skills\n", None),
     ("home path, a JSON-escaped Windows dot directory passes", "a.txt", 'x = "' + WIN_USERS_ESC + '.claude\\\\skills"\n', None),
     ("home path, a lowercase /users/ REST URL passes", "a.txt", "https://api.github.com/users/octocat\n", None),
@@ -343,6 +355,22 @@ def public_cases():
          forge_publish.public_hits(WIN_USERS_FWD + "user"), [])
     want("public_hits, forward-slash Windows capitalized documentation name passes",
          forge_publish.public_hits(WIN_USERS_FWD + "User"), [])
+    want("public_hits, mixed-separator Windows Users path (backslash-slash)",
+         forge_publish.public_hits(WIN_USERS_MIX_BF + "alice/dev"),
+         [("home path", WIN_USERS_MIX_BF + "alice")])
+    want("public_hits, mixed-separator Windows Users path (slash-backslash)",
+         forge_publish.public_hits(WIN_USERS_MIX_FB + "alice\\dev"),
+         [("home path", WIN_USERS_MIX_FB + "alice")])
+    want("public_hits, mixed-separator Windows home path (backslash-slash)",
+         forge_publish.public_hits(WIN_HOME_MIX_BF + "bob"),
+         [("home path", WIN_HOME_MIX_BF + "bob")])
+    want("public_hits, mixed-separator Windows home path (slash-backslash)",
+         forge_publish.public_hits(WIN_HOME_MIX_FB + "bob"),
+         [("home path", WIN_HOME_MIX_FB + "bob")])
+    want("public_hits, mixed-separator Windows documentation name passes (backslash-slash)",
+         forge_publish.public_hits(WIN_USERS_MIX_BF + "user/dev"), [])
+    want("public_hits, mixed-separator Windows capitalized documentation name passes (slash-backslash)",
+         forge_publish.public_hits(WIN_USERS_MIX_FB + "User\\dev"), [])
     want("public_hits, Unix /Users/ path reports once",
          forge_publish.public_hits(USERS_DIR + "alice/dev"),
          [("home path", USERS_DIR + "alice")])

@@ -102,7 +102,7 @@ def public_hits(line):
         for m in HOME_RE.finditer(line):
             if m.group(1) not in HOME_OK:
                 out.append(("home path", m.group(0)))
-    if ":" in line and ("\\users\\" in low or "\\home\\" in low or "/users/" in low or "/home/" in low):
+    if ":" in line and ("\\users" in low or "/users" in low or "\\home" in low or "/home" in low):
         for m in WIN_HOME_RE.finditer(line):
             if m.group(1).lower() not in HOME_OK:
                 out.append(("home path", m.group(0)))
