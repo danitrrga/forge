@@ -33,7 +33,7 @@ from forge import lib
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ADD_TIMEOUT = 120
-FIX = "python3 bin/forge sync --apply"
+FIX = "python3 bin/forge sync --apply --all"
 TEMP = "a temporary folder"
 
 

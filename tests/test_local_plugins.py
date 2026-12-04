@@ -19,7 +19,7 @@ removed afterwards, which leaves no file of any project or of forge changed.
     same name. `claude` not on PATH, a timeout and a non-zero exit are `!` lines too, naming the command to run by hand.
   * `claude plugin install` and `claude plugin list` are never called (install writes enabledPlugins in the user's
     settings and breaks the per-project trim; list shows nothing for a plugin loaded without install).
-  * the doctor row: PASS (how many it looked at, each registered at its path), FAIL naming `forge sync --apply` when a
+  * the doctor row: PASS (how many it looked at, each registered at its path), FAIL naming `forge sync --apply --all` when a
     plugin is not registered or the registry holds it at another path, SKIP when off.
 
 Everything runs in-process against a toy HOME, a toy forge.json and a toy config/. `claude` is a fake on PATH, PATH being
@@ -40,6 +40,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -388,8 +389,8 @@ if doctor_ok:
     forge_json(["~/plug/toylocal", "~/plug/second"])
     plugin_dir("second", "second")
     r = row()
-    check("(f) on, nothing registered: a FAIL that names both plugins and `python3 bin/forge sync --apply` -- %s" % r,
-          len(r) == 1 and r[0].level == "FAIL" and "toylocal" in r[0].detail and "second" in r[0].detail and "python3 bin/forge sync --apply" in r[0].detail, r)
+    check("(f) on, nothing registered: a FAIL that names both plugins and `python3 bin/forge sync --apply --all` -- %s" % r,
+          len(r) == 1 and r[0].level == "FAIL" and "toylocal" in r[0].detail and "second" in r[0].detail and "python3 bin/forge sync --apply --all" in r[0].detail, r)
     w = World()
     w.run()
     r = row()
@@ -402,7 +403,30 @@ if doctor_ok:
     forge_json([moved, "~/plug/second"])
     r = row()
     check("(f) the registry holds the plugin at another path: a FAIL naming both paths and the fix -- %s" % r,
-          len(r) == 1 and r[0].level == "FAIL" and lib.short(folder) in r[0].detail and lib.short(moved) in r[0].detail and "python3 bin/forge sync --apply" in r[0].detail, r)
+          len(r) == 1 and r[0].level == "FAIL" and lib.short(folder) in r[0].detail and lib.short(moved) in r[0].detail and "python3 bin/forge sync --apply --all" in r[0].detail, r)
+    # Red on 7b560c1 (FIX = "python3 bin/forge sync --apply"):
+    #   FAIL (f) on, nothing registered: ... detail="... -- python3 bin/forge sync --apply"
+    #   FAIL (f) the registry holds the plugin at another path: ... detail='... -- python3 bin/forge sync --apply'
+    #   FAIL (f) marketplace.FIX parses as a valid forge sync command that passes cmd_sync scope validation (not exit 2)
+    #     -- FIX='python3 bin/forge sync --apply', rc=2, out='! forge sync: --apply needs a project NAME or --all (--all writes every project and the user-scope files)'
+    fix_argv = shlex.split(marketplace.FIX)
+    parsed_fix = cli.build_parser().parse_args(fix_argv[2:]) if fix_argv[:2] == ["python3", "bin/forge"] else None
+    real_run_steps = cli.run_steps
+    cli.run_steps = lambda *a, **k: 0
+    try:
+        buf_ok, buf_bad = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf_ok):
+            fix_rc = cli.cmd_sync(parsed_fix) if parsed_fix is not None else -1
+        bare = cli.build_parser().parse_args(["sync", "--apply"])
+        with contextlib.redirect_stdout(buf_bad):
+            bare_rc = cli.cmd_sync(bare)
+    finally:
+        cli.run_steps = real_run_steps
+    check("(f) marketplace.FIX parses as a valid forge sync command that passes cmd_sync scope validation (not exit 2)",
+          parsed_fix is not None and parsed_fix.cmd == "sync" and parsed_fix.apply and parsed_fix.all and fix_rc == 0,
+          "FIX=%r, rc=%s, out=%r" % (marketplace.FIX, fix_rc, buf_ok.getvalue().strip()))
+    check("(f) control: bare `forge sync --apply` without --all is refused by cmd_sync with exit 2",
+          bare_rc == 2 and "--all" in buf_bad.getvalue(), "rc=%s, out=%r" % (bare_rc, buf_bad.getvalue().strip()))
     # The registered folder is gone.
     forge_json(["~/plug/toylocal", "~/plug/second"])
     shutil.rmtree(folder)

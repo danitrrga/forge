@@ -176,7 +176,7 @@ claude plugin install fwx@fwx
 ```
 
 The plugin's `bin/fwx` is on `PATH` only inside Claude's Bash tool, so the skills' bare `fwx` works there; in a plain terminal run
-`python3 <clone>/plugins/fwx/bin/fwx` from a clone of the repository. fwx needs Python 3 and is tested on 3.14 and later.
+`python3 <clone>/plugins/fwx/bin/fwx` from a clone of the repository. fwx needs Python 3.11 or newer.
 `fwx wave run` also needs the Orca app and its command line (`orca` on `PATH`, at least the version `orca/orca-plugin.json` names under `engines`) because
 every agent of a part is an Orca worker, and refuses with a line that says so when it is missing; discuss, plan and the mortems do not need Orca.
 

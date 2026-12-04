@@ -1768,8 +1768,8 @@ def init_preflight():
     """Prints one line per tool (python and git must be there, claude is a WARN, pnpm and codex are
     optional) and returns ({"codex": bool, "pnpm": bool}, whether a required tool is missing)."""
     py = sys.version_info
-    new_enough = py >= (3, 10)
-    rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.10 or newer is needed")),
+    new_enough = py >= (3, 11)
+    rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed")),
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
             ("PASS" if shutil.which("claude") else "WARN", "claude", shutil.which("claude") or "not on PATH: install Claude Code to use what forge writes"),
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
@@ -1799,6 +1799,9 @@ def init_write(integrations, track):
         print("wrote  %s" % rel(path))
     forge_json = json.loads(example_text("forge.json"))
     forge_json["integrations"].update(integrations)
+    bundled_fwx = os.path.join(lib.ROOT, "plugins", "fwx")
+    if os.path.isdir(bundled_fwx):
+        forge_json.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": bundled_fwx}
     lib.write_text(lib.SETTINGS, lib.dumps(forge_json) + "\n")
     print("wrote  %s" % rel(lib.SETTINGS))
     project = json.loads(example_text("project.claude.json"))

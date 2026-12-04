@@ -154,3 +154,51 @@ jobs:
       - name: allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
+
+  # Verifies the documented Python floor (3.11; forge/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
+  # the fresh-install suite, and importing every module under plugins/fwx/lib/fwx/.
+  python_floor:
+    name: Python 3.11 floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: CLI help on Python 3.11
+        run: |
+          python3 --version
+          python3 bin/forge --help
+      - name: fresh install on Python 3.11
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_fresh_install.py
+      - name: import every fwx module on Python 3.11
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: plugins/fwx/lib
+        run: |
+          python3 -c '
+          import importlib, os, sys
+          base = os.path.join("plugins", "fwx", "lib", "fwx")
+          mods = []
+          for d, dirs, files in os.walk(base):
+              dirs[:] = [x for x in sorted(dirs) if x != "__pycache__"]
+              for f in sorted(files):
+                  if not f.endswith(".py"):
+                      continue
+                  rel = os.path.relpath(os.path.join(d, f), os.path.join("plugins", "fwx", "lib"))[:-3]
+                  parts = rel.split(os.sep)
+                  if parts[-1] == "__init__":
+                      parts = parts[:-1]
+                  mods.append(".".join(parts))
+          assert mods, "no fwx modules found to import"
+          for m in mods:
+              importlib.import_module(m)
+          print("imported %d fwx module(s) cleanly on %s" % (len(mods), sys.version.split()[0]))
+          '
