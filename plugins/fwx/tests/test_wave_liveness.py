@@ -108,6 +108,7 @@ def stop_proc(proc):
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
+                helpers.deliberate_kill("test_wave_liveness: stop_proc SIGKILL fallback")
                 proc.kill()
                 proc.wait(timeout=5)
     except OSError:
