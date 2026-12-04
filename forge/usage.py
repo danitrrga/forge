@@ -61,6 +61,8 @@ import os
 import re
 import subprocess
 
+from forge import lib
+
 MIN_SESSIONS = 5  # no better figure yet (plan 4.2, appendix B): adjusted when the real counts are seen
 LISTING_SESSIONS = 10  # `listing` of the report: the most recent sessions that carry a skill listing
 KINDS = ("skill", "project-skill", "plugin-skill", "mcp", "plugin-mcp", "agent")
@@ -85,7 +87,7 @@ def git_worktrees(project_path):
         return []
     try:
         r = subprocess.run(["git", "-C", project_path, "worktree", "list", "--porcelain"], capture_output=True,
-                           text=True, timeout=30)
+                           text=True, timeout=30, env=lib.git_env())
     except (OSError, subprocess.SubprocessError):
         return []
     if r.returncode != 0:

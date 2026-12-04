@@ -153,6 +153,8 @@ PROJECT_FIELDS = {
     "frozen": bool, "ui": bool, "writes_tracked_files": bool, "enableAllProjectMcpServers": bool, "command_guard": bool,
     "worktree_guard": frozenset({bool, dict}),
     "verdict_command": str,
+    # The project whose claude-mem-lite store this one shares (forge/memory.py lite_store_name checks it is a slug).
+    "memory_lite_store": str,
     # {"branches": [str], "commands": [str]}: what the consent window treats as production. The shape is the guard's
     # (production_error), asked from project_error so there is one definition.
     "production": dict,
@@ -700,7 +702,7 @@ def git_ignores(path, rel):
     """True when git in `path` ignores `rel` (any pattern, not just a literal line)."""
     try:
         r = subprocess.run(["git", "-C", path, "check-ignore", "-q", "--", rel],
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=20, env=git_env())
     except Exception:
         return False
     return r.returncode == 0
@@ -712,7 +714,7 @@ def git_tracks(path, sub):
     cannot answer, the answer is "tracked", and the caller touches nothing."""
     try:
         out = subprocess.run(["git", "-C", path, "ls-files", "--", sub],
-                             capture_output=True, text=True, timeout=20)
+                             capture_output=True, text=True, timeout=20, env=git_env())
     except Exception:
         return True
     if out.returncode != 0:

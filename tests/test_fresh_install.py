@@ -617,6 +617,23 @@ def track_world():
     want("the engine history took no data file", [t for t in eng if t.startswith(("config/forge.json", "config/projects", "credentials"))], [])
 
 
+def gitdir_world():
+    """init from inside a git hook of another repository (GIT_DIR set, so git ignores -C) sets the checkout's
+    core.hooksPath, never the other repository's. Red on 444f9ee: "FAIL init under a decoy's GIT_DIR: the hooksPath of
+    (the checkout, the decoy) = ('', 'githooks'), want ('githooks', '')"."""
+    w = World("gitdir")
+    decoy = os.path.join(w.top, "decoy")
+    os.makedirs(decoy)
+    sandbox.git(decoy, "init", "-q")
+    r = subprocess.run([sys.executable, os.path.join(w.root, "bin", "forge"), "init", "--yes", "--without", "codex"], cwd=w.root,
+                       env=dict(w.env, GIT_DIR=os.path.join(decoy, ".git")), capture_output=True, text=True, timeout=600)
+    check("init under a decoy's GIT_DIR ran init_write (control: it wrote config/forge.json)", os.path.exists(w.path("config", "forge.json")),
+          "exit %d: %s" % (r.returncode, tail(r.stdout + r.stderr)))
+    hooks_path = [subprocess.run(["git", "--git-dir", g, "config", "core.hooksPath"], capture_output=True, text=True).stdout.strip()
+                  for g in (os.path.join(w.root, ".git"), os.path.join(decoy, ".git"))]
+    want("init under a decoy's GIT_DIR: the hooksPath of (the checkout, the decoy)", tuple(hooks_path), ("githooks", ""))
+
+
 def pnpm_world():
     """init with a pnpm on PATH: `gsd` is no longer an integration, so init never calls pnpm, has no gsd step, writes no `gsd`
     or `gsd_patches` key into forge.json and forge skills touches neither npm nor pnpm. Negative control, in the same world made
@@ -703,7 +720,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, pnpm_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, gitdir_world, pnpm_world, kept_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run
