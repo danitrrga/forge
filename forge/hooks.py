@@ -282,35 +282,67 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 # top-level files (the .json and its .bak, the .token, the .env) and leave subdirectories readable.
 # ~/.hindsight/profiles/ holds the daemon's coding-agent.env and its .bak-* copies: a fourth rule takes
 # those, and its lock, log and metadata files stay readable.
-SECRET_DENY = [
-    "Read(/%s/credentials/**)" % ROOT,
-    "Read(/%s/config/secrets*)" % ROOT,
-    "Read(~/.claude.json*)",
-    "Read(~/.hindsight/*.json*)",
-    "Read(~/.hindsight/*.token)",
-    "Read(~/.hindsight/*.env)",
-    "Read(~/.hindsight/profiles/*.env*)",
-    "Read(//**/.mcp.json)",
-    "Read(//**/.codex/config.toml)",
-    # Common user-level credential stores (npm, gh, git, Vercel, Supabase, AWS, kube, docker,
-    # and the default private SSH key paths). The SSH keys are named explicitly rather than
-    # `id_*`: a glob would refuse id_*.pub too, and known_hosts and config stay readable.
-    # Several of these files do not exist on every machine; a rule for an absent file refuses nothing.
-    "Read(~/.npmrc)",
-    "Read(~/.config/gh/hosts.yml)",
-    "Read(~/.git-credentials)",
-    "Read(~/.local/share/com.vercel.cli/**)",
-    "Read(~/.vercel/auth.json)",
-    "Read(~/.supabase/access-token)",
-    "Read(~/.aws/credentials)",
-    "Read(~/.aws/config)",
-    "Read(~/.kube/config)",
-    "Read(~/.docker/config.json)",
-    "Read(~/.ssh/id_rsa)",
-    "Read(~/.ssh/id_ed25519)",
-    "Read(~/.ssh/id_ecdsa)",
-    "Read(~/.ssh/id_dsa)",
-]
+#
+# An absolute path is written the way each platform's Claude Code matches it. On Linux and macOS that is `/`
+# plus the path, which gives `//srv/a/forge/...`. On native Windows it is `//<drive letter, lower-case>/<rest,
+# forward slashes>` (`C:\src\a\forge` -> `//c/src/a/forge`, Claude Code's documented normalisation, measured
+# on native Windows: that rule refuses the file; `/C:\...`, `//C:/...` and backslashes do not). `~/` is
+# %USERPROFILE% there, so those rules need no change. secret_deny() takes the platform as a parameter, so both
+# forms are tested on Linux.
+#
+# ~/.claude/.credentials.json is Claude Code's own OAuth store (the login tokens); `~/.claude.json*` does not
+# reach it, being a sibling of the directory and not a file in it.
+
+
+def _rule_path(path, windows):
+    """`path` (absolute) as the path part of a permission rule: see the block above. Raises ValueError for a
+    Windows path with no drive letter (a POSIX path, a UNC path, a relative one), for which no form is known
+    to refuse anything: a rule that refuses nothing is worse than none."""
+    if not windows:
+        return "/" + path
+    p = path.replace("\\", "/")
+    if len(p) < 3 or p[1:3] != ":/" or not p[0].isascii() or not p[0].isalpha():
+        raise ValueError("%r does not start with a drive letter (C:\\...), so there is no deny-rule form for it" % path)
+    return "//%s/%s" % (p[0].lower(), p[3:].rstrip("/"))
+
+
+def secret_deny(root, windows=False):
+    """SECRET_DENY for the checkout at `root`, on Windows (`windows` true) or elsewhere. Pure: nothing is read from
+    the machine. Only the two rules derived from `root` differ between the platforms."""
+    base = _rule_path(root, windows)
+    return [
+        "Read(%s/credentials/**)" % base,
+        "Read(%s/config/secrets*)" % base,
+        "Read(~/.claude.json*)",
+        "Read(~/.claude/.credentials.json)",
+        "Read(~/.hindsight/*.json*)",
+        "Read(~/.hindsight/*.token)",
+        "Read(~/.hindsight/*.env)",
+        "Read(~/.hindsight/profiles/*.env*)",
+        "Read(//**/.mcp.json)",
+        "Read(//**/.codex/config.toml)",
+        # Common user-level credential stores (npm, gh, git, Vercel, Supabase, AWS, kube, docker,
+        # and the default private SSH key paths). The SSH keys are named explicitly rather than
+        # `id_*`: a glob would refuse id_*.pub too, and known_hosts and config stay readable.
+        # Several of these files do not exist on every machine; a rule for an absent file refuses nothing.
+        "Read(~/.npmrc)",
+        "Read(~/.config/gh/hosts.yml)",
+        "Read(~/.git-credentials)",
+        "Read(~/.local/share/com.vercel.cli/**)",
+        "Read(~/.vercel/auth.json)",
+        "Read(~/.supabase/access-token)",
+        "Read(~/.aws/credentials)",
+        "Read(~/.aws/config)",
+        "Read(~/.kube/config)",
+        "Read(~/.docker/config.json)",
+        "Read(~/.ssh/id_rsa)",
+        "Read(~/.ssh/id_ed25519)",
+        "Read(~/.ssh/id_ecdsa)",
+        "Read(~/.ssh/id_dsa)",
+    ]
+
+
+SECRET_DENY = secret_deny(ROOT, windows=os.name == "nt")
 
 
 def deny_secret_files(s):

@@ -1236,7 +1236,7 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
              cmds("Notification"), again))
 
 # 29. Native deny rules for secret files (T3, in the data history: docs/archive/designs/hooks-phase-design.md): write_user_settings unions
-# twenty-three Read rules (nine of forge's own, fourteen machine credential stores) into
+# twenty-four Read rules (ten of forge's own, fourteen machine credential stores) into
 # ~/.claude/settings.json permissions.deny, in order, after whatever is there.
 # The design's six paths, the ~/.hindsight/ one as three rules, because T0 measured that
 # Read(~/.hindsight/*) also refused a file one level down (hs/sub/ok.txt: "File is in a directory that is
@@ -1252,6 +1252,7 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
 # not as ~/.ssh/id_*, which would also refuse the readable id_*.pub.
 R = hooks.ROOT
 DENY = ["Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R, "Read(~/.claude.json*)",
+        "Read(~/.claude/.credentials.json)",
         "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)", "Read(~/.hindsight/*.env)",
         "Read(~/.hindsight/profiles/*.env*)", "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
         "Read(~/.npmrc)", "Read(~/.config/gh/hosts.yml)", "Read(~/.git-credentials)",
@@ -1266,9 +1267,9 @@ for run in ("first", "again"):
     line = [l for l in out.splitlines() if "settings.json" in l]
     perms = doc.get("permissions")
     check(code == 0 and isinstance(perms, dict) and perms.get("deny") == DENY and doc.get("theme") == "dark"
-          and len(DENY) == 23 and len(set(DENY)) == 23 and len(line) == 1
-          and (("permissions.deny +23 (secret files)" in line[0]) if run == "first"
-               else ("(already current)" in line[0] and "23 secret-read deny rules" in line[0])),
+          and len(DENY) == 24 and len(set(DENY)) == 24 and len(line) == 1
+          and (("permissions.deny +24 (secret files)" in line[0]) if run == "first"
+               else ("(already current)" in line[0] and "24 secret-read deny rules" in line[0])),
           "no permissions, %s run: exit %r, permissions %r, line %r" % (run, code, perms, line))
 reset_home()
 seed(hooks.USER_SETTINGS, json.dumps({"permissions": {"deny": ["Read(//x/foreign)", DENY[2]], "allow": ["Bash(ls)"],
@@ -1279,7 +1280,7 @@ line = [l for l in out.splitlines() if "settings.json" in l]
 perms = doc.get("permissions") or {}
 check(code == 0 and perms.get("deny") == ["Read(//x/foreign)", DENY[2]] + [r for r in DENY if r != DENY[2]]
       and perms.get("allow") == ["Bash(ls)"] and perms.get("defaultMode") == "auto"
-      and len(line) == 1 and "permissions.deny +22 (secret files)" in line[0],
+      and len(line) == 1 and "permissions.deny +23 (secret files)" in line[0],
       "a foreign deny rule and one of ours already present: exit %r, permissions %r, line %r" % (code, perms, line))
 for label, value, warn in (("null", None, "   ! permissions is not an object, left alone"),
                            ("a list", ["x"], "   ! permissions is not an object, left alone"),
@@ -1322,8 +1323,13 @@ def home_match(rule, name):
                  for t in re.split(r"(\*\*|\*)", body) if t)
     return re.fullmatch(rx, name) is not None
 store_rules = [r for r in DENY if r.startswith("Read(~/") and not r.startswith("Read(~/.hindsight/")
-               and r != "Read(~/.claude.json*)"]
+               and r not in ("Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)")]
 check(len(store_rules) == 14, "%d machine-store rules, expected 14: %r" % (len(store_rules), store_rules))
+# Claude Code's own OAuth store is one of forge's ten: it matches its rule, and its neighbours in ~/.claude/ match none.
+check(home_match("Read(~/.claude/.credentials.json)", ".claude/.credentials.json"), "the OAuth store matches no rule")
+for name in (".claude/settings.json", ".claude/projects/x/y.jsonl", ".claude/credentials.json"):
+    check(not any(home_match(r, name) for r in DENY if r.startswith("Read(~/") and not r.startswith("Read(~/.hindsight/")),
+          "a ~/ rule covers %s, which must stay readable" % name)
 for name in (".npmrc", ".config/gh/hosts.yml", ".git-credentials", ".local/share/com.vercel.cli/auth.json",
              ".local/share/com.vercel.cli/sub/config.json", ".vercel/auth.json", ".supabase/access-token",
              ".aws/credentials", ".aws/config", ".kube/config", ".docker/config.json", ".ssh/id_rsa",
