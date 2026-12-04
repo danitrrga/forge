@@ -13,8 +13,9 @@ field absent it writes nothing and takes out only what it wrote itself.
   * Errors, each a `!` line, exit 1 and nothing written: no plugins_keep, no plugin_source, a source that is not a
     directory, a folder without marketplace.json or whose marketplace lists no plugin of its name.
   * Branch B (measured in 2.2 U0): with --apply, a machine registry (~/.claude/plugins/known_marketplaces.json)
-    without the marketplace at that path gets one `claude plugin marketplace add <path> --scope local`, run from the
-    project's folder; a second apply makes no call, a dry-run none, and no `claude` on PATH is a `!` line.
+    without the marketplace at that path gets one `claude plugin marketplace add <path> --scope local`, run in
+    a temporary folder (never the project: `--scope local` writes <cwd>/.claude/settings.local.json); a second apply
+    makes no call, a dry-run none, and no `claude` on PATH is a `!` line.
   * `forge uninstall NAME` takes the file and the keys out.
   * examples/forge.json's `framework.models` equal the framework repo's config.py DEFAULTS. The comparison runs over a
     toy repo in the temp world (equal, and one alias changed as its control); with FRAMEWORK_REPO set it also runs
@@ -290,6 +291,13 @@ if sys.argv[1:4] == ["plugin", "marketplace", "add"]:
     path = sys.argv[4]
     doc[os.path.basename(path)] = {"source": {"source": "directory", "path": path}, "installLocation": path}
     json.dump(doc, open(reg, "w"))
+    # `--scope local` also writes <cwd>/.claude/settings.local.json (measured: forge/marketplace.py's docstring); the
+    # marker key shows that write wherever it lands.
+    slf = os.path.join(os.getcwd(), ".claude", "settings.local.json")
+    os.makedirs(os.path.dirname(slf), exist_ok=True)
+    cur = json.load(open(slf)) if os.path.exists(slf) else {}
+    cur["fakeClaudeScopeLocal"] = True
+    json.dump(cur, open(slf, "w"))
     print("Successfully added marketplace")
 '''
 CALLS = os.path.join(TOY, "claude-calls.jsonl")
@@ -460,10 +468,9 @@ check("walk: framework.walk.browser_executable reaches fwx.json -- walk is %s" %
       (d5w.get("walk") or {}).get("browser_executable") == WALK["browser_executable"], d5w.get("walk"))
 check("walk: no `walk` key in the section means no `walk` key in the file (bare section) -- %s" % d5.get("walk", "absent"),
       "walk" not in d5 and "walk" not in doc, (d5.get("walk"), doc.get("walk")))
-# open: the user's opener, {"command": [argv with {url} and {path}]}, reaches the file as it is, under the top-level key
-# `open`; a section without one leaves the key out; one that is not a table is treated as absent (as for walk).
-# Seen failing before the change, 1 of 209 checks (the other two new checks pass on the old code, being absences):
-# `FAIL open: framework.open reaches fwx.json unchanged -- open is missing from fwx.json -- None`.
+# open: no fwx code reads an `open` key (there is no opener command), so an `open` table in the framework section does not
+# reach the file. Seen failing on 444f9ee (the key was copied as it is):
+#   "open: an `open` table in the section does not reach fwx.json -- open is {'command': ['toy-opener', '--new-window', '{url}', '{path}']}"
 OPEN = {"command": ["toy-opener", "--new-window", "{url}", "{path}"]}
 forge_json(fw=dict(FW, open=OPEN))
 pp5o = project()
@@ -471,18 +478,8 @@ w5o = World()
 w5o.put(project_file(pp5o, name="open"))
 w5o.run()
 d5o = load(fwfile(pp5o)) or {}
-check("open: framework.open reaches fwx.json unchanged -- open is %s" % d5o.get("open", "missing from fwx.json"),
-      d5o.get("open") == OPEN, d5o.get("open"))
-check("open: no `open` key in the section means no `open` key in the file (bare section) -- %s" % d5.get("open", "absent"),
-      "open" not in d5 and "open" not in doc, (d5.get("open"), doc.get("open")))
-forge_json(fw=dict(FW, open=["toy-opener", "{url}"]))
-pp5p = project()
-w5p = World()
-w5p.put(project_file(pp5p, name="openlist"))
-w5p.run()
-d5p = load(fwfile(pp5p)) or {}
-check("open: an `open` that is not a table is left out of the file, as for walk -- %s" % d5p.get("open", "absent"),
-      "open" not in d5p, d5p.get("open"))
+check("open: an `open` table in the section does not reach fwx.json -- open is %s" % d5o.get("open", "absent"),
+      os.path.exists(fwfile(pp5o)) and "open" not in d5o, d5o.get("open"))
 forge_json(integrations=INTEGRATIONS_ON)
 
 # ------------------------------------------------------------------------------- 2. false: both directions
@@ -593,6 +590,20 @@ check("no plugins_keep: a `!` line that names plugins_keep -- %s" % bang(out), a
 check("no plugins_keep: exit 1 and nothing written (no toyfw.json, no enabledPlugins)",
       code == 1 and nothing_written(pp) and "enabledPlugins" not in (load(slp(pp)) or {}), (code, os.path.exists(fwfile(pp))))
 
+# plugins_keep [] (a user with no plugin on: forge new --framework and forge configure write it so) is a list, not a missing one.
+# Seen failing on 444f9ee (`not []` read as missing):
+#   "plugins_keep []: exit 0, toyfw.json written, no `!` -- exit 1, ['   ! framework -> framework is true but the project has no plugins_keep: ...']"
+#   "plugins_keep []: enabledPlugins turns toyfw@toyfw on and nothing else -- None"
+w = World()
+pp = project()
+w.put(project_file(pp, name="emptykeep", plugins_keep=[]))
+code, out = w.run()
+check("plugins_keep []: exit 0, toyfw.json written, no `!` -- exit %d, %s" % (code, bang(out)),
+      code == 0 and os.path.exists(fwfile(pp)) and not bang(out), out)
+en = (load(slp(pp)) or {}).get("enabledPlugins")
+check("plugins_keep []: enabledPlugins turns toyfw@toyfw on and nothing else -- %s" % en,
+      isinstance(en, dict) and en.get("toyfw@toyfw") is True and not [k for k, v in en.items() if v and k != "toyfw@toyfw"], en)
+
 forge_json(fw={k: v for k, v in FW.items() if k != "plugin_source"}, integrations=INTEGRATIONS_ON)
 w = World()
 pp = project()
@@ -680,8 +691,15 @@ check("branch B, dry-run: no call to claude", calls() == [], calls())
 check("branch B, dry-run: the line says the command it would run, no `!`, exit 0",
       code == 0 and any("marketplace add" in l and "--scope local" in l and "would" in l for l in out.splitlines()) and not bang(out), (code, out))
 code, out = w.run()
-check("branch B: the first apply calls `claude plugin marketplace add <path> --scope local` once, from the project's folder",
-      [c["argv"] for c in calls()] == [want_argv] and [os.path.realpath(c["cwd"]) for c in calls()] == [os.path.realpath(pp)], calls())
+# The call runs in a temporary folder, never in the project: `--scope local` writes <cwd>/.claude/settings.local.json, a file
+# forge has just written whole and claimed. Seen failing on 444f9ee (the call ran with cwd=the project):
+#   "branch B: the first apply calls `claude plugin marketplace add <path> --scope local` once, outside the project -- [{... 'cwd': '<toy>/toyprojN'}]"
+#   "branch B: the registration writes nothing in the project's settings.local.json -- fakeClaudeScopeLocal True"
+check("branch B: the first apply calls `claude plugin marketplace add <path> --scope local` once, outside the project",
+      [c["argv"] for c in calls()] == [want_argv]
+      and not any((os.path.realpath(c["cwd"]) + os.sep).startswith(os.path.realpath(pp) + os.sep) for c in calls()), calls())
+check("branch B: the registration writes nothing in the project's settings.local.json -- fakeClaudeScopeLocal %s"
+      % (load(slp(pp)) or {}).get("fakeClaudeScopeLocal"), "fakeClaudeScopeLocal" not in (load(slp(pp)) or {}), "")
 code, out = w.run()
 check("branch B: two applies make one `marketplace add` -- calls %d" % len(calls()), len(calls()) == 1, calls())
 pp_b = project()

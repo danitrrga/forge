@@ -395,7 +395,7 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     written = []  # what this run writes into the file besides the project's lists and hooks: _claims
     pl_summary = "plugins unchanged"
     removed = []
-    if keep:
+    if keep or (framework and keep is not None):  # the framework plan takes [] (no other plugin on): the map is still written
         universe = plugin_universe()
         enabled = {p: (p in keep) for p in universe}
         for p in keep:               # keep entries not in the current universe -> still enable

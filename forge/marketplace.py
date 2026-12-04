@@ -6,14 +6,14 @@ The registry belongs to the machine, so one `claude plugin marketplace add <fold
 project, and which project turns the plugin on is `enabledPlugins` in its settings.local.json (written whole by
 forge/skills.py from plugins_keep and common_plugins; nothing here touches it).
 
-  * plugin_name, registry_path, registered, register: the primitives. framework.py (one plugin, run in the project's
-    folder) and local_step (any number of plugins, run in a temporary folder) both call them.
+  * plugin_name, registry_path, registered, register: the primitives. framework.py (one plugin) and local_step (any
+    number of plugins) both call them; every registration runs in a temporary folder.
   * config/forge.json `local_plugins`: a list of forge-owned plugin folders, absolute or ~/..., each a directory marketplace
     whose `name` is the plugin's name (and which lists a plugin of that name). Empty or missing is off: nothing is printed,
     nothing is run, and the `local plugins` row of `forge doctor` is a SKIP. local_step is the generator's step (forge/sync.py,
     in the user-scope part of a run), row is the doctor's.
 
-Why a temporary folder for local_plugins: `--scope local` writes <cwd>/.claude/settings.local.json besides the registry
+Why a temporary folder: `--scope local` writes <cwd>/.claude/settings.local.json besides the registry
 (measured, a probe in a toy HOME with an empty folder as cwd), and every folder forge could pick is somebody's: a project's
 file is generated whole and forge's own is a generated file too. A fresh folder that is removed afterwards changes none.
 `--scope user` would write extraKnownMarketplaces in ~/.claude/settings.json, which forge generates from user_settings.
@@ -71,27 +71,23 @@ def registered(name, path):
     return registry_path(name) == os.path.normpath(path)
 
 
-def register(apply, label, name, path, cwd=None):
+def register(apply, label, name, path):
     """The lines for one `claude plugin marketplace add <path> --scope local` while the registry lacks it: none when it is
-    there; the line it would run in a dry-run; on --apply the run (in `cwd`, or in a temporary folder removed afterwards
-    when there is none) and what came of it. A `!` line says what was not done and the command to run by hand."""
+    there; the line it would run in a dry-run; on --apply the run (in a temporary folder removed afterwards) and what came
+    of it. A `!` line says what was not done and the command to run by hand."""
     if registered(name, path):
         return []
     cmd = ["claude", "plugin", "marketplace", "add", path, "--scope", "local"]
     text = " ".join(shlex.quote(a) for a in cmd)
-    where = lib.short(cwd) if cwd else TEMP
     if not apply:
-        return ["   %s -> would run `%s` in %s: the marketplace is not in the machine's registry" % (label, text, where)]
+        return ["   %s -> would run `%s` in %s: the marketplace is not in the machine's registry" % (label, text, TEMP)]
     exe = shutil.which("claude")
-    fix = "run `%s` in %s" % (text, where)
+    fix = "run `%s` in %s" % (text, TEMP)
     if exe is None:
         return ["   ! %s -> `claude` is not on PATH, so the marketplace is not registered on this machine: %s" % (label, fix)]
     try:
-        if cwd:
-            r = subprocess.run([exe] + cmd[1:], cwd=cwd, capture_output=True, text=True, timeout=ADD_TIMEOUT)
-        else:
-            with tempfile.TemporaryDirectory(prefix="forge-marketplace-") as tmp:
-                r = subprocess.run([exe] + cmd[1:], cwd=tmp, capture_output=True, text=True, timeout=ADD_TIMEOUT)
+        with tempfile.TemporaryDirectory(prefix="forge-marketplace-") as tmp:
+            r = subprocess.run([exe] + cmd[1:], cwd=tmp, capture_output=True, text=True, timeout=ADD_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
         return ["   ! %s -> `%s` did not finish (%s): %s" % (label, text, type(e).__name__, fix)]
     if r.returncode:

@@ -21,11 +21,11 @@ What a `true` project gets, all of it per project and none of it at user scope:
     of the project, a role that is not a key of `framework.models`, or a file that is not schema 1 is one `!` line and
     nothing is written for that project. Without the file the step prints `NOT RUN, NOT ARMED` and writes only the
     main checkout.
-  * on --apply, one `claude plugin marketplace add <path> --scope local` per machine, run from the project's
-    folder, while ~/.claude/plugins/known_marketplaces.json does not hold the marketplace at that path. Declaring
-    the marketplace in settings.local.json alone does not load the plugin (measured on 2.1.308: the registry
-    entry is what makes the next session install it). A dry-run only prints the line. Turning the framework off
-    leaves that entry: it belongs to the machine, every project shares it, and without enabledPlugins it loads
+  * on --apply, one `claude plugin marketplace add <path> --scope local` per machine, run in a temporary folder
+    (forge/marketplace.py says why), while ~/.claude/plugins/known_marketplaces.json does not hold the marketplace at
+    that path. Declaring the marketplace in settings.local.json alone does not load the plugin (measured on 2.1.308:
+    the registry entry is what makes the next session install it). A dry-run only prints the line. Turning the
+    framework off leaves that entry: it belongs to the machine, every project shares it, and without enabledPlugins it loads
     nothing; `claude plugin marketplace remove <plugin>` undoes it.
 
 The plugin's name is not in this code. It is the `name` of <plugin_source.path>/.claude-plugin/marketplace.json
@@ -160,8 +160,6 @@ def _document(prof, name, ppath):
             doc[key] = section[key]
     if isinstance(section.get("walk"), dict):  # the plugin validates its own keys; a section without one leaves it out
         doc["walk"] = table("walk")
-    if isinstance(section.get("open"), dict):  # the user's opener ({"command": argv with {url} and {path}}), as is
-        doc["open"] = table("open")
     doc["linear"] = linear
     doc["integrations"] = {n: (lib.on(n) if n in lib.INTEGRATIONS else False) for n in INTEGRATIONS}
     doc["paths"] = table("paths")
@@ -173,7 +171,7 @@ def plan(prof, name):
     file name, the project's name when the project has none."""
     if prof.get("framework") is not True:
         return OFF
-    if not prof.get("plugins_keep"):
+    if prof.get("plugins_keep") is None:  # [] is a list: a project with no other plugin on
         return _error("framework is true but the project has no plugins_keep: the plugin is turned on through "
                       "enabledPlugins, which forge writes whole and only with plugins_keep")
     src, why = _source()
@@ -338,17 +336,6 @@ def with_permissions(prof, perms):
     return dict(prof, permissions=cur)
 
 
-def _registered(p):
-    """Whether the machine's marketplace registry already holds this plugin's marketplace at its path."""
-    return marketplace.registered(p.name, p.path)
-
-
-def _register(ctx, p, ppath):
-    """The branch-B line: `claude plugin marketplace add` once while the machine's registry lacks the marketplace,
-    run in the project's folder (forge/marketplace.py is the shared code)."""
-    return marketplace.register(ctx.apply, "framework", p.name, p.path, ppath)
-
-
 def _write_file(ctx, prof, p, name):
     """The generated file and the ignore block that keeps it out of git status. Returns the lines to print."""
     ppath = prof["project_path"]
@@ -410,7 +397,7 @@ def write(ctx, prof, p, name, secrets):
         out += _write_file(ctx, prof, p, name)
         if not secrets.get(LINEAR_KEY):
             out.append("   linear key -> NOT RUN, NOT ARMED: %s is not in config/secrets.json (%s linear exits 2)" % (LINEAR_KEY, p.name))
-        out += _register(ctx, p, ppath)
+        out += marketplace.register(ctx.apply, "framework", p.name, p.path)
     if not p.on:
         out += fwxignore.drop(ctx.apply, ppath, prof.get("project") or name)
     return out + _drop_stale(ctx, ppath, p.file if p.on else None)
