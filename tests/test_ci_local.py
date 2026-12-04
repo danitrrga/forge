@@ -2,8 +2,7 @@
 """githooks/ci-local runs the engine suite (`python3 bin/forge test`) and fails when it fails.
 
 The world is a toy git repo holding a copy of githooks/ci-local, a fake bin/forge that logs its argv and exits 0 except for
-`test` with no group, which exits SUITE_RC, a tests/test_fresh_install.py that exits 0, and a fake `mise` first on PATH that
-exits 0 (actionlint, zizmor, gitleaks). Nothing of this checkout's suites, tools or history runs.
+`test` with no group, which exits SUITE_RC, and a fake `mise` first on PATH that exits 0 (actionlint, zizmor, gitleaks). Nothing of this checkout's suites, tools or history runs.
 
 Seen failing first (the script ran lint, fresh install, fwx and the workflow audits, never the engine suite):
   FAIL engine suite red: exit code = 0, want 1
@@ -44,10 +43,9 @@ def check(label, ok, detail=""):
 def world():
     top = sandbox.mkdtemp("ci-local-")
     repo = os.path.join(top, "repo")
-    for rel, text in (("bin/forge", FAKE_FORGE), ("tests/test_fresh_install.py", "")):
-        os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
-        with open(os.path.join(repo, rel), "w", encoding="utf-8") as fh:
-            fh.write(text)
+    os.makedirs(os.path.join(repo, "bin"))
+    with open(os.path.join(repo, "bin", "forge"), "w", encoding="utf-8") as fh:
+        fh.write(FAKE_FORGE)
     os.makedirs(os.path.join(repo, "githooks"))
     shutil.copy(os.path.join(ROOT, "githooks", "ci-local"), os.path.join(repo, "githooks", "ci-local"))
     sandbox.git(repo, "init", "-q")

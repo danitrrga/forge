@@ -422,6 +422,8 @@ want("apply: the stale pid's lock was taken off before the rm", lock_reason(w, "
 #     0 failed, 19 kept\n' stderr=''
 #   FAIL apply under a toy HOME whose XDG_CONFIG_HOME points outside it: no orca rm -- got 6 rm call(s)
 #   FAIL apply under a toy HOME whose XDG_CONFIG_HOME points outside it: exit code = 0, want 1
+#   FAIL apply under a toy HOME whose XDG_CONFIG_HOME points outside it: names the refusal 'XDG_CONFIG_HOME points outside it'
+#     -- stdout='... looked at 25 worktree(s): 6 removed, 0 failed, 19 kept\n' stderr=''
 _lt = sandbox.mkdtemp("prune-wt-linked-")
 _main = toy_root(_lt)
 git(_main, "init", "-q", "-b", "main")
@@ -437,6 +439,8 @@ w = build()
 rc, out, err = run(w, "--apply", extra={"XDG_CONFIG_HOME": os.path.join(os.sep, "nonexistent-forge-test-xdg")})
 check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: no orca rm", not rm_calls(w), "got %d rm call(s)" % len(rm_calls(w)))
 want("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: exit code", rc, 1)
+check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: names the refusal 'XDG_CONFIG_HOME points outside it'",
+      "XDG_CONFIG_HOME points outside it" in err, "stdout=%r stderr=%r" % (out[-300:], err))
 w = build()
 rc, out, err = run(w, script=os.path.join(_lt, "linked", REL))
 want("dry-run from a linked worktree still reports: exit code", rc, 0)

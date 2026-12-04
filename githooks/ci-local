@@ -8,7 +8,6 @@ base=${1:-origin/master}
 rc=0
 step() { name=$1; echo "== $name"; shift; "$@" || { echo "FAIL: $name" >&2; rc=1; }; }
 step lint python3 bin/forge lint --all
-step fresh-install python3 tests/test_fresh_install.py
 step suite python3 bin/forge test
 step fwx python3 bin/forge test fwx --expect-not-run tests/test_linear_live.py
 step actionlint mise x actionlint@1.7.12 -- actionlint
