@@ -551,7 +551,7 @@ try:
         sig_child.wait()
     dead = False
     if gpid is not None:
-        end = time.monotonic() + 2.0
+        end = time.monotonic() + 2.0 * helpers.time_scale()
         while time.monotonic() < end:
             if _pid_dead(gpid):
                 dead = True

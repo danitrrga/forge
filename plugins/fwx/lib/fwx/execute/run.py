@@ -55,6 +55,7 @@ import fcntl
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -296,21 +297,49 @@ class Run:
 
     def call(self, words, echo):
         argv = [sys.executable, FWX] + list(words)
-        if echo is None:
-            return subprocess.run(argv, cwd=self.top, capture_output=True, text=True)
         p = subprocess.Popen(argv, cwd=self.top, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        err = []
+        t = None
+        try:
+            if echo is None:
+                out, err_text = p.communicate()
+                return subprocess.CompletedProcess(argv, p.returncode, out, err_text)
+            err = []
 
-        def pump():
-            for row in p.stderr:
-                err.append(row)
-                progress("%s %s" % (echo, row.split(": ", 1)[-1].strip() if row.startswith("fwx ") else row.strip()))
-        t = threading.Thread(target=pump, daemon=True)
-        t.start()
-        text = p.stdout.read()
-        p.wait()
-        t.join()
-        return subprocess.CompletedProcess(argv, p.returncode, text, "".join(err))
+            def pump():
+                for row in p.stderr:
+                    err.append(row)
+                    progress("%s %s" % (echo, row.split(": ", 1)[-1].strip() if row.startswith("fwx ") else row.strip()))
+            t = threading.Thread(target=pump, daemon=True)
+            t.start()
+            text = p.stdout.read()
+            p.wait()
+            t.join()
+            p.stdout.close()
+            p.stderr.close()
+            return subprocess.CompletedProcess(argv, p.returncode, text, "".join(err))
+        except BaseException:
+            if p.poll() is None:
+                try:
+                    p.send_signal(signal.SIGINT)
+                except OSError:
+                    pass
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    try:
+                        p.kill()
+                    except OSError:
+                        pass
+                    p.wait()
+            if t is not None:
+                t.join(timeout=1)
+            for stream in (p.stdout, p.stderr):
+                if stream and (stream is not p.stderr or t is None or not t.is_alive()):
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+            raise
 
     def wave(self, verb, *words, echo=None):
         return self.step("wave", verb, "--run", self.run, *words, echo=echo)
@@ -788,7 +817,6 @@ def spawn_state(args, top, branch, flags):
 
 def drive(args, top, flags, state=None):
     """(status, why, result line): the run end to end. `state` is a resumed run's; a refusal before any worker is `Refused` (exit 2)."""
-    import signal
     folder = os.path.join(runs_folder(top), args["run"])
     os.makedirs(folder, exist_ok=True)
     st = state or spawn_state(args, top, args["branch"], flags)
@@ -799,18 +827,20 @@ def drive(args, top, flags, state=None):
                                                       len(args["waves"]), "" if len(args["waves"]) == 1 else "s"))
     status, why, fenced = "failed", "", False
     prev, got_sig = {}, [None]
+    kept = {"kept": [], "removed": []}
     try:
         if threading.current_thread() is threading.main_thread():
             sigs = [s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if s is not None]
 
             def _on_signal(signum, frame):
                 got_sig[0] = signal.Signals(signum).name
-                for s in sigs:
-                    signal.signal(s, signal.SIG_IGN)
                 raise KeyboardInterrupt
 
             for s in sigs:
                 prev[s] = signal.signal(s, _on_signal)
+            old_int = signal.getsignal(signal.SIGINT)
+            if old_int is not None:
+                prev[signal.SIGINT] = old_int
         why = r.execute()
         status = "done"
     except Fenced as e:
@@ -818,8 +848,6 @@ def drive(args, top, flags, state=None):
     except Stop as e:
         status, why = e.status, e.reason
     except KeyboardInterrupt:
-        for s in prev:
-            signal.signal(s, signal.SIG_IGN)
         status, why = "failed", "interrupted by %s" % (got_sig[0] or "SIGINT")
     except orca.OrcaError as e:
         status, why = "failed", "orca: %s" % e
@@ -828,19 +856,23 @@ def drive(args, top, flags, state=None):
     except Exception as e:  # nothing may end the run without its cleanup and its line
         status, why = "failed", "script error: %s: %s" % (type(e).__name__, e)
     finally:
+        for s in prev:
+            signal.signal(s, signal.SIG_IGN)
         try:
-            kept = finish(r, st, folder, status, why) if not fenced else {"kept": [], "removed": []}
+            if fenced:  # nothing is released or removed and the state stays active: the resume carries on from it
+                r.save()
+            else:
+                kept = finish(r, st, folder, status, why)
+                st["state"] = status if status in STATES else "failed"
+                st["result"] = {"status": st["state"], "why": why, "kept": kept["kept"], "removed": kept["removed"], "leftover": kept.get("leftover", [])}
+                if st["state"] != "done":
+                    record_end(r, st, why)
+                r.save()
         finally:
             for s, old in prev.items():
                 signal.signal(s, old)
-    if fenced:  # nothing is released or removed and the state stays active: the resume carries on from it
-        r.save()
+    if fenced:
         return "needs-owner", "run %s needs-owner: %s" % (args["run"], why), []
-    st["state"] = status if status in STATES else "failed"
-    st["result"] = {"status": st["state"], "why": why, "kept": kept["kept"], "removed": kept["removed"], "leftover": kept.get("leftover", [])}
-    if st["state"] != "done":
-        record_end(r, st, why)
-    r.save()
     why = " ".join(str(why).split())
     n = len(kept["kept"])
     return st["state"], "run %s %s: %s%s" % (args["run"], st["state"], why[:600], (" (%d worktree%s kept)" % (n, "" if n == 1 else "s")) if n else ""), kept["kept"]
