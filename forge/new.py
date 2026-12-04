@@ -294,7 +294,7 @@ def rollback(steps):
         try:
             if kind == "restore":  # a file that existed: put back what it held
                 try:
-                    lib.write_text(path, rest[0])
+                    lib.write_text(path, rest[0], mode="keep")  # its mode too: the umask default turned a 0600 registry 0644
                 except OSError as e:
                     unrestored.append((path, rest[1], e))
                     continue
@@ -812,7 +812,7 @@ def create(a):
                 lib.write_text(project_file, lib.dumps(project) + "\n")
                 print("wrote  %s" % os.path.relpath(project_file, lib.ROOT))
                 if (not a.no_baseline and (row or extras)) or lifted:
-                    lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\n")  # atomic: when it fails, forge.json is as it was
+                    lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\n", mode="keep")  # atomic: when it fails, forge.json is as it was
                     print("wrote  config/forge.json (%s)" % ", ".join(
                         (["skill_keep.extras row %s" % key] if not a.no_baseline else []) + (["common_opt_out row"] if lifted else [])))
             except BaseException:

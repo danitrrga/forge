@@ -760,13 +760,14 @@ def case_n():
     w = World()
     path = os.path.join(w.forge, "config", "forge.json")
     before = w.tree()
+    held = os.stat(path).st_mode & 0o7777  # put back as it was: a hardcoded 0o644 failed on a checkout whose files are 0755
 
     def lock():
         os.chmod(path, 0)
     try:
         code, shown = w.pty_cmd(["config", "plain", "--off", "skill:toy-common"], [b"y\r"], during=lock)
     finally:
-        os.chmod(path, 0o644)
+        os.chmod(path, held)
     # Control: before the fix this was a traceback: `lib.Unreadable: .../forge.json unreadable (... Permission denied ...)`.
     check("n: a file that cannot be read at the write is exit 1, one line, no traceback", code == 1 and "Traceback" not in shown
           and "cannot be read" in shown and "nothing was written" in shown, (code, shown))
