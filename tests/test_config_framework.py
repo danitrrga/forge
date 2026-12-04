@@ -32,7 +32,10 @@ Negative controls, each a one-line mutation of forge/configure.py, run once and 
      forge config: written, but forge sync demo --apply exits 1 (...)".
   h  (after the review of PR 217) `plugins_keep` defaulted when falsy instead of when absent, run against head 9721a48 -> "FAIL h: an
      empty plugins_keep is refused (exit 2) and nothing is written -- exit 1, ... forge config: written, but forge sync nokeep
-     --apply exits 1 (...); undo with: no command does; by hand: ... plugins_keep in config/projects/nokeep.claude.json: was []"."""
+     --apply exits 1 (...); undo with: no command does; by hand: ... plugins_keep in config/projects/nokeep.claude.json: was []".
+     Since the generator serves `[]` (forge/framework.py plan tests `is None`), h asserts that `[]` is kept and framework goes on. Seen
+     failing with framework.py's check put back to `not prof.get("plugins_keep")`: "FAIL h: an empty plugins_keep is kept as it is,
+     framework goes on (exit 0) -- exit 2, plugins_keep [] ... framework is true but the project has no plugins_keep"."""
 import hashlib
 import json
 import os
@@ -213,13 +216,17 @@ def case_e():
 
 
 def case_h(w):
-    # CodeRabbit on PR 217: plugins_keep is defaulted only when the key is absent. A present `[]` is the owner's explicit "no plugins": it
-    # is refused (the generator needs plugins_keep), never replaced silently by the defaults. (A present invalid value such as "" is already
-    # refused when the file is read; that was seen passing before the fix, so it is not asserted here.)
-    before = w.fingerprint()
+    # CodeRabbit on PR 217: plugins_keep is defaulted only when the key is absent. A present `[]` is the owner's explicit "no plugins":
+    # it is never replaced silently by the defaults. It was refused while the generator read `[]` as missing; the generator now serves
+    # it (the plugin on, every other plugin off), so it is kept as it is and framework goes on. (A present invalid value such as "" is
+    # already refused when the file is read; that was seen passing before the fix, so it is not asserted here.)
     code, out, err = w.forge("config", "nokeep", "--on", "option:framework", "--apply")
-    check("h: an empty plugins_keep is refused (exit 2) and nothing is written", code == 2 and w.fingerprint() == before,
-          "exit %d, stdout %r, stderr %r" % (code, out.strip()[-200:], err.strip()[-300:]))
+    p = w.proj("nokeep")
+    check("h: an empty plugins_keep is kept as it is, framework goes on (exit 0)",
+          code == 0 and p.get("framework") is True and p.get("plugins_keep") == [],
+          "exit %d, plugins_keep %r, stdout %r, stderr %r" % (code, p.get("plugins_keep"), out.strip()[-200:], err.strip()[-300:]))
+    check("h: the generator served it: the plugin's file is in the project",
+          os.path.isfile(os.path.join(w.pp("nokeep"), ".claude", "toyfw.json")), "no .claude/toyfw.json")
 
 
 def case_f(w):
