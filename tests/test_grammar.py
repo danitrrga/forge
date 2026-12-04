@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The project is an argument, not a flag: `forge sync [NAME | --all] [--apply]` and `forge uninstall [NAME |
---integration N] [--apply]`, like `doctor`, `metrics` and `log`. `--project NAME` is cut, not aliased: it exits 2 with one
-line on stderr naming the new form (`forge sync --project toy: now 'forge sync toy'`), the same way the renamed commands
-of tests/test_command_grammar.py refuse their old names, and runs nothing. `forge sync NAME` with a name no project has
+--integration N] [--apply]`, like `doctor`, `metrics` and `log`. `--project NAME` is cut, not aliased: the parser exits 2 with
+`unrecognized arguments` (no hand-written refusal line: that shim is gone), the same way the removed commands of
+tests/test_command_grammar.py fail with `invalid choice`, and runs nothing. `forge sync NAME` with a name no project has
 refuses (exit 1, the known names) and runs no generator: a misspelled name must never fall through to "everything".
 `cmd_sync` still hands `--project NAME` to the generators of scripts/sync/ (they are machine scripts, not commands).
 
@@ -124,12 +124,12 @@ try:
     for args, name in ((["--project", "toy-a"], "toy-a"), (["--project=toy-a"], "toy-a"), (["--apply", "--project", "toy-a"], "toy-a"),
                        (["toy-a", "--project", "toy-b"], "toy-b")):
         code, out = forge("sync", *args)
-        want = "forge sync %s" % name
+        want = "unrecognized arguments"
         check("(a) sync %s: (exit, '%s' in output)" % (" ".join(args), want), (code, want in out) == (2, True),
               "got (%d, %s): %s" % (code, want in out, tail(out)) + ("; old --project accepted" if code == 0 else ""))
         check("(a) sync %s: nothing ran" % " ".join(args), "== forge:" not in out, tail(out))
     code, out = forge("sync", "--project")
-    check("(a) sync --project with no value: exit 2 and says 'forge sync NAME'", code == 2 and "forge sync NAME" in out, tail(out))
+    check("(a) sync --project with no value: exit 2 and says 'unrecognized arguments'", code == 2 and "unrecognized arguments" in out, tail(out))
     check("(a) the refusals wrote nothing", not os.path.exists(slp("toy-a")) and not os.path.exists(slp("toy-b")))
 
     # (b) a name scopes the run to that project; the same writes as the full sync makes for it, and nothing of another's.
@@ -213,8 +213,8 @@ try:
 
     # ------------------------------------------------------------- uninstall
     code, out = forge("uninstall", "--project", "toy-a")
-    check("(c) uninstall --project toy-a: (exit, 'forge uninstall toy-a' in output)", (code, "forge uninstall toy-a" in out) == (2, True),
-          "got (%d, %s): %s" % (code, "forge uninstall toy-a" in out, tail(out)) + ("; old --project accepted" if code != 2 else ""))
+    check("(c) uninstall --project toy-a: (exit, 'unrecognized arguments' in output)", (code, "unrecognized arguments" in out) == (2, True),
+          "got (%d, %s): %s" % (code, "unrecognized arguments" in out, tail(out)) + ("; old --project accepted" if code != 2 else ""))
     code, out = forge("uninstall", "--project=toy-a", "--apply")
     check("(c) uninstall --project=toy-a --apply: exit 2 and nothing removed",
           code == 2 and os.path.isfile(slp("toy-a")) and os.path.isfile(slp("toy-b")), tail(out))

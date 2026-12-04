@@ -612,9 +612,6 @@ INTEGRATION_NEEDS = {"codex": (_codex_missing, "codex found on PATH"),
                      "hindsight": (None, "no dependency checked here"),
                      "consent": (None, "its own row, `consent`, looks at the adapter, the projects and the hook"),
                      "agent_browser": (_agent_browser_missing, "agent-browser found on PATH")}
-# An integration whose check does not exist yet: a SKIP, NOT RUN, NOT ARMED, on or off, never a PASS that looked at
-# nothing. The value says when the check arrives. None is pending now.
-INTEGRATION_PENDING = {}
 
 
 def hook_scripts(command):
@@ -639,14 +636,9 @@ def integrations_row():
     nothing is a FAIL, never a pass (non-negotiable 7), unless nothing at all is configured (every
     integration off, no user_hooks row): a SKIP. The hook rows come through forge.hooks, so the
     command read is the one the generator writes: `<ROOT>` expanded, an `"on": false` row left out."""
-    out, checked, unread, pending_on = [], 0, False, False
+    out, checked, unread = [], 0, False
     for name in lib.INTEGRATIONS:
         on = lib.on(name)
-        if name in INTEGRATION_PENDING:
-            pending_on = pending_on or on
-            out.append(lib.Result("SKIP", "integrations", "%s%s is %s in config/forge.json%s %s" % (
-                NOT_ARMED, name, "on" if on else "off", ", but" if on else ";", INTEGRATION_PENDING[name])))
-            continue
         if not on:
             out.append(lib.Result("SKIP", "integrations", "%s%s is off in config/forge.json" % (NOT_ARMED, name)))
             continue
@@ -686,13 +678,11 @@ def integrations_row():
     if not checked and not rows and not unread:
         # Nothing is configured: every integration off and no user_hooks row at all. A stranger's legitimate zero.
         out.append(lib.Result("SKIP", "integrations", NOT_ARMED + (
-            "no integration with a check is on in config/forge.json" if pending_on else "every integration is off in config/forge.json")
+            "every integration is off in config/forge.json")
             + " and no user_hooks row is configured, so there is nothing to check"))
     elif not checked:
         out.append(lib.Result("FAIL", "integrations", "checked 0: %s and no "
-                              "user_hooks row names a script, so this row proved nothing" % (
-                                  "no integration with a check is on in config/forge.json" if pending_on
-                                  else "every integration is off in config/forge.json")))
+                              "user_hooks row names a script, so this row proved nothing" % "every integration is off in config/forge.json"))
     else:
         out.append(lib.Result("PASS", "integrations", "checked %d: %d integration(s) on, %d user_hooks script(s)"
                               % (checked, integrations, checked - integrations)))
@@ -1911,34 +1901,12 @@ def _uninstall():
     return uninstall
 
 
-# The names these commands had before the grammar of tool, object, verb. Removed, not aliased: an old name
-# refuses with one line naming the new one and runs nothing, so a script that still calls it fails loudly.
-RENAMED = {"add": "new", "launch": "start", "check-public": "lint", "versions": "update --check"}
-# `--project NAME` of these two commands is now the argument NAME, as in doctor, metrics and log. Cut, not aliased.
+# `sync` and `uninstall` take the project as the argument NAME, as doctor and metrics do.
 PROJECT_ARGUMENT = ("sync", "uninstall")
-
-
-def old_project_flag(args):
-    """The one line refusing `forge sync|uninstall --project NAME` (also `--project=NAME` and any abbreviation of the flag), or None."""
-    if not args or args[0] not in PROJECT_ARGUMENT:
-        return None
-    for i, arg in enumerate(args[1:], 1):
-        flag, eq, value = arg.partition("=")
-        if len(flag) >= 3 and "--project".startswith(flag):
-            given = value if eq else args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("-") else None
-            return "forge %s --project%s: now 'forge %s %s'" % (args[0], " " + given if given else "", args[0], given or "NAME")
-    return None
 
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
-    if args and args[0] in RENAMED:
-        print("forge %s: now 'forge %s'" % (args[0], RENAMED[args[0]]), file=sys.stderr)
-        return 2
-    refusal = old_project_flag(args)
-    if refusal:
-        print(refusal, file=sys.stderr)
-        return 2
     p = build_parser()
     a = p.parse_args(args)
     if a.cmd in PROJECT_ARGUMENT and a.project is not None and not a.project.strip():

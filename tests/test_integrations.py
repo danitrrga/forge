@@ -93,7 +93,7 @@ def attempt(fn, *a, **k):
 def toy_settings(n, **over):
     """Write toy config/forge.json number n, point lib at it and reload hooks over it."""
     doc = {"integrations": {"codex": True, "gsd": True, "hindsight": True},
-           "gsd_patches": True, "house_hooks": True, "user_settings": {}, "user_hooks": []}
+           "house_hooks": True, "user_settings": {}, "user_hooks": []}
     doc.update(over)
     doc = {k: v for k, v in doc.items() if v is not None}  # an override of None drops the key
     path = os.path.join(TOY, "forge-%d.json" % n)
@@ -343,8 +343,8 @@ check("write_user_settings settles (the second run is already current, no proxy 
 HOUSE_ROWS = {"ref_corpus_router.py", "omarchy_notify.py"}
 SIX = HOUSE_ROWS | {"memory_doctor.py"}  # the scanner is a core row (SCAN_MARKER), written in every config
 stranger = {"codex": False, "gsd": True, "hindsight": False}
-h = toy_settings(20, integrations=stranger, gsd_patches=False, house_hooks=None)
-check("stranger (gsd on, gsd_patches false, no house_hooks, hindsight off): none of the three rows is written",
+h = toy_settings(20, integrations=stranger, house_hooks=None)
+check("stranger (gsd on, no house_hooks, hindsight off): none of the three rows is written",
       not (SIX & {r[3] for r in h.USER_HOOKS}), "USER_HOOKS holds %r" % (sorted(SIX & {r[3] for r in h.USER_HOOKS}),))
 own = "node /x/.claude/hooks/gsd-prompt-guard.js"
 scan = "node /x/.claude/hooks/gsd-read-injection-scanner.js"
@@ -362,13 +362,13 @@ check("stranger: no forge row of the three lands in the file (the core scanner r
       not [c for ev in doc["hooks"] for c, _, _ in entries(doc, ev)
            if (h.HOOK_DIR in c and "read-injection-scanner" not in c) or "memory_doctor" in c],
       "commands %r" % (sorted({c for ev in doc["hooks"] for c, _, _ in entries(doc, ev)}),))
-h = toy_settings(21, gsd_patches=True, house_hooks=None)
+h = toy_settings(21, house_hooks=None)
 m = {r[3] for r in h.USER_HOOKS}
-check("gsd_patches true, house_hooks absent: ref_corpus_router and omarchy are not written",
+check("house_hooks absent: ref_corpus_router and omarchy are not written",
       not (HOUSE_ROWS & m), "markers %r" % (sorted(m),))
-h = toy_settings(22, gsd_patches=False)
+h = toy_settings(22)
 m = {r[3] for r in h.USER_HOOKS}
-check("house_hooks true, gsd_patches false: ref_corpus_router and omarchy are written",
+check("house_hooks true: ref_corpus_router and omarchy are written",
       HOUSE_ROWS <= m, "markers %r" % (sorted(m),))
 h = toy_settings(23, house_hooks="yes")
 check("house_hooks: only the JSON true switches the house rows on",
@@ -377,7 +377,7 @@ h = toy_settings(24, integrations={"codex": True, "gsd": True, "hindsight": Fals
 check("hindsight off: memory_doctor.py --hook is not written", "memory_doctor.py" not in {r[3] for r in h.USER_HOOKS},
       "markers %r" % (sorted(r[3] for r in h.USER_HOOKS),))
 
-# The full config (gsd_patches true, house_hooks true, hindsight on) writes the table that was written
+# The full config (house_hooks true, hindsight on) writes the table that was written
 # before the gates existed, in the same order.
 h = toy_settings(25)
 got = [(r[0], r[3], r[2], r[4], r[5], r[1].replace(h.ROOT, "<R>")) for r in h.USER_HOOKS]
@@ -471,8 +471,8 @@ check("project settings.local.json: an event emptied by the removal goes, an emp
 # (lib.INTEGRATIONS without them), 8 of 52 checks red: every case read the row with no agent_browser line, e.g.
 # "agent_browser on, no agent-browser on PATH: a FAIL naming `forge toolchain --fix` and a new shell -- rows
 # [('SKIP', '... codex is off ...'), ..., ('SKIP', '... consent is off ...'), ('SKIP', 'NOT RUN, NOT ARMED: every integration
-# is off ...')]". Controls (each is a case here): a `need` that returns None for agent_browser turns the FAIL into a PASS;
-# a pending entry for it turns it into a SKIP. (The same cases covered mempalace, a second switch, until it was retired.)
+# is off ...')]". Controls (each is a case here): a `need` that returns None for agent_browser turns the FAIL into a PASS.
+# (The same cases covered mempalace, a second switch, until it was retired.)
 from forge import cli  # noqa: E402
 FAKE_BIN = os.path.join(TOY, "fake-bin")
 os.makedirs(FAKE_BIN)
@@ -526,16 +526,6 @@ rows = int_row(EMPTY_BIN, agent_browser=True)
 check("agent_browser on, no agent-browser on PATH: the closing line counts it as checked (a FAIL is not a SKIP)",
       isinstance(rows, list) and rows[-1] == ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)"), "rows %r" % (rows,))
 check("the integrations row has no line for mempalace (retired)", only(rows, "mempalace") == [], "rows %r" % (rows,))
-check("no integration is pending any more", cli.INTEGRATION_PENDING == {}, "INTEGRATION_PENDING %r" % (cli.INTEGRATION_PENDING,))
-real_pending = dict(cli.INTEGRATION_PENDING)
-cli.INTEGRATION_PENDING = {"agent_browser": "its check arrives later"}
-try:
-    rows = int_row(EMPTY_BIN, agent_browser=True)
-finally:
-    cli.INTEGRATION_PENDING = real_pending
-check("negative control: a pending entry turns agent_browser on into a SKIP (so the FAIL cannot be a leftover)",
-      only(rows, "agent_browser") == [("SKIP", "NOT RUN, NOT ARMED: agent_browser is on in config/forge.json, but its check arrives later")],
-      "rows %r" % (rows,))
 
 sandbox.cleanup(bool(failures))
 if failures:

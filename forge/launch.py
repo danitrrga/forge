@@ -39,7 +39,7 @@ import sys
 import time
 import uuid
 
-from forge import framework, lib, mcp, profiles, skills, suggest
+from forge import framework, lib, mcp, profiles, skills
 
 # claude's own flags that mean the session is not a new one, or already has the id the user chose: no `--session-id` of ours.
 NOT_NEW = ("-r", "--resume", "-c", "--continue", "--session-id", "--from-pr")
