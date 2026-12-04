@@ -348,5 +348,7 @@ def check(dir, seen, out):
         _security(f, "postmortem.md", seen)
     elif not os.path.exists(post_path) and isinstance(seen.get("plan.md"), dict) and seen["plan.md"].get("security_review") is False:
         _security(f, "plan.md", seen)  # a small plan skips the post-mortem: the planner's value gets the same rule
-    elif not os.path.exists(post_path) and isinstance(seen.get("plan.md"), dict) and "security_review" not in seen["plan.md"] and             (seen["plan.md"].get("size") or {}).get("tag") == "small":  # `wave new` (execute/prepare.py) refuses it, so lint says it first
+    elif (not os.path.exists(post_path) and isinstance(seen.get("plan.md"), dict) and "security_review" not in seen["plan.md"]
+          and (seen["plan.md"].get("size") or {}).get("tag") == "small" and (seen["plan.md"].get("size") or {}).get("parts") == 1):
+        # `wave new` (execute/prepare.py) refuses this one-part plan, so lint says it first; a multi-part index plan is never read there
         f.error("plan.md", "security_review", "missing: a small plan that skips the post-mortem says whether it needs the security review (true or false)")
