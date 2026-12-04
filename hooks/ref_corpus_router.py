@@ -163,8 +163,7 @@ def main() -> int:
         resto = len(rutas) - len(muestra)
         cola = f" (+{resto} more)" if resto > 0 else ""
         lineas.append(f"- `{m}` ({total} mentions): " + " · ".join(muestra) + cola)
-    lineas.append("Full index: `infra/ref/ref-index.tsv` · course map: "
-                  "`ref/fernando-openteach/INDICE-GLOBAL.md`")
+    lineas.append("Full index: `infra/ref/ref-index.tsv`")
 
     print("\n".join(lineas))
     fichero_vistos.write_text("\n".join(sorted(vistos | set(nuevos))), encoding="utf-8")
