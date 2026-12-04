@@ -77,8 +77,26 @@ def j(*parts):
 
 HOME_DIR = j("/ho", "me/")
 USERS_DIR = j("/Us", "ers/")
+WIN_USERS_DIR = j("C:\\", "Users\\")
+WIN_USERS_LOW = j("D:\\", "users\\")
+WIN_HOME_DIR = j("C:\\", "home\\")
+WIN_USERS_ESC = j("C:\\\\", "Users\\\\")
+WIN_USERS_LOW_ESC = j("D:\\\\", "users\\\\")
+WIN_HOME_ESC = j("C:\\\\", "home\\\\")
+WIN_USERS_FWD = j("C:/", "Users/")
+WIN_USERS_LOW_FWD = j("C:/", "users/")
+WIN_USERS_URI_LOW = j("file:///c:/", "users/")
+WIN_USERS_URI_UP = j("file:///C:/", "Users/")
+WIN_HOME_FWD = j("D:/", "home/")
+WIN_USERS_MIX_BF = j("C:\\", "Users/")
+WIN_USERS_MIX_FB = j("C:/", "Users\\")
+WIN_HOME_MIX_BF = j("D:\\", "home/")
+WIN_HOME_MIX_FB = j("D:/", "home\\")
 TS_NET = j(".ts", ".net")
+TS_NET_UPPER = j(".TS", ".NET")
 KEY_HEAD = j("-----BEGIN ", "RSA PRIVATE KEY-----")
+PGP_KEY_HEAD = j("-----BEGIN ", "PGP PRIVATE KEY BLOCK-----")
+SSH2_KEY_HEAD = j("---- BEGIN ", "SSH2 ENCRYPTED PRIVATE KEY ----")
 NOREPLY = j("12345+someone@users", ".noreply.github.com")
 
 TMP = sandbox.mkdtemp("publish-test-")
@@ -192,6 +210,37 @@ PUBLIC_CASES = [
     ("home path, a dot directory under the root is not a user", "a.txt", "x = " + HOME_DIR + ".claude/skills " + HOME_DIR + ".codex\n", None),
     ("home path, a user's own dot directory still hits", "a.txt", "x = " + HOME_DIR + "alice/.claude/skills\n", "home path"),
     ("home path, a user name that starts with an underscore still hits", "a.txt", "x = " + HOME_DIR + "_svc/dev\n", "home path"),
+    # Windows drive-letter home paths hit case-insensitively; lowercase `/users/` REST paths stay allowed.
+    # Red against 56030b2 before the fix (34 failures): each of the Windows Users/users/home, uppercase
+    # tailnet, and PGP private key block cases exited 0 with "PASS lint: 1 file(s) checked (public list)"
+    # under --all and --staged, and direct public_hits() returned [].
+    ("home path, a Windows Users path", "a.txt", "x = " + WIN_USERS_DIR + "alice\\dev\\repo\n", "home path"),
+    ("home path, a lowercase Windows users path", "a.txt", "x = " + WIN_USERS_LOW + "bob\\notes.md\n", "home path"),
+    ("home path, a Windows home path", "a.txt", "x = " + WIN_HOME_DIR + "alice\\dev\n", "home path"),
+    ("home path, a JSON-escaped Windows Users path", "a.txt", 'x = "' + WIN_USERS_ESC + 'alice\\\\x"\n', "home path"),
+    ("home path, a JSON-escaped lowercase Windows users path", "a.txt", 'x = "' + WIN_USERS_LOW_ESC + 'bob\\\\notes.md"\n', "home path"),
+    ("home path, a JSON-escaped Windows home path", "a.txt", 'x = "' + WIN_HOME_ESC + 'alice\\\\repo"\n', "home path"),
+    ("home path, a forward-slash lowercase Windows users path", "a.txt", "x = " + WIN_USERS_LOW_FWD + "alice/dev\n", "home path"),
+    ("home path, a file URI lowercase Windows users path", "a.txt", WIN_USERS_URI_LOW + "alice/repo\n", "home path"),
+    ("home path, a forward-slash Windows home path", "a.txt", "x = " + WIN_HOME_FWD + "bob/dev\n", "home path"),
+    # Red against 4f47dca before widening the WIN_HOME_RE pre-check (28 failures): the four mixed-separator
+    # Windows paths exited 0 ("PASS lint: 1 file(s) checked (public list)") under --all/--staged and public_hits() = [].
+    ("home path, a mixed-separator Windows Users path (backslash-slash)", "a.txt", "x = " + WIN_USERS_MIX_BF + "alice/dev\n", "home path"),
+    ("home path, a mixed-separator Windows Users path (slash-backslash)", "a.txt", "x = " + WIN_USERS_MIX_FB + "alice\\dev\n", "home path"),
+    ("home path, a mixed-separator Windows home path (backslash-slash)", "a.txt", "x = " + WIN_HOME_MIX_BF + "bob\n", "home path"),
+    ("home path, a mixed-separator Windows home path (slash-backslash)", "a.txt", "x = " + WIN_HOME_MIX_FB + "bob\n", "home path"),
+    ("home path, a Windows documentation name passes", "a.txt", "x = " + WIN_USERS_DIR + "user\\dev\n", None),
+    ("home path, a Windows capitalized documentation name passes", "a.txt", "x = " + WIN_USERS_DIR + "User\\dev\n", None),
+    ("home path, a JSON-escaped Windows documentation name passes", "a.txt", 'x = "' + WIN_USERS_ESC + 'user\\\\dev"\n', None),
+    ("home path, a forward-slash Windows documentation name passes", "a.txt", "x = " + WIN_USERS_FWD + "user/dev\n", None),
+    ("home path, a forward-slash Windows capitalized documentation name passes", "a.txt", "x = " + WIN_USERS_FWD + "User/dev\n", None),
+    ("home path, a mixed-separator Windows documentation name passes (backslash-slash)", "a.txt", "x = " + WIN_USERS_MIX_BF + "user/dev\n", None),
+    ("home path, a mixed-separator Windows capitalized documentation name passes (slash-backslash)", "a.txt", "x = " + WIN_USERS_MIX_FB + "User\\dev\n", None),
+    ("home path, a Windows dot directory passes", "a.txt", "x = " + WIN_USERS_DIR + ".claude\\skills\n", None),
+    ("home path, a JSON-escaped Windows dot directory passes", "a.txt", 'x = "' + WIN_USERS_ESC + '.claude\\\\skills"\n', None),
+    ("home path, a lowercase /users/ REST URL passes", "a.txt", "https://api.github.com/users/octocat\n", None),
+    ("home path, a lowercase /users/ HTTP path passes", "a.txt", "GET /users/me HTTP/1.1\n", None),
+    ("home path, lowercase /users/ beside an allowed home path passes", "a.txt", HOME_DIR + "user/dev https://api.github.com/users/octocat\n", None),
     ("email", "a.txt", "mail bob@" + j("acme", ".io") + " now\n", "email"),
     ("email, the no-reply form passes", "a.txt", "mail " + NOREPLY + " now\n", None),
     ("email, the trailer's no-reply address passes", "a.txt", "Co-Authored-By: Claude Sonnet <noreply@" + j("anthropic", ".com") + ">\n", None),
@@ -223,9 +272,17 @@ PUBLIC_CASES = [
     ("ipv4, a three-part version passes", "a.txt", "v " + j("10.", "1.2") + "\n", None),
     ("ipv4, a longer dotted number passes", "a.txt", "v " + j("1.1", "0.1.2.3") + "\n", None),
     ("tailnet name", "a.txt", "ssh box.tail1234" + TS_NET + " now\n", "tailnet host"),
+    ("tailnet name, upper case", "a.txt", "ssh mybox" + TS_NET_UPPER + " now\n", "tailnet host"),
     ("tailnet name, ts.network passes", "a.txt", "ssh box.ts" + ".network now\n", None),
+    ("tailnet name, upper case TS.NETWORK passes", "a.txt", "ssh MYBOX.TS" + ".NETWORK now\n", None),
     ("private key header", "a.txt", KEY_HEAD + "\nabc\n", "private key"),
+    ("private key header, PGP block", "a.txt", PGP_KEY_HEAD + "\nabc\n", "private key"),
+    ("private key header, SSH2 encrypted", "a.txt", SSH2_KEY_HEAD + "\nabc\n", "private key"),
     ("private key, a public key header passes", "a.txt", j("-----BEGIN ", "PUBLIC KEY-----") + "\n", None),
+    ("private key, a PGP public key block passes", "a.txt", j("-----BEGIN ", "PGP PUBLIC KEY BLOCK-----") + "\n", None),
+    ("private key, a PGP signature block passes", "a.txt", j("-----BEGIN ", "PGP SIGNATURE-----") + "\n", None),
+    ("private key, a PGP message block passes", "a.txt", j("-----BEGIN ", "PGP MESSAGE-----") + "\n", None),
+    ("private key, an SSH2 public key header passes", "a.txt", j("---- BEGIN ", "SSH2 PUBLIC KEY ----") + "\n", None),
     ("a file over 1 MiB", "big.txt", "a" * (1024 * 1024 + 1), "size"),
     ("a file of exactly 1 MiB passes", "ok.txt", "a" * (1024 * 1024), None),
     ("font extension", "f.woff2", b"\x00\x01", "binary asset"),
@@ -263,6 +320,87 @@ def public_cases():
     has("--staged over nothing staged", out, "PASS lint", "0 file(s)")
     code, out = forge(root, "lint")
     want("no mode = exit", code, 2)
+    # Direct public_hits checks for Windows drive-letter paths, uppercase tailnet hosts, and PGP private key blocks.
+    want("public_hits, Windows Users path",
+         forge_publish.public_hits(WIN_USERS_DIR + "alice\\dev\\repo"),
+         [("home path", WIN_USERS_DIR + "alice")])
+    want("public_hits, lowercase Windows users path",
+         forge_publish.public_hits(WIN_USERS_LOW + "bob\\notes.md"),
+         [("home path", WIN_USERS_LOW + "bob")])
+    want("public_hits, JSON-escaped Windows Users path",
+         forge_publish.public_hits(WIN_USERS_ESC + "alice\\\\x"),
+         [("home path", WIN_USERS_ESC + "alice")])
+    want("public_hits, JSON-escaped lowercase Windows users path",
+         forge_publish.public_hits(WIN_USERS_LOW_ESC + "bob\\\\notes.md"),
+         [("home path", WIN_USERS_LOW_ESC + "bob")])
+    want("public_hits, JSON-escaped Windows home path",
+         forge_publish.public_hits(WIN_HOME_ESC + "alice\\\\repo"),
+         [("home path", WIN_HOME_ESC + "alice")])
+    want("public_hits, forward-slash lowercase Windows users path",
+         forge_publish.public_hits(WIN_USERS_LOW_FWD + "alice/dev"),
+         [("home path", WIN_USERS_LOW_FWD + "alice")])
+    want("public_hits, file URI lowercase Windows users path",
+         forge_publish.public_hits(WIN_USERS_URI_LOW + "alice/repo"),
+         [("home path", j("c:/", "users/") + "alice")])
+    want("public_hits, forward-slash Windows Users path reports once",
+         forge_publish.public_hits(WIN_USERS_FWD + "alice/dev"),
+         [("home path", WIN_USERS_FWD + "alice")])
+    want("public_hits, file URI Windows Users path reports once",
+         forge_publish.public_hits(WIN_USERS_URI_UP + "alice/repo"),
+         [("home path", WIN_USERS_FWD + "alice")])
+    want("public_hits, forward-slash Windows home path reports once",
+         forge_publish.public_hits(WIN_HOME_FWD + "bob"),
+         [("home path", WIN_HOME_FWD + "bob")])
+    want("public_hits, forward-slash Windows documentation name passes",
+         forge_publish.public_hits(WIN_USERS_FWD + "user"), [])
+    want("public_hits, forward-slash Windows capitalized documentation name passes",
+         forge_publish.public_hits(WIN_USERS_FWD + "User"), [])
+    want("public_hits, mixed-separator Windows Users path (backslash-slash)",
+         forge_publish.public_hits(WIN_USERS_MIX_BF + "alice/dev"),
+         [("home path", WIN_USERS_MIX_BF + "alice")])
+    want("public_hits, mixed-separator Windows Users path (slash-backslash)",
+         forge_publish.public_hits(WIN_USERS_MIX_FB + "alice\\dev"),
+         [("home path", WIN_USERS_MIX_FB + "alice")])
+    want("public_hits, mixed-separator Windows home path (backslash-slash)",
+         forge_publish.public_hits(WIN_HOME_MIX_BF + "bob"),
+         [("home path", WIN_HOME_MIX_BF + "bob")])
+    want("public_hits, mixed-separator Windows home path (slash-backslash)",
+         forge_publish.public_hits(WIN_HOME_MIX_FB + "bob"),
+         [("home path", WIN_HOME_MIX_FB + "bob")])
+    want("public_hits, mixed-separator Windows documentation name passes (backslash-slash)",
+         forge_publish.public_hits(WIN_USERS_MIX_BF + "user/dev"), [])
+    want("public_hits, mixed-separator Windows capitalized documentation name passes (slash-backslash)",
+         forge_publish.public_hits(WIN_USERS_MIX_FB + "User\\dev"), [])
+    want("public_hits, Unix /Users/ path reports once",
+         forge_publish.public_hits(USERS_DIR + "alice/dev"),
+         [("home path", USERS_DIR + "alice")])
+    want("public_hits, Unix /home/ path reports once",
+         forge_publish.public_hits(HOME_DIR + "alice/dev"),
+         [("home path", HOME_DIR + "alice")])
+    want("public_hits, uppercase tailnet host",
+         forge_publish.public_hits("mybox" + TS_NET_UPPER),
+         [("tailnet host", "mybox" + TS_NET_UPPER)])
+    want("public_hits, PGP private key block",
+         forge_publish.public_hits(PGP_KEY_HEAD),
+         [("private key", PGP_KEY_HEAD)])
+    want("public_hits, SSH2 encrypted private key",
+         forge_publish.public_hits(SSH2_KEY_HEAD),
+         [("private key", SSH2_KEY_HEAD)])
+    want("public_hits, GitHub /users/ REST URL passes",
+         forge_publish.public_hits("https://api.github.com/users/octocat"), [])
+    want("public_hits, GET /users/me passes",
+         forge_publish.public_hits("GET /users/me HTTP/1.1"), [])
+    # Negative control: with KEY_RE as "-----BEGIN [A-Z0-9 ]+-----|---- BEGIN SSH2 [A-Z ]+ ----" and the
+    # `"PRIVATE KEY" in line` prefilter as `"BEGIN" in line`, each of the four public headers below fails, e.g.
+    # "public_hits, PGP public key block passes = [('private key', '-----BEGIN PGP PUBLIC KEY BLOCK-----')], want []".
+    want("public_hits, PGP public key block passes",
+         forge_publish.public_hits(j("-----BEGIN ", "PGP PUBLIC KEY BLOCK-----")), [])
+    want("public_hits, PGP signature passes",
+         forge_publish.public_hits(j("-----BEGIN ", "PGP SIGNATURE-----")), [])
+    want("public_hits, PGP message passes",
+         forge_publish.public_hits(j("-----BEGIN ", "PGP MESSAGE-----")), [])
+    want("public_hits, SSH2 public key passes",
+         forge_publish.public_hits(j("---- BEGIN ", "SSH2 PUBLIC KEY ----")), [])
 
 
 # --- 1b. a reviewed asset: an image or font file is refused by its extension, since its bytes cannot
