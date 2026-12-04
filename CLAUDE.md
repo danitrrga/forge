@@ -115,7 +115,7 @@ their own PR) is merged by the owner with GitHub's admin bypass, only through a 
 The same holds for a PR whose one review ended as "changes requested": GitHub keeps it blocked after the fixes, even with every
 check green.
 Work in a git worktree, since only the installed checkout writes (rule 1).
-`githooks/ci-local` runs the same checks on this machine (fwx's suite takes about six minutes, the rest seconds) (control: a planted AWS key in a commit makes
+`githooks/ci-local` runs the same checks on this machine (fwx's suite and the engine suite take minutes, the rest seconds) (control: a planted AWS key in a commit makes
 its gitleaks step, and so the script, fail); use it when Actions minutes are out.
 
 ## Where things go

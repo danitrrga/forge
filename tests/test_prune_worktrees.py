@@ -57,6 +57,21 @@ import sandbox  # noqa: E402
 
 ROOT = sandbox.FORGE
 SCRIPT = os.environ.get("PRUNE_WORKTREES_SCRIPT") or os.path.join(ROOT, "scripts", "maintenance", "prune_worktrees.py")
+REL = os.path.join("scripts", "maintenance", "prune_worktrees.py")
+WRITE_ENV = ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", "MISE_PYTHON_DEFAULT_PACKAGES_FILE", "CODEX_HOME")  # forge.lib's WRITE_ENV
+
+
+def toy_root(top):
+    """A toy checkout at top/forge (forge/lib.py, the guard, and SCRIPT at its own path), never a worktree: --apply
+    asks lib.may_write(), which refuses this checkout when the suite runs from a linked worktree."""
+    root = sandbox.mini_root(os.path.join(top, "forge"))
+    os.makedirs(os.path.dirname(os.path.join(root, REL)), exist_ok=True)
+    with open(SCRIPT, encoding="utf-8") as src, open(os.path.join(root, REL), "w", encoding="utf-8") as dst:
+        dst.write(src.read())
+    return root
+
+
+RUN_SCRIPT = os.path.join(toy_root(sandbox.mkdtemp("prune-wt-root-")), REL)
 failures = []
 
 
@@ -285,8 +300,11 @@ def set_fixture(w, **kw):
         json.dump(w["fixture"], fh)
 
 
-def run(w, *args, path=None, proc=None, marker=True):
+def run(w, *args, path=None, proc=None, marker=True, script=None, extra=None):
     env = dict(os.environ, **GIT_ENV)
+    for var in WRITE_ENV:
+        env.pop(var, None)  # a toy HOME writes only while these point inside its world
+    env.update(extra or {})
     env["HOME"] = w["top"]
     env["FAKE_DIR"] = w["fake"]
     env["PRUNE_WORKTREES_PROC"] = proc or w["proc"]
@@ -295,7 +313,7 @@ def run(w, *args, path=None, proc=None, marker=True):
     else:
         env.pop("PRUNE_WORKTREES_TEST", None)
     env["PATH"] = path if path is not None else w["fake"] + os.pathsep + os.environ.get("PATH", "")
-    r = subprocess.run([sys.executable, SCRIPT] + list(args), env=env, capture_output=True, text=True, cwd=w["top"], timeout=120)
+    r = subprocess.run([sys.executable, script or RUN_SCRIPT] + list(args), env=env, capture_output=True, text=True, cwd=w["top"], timeout=120)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -396,6 +414,38 @@ want("apply (all removals succeed): exit code", rc, 0)
 want("apply (all succeed): the summary line", summary(out), "looked at %d worktree(s): %d removed, 0 failed, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
 want("apply: the stale pid's lock was taken off before the rm", lock_reason(w, "stale"), [])
 
+# -- rule 1: --apply removes only from the checkout this machine runs, never from a worktree or under a toy HOME ----------
+# Seen failing first (the script never asked lib.may_write(), so a copy in a linked worktree removed real worktrees):
+#   FAIL apply from a linked worktree: no orca rm -- got 6 rm call(s)
+#   FAIL apply from a linked worktree: exit code = 0, want 1
+#   FAIL apply from a linked worktree: names the refusal 'linked worktree' -- stdout='... looked at 25 worktree(s): 6 removed,
+#     0 failed, 19 kept\n' stderr=''
+#   FAIL apply under a toy HOME whose XDG_CONFIG_HOME points outside it: no orca rm -- got 6 rm call(s)
+#   FAIL apply under a toy HOME whose XDG_CONFIG_HOME points outside it: exit code = 0, want 1
+#   FAIL apply under a toy HOME whose XDG_CONFIG_HOME points outside it: names the refusal 'XDG_CONFIG_HOME points outside it'
+#     -- stdout='... looked at 25 worktree(s): 6 removed, 0 failed, 19 kept\n' stderr=''
+_lt = sandbox.mkdtemp("prune-wt-linked-")
+_main = toy_root(_lt)
+git(_main, "init", "-q", "-b", "main")
+git(_main, "add", "-A")
+git(_main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "toy")
+git(_main, "worktree", "add", "-q", os.path.join(_lt, "linked"))
+w = build()
+rc, out, err = run(w, "--apply", script=os.path.join(_lt, "linked", REL))
+check("apply from a linked worktree: no orca rm", not rm_calls(w), "got %d rm call(s)" % len(rm_calls(w)))
+want("apply from a linked worktree: exit code", rc, 1)
+check("apply from a linked worktree: names the refusal 'linked worktree'", "linked worktree" in err, "stdout=%r stderr=%r" % (out[-300:], err))
+w = build()
+rc, out, err = run(w, "--apply", extra={"XDG_CONFIG_HOME": os.path.join(os.sep, "nonexistent-forge-test-xdg")})
+check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: no orca rm", not rm_calls(w), "got %d rm call(s)" % len(rm_calls(w)))
+want("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: exit code", rc, 1)
+check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: names the refusal 'XDG_CONFIG_HOME points outside it'",
+      "XDG_CONFIG_HOME points outside it" in err, "stdout=%r stderr=%r" % (out[-300:], err))
+w = build()
+rc, out, err = run(w, script=os.path.join(_lt, "linked", REL))
+want("dry-run from a linked worktree still reports: exit code", rc, 0)
+want("dry-run from a linked worktree: the summary line", summary(out), "looked at %d worktree(s): %d to remove, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
+
 # -- something changes between the check and the rm: kept, not removed -------------------------------------------
 w = build(late=True)
 rc, out, err = run(w, "--apply")
@@ -491,7 +541,7 @@ for label, setup in (
 # CodeRabbit on PR 291: os.kill raised OverflowError, which pid_alive did not catch. Seen red before the fix:
 #   FAIL pid_alive(10**20) treats an out-of-range pid as alive -- raised OverflowError: Python int too large to convert to C int
 import importlib.util  # noqa: E402
-_spec = importlib.util.spec_from_file_location("prune_worktrees", SCRIPT)
+_spec = importlib.util.spec_from_file_location("prune_worktrees", RUN_SCRIPT)
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 try:

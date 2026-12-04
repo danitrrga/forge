@@ -25,7 +25,13 @@ Dry-run by default: `remove <path> (<branch>, PR #N merged)` or `keep <path>: <r
 ends `: removed` or `: failed: <error>`. A process scan that read no cwd at all keeps the worktree. PRUNE_WORKTREES_PROC replaces /proc for that scan (tests),
 only together with PRUNE_WORKTREES_TEST=1.
 
-Exit 0 done, 1 a removal failed or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
+--apply runs only where lib.may_write() allows (rule 1). It refuses a linked worktree, a copy that is not the checkout
+the SessionStart hook names, and a toy HOME whose world points outside itself (a project or a WRITE_ENV variable) or holds
+the installed checkout: then it exits 1 with the refusal, before orca is called, and removes nothing. A self-contained copy
+under a toy HOME passes, and since orca and gh act on the real machine it can remove the same clean merged worktrees the
+timer removes.
+
+Exit 0 done, 1 a removal failed, --apply was refused, or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
 missing, or orca's list failed)."""
 import argparse
 import fnmatch
@@ -35,6 +41,9 @@ import re
 import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+from forge import lib  # noqa: E402
 
 NOT_RUN = 77
 TIMEOUT = 120
@@ -341,6 +350,8 @@ def main():
     for tool in ("orca", "gh"):
         if not shutil.which(tool):
             not_run("`%s` is not on PATH" % tool)
+    if args.apply:
+        lib.require_write()  # refuses a linked worktree, another copy, a toy world reaching outside itself: exit 1 naming why
     rows = list_worktrees()
     looked = to_remove = removed = failed = 0
     for row in rows:
