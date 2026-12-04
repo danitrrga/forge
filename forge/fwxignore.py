@@ -21,7 +21,7 @@ an uninstall or a project going back to `framework: false` removes it. The lines
 touched.
 
 Where the block sits is the project's to decide about everything but its end. Lines the project added after the block
-are left alone while git still answers as wanted for four sample paths (.fwx/x/y.md and .fwx/decisions.tsv not
+are left alone while git still answers as wanted for four sample paths (.fwx/x/y.md and .fwx/audit.tsv not
 ignored, .claude/<plugin>.json and .claude/worktrees/x ignored, by `git check-ignore -v --no-index`); when a later
 line breaks one, the block is moved to the end and the line says so. A project whose rules the block cannot beat (a
 later `.fwx/`) is a `!` line naming the path and the rule, never a silent success.
@@ -82,7 +82,7 @@ Layout = collections.namedtuple("Layout", "at chain exclude below glob gpath")
 
 # The four sample paths and whether git must ignore each: a document of the framework in a nested folder, a tsv
 # file, the generated file, something inside a worktree.
-SAMPLES = ((".fwx/x/y.md", False), (".fwx/decisions.tsv", False), (".claude/%s.json", True), (".claude/worktrees/x", True))
+SAMPLES = ((".fwx/x/y.md", False), (".fwx/audit.tsv", False), (".claude/%s.json", True), (".claude/worktrees/x", True))
 BELOW = (".fwx/.gitignore", ".claude/.gitignore", ".claude/worktrees/.gitignore")  # the project's .gitignore files the samples walk through
 GLOBAL = "global ignore "  # a rule from the global ignore file starts so (_outcome rewrites its source)
 _SCRATCH_VARS = dict(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)

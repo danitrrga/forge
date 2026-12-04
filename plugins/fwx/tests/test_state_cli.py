@@ -13,7 +13,6 @@ anyway, because an unknown command also exits 2; first FAIL lines):
 
 Controls, each seen red on lib/fwx/commands/state.py changed in one place (the file put back after each; first FAIL lines):
   - a StateError exits 0 (the plan's wiring control; 22 failed):
-      FAIL: decision --support maybe: exit code: got 0, want 1
       FAIL: new-phase: a bad slug: exit code: got 0, want 1
       FAIL: cancel after the pre-mortem: exit code: got 0, want 1
   - resolve does not bind the session (3 failed):
@@ -25,8 +24,6 @@ Controls, each seen red on lib/fwx/commands/state.py changed in one place (the f
   - cancel handed the parent folder (the CLI's wiring; the deletion itself is state.py's, seen red in test_state.py; 4 failed):
       FAIL: cancel: exit code: got 1, want 0
       FAIL: cancel: its folder is gone
-  - --adr writes decisions.tsv (4 failed):
-      FAIL: decision --adr: stdout: got 'D3', want 'A1'
   - `use PHASE_DIR` does not take the subproject from the path (2 failed):
       FAIL: use PHASE_DIR of a subproject: the session file: got {'subproject': None, ...}, want {'subproject': 'web', ...}
   - ConfigError not caught (18 failed):
@@ -122,7 +119,7 @@ s.ok("bin/fwx help lists `fwx phase new`", re.search(r"^\s+fwx phase new\s+\S", 
 
 repo = helpers.toy_repo()
 for label, args in (("no verb", ["phase"]), ("an unknown verb", ["phase", "frobnicate"]), ("phase new without a slug", ["phase", "new"]),
-                    ("an unknown flag", ["session", "--nope"]), ("decision new without --why", ["decision", "new", "--decision", "x", "--support", "chosen"]),
+                    ("an unknown flag", ["session", "--nope"]),
                     ("session attach with nothing", ["session", "attach"]),
                     ("session attach with a phase and --root", ["session", "attach", "x", "--root"])):
     clean("usage: %s" % label, st(repo, *args), 2)
@@ -141,8 +138,10 @@ s.eq("new-phase from a worktree: nothing in the worktree", tree(wt), before_wt)
 #   FAIL: new-phase: project.md and the milestone are made   (likewise new-milestone, cancel and the 6 parallel ones)
 s.ok("new-phase: project.md and the milestone are made", os.path.exists(os.path.join(main, ".fwx", "project.md"))
      and os.path.exists(os.path.join(main, ".fwx", "milestones", "v1", "milestone.md")))
-s.eq("new-phase: the phase folder holds context.md, decisions.tsv and audit.tsv",
-     ls(phase1), ["audit.tsv", "context.md", "decisions.tsv"])
+# the decisions are a section of context.md, so a new phase has no decisions.tsv. Seen red on master:
+#   FAIL: new-phase: the phase folder holds context.md and audit.tsv: got ['audit.tsv', 'context.md', 'decisions.tsv'], want ['audit.tsv', 'context.md']
+s.eq("new-phase: the phase folder holds context.md and audit.tsv",
+     ls(phase1), ["audit.tsv", "context.md"])
 # no base-context file is built with the phase any more. Seen red while it was built (the folder held the phase's file):
 #   FAIL: new-phase builds no context-base file: got ['fwx__milestones__v1__phases__01-alpha.md'], want []
 base_dir = os.path.join(main, ".git", "fwx", "context-base")
@@ -166,41 +165,16 @@ r = st(main, "phase", "new", "delta", session="")
 clean("new-phase: with no session id it still makes the phase", r, 0)
 s.ok("new-phase: with no session id, no session file is written", not os.path.exists(os.path.join(main, ".git", "fwx", "sessions", ".json")))
 
-# ---- decision ------------------------------------------------------------------------------------------------------
-clean("use PHASE_DIR (so the decisions below go to 01-alpha)", st(main, "session", "attach", phase1, session="sess-a"), 0)
-dec = os.path.join(phase1, "decisions.tsv")
-head = read(dec)
-r = st(main, "decision", "new", "--decision", "use TSV", "--why", "greppable", "--support", "maybe", "--session", "sess-a")
-clean("decision --support maybe", r, 1)
-s.ok("decision --support maybe: the message names the bad value", "maybe" in r.stderr, r.stderr)
-s.eq("decision --support maybe: the file is byte for byte the same", read(dec), head)
-r = st(main, "decision", "new", "--decision", "use TSV", "--why", "greppable", "--support", "chosen", "--rejected", "json", "--source", "d:1",
-       session="sess-a")
-clean("decision on the session's phase", r, 0, "D1")
-rows = state.read_rows(dec)
-s.eq("decision: the row", [(x["id"], x["decision"], x["why"], x["support"], x["rejected"], x["source"]) for x in rows],
-     [("D1", "use TSV", "greppable", "chosen", "json", "d:1")])
-mid = read(dec)
-clean("decision --supersedes", st(main, "decision", "new", "--decision", "use TSV and JSON", "--why", "both", "--support", "approved",
-                                  "--supersedes", "D1", session="sess-a"), 0, "D2")
-s.eq("decision --supersedes: the column", [x["supersedes"] for x in state.read_rows(dec)], ["", "D1"])
-after = read(dec)
-clean("decision --supersedes an id that does not exist", st(main, "decision", "new", "--decision", "x", "--why", "y", "--support", "chosen",
-                                                            "--supersedes", "D9", session="sess-a"), 1)
-clean("decision with an empty why", st(main, "decision", "new", "--decision", "x", "--why", " ", "--support", "chosen", session="sess-a"), 1)
-s.eq("decision: the refusals leave the file as it was", read(dec), after)
-beta_dec = os.path.join(main, ".fwx", "milestones", "v1", "phases", "02-beta", "decisions.tsv")
-clean("decision --phase", st(main, "decision", "new", "--decision", "in beta", "--why", "w", "--support", "unexamined", "--phase",
-                             os.path.dirname(beta_dec), session="sess-a"), 0, "D1")
-s.eq("decision --phase writes that phase's file and not the session's", (len(state.read_rows(beta_dec)), len(state.read_rows(dec))), (1, 2))
-adr = os.path.join(main, ".fwx", "adr.tsv")
-clean("decision --adr", st(main, "decision", "new", "--adr", "--decision", "keep TSV", "--why", "hard to undo", "--support", "chosen",
-                           session="sess-a"), 0, "A1")
-s.eq("decision --adr: .fwx/adr.tsv has the row", [(x["id"], x["decision"]) for x in state.read_rows(adr)], [("A1", "keep TSV")])
-adr_before = read(adr)
-clean("decision --adr with a bad support", st(main, "decision", "new", "--adr", "--decision", "x", "--why", "y", "--support", "maybe",
-                                              session="sess-a"), 1)
-s.eq("decision --adr with a bad support: adr.tsv is unchanged", read(adr), adr_before)
+# ---- decision: gone ------------------------------------------------------------------------------------------------
+# `fwx decision new` is no command (the decisions are lines of `## Decisions` in context.md): exit 2, one line saying where they go, nothing written.
+clean("use PHASE_DIR (the refusals below must write nothing in 01-alpha)", st(main, "session", "attach", phase1, session="sess-a"), 0)
+before_tree = tree(main)
+for args in (["decision", "new", "--decision", "use TSV", "--why", "greppable", "--support", "chosen"], ["decision", "new", "--adr", "--decision", "x"]):
+    r = st(main, *args, session="sess-a")
+    clean("decision (gone): %s" % " ".join(args[:2] + args[2:3]), r, 2)
+    s.ok("decision (gone): one line naming context.md and .fwx/adr/", len(r.stderr.strip().splitlines()) == 1 and "## Decisions" in r.stderr
+         and "context.md" in r.stderr and ".fwx/adr/" in r.stderr, r.stderr)
+s.eq("decision (gone): nothing was written", tree(main), before_tree)
 
 # ---- resolve --------------------------------------------------------------------------------------------------------
 rv = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
@@ -212,9 +186,6 @@ r = st(rv, "session", session="sess-new")
 clean("resolve, no phase bound, two open phases", r, 1)
 s.ok("resolve, two open phases: the message names both", "01-a" in r.stderr and "02-b" in r.stderr, r.stderr)
 s.ok("resolve, two open phases: the session is not bound", session_file(rv, "sess-new") is None)
-r = st(rv, "decision", "new", "--decision", "x", "--why", "y", "--support", "chosen", session="sess-new")
-clean("decision with no phase to resolve (new session, two open phases)", r, 1)
-s.ok("decision with no phase to resolve: names both candidates", "01-a" in r.stderr and "02-b" in r.stderr, r.stderr)
 r = st(rv, "session", "--json", session="sess-new")
 s.eq("resolve --json, two open phases: exit code", r.returncode, 1)
 got = js(r.stdout)
@@ -287,10 +258,6 @@ sphase = os.path.join(sub, ".fwx", "subprojects", "web", "milestones", "v1", "ph
 clean("use PHASE_DIR of a subproject binds the subproject too", st(sub, "session", "attach", sphase, session="s-u2"), 0)
 s.eq("use PHASE_DIR of a subproject: the session file", session_file(sub, "s-u2"),
      {"subproject": "web", "phase_dir": ".fwx/subprojects/web/milestones/v1/phases/01-login"})
-clean("decision --adr in a subproject writes that subproject's adr.tsv",
-      st(sub, "decision", "new", "--adr", "--decision", "d", "--why", "w", "--support", "chosen", session="s-u2"), 0, "A1")
-s.ok("decision --adr in a subproject: the file", os.path.exists(os.path.join(sub, ".fwx", "subprojects", "web", "adr.tsv"))
-     and not os.path.exists(os.path.join(sub, ".fwx", "adr.tsv")))
 
 # ---- list -----------------------------------------------------------------------------------------------------------
 r = st(sub, "phase", "list", "--json")
@@ -503,8 +470,7 @@ s.ok("6 parallel first phase new: project.md and milestone.md are there", os.pat
 
 # ---- outside a git repository: exit 2 -------------------------------------------------------------------------------
 nogit = helpers.mkdtemp_nogit()
-for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"], ["decision", "new", "--decision", "a", "--why", "b",
-             "--support", "chosen"]):
+for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"]):
     r = st(nogit, *args)
     clean("outside a repository: %s" % " ".join(args), r, 2)
     s.ok("outside a repository: %s names git" % args[0], "git" in r.stderr.lower(), r.stderr)

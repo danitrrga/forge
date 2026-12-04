@@ -445,7 +445,7 @@ def main():
     # Phase 02.1: the record of the owner's decisions is the `## Decisions` section of context.md, written with the editor tool; no command, no TSV. Every spot
     # that records one says where (the sentence is found), and no text of skills, agents, playbooks or templates names the old command or files.
     # Seen red on the texts before 02.1 (they still named `fwx decision new`); after the review of PR 309 the scan also catches the support words (factory-issue/SKILL.md:20 said "the phase's `chosen` and `approved` decisions"):
-    #   FAIL: nothing names the old record in a skill, agent, playbook or template -> ['skills/factory-issue/SKILL.md:20']
+    #   FAIL: nothing names the old record in a skill, agent, playbook, template or README -> ['skills/factory-issue/SKILL.md:20']
     #   FAIL: nothing names the old record -> ['agents/post-mortem.md:...', 'skills/discuss/SKILL.md:25', ...]
     #   FAIL: the spots that record a decision write a line of `## Decisions` -> discuss/SKILL.md: recording sentence not found; ui-review.md step 3: recording sentence not found; ...
     factory_text = texts[os.path.join("references", "factory-return.md")]
@@ -481,7 +481,11 @@ def main():
                 if fn.endswith(".md"):
                     with open(os.path.join(d, fn), encoding="utf-8") as fh:
                         old_names += ["%s:%d" % (os.path.relpath(os.path.join(d, fn), ROOT), n) for n, ln in enumerate(fh.read().splitlines(), 1) if OLD_RECORD.search(ln)]
-    check("nothing names the old record in a skill, agent, playbook or template", not old_names, "%s" % old_names)
+    # the README is read by agents and people too (02.1 PR B): it said `fwx decision new` and the `-file` twins of its options.
+    # Seen red with the README of master: FAIL: nothing names the old record in a skill, agent, playbook, template or README -> ['README.md:17', 'README.md:39']
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+        old_names += ["README.md:%d" % n for n, ln in enumerate(fh.read().splitlines(), 1) if OLD_RECORD.search(ln) or re.search(r"--(?:decision|rejected|source)-file", ln)]
+    check("nothing names the old record in a skill, agent, playbook, template or README", not old_names, "%s" % old_names)
     check("control: a text that names `decisions.tsv`, `adr.tsv` or `fwx decision new` is caught", all(OLD_RECORD.search(x) for x in ("read `decisions.tsv`", "the `adr.tsv`", "run `fwx decision new`", "the `chosen` and `approved` decisions", "an `agent-assumption` row")) and not OLD_RECORD.search("`## Decisions` of context.md"))
     rule1 = next((ln for ln in orchestrating.splitlines() if ln.startswith("1. **Who speaks.**")), "")
 

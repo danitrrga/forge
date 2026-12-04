@@ -1,7 +1,7 @@
-"""Make, find, bind, record in and check the project's `.fwx/` state: fwx session|phase|subphase|milestone|decision <verb> [args] (`fwx --help` lists them).
+"""Make, find, bind, record in and check the project's `.fwx/` state: fwx session|phase|subphase|milestone <verb> [args] (`fwx --help` lists them).
 
 A thin layer over lib/fwx/state.py, which holds every rule: this file parses the arguments, calls it, and prints. The
-commands are `session` and `session attach`, `phase list|new|remove`, `subphase new`, `milestone new`, and `decision new`. Exit 0 when it is done, 1 when the state layer refuses or the phase cannot be resolved (one line on stderr, `resolve` also lists the open
+commands are `session` and `session attach`, `phase list|new|remove`, `subphase new`, and `milestone new`. Exit 0 when it is done, 1 when the state layer refuses or the phase cannot be resolved (one line on stderr, `resolve` also lists the open
 phases), 2 when it cannot run: outside a git repository, a usage error, an unusable configuration. Never a traceback.
 """
 import argparse
@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from fwx import config, plan_form, routes, state, textopts
+from fwx import config, plan_form, routes, state
 from fwx.core import stages
 
 PROG = "fwx state"  # main() sets it to the name the command ran under (`fwx phase new`), for the messages
@@ -168,29 +168,6 @@ def cmd_cancel(a):
     return 0
 
 
-# ---- decision, check --------------------------------------------------------------------------------------------
-
-def _decision_file(a):
-    """The file `decision` writes and `decisions` reads: the phase's decisions.tsv, or with --adr the scope's adr.tsv."""
-    if a.phase:
-        phase, sub = os.path.abspath(a.phase), _subproject_of(a.phase)
-    else:
-        r = state.resolve(session=a.session)
-        if not r["phase_dir"]:
-            raise Unresolved(_unresolved(r))
-        phase, sub = r["phase_dir"], r["subproject"]
-    return state.scope_root(state.plan_root(), sub) / "adr.tsv" if a.adr else os.path.join(phase, "decisions.tsv")
-
-
-def cmd_decision(a):
-    print(state.append_decision(_decision_file(a), decision=a.decision, why=a.why, support=a.support, rejected=a.rejected or "",
-                                source=a.source or "", supersedes=a.supersedes or ""))
-    return 0
-
-
-DECISION_TEXT = ("decision", "why", "rejected", "source")
-
-
 def parser():
     p = _Parser(prog=PROG, description=__doc__.strip().splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True, metavar="subcommand")
@@ -225,28 +202,12 @@ def parser():
     sp.add_argument("--subproject")
     sp = add("cancel", cmd_cancel, "delete a phase whose discuss was cancelled, and nothing else")
     sp.add_argument("phase_dir")
-    sp = add("decision", cmd_decision, "add a row to the phase's decisions.tsv, or with --adr to the scope's adr.tsv")
-    sp.add_argument("--adr", action="store_true")
-    sp.add_argument("--decision", required=True)
-    sp.add_argument("--why", required=True)
-    sp.add_argument("--support", required=True)
-    sp.add_argument("--rejected")
-    sp.add_argument("--source")
-    for name in DECISION_TEXT:  # the twins are read by textopts.expand before argparse runs: they are here for `--help`
-        sp.add_argument("--%s-file" % name, metavar="PATH", help="--%s from a file, or - for stdin" % name)
-    sp.add_argument("--supersedes")
-    sp.add_argument("--phase")
-    sp.add_argument("--session")
     return p
 
 
 def main(argv):
     global PROG
     PROG = "fwx " + routes.shown("state", argv)
-    if argv[:1] == ["decision"]:
-        argv = textopts.expand(argv, DECISION_TEXT, PROG, eq=True)  # `--why=TEXT`: argparse takes a text that starts with `-` for its value
-        if argv is None:
-            return 2
     try:
         a = parser().parse_args(argv)
     except SystemExit as e:  # a usage error (exit 2) or --help (exit 0)

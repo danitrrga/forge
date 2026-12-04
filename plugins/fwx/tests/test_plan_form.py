@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """lib/fwx/plan_form.py through `plan.check_phase` and `fwx plan lint`: the form of the plan files and what a script can check.
 
-Every case builds a phase folder inside a toy repo from one valid base (plan.md, premortem.md, postmortem.md, decisions.tsv),
+Every case builds a phase folder inside a toy repo from one valid base (plan.md, premortem.md, postmortem.md),
 changes one thing, and wants one exact message in `errors` (or `warnings`), on the command's output, and exit 1 (0 for a
 warning). The cases name no function of plan_form: they go through check_phase and the command, so the same file runs against
 the checker without plan_form.
@@ -66,8 +66,6 @@ POST_BODY = ("## Verdict\nok\n\n## Findings\nNone.\n\n## Criteria\nC1 and C2 can
              "## Needs from the owner before executing\nNone\n\n## Not found wrong\nthe rest.\n")
 PRE = {"verdict": "ok", "size_tag": "normal", "parts": 1, "round": 1}
 POST = {"verdict": "ok", "security_review": False, "round": 1}
-DECISIONS = ("date\tid\tdecision\twhy\trejected\tsupport\tsource\tsupersedes\n"
-             "day-1\tD1\tuse a\tbecause\t\tchosen\tturn 1\t\n")
 
 
 def test(run="python3 t.py"):
@@ -99,9 +97,9 @@ def fm_text(fm):
 _n = [0]
 
 
-def phase(change=None, body=BODY, pre=PRE_BODY, post=POST_BODY, pre_fm=PRE, post_fm=POST, decisions=DECISIONS, extra=None, in_repo=True,
+def phase(change=None, body=BODY, pre=PRE_BODY, post=POST_BODY, pre_fm=PRE, post_fm=POST, extra=None, in_repo=True,
           root=None, scope=".fwx"):
-    """A phase folder with plan.md, premortem.md, postmortem.md and decisions.tsv; `pre` or `post` None leaves the file out.
+    """A phase folder with plan.md, premortem.md and postmortem.md; `pre` or `post` None leaves the file out.
     `root` is the repository it is made in (default REPO) and `scope` the folder of the plan files in it. `in_repo=False` is a folder git
     cannot place in any repository, even with TMPDIR inside a worktree (an executor's scratch folder is), where the toy would otherwise
     find that worktree's configuration and checkout. Seen red there before the fix: 6 FAILs, among them
@@ -116,8 +114,6 @@ def phase(change=None, body=BODY, pre=PRE_BODY, post=POST_BODY, pre_fm=PRE, post
         helpers.write(d, "premortem.md", fm_text(pre_fm) + pre)
     if post is not None:
         helpers.write(d, "postmortem.md", fm_text(post_fm) + post)
-    if decisions is not None:
-        helpers.write(d, "decisions.tsv", decisions)
     for rel, text in (extra or {}).items():
         helpers.write(d, rel, text)
     return d
@@ -211,14 +207,12 @@ case("C9 in the body", phase(body=BODY.replace("C2", "C9")), ["plan.md: body: C9
 # a decision is no id any more: the record is the `## Decisions` section of context.md, and the post-mortem reads each line of it
 # Seen red on master: FAIL: D9 in the body is no id: errors ['plan.md: body: D9 is not defined in decisions.tsv'], want none
 case("D9 in the body is no id", phase(body=BODY.replace("D1", "D9")), exact=(0, 0))
-case("D1 with no decisions.tsv at all is fine", phase(decisions=None), exact=(0, 0))
 case("an id in a fence is not looked at", phase(body=BODY + "```\nT9 C9 D9\n```\n"), exact=(0, 0))
 case("a file name is not an id", phase(body=BODY.replace("D1.", "D1; see `t.py` and `T7.py` and x_T8.")), exact=(0, 0))
 case("T1-T3 names both ends", phase(body=BODY.replace("T1 and T2 first, T3 after", "T1-T4 first")), ["plan.md: body: T4 is not defined in tasks"])
-sub_decisions = DECISIONS + "day-1\tD2\tnew a\tbecause\t\tchosen\tturn 2\tD1\n"
 # no `superseded by` warning: a decision that changes is edited in place in context.md
 # Seen red on master: FAIL: only these: a replaced decision warns nothing: got (0, 1), want (0, 0)
-case("a replaced decision warns nothing", phase(body=BODY.replace("D1.", "D1 and D2."), decisions=sub_decisions), exact=(0, 0))
+case("a replaced decision warns nothing", phase(body=BODY.replace("D1.", "D1 and D2.")), exact=(0, 0))
 
 # ---- citations to a file and line of the main checkout
 case("a cite to a file that does not exist", phase(body=BODY + "See `lib/nope.py:3`.\n"), ["plan.md: body: cited file not found: lib/nope.py"])

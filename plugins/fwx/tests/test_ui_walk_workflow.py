@@ -95,7 +95,7 @@ APP = "http://localhost:3000"
 
 ARGS = {
     "phase_dir": PHASE, "part": 1, "part_dir": PHASE + "/part-1", "plan": PHASE + "/plan.md", "context": PHASE + "/context.md",
-    "decisions": PHASE + "/decisions.tsv", "config": "/srv/work/.claude/fwx.json", "work_branch": "fwx/toy", "repo": REPO,
+    "config": "/srv/work/.claude/fwx.json", "work_branch": "fwx/toy", "repo": REPO,
     "base": "ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34", "round": 1, "app": None,
     "models": {"breaker": "m-brk", "critic": "m-cri", "verifier": "m-ver", "runner": "m-run"},
     "recheck": None,

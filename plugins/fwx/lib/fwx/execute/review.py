@@ -76,7 +76,7 @@ def _context(top, part_dir, run):
     except (plan.PlanError, OSError) as e:
         raise WaveError("the plan of the part cannot be read: %s" % e)
     owner = state.phase_paths(integrate._owner_dir(part))
-    paths = {"context": str(owner["context"]), "decisions": str(owner["decisions"]), "plan": str(state.phase_paths(part)["plan"])}
+    paths = {"context": str(owner["context"]), "plan": str(state.phase_paths(part)["plan"])}
     return data, owner, {"run": run, "part": os.path.basename(part), "folder": brief.folder_of(config.fwx_dir(top), run), "paths": paths}
 
 

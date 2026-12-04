@@ -125,7 +125,6 @@ class World:
         helpers.write(part, "plan.md", front(plan))
         helpers.write(part, "postmortem.md", front({"verdict": "ok", "security_review": False, "round": 1}))
         helpers.write(part, "context.md", "# context\n")
-        helpers.write(part, "decisions.tsv", "date\tid\tdecision\twhy\trejected\tsupport\tsource\tsupersedes\n")
         return cwd, part
 
     def fwx(self, *args):

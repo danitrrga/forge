@@ -112,7 +112,6 @@ class Scene:
         helpers.write(self.part, "plan.md", front({"size": {"tag": "normal", "parts": 1, "agents": 2}, "criteria": CRIT, "not_built": [], "later": [],
                                                    "tasks": [task("T1", 1, ["src/a.py"]), task("T2", 2, ["src/b.py"])]}))
         helpers.write(self.part, "context.md", "# context\n")
-        helpers.write(self.part, "decisions.tsv", "date\tid\tdecision\twhy\trejected\tsupport\tsource\tsupersedes\n")
         self.base = self.head()
         self.run = "01-alpha-%s-1" % self.base[:7]
         self.common = os.path.join(self.repo, ".git")

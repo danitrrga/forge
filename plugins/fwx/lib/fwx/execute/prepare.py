@@ -5,7 +5,7 @@ the args dict; it raises WaveError (exit 2) for anything that must stop the run 
 the base fails its own checks, and NotRun (exit 77) when a base check ran out of time. The only files are the briefs (below),
 written last, and the evidence row of a base that ran green (below).
 
-The part is `part_dir`: a phase folder, a subphase folder (it uses the `context.md` and `decisions.tsv` of the phase that
+The part is `part_dir`: a phase folder, a subphase folder (it uses the `context.md` of the phase that
 holds it) or a job folder. Its `plan.md` and `postmortem.md` must load (`plan.load_plan`, `plan.load_postmortem`); a missing
 `postmortem.md` is accepted only for a `small` plan that says `security_review` (_security_why: the planner's answer and a task on a
 default protected path or a `project.protected_paths` glob stand in for the post-mortem's). Refused with
@@ -424,7 +424,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
     phase = os.path.dirname(part) if _is_subphase(part) else part
     paths = state.phase_paths(part)
     data = _load(plan.load_plan, paths["plan"], "plan.md")
-    owner = state.phase_paths(phase)  # context, decisions and the critique are the phase's; a subphase has its own plan and audit only
+    owner = state.phase_paths(phase)  # context and the critique are the phase's; a subphase has its own plan and audit only
     tasks = data["tasks"]
     why = _security_why(data, owner["postmortem"], cfg)
     ignored = _ignored(top, tasks)
@@ -467,7 +467,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
     folder = brief.folder_of(config.fwx_dir(top), run)
     claimed.append(folder)
     ctx = {"run": run, "part": name, "folder": folder,
-           "paths": {"context": str(owner["context"]), "decisions": str(owner["decisions"]),
+           "paths": {"context": str(owner["context"]),
                      "plan": str(paths["plan"])}}
     quick = evidence.plan_checks(cfg["project"]["checks_quick"], os.devnull)
     made = _briefs(data, ctx, fixing, size, quick, revert is None and not gating)
@@ -498,7 +498,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
         "run": run, "plane": plane, "unattended": plane == "factory" or unattended, "cap": cap,
         "linear": bool(cfg["project"].get("linear_project")),  # an unfixed `outside` item needs its issue key only where there is a Linear project
         "part_dir": part, "phase_dir": phase, "checkout": top, "branch": branch, "base": base, "isolation": "native",
-        "paths": {"context": str(owner["context"]), "decisions": str(owner["decisions"]),
+        "paths": {"context": str(owner["context"]),
                   "plan": str(paths["plan"]), "postmortem": str(owner["postmortem"]), "config": os.path.join(main, config.FILE)},
         "models": {"runner": _model(cfg, "runner", "small"),
                    "executor": {t["id"]: _model(cfg, "executor", t["size"]) for t in tasks},

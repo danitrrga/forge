@@ -8,7 +8,7 @@
 export const meta = {
   name: 'ui-walk',
   description: 'Walk the screens a part changed on a seeded local app, verify what the walkers found, and close every browser',
-  whenToUse: 'After the part passes its gate and touches UI. args: {phase_dir, part, part_dir, plan, context, decisions, config, work_branch, repo, base, round, app (null: the app_run of config), models: {breaker, critic, verifier, runner}, recheck (null, or the path of a fix.json: only the verifiers run)}. Returns {status: done|failed, reason, phase_dir, details}.',
+  whenToUse: 'After the part passes its gate and touches UI. args: {phase_dir, part, part_dir, plan, context, config, work_branch, repo, base, round, app (null: the app_run of config), models: {breaker, critic, verifier, runner}, recheck (null, or the path of a fix.json: only the verifiers run)}. Returns {status: done|failed, reason, phase_dir, details}.',
   phases: [
     { title: 'ui-walk', detail: 'app up, tramos, walkers, verifiers, control, close' },
   ],

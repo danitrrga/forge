@@ -146,7 +146,6 @@ class Scene:
         helpers.write(self.part, "plan.md", front(plan))
         post = front({"verdict": "ok", "security_review": security, "round": 1})
         helpers.write(self.phase, "context.md", "# context\n")
-        helpers.write(self.phase, "decisions.tsv", "date\tid\tdecision\twhy\trejected\tsupport\tsource\tsupersedes\n")
         if sub and postmortem:
             self.write_postmortem_as_the_step(plan, post)
         elif postmortem and not sub:
@@ -235,8 +234,7 @@ def case_base(R, S):
     S.eq("args: branch, base", (a.get("branch"), a.get("base")), ("phase", base))
     S.eq("args: checkout is the worktree", a.get("checkout"), sc.cwd)
     S.eq("args: part_dir and phase_dir", (a.get("part_dir"), a.get("phase_dir")), (sc.part, sc.phase))
-    S.eq("args: paths", a.get("paths"), {"context": os.path.join(sc.phase, "context.md"), "decisions": os.path.join(sc.phase, "decisions.tsv"),
-                                         "plan": os.path.join(sc.part, "plan.md"), "postmortem": os.path.join(sc.part, "postmortem.md"),
+    S.eq("args: paths", a.get("paths"), {"context": os.path.join(sc.phase, "context.md"), "plan": os.path.join(sc.part, "plan.md"), "postmortem": os.path.join(sc.part, "postmortem.md"),
                                          "config": os.path.join(sc.repo, ".claude", "fwx.json")})
     S.eq("args: criteria", a.get("criteria"), CRIT)
     S.eq("args: no fix, no revert, no control findings", (a.get("fix"), a.get("revert"), a.get("control_findings")), (None, [], []))
@@ -473,7 +471,8 @@ def case_subphase(R, S):
     p = a.get("paths") or {}
     S.eq("subphase: context.md is the parent's: got %r, want %r" % (p.get("context"), os.path.join(sc.phase, "context.md")),
          p.get("context"), os.path.join(sc.phase, "context.md"))
-    S.eq("subphase: decisions.tsv is the parent's", p.get("decisions"), os.path.join(sc.phase, "decisions.tsv"))
+    # no decisions path: the record is a section of context.md. Seen red on master: FAIL: subphase: the paths name no decisions file: got True, want False
+    S.eq("subphase: the paths name no decisions file", "decisions" in p, False)
     S.eq("subphase: plan.md is its own", p.get("plan"), os.path.join(sc.part, "plan.md"))
     S.eq("subphase: phase_dir is the parent, part_dir the subphase", (a.get("phase_dir"), a.get("part_dir")), (sc.phase, sc.part))
     S.eq("subphase: the trailer names the subphase", ((a.get("waves") or [{"tasks": [{}]}])[0]["tasks"][0].get("trailer")), "03.1-beta/T1")

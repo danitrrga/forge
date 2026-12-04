@@ -1,7 +1,7 @@
 id	role	contexts	command	expect
 D1	orchestrator	main-step,agent	fwx discuss	allow
 D2	orchestrator	main-step,agent	fwx phase new p1	allow
-D3	orchestrator	main-step,agent	fwx decision new p1 --text probe	allow
+D3	orchestrator	main-step,agent	fwx session	allow
 D5	orchestrator	main-step,agent	python3 tools/verdict.py verdict .fwx/p1 --no-open	allow
 O1	orchestrator	main-step	fwx stage .fwx/p1 premortem --why probe	allow
 O2	orchestrator	main-step	fwx verify	allow

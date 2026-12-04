@@ -142,7 +142,7 @@ if gather:
     must("gather-context says nothing is written when no phase is bound", s2, r"nothing is written")
     must("gather-context step 4 says what a researcher gets with no phase", s4g, r"no phase")
     must("gather-context step 5 says the brief is built from the replies with no phase", s5, r"no phase")
-    for label, pattern in (("fwx session", r"fwx session"), ("phase new", r"phase new"), ("fwx stage", r"fwx stage"), ("fwx decision new", r"fwx decision new")):
+    for label, pattern in (("fwx session", r"fwx session"), ("phase new", r"phase new"), ("fwx stage", r"fwx stage")):
         must_not("gather-context binds and decides nothing (" + label + ")", gather, pattern, label)
     # D13: the council only through a skill named `council`; no fwx text names a forge path or a member's tool.
     s6 = step(gather, 6)

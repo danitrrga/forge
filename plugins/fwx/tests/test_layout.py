@@ -59,11 +59,11 @@ touch("milestones/v2/phases/02-open/02.1-sub/plan.md")
 GOOD = [
     "progress.excalidraw", "progress.spec.json", "subprojects/a/progress.excalidraw",
     "adr/0001-one-folder.md", "subprojects/a/adr/0012-x.md",
-    "project.md", "adr.tsv", "tree.excalidraw", "milestones/v2/milestone.md",
+    "project.md", "tree.excalidraw", "milestones/v2/milestone.md",
     "research/chart.png", "milestones/v2/phases/01-x/demo/3/index.html",
     "durable/x.md", "subprojects/a/project.md", "subprojects/a/milestones/v1/milestone.md",
     "factory/K-1/plan.md", "subprojects/a/factory/K-1/plan.md", "subprojects/a/subprojects/b/factory/K-1/plan.md",
-    "milestones/v2/phases/01-x/context.md", "milestones/v2/phases/01-x/decisions.tsv",
+    "milestones/v2/phases/01-x/context.md", "milestones/v2/phases/01-x/audit.tsv",
     "milestones/v2/phases/01-x/state.md", "milestones/v2/phases/01-x/report-1.md",
     "milestones/v2/phases/01-x/research/notes.md",
     "milestones/v2/phases/01-x/01.1-sub/state.md", "milestones/v2/phases/01-x/01.1-sub/report-2.md",
@@ -73,6 +73,9 @@ BAD = {
     "adr/notes.md": "research/adr/notes.md",     # an ADR is numbered
     "adr/0001-x.md/y": "research/adr/0001-x.md/y",
     "adr/0001-X.md": "adr/0001-x.md",
+    # the old record is gone (02.1): `adr.tsv` and `decisions.tsv` are no file of a scope or a phase. Seen red before: FAIL: bad path 'adr.tsv' is reported: got []
+    "adr.tsv": "research/adr.tsv",
+    "milestones/v2/phases/01-x/decisions.tsv": "research/decisions.tsv of the phase",
     "Notes.md": "research/notes.md",
     "milestones/v2/phases/02-open/state.md": "closed or cancelled",
     "milestones/v2/phases/02-open/02.1-sub/state.md": "closed or cancelled",

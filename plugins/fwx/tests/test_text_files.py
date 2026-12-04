@@ -4,20 +4,19 @@
 Free text pasted into a double-quoted `--why "..."` is run by the shell when it holds a backtick or `$(...)`: in `sh -c 'echo "a $(touch PWNED)"'`
 the file PWNED is made. These tests call `bin/fwx` with an argv list and no shell, so what they can show is the other half: a text with a
 backtick, `$(touch PWNED)` and a double quote, given by the twin from a file and from stdin, lands as written in the row (or the printed
-result) of each family (stage, rounds, decision new, wave fix). Giving both the option and its twin is exit 2 with one line on stderr.
+result) of each family (stage, rounds, wave fix). Giving both the option and its twin is exit 2 with one line on stderr.
 
 Seen red before textopts.py existed (every `-file` option was an unknown option; FAIL lines in every family, the first of each shown):
   FAIL: stage --why-file FILE: exit 0: got (2, 'usage: fwx stage <dir> <stage> [--why TEXT]\\n'), want (0, '')
   FAIL: rounds --use-file FILE: exit 0: got (2, '', 'usage: fwx rounds <dir> [--use "<motive>" | --reset "<motive>"]\\n'), want (0, 'rounds 1/3', '')
-  FAIL: decision new --decision-file/--why-file/--source-file/--rejected-file: exit 0: got (2, '', 'fwx decision new: the following arguments are required: --decision, --why (fwx decision new --help)\\n'), want (0, 'D1', '')
   FAIL: wave fix --why-file FILE: exit 0: got (2, 'usage: fwx wave fix --part-dir D --why TEXT [--run R]'), want (0, 'rounds 1/3')
 Controls, each seen red on textopts.py with one line changed:
   - the trailing newline is kept:
       FAIL: wave fix --why-file FILE: the result: got 'a `b` $(touch PWNED) "c" -d\\n', want 'a `b` $(touch PWNED) "c" -d'
   - the option and its twin are both accepted:
-      FAIL: decision --decision and --decision-file: exit 2: got 0, want 2
+      FAIL: rounds --use and --use-file: exit 2: got 0, want 2
   - two options read stdin:
-      FAIL: decision --why-file - --source-file -: exit 2 (stdin is one option's): got 0, want 2
+      FAIL: rounds --use-file - --reset-file -: exit 2 (stdin is one option's): got 0, want 2
   - a BOM and a CRLF are kept (the section "a file from Windows or an editor with a BOM" below has the lines)
 """
 import json
@@ -94,30 +93,11 @@ r = helpers.fwx(repo, "rounds", job, "--use-file", tmpfile("\n"))
 s.eq("rounds --use-file of an empty text: exit 2 (a motive is needed)", r.returncode, 2)
 s.eq("rounds: the rows are still two", len(rows(job, "round")), 2)
 
-# ---- fwx decision new -------------------------------------------------------------------------------------------------
-dp = phase("04-d")
-files = {k: tmpfile(v + "\n") for k, v in (("decision", "d " + TEXT), ("why", "w " + TEXT), ("source", "s " + TEXT), ("rejected", "r " + TEXT))}
-r = helpers.fwx(repo, "decision", "new", "--phase", dp, "--support", "chosen", "--decision-file", files["decision"],
-                "--why-file", files["why"], "--source-file", files["source"], "--rejected-file", files["rejected"])
-s.eq("decision new --decision-file/--why-file/--source-file/--rejected-file: exit 0", (r.returncode, r.stdout.strip(), r.stderr), (0, "D1", ""))
-got = state.read_rows(os.path.join(dp, "decisions.tsv"))
-s.eq("decision new from files: the row", [(x["decision"], x["why"], x["source"], x["rejected"]) for x in got],
-     [("d " + TEXT, "w " + TEXT, "s " + TEXT, "r " + TEXT)])
-r = helpers.fwx(repo, "decision", "new", "--phase", dp, "--support", "chosen", "--decision", "plain", "--why-file", "-", input=DASH)
-s.eq("decision new --why-file - (a text starting with a dash): exit 0", (r.returncode, r.stdout.strip(), r.stderr), (0, "D2", ""))
-r2 = helpers.fwx(repo, "decision", "new", "--phase", dp, "--support", "chosen", "--decision", "plain", "--why=" + DASH)
-s.eq("decision new --why=TEXT (the same text inline, for the comparison): exit 0", (r2.returncode, r2.stderr), (0, ""))
-two = [(x["decision"], x["why"]) for x in state.read_rows(os.path.join(dp, "decisions.tsv"))][1:]
-s.eq("decision new --why-file -: the row is the one the same text inline makes", two[0], two[1])
-s.ok("decision new --why-file -: the row holds the text", DASH in two[0][1], repr(two[0]))
-r = helpers.fwx(repo, "decision", "new", "--phase", dp, "--support", "chosen", "--decision", "x", "--decision-file", files["decision"], "--why", "w")
-one_line("decision --decision and --decision-file", r)
-r = helpers.fwx(repo, "decision", "new", "--phase", dp, "--support", "chosen", "--decision", "x", "--why", "w", "--source", "a", "--source-file", files["source"])
-one_line("decision --source and --source-file", r)
-r = helpers.fwx(repo, "decision", "new", "--phase", dp, "--support", "chosen", "--decision", "x", "--why-file", "-", "--source-file", "-", input="t")
-s.eq("decision --why-file - --source-file -: exit 2 (stdin is one option's)", r.returncode, 2)
-s.ok("decision --why-file - --source-file -: one line", len(r.stderr.strip().splitlines()) == 1 and "stdin" in r.stderr, repr(r.stderr))
-s.eq("decision: the file holds three rows", len(state.read_rows(os.path.join(dp, "decisions.tsv"))), 3)
+# Two options that both read stdin: stdin is one option's (the check moved here from `decision new`, which is gone; `rounds` has two text options).
+r = helpers.fwx(repo, "rounds", job, "--use-file", "-", "--reset-file", "-", input="t")
+s.eq("rounds --use-file - --reset-file -: exit 2 (stdin is one option's)", r.returncode, 2)
+s.ok("rounds --use-file - --reset-file -: one line", len(r.stderr.strip().splitlines()) == 1 and "stdin" in r.stderr, repr(r.stderr))
+s.eq("rounds: the rows are still two after both", len(rows(job, "round")), 2)
 
 # ---- fwx wave fix --why-file ------------------------------------------------------------------------------------------
 part = phase("05-e")
