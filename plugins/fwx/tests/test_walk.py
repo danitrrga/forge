@@ -35,6 +35,7 @@ line each mutant produced:
   11 unanswered counted:      FAIL: review answers: open item F3 in accepted: accepted ['F1', 'F3']
 The rest of MUTANTS (walk.py's own guards, the rig prefix, the sockets, pw, arm-control, sweep, capacity) each name their FAIL text.
 """
+import base64
 import hashlib
 import json
 import os
@@ -555,19 +556,39 @@ def case_ab_guard(R, S):
         def ab(*args):
             return sc.walk(R, "ab", "--run", rd, "w1", *args)
         sc.clear()
-        for args in (["--cdp", "9222", "snapshot"], ["--cdp=9222", "snapshot"], ["connect", "9222"], ["--profile", "x", "open", sc.url],
-                     ["--auto-connect", "snapshot"], ["--headed", "open", sc.url], ["auth", "login", "x"],
-                     ["--state", "/etc/passwd", "open", sc.url], ["--namespace", "other", "snapshot"],
+        # Leading valued flags (`--timeout 5000 ...`, `--state <path> ...`) shifted the command word out of `head`, and `eval --base64=` / `-b...`
+        # skipped the base64 decoder. Seen red on master 7b560c1 before the fix:
+        #   FAIL: ab guard: --state /tmp/fwx-walk-phase-etm6l4zu/ui-walk/1-1/s.json dashboard: exit: rc 0:
+        #   FAIL: ab guard: --timeout 5000 --headers x read https://evil.example/: exit: rc 1: Unknown command: 5000
+        #   FAIL: ab guard: --timeout 5000 dashboard: exit: rc 1: Unknown command: 5000
+        #   FAIL: ab guard: eval --base64=ZmV0Y2goImh0dHBzOi8vZXZpbC5leGFtcGxlIik=: exit: rc 0:
+        #   FAIL: ab guard: eval -bZmV0Y2goImh0dHBzOi8vZXZpbC5leGFtcGxlIik=: exit: rc 0:
+        #   FAIL: ab guard: a refused call never reached the binary: got [{'prog': 'agent-browser', ...}], want []
+        evil_b64 = base64.b64encode(b'fetch("https://evil.example")').decode()
+        ok_b64 = base64.b64encode(b'1+1').decode()
+        for args in (["--cdp", "9222", "snapshot"], ["--cdp=9222", "snapshot"], ["snapshot", "--cdp", "9222"], ["connect", "9222"],
+                     ["--profile", "x", "open", sc.url], ["--auto-connect", "snapshot"], ["--headed", "open", sc.url], ["auth", "login", "x"],
+                     ["--state", "/etc/passwd", "open", sc.url], ["--state", os.path.join(rd, "s.json"), "dashboard"],
+                     ["--namespace", "other", "snapshot"], ["snapshot", "--namespace", "other"],
                      ["--session", "other", "snapshot"], ["--allowed-domains", "example.test", "snapshot"], ["batch", "open x"],
+                     ["--timeout", "5000", "--headers", "x", "read", "https://evil.example/"], ["--timeout", "5000", "dashboard"],
+                     ["--json", "--timeout", "5000", "read", "https://evil.example/"],
+                     ["--json", "--timeout", "5000", "dashboard"],
+                     ["--json", "--timeout", "5000", "--headers", "x", "read", "https://evil.example/"],
                      ["open", "https://a.example.test"], ["open", "a.example.test/x"], ["goto", "http://evil.example.test"],
                      ["tab", "new", "https://a.example.test"], ["open", "file:///etc/passwd"],
-                     ["eval", "location = 'https://a.example.test/x'"], ["eval", "fetch(`https://a.example.test/x`)"]):
+                     ["eval", "location = 'https://a.example.test/x'"], ["eval", "fetch(`https://a.example.test/x`)"],
+                     ["eval", "--base64=" + evil_b64], ["eval", "-b" + evil_b64]):
             r = ab(*args)
             S.ok("ab guard: %s: exit" % " ".join(args), r.returncode == 2 and "fwx walk ab: refused" in r.stderr, "rc %d: %s" % (r.returncode, r.stderr))
+        r = ab("--json", "--timeout", "5000", "read", "https://evil.example/")
+        S.ok("ab guard: --json --timeout names the leading flag",
+             r.returncode == 2 and "--timeout before the command word is refused" in r.stderr, "rc %d: %s" % (r.returncode, r.stderr))
         S.eq("ab guard: a refused call never reached the binary", sc.calls(), [])
         sc.clear()
         for args in (["snapshot", "-i"], ["open", sc.url + "/x"], ["fill", "@e1", "connect"], ["eval", "1+1"],
-                     ["eval", "fetch('%s/api')" % sc.url], ["--state", os.path.join(rd, "s.json"), "snapshot"]):
+                     ["eval", "fetch('%s/api')" % sc.url], ["eval", "--base64=" + ok_b64], ["eval", "-b" + ok_b64],
+                     ["--state", os.path.join(rd, "s.json"), "snapshot"]):
             sc.clear()
             r = ab(*args)
             calls = sc.calls("agent-browser")
@@ -2872,16 +2893,24 @@ MUTANTS = [
     ("2 guard off inside the prefix", case_run_prefix, 'if a["url"] and answering(a["url"], a["run"], repo):', "if False:",
      "run prefix: an app already answering inside the prefix: exit: got 0, want 2"),
     ("3 refused flags", case_ab_guard, 'REFUSED_FLAGS = ("--cdp", "--auto-connect", "--profile", "--headed")', "REFUSED_FLAGS = ()",
-     "ab guard: --cdp 9222 snapshot: exit"),
+     "ab guard: snapshot --cdp 9222: exit"),
     ("3 refused words", case_ab_guard, 'REFUSED_WORDS = ("connect", "auth", "batch", "chat")', "REFUSED_WORDS = ()", "ab guard: connect 9222: exit"),
     ("3 no idle timeout", case_ab_guard, '"--idle-timeout", IDLE_TIMEOUT, ', "", "ab guard: snapshot -i: carries --idle-timeout"),
     ("3 no font flag", case_ab_guard, '"--args", FONT_ARGS, ', "", "ab guard: snapshot -i: carries --font-render-hinting=none"),
     ("3 open url unchecked", case_ab_guard, "urls = words[at + 1:]", "urls = []", "ab guard: open https://a.example.test: exit"),
     ("3 eval url unchecked", case_ab_guard, "urls += [m for c in code for m in URL_IN_CODE.findall(c)]", "pass",
      "ab guard: eval location = 'https://a.example.test/x': exit"),
+    ("3 leading flag shifts command", case_ab_guard, 'return "%s before the command word is refused: write the command first" % t', "break",
+     "ab guard: --timeout 5000 --headers x read https://evil.example/: exit"),
+    ("3 --state value shifts command", case_ab_guard, 'elif t in ("--enable", "--state"):', 'elif t == "--enable":',
+     "dashboard: exit"),
+    ("3 eval --base64= unchecked", case_ab_guard, 't.split("=", 1)[1] if t.startswith("--base64=") else', 'None if t.startswith("--base64=") else',
+     "ab guard: eval --base64="),
+    ("3 eval -b attached unchecked", case_ab_guard, 't[2:] if t.startswith("-b") and len(t) > 2 else None)', "None)",
+     "ab guard: eval -b"),
     ("3 state anywhere", case_ab_guard, 'if not inside(path, run["run_dir"]):', "if False:", "ab guard: --state /etc/passwd open"),
     ("3 own flags by the caller", case_ab_guard, 'if flag_in(t, OWN_FLAGS) or (pw and flag_in(t, ("-s",))):', "if False:",
-     "ab guard: --namespace other snapshot: exit"),
+     "ab guard: snapshot --namespace other: exit"),
     ("3 caller's AGENT_BROWSER_ kept", case_ab_guard, 'e = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BROWSER_")}',
      "e = dict(os.environ)", "ab guard: AGENT_BROWSER_PROFILE from the caller is dropped"),
     ("4 count without the environment", case_down_count, 'marked = marked or any(e.partition(b"=")[2] == ns.encode() for e in f.read().split(b"\\0"))',

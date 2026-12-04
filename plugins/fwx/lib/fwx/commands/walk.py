@@ -201,6 +201,7 @@ REFUSED_WORDS = ("connect", "auth", "batch", "chat")
 REFUSED_FLAGS = ("--cdp", "--auto-connect", "--profile", "--headed")
 EXTRA_REFUSED_FLAGS = ("-p", "--provider", "--proxy", "--restore", "--session-name", "--extension", "--allow-file-access", "--config", "--browser")
 OWN_FLAGS = ("--namespace", "--session", "--idle-timeout", "--screenshot-dir", "--args", "--allowed-domains", "--init-script", "--executable-path")
+LEAD_FLAGS_OK = ("--json",)  # global flags allowed before the command word (`--state` is also handled, since its value is checked and skipped)
 # Commands that open a window or a listener on the host or reach outside the session, each with the line of `agent-browser --help`:
 # inspect "Open Chrome DevTools for the active page", stream "Start runtime WebSocket streaming for this session" (a port on the host),
 # dashboard "Start the dashboard server (default port: 4848)", mcp "Start an MCP stdio server exposing agent-browser tools",
@@ -608,12 +609,12 @@ def flag_in(tok, names):
 
 
 def positional(args):
-    """The words of a call that are not flags (nor the value of `--enable`, the one flag whose value stands before the URL)."""
+    """The words of a call that are not flags (nor the value of `--enable` or `--state`, whose value stands before another word)."""
     out, skip = [], False
     for t in args:
         if skip:
             skip = False
-        elif t == "--enable":
+        elif t in ("--enable", "--state"):
             skip = True
         elif not t.startswith("-"):
             out.append(t)
@@ -622,13 +623,6 @@ def positional(args):
 
 def refusal(args, run, pw=False):
     """Why a call of `ab` or `pw` is refused, or None. The words are looked for among the first two non-flag words only."""
-    words = positional(args)
-    head = words[:2]
-    if head[:1] and head[0] in REFUSED_COMMANDS:
-        return "`%s` is refused: it opens a window or a listener on the host, or reaches outside the session" % head[0]
-    for w in head:
-        if w in REFUSED_WORDS or (pw and w == "attach"):
-            return "`%s` is refused: the walk only drives the browser it launched, in the run's namespace" % w
     for i, t in enumerate(args):
         if flag_in(t, REFUSED_FLAGS) or flag_in(t, EXTRA_REFUSED_FLAGS):
             return "%s is refused (the walk never reuses a profile or a window, and never connects to another browser)" % t.split("=")[0]
@@ -638,6 +632,22 @@ def refusal(args, run, pw=False):
             path = t.split("=", 1)[1] if "=" in t else (args[i + 1] if i + 1 < len(args) else "")
             if not inside(path, run["run_dir"]):
                 return "--state %s is outside the run's folder %s" % (path, run["run_dir"])
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        t = args[i]
+        if t in LEAD_FLAGS_OK or t.startswith("--state="):
+            i += 1
+        elif t == "--state" and i + 1 < len(args) and not args[i + 1].startswith("-"):
+            i += 2
+        else:
+            return "%s before the command word is refused: write the command first" % t
+    words = positional(args)
+    head = words[:2]
+    if head[:1] and head[0] in REFUSED_COMMANDS:
+        return "`%s` is refused: it opens a window or a listener on the host, or reaches outside the session" % head[0]
+    for w in head:
+        if w in REFUSED_WORDS or (pw and w == "attach"):
+            return "`%s` is refused: the walk only drives the browser it launched, in the run's namespace" % w
     if head[:1] in (["state"], ["state-load"], ["state-save"]) and len(words) >= 2:
         for path in words[1:]:
             if path not in ("load", "save") and not inside(path, run["run_dir"]):
@@ -651,11 +661,14 @@ def refusal(args, run, pw=False):
             return "the code of `eval --stdin` cannot be checked: pass it as an argument"
         code = []
         for i, t in enumerate(args):
-            if t in ("-b", "--base64") and i + 1 < len(args):
+            b64 = (args[i + 1] if t in ("-b", "--base64") and i + 1 < len(args) else
+                   t.split("=", 1)[1] if t.startswith("--base64=") else
+                   t[2:] if t.startswith("-b") and len(t) > 2 else None)
+            if b64 is not None:
                 try:
-                    code.append(base64.b64decode(args[i + 1], validate=True).decode("utf-8", "replace"))
+                    code.append(base64.b64decode(b64, validate=True).decode("utf-8", "replace"))
                 except ValueError:
-                    return "the argument of %s is not base64" % t
+                    return "the argument of %s is not base64" % (t.split("=", 1)[0] if t.startswith("--") else "-b")
             elif not t.startswith("-"):
                 code.append(t)
         urls += [m for c in code for m in URL_IN_CODE.findall(c)]
