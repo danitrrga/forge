@@ -704,11 +704,16 @@ def case_cleanup_live_run(R, S):
     scratch = os.path.join(os.path.realpath(sc.cwd), ".fwx-agent", sc.run, "r1")
     S.eq("live run, setup: scratch for the run", sc.call(R, "scratch", sc.run, "r1").returncode, 0)
     helpers.write(scratch, "report.json", "{}\n")
+    from fwx.execute import run as run_mod
     pid, _ = sc.live()
     folder = os.path.join(sc.common, "fwx", "runs", sc.run)
     os.makedirs(folder)
-    helpers.write(folder, "state.json", json.dumps({"run": sc.run, "state": "active", "pid": pid, "worktrees": [{"path": sc.trees[wt]}]}))
-    r = sc.call(R, "cleanup", "--run", sc.run)
+    helpers.write(folder, "state.json", json.dumps({"run": sc.run, "branch": "phase", "state": "active", "pid": pid, "worktrees": [{"path": sc.trees[wt]}]}))
+    lock = run_mod.lock_branch(sc.repo, "phase")
+    try:
+        r = sc.call(R, "cleanup", "--run", sc.run)
+    finally:
+        lock.close()
     S.eq("live run: exit %s" % r.returncode, r.returncode, 2)
     S.ok("live run: stderr names the run and the pid", sc.run in r.stderr and str(pid) in r.stderr, r.stderr[:200])
     got = "removed" if not exists(sc.trees[wt]) or not exists(scratch) else "kept"
