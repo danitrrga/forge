@@ -1,7 +1,7 @@
 """The ignore block of the framework step: the lines that keep a project's framework documents tracked and what the
 framework generates or creates out of `git status`.
 
-The framework keeps a project's working documents (markdown, tsv and the other files of its layout) under
+The framework keeps a project's working documents (markdown, tsv and the demo pages) under
 <project>/.fwx/. They are the project's memory and must be tracked, but a project's own `*.md` rule ignores every one
 of them, and nothing ignores the worktrees the framework creates under .claude/worktrees/, so the main checkout looks
 dirty and the framework's own "clean tree" checks refuse to run. For a project with `framework: true`, forge/framework.py has this module keep ONE
@@ -12,11 +12,9 @@ negates:
     !/.fwx/**/*.md           the documents; the narrow form keeps a project's own `/.fwx/subprojects/*/private/`
                              ignored (`!/.fwx/**` re-exposed it)
     !/.fwx/**/*.tsv          the project's memory; a `*.tsv` rule, or a `*` allowlist, ignores it
-    !/.fwx/**/*.excalidraw   and the four lines below: the other files plugins/fwx/lib/fwx/layout.py allows (the
-    !/.fwx/**/progress.spec.json   drawings, the progress spec, anything under research/, durable/ and demo/), which a
-    !/.fwx/**/research/**    project's own rule, or a `*` allowlist, ignores too; a folder the project ignores above
-    !/.fwx/**/durable/**     them (`/.fwx/subprojects/*/private/`) stays ignored, since git never looks inside it
-    !/.fwx/**/demo/**
+    !/.fwx/**/demo/**/*.html the demo pages (demo/settled/<name>.html included), the last of what fwx commits
+                             (plugins/fwx/skills/execute/SKILL.md); the walk's demo-state.json, logs and screenshots
+                             stay as the project's rules have them
     /.claude/<plugin>.json   generated; it used to be one claimed line of its own, which the block folds in
     /.claude/worktrees/      where the framework creates its worktrees
     # END FORGE-FWX
