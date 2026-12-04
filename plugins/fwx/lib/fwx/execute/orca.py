@@ -308,7 +308,8 @@ def prepare_worker(main, worktree, role, run, unit):
         raise WaveError("%s is not a worktree" % worktree)
     try:
         # 0600: the copy holds the project's `env`, and a file made with the default mode would be readable by other users.
-        # O_NOFOLLOW closes the race between the realpath check above and open().
+        # O_NOFOLLOW refuses a link at the final component only: the realpath check above refuses a planted link, and a
+        # same-UID process replacing a parent directory between the two is out of scope (it can read the source already).
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
         with open(os.open(dest, flags, 0o600), "w", encoding="utf-8") as f:
             os.fchmod(f.fileno(), 0o600)
