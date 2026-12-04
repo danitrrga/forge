@@ -27,6 +27,11 @@ they asked the pid alone; the live-lock-holder control passed):
   FAIL: stale active + live unrelated pid: wave list --json alive: got [True], want [False]
   FAIL: stale active + live unrelated pid: wave list says dead: stdout='01-alpha-ebe6de1-1 part=01-alpha branch=phase active pid=10830 alive workers=0/0 step=wave 1'
   FAIL: stale active + live unrelated pid: run.holder: got '01-alpha-ebe6de1-1', want 'None'
+An ended run is not running and its branch lock is never probed for it (`wave list` is polled; the probe holds the lock for an instant).
+Red before (on 0064d1e, `running` probed every row whose pid answered):
+  FAIL: ended run, live pid, lock held: wave list --json alive: got [True], want [False]
+  FAIL: ended run, live pid, lock held: wave list says dead: stdout='01-alpha-da914fd-1 part=01-alpha branch=phase done pid=1388193 alive workers=0/0 step=wave 1'
+  FAIL: ended run, live pid: wave list and holder never probe the branch lock: got '2', want '0'
 """
 import json
 import os
@@ -135,6 +140,26 @@ def check_list(wt, run_id, pid, want, label):
     s.eq("%s: run.holder" % label, res.stdout.strip(), run_id if want else "None")
 
 
+def check_ended(wt, run_dir, run_id, pid):
+    """An ended run is not running whatever its pid and its branch's lock say, and `wave list` (the Orca panel polls it) never probes the lock
+    for it: the probe holds LOCK_EX for an instant, and a `wave run` starting on that branch then would fail `lock_branch`."""
+    path = os.path.join(run_dir, "state.json")
+    with open(path, encoding="utf-8") as f:
+        st = json.load(f)
+    st["state"] = "done"
+    helpers.write(run_dir, "state.json", json.dumps(st))
+    got = helpers.fwx(wt, "wave", "list", "--json")
+    rows = [x for x in json.loads(got.stdout)["runs"] if x.get("run") == run_id] if got.returncode == 0 else []
+    s.eq("ended run, live pid, lock held: wave list --json alive", [x.get("alive") for x in rows], [False])
+    plain = helpers.fwx(wt, "wave", "list")
+    s.ok("ended run, live pid, lock held: wave list says dead", ("pid=%d dead " % pid) in plain.stdout, "stdout=%r" % plain.stdout[:300])
+    probe = ("import sys\nsys.path.insert(0, %r)\nfrom fwx.execute import run, cleanup\ncalls = []\n"
+             "cleanup.branch_locked = lambda top, branch: calls.append(branch) or True\n"
+             "run.listing(%r); run.listing_json(%r); run.holder(%r, 'phase')\nprint(len(calls))\n" % (os.path.join(ROOT, "lib"), wt, wt, wt))
+    res = subprocess.run([PY, "-c", probe], cwd=wt, env=helpers.clean_env(), capture_output=True, text=True)
+    s.eq("ended run, live pid: wave list and holder never probe the branch lock", res.stdout.strip(), "0")
+
+
 def case_stale_active_reused_pid():
     """Case 1: stale active state.json naming a live unrelated PID (no branch lock held) blocks neither `wave remove` nor `wave run --resume`."""
     _, wt, head, part, run_id, run_dir = make_scene()
@@ -217,6 +242,7 @@ def case_live_lock_holder():
              "got %r, want substring %r" % (rem.stderr[:300], want_rem))
         s.ok("live lock holder: scratch left untouched", os.path.exists(scratch), scratch)
         check_list(wt, run_id, holder.pid, True, "live lock holder")
+        check_ended(wt, run_dir, run_id, holder.pid)
     finally:
         stop_proc(holder)
 

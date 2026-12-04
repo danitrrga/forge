@@ -123,9 +123,10 @@ lock_path = cleanup.lock_path
 
 
 def running(top, st):
-    """Whether the process of the run state `st` still runs: its pid answers and its branch's lock is held, since a dead run's pid reused by
-    another process holds no lock (`cleanup._refuse_live` decides the same way); a state that names no branch has only its pid."""
-    if not alive(st.get("pid")):
+    """Whether the process of the run state `st` still runs: its state is `active`, its pid answers and its branch's lock is held, since a dead
+    run's pid reused by another process holds no lock (`cleanup._refuse_live` decides the same way); a state that names no branch has only its pid.
+    An ended run is never probed: the probe holds the lock for an instant, and `wave list` is polled while a `wave run` may be starting."""
+    if st.get("state") != "active" or not alive(st.get("pid")):
         return False
     branch = st.get("branch")
     return not (isinstance(branch, str) and branch.strip()) or cleanup.branch_locked(top, branch)
