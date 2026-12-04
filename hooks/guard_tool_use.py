@@ -257,12 +257,16 @@ _WORD = r"[^\s'\"`$()<>*?\[\]{}\\;&|]+"
 ONE_WORD_MESSAGE = re.compile(
     r"^(\s*git\s+commit(?:\s+(?:-[aqsv]+|--(?:amend|no-edit|all|quiet|signoff|allow-empty|verbose)))*"
     r"\s+(?:-m|--message)\s+)(?:%s|'%s'|\"%s\")(?=\s|$)" % (_WORD, _WORD, _WORD))
-# A heredoc body is prose only when the whole line that opens it is one of four idioms,
+# A heredoc body is prose only when the whole line that opens it is one of three idioms,
 # with nothing else on the line: a commit or PR message through `"$(cat <<'EOF'` or
-# `-F - <<'EOF'` (in forge also with a pathspec after the `-`), text fed to grep or rg, or
-# a file written with `cat > path <<'EOF'` that nothing later in the same call runs, reads
-# into a pipe or redirect, or names in a glob (runs_later). A heredoc fed to anything else
-# (`git commit -am x && python3 - <<'EOF'`) is code and stays checked.
+# `-F - <<'EOF'` (in forge also with a pathspec after the `-`), or text fed to grep or rg. What
+# they read is a message or a pattern, never a file the same call can run. A heredoc that WRITES a
+# file (`cat > path <<'EOF'`) is not on the list: its body is matched like any other text. Hiding
+# it unless a later command named the file (runs_later) let through every way of running the file
+# without naming it (a link, a name built at run time, make, npm, pytest: owner decision, option b),
+# so a note that merely mentions a protected name is refused too, and the refusal says to use the
+# Write tool (WRITE_HINT). A heredoc fed to anything else (`git commit -am x && python3 - <<'EOF'`)
+# is code and stays checked.
 # Commands before the idiom stay in the checked text; only the body is blanked. They may
 # not contain a `<` (another heredoc whose body would be swallowed) and must end in && or ;.
 _LEAD = r"^(?P<lead>(?:[^<\n]*?(?:&&|;))?)\s*"
@@ -274,52 +278,19 @@ PROSE_HEREDOC = [
     re.compile(_LEAD + _VERB + _PLAIN + r"\"\$\(cat\s*" + _DELIM),
     re.compile(_LEAD + _VERB + _PLAIN + r"(?:-F|--file)\s*-(?=\s|<)" + _PLAIN + _DELIM),
     re.compile(_LEAD + r"(?:grep|rg)\b" + _PLAIN + _DELIM),
-    re.compile(_LEAD + r"cat\s*>>?\s*(?P<t>[^\s;&|<>`()]+)\s*" + _DELIM),
 ]
-PROSE_EXT = (".md", ".txt", ".rst")
-# What a later command may do to a file a heredoc wrote without running or reading it.
-LEAVES_FILE = {"chmod", "ls", "stat", "ln", "wc", "file", "rm"}
-# What a later command may use to display a prose file (.md/.txt/.rst) without executing it.
-SHOWS_FILE = {"cat", "head", "tail", "less", "grep", "rg", "diff"}
-SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\$\(|<\(")
-# Files a shell runs by itself in every later call, so writing one is running it.
-SHELL_STARTUP = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zshenv",
-                 ".zprofile", ".zlogin", "config.fish", ".envrc"}
-
-
-def _consumes_prose_file(words):
-    """True when words is git add, git commit/tag with -F/--file, or gh pr/issue with --body-file."""
-    if words[0] == "git":
-        sub = git_subcommand(words[1:])[1]
-        if sub[:1] == ["add"]:
-            return True
-        if sub[:1] in (["commit"], ["tag"]):
-            return any(a in ("-F", "--file") or a.startswith(("-F", "--file=")) for a in sub[1:])
-    if words[0] == "gh" and words[1:2] in (["pr"], ["issue"]):
-        return any(a == "--body-file" or a.startswith("--body-file=") for a in words[2:])
-    return False
-
-
-def runs_later(target, rest):
-    """True when a command after the heredoc may run or read the file it wrote: it names the
-    file, or holds a glob that might, and is not in LEAVES_FILE, git add, a message-file
-    consumer (git commit|tag -F, gh pr|issue --body-file), or a plain viewer of a .md/.txt/.rst
-    file with no pipe, redirect or substitution."""
-    name = os.path.basename(target.strip("'\""))
-    if name in SHELL_STARTUP:
-        return True
-    prose = name.lower().endswith(PROSE_EXT)
-    for seg in SEGMENT_SPLIT.split("\n".join(rest)):
-        words = strip_prefix(split_words(seg) or [])
-        if words and (words[0] in LEAVES_FILE or _consumes_prose_file(words)):
-            continue
-        if prose and words and words[0] in SHOWS_FILE and not SHOWS_PIPE_OR_REDIRECT.search(seg):
-            if not (words[0] == "rg" and any(a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")) for a in words[1:])):
-                continue
-        if not name or name in seg or GLOB.search(seg):
-            return True
-    return False
 PROSE_SEP = re.compile(r"&&|\|\||[;&|\n]")
+# The line that opens a heredoc, and what makes it a file-writing one: a redirect or tee on that line.
+HEREDOC_LINE = re.compile(r"^.*?(?<!<)<<(?!<)-?\s*['\"\\]?\w.*$", re.M)
+FILE_WRITE_ON_LINE = re.compile(r">|\btee\b")
+WRITE_HINT = (" If this heredoc only writes a document that mentions it, write the file with "
+              "the Write tool instead of a heredoc.")
+
+
+def writes_file_heredoc(cmd):
+    """True when cmd opens a heredoc on a line that also writes a file (`cat > f <<'EOF'`, `tee f <<EOF`,
+    `cat <<EOF > f`): the refusal of such a command says to use the Write tool."""
+    return any(FILE_WRITE_ON_LINE.search(m.group().replace("<<", " ", 1)) for m in HEREDOC_LINE.finditer(cmd))
 
 
 def _prose_heredocs(cmd):
@@ -344,8 +315,6 @@ def _prose_heredocs(cmd):
         end = next((j for j in range(i, len(lines))
                     if lines[j].strip() == delim or lines[j].strip().startswith(delim + ")")), None)
         if end is None:
-            continue
-        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):
             continue
         for body in lines[i:end]:
             # An unquoted delimiter still expands $(...) and backticks in the body.
@@ -3082,8 +3051,13 @@ def file_tool_paths(path):
     return list(dict.fromkeys(p.lower().replace("\\", "/") for p in spellings))
 
 
+# Appended to every refusal of the call in hand: WRITE_HINT when it opens a file-writing heredoc, set per call
+# in guard_main (and reset there, so an in-process run never carries it into the next call).
+DENY_NOTE = [""]
+
+
 def deny(reason):
-    sys.stderr.write("guard_tool_use: BLOCKED - %s\n" % reason)
+    sys.stderr.write("guard_tool_use: BLOCKED - %s%s\n" % (reason, DENY_NOTE[0]))
     sys.exit(2)
 
 
@@ -3145,9 +3119,12 @@ def guard_main(args):
         CWD[0] = payload["cwd"]
 
     # 1. Shell commands
+    DENY_NOTE[0] = ""
     if tool in SHELL_TOOLS:
         cmd = str(ti.get("command") or "")
         if cmd:
+            if writes_file_heredoc(cmd):
+                DENY_NOTE[0] = WRITE_HINT
             low = cmd.lower()
             pcmd = strip_prose(cmd)
             for pat, reason in DANGEROUS_SHELL:

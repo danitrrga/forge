@@ -168,8 +168,6 @@ MUTANTS = {
         ("tuple(strip_prefix(words)[:2]) in PROSE_BEARING:", "True:"),
     "prose split ignores pipes (gh pr list | sh -c '...' passes)":
         ('PROSE_SEP = re.compile(r"&&|\\|\\||[;&|\\n]")', 'PROSE_SEP = re.compile(r"&&|\\|\\||[;\\n]")'),
-    "script heredocs treated as prose (cat > run.sh <<EOF passes)":
-        (r'r"cat\s*>>?\s*(?P<t>[^\s;&|<>`()]+)\s*" + _DELIM', r'r"cat\s*>>?\s*[^\s;&|<>`()]+\s*" + _DELIM'),
     "unquoted prose heredocs lose their substitutions":
         ('            if not quoted and ("$(" in body', '            if False and ("$(" in body'),
     "a prose heredoc line may carry another command before the idiom":
@@ -451,18 +449,13 @@ MUTANTS = {
         ("        if seg in headers or (quiet", "        if False or (quiet"),
     "8c. if is not a prefix (over-block)":
         ('"else", "if", "elif", "while"', '"else", "while"'),
-    "8e. a file heredoc blanked even when the same call runs it":
-        ('        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):\n            continue\n', ""),
-    "8e. a later glob cannot run the written file":
-        ("        if not name or name in seg or GLOB.search(seg):", "        if not name or name in seg:"),
-    "8e. every later command leaves the written file alone":
-        ("        if words and (words[0] in LEAVES_FILE or", "        if words and (True or"),
-    "8e. git add reads the written file back (over-block)":
-        ('        if sub[:1] == ["add"]:\n            return True\n', '        if False:\n            return True\n'),
+    # Owner decision (option b): a file-writing heredoc's body is matched like any other text. The mutants of
+    # runs_later, LEAVES_FILE, SHOWS_FILE and SHELL_STARTUP went with that code; this one puts the blanking back
+    # (the idiom as it stood), and FORGE_BLOCK 42's five same-call bypasses must kill it.
+    "8e. a file-writing heredoc's body is blanked again (same-call bypass)":
+        ('PROSE_HEREDOC = [\n', 'PROSE_HEREDOC = [\n    re.compile(_LEAD + r"cat\\s*>>?\\s*(?P<t>[^\\s;&|<>`()]+)\\s*" + _DELIM),\n'),
     "8e. text fed to grep is code (over-block)":
         ('    re.compile(_LEAD + r"(?:grep|rg)\\b" + _PLAIN + _DELIM),\n', ""),
-    "8e. a file of any kind is code (over-block)":
-        ('    re.compile(_LEAD + r"cat\\s*>>?\\s*(?P<t>[^\\s;&|<>`()]+)\\s*" + _DELIM),\n', ""),
     "8e. a pathspec after -F - makes the message code (over-block)":
         ('r"(?:-F|--file)\\s*-(?=\\s|<)" + _PLAIN + _DELIM', 'r"(?:-F|--file)\\s*-\\s*" + _DELIM'),
     "8f. a `>` in quotes is text even where quoted text runs as shell":
@@ -476,8 +469,6 @@ MUTANTS = {
         ('(words[0] == "printf" and not any(\n        w.startswith("-v") for w in words[1:]))', 'words[0] == "printf"'),
     "8g. an interpreter's spawn does not run quoted text":
         ("|exec\\w*|spawn\\w*|system|popen|subprocess|child_process|", "|exec|"),
-    "8g. a shell startup file is not run by later calls":
-        ("    if name in SHELL_STARTUP:\n        return True\n", ""),
     "9. a tool_name that is not a string crashes the guard":
         ("    if not tool or not isinstance(tool, str):", "    if not tool:"),
     "9. a one-word commit message is never prose (git commit -m .env refused)":
@@ -1002,11 +993,6 @@ MUTANTS = {
     "fp: a substitution inside double quotes reads nothing":
         ("        if seg[a] == '\"':\n", "        if False:\n"),
     # PR-S1 security council fixes (C1, C2, H1, H2, H4).
-    "SHOWS_FILE ignores pipes and redirects":
-        ("and not SHOWS_PIPE_OR_REDIRECT.search(seg):", "and True:"),
-    "prose-extension heredoc never checked by runs_later":
-        ('        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):',
-         '        if m.groupdict().get("t") and not m.group("t").lower().endswith(PROSE_EXT) and runs_later(m.group("t"), lines[end + 1:]):'),
     "PY heredoc blanked whatever its command word":
         ("        if not _is_python_cmd(text, m):\n            continue\n", ""),
     "inert_command ignores substitutions":
@@ -1015,10 +1001,6 @@ MUTANTS = {
         ("    if _reads_file_list(cmd, args):\n        return False\n", ""),
     "git global -c/--config-env not read":
         ('                if any(o.startswith(("core.hookspath", "-ccore.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
-    "SHOWS_PIPE_OR_REDIRECT ignores process substitution":
-        ('SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(|<\\(")', 'SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(")'),
-    "SHOWS_FILE allows rg --pre":
-        ('            if not (words[0] == "rg" and any(a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")) for a in words[1:])):', '            if True:'),
     "PY_HEREDOC gap crosses (":
         ('r"[^;&|<>`(\\n])*?', 'r"[^;&|<>`\\n])*?'),
     "PY_RUNNERS accepts any launched program":
