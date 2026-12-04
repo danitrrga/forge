@@ -24,7 +24,6 @@ used with the author's permission.
 
 forge, the engine that installs this plugin, commits 2c95776, 59597b2 and 582258b (MIT when copied; forge and this folder are one
 repository under Apache-2.0 since the import).
-  githooks/commit-msg, githooks/pre-commit, githooks/pre-push   from githooks/ @2c95776
   tests/helpers.py                                              from tests/sandbox.py @2c95776
   lib/fwx/config.py (main_checkout)                             from forge/publish.py @59597b2
   tests/test_readme.py                                          from tests/test_readme.py @582258b

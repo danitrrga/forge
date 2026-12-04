@@ -183,8 +183,5 @@ every agent of a part is an Orca worker, and refuses with a line that says so wh
 ## Contributing
 
 Work happens in forge's repository, and forge's hooks (`git config core.hooksPath githooks` at its root) run its
-personal-data guard, `forge lint`, over every commit, message and push, this folder included. The three hooks
-in this folder's `githooks/` are the form for a checkout that has only this folder: they call the same guard and find
-forge through `FORGE_ROOT` (the forge checkout) or, failing that, `forge` on `PATH`; with neither they refuse; forge's
-own hooks are the ones in force in a forge checkout. Tests are plain scripts, run with `python3 bin/forge test fwx` from forge's top level
+personal-data guard, `forge lint`, over every commit, message and push, this folder included. Tests are plain scripts, run with `python3 bin/forge test fwx` from forge's top level
 (`forge test` with no group leaves them out and says so; CI runs the group as the `fwx` job of forge's `checks.yml`).

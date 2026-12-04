@@ -20,13 +20,12 @@ The lines, always all of them (`none` when empty):
   tried: one entry per fix round the runs spent (`<used>/<cap>: <why>`), `none` when no round ran
   protected: the protected paths the part's final merge changed, `none` when it changed none
 The facts of a run are `integrate._kept`'s: the same ones `fwx wave --run R --json` has. Imports the standard library, fwx.config,
-fwx.state, fwx.plan_step, fwx.core.rounds and execute.integrate.
+fwx.state, fwx.plan_step and execute.integrate.
 """
 import os
 import re
 
 from fwx import config, plan_step, state
-from fwx.core import rounds
 from fwx.execute import integrate
 from fwx.execute.base import WaveError
 

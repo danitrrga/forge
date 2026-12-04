@@ -5,8 +5,7 @@ stderr naming the new one (`forge check-public: now 'forge lint'`), and runs not
 `forge --help` lists the new names and not the old.
 
 What each new name does is checked where it always was, under the new name: tests/test_fresh_install.py (new),
-tests/test_launch.py (start), tests/test_publish.py and plugins/fwx/tests/test_githooks.py (lint, and the three
-githooks that call it).
+tests/test_launch.py (start), and tests/test_publish.py (lint, and the three githooks that call it).
 
 Written first, run on master (the old names only): 18 FAIL lines, among them "help lists the new names: missing: got
 ['lint', 'new', 'start'], want []", "help still lists the old names: got ['add', 'check-public', 'launch'], want []",

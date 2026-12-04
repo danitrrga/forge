@@ -377,30 +377,6 @@ def cap(cfg, role, unattended=False):
     return caps[kind]
 
 
-def caps(cfg):
-    """Every number of the cap, each checked: `(supervised, unattended, {role: n})`, for the text the agents are given. The same
-    errors as `cap`, for any of the keys."""
-    source = cfg.get("_source")
-    lim = cfg.get("limits")
-    if not isinstance(lim, dict):
-        raise _bad(source, "limits is %r, not a table" % (lim,))
-    default = lim.get("default_cap")
-    if not isinstance(default, dict):
-        raise _bad(source, "limits.default_cap is %r, not {supervised: N, unattended: N}" % (default,))
-    for kind in ("supervised", "unattended"):
-        if not _count(default.get(kind)):
-            raise _bad(source, "limits.default_cap.%s is %r, not a positive whole number" % (kind, default.get(kind)))
-    per = lim.get("per_project")
-    if not isinstance(per, dict):
-        raise _bad(source, "limits.per_project is %r, not a table of role to a positive whole number" % (per,))
-    for role, n in per.items():
-        if role not in ROLES:
-            raise _bad(source, "limits.per_project has the unknown role %r (roles: %s)" % (role, ", ".join(ROLES)))
-        if not _count(n):
-            raise _bad(source, "limits.per_project.%s is %r, not a positive whole number" % (role, n))
-    return default["supervised"], default["unattended"], dict(per)
-
-
 def _labels(cfg):
     labels = (cfg.get("linear") or {}).get("labels", {})
     source = cfg.get("_source")

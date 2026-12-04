@@ -88,10 +88,6 @@ def _seconds(name, default):
         return default
 
 
-class Refused(WaveError):
-    """Something that must stop the run before any worker starts (exit 2)."""
-
-
 class Fenced(Exception):
     """The run's sender terminal is gone: Orca would refuse the next `worker-start` with `consumer_fenced`. The run stops where it is, as a killed one does
     (its state stays `active`, its workers are left), and `--resume` makes a new terminal and a new Orca run."""
@@ -824,7 +820,7 @@ def spawn_state(args, top, branch, flags):
 
 
 def drive(args, top, flags, state=None):
-    """(status, why, result line): the run end to end. `state` is a resumed run's; a refusal before any worker is `Refused` (exit 2)."""
+    """(status, why, result line): the run end to end. `state` is a resumed run's."""
     folder = os.path.join(runs_folder(top), args["run"])
     os.makedirs(folder, exist_ok=True)
     st = state or spawn_state(args, top, args["branch"], flags)

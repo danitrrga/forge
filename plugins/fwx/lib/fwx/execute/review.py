@@ -27,14 +27,14 @@ untracked), and it counts nothing towards the threshold.
 
 State is read from the run's own recorded calls (`steps`, oldest first), never from variables of a running script: the pass, its items, and the
 misses of each unit (a unit's name holds its pass, so a miss of one pass never counts in the next). Only a `report.json` inside the folder
-`fwx scratch new <run> <unit>` makes is read. Imports the standard library, fwx.config, fwx.plan, fwx.plan_step, fwx.state and execute.base,
+`fwx scratch new <run> <unit>` makes is read. Imports the standard library, fwx.config, fwx.plan, fwx.state and execute.base,
 brief, integrate, prepare and report.
 """
 import json
 import os
 import re
 
-from fwx import config, plan, plan_step, state
+from fwx import config, plan, state
 from fwx.core import evidence
 from fwx.execute import brief, integrate, prepare
 from fwx.execute.base import WaveError, git, out, toplevel
