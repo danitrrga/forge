@@ -6,7 +6,7 @@ of tests/test_command_grammar.py refuse their old names, and runs nothing. `forg
 refuses (exit 1, the known names) and runs no generator: a misspelled name must never fall through to "everything".
 `cmd_sync` still hands `--project NAME` to the generators of scripts/sync/ (they are machine scripts, not commands).
 
-The world is test_journal's: W/forge (an engine-only copy), W/home, W/projects/toy-a and toy-b, every integration off.
+The world: W/forge (an engine-only copy), W/home, W/projects/toy-a and toy-b, every integration off.
 GRAMMAR_DUMP=DIR also writes the dry-runs of `forge sync` and `forge doctor` there, the world's path masked as W, so a run
 on the base and a run after can be compared with `cmp` (the dry-runs must not change).
 

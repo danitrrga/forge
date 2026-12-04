@@ -5,7 +5,7 @@ A command is a name of the grammar (tool, object, verb: `fwx phase new`); lib/fw
 of lib/fwx/commands/ runs it, what its help line is, and what each old name is now called. An old name is refused with one line
 that names the new one. An object alone runs its default verb where the table gives it one (`fwx wave`, `fwx linear`).
 
-Dispatch imports only the module asked for, never its neighbours: `fwx statusline` has to finish in under 100 ms, and a
+Dispatch imports only the module asked for, never its neighbours: a
 neighbour that fails to import must not break the command that was asked. The listing reads the table and imports nothing.
 """
 import importlib

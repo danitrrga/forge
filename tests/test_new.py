@@ -1361,7 +1361,9 @@ def a_registration_as_master(w, master_cli):
     mw = World("master", projects_dir=False)  # the base world: master's cli.py, and a forge.json with no projects_dir
     try:
         with open(os.path.join(mw.root, "forge", "cli.py"), "w", encoding="utf-8") as fh:
-            fh.write(master_cli)
+            # lib.journal is gone (forge log with it): the base cli.py would call it, and the journal is not what is compared here.
+            # Red without this: the base side exits 1 with `AttributeError: module 'forge.lib' has no attribute 'journal'` (7 FAIL lines).
+            fh.write(master_cli.replace("    lib.journal(lines, cmd, step)\n", ""))
         runs_m, man_m = registration_run(mw)
         runs_w, man_w = registration_run(w)
         fm = read_json(mw.path("config", "forge.json"))
@@ -1376,7 +1378,7 @@ def a_registration_as_master(w, master_cli):
         if k.startswith(os.path.join("forge", "forge") + os.sep) or k.startswith(os.path.join("forge", "tests") + os.sep):
             continue  # the engine copies: forge/cli.py is what differs between the two worlds
         if k == os.path.join("forge", "config", "forge.json") or k.startswith(os.path.join("home", ".local", "state", "forge")):
-            continue  # forge.json differs by design (projects_dir); the journal and owned.json hold timestamps and each world's own paths
+            continue  # forge.json differs by design (projects_dir); owned.json holds timestamps and each world's own paths
         if man_m.get(k) != man_w.get(k):
             bad.append("`forge new PATH` differs from master: file %s" % k)
     fw = read_json(w.path("config", "forge.json"))

@@ -10,7 +10,6 @@ moved into forge with its history, so forge's pull requests review it; forge's R
 ```
 python3 bin/fwx help    # lists the commands
 python3 bin/fwx model executor normal    # the model for a role and size
-python3 bin/fwx statusline    # the status-bar line
 python3 bin/fwx phase new <slug>    # the next phase folder, the session bound to it; `phase list` shows them, `phase remove <dir>` deletes one whose discuss was cancelled; `session attach <phase dir>` binds the session to one
 python3 bin/fwx subphase new <phase dir> <slug>    # the next subphase folder of a phase
 python3 bin/fwx milestone new [vN]    # the next milestone of a scope
@@ -20,7 +19,6 @@ python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>
 python3 bin/fwx plan lint <dir>    # the structure of a phase's plan.md (and each subphase's), premortem.md and postmortem.md; exit 1 on an error; --json
 python3 bin/fwx discuss --json    # what the discuss opens with: the configuration, the phases, the models and what waits in Linear; read-only
 python3 bin/fwx linear list --label factory --json    # the project's Linear issues; needs LINEAR_API_KEY
-python3 bin/fwx project state --json    # open PRs, the default branch's CI and open Linear issues; a section without `gh` login or LINEAR_API_KEY is `{"not_run": ...}`, exit 77
 python3 bin/fwx decide --facts <file>    # the merge decision for the facts of a PR: merge, handover or pending, with the rule behind each reason
 python3 bin/fwx wave run --part-dir <dir> --plane session --branch <phase branch>    # runs a whole part: validates it and checks its base, then every wave, the gate and the review, each agent an Orca worker; prints `run <R> <done|failed|needs-owner>: <why>` and exits 0, 1 or 3 (before any worker: 1 a red base, 77 a base check out of time, 2 a refusal); `--fix F`, `--revert IDS`, `--from gate` and `--resume R` take a correction, a revert, the gate again and a cut run up; `--orchestrator orca_session_id:<uuid>` (the chat that starts the run; session plane only) sends that chat each worker's question and one status line per wave and at the end, and `orca orchestration send --to dispatch:<D>` answers the worker; `wave list` shows the runs
 python3 bin/fwx wave new --part-dir <dir> --plane session --branch <phase branch>    # only the validation and the base checks of `wave run`, printing the part's args; `wave merge`, `wave fix`, `wave revert`, `wave remove`, `wave report`, `wave review` and `wave findings` are the steps `wave run` makes, each recorded in the run's files, `wave` alone says whether the gate passed; `wave setup [--force]` runs the project's `worktree_setup` in the current worktree (exit 1: it failed)
@@ -32,7 +30,6 @@ python3 bin/fwx control new --run <run dir> --screen <url>    # plants the contr
 python3 bin/fwx review new --run <run dir> --fixed <file>    # builds the review page of the fixes; `review read --run <run dir> <file>` sorts the owner's answers
 python3 bin/fwx walk selftest [--json]    # proves the walk environment works, on the host or inside an image: `walk start`, the app answers 200, `agent-browser` opens it with the demo session (only an app that declares `app_run.login` has one), a non-blank capture, `walk stop` leaves 0 processes; exit 0 all pass, 1 a check failed, 2 NOT RUN, NOT ARMED
 python3 bin/fwx walk capture --run <run dir> [--screens JSON] [--out DIR]    # one 1440-wide capture per walked screen, through `walk ab` and its guards, no model; one line each, exit 1 naming the missing ones
-python3 bin/fwx migrate-gsd plan [--json]    # what converting a GSD .planning/ to .fwx/ would keep, purge and move; read-only. `apply` (in a worktree, own branch) does it, staged, with its checks and a rollback; `refs --base SHA [--rewrite F...] [--prefix F...]` lists and fixes the references; `leftovers [--apply]` moves the ignored files after the merge
 ```
 
 Free text (a reason) goes in with the `-file` twin of its option, which reads a file or, for `-`, stdin: `--why-file`, `--use-file`, `--reset-file`. Pasted into a double-quoted `--why "..."`, a backtick or `$(...)` in the text is run by the shell; from a file it is not. Give the option or its twin, not both (exit 2); the text is used as it is, less one trailing newline.

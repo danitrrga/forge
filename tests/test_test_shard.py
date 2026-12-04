@@ -210,7 +210,7 @@ ok("no group, the empty shard is a FAIL line", "FAIL  shard 9/9" in r.stdout, r.
 r = forge(grepo, "fwx", "--shard", "1/3", "--expect-not-run", "tests/test_g.py")
 eq("group, --expect-not-run names a file of another shard: it is a known file, not a typo: exit 0", r.returncode, 0)
 
-# ---- the real fwx suite: its 12 slowest files are dealt four to each of 3 shards -------------------------------------------------------
+# ---- the real fwx suite: its 11 slowest files are dealt round-robin to the 3 shards (four, four, three; twelve before one of them left with its command) -------------------------------------------------------
 # The deal is by bytes unless the slow files are pinned first. A CI run printed every file's seconds: with the old three-file
 # FWX_SLOW_FIRST shard 1/3 took 773 s, shard 2/3 583 s (test_wave_run 272 s + test_ui_walk_workflow 94 s) and shard 3/3 169 s.
 # Seen failing on the code before the change (FWX_SLOW_FIRST of three files), the exact FAIL lines:
@@ -222,7 +222,7 @@ fwx_root = os.path.join(FORGE, "plugins", "fwx")
 fwx_files = testgroup.test_files(fwx_root, env())
 slow = tuple(getattr(testgroup, "FWX_SLOW_FIRST", ()))
 WANT_HEAVY3 = ("tests/test_wave_run.py", "tests/test_walk.py", "tests/test_wave_review.py")
-ok("FWX_SLOW_FIRST names the 12 slowest fwx files", len(slow) == 12, repr(len(slow)))
+ok("FWX_SLOW_FIRST names the 11 slowest fwx files", len(slow) == 11, repr(len(slow)))
 ok("every FWX_SLOW_FIRST name is a tracked fwx test (a renamed file would leave the list stale)", all(f in fwx_files for f in slow), repr(slow))
 deal = testgroup.start_order(fwx_files, fwx_root) if hasattr(testgroup, "start_order") else sorted(
     fwx_files, key=lambda f: (-os.path.getsize(os.path.join(fwx_root, f)), f))
@@ -231,7 +231,7 @@ eq("the three heaviest fwx files are in three different shards of 3", sorted(hom
 ok("test_wave_run.py and test_ui_walk_workflow.py are in different shards of 3", home.get("tests/test_wave_run.py") is not None
    and home.get("tests/test_wave_run.py") != home.get("tests/test_ui_walk_workflow.py"),
    "test_wave_run in shard %s, test_ui_walk_workflow in shard %s" % (home.get("tests/test_wave_run.py"), home.get("tests/test_ui_walk_workflow.py")))
-eq("the 12 FWX_SLOW_FIRST files split [4, 4, 4] across the 3 shards", [sum(1 for f in take_shard(deal, (i, 3)) if f in slow) for i in (1, 2, 3)], [4, 4, 4])
+eq("the 11 FWX_SLOW_FIRST files split [4, 4, 3] across the 3 shards", [sum(1 for f in take_shard(deal, (i, 3)) if f in slow) for i in (1, 2, 3)], [4, 4, 3])
 eq("the fwx shards of 3 together are every file, once", sorted(f for i in (1, 2, 3) for f in take_shard(deal, (i, 3))), sorted(fwx_files))
 
 # ---- a shard that holds only declared files, and one with an undeclared exit 77 --------------------------------------------------------

@@ -3,7 +3,7 @@
 The commands, their flags and the choices of a flag are read from the parser (cli.build_parser), so a new flag completes without
 touching this file. Names that change are asked of `forge` at every tab, never stored in the script:
 
-    forge list --names        the projects                        (forge config, list, sync, doctor, metrics, log, uninstall)
+    forge list --names        the projects                        (forge config, list, sync, doctor, metrics, uninstall)
     forge list @ --names      this directory's profiles, after @  (forge start, switch, run, list, config; and `claude @`)
     forge config --names      the values of --on and --off        (skill:NAME, set:NAME, server:NAME, option:NAME)
 
@@ -16,7 +16,7 @@ import argparse
 import sys
 
 SHELLS = ("fish", "zsh", "bash")
-PROJECT_COMMANDS = ("sync", "doctor", "metrics", "log", "uninstall", "list", "config")  # their argument is a project's name
+PROJECT_COMMANDS = ("sync", "doctor", "metrics", "uninstall", "list", "config")  # their argument is a project's name
 PROFILE_COMMANDS = ("start", "switch", "run", "list", "config")  # an argument that starts with @ is a profile of this directory's project
 FIRST_PROFILE = ("start", "switch", "run")  # their first argument is a profile: offered without typing the @
 VALUE_FLAGS = {"config": ("--on", "--off")}  # their values are `forge config --names`

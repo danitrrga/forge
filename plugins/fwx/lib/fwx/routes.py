@@ -16,13 +16,11 @@ A row is (new name, old name, module, handler arguments, help):
 ROWS = [
     # one word
     ("model", None, "model", [], "the model for a role and size: <role> <size>"),
-    ("statusline", None, "statusline", [], "the status-bar line"),
     ("rounds", None, "rounds", [], "count a job's implement-verify rounds against the cap: <dir> [--use MOTIVE | --reset MOTIVE] (or --use-file, --reset-file: PATH, - for stdin)"),
     ("stage", None, "stage", [], "change the stage of a phase or a job, only where data/stages.json allows it: <dir> <stage> [--why TEXT | --why-file PATH]"),
     ("decide", None, "decide", [], "the merge decision for the facts of a PR: --facts FILE"),
     ("verify", None, "verify", [], "run the project's checks on a clean tree at the exact commit and record the evidence: [--json] [--pr N] [--dir PATH]"),
     ("discuss", "discuss start", "discuss", ["start"], "what the discuss opens with, as one JSON: [--json] [--phase PHASE_DIR]"),
-    ("migrate-gsd", None, "migrate_gsd", [], "convert a project's GSD `.planning/` to `.fwx/`: plan|refs|apply|leftovers [...]"),
     # the session, the phases, the milestones and the files of the state
     ("session", "state resolve", "state", ["resolve"], "which phase the session is in, binding it when exactly one is open: [--json] [--session ID]"),
     ("session attach", "state use", "state", ["use"], "bind the session to a phase folder, a subproject or the root"),
@@ -42,7 +40,6 @@ ROWS = [
     ("linear comment", None, "linear", ["comment"], "comment on an issue, the body on stdin: ISSUE --kind K"),
     ("linear label", None, "linear", ["label"], "add and remove neutral labels: ISSUE +L -L ..."),
     # a project's GitHub and Linear state
-    ("project state", None, "project_state", [], "open PRs, default-branch CI and open Linear issues of this project: [--json]"),
     # the waves of a part and the checkout an agent writes in
     ("wave", "wave summary", "wave", ["summary"], "did a run's gate pass (the default of `wave`): --run R [--part-dir D]; --part-dir D --facts: what a finished part left"),
     ("wave new", "wave prepare", "wave", ["prepare"], "prepare a part for `execute`: --part-dir D --plane session|factory --branch W [...]"),
@@ -79,7 +76,12 @@ OLD_EXTRA = {("test",): "'forge test fwx'"}
 # A command that is gone with no new name: the words that name it, and the one line that says where its job went. Refused like an old
 # name (exit 2, one line, `fwx <words>: <text>`), so an agent that still calls it learns what to do instead.
 _DECISIONS_NOW = "gone: a phase's decisions are lines of `## Decisions` in its context.md, and an ADR is a file in .fwx/adr/"
-GONE = {("decision",): _DECISIONS_NOW, ("state", "decision"): _DECISIONS_NOW}
+GONE = {
+    ("decision",): _DECISIONS_NOW,
+    ("state", "decision"): _DECISIONS_NOW,
+    ("project", "state"): "gone: use `gh pr list --json number,title,headRefName,statusCheckRollup` (open PRs and their checks), "
+                          "`gh run list --branch <default> --limit 1` (the default branch's CI) and the tracker's own tool (open issues)",
+}
 # Options that come before the verb and take a value: `fwx linear --project NAME list`.
 LEADING = {"linear": ("--project",)}
 # The verb that `fwx OBJECT` alone runs, for an object whose default is one of its verbs (an object with a row of its own, such as

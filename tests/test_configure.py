@@ -837,7 +837,7 @@ def case_p():
                 src, dst = (g.replace("@S@", w.root) for g in m.groups())
                 check("p: restore: the saved copy holds what forge.json held", os.path.isfile(src) and read_text(src) == before["forge.json"],
                       "saved copy %s" % src)
-                check("p: restore: the saved copy is where the journal is", os.path.dirname(src) == os.path.join(w.home, ".local", "state", "forge"), src)
+                check("p: restore: the saved copy is in forge's state folder", os.path.dirname(src) == os.path.join(w.home, ".local", "state", "forge"), src)
                 with open(src, encoding="utf-8") as fin, open(dst, "w", encoding="utf-8") as fout:  # the command it prints, done
                     fout.write(fin.read())
                 check("p: restore: the printed command puts forge.json back", w.forge_text() == before["forge.json"], "differ")

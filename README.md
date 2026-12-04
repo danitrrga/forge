@@ -145,8 +145,7 @@ source in a `referent:` line.
 - **Built, on the default branch:** the discuss skill, the premortem and execute commands, and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
   (a part's waves of executors in worktrees, each agent an Orca worker, up to three fix rounds per job, the gate, reviewers, the verifier, the
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
-  client and the `factory-issue` skill that offers work to the factory; the merge decision; the statusline
-  command; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); the UI walk
+  client and the `factory-issue` skill that offers work to the factory; the merge decision; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); the UI walk
   (`plugins/fwx/workflows/ui-walk.js`, `fwx walk`), parked; and forge's
   framework step that installs all of it. No real session has closed yet.
 - **Retired:** MemPalace, a memory store that was tried and removed. The code projects keep claude-mem-lite, and Hindsight
@@ -331,7 +330,6 @@ forge new PATH|NAME|@NAME [--stack S] [--profiles A,B] [--sets S] [--skills a,b]
 forge sync [NAME | --all] [--apply]                         what would change (or change it), per project
 forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
-forge log [--since DATE] [NAME]                             the journal of what sync --apply and session start wrote
 forge test [fwx] [--mutants]                                every tracked test_*.py but plugins/fwx's, up to 4 at once at nice 19 (--jobs N; 1 is serial); `fwx`: that suite alone (--jobs N, --expect-not-run P,..)
 forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise
 forge start NAME [ARGS...]                                  claude started with the environment a launcher of config/forge.json declares
