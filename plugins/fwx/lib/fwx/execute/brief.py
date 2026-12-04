@@ -31,7 +31,6 @@ FIELDS = ("GOAL", "SCOPE", "CONTEXT", "ACCEPTANCE", "VERIFY", "TIMEBOX", "FORBID
 TIMEBOX = {"small": 20, "normal": 40, "big": 60}
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")  # what may name a file: a task id, a finding id, a run
 FIX = "_fix"
-FIX_UNIT = "fix"  # the fixer's scratch folder and report: a task may be called `fix`, but never in the fixer's worktree
 TESTS_OF_FINDINGS = "the test files that cover each finding, new or existing"
 NO_TEST = "none: a UI task carries no test; the owner walks it"
 SEVERITY = ("low", "medium", "high")

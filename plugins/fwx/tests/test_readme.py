@@ -10,8 +10,7 @@ Checked, for the real README and for edited copies in a toy repo:
     lib/fwx/commands/);
   - every path in backticks that starts with a repo prefix exists (a placeholder such as <name> or * cuts it
     there: the directory before it must exist);
-  - every UPPER_CASE name in backticks is assigned in a .py of lib/ or bin/, or read by a script of githooks/
-    (an environment variable the hooks take, which no Python assigns);
+  - every UPPER_CASE name in backticks (any `A_B` name, or a single word of 5+ letters other than `NOTICE`) is assigned in a .py of lib/ or bin/;
   - reading zero paths or zero constants is a failure;
   - `## Configuration` names every key of `DEFAULTS` (read from the `lib/fwx/config.py` of the repo under test) and every key
     of its `project` table, each as a backticked name (`key`, `key.sub` or `parent.key`), and carries the phrases that say how
@@ -63,7 +62,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 
-PREFIXES = ("bin/", "lib/", "tests/", "githooks/", "scripts/", ".github/", ".claude-plugin/")
+PREFIXES = ("bin/", "lib/", "tests/", "scripts/", ".github/", ".claude-plugin/")
 BUILTIN = {"help"}
 NOT_COPIED = shutil.ignore_patterns("__pycache__", ".git", ".claude")
 
@@ -110,8 +109,11 @@ def named_paths(text):
     return out
 
 
+NOT_CONSTANTS = {"NOTICE"}  # a file name, not a Python constant
+
+
 def named_constants(text):
-    return set(re.findall(r"`([A-Z][A-Z0-9]*_[A-Z0-9_]+)`", text))
+    return {t for t in re.findall(r"`([A-Z][A-Z0-9]*_[A-Z0-9_]+|[A-Z]{5,})`", text) if t not in NOT_CONSTANTS}
 
 
 def source(root, tops, suffix=None):
@@ -125,9 +127,8 @@ def source(root, tops, suffix=None):
     return "\n".join(chunks)
 
 
-def known(const, py, hooks):
-    return bool(re.search(r"^\s*%s\s*=" % re.escape(const), py, re.M)
-                or re.search(r"\$\{?%s\b" % re.escape(const), hooks))
+def known(const, py):
+    return bool(re.search(r"^\s*%s\s*=" % re.escape(const), py, re.M))
 
 
 PHRASES = (".claude/fwx.json", "setup tool", "forge sync", "ask an agent", "fixed core", "Linux")
@@ -166,7 +167,7 @@ def problems(root, readme):
     have = commands(root)
     named, block = named_commands(readme), use_block(readme)
     paths, consts = named_paths(readme), named_constants(readme)
-    py, hooks = source(root, ("lib", "bin"), ".py"), source(root, ("githooks",))
+    py = source(root, ("lib", "bin"), ".py")
     out = []
     if len(have) <= len(BUILTIN):
         out.append("read no subcommand from the code: bin/fwx help listed %r" % sorted(have))
@@ -179,7 +180,7 @@ def problems(root, readme):
     dead = sorted(p for p in paths if not os.path.exists(os.path.join(root, p.rstrip("/"))))
     if dead:
         out.append("paths named and missing: %s" % dead)
-    unknown = sorted(c for c in consts if not known(c, py, hooks))
+    unknown = sorted(c for c in consts if not known(c, py))
     if unknown:
         out.append("constants named and never assigned: %s" % unknown)
     if not paths:
@@ -198,7 +199,7 @@ s.ok("the real README names paths, constants and commands",
                                               len(named_commands(real))))
 
 toy = helpers.mkdtemp("fwx-readme-")
-for top in ("bin", "lib", "githooks"):
+for top in ("bin", "lib"):
     shutil.copytree(os.path.join(helpers.ROOT, top), os.path.join(toy, top), ignore=NOT_COPIED)
 s.eq("the README against a copy of the code", problems(toy, real), [])
 
@@ -216,7 +217,7 @@ control("an invented subcommand in prose", real + "\nRun `fwx teleport` first.\n
 control("a dead path", real + "\nSee `lib/fwx/no_such_module.py`.\n", "paths named and missing")
 control("a constant that does not exist", real + "\nSet `NO_SUCH_TABLE`.\n", "never assigned")
 control("a README with no path", re.sub(r"`[^`\s]*/[^`\s]*`", "`x`", real), "read zero paths")
-control("a README with no constant", real.replace("`FORGE_ROOT`", "`forge checkout`"), "read zero constants")
+control("a README with no constant", re.sub(r"`(?:DEFAULTS|ROLES|SIZES)`", "`x`", real), "read zero constants")
 
 routes = os.path.join(toy, "lib", "fwx", "routes.py")
 with open(routes, encoding="utf-8") as fh:

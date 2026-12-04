@@ -17,10 +17,6 @@ PROG = "fwx state"  # main() sets it to the name the command ran under (`fwx pha
 SUB_OF_PATH = re.compile(r"/" + re.escape(state.PLAN_DIR) + r"/subprojects/([^/]+)/")
 
 
-class Unresolved(Exception):
-    """No phase to act on (none open, or several and none bound): exit 1, with the message on one line."""
-
-
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         sys.stderr.write("%s: %s (%s --help)\n" % (self.prog, message.replace("\n", " "), self.prog))
@@ -214,7 +210,7 @@ def main(argv):
         return e.code or 0
     try:
         return a.fn(a)
-    except (state.StateError, Unresolved) as e:
+    except state.StateError as e:
         sys.stderr.write("%s: %s\n" % (PROG, str(e).replace("\n", " ")))
         return 1
     except config.ConfigError as e:

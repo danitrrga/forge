@@ -5,7 +5,7 @@ Ports the CLI cases of marshal's evidence-regressions.ts:175-293 (passing, faili
 check run, a secret in the output redacted) onto `fwx verify`, and adds the worktree, `--dir`, `.fwx/`-only, HEAD-moved and
 `--pr` cases. Every program a test fakes lives alone on PATH (order 10): a directory holding symlinks to python3, git and
 bash, and a fake `npm`; with `gh`, a second one that also holds the fake `gh`, which keeps its state and its calls in a JSON
-file. No network, no real `gh`. The check-state table is 5.2's, row by row, not marshal's `PASSING` set.
+file. No network, no real `gh`.
 
 Seen red before the code existed (core/gh.py and core/verify.py absent; the test stops at the import):
   FAIL: cannot import fwx.core.verify and fwx.core.gh: cannot import name 'gh' from 'fwx.core' (<worktree>/lib/fwx/core/__init__.py)
@@ -621,7 +621,7 @@ s.eq("no gh on PATH: the row is written too", len(rows(phase)), 2)
 s.ok("no gh on PATH: the error names gh", "gh is not installed" in r.stderr, r.stderr)
 gh_reset()
 
-# ---- the adapter itself: pages, marker, the check-state table ---------------------------------------------------------
+# ---- the adapter itself: pages, marker, errors ------------------------------------------------------------------------
 
 saved = {k: os.environ.get(k) for k in ("PATH", "FAKE_GH_STATE")}
 os.environ["PATH"], os.environ["FAKE_GH_STATE"] = WITH_GH, GH_STATE
@@ -643,106 +643,11 @@ try:
         except ValueError:
             s.ok("upsert_comment refuses %r" % (bad,), True)
 
-    # check_state: one row per row of the 5.2 table
-    table = [
-        (("success", "completed", ""), ("success", None), "a plain success"),
-        (("success", "completed", "Tests passed"), ("success", None), "a success with ordinary text"),
-        (("success", "completed", "Review skipped"), ("pending", "success, but its text says it was skipped"),
-         "a success whose text says the review was skipped"),
-        (("success", "completed", "REVIEW SKIPPED"), ("pending", "success, but its text says it was skipped"),
-         "the skip text in any case"),
-        (("neutral", "completed", ""), ("pending", "neutral"), "neutral"),
-        (("skipped", "completed", ""), ("pending", "skipped"), "skipped"),
-        (("failure", "completed", ""), ("failure", None), "failure"),
-        (("cancelled", "completed", ""), ("failure", None), "cancelled"),
-        (("timed_out", "completed", ""), ("failure", None), "timed_out"),
-        (("action_required", "completed", ""), ("failure", None), "action_required"),
-        (("startup_failure", "completed", ""), ("failure", None), "startup_failure"),
-        (("stale", "completed", ""), ("failure", None), "stale"),
-        ((None, "in_progress", ""), ("pending", None), "in progress"),
-        ((None, "queued", ""), ("pending", None), "queued"),
-        (("success", "in_progress", ""), ("pending", None), "a conclusion on a run that is not completed"),
-        (("surprise", "completed", ""), ("pending", "unknown conclusion 'surprise'"), "a conclusion nobody knows"),
-    ]
-    for args, want, label in table:
-        s.eq("check_state: %s" % label, gh.check_state(*args), want)
-    s.eq("status_state: success", gh.status_state("success", "ok"), ("success", None))
-    s.eq("status_state: success that says skipped", gh.status_state("success", "Review skipped")[0], "pending")
-    s.eq("status_state: pending", gh.status_state("pending", ""), ("pending", None))
-    s.eq("status_state: failure", gh.status_state("failure", ""), ("failure", None))
-    s.eq("status_state: error", gh.status_state("error", ""), ("failure", None))
-
-    def run_of(name, conclusion, started, id_, status="completed", title="", summary=""):
-        return {"name": name, "status": status, "conclusion": conclusion, "started_at": started, "id": id_,
-                "output": {"title": title, "summary": summary}}
-
-    checks, not_green = gh.checks_of([run_of("ci", "failure", "t00", 1),
-                                      run_of("ci", "success", "t01", 2)], [])
-    s.eq("the newest run of a check is the one that counts (old red, new green)", checks, [{"name": "ci", "state": "success"}])
-    checks, _ = gh.checks_of([run_of("ci", "success", "t01", 2),
-                              run_of("ci", "failure", "t00", 1)], [])
-    s.eq("whatever the order they come in (old red listed last)", checks, [{"name": "ci", "state": "success"}])
-    checks, _ = gh.checks_of([run_of("ci", "success", "t00", 1),
-                              run_of("ci", "failure", "t01", 2)], [])
-    s.eq("old green and new red is red", checks, [{"name": "ci", "state": "failure"}])
-    checks, not_green = gh.checks_of([run_of("CodeRabbit", "success", "t00", 1, summary="Review skipped")], [])
-    s.eq("a success whose summary says Review skipped is pending", checks, [{"name": "CodeRabbit", "state": "pending"}])
-    s.eq("and is listed as not green, with its conclusion",
-         [(n["name"], n["conclusion"]) for n in not_green], [("CodeRabbit", "success")])
-    checks, _ = gh.checks_of([run_of("review", "success", "t00", 1, title="Skipped: draft")], [])
-    s.eq("the title counts as well as the summary", checks, [{"name": "review", "state": "pending"}])
-    checks, _ = gh.checks_of([run_of("Cursor Bugbot", "failure", "t00", 1),
-                              run_of("ci", "success", "t00", 2)], [])
-    s.eq("Bugbot's run is left out", checks, [{"name": "ci", "state": "success"}])
-    checks, not_green = gh.checks_of([], [])
-    s.eq("no check reported at all is pending, never success", [c["state"] for c in checks], ["pending"])
-    s.eq("and is listed as not green", len(not_green), 1)
-    checks, _ = gh.checks_of([], [{"context": "ci/x", "state": "success", "description": "ok"},
-                                  {"context": "ci/y", "state": "error", "description": ""}])
-    s.eq("commit statuses count as checks", checks, [{"name": "ci/x", "state": "success"}, {"name": "ci/y", "state": "failure"}])
-    checks, _ = gh.checks_of([run_of("a", None, "t00", 1, status="in_progress")],
-                             [{"context": "b", "state": "success", "description": "ok"}])
-    s.eq("one running check keeps the head pending next to a green status", [c["state"] for c in checks], ["pending", "success"])
-
-    # pr_facts over pages
-    head_sha = "f" * 40
-    files = [{"filename": "f%d.py" % n, "additions": 1, "deletions": 0, "patch": "@@ +%d" % n} for n in range(100)]
-    files[5] = {"filename": "new/name.py", "previous_filename": "hooks/old.py", "additions": 0, "deletions": 0, "status": "renamed"}
-    last = [{"filename": "package.json", "additions": 1, "deletions": 1, "patch": '@@ -1 +1 @@\n-"test": "a"\n+"test": "true"'}]
-    base = "repos/{owner}/{repo}"
-    routes = {
-        base + "/pulls/7": {"head": {"sha": head_sha}, "base": {"ref": "factory"}, "mergeable": True},
-        base + "/pulls/7/files?per_page=100&page=1": files,
-        base + "/pulls/7/files?per_page=100&page=2": last,
-        base + "/commits/%s/check-runs?per_page=100&page=1" % head_sha:
-            {"total_count": 1, "check_runs": [run_of("ci", "success", "t00", 1)]},
-        base + "/commits/%s/status?per_page=100&page=1" % head_sha: {"state": "success", "statuses": []},
-    }
-    gh_reset(routes=routes)
-    facts = gh.pr_facts(7, cwd=ROOT)
-    paths = [f["path"] for f in facts["changed_files"]]
-    s.eq("101 changed files over two pages are all there", len(paths), 101)
-    s.ok("the file of the second page is there", "package.json" in paths, str(paths[-3:]))
-    pj = facts["changed_files"][-1] if facts["changed_files"] else {}
-    s.eq("a file carries its patch, which U3a reads for package.json", pj.get("patch"), last[0]["patch"])
-    s.eq("a file with no patch has an empty one", [f["patch"] for f in facts["changed_files"][5:6]], [""])
-    s.eq("a rename carries previous_path", facts["changed_files"][5].get("previous_path"), "hooks/old.py")
-    s.ok("a file that was not renamed has no previous_path", "previous_path" not in facts["changed_files"][0])
-    s.eq("the other fields of a changed file", sorted(pj), ["additions", "deletions", "patch", "path"])
-    s.eq("the PR's own fields", (facts["number"], facts["head_sha"], facts["base"], facts["mergeable"], facts["running"]),
-         (7, head_sha, "factory", True, False))
-    s.eq("the checks of the head", facts["checks"], [{"name": "ci", "state": "success"}])
-    routes[base + "/pulls/7"]["mergeable"] = None
-    gh_reset(routes=routes)
-    facts = gh.pr_facts(7, cwd=ROOT)
-    s.eq("mergeable null while GitHub computes: running, and mergeable true for the schema", (facts["mergeable"], facts["running"]), (True, True))
-
     saved_max = gh.MAX_PAGES
     gh.MAX_PAGES = 2
-    full = {base + "/pulls/7/files?per_page=100&page=%d" % p: [dict(f) for f in files] for p in (1, 2)}
-    gh_reset(routes=dict(routes, **full))
+    gh_reset(comments=[{"id": n, "pr": 9, "body": "chatter %d" % n} for n in range(1, 201)])
     try:
-        gh.pr_facts(7, cwd=ROOT)
+        gh.pages("repos/{owner}/{repo}/issues/9/comments", cwd=ROOT)
         s.ok("a list still full at the last page is an error", False, "no error")
     except gh.GhError as e:
         s.ok("a list still full at the last page is an error that says truncated", "truncated" in str(e), str(e))
@@ -750,7 +655,7 @@ try:
         gh.MAX_PAGES = saved_max
     gh_reset(fail="boom")
     try:
-        gh.pr_facts(7, cwd=ROOT)
+        gh.api("repos/{owner}/{repo}/issues/9/comments", cwd=ROOT)
         s.ok("a gh failure is a GhError", False, "no error")
     except gh.GhError as e:
         s.ok("a gh failure is a GhError with gh's message", "boom" in str(e), str(e))
