@@ -160,7 +160,7 @@ The file is generated, so change its source and not the file. To change one, ask
 
 ### What is not configurable
 
-The fixed core is code and text, changed by a change to this plugin and never by a key: the stage table (`data/stages.json`), the plan's format, the blocks that stay in every plan and report, the merge rules of `core/decide.py` (run by `fwx wave merge`), and the texts of the agents and skills.
+The fixed core is code and text, changed by a change to this plugin and never by a key: the stage table (`data/stages.json`), the plan's format, the blocks that stay in every plan and report, the merge rules of `fwx decide`, and the texts of the agents and skills.
 
 ### Platform
 

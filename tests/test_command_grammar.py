@@ -65,7 +65,7 @@ def main():
         # Red while the command was there (HOME empty: no journal yet): FAIL: forge log is gone: (exit, 'invalid choice' on stderr): got (0, False), want (2, True)
         code, out, err = forge(tmp, "log")
         want("forge log is gone: (exit, 'invalid choice' on stderr)", (code, "invalid choice: 'log'" in err), (2, True))
-        want("help does not list log", "log" in set(re.findall(r"^    ([a-z][a-z-]*)\s", forge(tmp, "--help")[1], re.M)), False)
+        want("help does not list log", "log" in names, False)
         # the old name is refused before anything runs, also where the new one would refuse for a missing world
         code, out, err = forge(tmp, "add", os.path.join(tmp, "nowhere"))
         want("old add with a path that is not a directory: it never gets to say so", "directory" in out + err, False)
