@@ -94,7 +94,7 @@ def base_green(top, base, say, cfg):
     if r.returncode != 0:
         return no("gh failed: %s" % ((r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[0][:120]))
     rows = [line.split("\t") + ["", ""] for line in r.stdout.splitlines()]
-    got = [(x[1], x[2]) for x in rows if x[0] == CI_WORKFLOW]
+    got = [(x[1], x[2]) for x in rows if x[0].split("@")[0] == CI_WORKFLOW]  # a path may carry its ref, as in `_runs`
     if not got:
         return no("no push run of %s for %s on %s" % (CI_WORKFLOW, base[:7], branch))
     bad = sorted({" ".join(x).strip() for x in got if x != ("completed", "success")})
@@ -104,13 +104,14 @@ def base_green(top, base, say, cfg):
     return True
 
 
-def _pull(root, owner, repo, branch, cfg, say):
-    """The number of the open pull request from `branch`: the one that exists, else a draft opened now (to the default branch)."""
+def _pull(root, owner, repo, branch, cfg, say, info):
+    """The number of the open pull request from `branch`: the one that exists, else a draft opened now (to the default branch, from
+    `info`, GitHub's answer for the repository, when the project does not name it)."""
     base = "repos/%s/%s" % (owner, repo)
     open_ = gh.api("%s/pulls?state=open&head=%s" % (base, quote("%s:%s" % (owner, branch), safe=":/")), cwd=root)
     if isinstance(open_, list) and open_ and isinstance(open_[0], dict) and isinstance(open_[0].get("number"), int):
         return open_[0]["number"]
-    target = ((cfg.get("project") or {}).get("default_branch")) or (gh.api(base, cwd=root) or {}).get("default_branch")
+    target = ((cfg.get("project") or {}).get("default_branch")) or (info if isinstance(info, dict) else {}).get("default_branch")
     if not isinstance(target, str) or not target:
         raise gh.GhError("the default branch of %s/%s is not known: set project.default_branch" % (owner, repo))
     made = gh.api("%s/pulls" % base, "POST", {"title": "fwx: %s" % branch, "head": branch, "base": target, "draft": True,
@@ -181,13 +182,17 @@ def run(root, sha, cfg, say, timeout, protected):
     owner, repo = found
     if _git(root, "cat-file", "-e", "%s:%s" % (sha, CI_WORKFLOW)).returncode:
         return no("%s is not at %s" % (CI_WORKFLOW, sha[:7]))
+    try:
+        info = gh.api("repos/%s/%s" % (owner, repo), cwd=root)  # gh answers before anything is pushed
+    except gh.GhError as e:
+        return no(_first_line(str(e)))
     pushed = _git(root, "push", "origin", "refs/heads/%s:refs/heads/%s" % (branch, branch), timeout=PUSH_TIMEOUT_S)
     if pushed.returncode:
         return no("the push of %s failed: %s" % (branch, _first_line(pushed.stderr or pushed.stdout)))
     say("pushed %s at %s" % (branch, sha[:7]))
     poll, patience, started = _seconds("FWX_CI_POLL_S", POLL_S), _seconds("FWX_CI_NO_RUN_S", NO_RUN_S), time.monotonic()
     try:
-        number = _pull(root, owner, repo, branch, cfg, say)
+        number = _pull(root, owner, repo, branch, cfg, say, info)
         say("waiting for CI on pull request #%d" % number)
         told = False
         while True:

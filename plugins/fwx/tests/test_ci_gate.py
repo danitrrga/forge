@@ -276,6 +276,10 @@ def case_fallback(R, S):
         S.eq("%s: one line says why" % label, r.stderr.count("CI gate not used"), 1)
         S.ok("%s: the line says %r" % (label, said), said in r.stderr, r.stderr)
         S.eq("%s: the row is the local gate's" % label, [x["source"] for x in w.rows()], ["profile"])
+        if "gh" in label:
+            # gh is asked before the push: a gate that cannot ask GitHub pushes nothing. Red before the check (push first):
+            #   FAIL: gh is not installed: nothing is pushed: got '<sha>', want ''
+            S.eq("%s: nothing is pushed" % label, w.pushed(), "")
         stop_scenes()
     w = World(mergeable=False)
     w.final(R)

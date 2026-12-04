@@ -282,12 +282,12 @@ def _run_one(command, cwd, log, timeout, cap, written):
             why = "exit %d" % rc
     except subprocess.TimeoutExpired:
         why = "timed out after %d s" % timeout
+    finally:  # an interrupt too (`fwx wave run` turns SIGTERM into KeyboardInterrupt): nothing the command started runs on
         _kill_tree(proc.pid)
-    _kill_tree(proc.pid)
-    proc.wait()
-    pump.join(2)  # the pipe closes with the last process that holds it; a child that outlives the group is let go of
-    pump.stop()
-    proc.stdout.close()
+        proc.wait()
+        pump.join(2)  # the pipe closes with the last process that holds it; a child that outlives the group is let go of
+        pump.stop()
+        proc.stdout.close()
     if pump.over:
         why = "output past %d bytes" % cap
     return why, pump.written
