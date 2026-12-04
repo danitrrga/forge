@@ -170,6 +170,13 @@ def project_type_cases(tmp):
             ("command_guard \"true\"", {"command_guard": "true"}, "command_guard is not a boolean"),
             # `ui` marks a project with a user interface (its pointer block then says where a visual choice goes). Red before:
             # "project_error(ui \"yes\") = None, want 'ui is not a boolean'" (and 1, null).
+            # memory_lite_store, read by forge/memory.py, names another project's store. Red on 444f9ee:
+            # "project_error(memory_lite_store 7) = None, want 'memory_lite_store is not a string'".
+            ("memory_lite_store a name", {"memory_lite_store": "shared"}, None),
+            ("memory_lite_store 7", {"memory_lite_store": 7}, "memory_lite_store is not a null or a string"),
+            # null is the key absent to forge/memory.py (lite_store_name), so the project must not leave every sync for it.
+            # Red with the plain str row: "project_error(memory_lite_store null) = 'memory_lite_store is not a string', want None".
+            ("memory_lite_store null", {"memory_lite_store": None}, None),
             ("ui true", {"ui": True}, None),
             ("ui \"yes\"", {"ui": "yes"}, "ui is not a boolean"),
             ("ui 1", {"ui": 1}, "ui is not a boolean"),
@@ -538,6 +545,19 @@ def git_cases(tmp):
     want("git_tracks(repo, other)", lib.git_tracks(repo, "other"), False)
     want("git_tracks(plain, sub)", lib.git_tracks(plain, "sub"), True)
     want("git_tracks(a missing dir, x)", lib.git_tracks(os.path.join(tmp, "missing"), "x"), True)
+    # A git hook exports GIT_DIR and GIT_WORK_TREE, and git then ignores -C: both questions must still be asked of the
+    # project's repository (lib.git_env, as _git_out does). Red on 444f9ee, the decoy (which ignores and tracks nothing)
+    # answered: "git_ignores(repo, x.log) under a decoy's GIT_DIR = False, want True" and "git_tracks(repo, tracked)
+    # under a decoy's GIT_DIR = False, want True".
+    decoy = os.path.join(tmp, "decoy")
+    os.makedirs(decoy)
+    git(decoy, "init", "-q")
+    os.environ["GIT_DIR"], os.environ["GIT_WORK_TREE"] = os.path.join(decoy, ".git"), decoy
+    try:
+        want("git_ignores(repo, x.log) under a decoy's GIT_DIR", lib.git_ignores(repo, "x.log"), True)
+        want("git_tracks(repo, tracked) under a decoy's GIT_DIR", lib.git_tracks(repo, "tracked"), True)
+    finally:
+        del os.environ["GIT_DIR"], os.environ["GIT_WORK_TREE"]
 
     # gitignore_has reads the line itself; `.agents` counts for `.agents/`. Red with the
     # slash-less form dropped: "gitignore_has(repo, .agents/) = False, want True".

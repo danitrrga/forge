@@ -203,6 +203,18 @@ def usage_cases(tmp):
         want("control: toy-db without the %s source is flagged" % why, toy_db_problem(report_of(h, p)[1]),
              "mcp toy-db: expected 5 calls, got 4")
     want("toy-db with every source is not flagged", toy_db_problem(rep), None)
+    # A git hook's GIT_DIR makes git ignore -C: the worktrees listed must still be the project's. Red on 444f9ee:
+    # "FAIL git_worktrees under a decoy's GIT_DIR: ['.../decoy'] != [the project's two]" (the decoy's own worktree).
+    trees = usage.git_worktrees(project)
+    decoy = os.path.join(tmp, "decoy-repo")
+    os.makedirs(decoy)
+    sandbox.git(decoy, "init", "-q")
+    os.environ["GIT_DIR"], os.environ["GIT_WORK_TREE"] = os.path.join(decoy, ".git"), decoy
+    try:
+        under = usage.git_worktrees(project)
+    finally:
+        del os.environ["GIT_DIR"], os.environ["GIT_WORK_TREE"]
+    want("git_worktrees under a decoy's GIT_DIR (control: the project has 2 or more)", (len(trees) >= 2, under), (True, trees))
     # --since and the minimum of sessions
     code, rep2, err = report_of(home, registry, since=day(3))
     want("--since the fourth day reads the two sessions from that day on and says so on stderr",

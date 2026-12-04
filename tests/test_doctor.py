@@ -1159,6 +1159,18 @@ def ponytail_cases(tmp):
     three = ("SessionStart", "SubagentStart", "UserPromptSubmit")
     rows = smoke(ponytail_world(tmp, "three", events=three), "ponytail_row")
     want("wired under the three events", (levels(rows), rows[0][1]), (["PASS"], "ponytail three"))
+    # A git hook's GIT_DIR must not decide where the SessionStart probe's `git init` goes. Red on 444f9ee: "FAIL three
+    # events under a decoy's GIT_DIR = [('raised', 'FileNotFoundError', ...)] ..., want ['PASS']" (git init re-initialised
+    # the decoy, so the probe tree had no .git).
+    decoy = os.path.join(tmp, "pt-decoy")
+    os.makedirs(decoy)
+    subprocess.run(["git", "init", "-q", decoy], check=True)
+    os.environ["GIT_DIR"] = os.path.join(decoy, ".git")
+    try:
+        rows = smoke(ponytail_world(tmp, "three-gitdir", events=three), "ponytail_row")
+    finally:
+        del os.environ["GIT_DIR"]
+    want("three events under a decoy's GIT_DIR", levels(rows), ["PASS"])
     for stub in ("all", "none", "crash"):
         rows = smoke(ponytail_world(tmp, "three-" + stub, events=three, stub=stub), "ponytail_row")
         want("three events, a hook that answers %s" % stub, levels(rows), ["FAIL"])
@@ -1186,6 +1198,14 @@ def ponytail_cases(tmp):
     with toy(root):
         names = [n for n, _, _ in cli.project_checks("scoped", lib.projects()["scoped"], None)]
     want("the row is in forge doctor NAME", "ponytail" in names, True)
+    # framework_ignore_row(only) checks one project, so forge doctor NAME carries it beside `framework fields`.
+    # Red on 444f9ee: "FAIL the framework ignore row is in forge doctor NAME = False, want True".
+    want("the framework ignore row is in forge doctor NAME", "framework ignore" in names, True)
+    # Scoped to a project without the framework, its SKIP names that project, as `framework fields` does. Red before the
+    # wording change: "FAIL framework ignore scoped to a project without the framework = ('SKIP', False), want ('SKIP', True)".
+    with toy(root):
+        r = cli.framework_ignore_row("scoped")
+    want("framework ignore scoped to a project without the framework", (r.level, "scoped has framework off" in r.detail), ("SKIP", True))
     want("the row is in forge doctor", "ponytail" in [n for n, _, _ in cli.CHECKS], True)
     # The `gsd isolation guard` row left with GSD's hook rows. Red before the row was removed:
     # "forge doctor has no gsd isolation guard row = ['gsd isolation guard', 'gsd_isolation_guard_row'], want []".
@@ -1212,7 +1232,14 @@ def pending_cases():
               "   ~/.claude.json -> would write",
               "would chmod 600 ~/.claude.json (it carries resolved secrets)",
               "   codex sees project skills -> ~/p/.agents/skills (2 skill(s), +2)  [dry-run]",
-              "  ~ p                    copy:AGENT-SYSTEM.md, SKIP-agents-md(no CLAUDE.md to point at):AGENTS.md"]
+              "  ~ p                    copy:AGENT-SYSTEM.md, SKIP-agents-md(no CLAUDE.md to point at):AGENTS.md",
+              # A deletion or a registration is a pending change as much as a write. Red on 444f9ee, these four counted 0:
+              # "FAIL each write line = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0], want [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]".
+              # forge/framework.py _drop_stale, forge/fwxignore.py drop, forge/marketplace.py register, forge/mcp.py's .bak.
+              "   framework -> ~/p/.claude/old.json (would remove)",
+              "   framework -> ~/p/.gitignore FORGE-FWX block (would remove)",
+              "   framework -> would run `claude plugin marketplace add ~/fwx --scope local` in ~/p: the marketplace is not in the machine's registry",
+              "   codex mcp -> ~/p/.codex/config.toml (codex_harness off: no MCP server written; .bak would be removed (the copy forge made, it holds what forge wrote))"]
     idle = ["MODE: DRY-RUN (no files written; pass --apply to write)",
             "   overrides -> ~/p/.claude/settings.local.json (untrimmed (pass-through only), env 1) (already current)",
             "   codex mcp -> ~/p/.codex/config.toml (0 servers) (already current)",
@@ -1271,7 +1298,7 @@ def project_cases(tmp):
     levels = {k: v[0] for k, v in rows.items()}
     want("a healthy project's rows", levels, {"project": "PASS", "generated": "PASS", "skill names": "PASS",
                                               "project roots": "PASS", "instruction files": "PASS", "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
-                                              "profiles": "SKIP", "framework fields": "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and framework fields: SKIP, a project with none of either
+                                              "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
     want("a healthy project's memory row", "memory" in rows, True)
     want("a healthy project has no hindsight row", "hindsight" in rows, False)
     want("a healthy project's exit code follows its FAILs", code, 1 if "FAIL" in levels.values() else 0)

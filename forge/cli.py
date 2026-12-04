@@ -545,7 +545,7 @@ def ponytail_problem(prof, entries):
     if "SessionStart" in commands:
         for role, wanted in (("reviewer", True), ("executor", False)):
             with tempfile.TemporaryDirectory(prefix="forge-ponytail-") as tree:
-                if subprocess.run(["git", "init", "-q", tree], capture_output=True).returncode != 0:
+                if subprocess.run(["git", "init", "-q", tree], capture_output=True, env=lib.git_env()).returncode != 0:
                     return "git init failed in %s, so a SessionStart worker could not be probed" % tree
                 with open(os.path.join(tree, ".git", "fwx-worker.json"), "w") as fh:
                     json.dump({"role": role}, fh)
@@ -938,7 +938,7 @@ def framework_ignore_row(only=None):
     wanted = {n: p for n, p in wanted.items() if n not in off}
     if not wanted:
         why = ("framework_ignore_block is false in %s (the project keeps its framework documents out of its git on purpose)" % ", ".join(off)
-               if off else "no project has framework: true")
+               if off else "%s has framework off" % only if only else "no project has framework: true")
         return lib.Result("SKIP", "framework ignore", NOT_ARMED + "%s, so no project's ignore rules were looked at" % why)
     looked, bad, skipped = [], [], []
     for name, prof in wanted.items():
@@ -1023,11 +1023,13 @@ CHECKS = [
 # alternative per line, beside where it is printed and a sample of the text (grep the text: line
 # numbers move). The generators' wording is an API, as for CHANGED below.
 WOULD = re.compile(r"""
-      \bwould\ (write|create|update|chmod|add)\b  # forge/skills.py "   would write overrides -> <slp> (...)";
+      \bwould\ (write|create|update|chmod|add|remove|run|be\ removed)\b  # forge/skills.py "   would write overrides -> <slp> (...)";
                                   # forge/mcp.py "codex mcp -> <p> (0 servers) (would create)", "(would
                                   # update)", "(would chmod 600 config.toml)", "~/.claude.json -> would
-                                  # write", "would chmod 600 ~/.claude.json (it carries ...)"; forge/lib.py
-                                  # ensure_ignored "+gitignore(would add .codex/)"
+                                  # write", "would chmod 600 ~/.claude.json (it carries ...)", ".bak would be
+                                  # removed"; forge/lib.py ensure_ignored "+gitignore(would add .codex/)";
+                                  # forge/framework.py _drop_stale and forge/fwxignore.py drop "(would remove)";
+                                  # forge/marketplace.py register "framework -> would run `claude plugin ...`"
     | \[dry-run\]$                # forge/skills.py mirror_for_codex "codex sees project skills -> <dst>
                                   #                (2 skill(s), +2)  [dry-run]"
 """, re.X)
@@ -1085,6 +1087,7 @@ def project_checks(name, prof, why):
         ("worktree guard", lambda: worktree_guard_smoke(name), fix["worktree guard"]),
         ("ponytail", lambda: ponytail_row(name), fix["ponytail"]),
         ("profiles", lambda: profiles.doctor_row(name), fix["profiles"]),
+        ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
         ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
          "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
@@ -1837,7 +1840,8 @@ def init_write(integrations, track):
         print("made   %s/" % rel(skills_dir))
     if lib.in_git_repo(lib.ROOT):
         # The personal-data guard of githooks/ then protects a fork of this checkout as well.
-        r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", "githooks"], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", "githooks"], capture_output=True, text=True,
+                           env=lib.git_env())
         print("set    git config core.hooksPath githooks" if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
     else:
         print("note   %s is not a git repository, so core.hooksPath is not set" % lib.ROOT)
