@@ -94,6 +94,17 @@ class World:
         self.set_behave()
         self.common = os.path.join(sc.repo, ".git")  # fwx's folder is the workspace's, whichever repo the part works in
         self.procs = []
+        self._lock = threading.Lock()
+        self._stopped = False
+
+    def _track(self, p):
+        with self._lock:
+            self.procs.append(p)
+            stopped = self._stopped
+        if stopped or _STOP.is_set():
+            self.stop()
+            raise _StopPool()
+        return p
 
     def set_behave(self):
         helpers.write(self.dir, "behave.json", json.dumps(self.behave))
@@ -113,7 +124,19 @@ class World:
         return [sys.executable, os.path.join(root, "bin", "fwx"), "wave", "run", "--part-dir", part or self.part, "--plane", "session", "--branch", "phase"] + list(flags)
 
     def run(self, *flags, root=ROOT, cwd=None, part=None, **env):
-        return subprocess.run(self.argv(root, *flags, part=part), cwd=cwd or self.cwd, env=self.env(**env), capture_output=True, text=True, timeout=120 * T)
+        if _STOP.is_set():
+            raise _StopPool()
+        p = self._track(subprocess.Popen(self.argv(root, *flags, part=part), cwd=cwd or self.cwd, env=self.env(**env),
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True))
+        try:
+            out, err = p.communicate(timeout=120 * T)
+        except subprocess.TimeoutExpired:
+            kill_group(p)
+            p.communicate()
+            raise
+        if _STOP.is_set():
+            raise _StopPool()
+        return subprocess.CompletedProcess(p.args, p.returncode, out, err)
 
     def second_part(self, repo, phase="02-beta", tasks=None):
         """Another part of the workspace, working in nested repo `repo`: its phase worktree on branch `phase` (the first part's branch name), its
@@ -200,7 +223,10 @@ class World:
             helpers.git(self.cwd, "commit", "-q", "-m", "fix %s\n\nFwx-Finding: %s\nFwx-Run: %s" % (f, f, run))
 
     def stop(self):
-        for p in self.procs:
+        with self._lock:
+            self._stopped = True
+            procs = list(self.procs)
+        for p in procs:
             if p.poll() is None:
                 helpers.deliberate_kill("test_wave_run")
                 try:
@@ -208,23 +234,40 @@ class World:
                         os.killpg(p.pid, signal.SIGKILL)
                     else:
                         p.kill()
-                except ProcessLookupError:
+                except OSError:
                     pass
-                p.wait()
+                try:
+                    p.wait()
+                except OSError:
+                    pass
 
 
 WORLDS = []
 WORLDS_LOCK = threading.Lock()
 _THREAD_WORLDS = threading.local()
+_STOP = threading.Event()
+
+
+class _StopPool(BaseException):
+    """Raised inside mutant worker threads once signal-exit shutdown starts."""
+
+
+def _sleep(secs):
+    if _STOP.wait(secs):
+        raise _StopPool()
 
 
 def world(**kw):
+    if _STOP.is_set():
+        raise _StopPool()
     w = World(**kw)
     with WORLDS_LOCK:
         WORLDS.append(w)
     scoped = getattr(_THREAD_WORLDS, "items", None)
     if scoped is not None:
         scoped.append(w)
+    if _STOP.is_set():
+        raise _StopPool()
     return w
 
 
@@ -406,15 +449,15 @@ def case_nested_resume(root, S):
     p = start_run(w, root, FWX_RUN_LIMIT_S="60")
     end = time.time() + 20
     while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
-        time.sleep(0.1)
+        _sleep(0.1)
     kill_group(p)  # the whole group: a fake orca call in flight would save a stale state.json after the kill
     run = w.runs()[0] if w.runs() else ""
     S.eq("nested resume: the first run started T1", units(w), ["T1"])
     bwt, _ = w.second_part("b")
-    r = subprocess.run(w.argv(root, "--resume", run), cwd=bwt, env=w.env(), capture_output=True, text=True, timeout=120)
+    r = w.run("--resume", run, root=root, cwd=bwt)
     S.eq("nested resume from repo b: exit 2, no worker, both repos named", (r.returncode, a in r.stderr and bwt in r.stderr, units(w)), (2, True, ["T1"]))
     helpers.write(w.dir, "go-T1", "")
-    r = subprocess.run(w.argv(root, "--resume", run), cwd=w.cwd, env=w.env(), capture_output=True, text=True, timeout=120)
+    r = w.run("--resume", run, root=root)
     m = line_of(r)
     S.ok("nested resume from a's own worktree: the run goes on to done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
 
@@ -1082,14 +1125,14 @@ def case_progress(root, S):
     live = reader(p)
     end = time.time() + 20
     while time.time() < end and not any("worker T1 started" in x for x in live):
-        time.sleep(0.05)
+        _sleep(0.05)
     S.ok("progress: a line is out while the first worker still works -> got %r" % live[:3], p.poll() is None and any("worker T1 started" in x for x in live))
     helpers.write(w2.dir, "go-T1", "")
     try:
         p.wait(timeout=60)
     except subprocess.TimeoutExpired:
         kill_group(p)
-    time.sleep(0.3)  # the reader thread drains the pipe
+    _sleep(0.3)  # the reader thread drains the pipe
     S.ok("progress: the run still ends done", bool(live) and bool(LINE.match(live[-1])) and LINE.match(live[-1]).group(2) == "done", "got %r" % live[-3:])
     w3 = world(tasks=[task("T1", 1, ["src/a.py"])], recipe=(BAD,), behave={"units": {"T1": {"mode": "ok", "files": {"src/a.py": "a1\n", "BAD": "1\n"}}, "fix-1": {"mode": "ok", "files": {"BAD": None}}}})
     r3 = w3.run(root=root)
@@ -1169,7 +1212,7 @@ def case_fenced(root, S):
         S.eq("fenced (%s): the state stays active, so --resume is allowed" % label, w.state(run)["state"], "active")
         del w.behave["close_sender_after"]
         w.set_behave()
-        r2 = subprocess.run(w.argv(root, "--resume", run, *extra), cwd=w.cwd, env=w.env(), capture_output=True, text=True, timeout=120)
+        r2 = w.run("--resume", run, *extra, root=root)
         m2 = line_of(r2)
         S.ok("fenced (%s): the resume goes on to done" % label, bool(m2) and m2.group(2) == "done", "got %r %r" % (r2.stdout[-300:], r2.stderr[-300:]))
         S.eq("fenced (%s): the resume started T2 and the reviewer, not T1 again" % label, units(w), ["T1", "T2", "r1"])
@@ -1196,17 +1239,20 @@ def sent(w, to):
 def wait_for(pred, secs=20 * T):
     end = time.time() + secs
     while time.time() < end:
+        if _STOP.is_set():
+            raise _StopPool()
         got = pred()
         if got:
             return got
-        time.sleep(0.05)
+        _sleep(0.05)
     return None
 
 
 def start_run(w, root, *flags, **env):
+    if _STOP.is_set():
+        raise _StopPool()
     p = subprocess.Popen(w.argv(root, *flags), cwd=w.cwd, env=w.env(**env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    w.procs.append(p)
-    return p
+    return w._track(p)
 
 
 def kill_group(p):
@@ -1224,6 +1270,8 @@ def finish_run(p, timeout=60):
     except subprocess.TimeoutExpired:
         kill_group(p)
         out, err = p.communicate()
+    if _STOP.is_set():
+        raise _StopPool()
     return subprocess.CompletedProcess(p.args, p.returncode, out, err)
 
 
@@ -1238,7 +1286,7 @@ def case_steer(root, S):
     p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(limit))
     wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
     S.ok("steer: the run started and sent the question -> %s" % (sent(w, ORCH) or "no send to %s, exit %r" % (ORCH, p.poll())), bool(sent(w, ORCH)))
-    time.sleep(limit + 0.7)
+    _sleep(limit + 0.7)
     S.ok("an open question pauses the idle stop and the limit: the run still waits after %.1f s -> exit %r" % (limit + 0.7, p.poll()), p.poll() is None)
     answered = time.time()
     r = orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "blue")
@@ -1626,7 +1674,7 @@ def case_orca_missing(root, S):
     for tool in ("git", "sh", "bash"):
         if shutil.which(tool):
             os.symlink(shutil.which(tool), os.path.join(tools, tool))
-    r = subprocess.run(w.argv(root), cwd=w.cwd, env=w.env(PATH=tools), capture_output=True, text=True, timeout=60)
+    r = w.run(root=root, PATH=tools)
     S.eq("orca missing: a fresh run is refused, no run record", (r.returncode, w.runs()), (2, []))
     S.ok("orca missing: one line names what to install", "install Orca" in r.stderr and len(r.stderr.strip().splitlines()) == 1, "stderr %r" % r.stderr[-300:])
     S.eq("orca missing: no Orca call", w.calls(), [])
@@ -1634,7 +1682,7 @@ def case_orca_missing(root, S):
     helpers.write(os.path.join(w.common, "fwx", "runs", name), "state.json", json.dumps({
         "run": name, "branch": "phase", "part_dir": w.part, "pid": 2 ** 22 + 1, "state": "active", "step": "wave 1", "workers": {}, "worktrees": [], "steps": [],
         "flags": {"control": None}, "args": {"plane": "session", "unattended": False}}))
-    r = subprocess.run(w.argv(root, "--resume", name), cwd=w.cwd, env=w.env(PATH=tools), capture_output=True, text=True, timeout=60)
+    r = w.run("--resume", name, root=root, PATH=tools)
     S.eq("orca missing: a resumed run is refused", (r.returncode, "install Orca" in r.stderr, w.calls()), (2, True, []))
 
 
@@ -1645,9 +1693,13 @@ CASES = [case_reply_line, case_loop, case_failure, case_end_row_shape, case_erro
 
 def mutant_tree(path, old, new):
     """A copy of the plugin (what `fwx wave run` reads: bin, lib, data, templates, agents) with `old` replaced by `new` in `path`, once."""
+    if _STOP.is_set():
+        raise _StopPool()
     dest = helpers.mkdtemp("fwx-run-mutant-")
     try:
         for d in ("bin", "lib", "data", "templates", "agents"):
+            if _STOP.is_set():
+                raise _StopPool()
             if os.path.isdir(os.path.join(ROOT, d)):
                 shutil.copytree(os.path.join(ROOT, d), os.path.join(dest, d), ignore=shutil.ignore_patterns("__pycache__"))
         p = os.path.join(dest, path)
@@ -1663,7 +1715,7 @@ def mutant_tree(path, old, new):
 
 
 def mutant_workers():
-    """Worker count for the mutant pool: min(4, CPUs) by default, overridden by FWX_MUTANT_JOBS (capped at CPUs)."""
+    """Worker count for the mutant pool: FWX_MUTANT_JOBS capped at CPUs when set to an integer >= 1; unset, invalid, or <= 0 falls back to min(4, CPUs)."""
     cpus = os.cpu_count() or 1
     raw = os.environ.get("FWX_MUTANT_JOBS")
     if raw:
@@ -1678,16 +1730,22 @@ def mutant_workers():
 
 def check_mutant(row):
     """Run one mutant control in its own temp plugin tree and clean up its worlds and tree before returning."""
+    if _STOP.is_set():
+        return None
     name, case, path, old, new, needle = row
     m = helpers.FirstFail(lambda f, needle=needle: needle in f)
     try:
         tree = mutant_tree(path, old, new)
+    except _StopPool:
+        return None
     except (AssertionError, OSError) as e:
         return (name, needle, str(e), None)
     scoped = []
     _THREAD_WORLDS.items = scoped
     try:
         m.run(case, tree, m)
+    except _StopPool:
+        return None
     finally:
         _THREAD_WORLDS.items = None
         for w in scoped:
@@ -1785,9 +1843,28 @@ if __name__ == "__main__":
         # mutant controls use isolated temp trees and worlds, so they run in a bounded thread pool and report in MUTANTS order.
         for case in CASES:
             case(ROOT, s)
-        with ThreadPoolExecutor(max_workers=mutant_workers()) as pool:
-            results = list(pool.map(check_mutant, MUTANTS))
-        for name, needle, err, m in results:
+        pool = ThreadPoolExecutor(max_workers=mutant_workers())
+        try:
+            futures = [pool.submit(check_mutant, m) for m in MUTANTS]
+            results = [fut.result() for fut in futures]
+        except BaseException:
+            _STOP.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+            with WORLDS_LOCK:
+                worlds = list(WORLDS)
+            for w in worlds:
+                try:
+                    w.stop()
+                except Exception:
+                    pass
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
+        for row in results:
+            if row is None:
+                continue
+            name, needle, err, m = row
             if err is not None:
                 s.ok("control %s: built" % name, False, err)
                 continue
