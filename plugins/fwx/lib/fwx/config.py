@@ -225,7 +225,8 @@ def _drop_retired(cfg):
 
 
 def _bad(path, what):
-    fix = "run `forge sync`, or edit the file by hand to the schema in README.md" if path else "run `forge sync`"
+    fix = ("run `forge sync --apply --all`, or edit the file by hand to the schema in README.md"
+           if path else "run `forge sync --apply --all`")
     return ConfigError("%s: %s; %s" % (path or "configuration", what, fix))
 
 
