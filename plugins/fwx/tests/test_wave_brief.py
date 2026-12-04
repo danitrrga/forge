@@ -125,7 +125,7 @@ def module_facts(extra=""):
     return ("import json, os\n"
             "from fwx.execute import brief\n"
             "d = %r\n" % helpers.mkdtemp("fwx-facts-") +
-            "paths = {k: os.path.join(d, k + '.x') for k in ('context', 'decisions', 'plan')}\n"
+            "paths = {k: os.path.join(d, k + '.x') for k in ('context', 'plan')}\n"
             "for p in paths.values(): open(p, 'w').write('x')\n"
             "task = {'id': 'T2', 'type': 'feature', 'size': 'normal', 'ui': False, 'wave': 1, 'files': ['src/a.py'],\n"
             "        'tests': [{'run': 'python3 t.py', 'measures': 'm', 'red': 'r'}]}\n"
@@ -450,7 +450,7 @@ def agent_texts(root):
     code = ("import json, os\n"
             "from fwx.execute import brief\n"
             "d = %r\n" % helpers.mkdtemp("fwx-agent-brief-") +
-            "paths = {k: os.path.join(d, k + '.x') for k in ('context', 'decisions', 'plan', 'config')}\n"
+            "paths = {k: os.path.join(d, k + '.x') for k in ('context', 'plan', 'config')}\n"
             "for p in paths.values(): open(p, 'w').write('x')\n"
             "ctx = {'run': 'r-1', 'part': '01-alpha', 'folder': os.path.join(d, 'run'), 'paths': paths, 'quick': ['true', 'python3 q.py']}\n"
             "feat = {'id': 'T1', 'ui': False, 'files': ['src/a.py', './src/b.py'], 'tests': [{'run': 'python3 t.py'}]}\n"
