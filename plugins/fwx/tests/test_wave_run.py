@@ -71,7 +71,7 @@ FAKE = os.path.join(ROOT, "tests", "fake_orca.py")
 T = helpers.time_scale()  # 1 on a quiet machine; a starved one (forge test runs at nice 19) makes every child of the toy run slower, so every wall-clock bound below grows with it
 LIMIT = 2.5 * T
 IDLE = 0.4 * T
-STEER_LIMIT = 5 * T  # case_steer only: a parked question is stopped after 3 * limit, and 3 * 2.5 s left a loaded CI runner too little margin
+STEER_LIMIT = 5 * T  # case_steer and case_steer_asking #1: a parked question is stopped after 3 * limit, and 3 * 2.5 s left a loaded CI runner too little margin
 LINE = re.compile(r"run (\S+) (done|failed|needs-owner): (.*)\Z")
 BAD = "python3 -c \"import os,sys; sys.exit(1 if os.path.exists('BAD') else 0)\""
 THREE = [task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"]), task("T3", 2, ["src/c.py"])]
@@ -1376,6 +1376,58 @@ def case_fake_orca(root, S):
          [{"id": "m1", "type": "question"}])
 
 
+def case_fake_orca_lock(root, S):
+    """Concurrent calls to fake_orca.py serialize on state.lock so a slow git-running call cannot overwrite a concurrent update to state.json
+    (e.g. clobbering a woken ask worker back to mode="ask"), and read-only polls (`check --peek`, `worker-read`) do not rewrite state.json.
+    Seen red on unfixed fake_orca.py (no state.lock, unconditional save on every call):
+      FAIL: fake lock: concurrent status send during ask wake preserves both woken mode and chat: got ('woken', 0), want ('woken', 1)
+      FAIL: fake lock: concurrent worker-start does not clobber woken ask dispatch back to ask: got ('ask', None, True), want ('woken', 'green', True)
+      FAIL: fake lock: read-only check --peek and worker-read do not rewrite state.json: got 74101, want 62670"""
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "which one?"}}})
+    git_dir = helpers.git(w.cwd, "rev-parse", "--absolute-git-dir").strip()
+    helpers.write(git_dir, "fwx-worker.json", json.dumps({"role": "executor", "run": "01-alpha-0000000-1", "unit": "T1"}))
+    term = json.loads(orchestra(w, "terminal", "create", "--title", "t", "--worktree", "path:" + w.cwd).stdout)["result"]["terminal"]["handle"]
+    run_id = json.loads(orchestra(w, "orchestration", "run-create", "--from", term, "--objective", "test").stdout)["result"]["run"]["id"]
+    did1 = json.loads(orchestra(w, "orchestration", "worker-start", "--from", term, "--run", run_id, "--worktree", "path:" + w.cwd).stdout)["result"]["dispatchId"]
+    slow_bin = helpers.mkdtemp("fwx-slow-git-")
+    gate = os.path.join(slow_bin, "in-git")
+    helpers.write(slow_bin, "git",
+                  "#!/bin/sh\nif [ ! -f \"$SLOW_GIT_GATE\" ]; then : > \"$SLOW_GIT_GATE\"; sleep 0.35; fi\nexec \"$REAL_GIT\" \"$@\"\n", 0o755)
+    slow_env = w.env(PATH=w.bin + os.pathsep + slow_bin + os.pathsep + os.environ["PATH"],
+                     SLOW_GIT_GATE=gate, REAL_GIT=shutil.which("git"))
+    # 1. Waking an ask dispatch (which runs git) concurrent with a status send preserves both updates.
+    p_wake = subprocess.Popen([os.path.join(w.bin, "orca"), "orchestration", "send", "--to", "dispatch:" + did1, "--subject", "Answer", "--body", "blue", "--json"],
+                              env=slow_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    S.ok("fake lock: slow wake entered git", bool(wait_for(lambda: os.path.exists(gate) or p_wake.poll() is not None, secs=10 * T) and os.path.exists(gate)))
+    p_status = subprocess.Popen([os.path.join(w.bin, "orca"), "orchestration", "send", "--from", term, "--to", ORCH, "--type", "status", "--subject", "hi", "--body", "there", "--json"],
+                                env=w.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p_wake.communicate(timeout=30)
+    p_status.communicate(timeout=30)
+    S.eq("fake lock: concurrent status send during ask wake preserves both woken mode and chat",
+         ((w.dispatches().get(did1) or {}).get("mode"), len(w.state_json().get("chat", []))), ("woken", 1))
+    # 2. A concurrent git-running call (worker-start) cannot clobber a woken ask dispatch back to mode="ask".
+    did2 = json.loads(orchestra(w, "orchestration", "worker-start", "--from", term, "--run", run_id, "--worktree", "path:" + w.cwd).stdout)["result"]["dispatchId"]
+    os.unlink(gate)
+    p_start = subprocess.Popen([os.path.join(w.bin, "orca"), "orchestration", "worker-start", "--from", term, "--run", run_id, "--worktree", "path:" + w.cwd, "--json"],
+                               env=slow_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    S.ok("fake lock: slow worker-start entered git", bool(wait_for(lambda: os.path.exists(gate) or p_start.poll() is not None, secs=10 * T) and os.path.exists(gate)))
+    p_wake2 = subprocess.Popen([os.path.join(w.bin, "orca"), "orchestration", "send", "--to", "dispatch:" + did2, "--subject", "Answer", "--body", "green", "--json"],
+                               env=w.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out_start, _ = p_start.communicate(timeout=30)
+    p_wake2.communicate(timeout=30)
+    did3 = (json.loads(out_start).get("result") or {}).get("dispatchId")
+    d2 = w.dispatches().get(did2) or {}
+    S.eq("fake lock: concurrent worker-start does not clobber woken ask dispatch back to ask",
+         (d2.get("mode"), d2.get("answered"), did3 in w.dispatches()), ("woken", "green", True))
+    # 3. Read-only polling calls do not rewrite state.json (keep an fd open so the OS cannot reuse the freed inode on replace).
+    state_path = os.path.join(w.dir, "state.json")
+    with open(state_path, "rb") as pinned:
+        ino_before = os.fstat(pinned.fileno()).st_ino
+        orchestra(w, "orchestration", "check", "--terminal", term, "--run", run_id, "--peek", "--types", "question,escalation")
+        orchestra(w, "orchestration", "worker-read", "--dispatch", did1)
+        S.eq("fake lock: read-only check --peek and worker-read do not rewrite state.json", os.stat(state_path).st_ino, ino_before)
+
+
 def case_steer_asking(root, S):
     """Asking state edges:
     - a transient non-working activity before the worker parks never clears `asking` early (the waiting worker is not stopped as idle);
@@ -1391,7 +1443,7 @@ def case_steer_asking(root, S):
     # 1. Transient missing activity while finishing turn before parking must not clear `asking` early.
     pre = [{"state": "running", "stage": "working"}, {"state": "running", "stage": "working", "activity": "working"}]
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "which one?", "before_park": pre}}})
-    p = start_run(w, root, "--orchestrator", ORCH)
+    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(STEER_LIMIT))
     wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
     time.sleep(0.9 * T)  # past idle_s (0.4s) after the two pre-park shows (~0.1s)
     S.ok("asking transient: waiting worker is not stopped as idle after pre-park non-working activity", p.poll() is None, "exit %r" % p.poll())
@@ -1521,7 +1573,7 @@ def case_orca_missing(root, S):
 
 CASES = [case_reply_line, case_loop, case_failure, case_end_row_shape, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
          case_one_run, case_list_order, case_resume, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_waiting, case_review_fix, case_terminal, case_terminal_resume, case_discover,
-         case_fake_orca, case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_steer_asking, case_reply_grace,
+         case_fake_orca, case_fake_orca_lock, case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_steer_asking, case_reply_grace,
          case_nested, case_nested_resume, case_progress, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
 
 def mutant_tree(path, old, new):

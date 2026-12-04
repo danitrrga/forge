@@ -3,7 +3,7 @@
 makes in the JSON envelope Orca prints (`{"ok": true, "result": {...}}`), refuses what Orca was seen to refuse (the creation flags beside
 `--worktree`, `worker-release` of a dispatch that is not settled: `dispatch_inactive`), and plays the worker at `worker-start`.
 
-State is in $FAKE_ORCA_DIR: `behave.json` (what the test wants), `state.json` (repos, runs, dispatches), `calls.jsonl` (one row per call).
+State is in $FAKE_ORCA_DIR: `behave.json` (what the test wants), `state.json` (repos, runs, dispatches; serialized by `state.lock`), `calls.jsonl` (one row per call).
 `behave.json`: {"units": {unit: mode | [mode per launch] | {mode, files, findings}}, "files": {unit: {path: text}}, "criteria": [ids],
 "registered": [paths]}. A mode is `ok` (the worker commits, writes its report and `worker_done`), `garbled` (a reply that names no report),
 `bad-outside` (a report whose `outside` item is malformed), `idle` (done, but it never settles: state ready, activity idle), `wait` (an
@@ -20,6 +20,7 @@ check with neither consumes; `send --type escalation` from a run's terminal is r
 (`behave["status_fail"]` refuses it); mode `ask` (`{mode: ask, question}`) posts a `question` and parks the worker (ready, idle, not waiting on a person), and a `send` to its `dispatch:<id>`
 wakes it: it works (running, activity working, for one `worker-show`), commits, posts its `worker_done` and settles. `merge: <unit>` makes a resolver merge that unit's branch. `reply_delay: S` keeps a `succeeded` worker's reply line out of `worker-read` for `S` seconds after its first `succeeded` `worker-show` (and drops it if `worker-release` runs early). The worker reads its role, run and unit from the marker `fwx-worker.json` in its git dir, as the real one does.
 """
+import fcntl
 import json
 import os
 import subprocess
@@ -50,13 +51,24 @@ def save(name, data):
     os.replace(tmp, path)
 
 
-STATE = {}  # the state of the call in progress: `say` saves it before it prints, for every command
+STATE = {}  # the state of the call in progress: `save_state` writes it only when changed, while `state.lock` is held
+BEFORE = None
+
+
+def save_state():
+    global BEFORE
+    if not STATE:
+        return
+    now = json.dumps(STATE, sort_keys=True)
+    if now != BEFORE:
+        save("state.json", STATE)
+        BEFORE = now
 
 
 def say(result=None, rc=0, error=None):
-    if STATE:
-        save("state.json", STATE)
+    save_state()
     print(json.dumps({"ok": error is None, "result": result} if error is None else {"ok": False, "error": error}))
+    sys.stdout.flush()
     sys.exit(rc)
 
 
@@ -179,8 +191,17 @@ def shown(m):
 
 
 def main(argv):
+    global BEFORE
+    with open(os.path.join(DIR, "state.lock"), "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        _dispatch(argv)
+
+
+def _dispatch(argv):
+    global BEFORE
     state = STATE
     state.update(load("state.json", {"repos": [], "runs": 0, "n": 0, "dispatches": {}, "launches": {}}))
+    BEFORE = json.dumps(state, sort_keys=True)
     behave = load("behave.json", {})
     env = {k: (k in os.environ) for k in SESSION_VARS}
     log = {"argv": argv, "env": env, "t": time.time(), "cwd": os.getcwd()}
@@ -188,10 +209,10 @@ def main(argv):
     cmd = " ".join(argv[:3]) if argv[:1] == ["orchestration"] else " ".join(argv[:2])
 
     def done_log(**kw):
+        save_state()
         log.update(kw)
         with open(os.path.join(DIR, "calls.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(log) + "\n")
-        save("state.json", state)
 
     if argv[:2] == ["repo", "list"]:
         done_log()
@@ -225,7 +246,7 @@ def main(argv):
         say({"terminal": {"handle": flag(argv, "--terminal"), "title": term["title"], "worktreePath": term["worktree"], "orphaned": True}})
     if argv[:2] in (["terminal", "show"], ["terminal", "close"]):
         handle = flag(argv, "--terminal")
-        term = state.setdefault("terminals", {}).get(handle)
+        term = state.get("terminals", {}).get(handle)
         if term is None or not term["open"]:
             done_log(terminal=handle, refused="terminal_not_found")
             say(rc=1, error={"code": "terminal_not_found", "message": "no live terminal %s" % handle})
@@ -240,7 +261,7 @@ def main(argv):
             done_log(refused="no_active_sender_terminal")
             say(rc=1, error={"code": "no_active_sender_terminal", "message": "Could not determine the calling terminal for this orchestration command. "
                              "Pass --from with your own terminal's handle ... or run the command inside a live Orca terminal with ORCA_TERMINAL_HANDLE set."})
-        if sender is not None and not state.setdefault("terminals", {}).get(sender, {}).get("open"):
+        if sender is not None and not state.get("terminals", {}).get(sender, {}).get("open"):
             done_log(refused="sender_not_open")
             say(rc=1, error={"code": "terminal_not_found", "message": "sender %s is not a live terminal" % sender})
         return sender
@@ -277,7 +298,7 @@ def main(argv):
         if "--peek" in argv and "--all" in argv:
             done_log(refused="invalid_argument")
             say(rc=1, error={"code": "invalid_argument", "message": "--peek and --all cannot be combined"})
-        if term is not None and not state.setdefault("terminals", {}).get(term, {}).get("open"):
+        if term is not None and not state.get("terminals", {}).get(term, {}).get("open"):
             done_log(refused="terminal_not_found")
             say(rc=1, error={"code": "terminal_not_found", "message": "no live terminal %s" % term})
         types = flag(argv, "--types")
@@ -295,7 +316,7 @@ def main(argv):
         say({"run": {"id": "run_%d" % state["runs"], "objective": flag(argv, "--objective")}})
     if argv[:2] == ["orchestration", "worker-start"]:
         frm, bound = flag(argv, "--from"), state.get("bound", {}).get(flag(argv, "--run"))
-        if frm is not None and (not state.setdefault("terminals", {}).get(frm, {}).get("open") or (bound is not None and bound != frm)):
+        if frm is not None and (not state.get("terminals", {}).get(frm, {}).get("open") or (bound is not None and bound != frm)):
             done_log(sender=frm, refused="consumer_fenced")  # a closed sender, or one the Run is not bound to
             say(rc=1, error={"code": "consumer_fenced", "message": "worker-start needs the coordinator bound to the Run, or a worker on an active Dispatch in it."})
         sender = need_sender()
@@ -352,13 +373,14 @@ def main(argv):
         say({"dispatchId": did, "taskId": "task_%d" % state["n"], "runId": flag(argv, "--run"), "state": "running"})
     if argv[:2] == ["orchestration", "worker-show"]:
         d = state["dispatches"].get(flag(argv, "--dispatch"))
-        done_log(dispatch=flag(argv, "--dispatch"))
         if d is None or d["mode"] == "showfail":
+            done_log(dispatch=flag(argv, "--dispatch"))
             say(rc=1, error={"code": "unavailable", "message": "worker-show failed"})
         d["shows"] = d.get("shows", 0) + 1
         sh = shape(d)
         if sh.get("state") == "succeeded" and d.get("settled_at") is None:
             d["settled_at"] = time.time()
+        done_log(dispatch=flag(argv, "--dispatch"))
         say(dict(sh, dispatchId=flag(argv, "--dispatch"), liveness="alive"))
     if argv[:2] == ["orchestration", "worker-read"]:
         d = state["dispatches"].get(flag(argv, "--dispatch"))
