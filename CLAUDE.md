@@ -31,6 +31,8 @@ python3 bin/forge doctor        # one PASS/FAIL/SKIP line per check, exit 1 on a
 python3 bin/forge test          # every tracked test_*.py but plugins/fwx's, min(4, CPUs) files at once at nice 19 (`--jobs 1`: one after the other); `--mutants` runs only the on-demand guard mutants
 python3 bin/forge test fwx      # plugins/fwx's suite, in parallel (about 4 minutes); `--jobs N`, `--expect-not-run PATH[,PATH]` (paths relative to plugins/fwx);
                                 # exit 0 all passed, 77 a test could not run, 1 a failure, 2 an unknown group
+                                # both commands start their test files through one runner (`forge/testgroup.py`, `execute`): each file is its own
+                                # process group at nice 19 without GIT_*, and SIGINT or SIGTERM ends them all (exit 128 + the signal)
 python3 tests/test_<name>.py    # one suite: each is a plain script (no pytest) that prints its FAILs and exits 1 on any
 python3 bin/forge lint --all   # personal data in the engine files
 python3 scripts/bench/skill_bench.py validate   # every skill-bench task: its oracle fails at base and on the naive answer, passes the ideal and alt ones

@@ -348,13 +348,15 @@ def gone(pids, within=10):
     return [p for p in pids if alive(p)]
 
 
-def killed_runner(sig, jobs="2"):
-    """Start the runner on two files that each park a child and sleep; send `sig` once all four processes exist."""
+def killed_runner(sig, jobs="2", group=True):
+    """Start the runner (`forge test fwx`, or with group=False `forge test`, on the toy's own top-level files) on two files that each
+    park a child and sleep; send `sig` once all four processes exist."""
     d = sandbox.mkdtemp("forge-group-kill-")
     marks = [os.path.join(d, "m%d" % i) for i in range(2)]
-    repo = toy({"tests/test_h%d.py" % i: HOLD % {"f": marks[i]} for i in range(2)})
-    runner = subprocess.Popen([sys.executable, os.path.join(repo, "bin", "forge"), "test", "fwx", "--jobs", jobs], cwd=repo, env=env(),
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    holds = {"test_h%d.py" % i: HOLD % {"f": marks[i]} for i in range(2)}
+    repo = toy({"tests/" + k: v for k, v in holds.items()}) if group else toy({}, top=holds)
+    runner = subprocess.Popen([sys.executable, os.path.join(repo, "bin", "forge"), "test"] + (["fwx"] if group else []) + ["--jobs", jobs],
+                              cwd=repo, env=env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                               start_new_session=True)
     pids = []
     try:
@@ -389,12 +391,24 @@ def killed_runner(sig, jobs="2"):
                 pipe.close()
 
 
-for sig, name in ((signal.SIGTERM, "SIGTERM"), (signal.SIGINT, "SIGINT")):
-    pids, before, rc, out, err, left = killed_runner(sig)
-    eq("%s: the runner's children are alive while it runs (the search finds them)" % name, len(before), 4)
-    eq("%s: the runner exits with 128 + the signal" % name, rc, 128 + int(sig))
-    eq("%s: no test file, no sleep it started is left running" % name, left, [])
-    ok("%s: one line on stderr says it was interrupted" % name, "interrupted" in err and len(err.strip().splitlines()) == 1, err)
+# Both runs, `forge test fwx` and `forge test` with no group, are the one runner: the same signal handling. Written first and run on master,
+# where the run with no group had no handler of its own (a SIGTERM killed the runner at once and left every test file and its sleep
+# running; a SIGINT sent to the runner alone left the runner waiting for the 300 s sleeps to end, and the test killed it after 30 s).
+# The FAILs it printed:
+#   FAIL: no group, SIGTERM: the runner exits with 128 + the signal: got -15, want 143
+#   FAIL: no group, SIGTERM: no test file, no sleep it started is left running: got [2128279, 2128330, 2128281, 2128307], want []
+#   FAIL: no group, SIGTERM: one line on stderr says it was interrupted
+#   FAIL: no group, SIGINT: the runner exits with 128 + the signal: got -9, want 130
+#   FAIL: no group, SIGINT: no test file, no sleep it started is left running: got [2132782, 2132809, 2132786, 2132806], want []
+#   FAIL: no group, SIGINT: one line on stderr says it was interrupted:  [the runner did not exit within 30 s of the signal]
+for group in (True, False):
+    for sig, name in ((signal.SIGTERM, "SIGTERM"), (signal.SIGINT, "SIGINT")):
+        name = name if group else "no group, " + name
+        pids, before, rc, out, err, left = killed_runner(sig, group=group)
+        eq("%s: the runner's children are alive while it runs (the search finds them)" % name, len(before), 4)
+        eq("%s: the runner exits with 128 + the signal" % name, rc, 128 + int(sig))
+        eq("%s: no test file, no sleep it started is left running" % name, left, [])
+        ok("%s: one line on stderr says it was interrupted" % name, "interrupted" in err and len(err.strip().splitlines()) == 1, err)
 
 # Usage errors: exit 2, no traceback, nothing run, the flag named.
 for label, args in (("--jobs 0", ("--jobs", "0")), ("--jobs -1", ("--jobs", "-1")), ("--jobs abc", ("--jobs", "abc")),
@@ -733,6 +747,70 @@ for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no grou
             ok("%s: no passed-on-the-second-run note" % t, "passed on the second run" not in r.stdout, r.stdout)
         if want_rc == 1:
             ok("%s: a FAIL line names the file" % t, any(l.startswith("FAIL") and "test_flaky.py" in l for l in r.stdout.splitlines()), r.stdout)
+
+# ---- one runner: what `forge test fwx` and `forge test` do to a child is the same --------------------------------------------------
+# Written first and run on master, where forge/cli.py (the run with no group) and forge/testgroup.py (the group) each started the children
+# themselves, and each had what the other lacked. The FAILs it printed (15 of 486 checks, the signal ones above included):
+#   FAIL: no group: git ls-files is not aimed at the repository GIT_DIR names: exit code: got 1, want 0
+#     (FAIL  test_decoy.py ... can't open file '<toy>/test_decoy.py': the list was the decoy repository's)
+#   FAIL: no group: no GIT_* variable reaches a test file: exit code: got 1, want 0
+#   FAIL: forge test fwx: every test file runs under ionice and nice 19: files under both: got [], want ['tests/test_p.py', 'tests/test_q.py']
+#   FAIL: forge test fwx: a failing file's stdout and stderr are in the order they were printed: got ['B: stderr', 'A: stdout', 'C: stdout'], want ['A: stdout', 'B: stderr', 'C: stdout']
+#   FAIL: forge/cli.py starts no test process of its own: the one runner is forge/testgroup.py: ['ThreadPoolExecutor']
+# The no-group run already ran under nice and in the order printed, so those two checks pass on master for it: they are the control that
+# the shims and the order probe see what they are meant to see.
+GIT_PROBE = ('import os, sys\nbad = sorted(k for k in os.environ if k.startswith("GIT_"))\n'
+             'if bad:\n    print("FAIL: GIT_* reached the test: %s" % bad)\n    sys.exit(1)\n')
+decoy = toy({}, top={"test_decoy.py": BAD})
+repo = toy({}, top={"test_ok.py": "pass\n"})
+r = forge(repo, GIT_DIR=os.path.join(decoy, ".git"), GIT_INDEX_FILE=os.path.join(decoy, ".git", "index"))
+eq("no group: git ls-files is not aimed at the repository GIT_DIR names: exit code", r.returncode, 0)
+eq("no group: git ls-files is not aimed at the repository GIT_DIR names: summary", last(r), "SUMMARY: 1 passed, 0 warnings, 0 failures")
+ok("no group: git ls-files is not aimed at the repository GIT_DIR names: the toy's own file ran, the decoy's did not",
+   "PASS  test_ok.py" in r.stdout and "decoy" not in r.stdout, r.stdout + r.stderr)
+repo = toy({}, top={"test_probe.py": GIT_PROBE})
+r = forge(repo, GIT_DIR=os.path.join(decoy, ".git"), GIT_AUTHOR_NAME="someone")
+eq("no group: no GIT_* variable reaches a test file: exit code", r.returncode, 0)
+eq("no group: no GIT_* variable reaches a test file: summary", last(r), "SUMMARY: 1 passed, 0 warnings, 0 failures")
+repo = toy({"tests/test_probe.py": GIT_PROBE})
+r = forge(repo, "fwx", GIT_AUTHOR_NAME="someone")  # the group stripped them before; the control that the probe passes where it should
+eq("forge test fwx: no GIT_* variable reaches a test file: exit code", r.returncode, 0)
+
+# nice and ionice come from `nice` and `ionice` on PATH (never a preexec_fn: the children start from threads), so shims of both in front
+# of PATH that note their call and run the rest prove it whatever priority this suite itself runs at (under nice 19 os.nice(0) proves nothing).
+shims = sandbox.mkdtemp("forge-group-shim-")
+calls = os.path.join(shims, "calls.log")
+for prog, shift in (("nice", 2), ("ionice", 1)):  # `nice -n 19 CMD`, `ionice -c3 CMD`
+    write(shims, prog, '#!/bin/sh\necho "%s $*" >> %s\nshift %d\nexec "$@"\n' % (prog, calls, shift))
+    os.chmod(os.path.join(shims, prog), 0o755)
+for label, args, name in (("forge test fwx", ("fwx", "--jobs", "2"), "tests/test_%s.py"), ("no group", ("--jobs", "2"), "test_%s.py")):
+    top = label == "no group"
+    files = {name % "p": "pass\n", name % "q": "pass\n"}
+    repo = toy({} if top else files, top=files if top else None)
+    if os.path.exists(calls):
+        os.remove(calls)
+    r = forge(repo, *args, PATH=shims + ":" + os.environ["PATH"])
+    log = open(calls).read().splitlines() if os.path.exists(calls) else []
+    under = [f for f in files if any(l.startswith("nice -n 19 ") and l.endswith(" " + f) for l in log)
+             and any(l.startswith("ionice -c3 ") and l.endswith(" " + f) for l in log)]
+    eq("%s: every test file runs under ionice and nice 19: files under both" % label, sorted(under), sorted(files))
+    eq("%s: the shims did not change the result: exit code" % label, r.returncode, 0)
+
+# A failing file's output keeps the order it was printed in: stdout is block-buffered into a pipe, so without `python -u` the traceback
+# (stderr) lands before the lines that preceded it.
+ORDER = 'import sys\nprint("A: stdout")\nsys.stderr.write("B: stderr\\n")\nprint("C: stdout")\nsys.exit(1)\n'
+for label, args, name in (("forge test fwx", ("fwx",), "tests/test_%s.py"), ("no group", (), "test_%s.py")):
+    top = label == "no group"
+    repo = toy({} if top else {name % "order": ORDER}, top={name % "order": ORDER} if top else None)
+    shown = [l.strip() for l in forge(repo, *args).stdout.splitlines() if l.strip()[:2] in ("A:", "B:", "C:")]
+    eq("%s: a failing file's stdout and stderr are in the order they were printed" % label, shown, ["A: stdout", "B: stderr", "C: stdout"])
+
+# The runner is one: forge/cli.py puts the lines of a run on the screen, it does not start a test process or keep a pool of its own.
+with open(os.path.join(FORGE, "forge", "cli.py"), encoding="utf-8") as fh:
+    cli_source = fh.read()
+ok("forge/cli.py starts no test process of its own: the one runner is forge/testgroup.py",
+   not [w for w in ("ThreadPoolExecutor", "subprocess.Popen", "start_new_session") if w in cli_source],
+   repr([w for w in ("ThreadPoolExecutor", "subprocess.Popen", "start_new_session") if w in cli_source]))
 
 # Ctrl-C (SIGINT to the process group) during parallel `forge test --jobs 2` must NOT retry interrupted files.
 # Seen red before excluding STOP signals from killed() and passing a stopping event to run_one:
