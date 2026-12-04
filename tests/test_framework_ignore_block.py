@@ -9,6 +9,11 @@ block at the END of the project's .gitignore (a negation only works after the ru
     # BEGIN FORGE-FWX (managed by forge, do not edit inside)
     !/.fwx/**/*.md
     !/.fwx/**/*.tsv
+    !/.fwx/**/*.excalidraw
+    !/.fwx/**/progress.spec.json
+    !/.fwx/**/research/**
+    !/.fwx/**/durable/**
+    !/.fwx/**/demo/**
     /.claude/<plugin>.json
     /.claude/worktrees/
     # END FORGE-FWX
@@ -253,8 +258,10 @@ def blines(out):
 def block(prefix="", name=NAME, tag=""):
     """The block as forge writes it; `tag` (the project's place, "sub/") only in the exclude file of a repository."""
     t = " " + tag if tag else ""
-    return ["# BEGIN FORGE-FWX%s (managed by forge, do not edit inside)" % t, "!/%s.fwx/**/*.md" % prefix, "!/%s.fwx/**/*.tsv" % prefix,
-            "/%s.claude/%s.json" % (prefix, name), "/%s.claude/worktrees/" % prefix, "# END FORGE-FWX%s" % t]
+    keep = ["!/%s.fwx/**/%s" % (prefix, pat) for pat in ("*.md", "*.tsv", "*.excalidraw", "progress.spec.json", "research/**",
+                                                          "durable/**", "demo/**")]
+    return (["# BEGIN FORGE-FWX%s (managed by forge, do not edit inside)" % t] + keep
+            + ["/%s.claude/%s.json" % (prefix, name), "/%s.claude/worktrees/" % prefix, "# END FORGE-FWX%s" % t])
 
 
 def btext(**kw):
@@ -440,7 +447,7 @@ for why, tail, rel in (("`*.md` again", "*.md\n", ".fwx/milestones/v1/phases/01-
 B, E = block()[0], block()[-1]
 for label, body, line in (("BEGIN without END", STAR + B + "\n!/.fwx/**/*.md\n", 4),
                           ("END without BEGIN", STAR + "!/.fwx/**/*.md\n" + E + "\n", 5),
-                          ("two blocks", STAR + btext() + "dist/\n" + btext(), 11),
+                          ("two blocks", STAR + btext() + "dist/\n" + btext(), len(STAR.splitlines()) + len(block()) + 2),
                           ("edited marker text", STAR + btext().replace("(managed by forge, do not edit inside)", "(managed by hand)"), 4),
                           ("END before BEGIN", STAR + E + "\n" + B + "\n", 4)):
     p, w = fresh(body)
@@ -1290,6 +1297,41 @@ forge_json()
 p, w = fresh(STAR, framework=False)
 code, out = w.run()
 check("9: framework false: .gitignore byte-identical, no block line", text(gi(p)) == STAR and not blines(out) and code == 0, (text(gi(p)), out))
+
+# ------------------------------------------------- 19. the block keeps every file fwx's layout allows (plugins/fwx/lib/fwx/layout.py)
+# The block un-ignored only *.md and *.tsv, while layout.py allows tree.excalidraw, progress.excalidraw, progress.spec.json and
+# any file under research/, durable/ and demo/: in a repo whose own rules ignore those, they stayed ignored. The samples are
+# built from layout's own constants (SCOPE_FILES, OPEN_FOLDERS, its working folders' dirs and WORK_FILES), and layout.check
+# must accept every one, so a name layout adds without a block line fails here. Seen failing on 444f9ee (the block as it was):
+#   "19: every file layout allows shows in git status under an ignore-everything rule -- hidden: ['.fwx/durable/x.png',
+#    '.fwx/milestones/v1/phases/01-x/demo/shot.png', '.fwx/milestones/v1/phases/01-x/research/notes.txt',
+#    '.fwx/progress.excalidraw', '.fwx/progress.spec.json', '.fwx/research/x.png', ...]"
+sys.path.insert(0, os.path.join(sandbox.FORGE, "plugins", "fwx", "lib"))
+from fwx import layout  # noqa: E402
+
+PH = ".fwx/milestones/v1/phases/01-x/"
+LAYOUT_OK = ([".fwx/" + f for f in layout.SCOPE_FILES] + [".fwx/%s/x.png" % d for d in layout.OPEN_FOLDERS]
+             + [".fwx/adr/0001-x.md", ".fwx/milestones/v1/milestone.md", ".fwx/subprojects/a/tree.excalidraw"]
+             + [PH + f for f in layout.WORK_FILES] + [PH + "%s/sub/x.png" % d for d in layout._DIRS]
+             + [PH + "research/notes.txt", PH + "demo/shot.png"])
+bad_samples, looked = layout.check(os.path.join(TOY, "no-fwx"), [s[len(".fwx/"):] for s in LAYOUT_OK])
+check("19: layout allows every sample, over %d -- %s" % (looked, bad_samples), bad_samples == [] and looked == len(LAYOUT_OK) > 10, bad_samples)
+ALL = "*\n!*/\n"  # an allowlist that ignores every file and keeps every directory: the hardest case a block must beat
+forge_json()
+p, w = fresh(ALL)
+code, out = w.run()
+PRIVATE = ".fwx/subprojects/a/private/research/x.png"
+for rel in LAYOUT_OK:
+    put(os.path.join(p, rel), "x\n")
+shown = subprocess.run(["git", "-C", p, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True).stdout.splitlines()
+check("19: apply exits 0 -- %s" % bang(out), code == 0, out)
+check("19: every file layout allows shows in git status under an ignore-everything rule -- hidden: %s" % sorted(set(LAYOUT_OK) - set(shown)),
+      set(LAYOUT_OK) <= set(shown), shown)
+p, w = fresh(STAR + "/.fwx/subprojects/*/private/\n")
+w.run()
+put(os.path.join(p, PRIVATE), "x\n")
+shown = subprocess.run(["git", "-C", p, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True).stdout.splitlines()
+check("19: the research/ line does not re-expose a project's own private folder -- %s" % shown, PRIVATE not in shown, shown)
 
 print("%d check(s), %d failure(s)" % (n_checks[0], len(failures)))
 for f in failures:
