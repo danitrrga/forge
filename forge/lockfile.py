@@ -45,7 +45,7 @@ def plugins():
         entries = [e for e in installs if isinstance(e, dict) and "version" in e]
         if not entries:
             continue
-        newest = max(entries, key=lambda e: e.get("lastUpdated", ""))
+        newest = max(entries, key=lambda e: e.get("lastUpdated") if isinstance(e.get("lastUpdated"), str) else "")
         out[name] = {"version": newest["version"]}
         if newest.get("gitCommitSha"):
             out[name]["sha"] = newest["gitCommitSha"]
@@ -88,7 +88,10 @@ def mcp():
     servers = raw.get("servers") if isinstance(raw, dict) and isinstance(raw.get("servers"), dict) else {}
     for server in servers.values():
         if isinstance(server, dict) and server.get("command") == "npx":
-            spec = next((a for a in server.get("args", []) if not a.startswith("-")), None)
+            args = server.get("args")
+            if not isinstance(args, list):
+                continue
+            spec = next((a for a in args if isinstance(a, str) and not a.startswith("-")), None)
             if spec:
                 name, _, version = spec.rpartition("@") if "@" in spec[1:] else (spec, "", "")
                 out[name] = version if version and version != "latest" else "floating"
@@ -110,14 +113,16 @@ def summary(doc):
 def changes(old, new):
     """One line per entry that differs between two lock documents. A key outside SECTIONS (a section a release used to
     carry, which collect no longer makes) is a line too, so that `forge lock --apply` is what drops it."""
+    old = old if isinstance(old, dict) else {}
+    new = new if isinstance(new, dict) else {}
     out = []
     for sec in SECTIONS + tuple(sorted((set(old) | set(new)) - set(SECTIONS))):
         a, b = old.get(sec), new.get(sec)
-        if isinstance(a, dict) or isinstance(b, dict):
+        if (isinstance(a, dict) or isinstance(b, dict)) and (a is None or isinstance(a, dict)) and (b is None or isinstance(b, dict)):
             a, b = a or {}, b or {}
             out += ["%s %s: %s -> %s" % (sec, k, a.get(k, "absent"), b.get(k, "absent")) for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
         elif a != b:
-            out.append("%s: %s -> %s" % (sec, a or "absent", b or "absent"))
+            out.append("%s: %s -> %s" % (sec, "absent" if a is None else a, "absent" if b is None else b))
     return out
 
 
@@ -158,10 +163,18 @@ def rows():
     raw_lock = lib.read_json(path())
     lock = raw_lock if isinstance(raw_lock, dict) else {}
     for name, p in (lock.get("plugins") if isinstance(lock.get("plugins"), dict) else {}).items():
-        out.append(("plugins", name, p["version"] + (" (%s)" % p["sha"][:7] if p.get("sha") else "")))
+        if not isinstance(p, dict) or not isinstance(p.get("version"), str):
+            continue
+        sha = p.get("sha")
+        out.append(("plugins", name, p["version"] + (" (%s)" % sha[:7] if isinstance(sha, str) and sha else "")))
     for name, p in (lock.get("skills") if isinstance(lock.get("skills"), dict) else {}).items():
-        out.append(("skills", name, p["npm"] if "npm" in p else "%s@%s" % (p["repo"].rsplit("github.com/", 1)[-1], p["commit"][:7])))
-    out += [("mcp", name, version) for name, version in (lock.get("mcp") if isinstance(lock.get("mcp"), dict) else {}).items()]
+        if not isinstance(p, dict):
+            continue
+        if isinstance(p.get("npm"), str):
+            out.append(("skills", name, p["npm"]))
+        elif isinstance(p.get("repo"), str) and isinstance(p.get("commit"), str):
+            out.append(("skills", name, "%s@%s" % (p["repo"].rsplit("github.com/", 1)[-1], p["commit"][:7])))
+    out += [("mcp", name, version) for name, version in (lock.get("mcp") if isinstance(lock.get("mcp"), dict) else {}).items() if isinstance(version, str)]
     return out
 
 
