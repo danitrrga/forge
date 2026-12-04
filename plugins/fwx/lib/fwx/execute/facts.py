@@ -76,7 +76,7 @@ def build(top, part_dir, states, steps_of):
             for where, key in FILED.findall(r.get("detail", "")):
                 filed[where] = key
     steps = {st["run"]: steps_of(st["run"]) for st in counted}
-    kept = {st["run"]: integrate._kept(top, steps[st["run"]], gate["head"]) for st in counted}
+    kept = {st["run"]: integrate._kept(top, steps[st["run"]], gate["head"], st["run"]) for st in counted}
     result = newest.get("result") if isinstance(newest.get("result"), dict) else {}
     state_word = "running" if newest.get("state") == "active" else newest.get("state")
     out = ["part %s: %s (run %s), rounds %s" % (os.path.basename(os.path.normpath(part_dir)), state_word, newest["run"], gate["rounds"] or "unknown")]

@@ -63,8 +63,10 @@ def _clean(top):
 
 
 def _commits(top, *rev):
-    """[(sha, [finding ids])] of the non-merge commits of a git revision range, newest first."""
-    r = git(top, "log", *rev, "--no-merges", "--format=%H%x1f%(trailers:key=Fwx-Finding,valueonly,unfold)%x1e")
+    """[(sha, [finding ids], [runs])] of the non-merge commits of a git revision range, newest first: the values of their
+    `Fwx-Finding` and `Fwx-Run` trailers."""
+    r = git(top, "log", *rev, "--no-merges",
+            "--format=%H%x1f%(trailers:key=Fwx-Finding,valueonly,unfold)%x1f%(trailers:key=Fwx-Run,valueonly,unfold)%x1e")
     if r.returncode:
         raise WaveError("git log %s failed: %s" % (" ".join(rev), r.stderr.strip()))
     rows = []
@@ -72,8 +74,9 @@ def _commits(top, *rev):
         rec = rec.strip("\n")
         if not rec:
             continue
-        sha, _, ids = rec.partition("\x1f")
-        rows.append((sha.strip(), [i.strip() for i in ids.splitlines() if i.strip()]))
+        sha, _, rest = rec.partition("\x1f")
+        ids, _, runs = rest.partition("\x1f")
+        rows.append((sha.strip(), [i.strip() for i in ids.splitlines() if i.strip()], [x.strip() for x in runs.splitlines() if x.strip()]))
     return rows
 
 
@@ -85,7 +88,7 @@ def _findings_check(top, phase, branches, wanted, merged=None):
     seen = {}
     for b in branches:
         rev = (merged[b] + "^2", "--not", merged[b] + "^1") if b in merged else ("refs/heads/" + b, "--not", phase)
-        for sha, found in _commits(top, *rev):
+        for sha, found, _runs in _commits(top, *rev):
             seen[sha] = found
     problems = []
     for sha, found in seen.items():
@@ -156,10 +159,18 @@ def _quick(top, cfg, say=lambda line: None):
 
 
 def _diff_names(top, *rng):
-    r = git(top, "diff", "--name-only", *rng)
+    """The paths that differ, as the repo names them: a rename gives its source and its destination (a move out of a protected or
+    trusted file is an edit of it), and no path is quoted (`-z`), so a name with a non-ASCII byte still matches its glob."""
+    r = git(top, "diff", "--name-only", "--no-renames", "-z", *rng, "--")
     if r.returncode:
         raise WaveError("git diff %s failed: %s" % (" ".join(rng), r.stderr.strip()))
-    return {p for p in r.stdout.splitlines() if p}
+    return {p for p in r.stdout.split("\0") if p}
+
+
+def _unmerged(top):
+    """The paths a conflicted merge or revert left unmerged, unquoted."""
+    r = git(top, "diff", "--name-only", "--diff-filter=U", "-z")
+    return [p for p in r.stdout.split("\0") if p] if r.returncode == 0 else []
 
 
 def _changed(top, base, cfg, to="HEAD"):
@@ -346,7 +357,7 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
             continue
         r = git(top, "merge", "--no-ff", "--no-edit", "-m", "Merge branch '%s'" % b, "-m", "Fwx-Run: %s" % run, "refs/heads/" + b)
         if r.returncode:
-            files = [p for p in (out(top, "diff", "--name-only", "--diff-filter=U") or "").splitlines() if p]
+            files = _unmerged(top)
             git(top, "merge", "--abort")
             if not files:
                 raise WaveError("git merge %s failed, not for a conflict (merged before it: %s): %s"
@@ -379,8 +390,11 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
         if result["ok"]:
             changed = _changed(top, base, cfg)
             setup = cfg["project"]["worktree_setup"]
-            manifest = (_show(top, base, "package.json"), _show(top, "HEAD", "package.json")) if setup else None
-            result["trusted"] = trusted.trusted_edits(changed, cfg["project"]["checks"], setup=setup, manifest=manifest)
+            # the recipe the gate ran (with no project.checks, the package.json scripts), and package.json at both ends to compare them
+            recipe = evidence.plan_checks(cfg["project"]["checks"], top)
+            package_json = (_show(top, base, trusted.PACKAGE_JSON), _show(top, "HEAD", trusted.PACKAGE_JSON))
+            manifest = package_json if setup else None
+            result["trusted"] = trusted.trusted_edits(changed, recipe, package_json=package_json, setup=setup, manifest=manifest)
             protected = list(decide.load_table()["default_protected_paths"]) + list(cfg["project"]["protected_paths"])
             result["protected"] = [p for p in changed if globs.matches_any(p, protected)]
     return (0 if result["ok"] else 1), result
@@ -420,15 +434,14 @@ def revert(cwd, part_dir, ids, say=lambda line: None):
         raise WaveError("--part-dir %s is not a folder" % part_dir)
     _clean(top)
     history = _commits(top, "HEAD")
-    order = [sha for sha, _ in history]
-    carried = dict(history)
-    where = {}
-    for sha, found in history:
-        for i in found:
-            where.setdefault(i, []).append(sha)
+    order = [sha for sha, _, _ in history]
+    carried = {sha: found for sha, found, _ in history}
     chosen = []
     for i in ids:
-        shas = set(where.get(i, []))  # a finding may be fixed in several commits: all of them are reverted
+        # A finding may be fixed in several commits: all of them are reverted, but only those of the newest run that fixed it (its
+        # `Fwx-Run`), since an id such as `r1-F1` comes back in every run and part. A newest commit with no `Fwx-Run` is reverted alone.
+        mine = [(sha, set(runs)) for sha, found, runs in history if i in found]
+        shas = {sha for sha, runs in mine if runs & mine[0][1]} | {mine[0][0]} if mine else set()
         if not shas:
             raise WaveError("%s: no commit of this branch carries Fwx-Finding: %s" % (i, i))
         for sha in shas:
@@ -441,7 +454,7 @@ def revert(cwd, part_dir, ids, say=lambda line: None):
     for _pos, i, sha in sorted(set(chosen)):
         r = git(top, "revert", "--no-edit", sha)
         if r.returncode:
-            files = [p for p in (out(top, "diff", "--name-only", "--diff-filter=U") or "").splitlines() if p]
+            files = _unmerged(top)
             git(top, "revert", "--abort")
             result.update(ok=False, failed={"id": i, "commit": sha, "files": files})
             break
@@ -469,8 +482,9 @@ def _own_gate(run, steps):
     return None
 
 
-def _kept(top, steps, head="HEAD"):
-    """What the part report reads from the run's recorded calls, {findings, criteria, outside, tried, gaps, protected}.
+def _kept(top, steps, head="HEAD", run=None):
+    """What the part report reads from the run's recorded calls, {findings, criteria, outside, tried, gaps, protected}. The commit
+    of a fixed finding is the newest one that carries it and, with `run`, the trailer `Fwx-Run: <run>`.
     Only what a call that stands leaves counts: the `outside` items of a report that was merged (not a retry's), each with its Linear `issue` key when the executor filed it, a pass `wave findings`
     ended (`fix`, `owner` or `done`: the `verify` call before it carries the same items), a round that was spent, and the findings of a
     `wave merge --findings` that was ok."""
@@ -505,7 +519,9 @@ def _kept(top, steps, head="HEAD"):
                 protected = list(res.get("protected") or [])
     commit = {}
     if merged and head:
-        for sha, ids in _commits(top, head):
+        for sha, ids, runs in _commits(top, head):
+            if run and run not in runs:  # an id such as `r1-F1` comes back in every run: the commit is this run's
+                continue
             for i in ids:
                 commit.setdefault(i, sha)
     found["fixed"] = [{"id": i, "commit": commit.get(i), "severity": severity.get(i)} for i in merged]
@@ -518,7 +534,7 @@ def summary(cwd, part_dir, run=None, steps=(), branch=None, gone=None):
     commit's, or the run did not pass its gate (exit 1, `why` says it); `none` with no evidence row or no part (exit 2)."""
     top = _top(cwd)
     head = "" if gone else (out(top, "rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % branch) or "") if branch else verify.head(top)
-    kept = _kept(top, steps, head)
+    kept = _kept(top, steps, head, run)
     if not part_dir:
         return 2, dict({"gate": "none", "head": head, "evidence_line": "", "rounds": None, "why": ""}, **kept)
     rows = state.read_rows(state.phase_paths(part_dir)["audit"])

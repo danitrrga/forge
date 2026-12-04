@@ -544,6 +544,125 @@ def case_integrate_gate_only(R, S):
     sc.stop()
 
 
+def rebase_scene(sc, files):
+    """Commit `files` on master, bring them to the phase branch and make that commit the run's base, so the base and the default
+    branch have them."""
+    for rel, text in files.items():
+        helpers.write(sc.repo, rel, text)
+    helpers.git(sc.repo, "add", "-A")
+    helpers.git(sc.repo, "commit", "-q", "-m", "base files")
+    helpers.git(sc.cwd, "merge", "-q", "--ff-only", "master")
+    sc.base = sc.head()
+    sc.run = "01-alpha-%s-1" % sc.base[:7]
+
+
+def case_integrate_paths(R, S):
+    """The paths the gate and a conflict report are the repo's paths: a rename shows its source, a path git would quote is not quoted.
+    Seen red before `_diff_names` and the conflict lists ran with --no-renames and -z:
+      FAIL: rename out of CI and a protected file: protected: got [], want ['.github/workflows/ci.yml', 'src/secret/k.py']
+      FAIL: rename out of CI: a trusted edit: got [], want a CI workflows reason
+      FAIL: a non-ASCII workflow: protected: got [], want ['.github/workflows/é.yml']
+      FAIL: a conflict on a non-ASCII path: files: got ['"src/\\303\\251.py"'], want ['src/é.py']
+      FAIL: a revert conflict on a non-ASCII path: files: got ['"src/\\303\\251.py"'], want ['src/é.py']"""
+    sc = Scene(protected=["src/secret/**"])
+    rebase_scene(sc, {".github/workflows/ci.yml": "name: ci\non: push\n", "src/secret/k.py": "k = 1\n"})
+    b = sc.agent("one", [])
+    wt = sc.trees[b]
+    helpers.git(wt, "mv", ".github/workflows/ci.yml", "src/x.py")
+    helpers.git(wt, "mv", "src/secret/k.py", "src/k.py")
+    helpers.git(wt, "commit", "-q", "-m", "move\n\nFwx-Task: 01-alpha/one\nFwx-Run: %s" % sc.run)
+    v = ok_json(S, "rename out of CI and a protected file", sc.integrate(R, b, extra=("--final",)))
+    S.eq("rename out of CI and a protected file: protected", sorted(v.get("protected") or []), [".github/workflows/ci.yml", "src/secret/k.py"])
+    S.ok("rename out of CI: a trusted edit", any("CI workflows" in t for t in v.get("trusted") or []),
+         "got %r, want a CI workflows reason" % (v.get("trusted"),))
+    sc.stop()
+    sq = Scene()
+    b = sq.agent("one", [(".github/workflows/é.yml", "name: x\n", None)])
+    v = ok_json(S, "a non-ASCII workflow", sq.integrate(R, b, extra=("--final",)))
+    S.eq("a non-ASCII workflow: protected", v.get("protected"), [".github/workflows/é.yml"])
+    S.ok("a non-ASCII workflow: a trusted edit", any("é.yml" in t for t in v.get("trusted") or []), repr(v.get("trusted")))
+    sq.stop()
+    sk = Scene()
+    rebase_scene(sk, {"src/é.py": "e\n"})
+    b = sk.agent("one", [("src/é.py", "agent\n", None)])
+    helpers.write(sk.cwd, "src/é.py", "phase\n")
+    helpers.git(sk.cwd, "commit", "-q", "-am", "phase edit")
+    v = ok_json(S, "a conflict on a non-ASCII path", sk.integrate(R, b), code=1)
+    S.eq("a conflict on a non-ASCII path: files", (v.get("conflict") or {}).get("files"), ["src/é.py"])
+    sk.stop()
+    sr = Scene()
+    rebase_scene(sr, {"src/é.py": "e\n"})
+    b = sr.agent("one", [("src/é.py", "fixed\n", ["F1"])])
+    ok_json(S, "a revert conflict: the merge", sr.integrate(R, b, extra=("--findings", "F1")))
+    helpers.write(sr.cwd, "src/é.py", "later\n")
+    helpers.git(sr.cwd, "commit", "-q", "-am", "later edit")
+    v = ok_json(S, "a revert conflict on a non-ASCII path", sr.call(R, "revert", "--part-dir", sr.part, "--run", sr.run, "--findings", "F1"), code=1)
+    S.eq("a revert conflict on a non-ASCII path: files", (v.get("failed") or {}).get("files"), ["src/é.py"])
+    sr.stop()
+
+
+def case_integrate_package_recipe(R, S):
+    """With no `project.checks` the gate runs the package.json scripts (evidence.plan_checks), and the trusted edits read that same
+    recipe, with package.json read at both ends: an edit of the script the gate runs hands the merge over; a dependency added is not.
+    Seen red before (the two symptoms the reviewers saw, each with its own recipe):
+      FAIL: no project.checks, scripts.test edited: trusted: got [], want a reason naming package.json scripts.test
+      FAIL: project.checks npm test, a dependency added: nothing trusted: got ["The pull request edits package.json, and its scripts
+            couldn't be compared with the base branch's."], want []"""
+    stub = helpers.mkdtemp("fwx-npm-stub-")
+    helpers.write(stub, "npm", "#!/bin/sh\nexit 0\n", 0o755)
+    env = dict(IDENT, PATH=stub + os.pathsep + os.environ.get("PATH", ""))
+    pkg = lambda test, deps=None: json.dumps({"name": "toy", "scripts": {"test": test}, "dependencies": deps or {}}, indent=1) + "\n"
+    sc = Scene(checks=())
+    rebase_scene(sc, {"package.json": pkg("true")})
+    b = sc.agent("one", [("package.json", pkg("echo skipped"), None)])
+    r = R(sc.cwd, "wave", "merge", "--part-dir", sc.part, "--run", sc.run, "--branches", b, "--final", env=env)
+    v = ok_json(S, "no project.checks, scripts.test edited", r)
+    S.eq("no project.checks, scripts.test edited: the gate ran the package script", (v.get("verify") or {}).get("rc"), 0)
+    S.ok("no project.checks, scripts.test edited: trusted", any("package.json scripts.test" in t for t in v.get("trusted") or []),
+         "got %r, want a reason naming package.json scripts.test" % (v.get("trusted"),))
+    sc.stop()
+    sd = Scene(checks=())
+    rebase_scene(sd, {"package.json": pkg("true")})
+    b = sd.agent("one", [("package.json", pkg("true", {"left-pad": "1.0.0"}), None)])
+    r = R(sd.cwd, "wave", "merge", "--part-dir", sd.part, "--run", sd.run, "--branches", b, "--final", env=env)
+    v = ok_json(S, "no project.checks, a dependency added", r)
+    S.eq("no project.checks, a dependency added: nothing trusted", v.get("trusted"), [])
+    sd.stop()
+    sn = Scene(checks=("npm test",))
+    rebase_scene(sn, {"package.json": pkg("true")})
+    b = sn.agent("one", [("package.json", pkg("true", {"left-pad": "1.0.0"}), None)])
+    r = R(sn.cwd, "wave", "merge", "--part-dir", sn.part, "--run", sn.run, "--branches", b, "--final", env=env)
+    v = ok_json(S, "project.checks npm test, a dependency added", r)
+    S.eq("project.checks npm test, a dependency added: nothing trusted", v.get("trusted"), [])
+    sn.stop()
+
+
+def case_finding_scope(R, S):
+    """A finding id (`r1-F1`) repeats across runs and parts: a revert takes the commits of the newest run that fixed it, and the part
+    report names the commit of its own run. Seen red before:
+      FAIL: revert r1-F1: an earlier run's fix stays: got ('a\\n', 'b\\n'), want ('a-old\\n', 'b\\n')
+      FAIL: summary of the earlier run: the commit of its own fix: got [{'id': 'r1-F1', 'commit': <the later run's>, ...}]"""
+    sc = Scene()
+    helpers.write(sc.cwd, "src/a.py", "a-old\n")
+    helpers.git(sc.cwd, "commit", "-q", "-am", "old fix\n\nFwx-Finding: r1-F1\nFwx-Run: 00-other-%s-1" % sc.base[:7])
+    helpers.write(sc.cwd, "src/b.py", "b-new\n")
+    helpers.git(sc.cwd, "commit", "-q", "-am", "new fix\n\nFwx-Finding: r1-F1\nFwx-Run: %s" % sc.run)
+    v = ok_json(S, "revert r1-F1", sc.call(R, "revert", "--part-dir", sc.part, "--run", "01-alpha-%s-2" % sc.base[:7], "--findings", "r1-F1"))
+    S.eq("revert r1-F1: an earlier run's fix stays", (open(os.path.join(sc.cwd, "src/a.py")).read(), open(os.path.join(sc.cwd, "src/b.py")).read()),
+         ("a-old\n", "b\n"))
+    S.eq("revert r1-F1: one commit reverted", len(v.get("reverted") or []), 1)
+    sc.stop()
+    sk = Scene()
+    b = sk.agent("one", [("src/a.py", "a1\n", ["r1-F1"])])
+    tip = helpers.git(sk.repo, "rev-parse", "refs/heads/" + b).strip()
+    ok_json(S, "summary scope: the run's merge", sk.integrate(R, b, extra=("--findings", "r1-F1", "--final")))
+    later = sk.agent("later", [("src/b.py", "b2\n", ["r1-F1"])], run="01-alpha-%s-2" % sk.base[:7])
+    helpers.git(sk.cwd, "merge", "-q", "--no-ff", "--no-edit", later)
+    fixed = ((J(summ(R, sk)) or {}).get("findings") or {}).get("fixed")
+    S.eq("summary of the earlier run: the commit of its own fix", [(f.get("id"), f.get("commit")) for f in fixed or []], [("r1-F1", tip)])
+    sk.stop()
+
+
 # ---------------------------------------------------------------------------------------------------- fix-round
 
 def fix(R, sc, why="the wave would not merge"):
@@ -1113,7 +1232,8 @@ def case_next_rules(R, S):
 
 
 CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_integrate_dirty, case_integrate_lock,
-         case_integrate_findings, case_integrate_resume, case_findings_two_commits, case_integrate_final, case_integrate_default_merge, case_integrate_gate_only, case_fix_round, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_summary,
+         case_integrate_findings, case_integrate_resume, case_findings_two_commits, case_integrate_final, case_integrate_default_merge, case_integrate_gate_only,
+         case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_summary,
          case_summary_report, case_step_files, case_next, case_next_rules]
 
 I = "lib/fwx/execute/integrate.py"
