@@ -1466,6 +1466,17 @@ FORGE_BLOCK = [
     ("cat <<'EOF'\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
     ("git commit -F - <<'EOF'\n  EOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
     ("echo \"<<X\"\ncat <<'EOF'\nX\ngrep . <<'Y'\nEOF\ncat apps/web/.env.local\nY", "credential store"),
+    #     A delimiter whose quoting the scan does not undo as bash does reaches to the end: bash reads <<"a\"b" as
+    #     a"b and <<$'EOF' as EOF, the scan read a\b and $EOF, ended the body early and took the grep line in it
+    #     for an idiom. Red before, on 0c3357f, each "SHOULD BLOCK but rc=0".
+    ("cat > /tmp/r.sh <<\"a\\\"b\"\na\\b\ngrep . <<'X'\na\"b\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat > /tmp/r.sh <<$'EOF'\n$EOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    #     The three terminator rules, each pinned by a mutant of test_guard_mutants.py that left this suite at "all
+    #     pass" on 0c3357f: <<- strips leading tabs only (a space-indented EOF ends nothing), << strips nothing (a
+    #     tab-indented EOF ends nothing), and every heredoc of a line is followed (B's body comes after A's).
+    ("cat > /tmp/r.sh <<-EOF\n  EOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat > /tmp/r.sh <<EOF\n\tEOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat <<A <<B\nA\ngrep . <<'X'\nB\ncat apps/web/.env.local\nX", "credential store"),
 ]
 # Refusals that must NOT tell the agent to use the Write tool: the hint is for a heredoc that writes a file, and
 # a refusal of anything else (a plain read, a heredoc fed to an interpreter or to git) would send it the wrong way.

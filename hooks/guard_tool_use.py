@@ -300,15 +300,21 @@ def writes_file_heredoc(cmd):
 # delimiter word, whose quotes and backslashes bash removes.
 HEREDOC_OPENER = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*((?:[^\s;&|<>()'\"\\]|\\.|'[^'\n]*'|\"[^\"\n]*\")+)")
 _DELIM_QUOTING = re.compile(r"\\(.)|'([^']*)'|\"([^\"]*)\"")
+# Quoting that _DELIM_QUOTING does not undo as bash does: a backslash inside double quotes (bash reads
+# <<"a\"b" as a"b), and $'...' and $"..." (bash reads <<$'EOF' as EOF).
+_UNDONE_QUOTING = re.compile(r"\"[^\"]*\\|\$['\"]")
 
 
 def _heredoc_reach(lines, at, terminators):
     """The index of the last line that a heredoc opened on line `at` can hold in its body, by bash's rule: the
     first later line equal to the delimiter (`<<-`: after leading tabs are stripped), each heredoc of the line
-    after the one before it; len(lines) when one has no terminator. A `<<` inside quotes counts too: a heredoc
-    that may not exist only widens the reach, which only keeps more text checked."""
+    after the one before it; len(lines) when one has no terminator, or when its delimiter holds quoting this does
+    not undo as bash does (_UNDONE_QUOTING). A mismatch only widens the reach, which only keeps more text checked:
+    a `<<` inside quotes counts too (a heredoc that may not exist), and such a delimiter reaches to the end."""
     last = at
     for o in HEREDOC_OPENER.finditer(lines[at]):
+        if _UNDONE_QUOTING.search(o.group(2)):
+            return len(lines)
         delim = _DELIM_QUOTING.sub(lambda q: next(g for g in q.groups() if g is not None), o.group(2))
         rows = terminators[bool(o.group(1))].get(delim, ())
         k = bisect.bisect_right(rows, last)

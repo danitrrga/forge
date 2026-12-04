@@ -459,6 +459,14 @@ MUTANTS = {
         ("        if inside:\n            continue\n", ""),
     "8f. a terminator with leading spaces ends a << body (bash strips nothing there)":
         ("terminators[0].setdefault(ln, [])", "terminators[0].setdefault(ln.strip(), [])"),
+    "8f. a <<- terminator indented with spaces ends the body (bash strips leading tabs only)":
+        ('terminators[1].setdefault(ln.lstrip("\\t"), [])', "terminators[1].setdefault(ln.strip(), [])"),
+    "8f. a << body ends at a tab-indented terminator (the <<- table for every heredoc)":
+        ("terminators[bool(o.group(1))]", "terminators[1]"),
+    "8f. only the first heredoc of a line is followed":
+        ("for o in HEREDOC_OPENER.finditer(lines[at]):", "for o in list(HEREDOC_OPENER.finditer(lines[at]))[:1]:"),
+    "8f. a delimiter quoted with \\ inside \"...\", $'...' or $\"...\" is undone as plain quotes (body ends early)":
+        ("        if _UNDONE_QUOTING.search(o.group(2)):\n            return len(lines)\n", ""),
     "8f. the Write tool hint keys on any > (fd redirects included)":
         ('FILE_WRITE_ON_LINE = re.compile(r"(?:^|[^\\d&>])[&1]?>>?\\|?(?!&)(?!\\s*/dev/null\\b)|\\btee\\b")',
          'FILE_WRITE_ON_LINE = re.compile(r">|\\btee\\b")'),
