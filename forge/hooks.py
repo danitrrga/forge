@@ -266,8 +266,10 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 #
 # An absolute path is written the way each platform's Claude Code matches it. On Linux and macOS that is `/`
 # plus the path, which gives `//srv/a/forge/...`. On native Windows it is `//<drive letter, lower-case>/<rest,
-# forward slashes>` (`C:\src\a\forge` -> `//c/src/a/forge`, Claude Code's documented normalisation, measured
-# on native Windows: that rule refuses the file; `/C:\...`, `//C:/...` and backslashes do not). `~/` is
+# forward slashes>` (`C:\src\a\forge` -> `//c/src/a/forge`, Claude Code's documented normalisation). Measured on
+# native Windows with Claude Code 2.1.335 (docs/harness-facts.md): `//c/...`, `//C/...`, `C:\...` and `C:/...` all
+# refuse the file and match without regard to case; `/c/...` (the MSYS form) is the one that refuses nothing, read as
+# relative to the settings file. `/C:\...` was not measured. `~/` is
 # %USERPROFILE% there, so those rules need no change. secret_deny() takes the platform as a parameter, so both
 # forms are tested on Linux.
 #
