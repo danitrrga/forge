@@ -29,6 +29,7 @@ import posixpath
 import re
 import secrets
 import shutil
+import signal as signal_mod
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,9 @@ else:
 DEV_MODE = ("Windows refused to make a symbolic link: forge needs Developer Mode. Turn it on in Settings > System > For developers "
             "> Developer Mode, then run the command again.")
 ERROR_PRIVILEGE_NOT_HELD = 1314
+# The signals that ask a run to stop, for a handler that undoes what it made. Windows has no SIGHUP: a closed console ends the
+# process with nothing Python can catch.
+STOP_SIGNALS = (signal_mod.SIGTERM, signal_mod.SIGINT) + (() if WINDOWS else (signal_mod.SIGHUP,))
 
 
 class SymlinkError(OSError):

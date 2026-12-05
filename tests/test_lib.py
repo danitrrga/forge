@@ -1131,7 +1131,7 @@ def may_write_real_home_cases(tmp):
     os.makedirs(toy_forge)
     os.makedirs(empty_projects)
 
-    real_root, real_home, real_projects, saved_user_lookup = lib.ROOT, lib.HOME, lib.PROJECTS, lib.pwd
+    real_root, real_home, real_projects, saved_user_lookup = lib.ROOT, lib.HOME, lib.PROJECTS, lib.sysutil.real_home
     saved_env = {var: os.environ.get(var) for var in lib.WRITE_ENV}
     toy_env = sandbox.bare_env(toy_home, base)
     try:
@@ -1154,7 +1154,7 @@ def may_write_real_home_cases(tmp):
                 f.write("{}")
             os.chmod(fake_real_home, 0o700)
             lib.ROOT = toy_forge
-            lib.pwd = types.SimpleNamespace(getpwuid=lambda uid: types.SimpleNamespace(pw_dir=fake_real_home))
+            lib.sysutil.real_home = lambda: fake_real_home
             try:
                 os.chmod(claude_dir, 0o000)
                 ok, msg = lib.may_write()
@@ -1179,7 +1179,7 @@ def may_write_real_home_cases(tmp):
         open(os.path.join(real_installed, "bin", "forge"), "w").close()
         os.makedirs(nested_copy)
         sandbox.installed_settings(real_home_nested, real_installed)
-        lib.pwd = types.SimpleNamespace(getpwuid=lambda uid: types.SimpleNamespace(pw_dir=real_home_nested))
+        lib.sysutil.real_home = lambda: real_home_nested
         lib.ROOT = nested_copy
         ok, msg = lib.may_write()
         got = (ok, True) if (not ok and real_installed in msg) else (ok, msg)
@@ -1189,7 +1189,7 @@ def may_write_real_home_cases(tmp):
         lib.ROOT = toy_forge
         want("control: may_write disjoint toy world beside real_installed", lib.may_write(), (True, ""))
     finally:
-        lib.ROOT, lib.HOME, lib.PROJECTS, lib.pwd = real_root, real_home, real_projects, saved_user_lookup
+        lib.ROOT, lib.HOME, lib.PROJECTS, lib.sysutil.real_home = real_root, real_home, real_projects, saved_user_lookup
         for var, val in saved_env.items():
             if val is None:
                 os.environ.pop(var, None)
@@ -1481,30 +1481,28 @@ def main():
         f.write('{"project_path": "/nonexistent-forge-guard/outside"}')
     guard["a toy HOME, one project outside"] = (lib.may_write(), (False, "forge: HOME is a sandbox (%s) but projects "
                                                               "point outside it (outside) -- nothing written" % lib.HOME))
-    real_pwd = getattr(lib, "pwd", None)
-    lib.pwd = types.SimpleNamespace(getpwuid=lambda uid: types.SimpleNamespace(pw_dir=lib.HOME))
+    saved_real_home = lib.sysutil.real_home
+    lib.sysutil.real_home = lambda: lib.HOME
     guard["the real HOME with no forge entry, projects anywhere (a fresh machine)"] = (lib.may_write(), (True, ""))
 
-    # A uid with no passwd entry (a container, `unshare` with no mapping) cannot say whether HOME
-    # is a sandbox: it refuses, in the house style cli.CHANGED shows at session start. Red before
-    # the fix: "may_write with a uid missing from passwd = ('raised', 'KeyError',
-    # "'getpwuid(): uid not found: 4242'"), want (False, True, True)". The message is pinned: a fix
-    # that falls through to the toy-HOME check instead (real_home = "/nonexistent") also refuses
-    # here, as "HOME is a sandbox ... -- nothing written" (outside.claude.json is present), and is
-    # fail-open once every project is in-world. Red on that mutation: "may_write with a
+    # A uid with no passwd entry (a container, `unshare` with no mapping; sysutil.real_home() is None
+    # then) cannot say whether HOME is a sandbox: it refuses, in the house style cli.CHANGED shows at
+    # session start. Red before the fix: "may_write with a uid missing from passwd = ('raised',
+    # 'KeyError', "'getpwuid(): uid not found: 4242'"), want (False, True, True)". The message is
+    # pinned: a fix that falls through to the toy-HOME check instead (real_home = "/nonexistent") also
+    # refuses here, as "HOME is a sandbox ... -- nothing written" (outside.claude.json is present), and
+    # is fail-open once every project is in-world. Red on that mutation: "may_write with a
     # uid missing from passwd = (False, False, True), want (False, True, True)".
-    def no_entry(uid):
-        raise KeyError("getpwuid(): uid not found: 4242")
-    lib.pwd = types.SimpleNamespace(getpwuid=no_entry)
+    lib.sysutil.real_home = lambda: None
     try:
         got = raised(lib.may_write)
     finally:
-        lib.pwd = real_pwd
+        lib.sysutil.real_home = saved_real_home
     guard["with a uid missing from passwd"] = (
-        got if got[0] == "raised" else (got[0], got[1].startswith("forge: uid ") and "has no passwd entry" in got[1]
+        got if got[0] == "raised" else (got[0], got[1].startswith("forge: this account has no home on record")
                                         and got[1].endswith(" -- nothing written"),
                                         bool(cli.CHANGED.search(got[1]))), (False, True, True))
-    lib.pwd = real_pwd
+    lib.sysutil.real_home = saved_real_home
     os.remove(outside)
     failures += ["may_write %s = %r, want %r" % (k, got, want) for k, (got, want) in guard.items() if got != want]
 

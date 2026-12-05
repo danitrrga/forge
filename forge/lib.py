@@ -3,17 +3,17 @@ helpers, a run's scope and the write guard, one lock, one result format."""
 import collections
 import contextlib
 import copy
-import fcntl
 import functools
 import importlib.util
 import json
 import os
-import pwd
 import re
 import shutil
 import subprocess
 import sys
 import time
+
+from . import sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
@@ -480,8 +480,8 @@ def chmod(path, mode):
 
 
 def symlink(target, link):
-    """os.symlink, recorded. A link that must never be briefly absent is replace_symlink's."""
-    os.symlink(target, link)
+    """sysutil.symlink, recorded. A link that must never be briefly absent is replace_symlink's."""
+    sysutil.symlink(target, link)
     record("link", os.path.abspath(link))
 
 
@@ -661,7 +661,7 @@ def replace_symlink(target, link):
     never replaced: os.replace refuses it."""
     tmp = "%s.tmp.%d" % (link, os.getpid())
     _remove(tmp)
-    os.symlink(target, tmp)
+    sysutil.symlink(target, tmp)
     try:
         os.replace(tmp, link)
     except BaseException:
@@ -976,11 +976,10 @@ def may_write():
     # (Under `unshare -r` the uid is 0, so the real HOME counts as a toy one there too.)
     # A uid with no passwd entry (a container, an unmapped namespace) has no real HOME to compare
     # with, so whether HOME is a toy one is unknown: refused, never the KeyError it raised before.
-    try:
-        real_home = pwd.getpwuid(os.getuid()).pw_dir
-    except KeyError:
-        return False, ("forge: uid %d has no passwd entry, so whether HOME (%s) is a sandbox is unknown "
-                       "-- nothing written" % (os.getuid(), HOME))
+    real_home = sysutil.real_home()
+    if real_home is None:
+        return False, ("forge: this account has no home on record, so whether HOME (%s) is a sandbox is unknown "
+                       "-- nothing written" % HOME)
     if os.path.realpath(HOME) != os.path.realpath(real_home):
         world_dir = os.path.dirname(os.path.realpath(ROOT))
         try:
@@ -1134,23 +1133,17 @@ def lock(timeout=60):
     """One sync at a time on this machine, whichever checkout or session starts it. Claude Code
     runs a hook group's commands in parallel, which is how two generators came to race on the
     same files (the PID-suffixed temp files in write_text are the scar)."""
-    os.makedirs(STATE, exist_ok=True)
-    with open(LOCK, "a") as f:
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise TimeoutError("another forge sync still holds %s after %ds" % (LOCK, timeout))
-                time.sleep(0.2)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(sysutil.lock(LOCK, timeout))
+        except TimeoutError:
+            raise TimeoutError("another forge sync still holds %s after %ds" % (LOCK, timeout)) from None
         yield
 
 
 def run_low(argv, **kw):
-    """subprocess.run(argv, **kw) at the lowest CPU priority (testgroup.low_argv, whose home is the runner: it must import where this
-    module's fcntl does not; imported here, not at the top, so a toy root holding lib.py alone still imports)."""
+    """subprocess.run(argv, **kw) at the lowest CPU priority (testgroup.low_argv, whose home is the runner; imported here, not at the
+    top, so a toy root holding lib.py and sysutil.py alone still imports)."""
     from .testgroup import low_argv
     return subprocess.run(low_argv(argv), **kw)
 
