@@ -228,8 +228,10 @@ MUTANTS = {
         ('        RUN_BY_OTHER_SHELL[0] = True\n        return "Bash"', '        pass\n        return "Bash"'),
     "normaliser: a file tool's path not canon()-spelled":
         ('    spellings += [canon(p) for p in spellings]\n', '    pass\n'),
-    "normaliser: an NTFS stream and trailing dots kept":
-        ('(n.split(":", 1)[0].rstrip(" .") or n.split(":", 1)[0])', 'n'),
+    "normaliser: an NTFS stream kept":
+        ('    names[-1] = names[-1].split(":", 1)[0] or names[-1]', '    names[-1] = names[-1]'),
+    "normaliser: trailing dots kept":
+        ('n if n in (".", "..") else n.rstrip(" .") or n for n in names)', 'n for n in names)'),
     "normaliser: . and .. not resolved":
         ('    return drive + (posixpath.normpath(p) if p else "")', '    return drive + p'),
     "normaliser: a command's words not canon()-spelled for the stores":
@@ -243,8 +245,25 @@ MUTANTS = {
     "nested shell: %COMSPEC% not one":
         ('(name in NESTED_SHELLS or bool(COMSPEC.match(norm(st.words[at]))))', '(name in NESTED_SHELLS)'),
     "Windows: git config writes not refused in a cmd/PowerShell command":
-        ('                           r"|(?<![\\w-])git(?:\\.exe)?\\s+(?:-c\\s+\\S+\\s+)*config(?![\\w-])"',
-         '                           r"|(?!x)x"'),
+        ('    if coarse_git_config(text):\n', '    if False:\n'),
+    "Windows: git config after a global option not seen":
+        (r'''COARSE_GIT_CONFIG = re.compile(r"(?<![\w-])git(?:\.exe)?((?:\s+-\S+)*?)\s+config''',
+         r'''COARSE_GIT_CONFIG = re.compile(r"(?<![\w-])git(?:\.exe)?()\s+config'''),
+    "Windows: a write flag after a read flag not seen in git config":
+        ('args[0] not in GIT_CONFIG_READ or any(a in GIT_CONFIG_WRITE for a in args)', 'args[0] not in GIT_CONFIG_READ'),
+    "Windows: the coarse text split only on spaces before canon()":
+        ('re.split(r"[\\s(),;=:]+", text)', 're.split(r"\\s+", text)'),
+    "normaliser: a stream stripped from every name, not only the last":
+        ('    names[-1] = names[-1].split(":", 1)[0] or names[-1]  # a stream follows the file\'s name, never a folder\'s\n'
+         '    p = "/".join(n if n in (".", "..") else n.rstrip(" .") or n for n in names)',
+         '    p = "/".join(n if n in (".", "..") else n.split(":", 1)[0].rstrip(" .") or n for n in names)'),
+    "harness_paths: an absolute word joined to the cwd before canon()":
+        ('    path = canon(os.path.expanduser(word)) if word.startswith("~") else w\n',
+         '    path = canon(os.path.expanduser(word) if word.startswith("~") else os.path.join(CWD[0], word))\n'),
+    "K3: the Windows pass not read for a hook bypass":
+        ('    for st in stages + extra:\n        reason = hook_bypass(st)', '    for st in stages:\n        reason = hook_bypass(st)'),
+    "K2: ~/.aws and ~/.kube as folders not protected":
+        ('    r"/\\.(?:aws|kube)$",\n', ''),
     "Windows: the hook and git variables set in a cmd/PowerShell command not refused":
         ('                           r"|set-item\\s+(?:-path\\s+)?env:(?:husky|lefthook|git_)|%(?:husky|lefthook|git_\\w+)%\\s*="',
          '                           r""'),
@@ -299,8 +318,12 @@ MUTANTS = {
     "the alert log not written":
         ('        if reason in ("secret_dump_blocked", "keyring_dump_blocked"):', '        if False:'),
 }
-# A mutant no realistic command tells apart from the real guard goes here, with the reason. None today.
-MAY_SURVIVE = set()
+# A mutant no realistic command tells apart from the real guard goes here, with the reason.
+# The two below are the two halves of one fix (Gemini pass 3), each enough alone: the coarse text is split at `:` before
+# canon(), and canon() strips a stream from the last name only. A Windows name cannot hold a `:`, and a colon in a
+# folder's name never hides a `.git/hooks` after it, so no command tells either half's mutant apart.
+MAY_SURVIVE = {"Windows: the coarse text split only on spaces before canon()",
+               "normaliser: a stream stripped from every name, not only the last"}
 
 
 def place(tmp, label, text):

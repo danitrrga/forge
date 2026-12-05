@@ -76,8 +76,9 @@ def canon(path):
     else:
         p = _MSYS_DRIVE.sub(lambda d: d.group(1) + ":", p)
     drive, p = (p[:2], p[2:]) if re.match(r"^[a-z]:", p) else ("", p)
-    names = [n if n in (".", "..") else (n.split(":", 1)[0].rstrip(" .") or n.split(":", 1)[0]) for n in p.split("/")]
-    p = "/".join(names)
+    names = p.split("/")
+    names[-1] = names[-1].split(":", 1)[0] or names[-1]  # a stream follows the file's name, never a folder's
+    p = "/".join(n if n in (".", "..") else n.rstrip(" .") or n for n in names)
     return drive + (posixpath.normpath(p) if p else "")
 
 
@@ -147,6 +148,8 @@ PROTECTED_FILES = [
     # Vercel's store folder (~/.local/share/com.vercel.cli, %APPDATA%\com.vercel.cli\Data) and the GitHub CLI's on
     # Windows (%APPDATA%\GitHub CLI\hosts.yml), the folders themselves too: a Grep over one reads every file in it.
     r"/com\.vercel\.cli(?:/|$)", r"/github cli(?:/|$)",
+    # ~/.aws and ~/.kube themselves: a Grep over the folder reads its credentials.
+    r"/\.(?:aws|kube)$",
     r"/\.git-credentials\b", r"/\.supabase/access-token\b", r"/\.vercel/auth\.json\b",
     r"supabase/\.temp/", r"/\.aws/credentials\b", r"/\.kube/config\b", r"/\.docker/config\.json\b",
     # Hindsight's live client config (its `apiToken`) and its local control panel's token.
@@ -564,8 +567,11 @@ def harness_word(word, harness):
             return False
     if HARNESS.search(w):
         return True
-    # `SCRIPTS\x` is scripts/x on Windows and macOS, whose disks ignore case.
-    path = canon(os.path.expanduser(word) if word.startswith("~") else os.path.join(CWD[0], word))
+    # `SCRIPTS\x` is scripts/x on Windows and macOS, whose disks ignore case. canon() first: joined raw, `/c/x` or
+    # `\\?\C:\x` would read as a folder under the cwd.
+    path = canon(os.path.expanduser(word)) if word.startswith("~") else w
+    if not (path.startswith("/") or re.match(r"^[a-z]:/", path)):
+        path = canon(os.path.join(CWD[0], path))
     return any(path == h or path.startswith(h + "/") for h in map(canon, harness))
 
 
@@ -657,10 +663,18 @@ COARSE_BYPASS = re.compile(r"--no-v|core\.hookspath|(?:husky|lefthook)%?\s*=\s*(
                            r"|git_config_parameters|git_config_key_\d|\bcommit\b[^;&|\n]*(?<![\w-])-[a-z]*n[a-z]*(?![\w-])"
                            # the hook switches and git's own variables, set in any shell's form
                            r"|set-item\s+(?:-path\s+)?env:(?:husky|lefthook|git_)|%(?:husky|lefthook|git_\w+)%\s*="
-                           r"|(?<![\w-])set\s+(?:husky|lefthook|git_\w+)\s*="
-                           # git config by any git, unless a plain read
-                           r"|(?<![\w-])git(?:\.exe)?\s+(?:-c\s+\S+\s+)*config(?![\w-])"
-                           r"(?!\s+(?:--get|--get-all|--get-regexp|--list|-l|get|list)(?![\w-]))")
+                           r"|(?<![\w-])set\s+(?:husky|lefthook|git_\w+)\s*=")
+# git config by any git, after any global options, up to the end of its command.
+COARSE_GIT_CONFIG = re.compile(r"(?<![\w-])git(?:\.exe)?((?:\s+-\S+)*?)\s+config(?![\w-])([^;&|\n]*)")
+
+
+def coarse_git_config(text):
+    """Whether the text runs git config other than a plain read (the read flag first, no write flag after it)."""
+    for m in COARSE_GIT_CONFIG.finditer(text):
+        args = m.group(2).split()
+        if not args or args[0] not in GIT_CONFIG_READ or any(a in GIT_CONFIG_WRITE for a in args):
+            return True
+    return False
 COARSE_HARNESS = re.compile(r"\.git/(?:hooks|config)(?![\w.-])|\.claude/(?:settings[^/\s]*\.json|hooks)|\.husky(?![\w-])"
                             r"|\.codex/hooks\.json|lefthook[^/\s]*\.ya?ml|(?:^|[\s/=:(,;])\.(?:git|claude)(?=[\s;|&),]|$)")
 COARSE_FORGE_HARNESS = re.compile(r"(?:^|[\s/=:(,;])(?:hooks|config/guard|scripts/consent)(?:/|(?=[\s;|&),]|$))"
@@ -678,7 +692,13 @@ def flat(cmd):
 
 def coarse_refusal(cmd, secrets, harness):
     text = flat(cmd)
-    text += " " + " ".join(canon(t) for t in text.split())
+    # Split where a path ends in cmd and PowerShell (`-Path:x`, `('x', '')`) before canon(), which reads a name's
+    # colon as a stream.
+    text += " " + " ".join(canon(t) for t in re.split(r"[\s(),;=:]+", text) if t)
+    if coarse_git_config(text):
+        return "windows_shell", ("this command runs under cmd or PowerShell, which the guard does not parse, and it "
+                                 "changes git config, which every worktree shares. Instead, read a value with `git "
+                                 "config --get KEY` from Claude Code's Bash tool, or ask the user to change it.")
     why = None
     m = COARSE_SHELL.search(text)
     if m:
@@ -757,10 +777,12 @@ def shell_refusal(cmd, secrets, harness):
     heredoc = "" if "<<" not in cmd else " If it is named in a heredoc body, " + (
         "give forge commit a literal multi-line -m '...' (it has no -F)." if any(st.verb()[1] == "forge" for st in stages)
         else "write that text with the Write tool and pass the file (-F FILE, --body-file FILE).")
-    for st in stages:
+    # The Windows pass too: the POSIX pass reads `C:\Git\bin\git.exe` as one word, `C:Gitbingit.exe`.
+    for st in stages + extra:
         reason = hook_bypass(st)
         if reason:
             return "hook_bypass", reason + heredoc
+    for st in stages:
         if keyring_dump(st):
             return "keyring_dump_blocked", (
                 "this would print a credential from the system keyring into the transcript. The keyring is not a "

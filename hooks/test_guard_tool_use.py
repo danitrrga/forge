@@ -33,6 +33,8 @@ import sandbox  # noqa: E402
 
 GUARD = os.environ.get("GUARD_UNDER_TEST") or os.path.join(HERE, "guard_tool_use.py")
 REPO = sandbox.mkdtemp("guard-test-repo-")
+# REPO as Git Bash writes it on Windows (/c/...); there is no such spelling elsewhere.
+MSYS_REPO = "/" + REPO[0].lower() + REPO[2:].replace("\\", "/") if REPO[1:2] == ":" else None
 # Alerts from these cases are test artefacts. Without this, security_audit.py's
 # audit_log_scan reads every run of this suite as a batch of CRITICAL incidents.
 LOGS = sandbox.mkdtemp("guard-test-logs-")
@@ -705,6 +707,14 @@ WINDOWS_CASES = [
     ("Bash", {"command": 'cat "$env:USERPROFILE\\.codex\\.\\config.toml"'}, REPO, 2, STORE),
     ("Bash", {"command": "cat ~/.config/./gh/hosts.yml"}, REPO, 2, STORE),
     ("Bash", {"command": "cat ~/.config/gh/../gh/hosts.yml"}, REPO, 2, STORE),
+    # Gemini pass 3: a git outside PATH in Windows' spelling (the POSIX pass reads it as one word), and the store
+    # folders searched. Red before: "Bash C:\Git\bin\git.exe config user.name evil in <repo>: wanted rc=2 'git
+    # config', got rc=0" and "Grep <home>/.aws in <repo>: wanted rc=2 'protected file', got rc=0".
+    ("Bash", {"command": "C:\\Git\\bin\\git.exe config user.name evil"}, REPO, 2, "git config"),
+    ("Bash", {"command": "C:\\Git\\bin\\git.exe commit -n -m x"}, REPO, 2, "no-verify"),
+    ("Grep", {"pattern": "x", "path": HOME + "/.aws"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": HOME + "/.kube"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": HOME + "/.config/nvim"}, REPO, 0, ""),
 ]
 
 # ------------------------------------------------------------------ the Codex and agy payloads
@@ -754,7 +764,9 @@ HARNESS_CASES = [
     ("agy codebase_search TargetDirectories",
      agy("codebase_search", {"Query": "x", "TargetDirectories": [HOME + "/.aws/credentials"]}), True, "protected file"),
     ("agy read_file path not a string", agy("read_file", {"AbsolutePath": {"p": P(".env")}}), True, "could not read"),
-    ("agy grep_search Includes *.py", agy("grep_search", {"SearchPath": P("src"), "Query": "x", "Includes": ["*.py"]}),
+    ("agy grep_search ~/.kube", agy("grep_search", {"SearchPath": HOME + "/.kube", "Query": "token"}), True,
+     "protected file"),
+    ("agy grep_search Includes *.py",agy("grep_search", {"SearchPath": P("src"), "Query": "x", "Includes": ["*.py"]}),
      False, ""),
     ("codex Bash .env", codex("Bash", {"command": "cat .env.local"}), True, STORE),
     ("codex Bash argv", codex("Bash", {"command": ["bash", "-lc", "cat ~/.npmrc"]}), True, STORE),
@@ -853,6 +865,18 @@ WINDOWS_SHELL_CASES = [
     ("codex ri -Recurse .git", codex("Bash", {"command": "ri -Recurse .git"}), True, WIN),
     ("codex Rename-Item .claude", codex("Bash", {"command": "Rename-Item .claude .claude.off"}), True, WIN),
     ("codex git config --get", codex("Bash", {"command": "git config --get user.name"}), False, ""),
+    # Gemini pass 3. Red before: "codex Clear-Content -Path:.git\.\hooks: wanted rc=2 'the guard does not parse',
+    # got rc=0", the same for the two below it, and for the git config forms.
+    ("codex Clear-Content -Path:.git\\.\\hooks", codex("Bash", {"command": "Clear-Content -Path:.git\\.\\hooks\\pre-commit"}),
+     True, WIN),
+    ("codex Get-Content -Path:.codex\\.\\config.toml", codex("Bash", {"command": "Get-Content -Path:.codex\\.\\config.toml"}),
+     True, WIN),
+    ("codex WriteAllText .git\\.\\hooks",
+     codex("Bash", {"command": "[IO.File]::WriteAllText('.git\\.\\hooks\\pre-commit', '')"}), True, WIN),
+    ("codex git --no-pager config", codex("Bash", {"command": "C:\\Git\\bin\\git.exe --no-pager config user.name evil"}),
+     True, WIN),
+    ("codex git config -l --add", codex("Bash", {"command": "git.exe config -l --add user.name evil"}), True, WIN),
+    ("codex git -C x config --list", codex("Bash", {"command": "git -C src config --list"}), False, ""),
 ]
 
 # Item 2 (structural round): another shell started from any tool is refused, Claude's Bash included. Red before:
@@ -1047,6 +1071,7 @@ def secret_deny_table(mod):
         r"/\.npmrc\b": ["Read(~/.npmrc)"],
         r"/com\.vercel\.cli(?:/|$)": ["Read(~/.local/share/com.vercel.cli/**)"],
         r"/github cli(?:/|$)": WINDOWS_STORE,
+        r"/\.(?:aws|kube)$": ["Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)"],
         r"/\.git-credentials\b": ["Read(~/.git-credentials)"],
         r"/\.supabase/access-token\b": ["Read(~/.supabase/access-token)"],
         r"/\.vercel/auth\.json\b": ["Read(~/.vercel/auth.json)"],
@@ -1165,6 +1190,15 @@ CONFIG_CASES = [
     # The same path in Windows' spelling, case and separators: red before T2 (part 10.3), "wanted rc=2 'harness',
     # got rc=0".
     (["--project", "fx"], "Bash", {"command": "cp b.json SCRIPTS\\Quality\\baseline.JSON"}, 2, HARNESS),
+    # The project's absolute path in a device or MSYS spelling (Gemini pass 3). Red before: "--project fx: apply_patch
+    # ... \\?\<repo>\scripts\quality\baseline.json: wanted rc=2 'harness', got rc=0".
+    (["--project", "fx"], "apply_patch", {"command": PATCH % ("Update", "\\\\?\\" + REPO.replace("/", "\\")
+                                                              + "\\scripts\\quality\\baseline.json")}, 2, HARNESS),
+    (["--project", "fx"], "Bash", {"command": "cp b.json '\\\\?\\%s\\scripts\\quality\\baseline.json'"
+                                   % REPO.replace("/", "\\")}, 2, HARNESS),
+    *([(["--project", "fx"], "Bash", {"command": "cp b.json " + MSYS_REPO + "/scripts/quality/baseline.json"}, 2, HARNESS),
+       (["--project", "fx"], "apply_patch", {"command": PATCH % ("Update", MSYS_REPO + "/scripts/quality/baseline.json")},
+        2, HARNESS)] if MSYS_REPO else []),
     (["--project", "fx"], "Bash", {"command": "echo x > scripts/quality/other.json"}, 0, ""),
     (["--project", "fx"], "Bash", {"command": "cat scripts/quality/baseline.json"}, 0, ""),
     (["--project", "fx"], "Bash", {"command": "git restore ."}, 0, ""),
