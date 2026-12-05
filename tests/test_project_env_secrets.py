@@ -46,6 +46,7 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from forge import lib  # noqa: E402
+import privmode  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config")
 lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
@@ -83,7 +84,7 @@ def project(mode=None, settings=None):
     if settings is not None:
         f = slp(p)
         lib.write_json(f, settings)
-        os.chmod(f, mode)
+        (privmode.narrow if mode == 0o600 else privmode.loosen)(f)
     return p
 
 
@@ -92,7 +93,11 @@ def slp(p):
 
 
 def mode_of(p):
-    return os.stat(slp(p)).st_mode & 0o777
+    return privmode.desc(slp(p))
+
+
+def private(p):
+    return privmode.is_private(slp(p))
 
 
 def run(p, ctx=APPLY, env=ENV, secrets=SECRETS):
@@ -122,7 +127,7 @@ check("resolved: the file holds the secret", doc.get("env", {}).get("BASELINE_TE
 check("resolved: a plain value is untouched and the order is sorted",
       doc.get("env", {}).get("PLAIN") == "kept" and list(doc.get("env", {})) == sorted(ENV), "env keys %s" % list(doc.get("env", {})))
 check("resolved: no error", errors == [], "errors %r" % errors)
-check("resolved: the file is 0600", mode_of(p) == 0o600, "mode was %s" % oct(mode_of(p)))
+check("resolved: the file is 0600", private(p), "mode was %s" % mode_of(p))
 check("resolved, apply: the summary counts them", ", env 3 (2 from secrets)" in (line or ""), "the line was %r" % line)
 check("resolved, apply: no resolved value in the output", not leaks(line or "", printed), "leaked %r" % leaks(line or "", printed))
 
@@ -133,12 +138,12 @@ check("again: already current, byte-identical", "already current" in (line or ""
       "the line was %r" % line)
 
 # 3. Content current but the file loose (Claude Code rewrote it, or an earlier run): corrected, not skipped.
-os.chmod(slp(p), 0o644)
+privmode.loosen(slp(p))
 line, errors, printed = run(p, DRY)
 check("already current but loose, dry run: says it would chmod, mode untouched",
-      "would chmod 600" in (line or "") and mode_of(p) == 0o644, "line %r, mode %s" % (line, oct(mode_of(p))))
+      "would chmod 600" in (line or "") and not private(p), "line %r, mode %s" % (line, mode_of(p)))
 line, errors, printed = run(p)
-check("already current but loose: chmod 600", mode_of(p) == 0o600, "the file stayed %s (%r)" % (oct(mode_of(p)), line))
+check("already current but loose: chmod 600", private(p), "the file stayed %s (%r)" % (mode_of(p), line))
 check("already current but loose: content unchanged", open(slp(p), "rb").read() == before, "content changed")
 
 # 4. A name the secrets lack: a `!`-able error, the key not written, the others are.
@@ -156,15 +161,13 @@ check("missing: an empty value is missing too", run(project(), secrets={"BASELIN
 # 5. No resolved value: the file keeps the mode it has, or the umask's for a new one; the summary has no count.
 p = project(0o644, {"permissions": {"allow": ["Edit"]}})
 line, errors, printed = run(p, env={"PLAIN": "kept"})
-check("no secret resolved: the mode is kept", mode_of(p) == 0o644, "mode was %s" % oct(mode_of(p)))
+check("no secret resolved: the mode is kept", not private(p), "mode was %s" % mode_of(p))
 check("no secret resolved: no 'from secrets' in the line", "from secrets" not in (line or "") and ", env 1" in (line or ""),
       "the line was %r" % line)
 p = project()
 run(p, env={"PLAIN": "kept"})
-umask = os.umask(0)
-os.umask(umask)
-check("no secret resolved, new file: the umask's mode, not forced to 0600", mode_of(p) == 0o666 & ~umask,
-      "mode was %s, umask %s" % (oct(mode_of(p)), oct(umask)))
+check("no secret resolved, new file: the umask's mode, not forced to 0600", privmode.umask_mode(slp(p)),
+      "mode was %s" % mode_of(p))
 
 # 6. Through the generator: the `!` line, exit 1, the closing line; and a clean run exits 0 with nothing printed.
 BANG = re.compile(r"(?m)^\s*!")
@@ -205,7 +208,7 @@ check("missing: sync did not write the key", "BASELINE_TEST_PASSWORD" not in jso
 code, out, proj = sync_run("sync-ok", SECRETS)
 check("resolved: sync exits 0, no '!' line", code == 0 and not BANG.search(out), "exit %r" % code)
 check("resolved: sync wrote the secrets, 0600", json.load(open(slp(proj))).get("env", {}).get("BASELINE_TEST_PASSWORD") == PASSWORD
-      and mode_of(proj) == 0o600, "env %r, mode %s" % (sorted(json.load(open(slp(proj))).get("env", {})), oct(mode_of(proj))))
+      and private(proj), "env %r, mode %s" % (sorted(json.load(open(slp(proj))).get("env", {})), mode_of(proj)))
 check("resolved: sync prints no resolved value, and counts them", not leaks(out) and "env 3 (2 from secrets)" in out,
       "leaked %r, counted %s" % (leaks(out), "env 3 (2 from secrets)" in out))
 # Codex reads the same project `env`: its config.toml (already 0600, git-ignored, holding resolved MCP
