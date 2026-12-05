@@ -240,6 +240,54 @@ owned.record(F, [dict(ca, owner="other")], apply=True, part="skills")
 check("parts: a changed owner is still recorded, and the part moves last",
       [c["owner"] for c in owned.previous(F)[0]] == ["core", "other"], repr(owned.previous(F)[0]))
 
+# smcp-1a: record() with no part whose claims equal the file's stored claims writes nothing either (the callers
+# of skills.py, hooks.py and memory.py pass none, so every no-op SessionStart rewrote owned.json). The whole
+# entry is compared -- kind, at, sum, owner and part -- and no claims with no entry is a no-op too.
+# Seen failing with the check only under `if part is not None:` (record as on 3240207), in WSL:
+#   FAIL part None: re-recording the same claims unchanged leaves the registry's bytes and mtime -- bytes changed False, mtime changed False, returned True
+#   FAIL part None: no claims again, with no entry, writes nothing -- returned True, mtime changed False
+#   FAIL part None: recording no claims for a file with no entry writes nothing -- registry created True, returned True
+# The bytes and the mtime do not move even before the fix: lib.write_text returns early when the content is
+# byte-identical (the holds() test), so owned.json was never rewritten by a repeated identical record(). What
+# the bug changed is the return value (True for a no-op, against the docstring "whether the registry was
+# written") and the registry file a first record() of no claims created from nothing.
+os.remove(REGISTRY)
+G = os.path.join(top, "proj-n", ".claude", "settings.local.json")
+owned.record(G, [ca, cb], apply=True)
+os.utime(REGISTRY, ns=(10**9, 10**9))
+before, mtime = open(REGISTRY, "rb").read(), os.stat(REGISTRY).st_mtime_ns
+wrote = owned.record(G, [dict(ca), dict(cb)], apply=True)
+changed = (open(REGISTRY, "rb").read() != before, os.stat(REGISTRY).st_mtime_ns != mtime)
+check("part None: re-recording the same claims unchanged leaves the registry's bytes and mtime",
+      changed == (False, False) and wrote is False, "bytes changed %s, mtime changed %s, returned %r" % (changed + (wrote,)))
+for label, new in (("a changed sum", [ca, dict(cb, sum=owned.digest("other"))]), ("a changed owner", [ca, dict(cb, owner="other")]),
+                   ("a dropped claim", [ca]), ("an added claim", [ca, cb, cc]), ("another order", [cb, ca])):
+    owned.record(G, [ca, cb], apply=True)
+    os.utime(REGISTRY, ns=(10**9, 10**9))
+    wrote = owned.record(G, new, apply=True)
+    check("part None: %s is still recorded" % label, wrote is True and [owned.digest(c) for c in owned.previous(G)[0]] == [owned.digest(c) for c in new]
+          and os.stat(REGISTRY).st_mtime_ns != 10**9, "returned %r, stored %r" % (wrote, owned.previous(G)[0]))
+owned.record(G, [dict(ca, part="skills"), dict(cb, part="mcp")], apply=True)
+os.utime(REGISTRY, ns=(10**9, 10**9))
+wrote = owned.record(G, [ca, cb], apply=True)
+check("part None: claims that differ only in the stored parts replace the parted ones",
+      wrote is True and owned.previous(G, "skills")[0] == [] and owned.previous(G)[0] == [ca, cb], repr(owned.previous(G)[0]))
+os.utime(REGISTRY, ns=(10**9, 10**9))
+wrote = owned.record(G, [], apply=True)
+check("part None: no claims drops the entry", wrote is True and G not in owned.load()[0], repr(owned.load()[0]))
+os.utime(REGISTRY, ns=(10**9, 10**9))
+wrote = owned.record(G, [], apply=True)
+check("part None: no claims again, with no entry, writes nothing", wrote is False and os.stat(REGISTRY).st_mtime_ns == 10**9,
+      "returned %r, mtime changed %s" % (wrote, os.stat(REGISTRY).st_mtime_ns != 10**9))
+os.remove(REGISTRY)
+wrote = owned.record(G, [], apply=True)
+check("part None: recording no claims for a file with no entry writes nothing", wrote is False and not os.path.exists(REGISTRY),
+      "registry created %s, returned %r" % (os.path.exists(REGISTRY), wrote))
+put("{ not json")
+wrote = owned.record(G, [], apply=True)
+check("part None: an unreadable registry is still replaced, whatever the claims",
+      wrote is True and owned.load() == ({}, ""), "returned %r, load %r" % (wrote, owned.load()))
+
 # the .bak lib.write_text creates is claimed, as part "bak", once, never with its content
 # Seen failing before the hook: FAIL bak: a new .bak is claimed as kind file at [], owner core -- got [] (no claim)
 os.remove(REGISTRY)

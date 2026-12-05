@@ -279,15 +279,21 @@ def record(file, claims, apply, part=None):
     holding only this file's claims. Written through lib.write_json, 0600. A part whose stored claims already
     equal `claims` (same kind, at, sum and owner, in order) writes nothing: the replaced part moves to the end
     of the file's list, so a file with several parts (~/.claude.json holds one per project) would otherwise be
-    rewritten on every run."""
+    rewritten on every run. With no part the whole entry is compared (kind, at, sum, owner and each claim's
+    part, in order), so the same claims again, or no claims for a file with no entry, return False too; a
+    registry that could not be read is the exception, replaced whatever the claims."""
     if not apply or not lib.may_write()[0]:
         return False
-    registry, _ = load()  # a fresh dict on every call, so it is ours to change
+    registry, warn = load()  # a fresh dict on every call, so it is ours to change
+    key = lambda c: (c["kind"], c["at"], c["sum"], c["owner"])
     if part is not None:
-        key = lambda c: (c["kind"], c["at"], c["sum"], c["owner"])
         if [key(c) for c in registry.get(file, []) if c.get("part") == part] == [key(c) for c in claims]:
             return False
         claims = [c for c in registry.get(file, []) if c.get("part") != part] + [dict(c, part=part) for c in claims]
+    elif not warn:
+        whole = lambda c: key(c) + (c.get("part"),)
+        if [whole(c) for c in registry.get(file, [])] == [whole(c) for c in claims]:
+            return False
     if claims:
         registry[file] = claims
     else:
