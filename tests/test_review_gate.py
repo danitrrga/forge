@@ -9,7 +9,10 @@ and the newest review record at its head, with the rules it imports from fwx.cor
 - a label only raises: `sev:low` or a low tag on a critical path leaves it critical; a rename counts under both names;
 - the status reads `<severity> [<tags>]: <what passed or is owed>` within 140 characters;
 - a short file listing, an unreadable catalogue or a failed import of the rules posts `error`.
-- only an open PR into the default branch is judged (a stacked or closed PR gets nothing posted: a status keys on the head
+- one status per head commit: every open PR into the default branch at that head counts (labels and files united, records
+  ordered by created_at), so a duplicate PR without the `review` label cannot post success on a head another PR holds;
+- only an open PR into the default branch is judged, checked again right before the post (a retarget or a close mid-run posts
+  nothing) (a stacked or closed PR gets nothing posted: a status keys on the head
   SHA), and nothing is posted when the head moved while deciding; the `review` label ignores case;
 - every file of the checkout the gate imports is critical [area:gate], and a module planted in plugins/fwx/lib never stands in
   for the standard library (fwx's folder is appended to the import path).
@@ -20,6 +23,12 @@ The council's round on PR 366 was seen failing first (12 failures in 54 checks),
   "FAIL a module planted in plugins/fwx/lib shadowed the standard library inside the gate"
   "FAIL a medium PR labelled Review: want pending ...owner merges, got success medium []"
   "FAIL the head moved before the post (a force-push): the gate posted [[...]], want nothing"
+
+The second security pass (one status per head commit) was seen failing first (6 failures in 62 checks), among them the bypass:
+  "FAIL PR 101 at a head PR 100 (labelled review) shares: want pending ...owner merges, posted [[... 'state=success' ...
+   'description=medium []: review record valid at aaaaaaa']]"
+  "FAIL a newer failing record on PR 100 did not override an older passing one on 101: [[... 'state=success' ...]]"
+  "FAIL the PR was retargeted to b1 while deciding: the gate posted [[... 'state=success' ...]], want nothing"
 
 `--mutants` applies each security mutant in turn to a copy of review_gate.py and the imported rules and runs this suite there:
 each must make it fail.
@@ -85,30 +94,47 @@ def meta(files, labels=(), author="someone", base="master", state="open"):
             "base": {"ref": base}, "state": state}
 
 
-def fake_api(pr, files, default="master", head_after=HEAD):
-    """(api, calls): GitHub as `gh api` would answer for PR 7 of o/r; the second read of the PR shows `head_after`."""
-    calls, reads = [], [0]
+def fake_gh(prs, default="master", after=None):
+    """(api, calls): GitHub as `gh api` would answer for repo o/r holding `prs`, [(number, meta, files, comments)]. The open-PR
+    listing is filtered as GitHub filters it (state open, base default); from its second read on, a PR shows `after[number]`."""
+    calls, reads = [], {}
+    by = {str(n): (dict(m, number=n), f, c) for n, m, f, c in prs}
+
+    def now(n):
+        m = by[n][0]
+        return dict(m, **(after or {}).get(int(n), {})) if reads.get(n, 0) > 1 else m
 
     def api(args):
         calls.append(args)
         if args == ["repos/o/r"]:
             return json.dumps({"default_branch": default})
-        if args == ["repos/o/r/pulls/7"]:
-            reads[0] += 1
-            return json.dumps(pr if reads[0] == 1 else dict(pr, head={"sha": head_after}))
-        if args[:2] == ["--paginate", "repos/o/r/pulls/7/files"]:
-            return "\n".join(json.dumps(f) for f in files)
+        if len(args) == 1 and args[0].startswith("repos/o/r/pulls/") and args[0][16:] in by:
+            n = args[0][16:]
+            reads[n] = reads.get(n, 0) + 1
+            return json.dumps(now(n))
+        if args[:1] == ["--paginate"] and args[1].startswith("repos/o/r/pulls?"):
+            return "\n".join(json.dumps(m) for m, _, _ in by.values() if m["state"] == "open" and m["base"]["ref"] == default)
+        for n, (_, f, c) in by.items():
+            if args[:2] == ["--paginate", "repos/o/r/pulls/%s/files" % n]:
+                return "\n".join(json.dumps(x) for x in f)
+            if args[:2] == ["--paginate", "repos/o/r/issues/%s/comments" % n]:
+                return "\n".join(json.dumps(x) for x in c)
         return ""
     return api, calls
+
+
+def fake_api(pr, files, default="master", head_after=HEAD):
+    """fake_gh with PR 7 alone; its second read shows `head_after`."""
+    return fake_gh([(7, pr, files, [])], default, {7: {"head": {"sha": head_after}}})
 
 
 def posts(calls):
     return [a for a in calls if a[:2] == ["-X", "POST"]]
 
 
-def run_quiet(review_gate, api):
+def run_quiet(review_gate, api, pr="7"):
     with contextlib.redirect_stdout(io.StringIO()):
-        return review_gate.run("o/r", "7", api)
+        return review_gate.run("o/r", pr, api)
 
 
 def git(cwd, *args):
@@ -267,6 +293,42 @@ def suite():
     run_quiet(review_gate, api)
     check(posts(calls) == [], "the head moved before the post (a force-push): the gate posted %s, want nothing" % posts(calls))
 
+    # --- one status per head commit: every open PR into the default branch at that head decides it together ---
+    # A status keys on (repo, sha, context), not on the PR: PR 100 (labelled review, pending) and a duplicate PR 101 at the same
+    # head with no label once posted success on that head. Labels, files and records of every such PR count; the newest record
+    # at the head, over all of them, decides.
+    dup = [(100, meta(med, labels=["review"]), med, []), (101, meta(med), med, [rec_c("medium", med)])]
+    for n in ("100", "101"):
+        api, calls = fake_gh(dup)
+        run_quiet(review_gate, api, n)
+        check(len(posts(calls)) == 1 and "state=pending" in posts(calls)[0] and any("owner merges" in x for x in posts(calls)[0]),
+              "PR %s at a head PR 100 (labelled review) shares: want pending ...owner merges, posted %s" % (n, posts(calls)))
+    other = dict(meta(docs), head={"sha": OLD})
+    api, calls = fake_gh([(101, meta(docs), docs, []), (102, dict(other, labels=[{"name": "review"}]), docs, [])])
+    run_quiet(review_gate, api, "101")
+    check(len(posts(calls)) == 1 and "state=success" in posts(calls)[0], "a PR at another head counted: posted %s" % posts(calls))
+    api, calls = fake_gh([(100, meta(med), med, [rec_c("medium", med)]), (101, meta(med), med, [])])
+    run_quiet(review_gate, api, "101")
+    check(len(posts(calls)) == 1 and "state=success" in posts(calls)[0], "a valid record on PR 100 at the shared head did not count for 101: %s" % posts(calls))
+    bad = record("medium", med)
+    bad["reviewers"][0]["looked_at"] = []
+    older, newer = rec_c("medium", med), comment(bad, record_mod)
+    older["created_at"], newer["created_at"] = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+    api, calls = fake_gh([(100, meta(med), med, [newer]), (101, meta(med), med, [older])])
+    run_quiet(review_gate, api, "101")
+    check(len(posts(calls)) == 1 and "state=pending" in posts(calls)[0],
+          "a newer failing record on PR 100 did not override an older passing one on 101: %s" % posts(calls))
+    crit = files_of("forge/lib.py")
+    api, calls = fake_gh([(100, meta(crit), crit, []), (101, meta(docs), docs, [])])
+    run_quiet(review_gate, api, "101")
+    check(len(posts(calls)) == 1 and "critical" in posts(calls)[0][-1], "the most restrictive files of the head did not decide: %s" % posts(calls))
+
+    # --- right before the post: the PR is still open, into the default branch, at that head ---
+    for label, change in (("retargeted to b1", {"base": {"ref": "b1"}}), ("closed", {"state": "closed"})):
+        api, calls = fake_gh([(7, meta(docs), docs, [])], after={7: change})
+        run_quiet(review_gate, api)
+        check(posts(calls) == [], "the PR was %s while deciding: the gate posted %s, want nothing" % (label, posts(calls)))
+
     # --- the owner label ignores case ---
     st, desc = gate(med, [rec_c("medium", med)], labels=["Review"])
     check(st == "pending" and desc.endswith("owner merges"), "a medium PR labelled Review: want pending ...owner merges, got %s %s" % (st, desc))
@@ -300,7 +362,7 @@ import review_gate
 calls = []
 def api(args):
     calls.append(args)
-    return json.dumps({"head": {"sha": "%s"}, "changed_files": 1, "labels": [], "state": "open", "base": {"ref": "master"},
+    return json.dumps({"head": {"sha": "%s"}, "changed_files": 1, "labels": [], "state": "open", "base": {"ref": "master"}, "number": 7,
                        "default_branch": "master"}) if len(args) == 1 else ""
 try:
     review_gate.run("o/r", "7", api)
@@ -362,11 +424,15 @@ MUTANTS = [
     ("review label ignored", ".github/scripts/review_gate.py",
      'owner = sev == "critical" or OWNER_LABEL in [x.lower() for x in labels]', 'owner = sev == "critical"'),
     ("a PR into another branch judged", ".github/scripts/review_gate.py",
-     'if meta.get("state") != "open" or (meta.get("base") or {}).get("ref") != default:', "if False:"),
+     ' and (m.get("base") or {}).get("ref") == default', ""),
     ("fwx's folder prepended to the import path", ".github/scripts/review_gate.py",
      'sys.path.append(os.path.join(ROOT, "plugins", "fwx", "lib"))', 'sys.path.insert(0, os.path.join(ROOT, "plugins", "fwx", "lib"))'),
     ("the owner label read with its case", ".github/scripts/review_gate.py",
      "OWNER_LABEL in [x.lower() for x in labels]", "OWNER_LABEL in labels"),
+    ("the other PRs at the head ignored", ".github/scripts/review_gate.py",
+     'group = [m for m in open_prs if m["head"]["sha"] == head and str(m["number"]) != str(pr)]', "group = []"),
+    ("the PR not re-checked before the post", ".github/scripts/review_gate.py",
+     "if not still(now):", "if now['head']['sha'] != head:"),
     ("older passing record wins", "plugins/fwx/lib/fwx/core/record.py",
      "_, rec, err = at_head[-1] if at_head else recs[-1]",
      "_, rec, err = next((x for x in reversed(at_head) if x[2] is None and not record_problems(x[1], severity, head, files)), "

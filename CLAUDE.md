@@ -107,7 +107,8 @@ to what the checks run (fwx's `trusted_edits`) or to the gate's own files is cri
 (pull_request_target and issue_comment, both checking out the default branch, so a PR never judges itself; only an open PR into
 the default branch is judged) runs `.github/scripts/review_gate.py`, which
 imports fwx's `core.tags` and `core.record` from that checkout (every file it imports is `area:gate`) and posts `Review gate` on the head commit as
-`<severity> [<tags>]: <what passed or is owed>`:
+`<severity> [<tags>]: <what passed or is owed>`. A status belongs to the commit, not the PR, so every open PR into the default
+branch at that head counts together: their labels and files united, the newest of all their records deciding.
 
 | Severity | Review | Passes when (at the head) | Merges |
 |---|---|---|---|
