@@ -29,15 +29,15 @@ else:
 
 @contextlib.contextmanager
 def lock(path, timeout=60):
-    """`path` locked for this process for the block; TimeoutError after `timeout` seconds of another holder."""
+    """`path` locked for this process for the block; TimeoutError after `timeout` seconds of another holder (None: no limit)."""
     with open(path, "a+b") as f:
-        deadline = time.monotonic() + timeout
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             try:
                 _take(f)
                 break
             except OSError:
-                if time.monotonic() > deadline:
+                if deadline is not None and time.monotonic() > deadline:
                     raise TimeoutError("another process still holds %s after %ss" % (path, timeout))
                 time.sleep(0.1)
         try:
@@ -152,15 +152,23 @@ def kill_group(proc):
         proc.kill()
 
 
-def write_private(path, text):
+def write_private(path, text, retries=5, backoff=0.05):
     """`path` holds `text` (UTF-8, newlines as given), readable by the user alone from the temp file's creation, before a byte is
-    written, to its rename into place."""
+    written, to its rename into place. A refused rename (Windows: a reader holds the target open) is retried with a growing pause;
+    the old file is kept when it never succeeds."""
     path = os.path.abspath(path)
     fd, tmp = _new_temp(path)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
-        os.replace(tmp, path)
+        for n in range(retries):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if n == retries - 1:
+                    raise
+                time.sleep(backoff * (2 ** n))
     finally:
         if os.path.lexists(tmp):
             os.remove(tmp)

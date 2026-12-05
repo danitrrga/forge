@@ -42,12 +42,20 @@ def t_lock():
         "    time.sleep(3)\n") % (LIB, path)], stdout=subprocess.PIPE, text=True)
     try:
         s.eq("lock: the holder process took it", holder.stdout.readline().strip(), "held")
+        t0 = time.monotonic()
         try:
             with sysutil.lock(path, timeout=0.5):
                 got = "taken"
         except TimeoutError:
             got = "timeout"
         s.eq("lock: a second taker times out while the first holds it", got, "timeout")
+        try:
+            with sysutil.lock(path, timeout=None):
+                got = "taken after %.1fs" % (time.monotonic() - t0)
+        except Exception as e:
+            got = "%s: %s" % (type(e).__name__, e)
+        s.ok("lock(timeout=None) waits for the holder without a limit",
+             got.startswith("taken after") and float(got.split()[-1][:-1]) > 1.5, "got %s" % got)
     finally:
         holder.wait(10)
     with sysutil.lock(path, timeout=2):
@@ -152,6 +160,24 @@ def t_private():
     sysutil.write_private(path, "two\n")
     with open(path, "rb") as f:
         s.eq("write_private replaces an existing file", f.read(), b"two\n")
+    calls, real_replace = [], os.replace
+
+    def flaky(a, b):
+        calls.append(a)
+        if len(calls) < 3:
+            raise PermissionError(13, "Access is denied (a reader holds the target)")
+        return real_replace(a, b)
+
+    os.replace = flaky
+    try:
+        sysutil.write_private(path, "retried\n")
+        got = "written"
+    except Exception as e:
+        got = "%s: %s" % (type(e).__name__, e)
+    finally:
+        os.replace = real_replace
+    with open(path, "rb") as f:
+        s.eq("write_private retries a refused rename", (got, f.read(), len(calls)), ("written", b"retried\n", 3))
     real_new, seen = sysutil._new_temp, []
 
     def at_creation(p):

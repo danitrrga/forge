@@ -89,6 +89,13 @@ def t_lock(tmp):
             got = "timeout"
         check(got == "timeout", "lock: a second taker waits and times out while the first holds it: got %s" % got)
         check(time.monotonic() - t0 < 2.5, "lock: the timeout is kept")
+        try:
+            with sysutil.lock(path, timeout=None):
+                got = "taken after %.1fs" % (time.monotonic() - t0)
+        except Exception as e:
+            got = "%s: %s" % (type(e).__name__, e)
+        check(got.startswith("taken after") and float(got.split()[-1][:-1]) > 1.5,
+              "lock(timeout=None) waits for the holder without a limit: got %s" % got)
     finally:
         holder.wait(10)
     with sysutil.lock(path, timeout=2):

@@ -56,16 +56,16 @@ class SymlinkError(OSError):
 
 @contextlib.contextmanager
 def lock(path, timeout=60):
-    """`path` locked for this process for the block; TimeoutError after `timeout` seconds of another holder."""
+    """`path` locked for this process for the block; TimeoutError after `timeout` seconds of another holder (None: no limit)."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "a+b") as f:
-        deadline = time.monotonic() + timeout
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             try:
                 _take(f)
                 break
             except OSError:
-                if time.monotonic() > deadline:
+                if deadline is not None and time.monotonic() > deadline:
                     raise TimeoutError("another process still holds %s after %ss" % (path, timeout))
                 time.sleep(0.1)
         try:
