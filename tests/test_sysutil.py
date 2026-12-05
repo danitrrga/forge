@@ -252,7 +252,29 @@ def t_private(tmp):
     with open(path) as f:
         check(f.read() == "x", "make_private keeps the file readable by its owner")
     p2 = os.path.join(tmp, "secret2")
-    sysutil.write_atomic(p2, "y\n", private=True)
+    real_new, seen = sysutil._new_temp, []
+
+    def at_creation(path, private):
+        fd, t = real_new(path, private)
+        seen.append(sysutil.is_private(t))
+        try:
+            with open(t, "rb"):
+                seen.append("a second reader opened the temp file before the secret was written")
+        except PermissionError:
+            pass
+        return fd, t
+
+    sysutil._new_temp = at_creation
+    try:
+        sysutil.write_atomic(p2, "y\n", private=True)
+    finally:
+        sysutil._new_temp = real_new
+    if os.name == "nt":
+        check(seen == [True], "write_atomic(private=True): the temp file is private and unshared from its creation: got %r" % seen)
+    else:
+        check(seen[:1] == [True], "write_atomic(private=True): the temp file is private from its creation: got %r" % seen)
+    with open(p2, "rb") as f:
+        check(f.read() == b"y\n", "write_atomic(private=True) writes the bytes, LF")
     check(sysutil.is_private(p2), "write_atomic(private=True) writes a private file")
     if os.name != "nt":
         check((os.stat(p2).st_mode & 0o777) == 0o600, "a private file is 0600 on POSIX: got %o" % (os.stat(p2).st_mode & 0o777))

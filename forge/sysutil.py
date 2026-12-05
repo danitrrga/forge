@@ -22,9 +22,11 @@ runner and a toy root can import it on any system.
 - rule_path: an absolute path in the form a Claude Code permission rule matches it (`//srv/a`, `//c/src/a`; `/c/...` is void).
 """
 import contextlib
+import errno
 import ntpath
 import os
 import posixpath
+import secrets
 import shutil
 import subprocess
 import sys
@@ -93,12 +95,10 @@ def write_atomic(path, text, retries=5, backoff=0.05, private=False):
     """`path` holds `text` as UTF-8 with the newlines it was given, or keeps what it held. `private`: the file is the user's alone
     from before it is renamed into place."""
     path = os.path.abspath(path)
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path))
+    fd, tmp = _new_temp(path, private)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
-        if private:
-            make_private(tmp)
         for n in range(retries):
             try:
                 os.replace(tmp, path)
@@ -110,6 +110,23 @@ def write_atomic(path, text, retries=5, backoff=0.05, private=False):
     finally:
         if os.path.lexists(tmp):
             os.remove(tmp)
+
+
+def _new_temp(path, private):
+    """(fd, name) of a new temp file beside `path`, created exclusively. `private`: the user's alone from its creation, before a
+    byte is written (0600; on Windows a protected ACL for the user, and no sharing while it is open)."""
+    d, base = os.path.split(path)
+    while True:
+        tmp = os.path.join(d, "%s.%s.tmp" % (base, secrets.token_hex(4)))
+        try:
+            if WINDOWS and private:
+                return _win_create_private(tmp), tmp
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600 if private else 0o666)
+            if private:
+                os.fchmod(fd, 0o600)
+            return fd, tmp
+        except FileExistsError:
+            continue
 
 
 def pid_alive(pid):
@@ -336,25 +353,68 @@ def _win_only_user(path):
     return all(a[0] != "A" or a[-1] == user for a in aces) and any(a[0] == "A" for a in aces)
 
 
-def _win_set_only_user(path):
+def _win_only_user_sddl():
+    sid = _win_user_sid()
+    return "O:%sD:P(A;;FA;;;%s)" % (sid, sid)
+
+
+@contextlib.contextmanager
+def _win_sd(sddl):
+    """A self-relative security descriptor built from `sddl`, freed after the block."""
     adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
     adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = (
         wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
-    adv.GetSecurityDescriptorDacl.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p),
-                                              ctypes.POINTER(wintypes.BOOL))
-    adv.SetNamedSecurityInfoW.argtypes = (wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
-                                          ctypes.c_void_p, ctypes.c_void_p)
     k32.LocalFree.argtypes = (ctypes.c_void_p,)
     sd = ctypes.c_void_p()
-    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW("D:P(A;;FA;;;%s)" % _win_user_sid(), 1, ctypes.byref(sd), None):
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
-        if not adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION: the folder's inherited entries are dropped
-        rc = adv.SetNamedSecurityInfoW(path, 1, 0x00000004 | 0x80000000, None, None, dacl, None)
-        if rc:
-            raise ctypes.WinError(rc)
+        yield sd
     finally:
         k32.LocalFree(sd)
+
+
+def _win_set_sddl(path, sddl):
+    """`path`'s owner and DACL set from `sddl` (O:...D:P...), the DACL protected: the folder's inherited entries are dropped."""
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    adv.GetSecurityDescriptorDacl.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p),
+                                              ctypes.POINTER(wintypes.BOOL))
+    adv.GetSecurityDescriptorOwner.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL))
+    adv.SetNamedSecurityInfoW.argtypes = (wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.c_void_p)
+    with _win_sd(sddl) as sd:
+        present, defaulted, dacl, owner = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p(), ctypes.c_void_p()
+        if not adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not adv.GetSecurityDescriptorOwner(sd, ctypes.byref(owner), ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        info = 0x00000004 | 0x80000000 | (0x00000001 if owner.value else 0)  # DACL | PROTECTED_DACL | OWNER
+        rc = adv.SetNamedSecurityInfoW(path, 1, info, owner if owner.value else None, None, dacl, None)
+        if rc:
+            raise ctypes.WinError(rc)
+
+
+def _win_set_only_user(path):
+    _win_set_sddl(path, _win_only_user_sddl())
+
+
+def _win_create_private(path):
+    """A file descriptor of the new file `path`, created with a protected ACL for the user alone and opened with no sharing: no
+    other handle reads it between its creation and its first byte. FileExistsError when `path` exists."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class SECURITY_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p), ("bInheritHandle", wintypes.BOOL)]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(SECURITY_ATTRIBUTES),
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    with _win_sd(_win_only_user_sddl()) as sd:
+        sa = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), sd, False)
+        # GENERIC_WRITE, share mode 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL
+        h = k32.CreateFileW(path, 0x40000000, 0, ctypes.byref(sa), 1, 0x80, None)
+    if h in (None, wintypes.HANDLE(-1).value):
+        err = ctypes.get_last_error()
+        if err in (80, 183):  # ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+            raise FileExistsError(errno.EEXIST, "exists", path)
+        raise ctypes.WinError(err)
+    return msvcrt.open_osfhandle(h, 0)

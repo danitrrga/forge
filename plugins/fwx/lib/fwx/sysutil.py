@@ -10,9 +10,10 @@ it carries its own copy of the few calls forge's forge/sysutil.py also has.
   entry is the user's SID: os.fchmod does not exist there and os.chmod only sets the read-only bit).
 """
 import contextlib
+import errno
 import os
+import secrets
 import subprocess
-import tempfile
 import time
 
 WINDOWS = os.name == "nt"
@@ -129,19 +130,33 @@ def kill_group(proc):
 
 
 def write_private(path, text):
-    """`path` holds `text` (UTF-8, newlines as given), readable by the user alone from before it is renamed into place."""
+    """`path` holds `text` (UTF-8, newlines as given), readable by the user alone from the temp file's creation, before a byte is
+    written, to its rename into place."""
     path = os.path.abspath(path)
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path))
+    fd, tmp = _new_temp(path)
     try:
-        os.close(fd)
-        if WINDOWS:
-            _only_user(tmp)  # mkstemp's 0600 is POSIX-only: on Windows the file inherits its folder's ACL
-        with open(tmp, "wb") as f:
+        with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
         os.replace(tmp, path)
     finally:
         if os.path.lexists(tmp):
             os.remove(tmp)
+
+
+def _new_temp(path):
+    """(fd, name) of a new temp file beside `path`, created exclusively and private from its creation (0600; on Windows a
+    protected ACL for the user alone, opened with no sharing)."""
+    d, base = os.path.split(path)
+    while True:
+        tmp = os.path.join(d, "%s.%s.tmp" % (base, secrets.token_hex(4)))
+        try:
+            if WINDOWS:
+                return _create_private(tmp), tmp
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.fchmod(fd, 0o600)
+            return fd, tmp
+        except FileExistsError:
+            continue
 
 
 def _kernel32():
@@ -185,24 +200,30 @@ def _user_sid():
         k32.CloseHandle(token)
 
 
-def _only_user(path):
-    """`path`'s ACL is one entry, full control for the current user, inheriting nothing from its folder."""
+def _create_private(path):
+    """A file descriptor of the new file `path`, created with a protected ACL whose one entry (and owner) is the user, opened with
+    no sharing: no other handle reads it between its creation and its first byte. FileExistsError when `path` exists."""
     adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), _kernel32()
+
+    class SECURITY_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p), ("bInheritHandle", wintypes.BOOL)]
     adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = (
         wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
-    adv.GetSecurityDescriptorDacl.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p),
-                                              ctypes.POINTER(wintypes.BOOL))
-    adv.SetNamedSecurityInfoW.argtypes = (wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
-                                          ctypes.c_void_p, ctypes.c_void_p)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(SECURITY_ATTRIBUTES),
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    sid = _user_sid()
     sd = ctypes.c_void_p()
-    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW("D:P(A;;FA;;;%s)" % _user_sid(), 1, ctypes.byref(sd), None):
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW("O:%sD:P(A;;FA;;;%s)" % (sid, sid), 1, ctypes.byref(sd), None):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
-        if not adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        rc = adv.SetNamedSecurityInfoW(path, 1, 0x00000004 | 0x80000000, None, None, dacl, None)  # DACL, PROTECTED_DACL
-        if rc:
-            raise ctypes.WinError(rc)
+        sa = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), sd, False)
+        h = k32.CreateFileW(path, 0x40000000, 0, ctypes.byref(sa), 1, 0x80, None)  # GENERIC_WRITE, no sharing, CREATE_NEW, NORMAL
     finally:
         k32.LocalFree(sd)
+    if h in (None, wintypes.HANDLE(-1).value):
+        err = ctypes.get_last_error()
+        if err in (80, 183):  # ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+            raise FileExistsError(errno.EEXIST, "exists", path)
+        raise ctypes.WinError(err)
+    return msvcrt.open_osfhandle(h, 0)

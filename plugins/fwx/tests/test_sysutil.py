@@ -123,6 +123,28 @@ def t_private():
     sysutil.write_private(path, "two\n")
     with open(path, "rb") as f:
         s.eq("write_private replaces an existing file", f.read(), b"two\n")
+    real_new, seen = sysutil._new_temp, []
+
+    def at_creation(p):
+        fd, t = real_new(p)
+        if os.name == "nt":
+            seen.append(len(acl_entries(t)))
+            try:
+                with open(t, "rb"):
+                    seen.append("a second reader opened the temp file before the secret was written")
+            except PermissionError:
+                pass
+        else:
+            seen.append(os.stat(t).st_mode & 0o777)
+        return fd, t
+
+    sysutil._new_temp = at_creation
+    try:
+        sysutil.write_private(path, "three\n")
+    finally:
+        sysutil._new_temp = real_new
+    s.eq("write_private: the temp file is private (and unshared on Windows) from its creation", seen,
+         [1] if os.name == "nt" else [0o600])
 
 
 def t_no_forge():
