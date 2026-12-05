@@ -18,7 +18,7 @@ Seen red on Windows 11 (54 checks, 28 FAIL), with a naive module whose every fun
     FAIL write_atomic writes LF bytes: got b'a\\r\\nb\\r\\n'
   lock as a no-op, real_home from expanduser, make_private as os.chmod(0o600):
     FAIL lock: a second taker waits and times out while the first holds it: got taken
-    FAIL real_home comes from the system, not HOME or USERPROFILE: got '...\\Temp\\sysutil-b5nwuw8n', want 'C:\\Users\\...'
+    FAIL real_home comes from the system, not HOME or USERPROFILE: got the temp folder HOME was set to, want the profile folder
     FAIL make_private then is_private: the file is the user's alone
 """
 import errno
@@ -196,8 +196,8 @@ INSIDE = [
     ("/a/bc", "/a/b", posixpath, False),
     ("/A/b", "/a", posixpath, False),
     ("/a/b/../../etc", "/a/b", posixpath, False),
-    ("C:\\Users\\A\\x", "c:\\users\\a", ntpath, True),
-    ("C:/Users/A/x", "C:\\Users\\A", ntpath, True),
+    ("C:\\Src\\A\\x", "c:\\src\\a", ntpath, True),
+    ("C:/Src/A/x", "C:\\Src\\A", ntpath, True),
     ("C:\\a\\bc", "C:\\a\\b", ntpath, False),
     ("D:\\x", "C:\\a", ntpath, False),
     ("D:\\a\\x", "C:\\a", ntpath, False),
