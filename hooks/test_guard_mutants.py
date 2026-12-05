@@ -110,13 +110,13 @@ MUTANTS = {
     "Grep's glob is not read":
         ("            if isinstance(glob, str) and glob:\n", "            if False:\n"),
     "drop harness write block":
-        ("            if harness_write(pcmd):", "            if False:"),
+        ("    if harness_write(pcmd):", "    if False:"),
     "drop DANGEROUS_SHELL loop":
-        ("                    deny(reason)\n            for d in OOB_DOMAINS:", "                    pass\n            for d in OOB_DOMAINS:"),
+        ("            deny(reason)\n    for d in OOB_DOMAINS:", "            pass\n    for d in OOB_DOMAINS:"),
     "drop out-of-band domains":
         # Rewritten in forge: the message says what to do instead.
-        ('                    deny("out-of-band exfiltration domain matched (%s). Instead, send nothing "\n'
-         '                         "there; ask the user if a collector is really needed" % d)', "                    pass"),
+        ('            deny("out-of-band exfiltration domain matched (%s). Instead, send nothing "\n'
+         '                 "there; ask the user if a collector is really needed" % d)', "            pass"),
     "drop .pem from SECRET_FILES":
         (r'r"credentials\.json", *SSH_KEYS, r"\.pem\b",', r'r"credentials\.json", *SSH_KEYS,'),
     "drop id_ed25519 from SECRET_FILES":
@@ -126,15 +126,15 @@ MUTANTS = {
         ('    low = re.sub(r"\\\\\\r?\\n", " ", low)\n    segs', "    segs"),
     # Rules added after the independent review.
     "drop the lefthook bypass checks":
-        ("            reason = hook_bypass(pcmd)\n            if reason:", "            reason = None\n            if reason:"),
+        ("    reason = hook_bypass(pcmd)\n    if reason:", "    reason = None\n    if reason:"),
     "drop the issue-create rule (gh issue create passes in every project)":
-        ("            reason = issue_create_refusal(pcmd)\n            if reason:", "            reason = None\n            if reason:"),
+        ("    reason = issue_create_refusal(pcmd)\n    if reason:", "    reason = None\n    if reason:"),
     "issue-create rule needs a backlog script again (gh issue create passes where there is none)":
         ("    for seg in pieces(pcmd):\n        if _creates_issue(seg):\n            return (\"gh issue create is refused:",
          "    if not any(os.path.isfile(os.path.join(d, \"scripts\", \"backlog\", \"backlog.mjs\")) for d in (PROJECT, CWD[0])):\n"
          "        return None\n    for seg in pieces(pcmd):\n        if _creates_issue(seg):\n            return (\"gh issue create is refused:"),
     "drop the Orca chat rule (a second chat of the same agent opens)":
-        ("            reason = orca_chat_refusal(pcmd) if \"orca\" in low else None\n", "            reason = None\n"),
+        ("    reason = orca_chat_refusal(pcmd) if \"orca\" in low else None\n", "    reason = None\n"),
     "Orca chat rule counts every agent's chats, not the launched agent's":
         ("str(a.get(\"agent\")).lower() == agent]", "True]"),
     "Orca chat rule ignores ORCA_NEW_TOPIC":
@@ -168,8 +168,6 @@ MUTANTS = {
         ("tuple(strip_prefix(words)[:2]) in PROSE_BEARING:", "True:"),
     "prose split ignores pipes (gh pr list | sh -c '...' passes)":
         ('PROSE_SEP = re.compile(r"&&|\\|\\||[;&|\\n]")', 'PROSE_SEP = re.compile(r"&&|\\|\\||[;\\n]")'),
-    "script heredocs treated as prose (cat > run.sh <<EOF passes)":
-        (r'r"cat\s*>>?\s*(?P<t>[^\s;&|<>`()]+)\s*" + _DELIM', r'r"cat\s*>>?\s*[^\s;&|<>`()]+\s*" + _DELIM'),
     "unquoted prose heredocs lose their substitutions":
         ('            if not quoted and ("$(" in body', '            if False and ("$(" in body'),
     "a prose heredoc line may carry another command before the idiom":
@@ -211,7 +209,7 @@ MUTANTS = {
         ("            if d is not None:\n                base = os.path.join(base, d)",
          "            base = os.path.join(base, d) if d is not None else '/nonexistent'"),
     "no prose stripping (commit messages block)":
-        ("            pcmd = strip_prose(cmd)", "            pcmd = cmd"),
+        ("    pcmd = strip_prose(cmd)", "    pcmd = cmd"),
     "every mention of hooksPath counts as a set (over-block)":
         ('    if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):', '    if "hookspath" in low.translate(_UNQUOTE):'),
     "git config core.hooksPath <value> not seen":
@@ -451,18 +449,35 @@ MUTANTS = {
         ("        if seg in headers or (quiet", "        if False or (quiet"),
     "8c. if is not a prefix (over-block)":
         ('"else", "if", "elif", "while"', '"else", "while"'),
-    "8e. a file heredoc blanked even when the same call runs it":
-        ('        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):\n            continue\n', ""),
-    "8e. a later glob cannot run the written file":
-        ("        if not name or name in seg or GLOB.search(seg):", "        if not name or name in seg:"),
-    "8e. every later command leaves the written file alone":
-        ("        if words and (words[0] in LEAVES_FILE or", "        if words and (True or"),
-    "8e. git add reads the written file back (over-block)":
-        ('        if sub[:1] == ["add"]:\n            return True\n', '        if False:\n            return True\n'),
+    # Owner decision (option b): a file-writing heredoc's body is matched like any other text. The mutants of
+    # runs_later, LEAVES_FILE, SHOWS_FILE and SHELL_STARTUP went with that code; this one puts the blanking back
+    # (the idiom as it stood), and FORGE_BLOCK 42's five same-call bypasses must kill it.
+    "8e. a file-writing heredoc's body is blanked again (same-call bypass)":
+        ('PROSE_HEREDOC = [\n', 'PROSE_HEREDOC = [\n    re.compile(_LEAD + r"cat\\s*>>?\\s*(?P<t>[^\\s;&|<>`()]+)\\s*" + _DELIM),\n'),
+    # The prose scan follows bash's heredocs (FORGE_BLOCK 43): walking a non-idiom body blanks live commands again.
+    "8f. the scan walks a non-idiom heredoc's body (an idiom-looking line in it blanks live commands)":
+        ("        if inside:\n            continue\n", ""),
+    "8f. a terminator with leading spaces ends a << body (bash strips nothing there)":
+        ("terminators[0].setdefault(ln, [])", "terminators[0].setdefault(ln.strip(), [])"),
+    "8f. a <<- terminator indented with spaces ends the body (bash strips leading tabs only)":
+        ('terminators[1].setdefault(ln.lstrip("\\t"), [])', "terminators[1].setdefault(ln.strip(), [])"),
+    "8f. a << body ends at a tab-indented terminator (the <<- table for every heredoc)":
+        ("terminators[bool(o.group(1))]", "terminators[1]"),
+    "8f. only the first heredoc of a line is followed":
+        ("for o in HEREDOC_OPENER.finditer(lines[at]):", "for o in list(HEREDOC_OPENER.finditer(lines[at]))[:1]:"),
+    "8f. a delimiter quoted with \\ inside \"...\", $'...' or $\"...\" is undone as plain quotes (body ends early)":
+        ("        if _UNDONE_QUOTING.search(o.group(2)):\n            return len(lines)\n", ""),
+    "8f. the Write tool hint keys on any > (fd redirects included)":
+        ('FILE_WRITE_ON_LINE = re.compile(r"(?:^|[^\\d&>])[&1]?>>?\\|?(?!&)(?!\\s*/dev/null\\b)|\\btee\\b")',
+         'FILE_WRITE_ON_LINE = re.compile(r">|\\btee\\b")'),
+    # The hint goes with a refusal only when the file-writing heredoc's body caused it (NO_WRITE_HINT's
+    # --no-verify and store-read rows after a plain body).
+    "8f. the Write tool hint is attached to every refusal of a call that opens a file-writing heredoc":
+        ('DENY_NOTE[0] = WRITE_HINT if body_caused(cmd, secrets) else ""', "DENY_NOTE[0] = WRITE_HINT"),
+    "8f. the hint is not reset before the guard-config refusal":
+        ('    DENY_NOTE[0] = ""\n    try:', "    try:"),
     "8e. text fed to grep is code (over-block)":
         ('    re.compile(_LEAD + r"(?:grep|rg)\\b" + _PLAIN + _DELIM),\n', ""),
-    "8e. a file of any kind is code (over-block)":
-        ('    re.compile(_LEAD + r"cat\\s*>>?\\s*(?P<t>[^\\s;&|<>`()]+)\\s*" + _DELIM),\n', ""),
     "8e. a pathspec after -F - makes the message code (over-block)":
         ('r"(?:-F|--file)\\s*-(?=\\s|<)" + _PLAIN + _DELIM', 'r"(?:-F|--file)\\s*-\\s*" + _DELIM'),
     "8f. a `>` in quotes is text even where quoted text runs as shell":
@@ -476,8 +491,6 @@ MUTANTS = {
         ('(words[0] == "printf" and not any(\n        w.startswith("-v") for w in words[1:]))', 'words[0] == "printf"'),
     "8g. an interpreter's spawn does not run quoted text":
         ("|exec\\w*|spawn\\w*|system|popen|subprocess|child_process|", "|exec|"),
-    "8g. a shell startup file is not run by later calls":
-        ("    if name in SHELL_STARTUP:\n        return True\n", ""),
     "9. a tool_name that is not a string crashes the guard":
         ("    if not tool or not isinstance(tool, str):", "    if not tool:"),
     "9. a one-word commit message is never prose (git commit -m .env refused)":
@@ -535,7 +548,7 @@ MUTANTS = {
     "15. config/secrets* not a protected file":
         ('    HINDSIGHT_STORE, FORGE_CONFIG_SECRETS_PATH,\n]', '    HINDSIGHT_STORE,\n]'),
     "16. the cd-resolved text is not checked":
-        ("            texts = [plow, resolved]\n", "            texts = [plow]\n"),
+        ("    texts = [plow, resolved]\n", "    texts = [plow]\n"),
     "16. a cd of the command is not followed":
         ('                bases = bases + [where] if i and seps[i - 1] == "||" else [where]\n', "                pass\n"),
     "16. a cd after || replaces the places the command may be in":
@@ -559,7 +572,7 @@ MUTANTS = {
         ("        if not words:\n            out.append(seg)\n            continue\n        env[\"PWD\"]", "        env[\"PWD\"]"),
     # The per-project config file, one or more per key and per refusal.
     "config: secret_paths left out of the Bash check":
-        ("            for pat in SECRET_FILES + secrets:", "            for pat in SECRET_FILES:"),
+        ("    for pat in SECRET_FILES + secrets:", "    for pat in SECRET_FILES:"),
     "config: secret_paths left out of the protected-file check":
         ("            for pat in PROTECTED_FILES + secrets:", "            for pat in PROTECTED_FILES:"),
     "config: secret_paths matched case-sensitively":
@@ -761,7 +774,7 @@ MUTANTS = {
     "glob candidates: the budget is not renewed for the next call":
         ("    BUDGET[0], OVER_BUDGET[0] = CANDIDATE_BUDGET, False\n", "    pass\n"),
     "glob candidates: a refusal past the budget says it wrote a harness path":
-        ("                if OVER_BUDGET[0]:\n", "                if False:\n"),
+        ("        if OVER_BUDGET[0]:\n", "        if False:\n"),
     # Round 9: brace expansion in a write target (FORGE_BLOCK and FORGE_ALLOW 21, FAST_CASES).
     "braces: a redirect target is not expanded":
         ('for t in brace_words(m.group(1) + (', 'for t in [m.group(1) + ('),
@@ -846,13 +859,13 @@ MUTANTS = {
     "wrappers: env -S is not split into a command":
         ('                            spliced = split_words(value) or []\n                        break', '                            spliced = []\n                        break'),
     "braces in a read: the expanded text is not checked":
-        ("            if braced != scmd:\n", "            if False:\n"),
+        ("    if braced != scmd:\n", "    if False:\n"),
     "braces in a read: the expanded text is not resolved against a cd":
         ("cd_resolved(braced, SECRET_FILES + secrets).lower()]", "braced.lower()]"),
     "braces in a read: running out of the budget crashes (exit 1 is not a block)":
-        ("            except OverBudget:\n                deny(\"this command names more brace", "            except ZeroDivisionError:\n                deny(\"this command names more brace"),
+        ("    except OverBudget:\n        deny(\"this command names more brace", "    except ZeroDivisionError:\n        deny(\"this command names more brace"),
     "braces in a read: the budget is what the write check left":
-        ("            BUDGET[0] = CANDIDATE_BUDGET\n            try:\n                braced", "            try:\n                braced"),
+        ("    BUDGET[0] = CANDIDATE_BUDGET\n    try:\n        braced", "    try:\n        braced"),
     "braces in a read: `${...}` is expanded":
         ('        elif word.startswith("${", i):', "        elif False:"),
     "braces in a read: a quote does not keep a brace from expanding":
@@ -946,7 +959,7 @@ MUTANTS = {
     "pipe into an awk: system() in the program is not a shell":
         ('AWK_SYSTEM = re.compile(r"\\bsystem\\s*\\(")', 'AWK_SYSTEM = re.compile(r"\\bsystem_\\s*\\(")'),
     "base64 decode: lua, tclsh and an awk that runs its input are not interpreters":
-        ('                            and not any(piped_shell_inputs(seg) for seg in segments(low))):',
+        ('                    and not any(piped_shell_inputs(seg) for seg in segments(low))):',
          '                            ):'),
     "name-only readers: an xargs of a name-only grep is an executor":
         ('rest = [" true " if xargs_names_only(st) else st for st in stages]', "rest = [st for st in stages]"),
@@ -985,7 +998,7 @@ MUTANTS = {
     "fp: any backslash before .env is the regex's escape":
         (r"(?<!process)(?<!process\\)(?<!meta)(?<!meta\\)\.env(?!(?:", r"(?<!process)(?<!\\)(?<!meta)\.env(?!(?:"),
     "fp: the credential rule reads exclusion operands":
-        ("            scmd = blank_exclusions(pcmd)", "            scmd = pcmd"),
+        ("    scmd = blank_exclusions(pcmd)", "    scmd = pcmd"),
     "fp: --exclude-from is an exclusion":
         ('(?<=\\s)(--exclude(?:-dir)?)(=|\\s+)', '(?<=\\s)(--exclude[\\w-]*)(=|\\s+)'),
     "fp: --include is an exclusion":
@@ -1002,11 +1015,6 @@ MUTANTS = {
     "fp: a substitution inside double quotes reads nothing":
         ("        if seg[a] == '\"':\n", "        if False:\n"),
     # PR-S1 security council fixes (C1, C2, H1, H2, H4).
-    "SHOWS_FILE ignores pipes and redirects":
-        ("and not SHOWS_PIPE_OR_REDIRECT.search(seg):", "and True:"),
-    "prose-extension heredoc never checked by runs_later":
-        ('        if m.groupdict().get("t") and runs_later(m.group("t"), lines[end + 1:]):',
-         '        if m.groupdict().get("t") and not m.group("t").lower().endswith(PROSE_EXT) and runs_later(m.group("t"), lines[end + 1:]):'),
     "PY heredoc blanked whatever its command word":
         ("        if not _is_python_cmd(text, m):\n            continue\n", ""),
     "inert_command ignores substitutions":
@@ -1015,10 +1023,6 @@ MUTANTS = {
         ("    if _reads_file_list(cmd, args):\n        return False\n", ""),
     "git global -c/--config-env not read":
         ('                if any(o.startswith(("core.hookspath", "-ccore.hookspath", "--config-env=core.hookspath")) for o in gopts):\n                    return True\n', ""),
-    "SHOWS_PIPE_OR_REDIRECT ignores process substitution":
-        ('SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(|<\\(")', 'SHOWS_PIPE_OR_REDIRECT = re.compile(r"[|>`]|\\$\\(")'),
-    "SHOWS_FILE allows rg --pre":
-        ('            if not (words[0] == "rg" and any(a in ("--pre", "--pre-glob") or a.startswith(("--pre=", "--pre-glob=")) for a in words[1:])):', '            if True:'),
     "PY_HEREDOC gap crosses (":
         ('r"[^;&|<>`(\\n])*?', 'r"[^;&|<>`\\n])*?'),
     "PY_RUNNERS accepts any launched program":

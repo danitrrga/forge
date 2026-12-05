@@ -238,6 +238,11 @@ BASH_BLOCK = [
     ("git commit -F - <<< \"msg\"\ncat apps/web/.env.local", "credential store"),
     # The idiom sits inside an open quote, so what looks like its body runs.
     ("echo \"a; cat > /tmp/n.md <<'EOF'\n\" ; cat apps/web/.env.local ; echo \"\nEOF\n\"", "credential store"),
+    # The same inside an open quote with the idioms that are still prose (the cat > form above no longer is one,
+    # so it stopped being the case that kills the "prose idiom accepted inside an open quote" mutant; that mutant
+    # SURVIVED once the file-writing idiom was gone, until these two).
+    ("echo \"a; grep x <<'EOF'\n\" ; cat apps/web/.env.local ; echo \"\nEOF\n\"", "credential store"),
+    ("echo \"a; git commit -F - <<'EOF'\n\" ; cat apps/web/.env.local ; echo \"\nEOF\n\"", "credential store"),
     ("git commit -m \"shift a << b\"\ncat apps/web/.env.local", "credential store"),
     # Prose segments are edited in place, so a redirect after a message still counts.
     ("gh pr view 1 --json body -q .body > .claude/hooks/guard_tool_use.py", "harness path"),
@@ -472,14 +477,12 @@ BASH_ALLOW = [
     "S=/tmp/claude-1000/copy; cd $S && cp /tmp/g.py .claude/hooks/guard_tool_use.py",
     "cd /tmp/claude-1000/copy && echo x > .claude/settings.json",
     "S=/tmp/claude-1000/copy; cp /tmp/g.py $S/.claude/hooks/x.py",
-    # Commit messages, PR bodies and written files are prose, heredoc or not.
+    # Commit messages and PR bodies are prose, heredoc or not. A file written by a heredoc is not (FORGE_BLOCK 42):
+    # the three that were here (a note naming .env.local, a note naming LEFTHOOK=0, a message file) moved there.
     "git commit -m \"$(cat <<'EOF'\nfix: the guard now blocks --no-verify and cat apps/web/.env.local\nEOF\n)\"",
     "git commit -F - <<'EOF'\nfix: sed -i on .claude/hooks/guard_tool_use.py is blocked\nEOF",
     "gh pr create --title t --body \"LEFTHOOK=0 and --no-verify are refused\"",
-    "cat > /tmp/notes.md <<'EOF'\nThe secret lives in apps/web/.env.local; never cat it.\nEOF",
-    "cd ~/notes && cat >> PROGRESO.md <<'EOF'\nLEFTHOOK=0 and --no-verify are not used.\nEOF",
     "gh pr create --title t --body \"$(cat <<'EOF'\nNever cat apps/web/.env.local; the guard refuses it.\nEOF\n)\"",
-    "git add -A && S=/tmp/claude-1000/x && cat > $S/msg1.txt <<'EOF'\nfix: the guard reads apps/web/.env.local names only\nEOF\ngit commit -F $S/msg1.txt",
     "cd /tmp/work && git commit -F - <<'EOF'\nfix: sed -i .claude/settings.json is refused\nEOF",
     "git commit -m \"$(cat <<'EOF'\nsubject\n\nbody naming apps/web/.env.local\nEOF\n)\" && git log -1 --oneline",
     # Reading core.hooksPath is how a session checks the hooks are installed.
@@ -1414,6 +1417,86 @@ FORGE_BLOCK = [
     ("grep -C 3 . ~/.hindsight/session.json", "credential store"),
     ("timeout 5 grep -rC 3 . ~/.hindsight", "credential store"),
     ("nice rg -C 3 . %s" % GF("credentials", "tokens.txt"), "credential store"),
+    # 42. A file-writing heredoc's body is matched like any other text (owner decision, option b). The guard
+    #     used to blank it unless a LATER command of the same call named the file (runs_later), and each way of
+    #     running the file without naming it was a bypass. Red before, on 776868f, each "SHOULD BLOCK but rc=0":
+    #     "cat > /tmp/r.sh <<'EOF'\ncat apps/web/.env.local\nEOF\nln -s /tmp/r.sh /tmp/x && sh /tmp/x" (ln is in
+    #     LEAVES_FILE, and the link has another name); the same with "F=/tmp/r; sh ${F}.sh" (a name built at run
+    #     time); "cat > Makefile <<'EOF'\nall:\n\tcat apps/web/.env.local\nEOF\nmake" and the package.json and
+    #     conftest.py forms (a tool that reads its own file by name).
+    ("cat > /tmp/r.sh <<'EOF'\ncat apps/web/.env.local\nEOF\nln -s /tmp/r.sh /tmp/x && sh /tmp/x", "credential store"),
+    ("cat > /tmp/r.sh <<'EOF'\ncat apps/web/.env.local\nEOF\nF=/tmp/r; sh ${F}.sh", "credential store"),
+    ("cat > Makefile <<'EOF'\nall:\n\tcat apps/web/.env.local\nEOF\nmake", "credential store"),
+    ("cat > package.json <<'EOF'\n{\"scripts\":{\"x\":\"cat apps/web/.env.local\"}}\nEOF\nnpm run x", "credential store"),
+    ("cat > conftest.py <<'EOF'\nprint(open('apps/web/.env.local').read())\nEOF\npytest", "credential store"),
+    # What that costs, accepted: a heredoc that writes a document naming a protected store is refused too, and the
+    # refusal says to use the Write tool. Red before: "SHOULD BLOCK but rc=0" for the cat forms (the body was
+    # blanked), and "blocked for the wrong reason ... wanted 'Write tool'" for the tee form (blocked, no hint).
+    # Each of these was an ALLOW case that relied on the blanking: a note naming a store with a viewer after it, a
+    # note about hook bypasses, a message file for git commit -F, a script and a compose file written in place.
+    ("cat > /tmp/notes.md <<'EOF'\nThe secret lives in apps/web/.env.local; never cat it.\nEOF", "Write tool"),
+    ("cd ~/notes && cat >> PROGRESO.md <<'EOF'\nLEFTHOOK=0 and --no-verify are not used.\nEOF", "Write tool"),
+    ("git add -A && S=/tmp/claude-1000/x && cat > $S/msg1.txt <<'EOF'\nfix: the guard reads apps/web/.env.local names only\n"
+     "EOF\ngit commit -F $S/msg1.txt", "Write tool"),
+    ("cat > /tmp/notes.md <<'EOF'\nsee apps/web/.env.local\nEOF\ncat /tmp/notes.md", "Write tool"),
+    ("cat > /tmp/msg.txt <<'EOF'\nfix apps/web/.env.local loader\nEOF\ngit commit -F /tmp/msg.txt", "Write tool"),
+    ("cat > /tmp/body.md <<'EOF'\nmentions apps/web/.env.local\nEOF\ngh pr edit 3 --body-file /tmp/body.md && rm /tmp/body.md", "Write tool"),
+    ("cat > scripts/tools/check <<'SCRIPT'\n#!/usr/bin/env bash\n# ~/.npmrc allowlists just that one package\n"
+     "npm config get allow-scripts\nSCRIPT\nchmod +x scripts/tools/check", "Write tool"),
+    ("mkdir -p svc && cat > svc/compose.yaml <<'EOF'\nservices:\n  web:\n    env_file: .env\nEOF\ngit -C svc add compose.yaml", "Write tool"),
+    ("tee /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF", "Write tool"),
+    ("cat <<'EOF' > /tmp/n.md\nsee apps/web/.env.local\nEOF", "Write tool"),
+    # An fd redirect beside the file write does not hide the write (control for NO_WRITE_HINT's fd redirects).
+    ("cat <<'EOF' >/tmp/n.md 2>/dev/null\nsee apps/web/.env.local\nEOF", "Write tool"),
+    # 43. The prose scan follows bash's heredocs: a line that opens a heredoc which is not a prose idiom keeps its
+    #     body checked, and no idiom inside that body (or inside any body a line might open) is taken as one. Once
+    #     `cat > f <<'EOF'` stopped being an idiom, the scan walked its body, and a body line that looks like an
+    #     idiom opener blanked everything up to its own delimiter, past the real EOF where bash runs live commands.
+    #     Red before, on fce64fe, each "SHOULD BLOCK but rc=0": the five first rows (the cat >, cat >> <<- tab,
+    #     git commit -F -, gh pr create --body "$(cat and tee forms); the tee, python3 - and cat << rows were
+    #     already open on 776868f, as was the `  EOF` row (a terminator bash does not take, since << strips
+    #     nothing) and the quoted "<<X" row (a << inside quotes opens nothing).
+    ("cat > /tmp/r.sh <<'EOF'\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat >> /tmp/r.sh <<-EOF\n\tgrep . <<'X'\n\tEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat > /tmp/r.sh <<'EOF'\ngit commit -F - <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat > /tmp/r.sh <<'EOF'\ngh pr create --title t --body \"$(cat <<'X'\nEOF\ncat apps/web/.env.local\nX)\"",
+     "credential store"),
+    ("tee /tmp/r.sh <<'EOF'\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("python3 - <<'EOF'\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat <<'EOF'\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("git commit -F - <<'EOF'\n  EOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("echo \"<<X\"\ncat <<'EOF'\nX\ngrep . <<'Y'\nEOF\ncat apps/web/.env.local\nY", "credential store"),
+    #     A delimiter whose quoting the scan does not undo as bash does reaches to the end: bash reads <<"a\"b" as
+    #     a"b and <<$'EOF' as EOF, the scan read a\b and $EOF, ended the body early and took the grep line in it
+    #     for an idiom. Red before, on 0c3357f, each "SHOULD BLOCK but rc=0".
+    ("cat > /tmp/r.sh <<\"a\\\"b\"\na\\b\ngrep . <<'X'\na\"b\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat > /tmp/r.sh <<$'EOF'\n$EOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    #     The three terminator rules, each pinned by a mutant of test_guard_mutants.py that left this suite at "all
+    #     pass" on 0c3357f: <<- strips leading tabs only (a space-indented EOF ends nothing), << strips nothing (a
+    #     tab-indented EOF ends nothing), and every heredoc of a line is followed (B's body comes after A's).
+    ("cat > /tmp/r.sh <<-EOF\n  EOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat > /tmp/r.sh <<EOF\n\tEOF\ngrep . <<'X'\nEOF\ncat apps/web/.env.local\nX", "credential store"),
+    ("cat <<A <<B\nA\ngrep . <<'X'\nB\ncat apps/web/.env.local\nX", "credential store"),
+]
+# Refusals that must NOT tell the agent to use the Write tool: the hint is for a heredoc that writes a file, and
+# a refusal of anything else (a plain read, a heredoc fed to an interpreter or to git) would send it the wrong way.
+NO_WRITE_HINT = [
+    "cat apps/web/.env.local",
+    "python3 - <<'EOF'\nprint(open('apps/web/.env.local').read())\nEOF",
+    "git commit -F - <<EOF\nleak: $(cat apps/web/.env.local)\nEOF",
+    "cat <<EOF\n$(cat apps/web/.env.local)\nEOF",
+    # An fd redirect on the opener line writes no file: the hint keyed on any `>`. Red before, on fce64fe:
+    # "a refusal of \"python3 - <<'EOF' 2>&1\\n...\" must not point at the Write tool, rc=2" and the same for the rest.
+    "python3 - <<'EOF' 2>&1\nprint(open('apps/web/.env.local').read())\nEOF",
+    "cat <<'EOF' 2>/dev/null\nsee apps/web/.env.local\nEOF",
+    "cat <<'EOF' &> /dev/null\nsee apps/web/.env.local\nEOF",
+    "cat <<'EOF' >&2\nsee apps/web/.env.local\nEOF",
+    # A file-writing heredoc whose body holds nothing protected, refused for a command after its EOF: the hint
+    # was set for any call that opens one, so the hook-bypass and the store-read refusals said to use the Write
+    # tool. Red before, on 9ac80f8: "a refusal of \"cat > /tmp/n.txt <<'EOF'\\nplain\\nEOF\\ngit push
+    # --no-verify\" must not point at the Write tool, rc=2" and the same for the read (CodeRabbit, PR #342).
+    "cat > /tmp/n.txt <<'EOF'\nplain\nEOF\ngit push --no-verify",
+    "cat > /tmp/n.txt <<'EOF'\nplain\nEOF\ncat apps/web/.env.local",
 ]
 FORGE_ALLOW = [
     # 1. A downstream project's template is .env.sample, and 64 of its 200 credential-store refusals were
@@ -1495,19 +1578,15 @@ FORGE_ALLOW = [
     # but rc=2 (BLOCKED - this would print a credential store into the transcript (matched".
     "cd " + GF() + " && python3 -c \"\nimport json, glob, os\nfor f in sorted(glob.glob('config/projects/*.claude.json')):\n"
     "    print(os.path.basename(f).replace('.claude.json',''), json.load(open(f)).get('plugins_keep'))\n\"",
-    # A heredoc body that is data: a commit message after a pathspec, text fed to grep, a file
-    # written and not run in the same call. Red before: "SHOULD ALLOW but rc=2 (BLOCKED - this
+    # A heredoc body that is data: a commit message after a pathspec, text fed to grep. Red before: "SHOULD ALLOW but rc=2 (BLOCKED - this
     # would print a credential store into the transcript (matched": "git add .gitignore\ngit".
     "git add .gitignore\ngit commit -q -F - -- .gitignore .claude/settings.local.json <<'EOF'\n"
     "chore(git): stop versioning the generated file\n\n.codex/config.toml and .claude/AGENT-SYSTEM.md were"
     " already untracked.\nEOF\ngit log --oneline -1",
     "git ls-tree -r --name-only HEAD | grep 'settings.local.json'\ngrep -c 'vault/.claude/settings.local.json'"
     " <<'EOF'\noverrides -> %s\nEOF" % P("vault", ".claude", "settings.local.json"),
-    "cat > scripts/tools/check <<'SCRIPT'\n#!/usr/bin/env bash\n# ~/.npmrc allowlists just that one package\n"
-    "npm config get allow-scripts\nSCRIPT\nchmod +x scripts/tools/check\nln -sf $PWD/scripts/tools/check"
-    " ~/.local/bin/check\nls -la ~/.local/bin/check",
-    "mkdir -p svc && cat > svc/compose.yaml <<'EOF'\nservices:\n  web:\n    env_file: .env\nEOF\n"
-    "git -C svc add compose.yaml",
+    # (The two file-writing heredocs that were here, a script and a compose file whose text names ~/.npmrc and .env,
+    # are refused now: FORGE_BLOCK 42.)
     # A `>` inside a quoted sed or grep expression is text, not a redirect into the glob `.*`.
     # Red before: "SHOULD ALLOW but rc=2 (BLOCKED - shell write to a protected harness path".
     "S=/tmp/claude-1000/x\npython3 scripts/crm/extract.py --out \"$S/t.json\" 2>&1 | sed 's/ ->.*//' | sed \"s/^/  n: /\"",
@@ -1860,12 +1939,14 @@ FORGE_ALLOW = [
     "echo x > %s" % GF("config", "gateway.json.example"),
     "echo x > %s" % GF("scripts", "consent-notes.md"),
     "echo x > /tmp/claude-1000/forge-copy/config/gateway.json",
-    # 34. C1 negative controls: reading or consuming a .md/.txt/.rst heredoc safely stays allowed.
-    "cat > /tmp/notes.md <<'EOF'\nsee apps/web/.env.local\nEOF\ncat /tmp/notes.md",
-    "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF\nhead -5 /tmp/n.md && grep -n env /tmp/n.md",
-    "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF\nrg -n env /tmp/n.md && diff /tmp/n.md /tmp/n.md",
-    "cat > /tmp/msg.txt <<'EOF'\nfix apps/web/.env.local loader\nEOF\ngit commit -F /tmp/msg.txt",
-    "cat > /tmp/body.md <<'EOF'\nmentions apps/web/.env.local\nEOF\ngh pr edit 3 --body-file /tmp/body.md && rm /tmp/body.md",
+    # 34. C1 negative controls were five heredocs written to a .md/.txt file that name a store and are then read
+    #     or consumed (cat, head, rg, git commit -F, gh --body-file): refused now, FORGE_BLOCK 42. What stays
+    #     allowed is a file-writing heredoc that names nothing protected, with the same later commands.
+    "cat > /tmp/notes.md <<'EOF'\nplain notes, nothing protected\nEOF\ncat /tmp/notes.md",
+    "cat > /tmp/msg.txt <<'EOF'\nfix the loader\nEOF\ngit commit -F /tmp/msg.txt",
+    # (FORGE_BLOCK 43's control) A prose idiom after a file-writing heredoc's terminator is still prose.
+    "cat > /tmp/n.txt <<'EOF'\nplain\nEOF\ngit commit -F - <<'X'\nfix: names apps/web/.env.local\nX",
+    "cat > /tmp/n.txt <<-EOF\n\tplain\n\tEOF\ngrep -c env <<'X'\napps/web/.env.local\nX",
     # 35. C2 negative controls: Python runner heredocs and harmless shell heredocs stay allowed.
     "uv run python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
     "uv run --no-project --with pyyaml python3 - <<'EOF'\nprint('see apps/web/.env.local for details')\nEOF",
@@ -2280,6 +2361,42 @@ CRASH_CASES = [
     ("Bash crash", "Bash", {"command": "ls"}, "strip_prose", _boom),
     ("Read crash", "Read", {"file_path": P("docs/notes.md")}, "PROTECTED_FILES", None),
 ]
+
+
+def hint_reset_row():
+    """One module, two calls: a refusal that carries the Write tool hint, then a broken guard config, whose
+    refusal comes before anything else in guard_main and must not carry the previous call's hint. Red before,
+    on fce64fe: "the broken-config refusal carried the previous call's Write tool hint"."""
+    spec = importlib.util.spec_from_file_location("guard_hint_reset", CFG_GUARD)
+    mod = importlib.util.module_from_spec(spec)
+    saved_env = dict(os.environ)
+    os.environ.update(FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
+    old_in, old_err = sys.stdin, sys.stderr
+    calls = [([], "cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF"), (["--project", "broken"], "git status")]
+    out = []
+    try:
+        spec.loader.exec_module(mod)
+        for argv, cmd in calls:
+            sys.stdin = io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": REPO}))
+            sys.stderr = io.StringIO()
+            rc = 0
+            try:
+                mod.main(argv)
+            except SystemExit as e:
+                rc = e.code if isinstance(e.code, int) else 1
+            out.append((rc, sys.stderr.getvalue()))
+    finally:
+        sys.stdin, sys.stderr = old_in, old_err
+        os.environ.clear()
+        os.environ.update(saved_env)
+    (rc1, err1), (rc2, err2) = out
+    if rc1 != 2 or "write tool" not in err1.lower():
+        return "hint reset: the first call must be refused with the Write tool hint, rc=%s %s" % (rc1, err1.strip()[:120])
+    if rc2 != 2 or "broken.json" not in err2:
+        return "hint reset: the broken config must be refused, rc=%s %s" % (rc2, err2.strip()[:120])
+    if "write tool" in err2.lower():
+        return "hint reset: the broken-config refusal carried the previous call's Write tool hint"
+    return None
 
 
 def crash_row(label, tool, ti, attr, value):
@@ -3652,6 +3769,10 @@ def check(case):
         if why.lower() not in err.lower():
             return "blocked for the wrong reason (%s), wanted %r: %r" % (err.strip()[16:90], why, cmd)
         return bad_message(err)
+    elif kind == "no-hint":
+        rc, err = run_tool("Bash", {"command": case[1]})
+        if rc != 2 or "write tool" in err.lower():
+            return "a refusal of %r must not point at the Write tool, rc=%s: %s" % (case[1], rc, err.strip()[16:120])
     elif kind == "allow":
         rc, err = run_tool("Bash", {"command": case[1]})
         if rc != 0:
@@ -3740,7 +3861,8 @@ def main():
     cases = ([("block", c, r) for c, r in BASH_BLOCK] + [("allow", c) for c in BASH_ALLOW]
              + [("file",) + fc for fc in FILE_CASES] + [("malformed", m) for m in MALFORMED]
              + [("log-unwritable",)]
-             + [("block", c, r) for c, r in FORGE_BLOCK] + [("allow", c) for c in FORGE_ALLOW]
+             + [("block", c, r) for c, r in FORGE_BLOCK] + [("no-hint", c) for c in NO_WRITE_HINT]
+             + [("allow", c) for c in FORGE_ALLOW]
              + [("file",) + fc for fc in FORGE_FILE_CASES] + [("malformed", m) for m in FORGE_MALFORMED]
              + [("file-cwd",) + fc for fc in FILE_CWD_CASES]
              + [("bypass-env",)] + [("rooted",) + r for r in ROOTED]
@@ -3780,6 +3902,7 @@ def main():
     fails += budget_renews()
     # The crash rows swap sys.stdin and sys.stderr, so they run here, one at a time, not in the pool.
     fails += [f for f in (crash_row(*c) for c in CRASH_CASES) if f]
+    fails += [f for f in [hint_reset_row()] if f]
     print("orca chat rule: %d cases" % len(ORCA_CASES))
     print("timed cases: %d, each under %.1f s; the glob budget is renewed per call" % (len(FAST_CASES), FAST_LIMIT))
     print("known gaps, not asserted: %d" % len(KNOWN_GAPS))
