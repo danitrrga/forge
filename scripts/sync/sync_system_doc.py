@@ -33,7 +33,9 @@ import os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from forge import lib, owned  # noqa: E402
+import functools  # noqa: E402
+
+from forge import lib, owned, sysutil  # noqa: E402
 from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_FS, block_span, marker_error  # noqa: E402
 # A SessionStart run writes its own project only; a refused --apply is a dry-run.
 CTX = lib.context(sys.argv[1:])
@@ -241,6 +243,27 @@ def claim_link(p, created):
     owned.record(p, [owned.claim("file", [], LINK_VALUE, "core")] if held else [], CTX.apply, PART)
 
 
+# The item a project's line carries when this machine may not make a symbolic link (Windows with Developer Mode off): the link is
+# not made, the line says how to allow it, and the other projects still run. No comma: the line's items are split on ", ".
+NO_LINK = "SKIP-agents-md(not linked: turn on Developer Mode in Settings > System > For developers)"
+
+
+@functools.lru_cache(maxsize=None)
+def can_link():
+    """sysutil.can_symlink(), found once per run."""
+    return sysutil.can_symlink()
+
+
+def _link(p, changes):
+    """AGENTS.md -> CLAUDE.md through lib.replace_symlink; False, with NO_LINK on the line, when Windows refuses the link."""
+    try:
+        lib.replace_symlink("CLAUDE.md", p)
+    except sysutil.SymlinkError:
+        changes[-1] = (NO_LINK, p)
+        return False
+    return True
+
+
 def ensure_agents_md(proj_dir, changes):
     """AGENTS.md is a SYMLINK to CLAUDE.md, not a copy -- the precedent
     another project already set after living with the alternative:
@@ -279,9 +302,11 @@ def ensure_agents_md(proj_dir, changes):
         if os.readlink(p) == "CLAUDE.md":
             claim_link(p, None)
             return
+        if not can_link():
+            changes.append((NO_LINK, p))
+            return
         changes.append(("agents-md-relink", p))
-        if CTX.apply:
-            lib.replace_symlink("CLAUDE.md", p)
+        if CTX.apply and _link(p, changes):
             claim_link(p, True)
         return
     cur = _read(p)
@@ -289,9 +314,11 @@ def ensure_agents_md(proj_dir, changes):
         changes.append(("SKIP-agents-md(non-forge content)", p))
         claim_link(p, False)
         return
+    if not can_link():
+        changes.append((NO_LINK, p))
+        return
     changes.append(("agents-md-symlink", p))
-    if CTX.apply:
-        lib.replace_symlink("CLAUDE.md", p)
+    if CTX.apply and _link(p, changes):
         claim_link(p, True)
 
 

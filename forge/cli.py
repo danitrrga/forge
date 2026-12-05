@@ -1037,6 +1037,17 @@ def local_plugins_row():
 # which is how a check can be a WARN: a command's exit code is only ever PASS or FAIL
 # (hindsight_doctor exits with its failure count, argparse with 2). The fix is appended to the
 # detail of any result that is not a PASS.
+def devmode_row():
+    """The `developer mode` row: on Windows, FAIL when this process may not make a symbolic link (Developer Mode off and not an
+    administrator), naming how to turn it on: forge links each skill and the projects' AGENTS.md, and nothing stands in for a link.
+    PASS when it may, and on Linux and macOS, which always may."""
+    if not sysutil.WINDOWS:
+        return lib.Result("PASS", "developer mode", "%s makes symbolic links without it" % sys.platform)
+    if sysutil.can_symlink():
+        return lib.Result("PASS", "developer mode", "this process may make symbolic links")
+    return lib.Result("FAIL", "developer mode", sysutil.DEV_MODE)
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1069,6 +1080,7 @@ CHECKS = [
     ("doctor_extra", doctor_extra_row, ""),
     # Its failures carry their own fix (python3 bin/forge sync --apply), so the row's is empty.
     ("local plugins", local_plugins_row, ""),
+    ("developer mode", devmode_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one
@@ -1832,7 +1844,8 @@ def init_preflight():
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
             ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off"),
             ("PASS" if shutil.which("node") else "SKIP", "node", shutil.which("node") or "not on PATH: the read scanner hook row is not written"),
-            ("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional")]
+            ("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional"),
+            tuple(devmode_row())]
     for level, name, detail in rows:
         print("%-4s  %-8s %s" % (level, name, detail))
     return {"codex": bool(shutil.which("codex")), "pnpm": bool(shutil.which("pnpm"))}, any(r[0] == "FAIL" for r in rows)
@@ -1906,7 +1919,7 @@ def init_step(label, argv):
 def cmd_init(a):
     have, broken = init_preflight()
     if broken:
-        print("! forge init: a required tool is missing -- nothing written")
+        print("! forge init: a required tool or setting is missing (its FAIL line says how) -- nothing written")
         return 1
     if os.path.exists(lib.SETTINGS):
         print("! forge init: already initialised -- run forge doctor")
