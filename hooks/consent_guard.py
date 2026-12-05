@@ -609,9 +609,9 @@ def consent_adapter(root, value):
 def consent_config(forge_root):
     """The validated consent configuration of the forge at forge_root: {"adapter": real path, "timeout_s",
     "rules", "notify", "projects": [{"file", "project_path", "production"?}, ...]}. ValueError, with the
-    file in the message, when config/gateway.json is missing, unreadable or invalid. The projects are only
-    loaded: a project that does not parse is skipped, and its `production` is checked by production_error
-    for the project that uses it."""
+    file in the message, when config/gateway.json is missing, unreadable or invalid, and when a project file
+    cannot be read or has no project_path string. The projects are otherwise only loaded: a project's
+    `production` is checked by production_error for the project that uses it."""
     root = os.path.realpath(forge_root)
     path = os.path.join(root, "config", "gateway.json")
     try:
@@ -667,18 +667,23 @@ def consent_config(forge_root):
             raise ValueError("config/profiles/ was renamed config/projects/ and config/projects is not a folder: "
                              "rm config/projects, then mv config/profiles config/projects")
         raise ValueError("config/profiles/ was renamed config/projects/: mv config/profiles config/projects")
+    # A registered project file that cannot be read, or has no usable project_path, is refused, not skipped: skipped,
+    # its production rules never applied, and the guard cannot tell which project, so which policy, covers a call.
     projects = []
     for f in sorted(glob.glob(os.path.join(pdir, "*.claude.json"))):
         try:
             with open(f, encoding="utf-8") as fh:
                 prof = json.load(fh)
-        except Exception:
-            continue
-        if isinstance(prof, dict) and isinstance(prof.get("project_path"), str) and prof["project_path"]:
-            entry = {"file": f, "project_path": os.path.realpath(prof["project_path"])}
-            if "production" in prof:
-                entry["production"] = prof["production"]
-            projects.append(entry)
+        except Exception as e:
+            raise ValueError("%s cannot be read (%s: %s), so the guard cannot tell which production rules apply"
+                             % (f, type(e).__name__, re.sub(r"\s+", " ", str(e))[:160]))
+        if not (isinstance(prof, dict) and isinstance(prof.get("project_path"), str) and prof["project_path"]):
+            raise ValueError("%s has no project_path string, so the guard cannot tell which project it covers or which "
+                             "production rules apply" % f)
+        entry = {"file": f, "project_path": os.path.realpath(prof["project_path"])}
+        if "production" in prof:
+            entry["production"] = prof["production"]
+        projects.append(entry)
     return {"adapter": adapter, "timeout_s": t, "rules": rules, "notify": doc.get("notify"), "projects": projects}
 
 
@@ -1151,18 +1156,22 @@ def consent_main():
     except ValueError as e:
         consent_error(str(e))
     raw = sys.stdin.read()
+    # A tool event the hook cannot read is refused, never read as {} (which matched nothing and let the call through).
     try:
-        payload = json.loads(raw) if raw else {}
-    except Exception:
-        payload = {}
-    cwd = payload.get("cwd") if isinstance(payload, dict) else None
+        payload = json.loads(raw)
+    except ValueError as e:
+        consent_error("the hook's stdin is not a JSON tool event (%s), so the call could not be looked at" % _one_line(str(e), 120))
+    if not isinstance(payload, dict):
+        consent_error("the hook's stdin is a JSON %s, not a tool event object, so the call could not be looked at"
+                      % type(payload).__name__)
+    cwd = payload.get("cwd")
     prof = consent_project(cfg["projects"], cwd if isinstance(cwd, str) and cwd else PROJECT)
     if prof and "production" in prof:
         err = production_error(prof["production"])
         if err:
             consent_error("%s: %s" % (prof["file"], err))
     try:
-        matches = consent_match(cfg, payload) if isinstance(payload, dict) else []
+        matches = consent_match(cfg, payload)
     except ValueError as e:
         consent_error(str(e))
     except Exception as e:  # a parser that fails on a call must not wave it through: onFailure would block it anyway

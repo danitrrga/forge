@@ -104,8 +104,19 @@ MUTANTS = {
         ('.get(code, "error"), (', '.get(code, "declined"), ('),
     "consent: adapter stderr dropped":
         ('        reason = _one_line(fh.read(4096).decode("utf-8", "replace").strip().split("\\n")[0], CONSENT_COMMAND_LOG)', '        reason = ""'),
+    # The adapter's killpg, not the git cap's (the same line, 4 columns left, came first and was the one mutated).
     "consent: the adapter is left running after the cap":
-        ("            os.killpg(proc.pid, signal.SIGKILL)", "            proc.kill()"),
+        ("            try:\n                os.killpg(proc.pid, signal.SIGKILL)", "            try:\n                proc.kill()"),
+    # Rejections the CodeRabbit round of the move added: a tool event that cannot be read, and a project file that
+    # cannot be read or has no project_path, each refused instead of waved through.
+    "consent: stdin that does not parse lets the call through":
+        ('        consent_error("the hook\'s stdin is not a JSON tool event', '        return\n        consent_error("the hook\'s stdin is not a JSON tool event'),
+    "consent: stdin that is not an object lets the call through":
+        ("    if not isinstance(payload, dict):\n        consent_error(", "    if not isinstance(payload, dict):\n        return\n        consent_error("),
+    "consent: a project file that cannot be read is skipped":
+        ('            raise ValueError("%s cannot be read (%s: %s), so the guard', '            continue\n            raise ValueError("%s cannot be read (%s: %s), so the guard'),
+    "consent: a project file without project_path is skipped":
+        ('            raise ValueError("%s has no project_path string', '            continue\n            raise ValueError("%s has no project_path string'),
 }
 
 # Mutants of guard_tool_use.py's hand-over, each written beside the unmutated consent_guard.py.
@@ -114,6 +125,9 @@ GUARD_MUTANTS = {
     # crashes with exit 1, which does not block, instead of refusing with CONSENT_ERROR and exit 2.
     "hand-over: a consent_guard.py that cannot be loaded crashes instead of refusing":
         ("        entry = mod.consent_main\n    except Exception as e:", "        entry = mod.consent_main\n    except ZeroDivisionError as e:"),
+    # A consent_main that is not a function is not refused: entry() raises TypeError outside the try, exit 1.
+    "hand-over: a consent_main that is not a function crashes instead of refusing":
+        ("        if not callable(mod.consent_main):", "        if False:"),
 }
 
 
@@ -135,49 +149,85 @@ def run_mutant(item):
     stopping at its first failure."""
     i, name, old, new, tmp, of_guard = item
     if of_guard:
-        return name, suite_fails(place(tmp, "m%03d" % i, SRC, GUARD_SRC.replace(old, new, 1)))
-    return name, suite_fails(place(tmp, "m%03d" % i, SRC.replace(old, new, 1)))
+        return name, suite_verdict(place(tmp, "m%03d" % i, SRC, GUARD_SRC.replace(old, new, 1)))
+    return name, suite_verdict(place(tmp, "m%03d" % i, SRC.replace(old, new, 1)))
 
 
-def suite_fails(guard_path):
-    """Runs the suite in-process and fail-fast against guard_path; True when it fails. Its
+# The suite's own fail-fast line (test_consent_guard.py's main): a run that ends any other way did not fail a case.
+FAIL_FAST = "FAILED (fail-fast): "
+
+
+def verdict(returncode, stdout):
+    """What one suite run says about the guard it ran against: "killed" only on the suite's explicit fail-fast failure
+    (exit 1 and its marker), "survived" on exit 0, and "inconclusive" for anything else (a signal, a crash, a traceback),
+    which is not a kill: a mutant that crashed the suite was never shown to be caught by a case. Red before (a mutant
+    that SIGKILLs the suite, added as a control): it was counted "killed", as was every nonzero exit."""
+    if returncode == 1 and FAIL_FAST in stdout:
+        return "killed"
+    return "survived" if returncode == 0 else "inconclusive"
+
+
+def suite_verdict(guard_path):
+    """Runs the suite in-process and fail-fast against guard_path and gives its verdict. Its
     temp dirs go beside the mutant's dir, never inside the checkout the guard protects, so a
-    fail-fast exit leaves nothing the harness does not remove."""
+    fail-fast exit leaves nothing the harness does not remove. The umask is fixed at 022: under
+    077 a request created 0666 is 0600 all the same, and the mutant that makes it readable by
+    others survived (red before, the harness run under `umask 077`: "SURVIVED  consent: the
+    request is readable by others")."""
     tmpdir = os.path.dirname(os.path.dirname(guard_path)) + "-tmp"
     os.makedirs(tmpdir)
-    r = subprocess.run([sys.executable, TEST], capture_output=True, text=True,
+    r = subprocess.run([sys.executable, TEST], capture_output=True, text=True, umask=0o022,
                        env=dict(os.environ, GUARD_UNDER_TEST=guard_path, TMPDIR=tmpdir,
                                 GUARD_TEST_FAIL_FAST="1", GUARD_TEST_INPROC="1"))
-    return r.returncode != 0
+    return verdict(r.returncode, r.stdout)
 
 
 def main():
+    # verdict's negative controls: a run killed by a signal, a crash with exit 1 but no fail-fast line, and any other
+    # exit are no kill.
+    for rc, out, want in ((1, FAIL_FAST + "x", "killed"), (0, "all pass", "survived"), (-9, "", "inconclusive"),
+                          (1, "Traceback (most recent call last):", "inconclusive"), (2, FAIL_FAST + "x", "inconclusive")):
+        if verdict(rc, out) != want:
+            print("verdict(%r, %r) is %r, want %r" % (rc, out, verdict(rc, out), want))
+            return 1
     tmp = sandbox.mkdtemp("guard-mut-")
+    missing, work = [], []
+    every = [(n, m, False) for n, m in MUTANTS.items()] + [(n, m, True) for n, m in GUARD_MUTANTS.items()]
+    for i, (name, (old, new), of_guard) in enumerate(every):
+        # Exactly once: replace(old, new, 1) mutates the first of several, which may be the wrong place (red before:
+        # "NOT APPLIED (its text occurs 2 times, want 1): consent: the adapter is left running after the cap", whose
+        # first occurrence was the git cap's killpg, not the adapter's).
+        n = (GUARD_SRC if of_guard else SRC).count(old)
+        if n != 1:
+            missing.append((name, n))
+        else:
+            work.append((i, name, old, new, tmp, of_guard))
+    if missing:
+        for name, n in missing:
+            print("  NOT APPLIED (its text occurs %d times, want 1): %s" % (n, name))
+        print("mutants: %d, not applied: %d; none run" % (len(every), len(missing)))
+        sandbox.cleanup(["not applied"])
+        return 1
     # The in-process mode must pass against the real guard first, in the same layout as the
     # mutants. Otherwise a mode or a location that fails everything would count every mutant
     # as killed.
-    if suite_fails(place(tmp, "unmutated", SRC)):
-        print("the suite fails against the unmutated consent_guard.py in the in-process mode; "
-              "no mutant result would mean anything")
+    base = suite_verdict(place(tmp, "unmutated", SRC))
+    if base != "survived":
+        print("the suite does not pass against the unmutated consent_guard.py in the in-process mode (%s); "
+              "no mutant result would mean anything" % base)
         sandbox.cleanup(["unmutated"])
         return 1
-    survived, missing, work = [], [], []
-    every = [(n, m, False) for n, m in MUTANTS.items()] + [(n, m, True) for n, m in GUARD_MUTANTS.items()]
-    for i, (name, (old, new), of_guard) in enumerate(every):
-        if old not in (GUARD_SRC if of_guard else SRC):
-            missing.append(name)
-        else:
-            work.append((i, name, old, new, tmp, of_guard))
+    survived, inconclusive = [], []
     # Mutants run side by side; each suite stops at its first failing case to keep runtime bounded.
     with ThreadPoolExecutor(max_workers=max(2, os.cpu_count() or 2)) as pool:
-        for name, killed in pool.map(run_mutant, work):
-            print("  %s  %s" % ("killed  " if killed else "SURVIVED", name))
-            if not killed:
+        for name, got in pool.map(run_mutant, work):
+            print("  %-12s  %s" % ({"killed": "killed", "survived": "SURVIVED"}.get(got, "INCONCLUSIVE"), name))
+            if got == "survived":
                 survived.append(name)
-    print("mutants: %d, not applied: %d, survived: %d" % (len(every), len(missing), len(survived)))
-    for n in missing:
-        print("  NOT APPLIED (the code it mutates moved): %s" % n)
-    failed = not MUTANTS or not GUARD_MUTANTS or missing or survived
+            elif got != "killed":
+                inconclusive.append(name)
+    print("mutants: %d, survived: %d, inconclusive: %d" % (len(every), len(survived), len(inconclusive)))
+    failed = not MUTANTS or not GUARD_MUTANTS or survived or inconclusive
     sandbox.cleanup(failed)
     return 1 if failed else 0
 

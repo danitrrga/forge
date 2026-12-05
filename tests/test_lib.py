@@ -257,6 +257,55 @@ def project_type_cases(tmp):
     return failures, want.count()
 
 
+def production_load_cases(tmp):
+    """project_error of a project with `production` loads hooks/consent_guard.py for its one definition of the field.
+    A checkout where that file is missing or cannot be loaded gives one error naming it, which projects() reports as
+    a skipped project, instead of a traceback out of every projects() caller; with the file there the validation is
+    the guard's. Red before, against bd80cf7 (the load not caught): "project_error(production) without
+    hooks/consent_guard.py = ('raised', 'FileNotFoundError', ...), want an error naming hooks/consent_guard.py", the
+    same with 'SyntaxError' for a file that is not Python, and "projects() without hooks/consent_guard.py = ('raised',
+    'FileNotFoundError', ...)"."""
+    want, failures = checker()
+    real_root, real_projects = lib.ROOT, lib.PROJECTS
+    prod = {"production": {"branches": ["main"], "commands": []}}
+    try:
+        for i, (label, text) in enumerate((("without hooks/consent_guard.py", None),
+                                           ("with a hooks/consent_guard.py that is not Python", "def production_error(:\n"),
+                                           ("with a hooks/consent_guard.py without production_error", "X = 1\n"))):
+            root = os.path.join(tmp, "prodload-%d" % i)
+            os.makedirs(os.path.join(root, "hooks"))
+            if text is not None:
+                with open(os.path.join(root, "hooks", "consent_guard.py"), "w") as f:
+                    f.write(text)
+            lib.ROOT = root
+            lib._production_error.cache_clear()
+            got = raised(lib.project_error, prod)
+            want("project_error(production) %s is one line naming hooks/consent_guard.py: %r" % (label, got),
+                 isinstance(got, str) and "hooks/consent_guard.py" in got and "\n" not in got, True)
+            if text is None:
+                d = os.path.join(root, "projects")
+                os.makedirs(d)
+                with open(os.path.join(d, "p.claude.json"), "w") as f:
+                    json.dump(dict(prod, project_path="/x"), f)
+                lib.PROJECTS = d
+                skipped = []
+                got = raised(lib.projects, skipped)
+                want("projects() %s skips the project with that error" % label,
+                     (got, [n for n, why in skipped if "hooks/consent_guard.py" in why]), ({}, ["p.claude.json"]))
+                lib.PROJECTS = real_projects
+        # The real file: validation unchanged.
+        lib.ROOT = REPO
+        lib._production_error.cache_clear()
+        want("project_error(a valid production) with the real hooks/consent_guard.py", raised(lib.project_error, prod), None)
+        got = raised(lib.project_error, {"production": {"branches": "main"}})
+        want("project_error(production.branches a string) is the guard's error",
+             isinstance(got, str) and "branches" in got and "consent_guard" not in got, True)
+    finally:
+        lib.ROOT, lib.PROJECTS = real_root, real_projects
+        lib._production_error.cache_clear()
+    return failures, want.count()
+
+
 RACER = """import os, sys, time
 sys.path.insert(0, sys.argv[1])
 from forge import lib
@@ -1547,7 +1596,7 @@ def main():
     lib.run = real_run
 
     more = 0
-    for part in (read_cases, project_type_cases, holds_cases, write_cases, git_cases, symlink_cases,
+    for part in (read_cases, project_type_cases, production_load_cases, holds_cases, write_cases, git_cases, symlink_cases,
                  record_cases, cli_test_cases, settings_cases, may_write_real_home_cases):
         f, n = part(tmp)
         failures += f

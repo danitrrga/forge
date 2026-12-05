@@ -308,6 +308,58 @@ def consent_mode_row(name):
 
 CONSENT_MODE_ROWS = ["core-not-run", "exclusive", "every-call", "message"]
 
+# A tool event the hook cannot read is refused, never waved through: empty, malformed or non-object stdin is one
+# CONSENT_ERROR line and exit 2 (exit 0 stays for a valid event that matches no rule, the no-match flow row).
+# Red before, against bd80cf7 (stdin that does not parse read as {}, a list matched against nothing), each row
+# "<label>: wanted rc=2 and one CONSENT_ERROR line, got rc=0 ''".
+CONSENT_STDIN = [("empty stdin", ""), ("malformed stdin", '{"tool_name": "Bash", '), ("a JSON list", "[]")]
+
+
+def consent_stdin_row(label, raw):
+    f, guard = consent_forge(good_gateway())
+    rc, err = run_payload(raw, None, guard, ["--consent"])
+    if rc != 2 or not err.startswith("CONSENT_ERROR:") or "stdin" not in err:
+        return "%s: wanted rc=2 and one CONSENT_ERROR line naming stdin, got rc=%s %r" % (label, rc, err.strip()[:160])
+    why = bad_message(err)
+    return "%s: %s" % (label, why) if why else None
+
+
+# A registered project file the guard cannot read, or one without a usable project_path, leaves it unable to tell
+# which production policy covers a call: every call is refused with one CONSENT_ERROR line that names the file. An
+# empty config/projects, or none at all, still loads. (label, the file's text, or "dir" for a folder in its place, or
+# None to remove config/projects; the text the error must contain, or None when the call must pass.)
+# Red before, against bd80cf7 (such a file skipped, so its production never applied), each refusing row
+# "<label>: wanted rc=2 and one CONSENT_ERROR line naming 'bad.claude.json', got rc=0 ''".
+CONSENT_PROFILES = [
+    ("a project file that does not parse", '{"project_path": ', "bad.claude.json"),
+    ("a project file that cannot be read (a folder)", "dir", "bad.claude.json"),
+    ("a project file that is a JSON list", "[]", "bad.claude.json"),
+    ("a project file without project_path", '{"production": {"branches": ["main"], "commands": []}}', "bad.claude.json"),
+    ("a project file whose project_path is a number", '{"project_path": 5}', "bad.claude.json"),
+    ("a project file whose project_path is empty", '{"project_path": ""}', "bad.claude.json"),
+    ("an empty config/projects", "", None),
+    ("no config/projects", None, None),
+]
+
+
+def consent_profile_row(label, text, want):
+    f, guard = consent_forge(good_gateway())
+    pdir = os.path.join(f, "config", "projects")
+    if text is None:
+        os.rmdir(pdir)
+    elif text == "dir":
+        os.makedirs(os.path.join(pdir, "bad.claude.json"))
+    elif text:
+        with open(os.path.join(pdir, "bad.claude.json"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    rc, err = run_tool("Bash", {"command": "git status"}, None, guard, ["--consent"])
+    if want is None:
+        return None if rc == 0 else "%s: wanted rc=0, got rc=%s %r" % (label, rc, err.strip()[:160])
+    if rc != 2 or not err.startswith("CONSENT_ERROR:") or want not in err:
+        return "%s: wanted rc=2 and one CONSENT_ERROR line naming %r, got rc=%s %r" % (label, want, rc, err.strip()[:160])
+    why = bad_message(err)
+    return "%s: %s" % (label, why) if why else None
+
 # ------------------------------------------------------------------ the window (1.1 U1c)
 #
 # The adapter under test is always a fake: a shell script in the toy forge's scripts/consent/ that records what
@@ -515,6 +567,11 @@ def flow_timeout(name):
         return err
     for name in ("pid", "child-pid"):
         pid = int(r.read(name) or 0)
+        # No recorded pid would read as 0, and /proc/0 is never there, so the row passed without the adapter having
+        # started anything. Red before (control: the fake's sleep mode without its child-pid line): the row passed;
+        # after: "the fake adapter recorded no child-pid".
+        if pid <= 0:
+            return "the fake adapter recorded no %s" % name
         for _ in range(20):  # a killed process is a zombie until its parent, or init, reaps it
             try:
                 alive = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0] != "Z"
@@ -943,6 +1000,7 @@ CONSENT_MATCH = [
 ]
 CONSENT_CASES = ([("consent-config",) + c for c in CONSENT_CONFIG] + [("consent-production",) + c for c in CONSENT_PRODUCTION]
                  + [("consent-project",) + c for c in CONSENT_PROJECTS] + [("consent-mode", n) for n in CONSENT_MODE_ROWS]
+                 + [("consent-stdin",) + c for c in CONSENT_STDIN] + [("consent-profile",) + c for c in CONSENT_PROFILES]
                  + [("consent-match",) + c for c in CONSENT_MATCH] + [("consent-rules",) + c for c in CONSENT_RULES_ONLY]
                  + [("consent-flow", n) for n in CONSENT_FLOW])
 
@@ -1047,11 +1105,15 @@ DELEGATION_ROWS = [["--consent"], [], ["--project", "fx"]]
 # Red before, against 16b7781 (the load outside any try), each row "consent_guard.py <case>: wanted rc=2 and one
 # CONSENT_ERROR line naming hooks/consent_guard.py, got rc=1 'Traceback (most recent call last): ...'" with
 # FileNotFoundError, SyntaxError, RuntimeError('broken at import') and AttributeError (no attribute 'consent_main').
+# The non-callable row: red before, against bd80cf7 (entry() called outside the try, nothing checks it is callable),
+# "consent_guard.py with consent_main None: wanted rc=2 and one CONSENT_ERROR line naming hooks/consent_guard.py, got
+# rc=1 "Traceback (most recent call last): ... TypeError: 'NoneType' object is not callable"".
 LOAD_SIBLINGS = {
     "missing": None,
     "a syntax error": "def consent_main(:\n",
     "raising at import": "raise RuntimeError('broken at import')\n",
     "without consent_main": "import sys\n",
+    "with consent_main None": "consent_main = None\n",
 }
 
 
@@ -1102,7 +1164,14 @@ def check(case):
         return consent_flow_row(case[1])
     elif kind == "consent-rules":
         return consent_rule_row(*case[1:])
-    return None
+    elif kind == "consent-stdin":
+        return consent_stdin_row(*case[1:])
+    elif kind == "consent-profile":
+        return consent_profile_row(*case[1:])
+    # A row of a kind nothing dispatches ran no assertion, so it is a failure, not a pass. Red before (a row
+    # ("no-such-kind",) added to the cases as a control): the run printed "all pass"; after: "unknown case kind:
+    # no-such-kind" and exit 1.
+    return "unknown case kind: %s" % kind
 
 
 def main():
@@ -1121,9 +1190,11 @@ def main():
                 os._exit(1)
             if f:
                 fails.append(f)
-    print("consent cases: %d hand-over, %d load, %d config, %d production, %d project, %d mode, %d match, %d rules-only, %d flow"
+    print("consent cases: %d hand-over, %d load, %d config, %d production, %d project, %d mode, %d stdin, %d profile, "
+          "%d match, %d rules-only, %d flow"
           % (len(DELEGATION_ROWS), len(LOAD_SIBLINGS), len(CONSENT_CONFIG), len(CONSENT_PRODUCTION), len(CONSENT_PROJECTS),
-             len(CONSENT_MODE_ROWS), len(CONSENT_MATCH), len(CONSENT_RULES_ONLY), len(CONSENT_FLOW)))
+             len(CONSENT_MODE_ROWS), len(CONSENT_STDIN), len(CONSENT_PROFILES), len(CONSENT_MATCH), len(CONSENT_RULES_ONLY),
+             len(CONSENT_FLOW)))
     if not CONSENT_CASES or not CONSENT_MATCH or not CONSENT_FLOW:
         print("zero cases processed")
         return 1
