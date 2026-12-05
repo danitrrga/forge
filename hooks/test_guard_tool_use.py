@@ -16,10 +16,14 @@ import importlib.util
 import io
 import json
 import os
-import resource
+try:
+    import resource  # not on Windows: the timed cases measure wall time there
+except ImportError:
+    resource = None
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True  # no guard .pyc under hooks/, whoever runs this
@@ -630,11 +634,15 @@ FILE_CASES = [
 # A path is the file it opens: relative to the call's cwd, and through a symlink. (tool, input, cwd, rc, reason)
 _H4_TARGET = os.path.join(LOGS, ".claude.json")
 open(_H4_TARGET, "w").close()
-os.symlink(_H4_TARGET, P("notes-link.txt"))
-os.symlink(HOME + "/.aws/credentials", P("aws-link.txt"))
-os.symlink(GF("credentials"), P("creds-dir"))
 os.makedirs(P("docs"), exist_ok=True)
-os.symlink(P("docs", "notes.md"), P("plain-link.md"))
+# Windows makes a symlink only with Developer Mode on (or as administrator): without it the link rows are NOT RUN.
+LINKS = ("notes-link.txt", "aws-link.txt", "creds-dir", "plain-link.md")
+try:
+    for _target, _link in zip((_H4_TARGET, HOME + "/.aws/credentials", GF("credentials"), P("docs", "notes.md")), LINKS):
+        os.symlink(_target, P(_link))
+    LINKS_NOT_RUN = None
+except OSError as e:
+    LINKS_NOT_RUN = "the symlink rows: no symlink can be made here (%s)" % e
 FILE_CWD_CASES = [
     ("Read", {"file_path": ".mcp.json"}, REPO, 2, "protected file"),
     ("Read", {"file_path": P("notes-link.txt")}, REPO, 2, "protected file"),
@@ -674,22 +682,23 @@ WINDOWS_CASES = [
     ("Bash", {"command": "cmd /c type credentials\\x"}, GF(), 2, STORE),
     ("Bash", {"command": 'type "%s\\GitHub CLI\\hosts.yml"' % APPDATA}, REPO, 2, STORE),
     ("Bash", {"command": "cat /c/Users/user/AppData/Roaming/com.vercel.cli/Data/auth.json"}, REPO, 2, STORE),
-    ("PowerShell", {"command": "Get-Content credentials\\x"}, GF(), 2, STORE),
-    ("PowerShell", {"command": "Get-Content " + WIN_FORGE + "\\Credentials\\x"}, REPO, 2, STORE),
-    ("PowerShell", {"command": "gc .env.local"}, REPO, 2, STORE),
-    ("PowerShell", {"command": 'Get-Content "$env:APPDATA\\GitHub CLI\\hosts.yml"'}, REPO, 2, STORE),
-    ("PowerShell", {"command": 'Get-ChildItem -Recurse "$env:APPDATA\\GitHub CLI"'}, REPO, 2, STORE),
-    ("PowerShell", {"command": "[IO.File]::ReadAllText('C:\\Users\\user\\.aws\\credentials')"}, REPO, 2, STORE),
-    ("PowerShell", {"command": "cmd /c type .env"}, REPO, 2, STORE),
-    ("PowerShell", {"command": "Set-Content .git\\hooks\\pre-commit x"}, REPO, 2, HARNESS),
-    ("PowerShell", {"command": "git commit --no-verify -m x"}, REPO, 2, "no-verify"),
+    # E: an NTFS stream names the file before it; the store folders of the Windows CLIs, searched. Red before part
+    # 10.3's last round: "Read <repo>/.env::$DATA in <repo>: wanted rc=2 'protected file', got rc=0".
+    ("Read", {"file_path": P(".env::$DATA")}, REPO, 2, "protected file"),
+    ("Read", {"file_path": WIN_FORGE + "\\credentials\\x:hidden"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": "token", "path": APPDATA + "\\GitHub CLI"}, REPO, 2, "protected file"),
+    ("Grep", {"pattern": "token", "path": APPDATA + "\\com.vercel.cli"}, REPO, 2, "protected file"),
+    # A: Claude Code's PowerShell tool is refused outright, whatever it runs (owner, 2026-12-05): Bash is the shell.
+    # Red before: "PowerShell git status in <repo>: wanted rc=2 'Bash tool', got rc=0".
+    ("PowerShell", {"command": "Get-Content credentials\\x"}, GF(), 2, "Bash tool"),
+    ("PowerShell", {"command": "git status"}, REPO, 2, "Bash tool"),
+    ("PowerShell", {"command": "Get-ChildItem C:\\work"}, REPO, 2, "Bash tool"),
     # Controls: an ordinary file, written in every one of those forms.
     ("Read", {"file_path": "C:\\work\\notes.txt"}, REPO, 0, ""),
     ("Read", {"file_path": APPDATA + "\\Code\\User\\settings.json"}, REPO, 0, ""),
+    ("Read", {"file_path": P("docs/notes.md:Zone.Identifier")}, REPO, 0, ""),
+    ("Grep", {"pattern": "x", "path": APPDATA + "\\Code"}, REPO, 0, ""),
     ("Bash", {"command": "type C:\\work\\notes.txt"}, REPO, 0, ""),
-    ("PowerShell", {"command": "Get-Content C:\\work\\notes.txt"}, REPO, 0, ""),
-    ("PowerShell", {"command": "Get-ChildItem $env:APPDATA"}, REPO, 0, ""),
-    ("PowerShell", {"command": "Test-Path .env.example; git status"}, REPO, 0, ""),
 ]
 
 # ------------------------------------------------------------------ the Codex and agy payloads
@@ -749,6 +758,81 @@ HARNESS_CASES = [
      True, "protected file"),
     ("codex Bash git status", codex("Bash", {"command": "git status"}), False, ""),
     ("codex apply_patch src", codex("apply_patch", {"command": PATCH % ("Update", "src/app.py")}), False, ""),
+    # B: patch headers with CRLF and leading spaces; a patch onto the harness; a patch that is not text. Red before
+    # part 10.3's last round: "codex apply_patch CRLF .env: wanted rc=2 'protected file', got rc=0".
+    ("codex apply_patch CRLF .env", codex("apply_patch", {"command": (PATCH % ("Update", ".env")).replace("\n", "\r\n")}),
+     True, "protected file"),
+    ("codex apply_patch indented header", codex("apply_patch", {"command": "*** Begin Patch\n  *** Add File: .env.local\n+X=1\n"}),
+     True, "protected file"),
+    ("codex apply_patch onto .git/hooks", codex("apply_patch", {"command": PATCH % ("Add", ".git/hooks/pre-commit")}),
+     True, "harness"),
+    ("codex apply_patch moves to .git/config",
+     codex("apply_patch", {"command": "*** Begin Patch\n*** Update File: a.txt\n*** Move to: .git/config\n"}),
+     True, "harness"),
+    ("codex apply_patch onto forge's hooks/", codex("apply_patch", {"command": PATCH % ("Update", "hooks/guard_tool_use.py")},
+     cwd=GF()), True, "harness"),
+    ("codex apply_patch a list", codex("apply_patch", {"command": [PATCH % ("Update", ".env")]}), True, "could not read"),
+    # C: agy's project from every path it names; a forged or missing workspace does not switch forge's rules off.
+    # Red before: "agy workspace forged, Cwd in forge: wanted rc=2 deny 'credential store', got rc=0".
+    ("agy workspace forged, Cwd in forge",
+     dict(agy("run_command", {"CommandLine": "type credentials\\x", "Cwd": GF()}), workspacePaths=["/tmp/elsewhere"]),
+     True, STORE),
+    ("agy no workspace, cwd in forge",
+     {k: v for k, v in agy("run_command", {"CommandLine": "type credentials\\x"}, cwd=GF()).items() if k != "workspacePaths"},
+     True, STORE),
+    ("agy multi-root, forge second",
+     dict(agy("run_command", {"CommandLine": "type credentials\\x"}), workspacePaths=[REPO, GF()]), True, STORE),
+    ("agy no path at all",
+     {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}, "hookEventName": "PreToolUse"},
+     True, "could not read"),
+    # D: a payload in both shapes is refused: the two readers would judge different calls.
+    ("both shapes", dict(agy("read_file", {"AbsolutePath": P("docs/notes.md")}), tool_name="Read",
+                         tool_input={"file_path": P(".env")}), True, "could not read"),
+]
+
+# A: what Codex and agy run on Windows goes to cmd or PowerShell, which the tokenizer does not model: coarse rules on
+# the whole text, any case and either separator. Each row is one form a review got past the word rules.
+# Red before part 10.3's last round: "codex cmd.exe /c: wanted rc=2 'cmd or PowerShell', got rc=0".
+WIN = "the guard does not parse"
+WINDOWS_SHELL_CASES = [
+    ("codex cmd.exe /c", codex("Bash", {"command": "cmd.exe /c type notes.txt"}), True, WIN),
+    ("codex git.exe config core.hooksPath", codex("Bash", {"command": "C:\\Git\\bin\\git.exe config core.hooksPath x"}),
+     True, WIN),
+    ("codex trailing-quote desync", codex("Bash", {"command": 'echo "a\\" & type .env & echo "'}), True, WIN),
+    ("codex powershell Get-Content", codex("Bash", {"command": 'powershell "Get-Content credentials\\x"'}, cwd=GF()),
+     True, WIN),
+    ("codex pwsh -NoProfile", codex("Bash", {"command": "pwsh -NoProfile -Command dir"}), True, WIN),
+    ("codex -EncodedCommand", codex("Bash", {"command": "x -EncodedCommand ZQBjAGgAbwA="}), True, WIN),
+    ("codex cpi", codex("Bash", {"command": "cpi evil.ps1 .git\\hooks\\pre-commit"}), True, WIN),
+    ("codex ri forge hooks", codex("Bash", {"command": "ri hooks\\guard_tool_use.py"}, cwd=GF()), True, WIN),
+    ("codex mi", codex("Bash", {"command": "mi x .GIT\\CONFIG"}), True, WIN),
+    ("codex ac", codex("Bash", {"command": "ac .git/hooks/pre-push x"}), True, WIN),
+    ("codex sc", codex("Bash", {"command": "sc .claude\\settings.json x"}), True, WIN),
+    ("codex ni", codex("Bash", {"command": "ni .git\\hooks\\post-checkout"}), True, WIN),
+    ("codex Clear-Content", codex("Bash", {"command": "Clear-Content .git\\config"}), True, WIN),
+    ("codex Rename-Item", codex("Bash", {"command": "Rename-Item .git\\hooks\\pre-commit x"}), True, WIN),
+    ("codex Tee-Object", codex("Bash", {"command": "Get-Date | Tee-Object .git\\hooks\\pre-commit"}), True, WIN),
+    ("codex WriteAllText", codex("Bash", {"command": "[IO.File]::WriteAllText('.git\\hooks\\pre-commit','x')"}),
+     True, WIN),
+    ("codex -Destination:", codex("Bash", {"command": "Copy-Item x -Destination:.git\\hooks\\pre-commit"}), True, WIN),
+    ("codex -Path:", codex("Bash", {"command": "Get-Content -Path:.env"}), True, WIN),
+    ("codex ${env:APPDATA}", codex("Bash", {"command": "type ${env:APPDATA}\\GitHub` CLI\\hosts.yml"}), True, WIN),
+    ("codex ${env:USERPROFILE}", codex("Bash", {"command": "type ${env:USERPROFILE}\\.aws\\credentials"}), True, WIN),
+    ("codex \\\\?\\ path", codex("Bash", {"command": "type \\\\?\\" + WIN_FORGE.lstrip("\\") + "\\credentials\\x"}),
+     True, WIN),
+    ("codex //c/ path", codex("Bash", {"command": "type //c/x/%s/credentials/x" % os.path.basename(GF())}), True, WIN),
+    ("codex commit -n", codex("Bash", {"command": "git commit -n -m x"}), True, WIN),
+    ("codex HUSKY=0", codex("Bash", {"command": "set HUSKY=0&& git commit -m x"}), True, WIN),
+    ("codex LEFTHOOK=0", codex("Bash", {"command": "$env:LEFTHOOK=0; git push"}), True, WIN),
+    ("codex exec_command cmd", codex("exec_command", {"cmd": "type .env"}), True, WIN),
+    ("agy run_command cmd /c", agy("run_command", {"CommandLine": "cmd /c type x", "Cwd": REPO}), True, WIN),
+    ("agy run_command ${env:APPDATA}", agy("run_command", {"CommandLine": "gc ${env:APPDATA}/com.vercel.cli/x"}), True, WIN),
+    # Controls: ordinary commands in both harnesses, and the same shape from Claude's Bash tool (its own parser).
+    ("codex git status", codex("Bash", {"command": "git status"}), False, ""),
+    ("codex dir src", codex("Bash", {"command": "dir src\\app"}), False, ""),
+    ("codex npm test", codex("Bash", {"command": "npm test -- --runInBand"}), False, ""),
+    ("codex type README", codex("Bash", {"command": "type README.md"}), False, ""),
+    ("agy run_command git log", agy("run_command", {"CommandLine": "git log -n 3", "Cwd": REPO}), False, ""),
 ]
 
 # Payloads the guard cannot read: each is refused, since a call it cannot read is a call it did not check. Red before
@@ -821,9 +905,16 @@ else:
     sandbox.copy_engine(FORGE_ROOT)
     sandbox.seed(FORGE_ROOT)
 sys.path.insert(0, FORGE_ROOT)
-from forge import hooks as forge_hooks  # noqa: E402
+# forge.lib imports fcntl, which Windows lacks until forge's core is ported (part 10.4): there the parity check is
+# NOT RUN and the suite exits 77, never a pass.
+try:
+    from forge import hooks as forge_hooks  # noqa: E402
+except ImportError as e:
+    forge_hooks, PARITY_NOT_RUN = None, "SECRET_DENY parity: forge.hooks does not import here (%s)" % e
+else:
+    PARITY_NOT_RUN = None
 
-R = forge_hooks.ROOT
+R = forge_hooks.ROOT if forge_hooks else "<forge>"
 CRED, CONFIG_SECRETS = "Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R
 HS_JSON, HS_TOKEN = "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)"
 HS_ENV = ["Read(~/.hindsight/*.env)", "Read(~/.hindsight/profiles/*.env*)"]
@@ -861,8 +952,8 @@ def secret_deny_table(mod):
         r"/\.secrets\b": A_PROJECT_FILE,
         r"/\.config/gh/hosts\.yml\b": ["Read(~/.config/gh/hosts.yml)"],
         r"/\.npmrc\b": ["Read(~/.npmrc)"],
-        r"com\.vercel\.cli/(?:data/)?auth\.json\b": ["Read(~/.local/share/com.vercel.cli/**)"],
-        r"/github cli/hosts\.yml\b": WINDOWS_STORE,
+        r"/com\.vercel\.cli(?:/|$)": ["Read(~/.local/share/com.vercel.cli/**)"],
+        r"/github cli(?:/|$)": WINDOWS_STORE,
         r"/\.git-credentials\b": ["Read(~/.git-credentials)"],
         r"/\.supabase/access-token\b": ["Read(~/.supabase/access-token)"],
         r"/\.vercel/auth\.json\b": ["Read(~/.vercel/auth.json)"],
@@ -980,7 +1071,7 @@ CONFIG_CASES = [
     (["--project", "fx"], "Bash", {"command": "cp /tmp/b.json scripts/quality/baseline.json"}, 2, HARNESS),
     # The same path in Windows' spelling, case and separators: red before T2 (part 10.3), "wanted rc=2 'harness',
     # got rc=0".
-    (["--project", "fx"], "PowerShell", {"command": "Copy-Item b.json SCRIPTS\\Quality\\baseline.JSON"}, 2, HARNESS),
+    (["--project", "fx"], "Bash", {"command": "cp b.json SCRIPTS\\Quality\\baseline.JSON"}, 2, HARNESS),
     (["--project", "fx"], "Bash", {"command": "echo x > scripts/quality/other.json"}, 0, ""),
     (["--project", "fx"], "Bash", {"command": "cat scripts/quality/baseline.json"}, 0, ""),
     (["--project", "fx"], "Bash", {"command": "git restore ."}, 0, ""),
@@ -1103,12 +1194,15 @@ FAST_CASES = [
 def run_timed(cmd):
     """(rc, stderr, CPU seconds) of the real guard on one Bash command, 10 s of wall time at most."""
     env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+    t0 = time.perf_counter()
     try:
         r = subprocess.run([sys.executable, GUARD], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd},
                            "cwd": REPO}), capture_output=True, text=True, env=env, timeout=10)
     except subprocess.TimeoutExpired:
         return 124, "", 10.0
+    if before is None:
+        return r.returncode, r.stderr, time.perf_counter() - t0
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     return r.returncode, r.stderr, (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
 
@@ -1180,13 +1274,16 @@ def check(case):
         if rc != 2 or "could not read" not in err:
             return "malformed payload %r: wanted rc=2 'could not read', got rc=%s %s" % (case[1][:40], rc, err.strip()[:90])
         return bad_message(err)
-    elif kind == "harness":
+    elif kind in ("harness", "windows-shell"):
         _, label, payload, refused, why = case
         out = []
         # agy sets no CLAUDE_PROJECT_DIR and starts a hook in the folder of its hooks.json: the project is the
         # payload's workspace.
         project = "" if "toolCall" in payload else payload.get("cwd") or REPO
-        rc, err = run_payload(json.dumps(payload), {"CLAUDE_PROJECT_DIR": project}, out=out)
+        env = {"CLAUDE_PROJECT_DIR": project}
+        if kind == "windows-shell":
+            env["FORGE_GUARD_WINDOWS"] = "1"  # the rules for cmd and PowerShell, on any system
+        rc, err = run_payload(json.dumps(payload), env, out=out)
         if "toolCall" in payload:
             try:
                 said = json.loads(out[0]) if out[0].strip() else {}
@@ -1251,12 +1348,14 @@ def check(case):
 
 def main():
     file_cases = [(t, ti, REPO, rc, why) for t, ti, rc, why in FILE_CASES] + FILE_CWD_CASES + WINDOWS_CASES
+    if LINKS_NOT_RUN:
+        file_cases = [c for c in file_cases if not any(n in json.dumps(c[1]) for n in LINKS)]
     cases = ([("block", c, r) for c, r in BASH_BLOCK] + [("allow", c) for c in BASH_ALLOW]
              + [("gap", c) for c in KNOWN_GAPS] + [("hint", c) for c in WRITE_HINT] + [("no-hint", c) for c in NO_WRITE_HINT]
              + [("says",) + c for c in SAYS]
              + [("project",) + c for c in PROJECT_CASES] + [("file",) + c for c in file_cases]
              + [("malformed", m) for m in MALFORMED] + [("well-formed", m) for m in WELL_FORMED]
-             + [("harness",) + c for c in HARNESS_CASES]
+             + [("harness",) + c for c in HARNESS_CASES] + [("windows-shell",) + c for c in WINDOWS_SHELL_CASES]
              + [("config",) + c for c in CONFIG_CASES] + [("load-crash",)]
              + [("log-unwritable",), ("bypass-env",), ("alert-log",)])
     # test_guard_mutants.py only needs to know that a weakened guard fails at least one case,
@@ -1283,7 +1382,7 @@ def main():
     # The timed cases run alone: the pool above would load the machine they measure.
     for case in FAST_CASES:
         found(check_fast(case))
-    parity, n_pats = secret_deny_parity()
+    parity, n_pats = secret_deny_parity() if forge_hooks else ([], 0)
     for f in parity:
         found(f)
     print("bash: %d block, %d allow, %d known gaps asserted open, %d hint rows, %d project rows"
@@ -1291,8 +1390,9 @@ def main():
              len(PROJECT_CASES)))
     print("file tools: %d, malformed: %d, config: %d, crashes: %d, timed: %d (each under %.1f s)"
           % (len(file_cases), len(MALFORMED), len(CONFIG_CASES), len(CRASH_CASES), len(FAST_CASES), FAST_LIMIT))
-    print("SECRET_DENY parity: %d guard patterns, %d SECRET_DENY rules" % (n_pats, len(forge_hooks.SECRET_DENY)))
-    if not BASH_BLOCK or not BASH_ALLOW or not FILE_CASES or not n_pats or not forge_hooks.SECRET_DENY:
+    if forge_hooks:
+        print("SECRET_DENY parity: %d guard patterns, %d SECRET_DENY rules" % (n_pats, len(forge_hooks.SECRET_DENY)))
+    if not BASH_BLOCK or not BASH_ALLOW or not FILE_CASES or (forge_hooks and not (n_pats and forge_hooks.SECRET_DENY)):
         print("zero cases processed")
         return 1
     sandbox.cleanup(fails)
@@ -1301,6 +1401,11 @@ def main():
         for f in fails:
             print("  " + f)
         return 1
+    not_run = [n for n in (PARITY_NOT_RUN, LINKS_NOT_RUN) if n]
+    for n in not_run:
+        print("NOT RUN, NOT ARMED: " + n)
+    if not_run:
+        return 77
     print("all pass")
     return 0
 

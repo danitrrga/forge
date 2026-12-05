@@ -122,9 +122,10 @@ PROTECTED_FILES = [
     # `.npmrc.bak`) holds the same bearer token. `\b` matches the Bash rule so `.npmrc` does
     # not match `.npmrcx`.
     r"ovcli\.conf", r"/claude-code\.json", r"gate\.token", r"secrets\.(?:json|env)",
-    r"/\.secrets\b", r"/\.config/gh/hosts\.yml\b", r"/\.npmrc\b", r"com\.vercel\.cli/(?:data/)?auth\.json\b",
-    # The GitHub CLI's token on Windows (%APPDATA%\GitHub CLI\hosts.yml); Vercel's is com.vercel.cli\Data\auth.json.
-    r"/github cli/hosts\.yml\b",
+    r"/\.secrets\b", r"/\.config/gh/hosts\.yml\b", r"/\.npmrc\b",
+    # Vercel's store folder (~/.local/share/com.vercel.cli, %APPDATA%\com.vercel.cli\Data) and the GitHub CLI's on
+    # Windows (%APPDATA%\GitHub CLI\hosts.yml), the folders themselves too: a Grep over one reads every file in it.
+    r"/com\.vercel\.cli(?:/|$)", r"/github cli(?:/|$)",
     r"/\.git-credentials\b", r"/\.supabase/access-token\b", r"/\.vercel/auth\.json\b",
     r"supabase/\.temp/", r"/\.aws/credentials\b", r"/\.kube/config\b", r"/\.docker/config\.json\b",
     # Hindsight's live client config (its `apiToken`) and its local control panel's token.
@@ -610,13 +611,71 @@ def keyring_dump(st):
 
 
 # ------------------------------------------------------------------ evaluate: the rules, without the wiring
-# Claude Code's PowerShell tool takes a `command` like Bash. Its words go through the same tokenizer, which is not a
-# PowerShell parser: the native deny rules are the primary control there (README.md, "Security").
-SHELL_TOOLS = {"Bash", "PowerShell", "run_shell_command", "shell"}
+SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
+# Claude Code's PowerShell tool is refused whatever it runs: the tokenizer models bash, and PowerShell's forms got past
+# it round after round. Claude uses the Bash tool (Git Bash on Windows) instead; part 5 renders the native deny too.
+POWERSHELL_TOOL = "PowerShell"
+
+# ------------------------------------------------------------------ commands run by cmd or PowerShell
+#
+# What Codex and agy run on Windows goes to cmd or PowerShell, which no word rule models. Their commands get coarse
+# rules over the whole text, any case, `\` as `/`, quotes and escapes dropped: a protected path or store named
+# anywhere, another shell started, or a hook-bypass word refuses the call. Claude's Bash tool keeps the word rules.
+# FORGE_GUARD_WINDOWS=1 turns them on elsewhere (the suite does); nothing turns them off on Windows.
+def windows_shells():
+    return os.name == "nt" or os.environ.get("FORGE_GUARD_WINDOWS") == "1"
+
+
+ENV_VAR = re.compile(r"\$\{env:(\w+)\}|\$env:(\w+)|%(\w+)%")
+COARSE_SHELL = re.compile(r"(?<![\w.-])(?:cmd|powershell|pwsh)(?:\.exe)?(?![\w-])|(?<![\w-])-(?:ec|enc\w*)(?![\w-])")
+COARSE_BYPASS = re.compile(r"--no-v|core\.hookspath|(?:husky|lefthook)%?\s*=\s*(?:0|false|off)|lefthook_bin"
+                           r"|git_config_parameters|git_config_key_\d|\bcommit\b[^;&|\n]*(?<![\w-])-[a-z]*n[a-z]*(?![\w-])")
+COARSE_HARNESS = re.compile(r"\.git/(?:hooks|config)(?![\w.-])|\.claude/(?:settings[^/\s]*\.json|hooks)|\.husky(?![\w-])"
+                            r"|\.codex/hooks\.json|lefthook[^/\s]*\.ya?ml")
+COARSE_FORGE_HARNESS = re.compile(r"(?:^|[\s/=:(,;])(?:hooks|config/guard|scripts/consent)(?:/|(?=[\s;|&),]|$))"
+                                  r"|config/gateway\.json")
+COARSE_FORGE_STORES = re.compile(r"(?:^|[\s/=:(,;])(?:credentials(?:/|(?=[\s;|&),]|$))|config/secrets)")
+COARSE_WINDOWS_STORES = re.compile(r"github cli|com\.vercel\.cli")
+
+
+def flat(cmd):
+    """A command's text as the coarse rules read it."""
+    text = re.sub(r"[\"'`^]", "", norm(cmd))
+    text = ENV_VAR.sub(lambda m: "%" + next(g for g in m.groups() if g) + "%", text)
+    return re.sub(r"/{2,}", "/", text)
+
+
+def coarse_refusal(cmd, secrets, harness):
+    text = flat(cmd)
+    why = None
+    m = COARSE_SHELL.search(text)
+    if m:
+        why = "starts another shell (%s)" % m.group(0)
+    elif COARSE_BYPASS.search(text):
+        why = "names a hook bypass (%s; --no-verify, commit -n, core.hooksPath, HUSKY=0 and LEFTHOOK=0 count)" \
+              % COARSE_BYPASS.search(text).group(0)
+    else:
+        rels = [norm(os.path.relpath(h, PROJECT)) for h in harness if norm(h).startswith(norm(PROJECT) + "/")]
+        hit = (COARSE_HARNESS.search(text) or FORGE_ABSOLUTE.search(text)
+               or (IN_FORGE and COARSE_FORGE_HARNESS.search(text))
+               or next((h for h in [norm(h) for h in harness] + rels if h in text), None))
+        if hit:
+            why = "names a harness file (%s)" % (hit if isinstance(hit, str) else hit.group(0).strip())
+        else:
+            pats = SECRET_FILES + secrets + [COARSE_WINDOWS_STORES.pattern] \
+                + ([COARSE_FORGE_STORES.pattern] if IN_FORGE else [])
+            store = next((p for p in pats if re.search(p, text)), None)
+            if store:
+                why = "names a credential store (matched %s)" % store
+    if why is None:
+        return None
+    return "windows_shell", ("this command runs under cmd or PowerShell, which the guard does not parse, and it %s. "
+                             "Instead, run it from Claude Code's Bash tool, or ask the user to run it." % why)
 FILE_TOOLS = {"Write", "Edit", "Read", "MultiEdit", "write_file", "replace", "read_file"}
 FILE_PATH_KEYS = {"Grep": "path", "NotebookEdit": "notebook_path"}
 # Codex's apply_patch names its files in the patch text.
-PATCH_FILE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)[ \t]*$", re.M)
+PATCH_FILE = re.compile(r"^[ \t]*\*\*\*[ \t]*(?:(?:add|update|delete)[ \t]+file|move[ \t]+to)[ \t]*:[ \t]*(.+?)[ \t\r]*$",
+                        re.M | re.I)
 # agy's tools other than run_command, renamed `agy:<name>` by read_call(): every argument named like a path is one
 # (view_file's AbsolutePath, write_to_file's TargetFile, grep_search's SearchPath, list_dir's DirectoryPath).
 AGY = "agy:"
@@ -654,8 +713,13 @@ def file_tool_paths(path):
     call's cwd, and with its symlinks followed. Most PROTECTED_FILES entries start with `/`, so `.mcp.json`
     read from the project, `credentials` searched from forge's root and a link into a store passed."""
     joined = os.path.join(CWD[0], os.path.expanduser(path))
-    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))
-    return list(dict.fromkeys(norm(p) for p in spellings))
+    spellings = [norm(p) for p in (path, os.path.normpath(joined), os.path.realpath(joined))]
+    # An NTFS stream (`.env::$DATA`, `x:name`) opens the file before its colon; a drive's colon is followed by `/`.
+    spellings += [NTFS_STREAM.sub("", p) for p in spellings]
+    return list(dict.fromkeys(spellings))
+
+
+NTFS_STREAM = re.compile(r"(?<=[^/]):[^/]*$")
 
 
 def shell_refusal(cmd, secrets, harness):
@@ -697,14 +761,24 @@ def evaluate(tool, tool_input, cwd, config):
     Pure apart from the filesystem reads of the file-tool paths; the alert log and the exit are main()'s."""
     secrets, harness = config
     CWD[0] = cwd or PROJECT
+    if tool == POWERSHELL_TOOL:
+        return "powershell_tool", ("Claude Code's PowerShell tool is not used in a forge-managed project: the guard "
+                                   "reads bash, and PowerShell's forms get past it. Instead, run the command with the "
+                                   "Bash tool (Git Bash on Windows).")
     if tool in SHELL_TOOLS:
         cmd = tool_input.get("command") or ""
         # Codex's older shell tool gives its command as an argv list (`["bash", "-lc", "..."]`).
         cmd = shlex.join(cmd) if isinstance(cmd, list) and all(isinstance(a, str) for a in cmd) else str(cmd)
         if cmd:
-            refusal = shell_refusal(cmd, secrets, harness)
+            refusal = (RUN_BY_OTHER_SHELL[0] and windows_shells() and coarse_refusal(cmd, secrets, harness)) \
+                or shell_refusal(cmd, secrets, harness)
             if refusal:
                 return refusal
+    if tool == "apply_patch":
+        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness)), None)
+        if target:
+            return "harness_write", ("this patch writes to a harness file (%s). Instead, edit harness files with "
+                                     "Claude Code's Edit or Write tool, or ask the user to make the change." % target)
     # For the file tools the native Read deny rules are the primary control and this is the extra layer.
     for path, glob in opened(tool, tool_input):
         spellings = file_tool_paths(path) + (file_tool_paths(os.path.join(path, glob)) if glob else [])
@@ -810,6 +884,8 @@ def _one_line(text, cap=None):
 # ------------------------------------------------------------------ the wiring: stdin, alert log, exit
 # True while the call being judged is agy's, set by read_call().
 FROM_AGY = [False]
+# True while it is a command Codex or agy runs, which on Windows is cmd's or PowerShell's; set by read_call().
+RUN_BY_OTHER_SHELL = [False]
 
 
 def deny(reason):
@@ -831,22 +907,53 @@ def read_call(payload):
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
     if "toolCall" not in payload:
         tool, ti = payload.get("tool_name"), payload.get("tool_input", {})
-        return (tool, ti, cwd) if tool and isinstance(tool, str) and isinstance(ti, dict) else None
+        if not tool or not isinstance(tool, str) or not isinstance(ti, dict):
+            return None
+        if tool == "apply_patch" and not all(isinstance(v, str) for v in ti.values()):
+            return None  # a patch the guard cannot read for its file headers
+        # Codex (its payload carries a turn_id) runs a command in cmd or PowerShell on Windows.
+        if "turn_id" in payload and (tool in SHELL_TOOLS or tool == "exec_command"):
+            RUN_BY_OTHER_SHELL[0] = True
+            if tool == "exec_command":
+                tool, ti = "Bash", {"command": ti.get("cmd", ti.get("command"))}
+        return tool, ti, cwd
     FROM_AGY[0] = True
-    # agy sets no CLAUDE_PROJECT_DIR and starts the hook in the folder of its hooks.json: the project is the workspace.
-    ws = payload.get("workspacePaths")
-    if not os.environ.get("CLAUDE_PROJECT_DIR") and isinstance(ws, list) and ws and isinstance(ws[0], str) and ws[0]:
-        set_project(ws[0])
+    if "tool_name" in payload or "tool_input" in payload:
+        return None  # both shapes: the two readers would judge different calls
     call = payload["toolCall"]
     name, args = (call.get("name"), call.get("args", {})) if isinstance(call, dict) else (None, None)
     if not name or not isinstance(name, str) or not isinstance(args, dict):
         return None
+    run_in = args.get("Cwd") if name == "run_command" else None
+    # agy sets no CLAUDE_PROJECT_DIR and starts the hook in the folder of its hooks.json. The project is read from
+    # every path the call names; forge's rules hold when any of them is in forge, so a forged or missing
+    # workspacePaths cannot switch them off.
+    ws = payload.get("workspacePaths")
+    places = [p for p in [run_in, cwd] + (ws if isinstance(ws, list) else [ws]) if isinstance(p, str) and p]
+    if not places:
+        return None
+    in_forge = next((f for f in map(forge_root_of, places) if f), None)
+    if in_forge or not os.environ.get("CLAUDE_PROJECT_DIR"):
+        set_project(in_forge or next((p for p in (ws if isinstance(ws, list) else []) if p in places), places[0]))
     if name == "run_command":
-        run_in = args.get("Cwd")
+        RUN_BY_OTHER_SHELL[0] = True
         return "Bash", {"command": args.get("CommandLine") or ""}, run_in if run_in and isinstance(run_in, str) else cwd
     if any(agy_strings(v) is None for k, v in args.items() if AGY_PATH_KEY.search(k) or k == "Includes"):
         return None
     return AGY + name, args, cwd
+
+
+def forge_root_of(path):
+    """The forge checkout (or linked worktree) that path is in, or None."""
+    here = os.path.realpath(path)
+    for _ in range(64):
+        if is_forge(here):
+            return here
+        up = os.path.dirname(here)
+        if up == here:
+            return None
+        here = up
+    return None
 
 
 def log_alert(severity, reason, detail):
@@ -882,7 +989,7 @@ def main(argv=None):
 
 
 def guard_main(args):
-    FROM_AGY[0] = False
+    FROM_AGY[0] = RUN_BY_OTHER_SHELL[0] = False
     # Bytes, decoded as UTF-8: on Windows sys.stdin.read() uses the locale's code page, and a non-ASCII payload
     # would raise and be refused.
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")

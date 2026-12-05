@@ -127,10 +127,11 @@ MUTANTS = {
         ('            if any(re.search(pat, p) for p in spellings):\n                return "protected_file"',
          '            if False:\n                return "protected_file"'),
     "K2: no cwd join (a relative path passes)":
-        ('    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))', '    spellings = (path,)'),
+        ('    spellings = [norm(p) for p in (path, os.path.normpath(joined), os.path.realpath(joined))]',
+         '    spellings = [norm(p) for p in (path,)]'),
     "K2: no realpath (a link into a store passes)":
-        ('    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))',
-         '    spellings = (path, os.path.normpath(joined))'),
+        ('    spellings = [norm(p) for p in (path, os.path.normpath(joined), os.path.realpath(joined))]',
+         '    spellings = [norm(p) for p in (path, os.path.normpath(joined))]'),
     "K2: NotebookEdit's notebook_path not read":
         ('FILE_PATH_KEYS = {"Grep": "path", "NotebookEdit": "notebook_path"}', 'FILE_PATH_KEYS = {"Grep": "path"}'),
     # ---- K3: git hooks bypassed, git config written
@@ -206,8 +207,27 @@ MUTANTS = {
     "a crash while the module loads exits 1 (no excepthook)":
         ('    sys.excepthook = _crashed\n', '    pass\n'),
     # ---- Windows (T2) and the other harnesses (T3)
-    "Windows: the PowerShell tool not guarded":
-        ('SHELL_TOOLS = {"Bash", "PowerShell", ', 'SHELL_TOOLS = {"Bash", '),
+    "Windows: Claude Code's PowerShell tool not refused":
+        ('    if tool == POWERSHELL_TOOL:\n', '    if False:\n'),
+    "Windows: the cmd/PowerShell rules off for Codex and agy":
+        ('RUN_BY_OTHER_SHELL[0] and windows_shells() and coarse_refusal', 'False and coarse_refusal'),
+    "Windows: another shell not refused in a cmd/PowerShell command":
+        ('    m = COARSE_SHELL.search(text)\n', '    m = None\n'),
+    "Windows: a hook-bypass word not refused in a cmd/PowerShell command":
+        ('    elif COARSE_BYPASS.search(text):\n', '    elif False:\n'),
+    "Windows: a harness path not refused in a cmd/PowerShell command":
+        ('        if hit:\n            why = "names a harness', '        if False:\n            why = "names a harness'),
+    "Windows: a store not refused in a cmd/PowerShell command":
+        ('            if store:\n', '            if False:\n'),
+    "Windows: quotes and escapes kept in the coarse text":
+        ('''    text = re.sub(r"[\\"'`^]", "", norm(cmd))''', '    text = norm(cmd)'),
+    "Windows: Codex's commands not taken as cmd/PowerShell":
+        ('            RUN_BY_OTHER_SHELL[0] = True\n            if tool == "exec_command":',
+         '            pass\n            if tool == "exec_command":'),
+    "Windows: agy's commands not taken as cmd/PowerShell":
+        ('        RUN_BY_OTHER_SHELL[0] = True\n        return "Bash"', '        pass\n        return "Bash"'),
+    "Windows: an NTFS stream not stripped from a file tool's path":
+        ('    spellings += [NTFS_STREAM.sub("", p) for p in spellings]\n', '    pass\n'),
     "Windows: the %APPDATA% store directories dropped":
         ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,'),
     "Windows: harness_paths compared case- and separator-sensitively":
@@ -220,8 +240,26 @@ MUTANTS = {
          '        sys.stdout.flush()\n        sys.exit(0)\n    sys.stderr.write(line + "\\n")\n    sys.exit(2)'),
     "agy: a tool's path arguments not read":
         ('    if tool.startswith(AGY):\n', '    if False:\n'),
-    "agy: the project taken from the hook's working folder, not the workspace":
-        ('        set_project(ws[0])\n', '        pass\n'),
+    "agy: the project taken from the hook's working folder, not the call's paths":
+        ('    if in_forge or not os.environ.get("CLAUDE_PROJECT_DIR"):\n        set_project(',
+         '    if False:\n        set_project('),
+    "agy: forge's rules only when the last path named is in forge":
+        ('    in_forge = next((f for f in map(forge_root_of, places) if f), None)',
+         '    in_forge = forge_root_of(places[-1])'),
+    "agy: a call naming no path read with the hook's own folder":
+        ('    if not places:\n        return None', '    if not places:\n        places = [os.getcwd()]'),
+    "agy: a payload in both shapes read as agy's":
+        ('    if "tool_name" in payload or "tool_input" in payload:\n        return None',
+         '    if False:\n        return None'),
+    "Codex: a patch onto the harness not refused":
+        ('        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness)), None)',
+         '        target = None'),
+    "Codex: a patch that is not text read as it can be":
+        ('        if tool == "apply_patch" and not all(', '        if False and not all('),
+    "Codex: a CRLF patch header not read":
+        ('(.+?)[ \\t\\r]*$",', '(.+?)[ \\t]*$",'),
+    "Codex: an indented patch header not read":
+        ('PATCH_FILE = re.compile(r"^[ \\t]*\\*\\*\\*', 'PATCH_FILE = re.compile(r"^\\*\\*\\*'),
     "agy: grep_search's Includes not read as globs":
         ('        globs = [g for g in agy_strings(ti.get("Includes") or []) if g]', '        globs = []'),
     "agy: a plural Directories argument not read as a path":
@@ -229,7 +267,7 @@ MUTANTS = {
     "agy: a path argument that is not a string read as it can be":
         ('    if any(agy_strings(v) is None for k, v in args.items()', '    if False and any(agy_strings(v) is None for k, v in args.items()'),
     "Codex: apply_patch's files not read":
-        ('    if tool == "apply_patch":\n', '    if False:\n'),
+        ('    if tool == "apply_patch":\n        return [(p, "")', '    if False:\n        return [(p, "")'),
     "a broken config runs the core":
         ('        deny("guard config: %s. Every call is refused until it is fixed; instead of retrying, "\n'
          '             "fix that file in forge or ask the user." % e)',
