@@ -13,6 +13,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -83,6 +84,46 @@ def main():
     for name in EXPECT:
         want("on Linux, row %s runs (control)" % name, levels.get(name, ("missing",))[0], "FAIL")
     want("this host's sysutil.LINUX", sysutil.LINUX, sys.platform.startswith("linux"))
+    long_paths()
+
+
+def long_paths():
+    """The `long paths` row: on Windows a repository whose worktree would put a tracked file at MAX_PATH (260) characters or more
+    WARNs while core.longpaths is off. Probed on Windows 11 (LongPathsEnabled 0, Git for Windows 2.56.1): with core.longpaths off,
+    `git add -A` of a file at a 300-character path exits 0 with "warning: unable to access" and stages nothing; with it on, the file
+    is staged. MAX_PATH is lowered here so a short toy repository reaches it on every system; core.longpaths is given per process
+    through GIT_CONFIG_COUNT, no config file is written. Red before (no such row): FAIL cli has a long paths row = False."""
+    want("cli has a long paths row", any(name == "long paths" for name, _, _ in cli.CHECKS), True)
+    row = getattr(cli, "long_paths_row", None)
+    if row is None:
+        return
+    repo = os.path.join(TOY, "repo")
+    os.makedirs(os.path.join(repo, "sub"))
+    with open(os.path.join(repo, "sub", "file.txt"), "w", encoding="utf-8") as fh:
+        fh.write("x\n")
+    env = dict(sandbox.GIT_ENV)
+    subprocess.run(["git", "init", "-q", repo], env=dict(os.environ, **env), check=True)
+    subprocess.run(["git", "-C", repo, "add", "-A"], env=dict(os.environ, **env), check=True)
+    saved = sysutil.WINDOWS, cli.MAX_PATH, cli.long_path_roots, dict(os.environ)
+    cli.long_path_roots = lambda: [repo]
+    try:
+        os.environ.update(env)
+        for windows, limit, longpaths, level in ((True, 20, None, "WARN"), (True, 20, "true", "PASS"), (True, 10000, None, "PASS"),
+                                                 (False, 20, None, "PASS")):
+            sysutil.WINDOWS, cli.MAX_PATH = windows, limit
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                os.environ.pop(k, None)
+            if longpaths:
+                os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.longpaths", GIT_CONFIG_VALUE_0=longpaths)
+            r = row()
+            label = "long paths, %s, limit %d, core.longpaths %s" % ("Windows" if windows else "elsewhere", limit, longpaths)
+            want(label, r.level, level)
+            if level == "WARN":
+                want(label + ": names the repository and the fix", repo in r.detail and "core.longpaths true" in r.detail, True)
+    finally:
+        sysutil.WINDOWS, cli.MAX_PATH, cli.long_path_roots = saved[:3]
+        os.environ.clear()
+        os.environ.update(saved[3])
 
 
 if __name__ == "__main__":

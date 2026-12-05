@@ -1048,6 +1048,46 @@ def devmode_row():
     return lib.Result("FAIL", "developer mode", sysutil.DEV_MODE)
 
 
+# Windows' path limit, and how much deeper than a repository a worktree of it sits (`<repo>/.claude/worktrees/<name>/`, a name of
+# up to 40 characters). Measured on Windows 11 with core.longpaths off: `git add -A` of a file past it exits 0 with "warning:
+# unable to access" and stages nothing, so the file is silently left out of the commit.
+MAX_PATH = 260
+WORKTREE_DEPTH = len("/.claude/worktrees/") + 40
+
+
+def long_path_roots():
+    """The repositories the `long paths` row looks at: this checkout and every project folder there is."""
+    return [lib.ROOT] + [p["project_path"] for p in lib.projects().values()
+                         if isinstance(p.get("project_path"), str) and os.path.isdir(p["project_path"])]
+
+
+def long_paths_row():
+    """The `long paths` row: on Windows, WARN naming each repository where a worktree would put a tracked file at MAX_PATH characters
+    or more while its core.longpaths is not true. Elsewhere a PASS: there is no such limit. A SKIP when no repository could be read."""
+    if not sysutil.WINDOWS:
+        return lib.Result("PASS", "long paths", "%s has no %d-character path limit" % (sys.platform, MAX_PATH))
+    looked, near = 0, []
+    for root in long_path_roots():
+        r = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True)
+        files = [f for f in r.stdout.split("\0") if f] if r.returncode == 0 else []
+        if not files:
+            continue
+        looked += 1
+        longest = len(os.path.abspath(root)) + WORKTREE_DEPTH + 1 + max(len(f) for f in files)
+        if longest < MAX_PATH:
+            continue
+        on = subprocess.run(["git", "-C", root, "config", "--bool", "--get", "core.longpaths"], capture_output=True, text=True)
+        if on.stdout.strip() != "true":
+            near.append("%s (%d characters in a worktree)" % (root, longest))
+    if not looked:
+        return lib.Result("SKIP", "long paths", NOT_ARMED + "no repository with tracked files could be listed")
+    if near:
+        return lib.Result("WARN", "long paths", "past Windows' %d-character limit with core.longpaths off, git leaves the file out of a "
+                          "commit with only a warning: %s -- git -C <repository> config core.longpaths true"
+                          % (MAX_PATH, "; ".join(near)))
+    return lib.Result("PASS", "long paths", "%d repositories stay under %d characters or have core.longpaths on" % (looked, MAX_PATH))
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1081,6 +1121,7 @@ CHECKS = [
     # Its failures carry their own fix (python3 bin/forge sync --apply), so the row's is empty.
     ("local plugins", local_plugins_row, ""),
     ("developer mode", devmode_row, ""),
+    ("long paths", long_paths_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one
