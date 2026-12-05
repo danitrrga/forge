@@ -33,6 +33,17 @@ def want(label, got, expected):
         failures.append("%s = %r, want %r" % (label, got, expected))
 
 
+def acl(path):
+    """What Windows records for `path` (owner and DACL in SDDL) and who this process is: printed with a failure, so a runner's
+    account (an administrator's elevated token there) shows what it differs in."""
+    if not sysutil.WINDOWS or not os.path.exists(path):
+        return ""
+    try:
+        return " [sddl %s, user %s]" % (sysutil._win_dacl_sddl(path), sysutil._win_user_sid())
+    except OSError as e:
+        return " [sddl unreadable: %s]" % e
+
+
 def loosen(path):
     """`path` readable by others again: 0644 on POSIX; on Windows the folder's inherited ACL, as a plain new file gets."""
     if sysutil.WINDOWS:
@@ -60,7 +71,7 @@ def main():
         lib.write_text(p, '{"a": 1}\n', mode=0o600)
         with open(p, "rb") as f:
             want("the bytes written", f.read(), b'{"a": 1}\n')
-        want("the written file is the user's alone", sysutil.is_private(p), True)
+        want("the written file is the user's alone%s" % acl(p), sysutil.is_private(p), True)
         want("loose_secrets after the write", mcp.loose_secrets(p), [])
         puts[0] = 0
         lib.write_text(p, '{"a": 1}\n', mode=0o600)
@@ -77,7 +88,7 @@ def main():
         want("loose_secrets of a loosened file", mcp.loose_secrets(p), [p])
         lib.chmod(p, 0o600)
         want("loose_secrets after lib.chmod 600", mcp.loose_secrets(p), [])
-        want("is_private after lib.chmod 600", sysutil.is_private(p), True)
+        want("is_private after lib.chmod 600%s" % acl(p), sysutil.is_private(p), True)
 
         # content current but the mode loosened: the next write corrects the mode (control: the no-rewrite case above is not
         # just a write_text that never writes)
