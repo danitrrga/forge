@@ -1,0 +1,342 @@
+"""Every operating-system-specific thing forge does, done the same way on Linux, Windows and macOS.
+
+The rest of forge calls these instead of fcntl, pwd, os.kill, os.symlink or a text-mode write (scripts/dev/posix_calls.py refuses
+a new raw call outside this module and fwx's own plugins/fwx/lib/fwx/sysutil.py). Imports only the standard library, so the test
+runner and a toy root can import it on any system.
+
+- lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows).
+- write_atomic: LF bytes on every system, through a temp file renamed over the target; a refused rename (Windows holds a file open
+  by another process) is retried with a growing pause, and the old file is kept when it never succeeds.
+- pid_alive: whether a process exists, without signalling it (os.kill(pid, 0) on Windows terminates the process).
+- GROUP and kill_tree: Popen arguments that start a process in a group of its own, and the kill of that group (taskkill /T on
+  Windows, which ends the process's tree).
+- real_home: the user's home from the system's account database, never from HOME or USERPROFILE.
+- is_inside: path containment by whole components, case-blind where the file system is, False across drives (os.path.commonpath
+  raises there).
+- is_private / make_private: a file the user alone can read (mode 0600 on POSIX; on Windows a protected ACL whose one entry is the
+  user's SID, since os.chmod only sets the read-only bit there).
+- symlink / can_symlink: a real symbolic link on every system. On Windows without the privilege (Developer Mode off and not an
+  administrator) SymlinkError says how to turn Developer Mode on; nothing stands in for the link: agy follows no junction and a copy
+  goes stale.
+- interpreter: the running Python's absolute path, for command lines forge writes.
+- rule_path: an absolute path in the form a Claude Code permission rule matches it (`//srv/a`, `//c/src/a`; `/c/...` is void).
+"""
+import contextlib
+import ntpath
+import os
+import posixpath
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+WINDOWS = os.name == "nt"
+
+if WINDOWS:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+else:
+    import fcntl
+    import pwd
+    import signal
+    GROUP = {"start_new_session": True}
+
+DEV_MODE = ("Windows refused to make a symbolic link: forge needs Developer Mode. Turn it on in Settings > System > For developers "
+            "> Developer Mode, then run the command again.")
+ERROR_PRIVILEGE_NOT_HELD = 1314
+
+
+class SymlinkError(OSError):
+    """A symbolic link Windows refused for want of the privilege; the message says how to turn Developer Mode on."""
+
+
+@contextlib.contextmanager
+def lock(path, timeout=60):
+    """`path` locked for this process for the block; TimeoutError after `timeout` seconds of another holder."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "a+b") as f:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                _take(f)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("another process still holds %s after %ss" % (path, timeout))
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            _give(f)
+
+
+def _take(f):
+    if WINDOWS:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _give(f):
+    if WINDOWS:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def write_atomic(path, text, retries=5, backoff=0.05, private=False):
+    """`path` holds `text` as UTF-8 with the newlines it was given, or keeps what it held. `private`: the file is the user's alone
+    from before it is renamed into place."""
+    path = os.path.abspath(path)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        if private:
+            make_private(tmp)
+        for n in range(retries):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if n == retries - 1:
+                    raise
+                time.sleep(backoff * (2 ** n))
+    finally:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+
+
+def pid_alive(pid):
+    """Whether a process with this pid exists. Sends no signal."""
+    if pid <= 0:
+        return False
+    if WINDOWS:
+        return _win_pid_alive(pid)
+    try:
+        os.kill(pid, 0)  # POSIX signal 0 checks existence only; never reached on Windows, where it terminates
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def kill_tree(pid):
+    """Ends the process `pid` started with GROUP and everything it started. No error when it is already gone."""
+    if WINDOWS:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def real_home():
+    """The user's home directory as the system records it, whatever HOME or USERPROFILE say; None when it has no record."""
+    if WINDOWS:
+        return _win_profile()
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return None
+
+
+def is_inside(path, root, pathmod=None):
+    """Whether `path` is `root` or under it, by whole components. With no `pathmod` both are resolved on this host first; with one
+    (ntpath or posixpath) they are compared as written, under that system's rules."""
+    m = pathmod or os.path
+    if pathmod is None:
+        path, root = os.path.realpath(path), os.path.realpath(root)
+    p, r = m.normcase(m.normpath(path)), m.normcase(m.normpath(root))
+    if m.splitdrive(p)[0] != m.splitdrive(r)[0]:
+        return False
+    try:
+        return m.commonpath((p, r)) == r
+    except ValueError:
+        return False
+
+
+def is_private(path):
+    """Whether only the user can read `path`."""
+    if WINDOWS:
+        return _win_only_user(path)
+    return (os.stat(path).st_mode & 0o077) == 0
+
+
+def make_private(path):
+    """`path` readable and writable by the user alone."""
+    if WINDOWS:
+        _win_set_only_user(path)
+    else:
+        os.chmod(path, 0o600)
+
+
+def symlink(target, link):
+    """`link` is a real symbolic link to `target` (relative targets resolve from the link's folder). SymlinkError on Windows
+    without the privilege; nothing is made then."""
+    is_dir = os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(link)), target))
+    try:
+        os.symlink(target, link, target_is_directory=is_dir)
+    except OSError as e:
+        if getattr(e, "winerror", None) == ERROR_PRIVILEGE_NOT_HELD:
+            raise SymlinkError(DEV_MODE) from e
+        raise
+
+
+def can_symlink():
+    """Whether this process may make a symbolic link, found by making one in a temporary folder (an administrator shell may
+    without Developer Mode, so the registry would not say)."""
+    d = tempfile.mkdtemp(prefix="forge-link-")
+    try:
+        symlink(d, os.path.join(d, "probe"))
+        return True
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def interpreter():
+    """The absolute path of the Python running forge (`python3` is often not on PATH on Windows)."""
+    return os.path.abspath(sys.executable or shutil.which("python3") or shutil.which("python"))
+
+
+def rule_path(path, windows=None):
+    """`path` (absolute) as the path part of a permission rule: `/` + the path on POSIX (`//srv/a`), `//<drive, lower-case>/<rest,
+    forward slashes>` on Windows (`C:\\src\\a` -> `//c/src/a`; docs/harness-facts.md: `/c/...` refuses nothing). `windows` None is
+    this host. ValueError for a Windows path with no drive letter, for which no form is known to refuse anything."""
+    if windows is None:
+        windows = WINDOWS
+    if not windows:
+        return "/" + posixpath.normpath(path)
+    p = path.replace("\\", "/")
+    if len(p) < 3 or p[1:3] != ":/" or not p[0].isascii() or not p[0].isalpha():
+        raise ValueError("%r does not start with a drive letter (C:\\...), so there is no deny-rule form for it" % path)
+    return "//%s/%s" % (p[0].lower(), p[3:].rstrip("/"))
+
+
+# Windows: process, profile and ACL calls through ctypes (the standard library has none of them).
+
+def _win_pid_alive(pid):
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    synchronize, query_limited = 0x00100000, 0x1000
+    h = k32.OpenProcess(synchronize | query_limited, False, pid)
+    if not h:
+        return ctypes.get_last_error() == 5  # access denied: it exists, owned by someone else
+    try:
+        return k32.WaitForSingleObject(h, 0) == 0x102  # WAIT_TIMEOUT: not signalled, still running
+    finally:
+        k32.CloseHandle(h)
+
+
+def _win_profile():
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+    folderid_profile = GUID(0x5E6C858F, 0x0E22, 0x4760, (ctypes.c_ubyte * 8)(0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73))
+    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    out = ctypes.c_wchar_p()
+    shell32.SHGetKnownFolderPath.argtypes = (ctypes.POINTER(GUID), wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p))
+    if shell32.SHGetKnownFolderPath(ctypes.byref(folderid_profile), 0, None, ctypes.byref(out)):
+        return None
+    try:
+        return out.value
+    finally:
+        ole32.CoTaskMemFree(out)
+
+
+def _win_user_sid():
+    """The current user's SID as a string (S-1-5-21-...), from the process token."""
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    adv.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    adv.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    adv.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p))
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k32.LocalFree.argtypes = (ctypes.c_void_p,)
+    token = wintypes.HANDLE()
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        size = wintypes.DWORD()
+        adv.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))  # TokenUser: first call asks the size
+        buf = ctypes.create_string_buffer(size.value)
+        if not adv.GetTokenInformation(token, 1, buf, size, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        sid = ctypes.c_void_p.from_buffer(buf).value  # TOKEN_USER starts with SID_AND_ATTRIBUTES.Sid
+        s = ctypes.c_wchar_p()
+        if not adv.ConvertSidToStringSidW(sid, ctypes.byref(s)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return s.value
+        finally:
+            k32.LocalFree(s)
+    finally:
+        k32.CloseHandle(token)
+
+
+def _win_dacl_sddl(path):
+    """The DACL of `path` as SDDL text (D:P(A;;FA;;;S-1-...)...)."""
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    adv.GetNamedSecurityInfoW.argtypes = (wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_wchar_p), ctypes.c_void_p)
+    k32.LocalFree.argtypes = (ctypes.c_void_p,)
+    sd = ctypes.c_void_p()
+    rc = adv.GetNamedSecurityInfoW(path, 1, 4, None, None, None, None, ctypes.byref(sd))  # SE_FILE_OBJECT, DACL_SECURITY_INFORMATION
+    if rc:
+        raise ctypes.WinError(rc)
+    try:
+        s = ctypes.c_wchar_p()
+        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4, ctypes.byref(s), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return s.value
+        finally:
+            k32.LocalFree(s)
+    finally:
+        k32.LocalFree(sd)
+
+
+def _win_only_user(path):
+    sddl = _win_dacl_sddl(path)
+    if not sddl.startswith("D:") or "(" not in sddl:
+        return False  # no DACL (everyone may read) or an empty one
+    user = _win_user_sid()
+    aces = [a.split(";") for a in sddl[sddl.index("("):].strip("()").split(")(")]
+    return all(a[0] != "A" or a[-1] == user for a in aces) and any(a[0] == "A" for a in aces)
+
+
+def _win_set_only_user(path):
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    adv.GetSecurityDescriptorDacl.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p),
+                                              ctypes.POINTER(wintypes.BOOL))
+    adv.SetNamedSecurityInfoW.argtypes = (wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.c_void_p)
+    k32.LocalFree.argtypes = (ctypes.c_void_p,)
+    sd = ctypes.c_void_p()
+    if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW("D:P(A;;FA;;;%s)" % _win_user_sid(), 1, ctypes.byref(sd), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+        if not adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION: the folder's inherited entries are dropped
+        rc = adv.SetNamedSecurityInfoW(path, 1, 0x00000004 | 0x80000000, None, None, dacl, None)
+        if rc:
+            raise ctypes.WinError(rc)
+    finally:
+        k32.LocalFree(sd)

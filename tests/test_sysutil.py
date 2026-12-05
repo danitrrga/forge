@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""forge/sysutil.py: every operating-system-specific thing forge does, the same way on Linux, Windows and macOS.
+
+Each check runs on the host it is on (CI runs this file on the three systems); the pure ones (containment, the deny-rule path form)
+also run with the other system's path rules, so Linux checks the Windows forms too. Exit 0 all passed, 1 a FAIL, 77 when the only
+thing missing is a real symbolic link on a machine that may not make one (Windows without Developer Mode, outside CI).
+
+Seen red on Windows 11 (54 checks, 28 FAIL), with a naive module whose every function is the one-liner forge used before it:
+  pid_alive as os.kill(pid, 0) (on Windows that is TerminateProcess):
+    FAIL pid_alive: the child still runs after it was asked about: got exit code 3221225794
+  is_inside through os.path.commonpath, C: against D::
+    FAIL is_inside raised for D:\\x under C:\\a: ValueError: Paths don't have the same drive
+  symlink as os.symlink, with WinError 1314 (lib.replace_symlink's call):
+    FAIL symlink without the privilege: got OSError: [WinError 1314] A required privilege is not held by the client, want SymlinkError naming Developer Mode
+  rule_path rendering the void form `/c/...`:
+    FAIL rule_path('C:\\src\\a\\forge', windows): got '/c/src/a/forge', want '//c/src/a/forge'
+  write_atomic through open(path, "w"):
+    FAIL write_atomic writes LF bytes: got b'a\\r\\nb\\r\\n'
+  lock as a no-op, real_home from expanduser, make_private as os.chmod(0o600):
+    FAIL lock: a second taker waits and times out while the first holds it: got taken
+    FAIL real_home comes from the system, not HOME or USERPROFILE: got '...\\Temp\\sysutil-b5nwuw8n', want 'C:\\Users\\...'
+    FAIL make_private then is_private: the file is the user's alone
+"""
+import errno
+import ntpath
+import os
+import posixpath
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, ROOT)
+from forge import sysutil  # noqa: E402
+
+FAILS = []
+NOT_RUN = []
+LOOKED = [0]
+
+
+def check(cond, msg):
+    LOOKED[0] += 1
+    if not cond:
+        FAILS.append(msg)
+        print("FAIL " + msg)
+
+
+def privilege_error():
+    """The OSError Windows raises for a symbolic link without SeCreateSymbolicLinkPrivilege, on any host."""
+    e = OSError(errno.EPERM, "A required privilege is not held by the client")
+    try:
+        e.winerror = 1314
+    except AttributeError:
+        e = OSError(None, "A required privilege is not held by the client", None, 1314)
+    return e
+
+
+class Patched:
+    """os.<name> replaced for the block."""
+
+    def __init__(self, name, fn):
+        self.name, self.fn = name, fn
+
+    def __enter__(self):
+        self.old = getattr(os, self.name)
+        setattr(os, self.name, self.fn)
+
+    def __exit__(self, *a):
+        setattr(os, self.name, self.old)
+
+
+def t_lock(tmp):
+    path = os.path.join(tmp, "lock")
+    holder = subprocess.Popen([sys.executable, "-c", (
+        "import sys, time; sys.path.insert(0, %r)\n"
+        "from forge import sysutil\n"
+        "with sysutil.lock(%r, timeout=5):\n"
+        "    print('held', flush=True)\n"
+        "    time.sleep(3)\n") % (ROOT, path)], stdout=subprocess.PIPE, text=True)
+    try:
+        check(holder.stdout.readline().strip() == "held", "lock: the holder process took the lock")
+        t0 = time.monotonic()
+        try:
+            with sysutil.lock(path, timeout=0.5):
+                got = "taken"
+        except TimeoutError:
+            got = "timeout"
+        check(got == "timeout", "lock: a second taker waits and times out while the first holds it: got %s" % got)
+        check(time.monotonic() - t0 < 2.5, "lock: the timeout is kept")
+    finally:
+        holder.wait(10)
+    with sysutil.lock(path, timeout=2):
+        with open(os.path.join(tmp, "inside"), "w") as f:
+            f.write("x")
+    check(os.path.exists(os.path.join(tmp, "inside")), "lock: free once the holder ended")
+
+
+def t_write(tmp):
+    path = os.path.join(tmp, "w.txt")
+    sysutil.write_atomic(path, "a\nb\n")
+    with open(path, "rb") as f:
+        got = f.read()
+    check(got == b"a\nb\n", "write_atomic writes LF bytes: got %r" % got)
+    calls = []
+    real = os.replace
+
+    def flaky(a, b):
+        calls.append(a)
+        if len(calls) < 3:
+            raise PermissionError(errno.EACCES, "sharing violation")
+        return real(a, b)
+
+    with Patched("replace", flaky):
+        sysutil.write_atomic(path, "c\n", backoff=0.01)
+    with open(path, "rb") as f:
+        got = f.read()
+    check(got == b"c\n" and len(calls) == 3, "write_atomic retries a refused rename: got %r after %d tries" % (got, len(calls)))
+
+    def never(a, b):
+        raise PermissionError(errno.EACCES, "sharing violation")
+
+    try:
+        with Patched("replace", never):
+            sysutil.write_atomic(path, "d\n", retries=3, backoff=0.01)
+        raised = None
+    except OSError as e:
+        raised = e
+    with open(path, "rb") as f:
+        got = f.read()
+    check(raised is not None and got == b"c\n", "write_atomic that cannot rename raises and keeps the old file: raised %r, file %r" % (raised, got))
+    left = sorted(n for n in os.listdir(tmp) if n.startswith("w.txt."))
+    check(left == [], "write_atomic leaves no temp file: %s" % left)
+
+
+def sleeper():
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+
+def t_pid_alive(tmp):
+    check(sysutil.pid_alive(os.getpid()), "pid_alive: this process is alive")
+    child = sleeper()
+    try:
+        check(sysutil.pid_alive(child.pid), "pid_alive: a running child is alive")
+        time.sleep(0.3)
+        code = child.poll()
+        check(code is None, "pid_alive: the child still runs after it was asked about: got exit code %s" % code)
+    finally:
+        child.kill()
+        child.wait()
+    check(not sysutil.pid_alive(child.pid), "pid_alive: an ended child is not alive")
+    check(not sysutil.pid_alive(0x3FFFFFF0), "pid_alive: a pid no process has is not alive")
+
+
+def t_kill_tree(tmp):
+    script = ("import subprocess, sys, time\n"
+              "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              "print(g.pid, flush=True)\n"
+              "time.sleep(60)\n")
+    parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True, **sysutil.GROUP)
+    grandchild = int(parent.stdout.readline())
+    check(sysutil.pid_alive(grandchild), "kill_tree: the grandchild runs before the kill")
+    sysutil.kill_tree(parent.pid)
+    parent.wait(10)
+    deadline = time.monotonic() + 10
+    while sysutil.pid_alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    alive = sysutil.pid_alive(grandchild)
+    if alive:
+        sysutil.kill_tree(grandchild)
+    check(not alive, "kill_tree: the grandchild ends with its parent's tree")
+
+
+def t_real_home(tmp):
+    before = sysutil.real_home()
+    check(bool(before) and os.path.isdir(before), "real_home names a directory: got %r" % before)
+    saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")}
+    try:
+        for k in saved:
+            os.environ[k] = tmp
+        after = sysutil.real_home()
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    check(after == before, "real_home comes from the system, not HOME or USERPROFILE: got %r, want %r" % (after, before))
+
+
+INSIDE = [
+    # (path, root, pathmod, want)
+    ("/a/b/c", "/a/b", posixpath, True),
+    ("/a/b", "/a/b", posixpath, True),
+    ("/a/bc", "/a/b", posixpath, False),
+    ("/A/b", "/a", posixpath, False),
+    ("/a/b/../../etc", "/a/b", posixpath, False),
+    ("C:\\Users\\A\\x", "c:\\users\\a", ntpath, True),
+    ("C:/Users/A/x", "C:\\Users\\A", ntpath, True),
+    ("C:\\a\\bc", "C:\\a\\b", ntpath, False),
+    ("D:\\x", "C:\\a", ntpath, False),
+    ("D:\\a\\x", "C:\\a", ntpath, False),
+    ("\\\\srv\\share\\x", "C:\\a", ntpath, False),
+]
+
+
+def t_inside(tmp):
+    for path, root, mod, want in INSIDE:
+        try:
+            got = sysutil.is_inside(path, root, pathmod=mod)
+        except Exception as e:
+            check(False, "is_inside raised for %s under %s: %s: %s" % (path, root, type(e).__name__, e))
+            continue
+        check(got is want, "is_inside(%r, %r) on %s: got %r, want %r" % (path, root, mod.__name__, got, want))
+    sub = os.path.join(tmp, "in", "x")
+    os.makedirs(sub)
+    check(sysutil.is_inside(sub, tmp), "is_inside on the host: a real subfolder")
+    check(not sysutil.is_inside(tmp, sub), "is_inside on the host: the parent is not inside the child")
+
+
+def t_private(tmp):
+    path = os.path.join(tmp, "secret")
+    with open(path, "w") as f:
+        f.write("x")
+    if os.name != "nt":
+        os.chmod(path, 0o644)
+    check(not sysutil.is_private(path), "is_private: a file made with the default permissions is not private")
+    sysutil.make_private(path)
+    check(sysutil.is_private(path), "make_private then is_private: the file is the user's alone")
+    with open(path) as f:
+        check(f.read() == "x", "make_private keeps the file readable by its owner")
+    p2 = os.path.join(tmp, "secret2")
+    sysutil.write_atomic(p2, "y\n", private=True)
+    check(sysutil.is_private(p2), "write_atomic(private=True) writes a private file")
+    if os.name != "nt":
+        check((os.stat(p2).st_mode & 0o777) == 0o600, "a private file is 0600 on POSIX: got %o" % (os.stat(p2).st_mode & 0o777))
+    else:
+        os.chmod(path, 0o600)
+        p3 = os.path.join(tmp, "secret3")
+        with open(p3, "w") as f:
+            f.write("z")
+        os.chmod(p3, 0o600)
+        check(not sysutil.is_private(p3), "is_private on Windows reads the ACL, not os.chmod's read-only bit")
+
+
+def t_symlink(tmp):
+    target = os.path.join(tmp, "target")
+    os.makedirs(target)
+    link = os.path.join(tmp, "nolink")
+
+    def refused(*a, **k):
+        raise privilege_error()
+
+    with Patched("symlink", refused):
+        try:
+            sysutil.symlink(target, link)
+            got = "no error"
+        except sysutil.SymlinkError as e:
+            got = str(e)
+        except OSError as e:
+            got = "OSError: %s" % e
+        check("Developer Mode" in got and "Settings > System > For developers" in got,
+              "symlink without the privilege: got %s, want SymlinkError naming Developer Mode" % got)
+        check(not os.path.lexists(link), "symlink without the privilege leaves nothing at the link (no junction, no copy)")
+        check(sysutil.can_symlink() is False, "can_symlink is False where a link is refused")
+    able = sysutil.can_symlink()
+    if not able:
+        if os.environ.get("CI"):
+            check(False, "can_symlink is True on the CI runners")
+        else:
+            NOT_RUN.append("a real symbolic link: this machine may not make one (on Windows, Developer Mode is off)")
+        return
+    dlink = os.path.join(tmp, "dlink")
+    sysutil.symlink(target, dlink)
+    check(os.path.islink(dlink) and os.path.isdir(dlink), "symlink to a folder is a real symbolic link that resolves")
+    fpath = os.path.join(target, "f.txt")
+    with open(fpath, "w") as f:
+        f.write("f")
+    flink = os.path.join(tmp, "flink")
+    sysutil.symlink(fpath, flink)
+    check(os.path.islink(flink) and os.path.isfile(flink), "symlink to a file is a real symbolic link that resolves")
+    rlink = os.path.join(tmp, "rlink")
+    sysutil.symlink("target", rlink)
+    check(os.path.islink(rlink) and os.path.isdir(rlink), "a relative link to a folder resolves from the link's folder")
+
+
+def t_interpreter(tmp):
+    exe = sysutil.interpreter()
+    check(os.path.isabs(exe) and os.path.isfile(exe), "interpreter is an absolute path to a file: got %r" % exe)
+    r = subprocess.run([exe, "-c", "import sys; print(sys.version_info[0])"], capture_output=True, text=True)
+    check(r.stdout.strip() == "3", "interpreter runs Python 3: got %r" % r.stdout)
+
+
+RULES = [
+    ("/srv/a/forge", False, "//srv/a/forge"),
+    ("C:\\src\\a\\forge", True, "//c/src/a/forge"),
+    ("C:/src/a/forge/", True, "//c/src/a/forge"),
+    ("D:\\x", True, "//d/x"),
+]
+
+
+def t_rule_path(tmp):
+    for path, windows, want in RULES:
+        got = sysutil.rule_path(path, windows=windows)
+        check(got == want, "rule_path(%r, %s): got %r, want %r" % (path, "windows" if windows else "posix", got, want))
+        check(not (windows and got.startswith("/") and got[1:2] != "/"), "rule_path(%r) is never the void form /c/..." % path)
+    for bad in ("/srv/a", "\\\\srv\\share\\a", "a\\b"):
+        try:
+            got = sysutil.rule_path(bad, windows=True)
+        except ValueError:
+            got = "ValueError"
+        check(got == "ValueError", "rule_path(%r, windows) refuses a path with no drive letter: got %r" % (bad, got))
+    here = sysutil.rule_path(ROOT)
+    check(here.startswith("//"), "rule_path on the host gives the // form: got %r" % here)
+
+
+def main():
+    for t in (t_lock, t_write, t_pid_alive, t_kill_tree, t_real_home, t_inside, t_private, t_symlink, t_interpreter, t_rule_path):
+        tmp = tempfile.mkdtemp(prefix="sysutil-")
+        try:
+            t(tmp)
+        except Exception as e:
+            check(False, "%s raised %s: %s" % (t.__name__, type(e).__name__, e))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    check(LOOKED[0] > 30, "the checks looked at something")
+    print("%d checks, %d FAIL" % (LOOKED[0], len(FAILS)))
+    if FAILS:
+        return 1
+    if NOT_RUN:
+        for n in NOT_RUN:
+            print("NOT RUN, NOT ARMED: " + n)
+        return 77
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
