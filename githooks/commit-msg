@@ -3,11 +3,16 @@
 # engine and the data history, so it is checked before it can be published.
 root=$(git rev-parse --show-toplevel) || exit 1
 forge="$root/bin/forge"
-if [ ! -x "$forge" ]; then
-    echo "commit-msg: refused: $forge is missing, so the personal-data check cannot run" >&2
+# bin/forge through the first of python3 and python that runs: a stock Windows has no python3, or only the Store's stub.
+py=
+for c in python3 python; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1; then py=$c; break; fi
+done
+if [ ! -f "$forge" ] || [ -z "$py" ]; then
+    echo "commit-msg: refused: $forge is missing or neither python3 nor python runs, so the personal-data check cannot run" >&2
     exit 1
 fi
-"$forge" lint --message "$1" || {
+"$py" "$forge" lint --message "$1" || {
     echo "commit-msg: refused: personal data in the message, listed above; reword it" >&2
     exit 1
 }
