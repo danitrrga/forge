@@ -41,6 +41,7 @@ from forge import lib  # noqa: E402
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config")
 lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
 from forge import hooks, mcp, memory, skills, sync  # noqa: E402
+import privmode  # noqa: E402
 
 assert hooks.HOME == HOME and hooks.USER_SETTINGS.startswith(HOME + os.sep), "the import saw the real HOME"
 assert lib.HOME == HOME and lib.CODEX_HOME == CODEX_HOME, "forge/lib.py saw the real HOME"
@@ -219,10 +220,7 @@ def repo(d):
 
 
 def mode_of(p):
-    try:
-        return os.stat(p).st_mode & 0o777
-    except OSError:
-        return None
+    return privmode.pseudo_mode(p)
 
 
 # 1. A file the generator rewrites whole is read strictly: missing is {}, anything else
@@ -383,12 +381,12 @@ sec = os.path.join(HOME, "secret.json")
 lib.write_text(sec, "one", mode=0o600, backup=True)
 loose("new file")
 seed(sec, "one")
-real_chmod(sec, 0o644)  # an existing file at the umask default: its first .bak is made now
+privmode.chmod(sec, 0o644)  # an existing file at the umask default: its first .bak is made now
 lib.write_text(sec, "two", mode=0o600, backup=True)
 loose("existing file and its first .bak")
 check(mode_of(sec) == 0o600 and mode_of(sec + ".bak") == 0o600,
       "after the write: file %o, .bak %o, want 600 both" % (mode_of(sec), mode_of(sec + ".bak")))
-real_chmod(sec + ".bak", 0o644)  # a .bak left from before the file carried a mode
+privmode.chmod(sec + ".bak", 0o644)  # a .bak left from before the file carried a mode
 lib.write_text(sec, "three", mode=0o600, backup=True)
 check(mode_of(sec + ".bak") == 0o600, "a pre-existing 644 .bak of a 600 file stayed %o" % mode_of(sec + ".bak"))
 del seen[:]
@@ -405,7 +403,7 @@ for label in ("created", "rewritten"):
     loose("hindsight config " + label)
 # A current config beside a 644 .bak (the machine's state on the bearer in both): the
 # unchanged-content return came before any .bak check, so the .bak stayed 644 for good.
-real_chmod(target + ".bak", 0o644)
+privmode.chmod(target + ".bak", 0o644)
 run_ctx = run_ctx._replace(apply=False)
 dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
 run_ctx = run_ctx._replace(apply=True)
@@ -413,7 +411,7 @@ line = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
 check("would chmod 600 ~/.hindsight/coding-agent.json.bak (content current)" in dry
       and "chmod 600 coding-agent.json.bak" in line and mode_of(target + ".bak") == 0o600,
       "a current hindsight config and its 644 .bak: .bak %o, dry-run %r, apply %r" % (mode_of(target + ".bak"), dry, line))
-real_chmod(target, 0o644)  # the file alone: today's texts, unchanged
+privmode.chmod(target, 0o644)  # the file alone: today's texts, unchanged
 run_ctx = run_ctx._replace(apply=False)
 dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
 run_ctx = run_ctx._replace(apply=True)
@@ -433,7 +431,7 @@ os.makedirs(os.path.dirname(elsewhere))
 os.rename(target, elsewhere)
 os.rename(target + ".bak", elsewhere + ".bak")
 os.symlink(elsewhere, target)
-real_chmod(elsewhere + ".bak", 0o644)
+privmode.chmod(elsewhere + ".bak", 0o644)
 before = read(elsewhere)
 run_ctx = run_ctx._replace(apply=False)
 dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
@@ -462,9 +460,9 @@ code, out, _ = case("codex-mode", {"a": {}})
 check(code == 0 and mode_of(toml) == 0o600, "a new .codex/config.toml: exit %r, mode %s, want 600"
       % (code, mode_of(toml) and "%o" % mode_of(toml)))
 body = read(toml)
-os.chmod(toml, 0o644)
+privmode.chmod(toml, 0o644)
 seed(toml + ".bak", "an older copy, same secrets")
-os.chmod(toml + ".bak", 0o644)
+privmode.chmod(toml + ".bak", 0o644)
 run_ctx = run_ctx._replace(apply=False)
 code, out, _ = case("codex-mode-dry", {"a": {"project_path": d}})
 check(code == 0 and "would chmod 600" in out and mode_of(toml) == 0o644,
@@ -475,7 +473,7 @@ code, out, _ = case("codex-mode-apply", {"a": {"project_path": d}})
 check(code == 0 and read(toml) == body and (mode_of(toml), mode_of(toml + ".bak")) == (0o600, 0o600)
       and "chmod 600" in out, "--apply over a current 644 config.toml and 644 .bak: modes %s, output %r"
       % (["%o" % (mode_of(p) or 0) for p in (toml, toml + ".bak")], [l for l in out.splitlines() if "codex mcp" in l]))
-os.chmod(toml + ".bak", 0o644)  # the machine's state: a 600 file hand-fixed, its .bak left 644
+privmode.chmod(toml + ".bak", 0o644)  # the machine's state: a 600 file hand-fixed, its .bak left 644
 code, out, _ = case("codex-mode-bak", {"a": {"project_path": d}})
 check(code == 0 and mode_of(toml + ".bak") == 0o600 and "chmod 600 config.toml.bak" in out,
       "--apply over a current 600 config.toml and its 644 .bak: .bak %o, output %r"
@@ -495,7 +493,7 @@ code, out, _ = case("cjbak", {"a": {"project_path": d}})
 check(code == 0 and mode_of(CJ) == 0o600, "a new ~/.claude.json: exit %r, mode %s" % (code, mode_of(CJ) and "%o" % mode_of(CJ)))
 body = read(CJ)
 seed(CJ + ".bak", "an older copy, same secrets")
-os.chmod(CJ + ".bak", 0o644)
+privmode.chmod(CJ + ".bak", 0o644)
 run_ctx = run_ctx._replace(apply=False)
 code, dry, _ = case("cjbak-dry", {"a": {"project_path": d}})
 dry_bak = mode_of(CJ + ".bak")
@@ -513,7 +511,7 @@ check(code == 0 and code2 == 0 and dry_bak == 0o644 and mode_of(CJ + ".bak") == 
 os.unlink(CJ + ".bak")
 victim = os.path.join(TOY, "cjbak-victim")
 seed(victim, "someone else's")
-os.chmod(victim, 0o644)
+privmode.chmod(victim, 0o644)
 os.symlink(victim, CJ + ".bak")
 code, out, _ = case("cjbak-link", {"a": {"project_path": d}})
 check(code == 0 and os.path.islink(CJ + ".bak") and mode_of(victim) == 0o644 and not said(out),
@@ -527,7 +525,7 @@ check(code == 0 and os.path.islink(CJ + ".bak") and mode_of(victim) == 0o644 and
 # ~/.claude.json (it carries resolved secrets)'], apply []" (the flipped dry-run had already
 # chmodded it).
 os.unlink(CJ + ".bak")
-os.chmod(CJ, 0o644)
+privmode.chmod(CJ, 0o644)
 said = lambda o: [l for l in o.splitlines() if "chmod" in l and ".claude.json" in l]  # noqa: E731
 run_ctx = run_ctx._replace(apply=False)
 code, dry, _ = case("cjmode-dry", {"a": {"project_path": d}})
@@ -571,7 +569,7 @@ check(os.path.islink(link) and read(real_f) == "new" and mode_of(real_f) == 0o60
       "writing a symlinked path: link kept %s, target %r at %o" % (os.path.islink(link), read(real_f), mode_of(real_f)))
 victim, p = os.path.join(TOY, "victim"), os.path.join(HOME, "p.json")
 seed(victim, "someone else's")
-os.chmod(victim, 0o644)
+privmode.chmod(victim, 0o644)
 seed(p, "a")
 os.symlink(victim, p + ".bak")
 lib.write_text(p, "b", mode=0o600, backup=True)
@@ -947,7 +945,7 @@ toml_a, toml_b = (os.path.join(p, ".codex", "config.toml") for p in (a, b))
 os.makedirs(os.path.dirname(toml_a))
 with open(toml_a, "wb") as f:
     f.write(b"\xff")
-os.chmod(toml_a, 0o644)
+privmode.chmod(toml_a, 0o644)
 code, out, _ = case("codex-latin", {"a": {}, "b": {}})
 said = [l for l in out.splitlines() if "codex mcp -> " + lib.short(toml_a) in l]
 check(code == 0 and mode_of(toml_a) == 0o600 and len(said) == 1 and said[0].endswith("(updated)")

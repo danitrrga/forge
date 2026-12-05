@@ -56,3 +56,30 @@ def umask_mode(path):
     um = os.umask(0)
     os.umask(um)
     return mode(path) == 0o666 & ~um
+
+
+_real_chmod = os.chmod  # taken at import: a suite that wraps os.chmod to watch the engine does not see its own fixtures
+
+
+def pseudo_mode(path):
+    """`path`'s mode as a suite compares it, the same on every system: st_mode & 0o777 on POSIX; on Windows 0o600 when the file
+    (a link followed) is the user's alone and 0o644 when it is not, None when it is missing."""
+    try:
+        if not WINDOWS:
+            return os.stat(path).st_mode & 0o777
+        real = os.path.realpath(path)
+        return 0o600 if sysutil.is_private(real) else 0o644 if os.path.exists(real) else None
+    except OSError:
+        return None
+
+
+def chmod(path, mode):
+    """Set `path` to 0o600 or 0o644 (the two modes a suite uses), as pseudo_mode reads them: on Windows 0o600 is a protected ACL for
+    the user and 0o644 the folder's inherited one."""
+    assert mode in (0o600, 0o644), oct(mode)
+    if not WINDOWS:
+        _real_chmod(path, mode)
+    elif mode == 0o600:
+        narrow(path)
+    else:
+        loosen(path)
