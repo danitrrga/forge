@@ -13,6 +13,7 @@ Red before (githooks/pre-commit ran "$forge" directly), Linux:
   FAIL pre-commit, python only: the stub's arguments = None, want ['<toy>/bin/forge', 'lint', '--staged']
   (its stderr: /usr/bin/env: 'python3': No such file or directory)
 """
+import json
 import os
 import shutil
 import stat
@@ -122,25 +123,70 @@ def cmd_cases(tmp):
     want("bin/forge.cmd exists", os.path.exists(os.path.join(FORGE, "bin", "forge.cmd")), True)
     if not os.path.exists(os.path.join(FORGE, "bin", "forge.cmd")):
         return
+    # The interpreter is a real one (a venv's python.exe, a copy of py.exe), since a .cmd stub would itself re-parse what it
+    # is given; bin/forge in the copy writes the argv it received and exits 3.
     copy = os.path.join(tmp, "a checkout", "bin")
     os.makedirs(copy)
-    for name in ("forge", "forge.cmd"):
-        shutil.copy2(os.path.join(FORGE, "bin", name), os.path.join(copy, name))
+    shutil.copy2(os.path.join(FORGE, "bin", "forge.cmd"), os.path.join(copy, "forge.cmd"))
+    with open(os.path.join(copy, "forge"), "w") as fh:
+        fh.write("import json, os, sys\nopen(os.environ['ARGV_LOG'], 'w', encoding='utf-8').write(json.dumps(sys.argv[1:]))\n"
+                 "sys.exit(3)\n")
     launcher = os.path.join(copy, "forge.cmd")
-    args = ["a b", "--flag"]
-    for py in ("python", "py"):
-        bin_dir = os.path.join(tmp, "cmd bin " + py)
-        os.makedirs(bin_dir)
-        log = os.path.join(tmp, "cmd-log-" + py)
-        stub(bin_dir, py, log, 3)
+    interpreters = {}
+    venv = os.path.join(tmp, "cmd venv")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv], check=True, capture_output=True)
+    interpreters["python"] = os.path.join(venv, "Scripts")
+    if shutil.which("py"):
+        interpreters["py"] = os.path.join(tmp, "cmd bin py")
+        os.makedirs(interpreters["py"])
+        shutil.copy2(shutil.which("py"), os.path.join(interpreters["py"], "py.exe"))
+    else:
+        notrun.append("bin/forge.cmd through py: no py launcher here")
+    # Windows starts a .cmd file as `cmd.exe /c "<file> <arguments>"`, and that line is parsed by cmd.exe before the file runs:
+    # %VAR% expands, a bare ^ is eaten, and `"` with & | < > can start a command. No .cmd can undo that (a one-line file that
+    # only forwards %* does the same), so bin/forge.cmd is for a person typing, and a program passing arguments it did not
+    # write runs `python bin/forge`. What bin/forge.cmd itself must hold: plain arguments arrive as typed, it parses the
+    # rest no more than that one-line forwarder does (BARE), and a python.bat in the working folder never runs.
+    # Red before (`call` on the run lines, no NoDefaultCurrentDirectoryInExePath):
+    #   FAIL bin/forge.cmd, python, spaces and a flag: nothing else ran = ['HIJACKED'], want []
+    # and with the hijack fixed but `call` kept:
+    #   FAIL bin/forge.cmd, python, a quoted caret: the argv bin/forge got (stderr: ) = ['c ^^ d'], want ['c ^ d']
+    work = os.path.join(tmp, "cmd work")
+    os.makedirs(work)
+    hijack = os.path.join(work, "HIJACKED")
+    for name in ("python.bat", "py.bat"):
+        with open(os.path.join(work, name), "w", newline="\r\n") as fh:
+            fh.write('@echo hijack> "%s"\n' % hijack)
+    literal = (("spaces and a flag", ["a b", "--flag"]), ("a quoted caret", ["c ^ d"]))
+    hostile = (("a caret", ["a^b"]), ("percent variables", ["%EVIL_ENV%", "hello %SECRET_X%"]),
+               ("a quote and a command", ['a"&echo QB_PWN>qb.txt&rem']))
+    log = os.path.join(tmp, "argv.json")
+
+    def launch(cmd_file, bin_dir, args, **extra):
+        for leftover in [log] + [os.path.join(work, n) for n in os.listdir(work) if n not in ("python.bat", "py.bat")]:
+            if os.path.exists(leftover):
+                os.remove(leftover)
         env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join([bin_dir, system]),
-                               PATHEXT=".COM;.EXE;.BAT;.CMD")
-        r = subprocess.run([launcher] + args, env=env, capture_output=True, text=True)
+                               PATHEXT=".COM;.EXE;.BAT;.CMD", ARGV_LOG=log, EVIL_ENV="pwned", SECRET_X="leaked", **extra)
+        r = subprocess.run([cmd_file] + args, cwd=work, env=env, capture_output=True, text=True)
         got = read(log)
-        want("bin/forge.cmd, %s only: the stub's command line (stderr: %s)" % (py, r.stderr.strip()[-200:]),
-             got.strip() if got is not None else None,
-             ("-3 " if py == "py" else "") + subprocess.list2cmdline([os.path.join(copy, "forge")] + args))
-        want("bin/forge.cmd, %s only: the stub's exit code comes back" % py, r.returncode, 3)
+        return (json.loads(got) if got is not None else None), r.returncode, sorted(
+            n for n in os.listdir(work) if n not in ("python.bat", "py.bat")), r.stderr.strip()[-200:]
+
+    for py, bin_dir in sorted(interpreters.items()):
+        bare = os.path.join(copy, "bare-%s.cmd" % py)
+        with open(bare, "w", newline="\r\n") as fh:
+            fh.write('@%s "%%~dp0forge" %%*\n' % ("py -3" if py == "py" else "python"))
+        for label, args in literal:
+            got, code, made, err = launch(launcher, bin_dir, args)
+            want("bin/forge.cmd, %s, %s: the argv bin/forge got (stderr: %s)" % (py, label, err), got, args)
+            want("bin/forge.cmd, %s, %s: its exit code comes back" % (py, label), code, 3)
+            want("bin/forge.cmd, %s, %s: nothing else ran" % (py, label), made, [])
+        for label, args in hostile:
+            expected = launch(bare, bin_dir, args, NoDefaultCurrentDirectoryInExePath="1")
+            got = launch(launcher, bin_dir, args)
+            want("bin/forge.cmd, %s, %s: the argv bin/forge got, against a one-line forwarder" % (py, label), got[0], expected[0])
+            want("bin/forge.cmd, %s, %s: what ran, against a one-line forwarder" % (py, label), got[2], expected[2])
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=system, PATHEXT=".COM;.EXE;.BAT;.CMD")
     r = subprocess.run([launcher, "doctor"], env=env, capture_output=True, text=True)
     want("bin/forge.cmd, no Python: exit code", r.returncode, 1)
