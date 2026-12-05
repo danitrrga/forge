@@ -1466,6 +1466,11 @@ def secret_store_cases(tmp):
     want("a config/secrets.json copy is a WARN that says to compare it, then delete it",
          (at(copy, 0)[0], "compare it with credentials/secrets.json, then delete it" in at(copy, 0)[1], "toy-a" in str(copy)),
          ("WARN", True, False))
+    # Negative control for the non-disclosure predicate above: the same detail with the toy value in it is caught, so the
+    # False there means the row printed no value, not that the predicate cannot see one.
+    leaked = [(at(copy, 0)[0], at(copy, 0)[1] + " (TOY_A=toy-a)")]
+    want("control: a toy value in the WARN's detail is caught by the non-disclosure predicate",
+         ("toy-a" in str(leaked), "toy-a" in str(copy)), (True, False))
     # A folder is not "a regular file". Red before: the text said "config/secrets.json is a regular file" for a directory.
     folder = world("folder", ok, "folder")
     want("a config/secrets.json folder is named a file or folder that is not a link",
