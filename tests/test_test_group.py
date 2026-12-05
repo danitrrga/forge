@@ -197,11 +197,6 @@ for name in ("nosuch", "engine", "hooks"):
     eq("unknown group %s: nothing on stdout" % name, r.stdout, "")
     ok("unknown group %s: one line on stderr that names it and lists the groups" % name,
        r.stderr.strip().splitlines() == ["forge test: unknown group %s (groups: fwx)" % name], repr(r.stderr))
-for label, args in (("--expect-not-run", ("--expect-not-run", "test_top.py")),):
-    r = forge(repo, *args)
-    eq("%s with no group: exit code" % label, r.returncode, 2)
-    ok("%s with no group: says it needs a group, nothing ran" % label,
-       "needs a group" in r.stderr and r.stdout == "", r.stdout + r.stderr)
 r = forge(repo, "fwx", "--mutants")
 eq("a group with --mutants: exit code", r.returncode, 2)
 ok("a group with --mutants: one line, nothing ran", r.stdout == "" and "--mutants" in r.stderr, r.stdout + r.stderr)
@@ -220,6 +215,33 @@ ok("no group: one SKIP line says the plugin's 3 files were left to `forge test f
    and "bin/fwx test" not in r.stdout, r.stdout)
 eq("no group: the summary is the one it always printed", last(r), "SUMMARY: 1 passed, 0 warnings, 0 failures")
 eq("no group: the same lines as before", [l.split()[0] for l in r.stdout.splitlines()], ["SKIP", "PASS", "SUMMARY:"])
+
+# ---- no group, --expect-not-run: the group's convention, so a CI job on another system can name what cannot run there ----------
+# A listed exit-77 file is EXPECTED NOT RUN; with a list, an unlisted 77 makes the run exit 77 and a failure exits 1; with no list,
+# an unlisted 77 keeps today's WARN and exit 0 (the ubuntu suite job passes no list). Paths are the repository's, as listed.
+# Red before (forge/cli.py refused the flag without a group):
+#   FAIL: no group, a listed skip: exit code: got 2, want 0
+#   FAIL: no group, an unlisted skip with a list: exit code: got 2, want 77
+SKIP_TOP = {"test_top.py": "pass\n", "test_skip.py": SKIP, "test_skip2.py": SKIP}
+repo = toy({}, top=SKIP_TOP)
+r = forge(repo)
+eq("no group, no list, two skips: exit code (today's WARN)", r.returncode, 0)
+ok("no group, no list, two skips: WARN lines", sum(l.startswith("WARN") for l in r.stdout.splitlines()) == 2, r.stdout)
+r = forge(repo, "--expect-not-run", "test_skip.py,test_skip2.py")
+eq("no group, a listed skip: exit code", r.returncode, 0)
+ok("no group, a listed skip: EXPECTED NOT RUN lines with the reason",
+   sum(l.startswith("SKIP") and "EXPECTED NOT RUN" in l and "no such tool" in l for l in r.stdout.splitlines()) == 2, r.stdout)
+r = forge(repo, "--expect-not-run", "test_skip.py")
+eq("no group, an unlisted skip with a list: exit code", r.returncode, 77)
+ok("no group, an unlisted skip with a list: its WARN line", any(l.startswith("WARN") and "test_skip2" in l for l in r.stdout.splitlines()),
+   r.stdout)
+r = forge(toy({}, top={**SKIP_TOP, "test_bad.py": BAD}), "--expect-not-run", "test_skip.py,test_skip2.py")
+eq("no group, a failure with a list: exit code", r.returncode, 1)
+r = forge(repo, "--expect-not-run", "test_skip.py,test_skip2.py,test_typo.py")
+eq("no group, a listed path that is no test file: exit code", r.returncode, 1)
+ok("no group, a listed path that is no test file: named on stderr", "test_typo.py" in r.stderr, r.stderr)
+r = forge(repo, "--expect-not-run", "test_skip.py,")
+eq("no group, an empty name in the list: exit code", r.returncode, 2)
 
 # ---- the plugin folder is absent (a checkout without it): a SKIP that says so, exit 0; a declaration makes it 1 -----------------
 repo = toy({}, plugin=False, top={"test_top.py": "pass\n"})

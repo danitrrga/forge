@@ -1460,16 +1460,19 @@ def failure_tail(output, code=None):
 def default_workers():
     """How many files the run with no group starts at once when --jobs is not given: min(4, CPUs this process may use), 1 where the count is
     unknown. Four is what CI runs (--jobs 4) and what test_run, test_switch and test_messages use inside for their mutants; every child is niced
-    (lib.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
+    (testgroup.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
     from forge import testgroup
     return testgroup.default_jobs(4)
 
 
 def cmd_test(a):
-    """forge test [GROUP [--expect-not-run PATH[,PATH...]]] [--jobs N] [--mutants]: every test but the ones of a group, or one group.
+    """forge test [GROUP] [--expect-not-run PATH[,PATH...]] [--jobs N] [--mutants]: every test but the ones of a group, or one group.
 
-    A group is a suite run on its own, with its own exit codes (forge/testgroup.py); `fwx` is the plugin's (plugins/fwx/tests). The
-    --expect-not-run belongs to a group, and --mutants to the run with no group; combined otherwise they exit 2, as does a group nobody has.
+    A group is a suite run on its own, with its own exit codes (forge/testgroup.py); `fwx` is the plugin's (plugins/fwx/tests). --mutants
+    belongs to the run with no group; with a group it exits 2, as does a group nobody has. --expect-not-run has the group's meaning in
+    both, so a CI job on another system can name the files that cannot run there: a listed file that exits 77 is a SKIP line, EXPECTED
+    NOT RUN; with a list, an unlisted 77 makes the run exit 77 (when nothing failed) and a listed path that is no test file exits 1.
+    With no list the run with no group keeps its WARN line and exit 0 for a 77.
     --jobs N runs up to N files at once, in a group (default: the CPUs, at most 8) and in the run with no group (default: min(4, CPUs); --jobs 1 runs them one after the other)."""
     group = getattr(a, "group", None)
     expect, jobs = getattr(a, "expect_not_run", None), getattr(a, "jobs", None)
@@ -1482,17 +1485,12 @@ def cmd_test(a):
             return 2
         from forge import testgroup  # not at the top: threads and signals that every other command (session-start) never needs
         return testgroup.main(os.path.join(lib.ROOT, GROUPS[group]), expect, jobs, GROUPS[group], getattr(a, "shard", None))
-    if expect:
-        print("forge test: --expect-not-run needs a group (groups: %s)" % ", ".join(GROUPS), file=sys.stderr)
-        return 2
-    workers = default_workers()  # --jobs N replaces it; --jobs 1 is one file after the other
-    if jobs:
-        from forge import testgroup
-        _, workers, error = testgroup.check(None, jobs)
-        if error:
-            print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
-            return 2
     from forge import testgroup
+    declared, given_jobs, error = testgroup.check(expect, jobs)
+    if error:
+        print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
+        return 2
+    workers = given_jobs or default_workers()  # --jobs 1 is one file after the other
     shard, error = testgroup.parse_shard(getattr(a, "shard", None))
     if error:
         print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
@@ -1526,6 +1524,9 @@ def cmd_test(a):
     files = [f for f in found if f not in fwx_owned]
     if not files:
         return lib.report([lib.Result("FAIL", "git ls-files", "no tests found in %s" % lib.ROOT)])
+    unknown = sorted(declared - set(files))
+    for rel in unknown:  # a typo would silently un-declare the file
+        print("forge test: --expect-not-run names %s, which is no test file of the run" % rel, file=sys.stderr)
     mutants = getattr(a, "mutants", False)
     results = []
     if fwx_owned and not mutants:  # said, never a PASS, and not counted in the summary
@@ -1549,6 +1550,7 @@ def cmd_test(a):
         todo = [f for f in todo if f in mine]
 
     failed_output = {}  # file -> its output, for the lines that end the run
+    undeclared = []  # files that exited 77 without being listed, when a list was given
 
     def handle(f, code, output, secs, first):
         """The line of one finished file (testgroup.execute calls this in the order of `todo`); `first` is what ended its first run when it
@@ -1558,6 +1560,11 @@ def cmd_test(a):
             # A test that lacks a tool or the network says so and exits 77: yellow, never a pass
             # (CLAUDE.md, rule 4). Its last line is why, after "NOT RUN: ".
             why = (output.strip().splitlines() or [f])[-1].removeprefix("NOT RUN: ")
+            if f in declared:
+                results.append(lib.Result("SKIP", name, "%s: %s" % (testgroup.EXPECTED, why)))
+                return
+            if expect:
+                undeclared.append(f)
             results.append(lib.Result("WARN", name, "NOT RUN, NOT ARMED: %s" % why))
         elif code == 0:
             if first:  # green only on the second run: a warning in the summary, never a quiet pass
@@ -1577,7 +1584,10 @@ def cmd_test(a):
     if stopped is not None:
         return stopped
     # The failed files named last (before the SUMMARY line): a reader that keeps only the tail of the output, as fwx's gate does, still sees them.
-    return lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
+    rc = lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
+    if rc or unknown:
+        return 1
+    return lib.NOT_RUN if undeclared else 0
 
 
 def transcript_key(project_path):
@@ -2011,8 +2021,8 @@ def build_parser():
     t = sub.add_parser("test", help="run every test except the on-demand suites and the group fwx, or one group: forge test fwx")
     t.add_argument("group", nargs="?", help="a group: fwx (plugins/fwx/, which the run with no group leaves out)")
     t.add_argument("--expect-not-run", action="append", metavar="PATH[,PATH...]",
-                   help="with a group: tests that cannot run where this is called from, as the group lists them (repeatable); with it a test "
-                        "that exits 77 and is not declared makes the run exit 77, and a run in which nothing passed exits 1")
+                   help="tests that cannot run where this is called from, as the run lists them (repeatable); with it a test "
+                        "that exits 77 and is not declared makes the run exit 77; in a group a run in which nothing passed exits 1")
     t.add_argument("--jobs", action="append", metavar="N", help="how many test files run at once (default: min(4, CPUs) with none, the CPUs at most 8 with a group; 1 is one after the other)")
     t.add_argument("--shard", action="append", metavar="I/N", help="run only the I-th of N slices of the files (CI runs the slices on separate runners; "
                    "together they are every file, once); a slice with no file is a failure")

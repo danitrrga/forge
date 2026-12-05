@@ -3,7 +3,7 @@ plugin's suite (plugins/fwx/tests).
 
 `execute` is the one runner: `forge test` with no group (forge/cli.py, which lists the files and prints the lines of its own report) and a
 group (`run_group` below) both start their children, order them, stop them on a signal and read their exit codes there, so a change to how
-a test file is run is made once. Each child is `python -u FILE` behind `ionice -c3` and `nice -n 19` (lib.low_argv: a foreground tool keeps
+a test file is run is made once. Each child is `python -u FILE` behind `ionice -c3` and `nice -n 19` (low_argv: a foreground tool keeps
 its cores; -u keeps a traceback in its place among the lines printed before it), with the environment minus every GIT_* variable (inside a
 git hook GIT_DIR points at the repository being committed, and a test that builds its own repositories must not reach it) and a TMPDIR that is
 outside any checkout.
@@ -51,6 +51,7 @@ signal itself is rerun either way.
 """
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -58,7 +59,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import lib
 from .tmpscope import clean_env, inside_checkout, private_tmp  # noqa: F401  (clean_env, inside_checkout and private_tmp: cli.py and the tests reach them here)
 
 NOT_RUN = "NOT RUN, NOT ARMED"
@@ -66,7 +66,23 @@ EXPECTED = "EXPECTED NOT RUN"
 NAME = "forge test fwx"  # what the messages say: the group is the only one there is
 MAX_DEFAULT_JOBS = 8
 GRACE_S = 5
-STOP = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+STOP = tuple(getattr(signal, n) for n in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, n))  # Windows has no SIGHUP
+WINDOWS = os.name == "nt"
+
+
+def low_argv(argv):
+    """`argv` behind `ionice -c3` and `nice -n 19` (each only where the program exists): the command line of a heavy child that must not
+    take the machine from a foreground tool (forge test; a voice detector once went from 0.3 s to 50+ s under it).
+    The priority is inherited by the child's own children. It is set by the `nice` and `ionice` programs, not by a
+    `preexec_fn`: `forge test --jobs N` starts these children from threads, and Python's docs say a preexec_fn can
+    deadlock the child when threads exist. (`nice -n 19` adds 19 to the parent's value, which the kernel caps at 19.)
+    Both programs exec the command, so the process that was started is the command: its pid, its process group and its exit code.
+    Here and not in forge.lib, which imports fcntl, so the runner imports on Windows; there neither program is looked for (Git for
+    Windows' `nice` starts the command as a second process instead of becoming it)."""
+    if WINDOWS:
+        return list(argv)
+    ionice, nice = shutil.which("ionice"), shutil.which("nice")
+    return ([ionice, "-c3"] if ionice else []) + ([nice, "-n", "19"] if nice else []) + list(argv)
 
 
 # What a test prints when a process it started was killed (its own exit code is then 1): `rc=-9`, `rc -9`, `exit -9`, `exit: got -9`, `-SIGKILL`, `Signals.SIGKILL`, `(-9, `.
@@ -221,7 +237,7 @@ class Children:
             if self.stopped:
                 return None, "", 0.0
             began = time.monotonic()
-            p = subprocess.Popen(lib.low_argv([sys.executable, "-u", rel]), cwd=root, env=env, stdin=subprocess.DEVNULL,
+            p = subprocess.Popen(low_argv([sys.executable, "-u", rel]), cwd=root, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
             self.live[p.pid] = p
         try:
@@ -232,10 +248,19 @@ class Children:
         return p.returncode, out, time.monotonic() - began
 
     def kill_all(self):
-        """SIGTERM to every group, SIGKILL to what is still there after GRACE_S. Returns how many were running."""
+        """SIGTERM to every group, SIGKILL to what is still there after GRACE_S. Returns how many were running. Windows has no process
+        group to signal: `taskkill /T /F` ends each test and every process it started, at once."""
         with self.lock:
             self.stopped = True
             groups = list(self.live)
+            procs = list(self.live.values())
+        if WINDOWS:
+            for p in procs:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdin=subprocess.DEVNULL, capture_output=True)
+            end = time.monotonic() + GRACE_S
+            while time.monotonic() < end and any(p.poll() is None for p in procs):
+                time.sleep(0.02)
+            return len(procs)
         for sig, wait in ((signal.SIGTERM, GRACE_S), (signal.SIGKILL, 0)):
             for pgid in groups:
                 try:
