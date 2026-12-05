@@ -9,6 +9,17 @@ and the newest review record at its head, with the rules it imports from fwx.cor
 - a label only raises: `sev:low` or a low tag on a critical path leaves it critical; a rename counts under both names;
 - the status reads `<severity> [<tags>]: <what passed or is owed>` within 140 characters;
 - a short file listing, an unreadable catalogue or a failed import of the rules posts `error`.
+- only an open PR into the default branch is judged (a stacked or closed PR gets nothing posted: a status keys on the head
+  SHA), and nothing is posted when the head moved while deciding; the `review` label ignores case;
+- every file of the checkout the gate imports is critical [area:gate], and a module planted in plugins/fwx/lib never stands in
+  for the standard library (fwx's folder is appended to the import path).
+
+The council's round on PR 366 was seen failing first (12 failures in 54 checks), among them:
+  "FAIL a stacked PR (base b1): the gate posted [[... 'state=success' ...]], want nothing"
+  "FAIL plugins/fwx/lib/fwx/__init__.py runs inside the gate: want critical [area:gate], got medium []"
+  "FAIL a module planted in plugins/fwx/lib shadowed the standard library inside the gate"
+  "FAIL a medium PR labelled Review: want pending ...owner merges, got success medium []"
+  "FAIL the head moved before the post (a force-push): the gate posted [[...]], want nothing"
 
 `--mutants` applies each security mutant in turn to a copy of review_gate.py and the imported rules and runs this suite there:
 each must make it fail.
@@ -69,8 +80,35 @@ def comment(rec, record_mod, assoc="OWNER"):
     return {"body": record_mod.render(rec), "author_association": assoc, "user": {"login": "someone"}}
 
 
-def meta(files, labels=(), author="someone"):
-    return {"head": {"sha": HEAD}, "changed_files": len(files), "labels": [{"name": x} for x in labels], "user": {"login": author}}
+def meta(files, labels=(), author="someone", base="master", state="open"):
+    return {"head": {"sha": HEAD}, "changed_files": len(files), "labels": [{"name": x} for x in labels], "user": {"login": author},
+            "base": {"ref": base}, "state": state}
+
+
+def fake_api(pr, files, default="master", head_after=HEAD):
+    """(api, calls): GitHub as `gh api` would answer for PR 7 of o/r; the second read of the PR shows `head_after`."""
+    calls, reads = [], [0]
+
+    def api(args):
+        calls.append(args)
+        if args == ["repos/o/r"]:
+            return json.dumps({"default_branch": default})
+        if args == ["repos/o/r/pulls/7"]:
+            reads[0] += 1
+            return json.dumps(pr if reads[0] == 1 else dict(pr, head={"sha": head_after}))
+        if args[:2] == ["--paginate", "repos/o/r/pulls/7/files"]:
+            return "\n".join(json.dumps(f) for f in files)
+        return ""
+    return api, calls
+
+
+def posts(calls):
+    return [a for a in calls if a[:2] == ["-X", "POST"]]
+
+
+def run_quiet(review_gate, api):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return review_gate.run("o/r", "7", api)
 
 
 def git(cwd, *args):
@@ -204,37 +242,47 @@ def suite():
         except tags.TagsError as e:
             check("unmatched" in str(e), "a malformed catalogue's error does not name the field: %s" % e)
 
-    calls = []
-
-    def api(args):
-        calls.append(args)
-        if args == ["repos/o/r/pulls/7"]:
-            return json.dumps(dict(meta(med), changed_files=2))
-        if args[:2] == ["--paginate", "repos/o/r/pulls/7/files"]:
-            return "\n".join(json.dumps(f) for f in med)
-        return ""
+    api, calls = fake_api(dict(meta(med), changed_files=2), med)
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            review_gate.run("o/r", "7", api)
+        run_quiet(review_gate, api)
         check(False, "run did not raise on a short listing")
     except RuntimeError:
-        posted = [a for a in calls if a[:2] == ["-X", "POST"]]
-        check(len(posted) == 1 and "state=error" in posted[0] and "repos/o/r/statuses/" + HEAD in posted[0],
-              "a short listing did not post error on the head: %s" % posted)
-    calls.clear()
-    good = dict(meta(docs))
+        check(len(posts(calls)) == 1 and "state=error" in posts(calls)[0] and "repos/o/r/statuses/" + HEAD in posts(calls)[0],
+              "a short listing did not post error on the head: %s" % posts(calls))
+    api, calls = fake_api(meta(docs), docs)
+    run_quiet(review_gate, api)
+    check(len(posts(calls)) == 1 and "state=success" in posts(calls)[0] and "context=Review gate" in posts(calls)[0],
+          "run posted %s" % posts(calls))
 
-    def api_ok(args):
-        calls.append(args)
-        if args == ["repos/o/r/pulls/7"]:
-            return json.dumps(good)
-        if args[:2] == ["--paginate", "repos/o/r/pulls/7/files"]:
-            return "\n".join(json.dumps(f) for f in docs)
-        return ""
-    with contextlib.redirect_stdout(io.StringIO()):
-        review_gate.run("o/r", "7", api_ok)
-    posted = [a for a in calls if a[:2] == ["-X", "POST"]]
-    check(len(posted) == 1 and "state=success" in posted[0] and "context=Review gate" in posted[0], "run posted %s" % posted)
+    # --- which PRs the gate speaks for: a status keys on (repo, sha, context), so only an open PR into the default branch ---
+    # A stacked PR (b2 -> b1), or one whose base edits the gate, shares its head SHA with a PR into master: its success would
+    # stand for that one. The same run serves issue_comment (the PR read by number), so the check covers both events.
+    for label, pr, default in (("a stacked PR (base b1)", meta(docs, base="b1"), "master"),
+                               ("a closed PR", meta(docs, state="closed"), "master"),
+                               ("a PR into master where the default branch is main", meta(docs), "main")):
+        api, calls = fake_api(pr, docs, default=default)
+        run_quiet(review_gate, api)
+        check(posts(calls) == [], "%s: the gate posted %s, want nothing" % (label, posts(calls)))
+    api, calls = fake_api(meta(docs), docs, head_after="c" * 40)
+    run_quiet(review_gate, api)
+    check(posts(calls) == [], "the head moved before the post (a force-push): the gate posted %s, want nothing" % posts(calls))
+
+    # --- the owner label ignores case ---
+    st, desc = gate(med, [rec_c("medium", med)], labels=["Review"])
+    check(st == "pending" and desc.endswith("owner merges"), "a medium PR labelled Review: want pending ...owner merges, got %s %s" % (st, desc))
+
+    # --- what the gate executes is critical: every file it imports, and a module planted beside them ---
+    rel = sorted(os.path.relpath(m.__file__, ROOT).replace(os.sep, "/") for m in list(sys.modules.values())
+                 if getattr(m, "__file__", None) and os.path.realpath(m.__file__).startswith(ROOT + os.sep)
+                 and not os.path.realpath(m.__file__).startswith(os.path.join(ROOT, "tests") + os.sep))
+    check(len(rel) >= 6, "the gate imported %d files of the checkout, want its script and fwx's modules: %s" % (len(rel), rel))
+    catalogue, _ = tags.load(ROOT, "HEAD")
+    for p in rel + ["plugins/fwx/lib/shlex.py", "plugins/fwx/lib/fwx/__init__.py", "plugins/fwx/lib/fwx/core/__init__.py",
+                    "plugins/fwx/data/tags.default.json"]:
+        got = tags.classify([p], catalogue)
+        check(got["severity"] == "critical" and "area:gate" in got["tags"],
+              "%s runs inside the gate: want critical [area:gate], got %s" % (p, tags.line(got)))
+    check(planted_module_not_imported(), "a module planted in plugins/fwx/lib shadowed the standard library inside the gate")
     check(import_failure_posts_error(), "a failed import of the rules did not post error")
 
     for m in FAILS:
@@ -252,7 +300,8 @@ import review_gate
 calls = []
 def api(args):
     calls.append(args)
-    return json.dumps({"head": {"sha": "%s"}, "changed_files": 1, "labels": []}) if len(args) == 1 else ""
+    return json.dumps({"head": {"sha": "%s"}, "changed_files": 1, "labels": [], "state": "open", "base": {"ref": "master"},
+                       "default_branch": "master"}) if len(args) == 1 else ""
 try:
     review_gate.run("o/r", "7", api)
 except ImportError:
@@ -275,6 +324,29 @@ def import_failure_posts_error():
         return len(posted) == 1 and "state=error" in posted[0]
 
 
+PLANT_PROBE = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import review_gate
+review_gate.rules()
+print(json.dumps(sys.modules["shlex"].__file__))
+"""
+
+
+def planted_module_not_imported():
+    """A copy of the gate and fwx with a shlex.py planted in plugins/fwx/lib: rules() must load the standard library's."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        shutil.copytree(os.path.join(ROOT, ".github", "scripts"), os.path.join(tmp, ".github", "scripts"))
+        shutil.copytree(os.path.join(ROOT, "plugins", "fwx", "lib"), os.path.join(tmp, "plugins", "fwx", "lib"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(tmp, "plugins", "fwx", "lib", "shlex.py"), "w") as f:
+            f.write("raise SystemExit('PLANTED shlex ran inside the gate')\n")
+        probe = os.path.join(tmp, "probe.py")
+        with open(probe, "w") as f:
+            f.write(PLANT_PROBE)
+        r = subprocess.run([sys.executable, "-I", probe, os.path.join(tmp, ".github", "scripts")], capture_output=True, text=True)
+        return r.returncode == 0 and tmp not in (r.stdout or "")
+
+
 # (name, file, old text, new text): each is a hole the suite must catch.
 MUTANTS = [
     ("forged record accepted", "plugins/fwx/lib/fwx/core/record.py",
@@ -282,13 +354,19 @@ MUTANTS = [
     ("stale head accepted", "plugins/fwx/lib/fwx/core/record.py",
      'if not isinstance(rec.get("head"), str) or rec["head"] != head:', 'if not isinstance(rec.get("head"), str):'),
     ("critical passing", ".github/scripts/review_gate.py",
-     'owner = sev == "critical" or OWNER_LABEL in labels', "owner = OWNER_LABEL in labels"),
+     'owner = sev == "critical" or OWNER_LABEL in [x.lower() for x in labels]', "owner = OWNER_LABEL in [x.lower() for x in labels]"),
     ("Haiku fallback accepted", "plugins/fwx/lib/fwx/core/record.py",
      'NEVER_SEAT = (("anthropic", "haiku"),)', "NEVER_SEAT = ()"),
     ("a label lowering severity", "plugins/fwx/lib/fwx/core/tags.py",
      "if best[0] is None or rank(severity) > rank(best[0]):", "if best[0] is None or name_lowers(severity):"),
     ("review label ignored", ".github/scripts/review_gate.py",
-     'owner = sev == "critical" or OWNER_LABEL in labels', 'owner = sev == "critical"'),
+     'owner = sev == "critical" or OWNER_LABEL in [x.lower() for x in labels]', 'owner = sev == "critical"'),
+    ("a PR into another branch judged", ".github/scripts/review_gate.py",
+     'if meta.get("state") != "open" or (meta.get("base") or {}).get("ref") != default:', "if False:"),
+    ("fwx's folder prepended to the import path", ".github/scripts/review_gate.py",
+     'sys.path.append(os.path.join(ROOT, "plugins", "fwx", "lib"))', 'sys.path.insert(0, os.path.join(ROOT, "plugins", "fwx", "lib"))'),
+    ("the owner label read with its case", ".github/scripts/review_gate.py",
+     "OWNER_LABEL in [x.lower() for x in labels]", "OWNER_LABEL in labels"),
     ("older passing record wins", "plugins/fwx/lib/fwx/core/record.py",
      "_, rec, err = at_head[-1] if at_head else recs[-1]",
      "_, rec, err = next((x for x in reversed(at_head) if x[2] is None and not record_problems(x[1], severity, head, files)), "

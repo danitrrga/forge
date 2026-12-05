@@ -5,7 +5,7 @@ name: Review gate
 # merges). The tags are .github/tags.json, the rules fwx's core.tags and core.record, both read from this checkout by
 # .github/scripts/review_gate.py; `fwx tags record --post` posts the record.
 #
-# The gate must not be judged by the PR it judges, so it runs only on events whose workflow and checkout are the base side's:
+# The gate must not be judged by the PR it judges, so it runs only on events whose workflow and checkout are the default branch's:
 # pull_request_target (not pull_request, where this file would be the PR's copy and could rewrite the step that checks out base)
 # and issue_comment (a record posted, edited or deleted; it runs the default branch's copy). The PR's code is never checked out
 # or run: the script reads the PR through the API alone. There is no pull_request_review trigger for the same reason (its run
@@ -14,6 +14,8 @@ name: Review gate
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] base-branch checkout only; the PR is read through the API, never checked out or run
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+    # Only PRs into the default branch: a status keys on the head SHA, so a stacked PR's would stand for a PR into master.
+    branches: [master]
   issue_comment: # zizmor: ignore[dangerous-triggers] the same: runs the default branch's copy, reads the PR through the API only
     types: [created, edited, deleted]
 
@@ -39,10 +41,12 @@ jobs:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
-      # No ref: on both events the default checkout is the base side (the PR's base, or the default branch for a comment),
-      # never the PR's head. review_gate.py reads the catalogue and the recipe at HEAD of this checkout.
+      # The default branch on both events, never the PR's head: the gate runs only that branch's code (its script and the fwx
+      # modules it imports) and reads the catalogue and the recipe at HEAD of it. review_gate.py also refuses a PR whose base is
+      # not the default branch, the check issue_comment needs (it has no branch filter).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - name: Review gate status
         run: python3 .github/scripts/review_gate.py
