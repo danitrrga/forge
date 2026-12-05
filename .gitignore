@@ -32,12 +32,15 @@
 !/hooks/
 /hooks/*
 !/hooks/guard_tool_use.py
+!/hooks/consent_guard.py
 !/hooks/worktree_guard.py
 !/hooks/read-injection-scanner.js
 !/hooks/ponytail_subagent.py
 !/hooks/test_ponytail_subagent.py
 !/hooks/test_guard_tool_use.py
 !/hooks/test_guard_mutants.py
+!/hooks/test_consent_guard.py
+!/hooks/test_consent_mutants.py
 !/hooks/test_worktree_guard.py
 !/hooks/test_read_injection_scanner.py
 !/hooks/test_read_injection_scanner.mjs

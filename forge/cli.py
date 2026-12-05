@@ -694,9 +694,9 @@ CONSENT_SMOKE_BENIGN = "git status"
 
 
 def _consent_guard():
-    """hooks/guard_tool_use.py of this checkout, loaded by path: it holds consent_config and production_error,
+    """hooks/consent_guard.py of this checkout, loaded by path: it holds consent_config and production_error,
     the one definition of what gateway.json and a project's `production` may say."""
-    return lib.load_module("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "guard_tool_use.py"))
+    return lib.load_module("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "consent_guard.py"))
 
 
 def consent_probe(command, cwd, payload_command, timeout, want_code, want_text=None):
@@ -727,7 +727,8 @@ def consent_probe(command, cwd, payload_command, timeout, want_code, want_text=N
 
 def consent_row():
     """The `consent` row: SKIP (NOT RUN, NOT ARMED) while integrations.consent is off. On, the first problem found is
-    a FAIL that names its fix, in this order: config/gateway.json missing or invalid (the guard's consent_config);
+    a FAIL that names its fix, in this order: hooks/consent_guard.py that cannot be loaded (restore it); config/gateway.json
+    missing or invalid (the guard's consent_config);
     the adapter missing or not executable, or the built-in one without `gum` or the Omarchy launcher; no project
     declares `production` (looking at zero is a failure: the window would never open); ~/.claude/settings.json
     without the `--consent` entry or with it lacking "onFailure": "block"; consent.timeout_s not below the entry's
@@ -740,6 +741,10 @@ def consent_row():
     gateway = os.path.join(lib.ROOT, "config", "gateway.json")
     try:
         guard = _consent_guard()
+    except Exception as e:
+        return fail("hooks/consent_guard.py could not be loaded (%s: %s) -- restore hooks/consent_guard.py (git checkout "
+                    "hooks/consent_guard.py), or set integrations.consent false and run forge sync --apply --all" % (type(e).__name__, e))
+    try:
         cfg = guard.consent_config(lib.ROOT)
     except Exception as e:
         return fail("%s -- fix config/gateway.json (examples/gateway.json is the template: cp examples/gateway.json config/gateway.json), "
@@ -1374,9 +1379,11 @@ def cmd_doctor(a):
 
 
 # Suites `forge test` does not run unless asked (`forge test --mutants`), each with why: the file, relative
-# to ROOT, and the reason. hooks/test_guard_mutants.py runs 326 mutants on max(2, cpu_count) workers, each a
+# to ROOT, and the reason. hooks/test_guard_mutants.py runs 417 mutants on max(2, cpu_count) workers, each a
 # test_guard_tool_use.py of about six cores: it once took a voice detector from 0.3 s to 50+ s.
-ON_DEMAND = {"hooks/test_guard_mutants.py": "326 mutants on every core, minutes of full CPU; it stalls the machine"}
+# hooks/test_consent_mutants.py runs the 38 of consent_guard.py the same way, each a test_consent_guard.py.
+ON_DEMAND = {"hooks/test_guard_mutants.py": "417 mutants on every core, minutes of full CPU; it stalls the machine",
+             "hooks/test_consent_mutants.py": "38 mutants on every core, each a run of the consent suite's toy git worlds"}
 # The groups of `forge test GROUP`: a suite with its own runner (forge/testgroup.py), named by the folder it lives in.
 GROUPS = {"fwx": "plugins/fwx"}
 FWX_PREFIX = GROUPS["fwx"] + "/"
