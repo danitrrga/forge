@@ -567,37 +567,35 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
     return msg
 
 
+def secrets_file(root=None):
+    """The secret store: credentials/secrets.json of `root` (lib.ROOT, read at call time, when None). Every reader opens it
+    directly. config/secrets.json was once a symlink to it that every reader went through; it became a plain copy for ten
+    days, so six secrets added since were invisible and nothing errored, and a file symlink cannot be made on Windows without
+    Developer Mode. A config/secrets.json still on disk is read by nothing (forge doctor's `secret store` row names a copy)."""
+    return os.path.join(lib.ROOT if root is None else root, "credentials", "secrets.json")
+
+
+def load_secrets(root=None, quiet=False):
+    """The secrets of the store of `root` without its `_` keys; {} when the store is missing, unreadable or not an object (an
+    unreadable one prints lib.read_json's line unless `quiet`). Callers use the names and pass values on; none prints one."""
+    doc = lib.read_json(secrets_file(root), quiet=quiet)
+    return {k: v for k, v in doc.items() if not k.startswith("_")} if isinstance(doc, dict) else {}
+
+
 def load_inputs(cfg):
-    """(the registry's servers, the secrets without their `_` keys), both read from `cfg`, after
-    saying so when config/secrets.json is not the link to credentials/secrets.json. The servers
-    are None when the registry is unreadable, missing, or not an object holding a `servers`
-    object: the caller refuses the run (a `[]` registry raised here, at the `.get`)."""
+    """(the registry's servers, the secrets without their `_` keys): the registry read from `cfg`, the secrets from the
+    credentials/secrets.json beside it (secrets_file of cfg's parent, so a toy `cfg` never reaches the real store), after a
+    '!!' line when that store is missing. The servers are None when the registry is unreadable, missing, or not an object
+    holding a `servers` object: the caller refuses the run (a `[]` registry raised here, at the `.get`)."""
     doc = lib.read_json(os.path.join(cfg, "mcp-registry.json"))
     registry = doc.get("servers") if isinstance(doc, dict) else None
     registry = registry if isinstance(registry, dict) else None
-    secrets = {k: v for k, v in lib.read_json(os.path.join(cfg, "secrets.json")).items() if not k.startswith("_")}
-
-    # config/secrets.json MUST be the symlink to credentials/secrets.json, never a copy. Found
-    # in use: it had been a regular file for days, so this line was reading a frozen
-    # snapshot -- six secrets added to credentials/ since were invisible here, two retired ones
-    # lingered, and one held a different value in each. Nothing errored, because a project only
-    # fails when it REFERENCES a missing secret and none of the six was referenced yet. A stale
-    # copy is therefore silent until the day it is not, which is why this is a check and not a
-    # sentence in the docs.
-    _sec = os.path.join(cfg, "secrets.json")
-    if not os.path.lexists(_sec):
-        # A worktree has none (git ignores it); a missing file is not a stale copy.
-        print("!! config/secrets.json is missing, so no secret resolves.")
-        print("   Fix: ln -s ../credentials/secrets.json config/secrets.json")
-        print()
-    elif not os.path.islink(_sec):
-        canonical = os.path.join(os.path.dirname(cfg), "credentials", "secrets.json")  # beside cfg, as the link
-        stale = sorted(set(lib.read_json(canonical)) - set(lib.read_json(_sec)))
-        print("!! config/secrets.json is a COPY, not the symlink to credentials/secrets.json.")
-        print("   The generator reads it, so every secret added since the copy was made is invisible.")
-        if stale:
-            print("   Missing here: %s" % ", ".join(k for k in stale if not k.startswith("_")))
-        print("   Fix: rm config/secrets.json && ln -s ../credentials/secrets.json config/secrets.json")
+    root = os.path.dirname(cfg)
+    secrets = load_secrets(root)
+    if not os.path.exists(secrets_file(root)):
+        # A worktree has none (git ignores credentials/), so every ${VAR} there is unresolved.
+        print("!! credentials/secrets.json is missing, so no secret resolves.")
+        print("   Fix: create it as {} with mode 600 (forge init does) and name each secret there")
         print()
     return registry, secrets
 

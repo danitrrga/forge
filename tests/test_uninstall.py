@@ -124,7 +124,6 @@ class World:
             "env": {"TOY": "1"}, "permissions": {"allow": ["Bash(toy:*)"]}, "skills_keep": ["toy-common"],
             "plugins_keep": [], "command_guard": True})
         write_json(os.path.join(self.root, "credentials", "secrets.json"), {})
-        os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(self.root, "config", "secrets.json"))
         sandbox.git(self.root, "init", "-q")
         sandbox.git(self.root, "add", "-A")
         sandbox.git(self.root, "commit", "-q", "-m", "world")

@@ -80,7 +80,6 @@ try:
                    {"project": name, "project_path": projects[name], "enableAllProjectMcpServers": True, "servers": [],
                     "env": {"PLAIN": "1"}, "plugins_keep": [], "skills_keep": ["*"], "permissions": {}})
     write_json(os.path.join(root, "credentials", "secrets.json"), {})
-    os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(cfg, "secrets.json"))
 
     ENV = sandbox.bare_env(home, tmp)
 

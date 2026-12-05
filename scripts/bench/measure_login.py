@@ -6,7 +6,7 @@ rename, which replaces a symlink with a regular file, so a refresh in the throwa
 logged the real login out for every session on the machine. The token is static: nothing rotates, nothing is written.
 
 Lives next to its two callers, so each reaches it as a sibling import with no path setup and no new dependency. The store is
-`config/secrets.json` of the checkout, the file every generator resolves its `${VAR}` from; FORGE_SECRETS_FILE names another file (a
+`credentials/secrets.json` of the checkout, the file every generator resolves its `${VAR}` from; FORGE_SECRETS_FILE names another file (a
 toy store in tests) and a run says so on stderr. It is read here, not with forge's `lib.read_json`, because that reader turns every
 failure into an empty store and the error must say which one it was.
 
@@ -55,7 +55,7 @@ class LoginError(Exception):
 
 
 def store_path():
-    return os.environ.get(STORE_ENV) or os.path.join(ROOT, "config", "secrets.json")
+    return os.environ.get(STORE_ENV) or os.path.join(ROOT, "credentials", "secrets.json")
 
 
 def _fail(why, path):

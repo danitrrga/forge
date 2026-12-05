@@ -222,10 +222,10 @@ class Sandbox:
             names |= {m.group(1) for v in (env.values() if isinstance(env, dict) else ())
                       for m in [re.fullmatch(r"\$\{(\w+)\}", v) if isinstance(v, str) else None] if m}
         write_json(os.path.join(self.forge, "credentials", "secrets.json"), {n: "fake-" + n for n in sorted(names)}, 0o600)
+        # Every reader opens credentials/secrets.json (mcp.secrets_file); an old config/secrets.json the copy carried goes.
         link = os.path.join(self.forge, "config", "secrets.json")
         if os.path.lexists(link):
             os.remove(link)
-        os.symlink(os.path.join("..", "credentials", "secrets.json"), link)
 
     def _home(self):
         h, pp = self.home, self.pp

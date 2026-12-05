@@ -202,8 +202,7 @@ def session_files(project, prof, profile, lists):
     enabled.update({p: True for p in on})
     reg_doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))
     registry = reg_doc.get("servers") if isinstance(reg_doc, dict) and isinstance(reg_doc.get("servers"), dict) else {}
-    sec_doc = lib.read_json(os.path.join(lib.ROOT, "config", "secrets.json"))
-    secrets = {k: v for k, v in sec_doc.items() if not k.startswith("_")} if isinstance(sec_doc, dict) else {}
+    secrets = mcp.load_secrets()
     errors, servers, env, from_secrets = [], {}, {}, set()
     for name in lists["servers"]:
         if name not in registry:

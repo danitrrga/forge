@@ -118,14 +118,14 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
     os.makedirs(pdir)
     if registry is not False:
         seed(os.path.join(cfg, "mcp-registry.json"), '{"servers": {}}' if registry is None else registry)
-    with open(os.path.join(base, "secrets.json"), "w") as f:
-        f.write("{}" if secrets is None else json.dumps(secrets))
-    # A symlink, as on the machine; "copy" makes the stale plain file of case 15b.
-    if secrets_link == "copy":  # a stale copy: credentials/ has a key the copy lacks
-        seed(os.path.join(base, "credentials", "secrets.json"), '{"ADDED_SINCE": "fake"}')
+    # The store every reader opens, credentials/secrets.json beside config/ (mcp.load_inputs reads it beside sync.CFG, so
+    # this toy world never reaches the real one); False makes none. "copy" adds the stale plain config/secrets.json of case
+    # 15b, which lacks the key the store has.
+    if secrets_link:
+        seed(os.path.join(base, "credentials", "secrets.json"),
+             '{"ADDED_SINCE": "fake"}' if secrets_link == "copy" else "{}" if secrets is None else json.dumps(secrets))
+    if secrets_link == "copy":
         seed(os.path.join(cfg, "secrets.json"), "{}")
-    elif secrets_link:
-        os.symlink(os.path.join(base, "secrets.json"), os.path.join(cfg, "secrets.json"))
     if isinstance(relocations, str):  # the file's text, written unparsed
         seed(os.path.join(cfg, "project-relocations.json"), relocations)
     else:
@@ -181,8 +181,8 @@ def exit_rule(name, code, out):
     reloc-frozen-scoped ("! relocation ... skipped: a frozen project's key is never touched");
     gi-link-outside, gi-link-inside, codex-link-config-toml, codex-link-codex ("! codex mcp -> ...
     NOT written"); mirror-gi-link and agents-file-0/1/2 (the codex or mirror NOT written/linked
-    line); no-secrets-link ("!! config/secrets.json is missing, so no secret resolves.");
-    secrets-copy ("!! config/secrets.json is a COPY ..."); reloc-shape-0..4, reloc-entry-0..4 and
+    line); no-secrets-link ("!! config/secrets.json is missing, so no secret resolves.", now the same line for
+    credentials/secrets.json); secrets-copy ("!! config/secrets.json is a COPY ...", a line that went); reloc-shape-0..4, reloc-entry-0..4 and
     reloc-broken ("  ! config/project-relocations.json holds a list, not an object -- no
     relocation applied", "  ! could not read <toy>/reloc-broken/config/project-relocations.json:
     ...")."""
@@ -676,14 +676,16 @@ check(code == 1 and len(skipped) == 2 and "claude key: %s" % dirs["c"] in out an
       "projects with no project_path: exit %r, %d skip line(s), later project and ~/.claude.json %s"
       % (code, len(skipped), "reached" if "== ~/.claude.json" in out else "never reached"))
 
-# 14. A config/secrets.json that does not exist is named missing, not "a COPY": a worktree has
-# none (git ignores it), and the fix is the same link. Red before: the missing file was reported
-# as "!! config/secrets.json is a COPY, not the symlink to credentials/secrets.json."
+# 14. A missing secret store is one '!!' line naming credentials/secrets.json, the file every reader
+# opens: a worktree has none (git ignores credentials/). Red before, when the generator read the
+# config/secrets.json link: the missing file was reported as "!! config/secrets.json is a COPY, not the
+# symlink to credentials/secrets.json."; then, with the store read directly, red on master: "no
+# credentials/secrets.json: [] (exit 1)" (its line named config/secrets.json).
 reset_home()
 code, out, _ = case("no-secrets-link", {"a": {}}, secrets_link=False)
-said = [l for l in out.splitlines() if "config/secrets.json" in l and l.startswith("!!")]
-check(len(said) == 1 and "missing" in said[0] and "COPY" not in said[0],
-      "no config/secrets.json: %r (exit %r)" % (said, code))
+said = [l for l in out.splitlines() if "credentials/secrets.json" in l and l.startswith("!!")]
+check(code == 1 and len(said) == 1 and "missing" in said[0] and "config/secrets.json" not in out,
+      "no credentials/secrets.json: %r (exit %r)" % (said, code))
 
 # 15. ~/.claude.json is written only if nobody wrote it since the run loaded it: every open Claude
 # Code session saves it too, and our copy written over theirs drops what they just saved. The run
@@ -708,15 +710,18 @@ check(code == 0 and read(CJ) == raced
       "~/.claude.json changed between load and commit: exit %r, %s, lines %r"
       % (code, "left alone" if read(CJ) == raced else "overwritten", [l for l in out.splitlines() if "~/.claude.json ->" in l]))
 
-# 15b. A config/secrets.json that is a plain copy is named a COPY, with the keys credentials/ has
-# and it lacks. The canonical file is read beside `cfg`, so this toy world never reaches the real
-# credentials/ (running this against lib.ROOT would list the real key names). Red with the listing
-# skipped (`if stale:` made `if False:`): the 'Missing here' line is absent.
+# 15b. The secrets come from credentials/secrets.json, read directly: a plain config/secrets.json copy
+# beside it (the file that once stayed a copy for ten days, six secrets invisible) is read by nothing,
+# so the key only the store has resolves and the run is clean (forge doctor's `secret store` row names
+# the copy). The store is read beside `cfg`, so this toy world never reaches the real credentials/.
+# Red on master, which read the copy: "a config/secrets.json copy is not read: exit 1, 'registry
+# servers: 0 | secrets: 0 | projects: 1', copy lines ['!! config/secrets.json is a COPY, ...', ...]".
 reset_home()
 code, out, _ = case("secrets-copy", {"a": {}}, secrets_link="copy")
-said = [l for l in out.splitlines() if "COPY" in l or "Missing here" in l]
-check(len(said) == 2 and said[1].strip() == "Missing here: ADDED_SINCE",
-      "config/secrets.json a stale copy: %r (exit %r)" % (said, code))
+said = [l for l in out.splitlines() if "config/secrets.json" in l]
+head = [l for l in out.splitlines() if l.startswith("registry servers:")]
+check(code == 0 and head == ["registry servers: 0 | secrets: 1 | projects: 1"] and not said,
+      "a config/secrets.json copy is not read: exit %r, %r, copy lines %r" % (code, head[0] if head else None, said))
 
 # 16. A project field of the wrong type (lib.PROJECT_FIELDS) is that project's error, like a
 # missing project_path: one '!' line naming the field, nothing written for it, exit 1, and the

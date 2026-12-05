@@ -52,7 +52,6 @@ def world(tmp):
     with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
         json.dump({"TOY_SECRET": "toy-value"}, fh)
     os.chmod(os.path.join(root, "credentials", "secrets.json"), 0o600)
-    os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
     sandbox.installed_settings(home, root)
     return root, sandbox.bare_env(home, tmp), os.path.join(path, ".claude", "settings.local.json")
 

@@ -297,7 +297,6 @@ with open(os.path.join(cfg_dir, "projects", "toy.claude.json"), "w", encoding="u
 os.makedirs(os.path.join(root, "credentials"))
 with open(os.path.join(root, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
     json.dump({"TOY_TOKEN": "toy"}, fh)
-os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(cfg_dir, "secrets.json"))
 ENV = sandbox.bare_env(home, tmp)
 W_SETTINGS = os.path.join(home, ".claude", "settings.json")
 GATEWAY = os.path.join(cfg_dir, "gateway.json")

@@ -150,7 +150,6 @@ class World:
             write_json(os.path.join(cfg, "profile-defs", name + ".json"), d)
         os.makedirs(os.path.join(self.forge, "credentials"))
         write_json(os.path.join(self.forge, "credentials", "secrets.json"), {})
-        os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(cfg, "secrets.json"))
         sandbox.git(self.forge, "init", "-q")
         sandbox.git(self.forge, "add", "-A")
         sandbox.git(self.forge, "commit", "-q", "-m", "sandbox")

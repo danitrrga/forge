@@ -173,7 +173,6 @@ class World:
             write_json(os.path.join(cfg, "profile-defs", name + ".json"), d)
         os.makedirs(os.path.join(self.forge, "credentials"))
         write_json(os.path.join(self.forge, "credentials", "secrets.json"), {})
-        os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(cfg, "secrets.json"))
         sandbox.git(self.forge, "init", "-q")
         sandbox.git(self.forge, "add", "-A")
         sandbox.git(self.forge, "commit", "-q", "-m", "sandbox")
@@ -727,11 +726,14 @@ def case_l():
     # Control: before the fix this wrote the project file and then failed with `written, but forge sync plain --apply exits 1`.
     check("l: --on server:X whose registry entry names a missing secret is exit 2 and writes nothing",
           code == 2 and w.tree() == before, "exit %d, wrote: %s; %s%s" % (code, changed(before, w.tree()), out, err))
-    check("l: it names the secret variable and where secrets live", "NOPE_MISSING_SECRET" in err and "config/secrets.json" in err, err)
-    # The control of the check itself: with the secret there (a toy value), the same call goes through.
+    check("l: it names the secret variable and where secrets live", "NOPE_MISSING_SECRET" in err and "credentials/secrets.json" in err, err)
+    # The control of the check itself: with the secret there (a toy value), the same call goes through. The world has no
+    # config/secrets.json: configure and the generator read credentials/secrets.json directly. Red on master, which read only
+    # the link: the world's first sync stopped, "AssertionError: the world's first sync failed: ... !! config/secrets.json is
+    # missing, so no secret resolves.".
     write_json(os.path.join(w.forge, "credentials", "secrets.json"), {"NOPE_MISSING_SECRET": "toy-not-a-secret"})
     code, out, err = w.forge_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
-    check("l: with the secret in config/secrets.json the same call writes", code == 0 and "toy-sec" in w.proj("plain")["servers"], (code, out, err))
+    check("l: with the secret in credentials/secrets.json the same call writes", code == 0 and "toy-sec" in w.proj("plain")["servers"], (code, out, err))
     check("l: and no output carries the value", "toy-not-a-secret" not in out + err, "the secret's value was printed")
 
 

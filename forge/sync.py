@@ -8,7 +8,7 @@ It writes for Claude Code and Codex (Antigravity/Gemini support was removed).
 
 Source of truth:
   config/mcp-registry.json    -- one def per server, secret env as ${VAR}
-  config/secrets.json         -- the only place real tokens live (git-ignored)
+  credentials/secrets.json    -- the only place real tokens live (git-ignored)
   config/projects/*.claude.json -- which server/skill/plugin subset each project gets
 
 Targets written:
@@ -415,6 +415,6 @@ def _run(argv, rule):
         # Not "writes were skipped": a repaired foreign write (user-scope mcpServers) is written
         # and still exits 1 for that run.
         print("ABORTED: each '!' line above names a failure or a repair, and what it left unwritten. "
-              "Fix what they name -- config/secrets.json, a project or an unreadable file -- and rerun.")
+              "Fix what they name -- credentials/secrets.json, a project or an unreadable file -- and rerun.")
     else:
         print("OK." + ("" if ctx.apply else "  (dry-run — rerun with --apply after a clean Claude restart)"))

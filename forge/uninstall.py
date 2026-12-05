@@ -17,7 +17,7 @@ both only when nothing before them failed; `--integration N`, refused while N is
 N's claims and what N has by construction; a project NAME (`forge uninstall NAME`), refused unless the project is frozen or gone: what
 lies under its project_path and its part of ~/.claude.json. A dry-run unless --apply, and a dry-run writes
 nothing at all; --apply writes through lib (lib.may_write) under lib.lock, ~/.claude.json only when nobody
-wrote it since it was read. It never reads config/secrets.json or credentials/: it decides by digests.
+wrote it since it was read. It never reads credentials/: it decides by digests.
 An ownership record that cannot be read stops every scope (exit 1, the record stays for repair); no record at
 all is "only what forge makes by construction", and a whole uninstall that finds nothing says nothing is left
 (exit 0). `forge uninstall NAME` leaves what lies under another project's project_path inside NAME's. A link where a

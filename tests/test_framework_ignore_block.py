@@ -187,9 +187,9 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        with open(os.path.join(self.base, "secrets.json"), "w") as f:
+        os.makedirs(os.path.join(self.base, "credentials"))
+        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
             json.dump({"LINEAR_API_KEY": SECRET}, f)
-        os.symlink(os.path.join(self.base, "secrets.json"), os.path.join(self.cfg, "secrets.json"))
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
         self.names = set()

@@ -39,7 +39,7 @@ change), then with `--apply`, and restart the affected session.
 | Goal | Edit | Then run |
 |---|---|---|
 | Give a project an MCP server | add the server to `config/mcp-registry.json` if it is new, and list it in the project file under `servers` | `python3 bin/forge sync --apply NAME` |
-| Add or rotate a secret | `credentials/secrets.json` (git-ignored, the only place a real token lives; `config/secrets.json` links to it). The registry refers to it as `${VAR}` | `python3 bin/forge sync --apply --all` |
+| Add or rotate a secret | `credentials/secrets.json` (git-ignored, the only place a real token lives). The registry refers to it as `${VAR}` | `python3 bin/forge sync --apply --all` |
 | Keep a skill or a plugin in a project | add its name to the project's `skills_keep` or `plugins_keep` | `python3 bin/forge sync --apply NAME` |
 | Add a managed project | `python3 bin/forge new <path>`, which writes `config/projects/<name>.claude.json` | (`new` runs the sync for it) |
 | Add or edit a skill | `skills/<name>/SKILL.md` in forge; forge links it into `~/.claude/skills` | `python3 bin/forge sync --apply --all` |
