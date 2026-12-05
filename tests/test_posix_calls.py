@@ -14,12 +14,13 @@ script and an empty baseline, the real tree:
   ...
 """
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import sandbox  # noqa: E402
+
 SCRIPT = os.path.join(ROOT, "scripts", "dev", "posix_calls.py")
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -43,7 +44,7 @@ def env():
 
 
 def toy(files, baseline=None):
-    d = tempfile.mkdtemp(prefix="posix-calls-")
+    d = sandbox.mkdtemp("posix-calls-")
     for rel, text in files.items():
         p = os.path.join(d, *rel.split("/"))
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -87,13 +88,13 @@ def t_kinds():
             code, out = run(d, bl)
             check(code == 1 and ("forge/x.py:2: %s:" % kind) in out, "the lint finds %s in %r" % (kind, bad), out)
         finally:
-            shutil.rmtree(d, ignore_errors=True)
+            sandbox.rmtree(d)
         d, bl = toy({"forge/x.py": "x = 1\n" + good})
         try:
             code, out = run(d, bl)
             check(code == 0, "the lint passes the portable %r" % good, out)
         finally:
-            shutil.rmtree(d, ignore_errors=True)
+            sandbox.rmtree(d)
 
 
 def t_exempt():
@@ -104,7 +105,7 @@ def t_exempt():
         code, out = run(d, bl)
         check(code == 0, "the two sysutil modules and the test files are exempt", out)
     finally:
-        shutil.rmtree(d, ignore_errors=True)
+        sandbox.rmtree(d)
 
 
 def t_shebang():
@@ -114,7 +115,7 @@ def t_shebang():
         check(code == 1 and "bin/tool:2: fcntl:" in out and "bin/run.sh" not in out,
               "a Python file without .py is read by its shebang, a shell script is not", out)
     finally:
-        shutil.rmtree(d, ignore_errors=True)
+        sandbox.rmtree(d)
 
 
 def t_baseline():
@@ -133,14 +134,14 @@ def t_baseline():
         code, out = run(d, bl)
         check(code == 1 and "forge/other.py:2: pwd:" in out, "a new kind in a file the baseline does not list fails", out)
     finally:
-        shutil.rmtree(d, ignore_errors=True)
+        sandbox.rmtree(d)
     d, bl = toy({"forge/new.py": "x = 1\n"}, "forge/new.py fcntl 1\n")
     try:
         code, out = run(d, bl)
         check(code == 1 and "forge/new.py fcntl" in out and "lower" in out,
               "a baseline line with more sites than the tree fails: the baseline only shrinks", out)
     finally:
-        shutil.rmtree(d, ignore_errors=True)
+        sandbox.rmtree(d)
 
 
 def t_nothing():
@@ -149,7 +150,7 @@ def t_nothing():
         code, out = run(d, bl)
         check(code == 1 and "0 files" in out, "a tree with no Python file to look at fails", out)
     finally:
-        shutil.rmtree(d, ignore_errors=True)
+        sandbox.rmtree(d)
 
 
 def t_real_tree():
@@ -158,7 +159,7 @@ def t_real_tree():
         return
     code, out = run(ROOT, os.path.join(ROOT, "scripts", "dev", "posix_baseline.txt"))
     check(code == 0, "the real tree passes with its baseline: exit %d" % code, out)
-    empty = tempfile.mkdtemp(prefix="posix-calls-bl-")
+    empty = sandbox.mkdtemp("posix-calls-bl-")
     try:
         bl = os.path.join(empty, "none.txt")
         open(bl, "w").close()
@@ -166,7 +167,7 @@ def t_real_tree():
         check(code == 1 and "forge/lib.py:" in out and "plugins/fwx/lib/fwx/" in out,
               "the real tree without a baseline fails naming forge/lib.py and fwx's sites", out[:2000])
     finally:
-        shutil.rmtree(empty, ignore_errors=True)
+        sandbox.rmtree(empty)
 
 
 def main():
@@ -175,6 +176,7 @@ def main():
             t()
         except Exception as e:
             check(False, "%s raised %s: %s" % (t.__name__, type(e).__name__, e))
+    sandbox.cleanup()
     print("%d checks, %d FAIL" % (LOOKED[0], len(FAILS)))
     return 1 if FAILS or LOOKED[0] < 20 else 0
 
