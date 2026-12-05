@@ -3,7 +3,7 @@
 `with_permissions`, called from forge/sync.py), 3.6 U2a.
 
 For a project with `framework: true`, `forge sync` reads config/framework-permissions.json (schema 1: `allow` rows with
-`rule` and `roles`, `not_allowed`, `owner_only` prefixes; the old `only_daniel` is refused), lints it, and writes its `allow` rules into the project's
+`rule` and `roles`, `not_allowed`, `owner_only` prefixes; the old key of that list is refused), lints it, and writes its `allow` rules into the project's
 settings.local.json `permissions.allow` by the path the project's own permissions take (so the owned claims of
 forge/skills.py write them and take them out). It also writes `permissions.additionalDirectories` = the main checkout, so a
 session in a linked worktree may reach it (3.6 Appendix B).

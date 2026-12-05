@@ -825,13 +825,17 @@ _sleepy_git = lambda w: {"PATH": _fake_git(w, "sleep 15") + os.pathsep + os.envi
 _broken_git = lambda w: {"PATH": _fake_git(w, "exit 1") + os.pathsep + os.environ["PATH"]}
 
 
+_FAKE_GIT_LOCK = threading.Lock()  # the cases run on a thread pool: two rows with one body built one folder at once
+
+
 def _fake_git(w, body):
     d = os.path.join(w.outside, "fake-" + str(abs(hash(body))))
-    if not os.path.isdir(d):
-        os.makedirs(d)
-        with open(os.path.join(d, "git"), "w") as fh:
-            fh.write("#!/bin/sh\n%s\n" % body)
-        os.chmod(os.path.join(d, "git"), 0o755)
+    with _FAKE_GIT_LOCK:
+        if not os.path.isdir(d):
+            os.makedirs(d)
+            with open(os.path.join(d, "git"), "w") as fh:
+                fh.write("#!/bin/sh\n%s\n" % body)
+            os.chmod(os.path.join(d, "git"), 0o755)
     return d
 
 
