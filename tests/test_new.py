@@ -144,7 +144,7 @@ class World:
             doc["framework"]["plugin_source"] = {"source": "directory", "path": self.plugin}
             doc["skill_keep"]["common_plugins"] = ["common@mk"]
             doc["skill_keep"]["common_skills"] = ["toy-common"]  # a framework project must keep these (a_framework_made)
-            os.makedirs(os.path.join(self.home, ".claude", "skills", "toy-common"))
+            sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), "toy-common")
             # the plugins a project without plugins_keep has on: the user scope's (a project that names none inherits them)
             write_json(os.path.join(self.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@mk": True, "off@mk": False}})
         write_json(os.path.join(cfg, "forge.json"), doc)

@@ -104,7 +104,7 @@ class World:
             doc["framework"].pop("plugin_source", None)
         doc["skill_keep"]["common_plugins"] = ["common@mk"]
         doc["skill_keep"]["common_skills"] = ["toy-common"]  # case b: a project that gets plugins_keep also keeps these (DTC-155)
-        os.makedirs(os.path.join(self.home, ".claude", "skills", "toy-common"))
+        sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), "toy-common")
         write_json(os.path.join(cfg, "forge.json"), doc)
         write_json(os.path.join(self.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@mk": True, "off@mk": False}})
         for name in ("mcp-registry.json", "gateway.json"):

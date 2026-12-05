@@ -92,6 +92,15 @@ def git(cwd, *args):
                           env=dict(os.environ, **GIT_ENV), capture_output=True, text=True, check=True).stdout
 
 
+def make_skill(parent, name):
+    """The skill folder parent/name with a SKILL.md: a folder without one is no skill (forge/skills.py skill_dirs)."""
+    d = os.path.join(parent, name)
+    os.makedirs(d)
+    with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("---\nname: %s\ndescription: toy\n---\n" % name)
+    return d
+
+
 def mkdtemp(prefix):
     """A temp dir removed when the process ends however it ends (cleanup(), a normal exit, an uncaught exception,
     sys.exit, SIGTERM), unless FORGE_TEST_KEEP=1. SIGKILL and os._exit skip it: a caller that must os._exit calls

@@ -71,7 +71,7 @@ def off(prof):
 
 
 # The one global skill the machine has, so an `off` list is never empty by accident.
-os.makedirs(os.path.join(HOME, ".claude", "skills", "g1"))
+sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), "g1")
 
 R, SUB, SIB = os.path.join(TOY, "R"), os.path.join(TOY, "R", "sub"), os.path.join(TOY, "R", "sibling")
 SUB2 = os.path.join(TOY, "R", "sub2")    # its path starts with SUB's, yet neither contains the other

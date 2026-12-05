@@ -215,7 +215,7 @@ def keep_world(tmp):
         with open(os.path.join(root, "config", "projects", os.path.basename(f)), "w", encoding="utf-8") as fh:
             json.dump(prof, fh)
     for name in TOY_SKILLS:
-        os.makedirs(os.path.join(home, ".claude", "skills", name))
+        sandbox.make_skill(os.path.join(home, ".claude", "skills"), name)
     sandbox.installed_settings(home, root)
     return root, sandbox.bare_env(home, base)
 
@@ -333,13 +333,13 @@ def clash_world(tmp, name, projects, global_skills, frozen=()):
     ({project: [skill dirs in its .claude/skills]}), pointed at by lib.ROOT and lib.PROJECTS."""
     root = os.path.join(tmp, name)
     for s in global_skills:
-        os.makedirs(os.path.join(root, "skills", s))
+        sandbox.make_skill(os.path.join(root, "skills"), s)
     os.makedirs(os.path.join(root, "config", "projects"))
     for proj, skills in projects.items():
         path = os.path.join(root, "projects", proj)
         os.makedirs(path)
         for s in skills:
-            os.makedirs(os.path.join(path, ".claude", "skills", s))
+            sandbox.make_skill(os.path.join(path, ".claude", "skills"), s)
         prof = {"project": proj, "project_path": path}
         if proj in frozen:
             prof["frozen"] = True
@@ -352,7 +352,7 @@ def clashes(root, home_skills=()):
     (the real HOME is never read, and skills.global_skills' cache is cleared on both sides)."""
     home = os.path.join(root, "home")
     for s in home_skills:
-        os.makedirs(os.path.join(home, ".claude", "skills", s))
+        sandbox.make_skill(os.path.join(home, ".claude", "skills"), s)
     skills.global_skills.cache_clear()
     try:
         with toy(root, home):
@@ -1034,8 +1034,8 @@ def project_world(tmp):
         sandbox.git(paths[name], "init", "-q")
         with open(os.path.join(projects, name + ".claude.json"), "w") as fh:
             json.dump(dict(extra, project=name, project_path=paths[name]), fh)
-    os.makedirs(os.path.join(paths["clash"], ".claude", "skills", "gsd-fast"))
-    os.makedirs(os.path.join(root, "skills", "gsd-fast"))  # the global skill it clashes with: a copy_engine copy has no skills/
+    sandbox.make_skill(os.path.join(paths["clash"], ".claude", "skills"), "gsd-fast")
+    sandbox.make_skill(os.path.join(root, "skills"), "gsd-fast")  # the global skill it clashes with: a copy_engine copy has no skills/
     # The frozen project's stale file: a dry-run of an unfrozen one would want to rewrite it.
     with open(os.path.join(paths["frozen"], ".claude", "settings.local.json"), "w") as fh:
         json.dump({"env": {"STALE": "1"}}, fh)

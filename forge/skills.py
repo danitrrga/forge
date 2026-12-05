@@ -13,8 +13,10 @@ from forge import lib, mcp, owned
 
 
 def skill_dirs(path):
+    """The skills under `path`: the folders (or links to one) that hold a SKILL.md, dot folders left out. A folder with none
+    is no skill: Claude Code's own ~/.claude/skills/synced/ is a bucket of them."""
     return [d for d in os.listdir(path)
-            if os.path.isdir(os.path.join(path, d)) and not d.startswith('.')] \
+            if os.path.isfile(os.path.join(path, d, "SKILL.md")) and not d.startswith('.')] \
            if os.path.isdir(path) else []
 
 
