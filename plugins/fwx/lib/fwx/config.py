@@ -25,11 +25,6 @@ SCHEMA = 1
 FILE = os.path.join(".claude", "fwx.json")
 ROLES = ("orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem",
          "executor", "reviewer", "review-verifier", "security-reviewer", "skill-proposer", "runner")
-# A role the engine dropped: a generated file written before that (or from a config/forge.json that still seeds it) names it, and loads.
-# The six after `decisions` were reserved for phases that were never built: no agent file, no launch and no `fwx model` call named them;
-# `ui-walker` and `ui-verifier` went with the UI walk.
-RETIRED_ROLES = ("state", "decisions", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision",
-                 "ui-walker", "ui-verifier")
 SIZES = ("small", "normal", "big")
 ALIASES = ("sonnet", "opus", "haiku", "fable")  # a model is one of these, never a full id
 REPO_KEYS = ("checks", "checks_quick", "worktree_setup", "protected_paths", "default_branch")  # what a `repos` entry replaces
@@ -208,19 +203,12 @@ def _merge(base, over):
     return base
 
 
-def _drop_retired(cfg):
-    """The retired roles taken out of `models` and `limits.per_project`, so `ROLES` stays the one list of roles and a file
-    that has not been regenerated yet is not refused for naming one."""
-    limits = cfg.get("limits")
-    for table in (cfg.get("models"), limits.get("per_project") if isinstance(limits, dict) else None):
-        if isinstance(table, dict):
-            for r in RETIRED_ROLES:
-                table.pop(r, None)
-
-
-def _bad(path, what):
-    fix = ("run `forge sync --apply --all`, or edit the file by hand to the schema in README.md"
-           if path else "run `forge sync --apply --all`")
+def _bad(path, what, fix=None):
+    """A ConfigError naming the file, the defect and the fix. The default fix suits a defect forge's generator can repair by itself;
+    a caller passes `fix` where the defect comes from a source forge copies as it is."""
+    if fix is None:
+        fix = ("run `forge sync --apply --all`, or edit the file by hand to the schema in README.md"
+               if path else "run `forge sync --apply --all`")
     return ConfigError("%s: %s; %s" % (path or "configuration", what, fix))
 
 
@@ -236,7 +224,12 @@ def _validate(cfg, path):
         raise _bad(path, "models is not a table of roles")
     for role, sizes in models.items():
         if role not in ROLES:
-            raise _bad(path, "unknown role %r in models (roles: %s)" % (role, ", ".join(ROLES)))
+            # forge copies config/forge.json framework.models into this file as it is, so a role left there comes back at every sync
+            # and a hand edit here is overwritten at the next session start: the role goes out at its source.
+            raise _bad(path, "unknown role %r in models (roles: %s)" % (role, ", ".join(ROLES)),
+                       "remove the role from config/forge.json framework.models, then run `forge sync --apply --all` "
+                       "(a hand edit of a file forge generated is overwritten at the next session start; "
+                       "edit this file by hand only if you wrote it yourself)")
         if not isinstance(sizes, dict):
             raise _bad(path, "models.%s is not a table of sizes (%s)" % (role, ", ".join(SIZES)))
         for size, name in sizes.items():
@@ -303,7 +296,6 @@ def load(cwd=None, quiet=False):
             sys.stderr.write("fwx: no %s at %s; using defaults\n" % (FILE.replace(os.sep, "/"), path))
     else:
         _merge(cfg, data)
-        _drop_retired(cfg)
         source = path
     _validate(cfg, source)
     _check_setup(cfg, source)

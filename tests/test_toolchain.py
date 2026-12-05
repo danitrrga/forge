@@ -38,7 +38,7 @@ that differs ignored "pin installed, another version active = (exit, level, inst
 5. The `toolchain` row of forge doctor: the check without --fix, how many it looked at, the fix named.
 
 The suite never reads a checkout's config/forge.json: `toy_settings` points lib.SETTINGS at the fixture's file
-(with `agent_browser` as the case says, which a tool's `when` reads). No config/toolchain.json is a SKIP
+(with `hindsight` as the case says, which a tool's `when` reads). No config/toolchain.json is a SKIP
 `NOT RUN, NOT ARMED` (`no_file_cases`), and a `when` that is not an `integration` is a manifest error
 (`removed_when_cases`; the condition on a GSD default is gone): the red of both is in their docstrings.
 """
@@ -301,9 +301,9 @@ def removed_when_cases(tmp):
     for on, level in ((True, "PASS"), (False, "SKIP")):
         base = os.path.join(tmp, "kept%d" % on)
         os.makedirs(base)
-        restore = toy_settings(base, agent_browser=on)
+        restore = toy_settings(base, hindsight=on)
         try:
-            w = World(os.path.join(base, "world"), dict(DOC, tools=DOC["tools"] + [dict(GRAPH, when={"integration": "agent_browser"})]),
+            w = World(os.path.join(base, "world"), dict(DOC, tools=DOC["tools"] + [dict(GRAPH, when={"integration": "hindsight"})]),
                       dict(ALL_TOOLS, **{"pipx:graphifyy": "0.9.93"}), ALL_PIP)
             code, lines = w.run("toolchain")
         finally:
@@ -311,12 +311,12 @@ def removed_when_cases(tmp):
         want("an integration `when`, integration on=%s = (exit, level)" % on, (code, levels(lines).get("pipx:graphifyy") or line_of(lines, "pipx:graphifyy")[:4]), (0, level))
 
 
-AB ={"name": "aqua:toy-org/toy-browser", "version": "0.1.0", "why": "w", "when": {"integration": "agent_browser"}}
+AB ={"name": "aqua:toy-org/toy-browser", "version": "0.1.0", "why": "w", "when": {"integration": "hindsight"}}
 DOC_AB = {"tools": DOC["tools"] + [AB], "pip": DOC["pip"]}
 
 
 def integration_when_cases(tmp):
-    """2.2 U5a: a tool with `when: {"integration": "agent_browser"}` is asked for, written to mise's file and installed
+    """2.2 U5a: a tool with `when: {"integration": "hindsight"}` is asked for, written to mise's file and installed
     only while that integration is on in config/forge.json; off, it is a SKIP `NOT RUN, NOT ARMED`, never in the file,
     never installed. Seen failing against the base (`_entry_error` knew only gsd_default, so the manifest was refused and
     every case read a FAIL `toolchain`), 10 of the suite's cases red: "integration when, off: exit 0, a SKIP that says
@@ -330,7 +330,7 @@ def integration_when_cases(tmp):
         n[0] += 1
         base = os.path.join(tmp, "iw%d" % n[0])
         os.makedirs(base)
-        restore = toy_settings(base, agent_browser=integrations_on)
+        restore = toy_settings(base, hindsight=integrations_on)
         try:
             w = World(os.path.join(base, "world"), doc, dict(ALL_TOOLS, **(tool_have or {})), ALL_PIP, **k)
             code, lines = w.run(*argv, only_row=only_row)
@@ -342,7 +342,7 @@ def integration_when_cases(tmp):
     w, code, lines = run(DOC_AB, False, "toolchain")
     got = line_of(lines, name)
     want("integration when, off: exit 0, a SKIP that says NOT RUN, NOT ARMED and names the integration",
-         (code, got.startswith("SKIP"), "NOT RUN, NOT ARMED" in got, "agent_browser" in got), (0, True, True, True))
+         (code, got.startswith("SKIP"), "NOT RUN, NOT ARMED" in got, "hindsight" in got), (0, True, True, True))
     want("integration when, off: the rest passes and mise's file lacks the tool",
          (levels(lines), "toy-browser" in (w.read(w.mise_file) or "")), (ALL, False))
     w, code, lines = run(DOC_AB, False, "toolchain", "--fix")
@@ -365,7 +365,7 @@ def integration_when_cases(tmp):
 
     # a `when` that names no integration, or both kinds at once, is a manifest error, named
     for bad in ({"integration": "nosuch"}, {"integration": ""}, {"integration": 5},
-                {"integration": "agent_browser", "gsd_default": "a"}):
+                {"integration": "hindsight", "gsd_default": "a"}):
         w, code, lines = run(dict(DOC_AB, tools=DOC["tools"] + [dict(AB, when=bad)]), True, "toolchain")
         want("integration when: a bad when %r = (exit, a FAIL naming `when`)" % (bad,),
              (code, any(l.startswith("FAIL") and "when" in l for l in lines)), (1, True))
@@ -599,13 +599,13 @@ def row_cases(tmp):
     want("row, mise ls fails = (exit, level)", (code, lines[0][:4]), (1, "FAIL"))
 
 
-def toy_settings(tmp, agent_browser=False):
+def toy_settings(tmp, hindsight=False):
     """Points lib.SETTINGS at a toy forge.json under `tmp`, whatever the checkout holds, and returns what
     restores the real path and the settings cache. The toy file is the fixture's with the integration
-    `agent_browser` set to `agent_browser`: a tool whose `when` names it is then asked for or a SKIP."""
+    `hindsight` switched by `hindsight`: a tool whose `when` names it is then asked for or a SKIP."""
     with open(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge.json"), encoding="utf-8") as fh:
         doc = json.load(fh)
-    doc["integrations"]["agent_browser"] = agent_browser
+    doc["integrations"]["hindsight"] = hindsight
     real = lib.SETTINGS
     lib.SETTINGS = os.path.join(tmp, "forge.json")
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
@@ -624,7 +624,7 @@ def no_file_cases(tmp):
     every integration of the fixture on): "row, no file = (exit, one line) = (1, 1), want (0, 1)"."""
     base = os.path.join(tmp, "no-file")
     os.makedirs(base, exist_ok=True)
-    restore = toy_settings(base, agent_browser=True)
+    restore = toy_settings(base, hindsight=True)
     try:
         w = World(os.path.join(tmp, "no-file-world"), None, ALL_TOOLS, ALL_PIP)
         code, out = w.run("doctor", only_row="toolchain")

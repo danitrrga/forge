@@ -227,14 +227,11 @@ for want in (True, False):
     r2 = toy({"factory": {"ui_bugs": want}})
     d = discuss.build(load(r2), cwd=r2, now=NOW)
     s.eq("factory_ui_bugs ignored the configuration (set %s)" % want, d["factory_ui_bugs"], want)
-r2 = toy({"models": {"researcher": {"small": "haiku", "normal": "opus"}, "demo": {"normal": "opus"},
-                     "decisions": {"small": "fable"}}, "project": {"linear_project": "toy-project", "ui": True,
+r2 = toy({"models": {"researcher": {"small": "haiku", "normal": "opus"}, "demo": {"normal": "opus"}}, "project": {"linear_project": "toy-project", "ui": True,
                                                                     "verdict_command": "make verdict"},
           "paths": {"verdict": "/tool/design.py"}})
 d = discuss.build(load(r2), cwd=r2, now=NOW)
-# The retired `decisions` role (still in a file forge wrote before) is not in the block: no agent runs under it. Seen red on master:
-#   FAIL: models: each role's size from config.model, and no retired `decisions`: got {..., 'decisions': {'small': 'fable'}}
-s.eq("models: each role's size from config.model, and no retired `decisions`", d["models"],
+s.eq("models: each role's size from config.model", d["models"],
      {"researcher": {"small": "haiku", "normal": "opus"}, "demo": {"normal": "opus"}})
 s.eq("ui, verdict_command, verdict_tool follow the configuration", (d["ui"], d["verdict_command"], d["verdict_tool"]),
      (True, "make verdict", "/tool/design.py"))

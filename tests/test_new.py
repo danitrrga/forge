@@ -577,15 +577,15 @@ def a_framework(w):
     return bad
 
 
-UNARMED = ("protected_paths", "checks_quick", "app_run")  # what cannot be known without looking at the project (3.6)
+UNARMED = ("protected_paths", "checks_quick")  # what cannot be known without looking at the project (3.6)
 HANDOFF_START = "# Finish setting up demo for the agent framework"
 NODE = read_json(os.path.join(sandbox.FORGE, "examples", "stacks", "node", "stack.json"))
 
 
 def a_framework_made(w):
     """4.4 U8. `--framework` writes `framework: true`, `factory: "off"`, the stack's `checks` and its plugins as `plugins_keep` (the
-    plugin is turned on through plugins_keep), and leaves protected_paths, checks_quick and app_run out. After the sync, `forge doctor demo`
-    runs and says `NOT RUN, NOT ARMED` for those three; a handover document that names them is printed (and written nowhere); the last
+    plugin is turned on through plugins_keep), and leaves protected_paths and checks_quick out. After the sync, `forge doctor demo`
+    runs and says `NOT RUN, NOT ARMED` for those two; a handover document that names them is printed (and written nowhere); the last
     line says how to open a session. Without --framework none of the handover is printed. The dry-run writes nothing."""
     bad = []
     before = w.fingerprint()
@@ -617,12 +617,16 @@ def a_framework_made(w):
     for key in UNARMED:
         if key not in handoff:
             bad.append("handoff misses %s" % key)
+    # app_run is no field any more (the UI walk that read it is deleted): the handover neither asks for it nor mentions a screen to start.
+    # Seen failing on master: "handoff still names app_run".
+    if "app_run" in handoff:
+        bad.append("handoff still names app_run")
     if w.project("demo") not in handoff or " ".join(NODE["checks"]) not in handoff:
         bad.append("the handover does not name the project's folder or the stack's checks")
     row = [l for l in out.splitlines() if l.startswith(("SKIP", "PASS", "FAIL", "WARN")) and "framework fields" in l]
-    if len(row) != 1 or "NOT RUN, NOT ARMED" not in row[0] or any(k not in row[0] for k in UNARMED[:2]) or "app_run" in row[0]:
+    if len(row) != 1 or "NOT RUN, NOT ARMED" not in row[0] or any(k not in row[0] for k in UNARMED) or "app_run" in row[0]:
         bad.append("forge doctor demo: want one `framework fields` row, NOT RUN, NOT ARMED, naming protected_paths and checks_quick "
-                   "and not app_run (the project has no screen): %s" % row)
+                   "and not app_run: %s" % row)
     if out.find("SUMMARY:") == -1 or not out.rstrip().splitlines()[-1].startswith("open a new session in the folder"):
         bad.append("the last line is not `open a new session in the folder ...`: %s" % tail(out, 2))
     elif out.find("SUMMARY:") > out.find(HANDOFF_START) >= 0:
@@ -671,8 +675,10 @@ def a_framework_checks(w):
 
 
 def a_framework_fields(w):
-    """The `framework fields` row can PASS: with protected_paths and checks_quick set it is a PASS for a project without a screen
-    (app_run is not asked of it), and with `ui: true` it is NOT ARMED until app_run is set too."""
+    """The `framework fields` row can PASS: with protected_paths and checks_quick set it is a PASS, for a project with a screen too
+    (`ui: true`; the UI walk that asked it for app_run is deleted). Seen failing on master: "framework fields, a project with ui true and
+    the two fields set: want PASS, got ['SKIP ... NOT RUN, NOT ARMED ...; unset: screen: app_run ...']". Control: with checks_quick unset
+    the same project is NOT ARMED naming checks_quick, so the PASS can fail."""
     bad = []
     row = lambda name: [l for l in w.forge("doctor", name)[1].splitlines() if "framework fields" in l and l[:4] in ("SKIP", "PASS", "FAIL", "WARN")]
     for name, extra in (("shut", []), ("screen", ["--ui"])):
@@ -688,14 +694,14 @@ def a_framework_fields(w):
     if len(got) != 1 or not got[0].startswith("PASS"):
         bad.append("framework fields, a project without a screen and two fields set: want PASS, got %s" % got)
     got = row("screen")
-    if len(got) != 1 or not got[0].startswith("SKIP") or "app_run" not in got[0]:
-        bad.append("framework fields, a project with ui true and no app_run: want NOT RUN, NOT ARMED naming app_run, got %s" % got)
+    if len(got) != 1 or not got[0].startswith("PASS") or "app_run" in got[0]:
+        bad.append("framework fields, a project with ui true and the two fields set: want PASS, got %s" % got)
     pf = read_json(path % "screen")
-    pf["app_run"] = {"up": "true", "run": "", "down": "true", "url": "http://192.0.2.1:1"}
+    pf["checks_quick"] = []
     write_json(path % "screen", pf)
     got = row("screen")
-    if len(got) != 1 or not got[0].startswith("PASS"):
-        bad.append("framework fields, all three set: want PASS, got %s" % got)
+    if len(got) != 1 or not got[0].startswith("SKIP") or "checks_quick" not in got[0]:
+        bad.append("control: framework fields, a project with ui true and checks_quick unset: want NOT RUN, NOT ARMED naming checks_quick, got %s" % got)
     return bad
 
 
