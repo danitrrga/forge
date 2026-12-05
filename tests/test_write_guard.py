@@ -188,7 +188,7 @@ def main():
     os.makedirs(os.path.join(home, ".claude", "skills"))
     for d in sorted(glob.glob(os.path.join(copy, "skills", "*", ""))):  # the mirror relink_skills.py keeps
         os.symlink(d.rstrip("/"), os.path.join(home, ".claude", "skills", os.path.basename(d.rstrip("/"))))
-    os.makedirs(os.path.join(home, ".claude", "skills", "omarchy"))  # standalone there, not in forge
+    sandbox.make_skill(os.path.join(home, ".claude", "skills"), "omarchy")  # standalone there, not in forge
     os.makedirs(os.path.join(other, "bin"))
     open(os.path.join(other, "bin", "forge"), "w").close()
     sandbox.stub_systemctl(stub, log)

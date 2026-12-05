@@ -154,7 +154,7 @@ def world(tmp, name, projects, tables=None, gsd=True, forge_json=None, real=Fals
         with open(os.path.join(root, "config", "projects", fn), "w", encoding="utf-8") as fh:
             json.dump(prof, fh)
     for skill in (os.listdir(os.path.join(sandbox.FORGE, "skills")) + ["omarchy"]) if real else TOY_SKILLS:
-        os.makedirs(os.path.join(home, ".claude", "skills", skill))
+        sandbox.make_skill(os.path.join(home, ".claude", "skills"), skill)  # a skill holds a SKILL.md
     sandbox.installed_settings(home, root)
     return root, sandbox.bare_env(home, base)
 
@@ -397,9 +397,25 @@ def main():
     want("plugins_keep, no skills_keep: an opted-out skill is not written", skills_or_none(PK), ["toy-common"])
     want("plugins_keep []: no skills_keep written", skills_or_none(EMPTY), None)
 
+    # A skill is a folder with a SKILL.md and a dot folder is none (skills.skill_dirs), as for `forge config`
+    # (configure.kept / installed_skills): a table naming a bare folder or a dot folder is refused as a missing skill.
+    # Seen failing on 1985429 (installed_skills still counted every folder): "a bare folder and a dot folder
+    # in common_skills: --check = (1, False), want (1, True)" (exit 1 is only "would change": no refusal line).
+    root, env = world(tmp, "bare-folder", {PLAIN_FILE: trimmed(skills_keep=["defuddle"]), **OPT_OUT_PROJECTS},
+                      lambda sk: sk["common_skills"].extend(["bare-dir", ".dot-skill"]))
+    for bare, md in (("bare-dir", False), (".dot-skill", True)):
+        os.makedirs(os.path.join(env["HOME"], ".claude", "skills", bare), exist_ok=True)
+        if md:
+            with open(os.path.join(env["HOME"], ".claude", "skills", bare, "SKILL.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\nname: x\n---\n")
+    code, lines = run_full(root, env, "--check")
+    want("a bare folder and a dot folder in common_skills: --check",
+         (code, any("COMMON_SKILLS -> bare-dir" in l for l in lines) and any("COMMON_SKILLS -> .dot-skill" in l for l in lines)),
+         (1, True))
+
     for msg in failures:
         print("FAIL", msg)
-    print("%d failure(s) over 14 worlds" % len(failures))
+    print("%d failure(s) over 15 worlds" % len(failures))
     sandbox.cleanup(failures)
     sys.exit(1 if failures else 0)
 

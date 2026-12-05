@@ -135,7 +135,7 @@ def profile_cases():
     tp.write_json(os.path.join(home, ".claude.json"), {"projects": {}, "mcpServers": {}})
     multi = w.pp("multi")
     tp.write_json(os.path.join(multi, ".claude", "settings.local.json"), {"skillOverrides": {"toy-b": "off"}, "enabledPlugins": {"p-other@m": True}})
-    os.makedirs(os.path.join(multi, ".claude", "skills", "own-skill"))
+    sandbox.make_skill(os.path.join(multi, ".claude", "skills"), "own-skill")
     sandbox.git(multi, "add", "-A")
     sandbox.git(multi, "commit", "-q", "--allow-empty", "-m", "c")
     tree = os.path.join(w.root, "linked")

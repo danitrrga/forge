@@ -38,7 +38,7 @@ import shlex
 import sys
 import time
 
-from forge import lib, mcp, profiles, render, selector, suggest
+from forge import lib, mcp, profiles, render, selector, skills, suggest
 
 TYPES = ("skill", "set", "server", "option")
 ORDER = ("set", "skill", "server", "option")  # the order the flags are applied in: a set goes before the skills that were taken from it
@@ -95,9 +95,8 @@ def _skill_keep():
 
 
 def installed_skills():
-    """The global skills a project could keep: the folders of ~/.claude/skills (what sync_skill_keep.py calls installed)."""
-    root = os.path.join(lib.HOME, ".claude", "skills")
-    return {d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))} if os.path.isdir(root) else set()
+    """The global skills a project could keep: the skills of ~/.claude/skills (a folder with a SKILL.md, skills.skill_dirs)."""
+    return set(skills.skill_dirs(os.path.join(lib.HOME, ".claude", "skills")))
 
 
 def origins(name, prof, sk):

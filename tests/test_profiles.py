@@ -132,7 +132,7 @@ class World:
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new))
         for s in skills:
-            os.makedirs(os.path.join(self.home, ".claude", "skills", s))
+            sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), s)
         cfg = os.path.join(self.forge, "config")
         doc = read_json(os.path.join(cfg, "forge.json"))
         doc["integrations"] = {}
