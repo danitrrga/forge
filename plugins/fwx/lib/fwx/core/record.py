@@ -10,8 +10,8 @@ A record is a comment by a collaborator (OWNER, MEMBER, COLLABORATOR) holding MA
      "fallback": "<why Opus plus Sonnet stand for a two-family council>"}
 
 What a severity owes (record_problems): an author with a model and a session; every reviewer of a session of its own (not the
-author's, not another reviewer's, compared without surrounding spaces), of a known family, who read every file GitHub shows
-a patch for (a binary file has none and is not owed); not every reviewer of the author's own model. `version` is the integer 1
+author's, not another reviewer's, compared without surrounding spaces), of a known family, who read every changed file (one GitHub
+shows no patch for included); not every reviewer of the author's own model. `version` is the integer 1
 (not `true`), and `reviewers` and `findings`, when present, are lists. Medium: one reviewer. High: two models of two families, or one Claude Opus and one Claude
 Sonnet with `fallback` said; a Claude Haiku seat never counts toward a council. Critical: the same plus one reviewer with the
 security lens whose model is neither Haiku nor the author's. Every finding that is not a nit has a
@@ -102,14 +102,9 @@ def parse_records(comments):
 
 
 def owed(files):
-    """The paths a reviewer must have read: GitHub's file list ({filename, patch}) keeps those with a patch; a plain path is owed."""
-    out = []
-    for f in files:
-        if isinstance(f, str):
-            out.append(f)
-        elif f.get("patch"):
-            out.append(f.get("filename") or f.get("path"))
-    return out
+    """The paths a reviewer must have read: every changed file, a plain path or GitHub's {filename, patch}. A file GitHub shows no
+    patch for (binary, or cut as too large) is owed too: a reviewer opens it, or the record cannot say it was read."""
+    return [f if isinstance(f, str) else (f.get("filename") or f.get("path")) for f in files]
 
 
 def _council(revs, sev, fallback):
