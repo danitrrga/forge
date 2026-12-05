@@ -111,23 +111,30 @@ def _norm(path):
     return path[2:] if path.startswith("./") else path
 
 
-def commands(checks):
-    """The non-blank commands of a list of checks (strings, or dicts with a `command`), stripped: the commands the gate runs
-    (`evidence.plan_checks` reads its recipe through this), so what is watched is what is run."""
+def raw_commands(checks):
+    """The commands of a list of checks (strings, or dicts with a `command`) that are not blank, as written: a command is
+    segmented as it was typed (a trailing backslash-space is an escaped space, and stripping it would leave a dangling backslash that
+    shlex refuses). Anything but an iterable of checks raises, as it always has."""
     out = []
-    for check in checks or []:
+    for check in checks:
         command = check.get("command") if isinstance(check, dict) else check
         if not isinstance(command, str):
             raise ValueError("a check is a command or a dict with a command, got %r" % (check,))
         if command.strip():
-            out.append(command.strip())
+            out.append(command)
     return out
+
+
+def commands(checks):
+    """The commands the gate runs: the non-blank commands of the checks, stripped (`evidence.plan_checks` reads its recipe through
+    this). `trusted_edits` reads the same commands through `raw_commands`, so what is watched is what is run."""
+    return [c.strip() for c in raw_commands(checks or [])]
 
 
 def _commands(checks):
     if checks is None:
         return ["npm run %s" % name for name in DEFAULT_CHECKS]
-    return commands(checks)
+    return raw_commands(checks)
 
 
 def _touched(changed_files):
@@ -240,7 +247,7 @@ def trusted_edits(changed_files, checks, package_json=None, setup=(), manifest=N
     """Why this PR edits what its checks trust, one reason each; empty when it doesn't. `setup` and `manifest` are in the module's
     docstring: without a setup they change nothing."""
     touched, patch = _touched(changed_files)
-    commands = _commands(checks)
+    recipe = _commands(checks)
     reasons = []
     if RECIPE_PATH in touched:
         reasons.append("The pull request edits the recipe its checks come from: %s." % RECIPE_PATH)
@@ -248,14 +255,14 @@ def trusted_edits(changed_files, checks, package_json=None, setup=(), manifest=N
     if workflows:
         reasons.append("The pull request edits CI workflows (%s)." % _list(workflows))
 
-    scan = list(commands)
-    if PACKAGE_JSON in touched and any(RUNS_SCRIPT.search(c) for c in commands):
+    scan = list(recipe)
+    if PACKAGE_JSON in touched and any(RUNS_SCRIPT.search(c) for c in recipe):
         if package_json is not None:
             base, head = scripts_of(package_json[0]), scripts_of(package_json[1])
             if base is None or head is None:
                 reasons.append("The pull request edits package.json, and its scripts couldn't be compared with the base branch's.")
             else:
-                used = used_scripts(commands, base, head)
+                used = used_scripts(recipe, base, head)
                 changed = [n for n in used if base.get(n) != head.get(n)]
                 scan += [v[n] for n in used for v in (base, head) if n in v]
                 if changed:
@@ -265,7 +272,7 @@ def trusted_edits(changed_files, checks, package_json=None, setup=(), manifest=N
             reasons.append("The pull request edits package.json, and its scripts couldn't be compared with the base branch's.")
         else:
             seen, changed = _patch_view(patch)
-            used, queue = set(), list(commands)
+            used, queue = set(), list(recipe)
             while queue:
                 for m in RUNS_SCRIPT.finditer(queue.pop()):
                     if m.group(1) in seen and m.group(1) not in used:

@@ -391,7 +391,7 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
             setup = cfg["project"]["worktree_setup"]
             # With no project.checks (or only blank ones) the gate runs the package.json scripts (evidence.plan_checks); None is trusted's mode for that recipe,
             # which reads the scripts at both ends, so a script the part deletes from the recipe still counts.
-            recipe = trusted.commands(cfg["project"]["checks"]) or None
+            recipe = trusted.raw_commands(cfg["project"]["checks"] or []) or None
             package_json = (_show(top, base, trusted.PACKAGE_JSON), _show(top, "HEAD", trusted.PACKAGE_JSON))
             manifest = package_json if setup else None
             result["trusted"] = trusted.trusted_edits(changed, recipe, package_json=package_json, setup=setup, manifest=manifest)

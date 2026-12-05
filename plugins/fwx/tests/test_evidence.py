@@ -54,6 +54,10 @@ s.eq("project_commands: stripped, blanks dropped, dicts read",
 s.eq("project_commands: none is empty", evidence.project_commands(None), [])
 s.eq("project_commands is what plan_checks takes from a root with no package.json",
      evidence.project_commands([" x "]), plan([" x "], os.devnull))
+# ...and it never falls back to a root's package.json, which plan_checks does for an empty or blank recipe (the fallback is hit here)
+withpkg = repo({"package.json": pkg(lint="eslint", test="vitest")})
+s.ok("plan_checks with a blank recipe falls back to package.json", plan(["  "], withpkg) == ["npm run test", "npm run lint"], "got %r" % plan(["  "], withpkg))
+s.eq("project_commands of a blank or empty recipe does not", [evidence.project_commands(["  "]), evidence.project_commands([])], [[], []])
 only_dev = pkg(dev="next dev")
 two = pkg(lint="eslint", test="vitest", dev="next dev")
 
