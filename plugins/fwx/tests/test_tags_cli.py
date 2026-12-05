@@ -146,7 +146,7 @@ code, out, err = run_inproc("record", "--post", "--pr", "7", good, "--base", "ma
 # a newest one that already says the same is left alone
 s.eq("record --post posts a new comment when an older record is there", (code, [c[0] for c in calls if c[0] != "pages"]), (0, ["POST"]))
 calls.clear()
-existing.append({"id": 10, "body": record.render(rec)})
+existing.append({"id": 10, "body": record.render(rec), "author_association": "MEMBER"})
 code, out, err = run_inproc("record", "--post", "--pr", "7", good, "--base", "master")
 s.eq("record --post leaves the newest record alone when it is the same", (code, [c[0] for c in calls if c[0] != "pages"], out.strip()),
      (0, [], "record valid; comment unchanged on #7"))
@@ -207,5 +207,14 @@ helpers.git(setup_repo, "add", "-A")
 helpers.git(setup_repo, "commit", "-qm", "npmrc")
 r = helpers.fwx(setup_repo, "tags", "check", "--base", "master")
 s.ok("with worktree_setup npm ci, an .npmrc edit is critical area:gate", r.stdout.startswith("critical [area:gate"), repr(first(r)))
+
+# round 3: --post reads marked comments as judge does, collaborators only: a newest marked comment by anyone else, even with this
+# very body, is no record, so the record is posted. Red on e85eef3:
+#   FAIL: record --post ignores a non-collaborator's copy: got (0, []), want (0, ['POST'])
+gh.pages, gh.api = fake_pages, fake_api
+existing[:] = [{"id": 11, "body": record.render(rec), "author_association": "NONE"}]
+calls.clear()
+code, out, err = run_inproc("record", "--post", "--pr", "7", good, "--base", "master")
+s.eq("record --post ignores a non-collaborator's copy", (code, [c[0] for c in calls if c[0] != "pages"]), (0, ["POST"]))
 
 s.done()

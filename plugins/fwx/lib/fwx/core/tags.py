@@ -32,7 +32,7 @@ SEVERITIES = ("low", "medium", "high", "critical")
 FILE = ".github/tags.json"
 DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))),
                        "data", "tags.default.json")
-GATE_PATHS = ["**/" + FILE, "**/.github/workflows/**", "**/.github/scripts/**", "**/.claude/fwx.json"]
+GATE_PATHS = ["**/" + FILE, "**/.github/workflows/**", "**/.github/actions/**", "**/.github/scripts/**", "**/.claude/fwx.json"]
 # Tags fwx itself gives, at least at these floors whatever the catalogue says.
 BUILTIN = {"area:gate": "critical", "area:hooks": "critical", "area:secrets": "critical", "area:protected": "critical",
            "surface:ui": "medium"}
@@ -58,7 +58,7 @@ def validate(data, where):
     for k in data:
         if k not in TOP_KEYS:
             bad(k, "unknown field (known: %s)" % ", ".join(TOP_KEYS))
-    if data.get("schema") != 1:
+    if type(data.get("schema")) is not int or data["schema"] != 1:
         bad("schema", "is %r, want 1" % data.get("schema"))
     if data.get("unmatched") not in SEVERITIES:
         bad("unmatched", "is %r, not one of %s" % (data.get("unmatched"), "|".join(SEVERITIES)))

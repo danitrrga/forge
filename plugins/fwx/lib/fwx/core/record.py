@@ -36,7 +36,8 @@ HUMAN = ("OWNER", "MEMBER", "COLLABORATOR")
 FINDING_SEVERITIES = ("blocker", "should", "nit")
 DISPOSITIONS = ("fix", "consider", "dismiss")
 _TIERS = "opus|sonnet|haiku|fable"
-_DATE = r"(?:[-@]\d{4}-?\d{2}-?\d{2}|-\d{4}|-\d{2}-\d{2}|-latest|-preview(?:-[\d-]+)?|-exp(?:-[\d-]+)?)*"
+_DATE = r"(?:[-@]\d{4}-?\d{2}-?\d{2}|-\d{4}|-\d{2}-\d{2}|-latest|-preview(?:-[\d-]+)?|-exp(?:-[\d-]+)?|-thinking)*"
+_CONTEXT = re.compile(r"\[\d+[km]\]\Z")  # a context-window suffix (`[1m]`): the same model
 # (pattern over the whole lower-case id, provider, family, the group that names the tier). One row per kind of id.
 MODELS = [
     (r"(%s)" % _TIERS, "anthropic", "claude", 1),
@@ -57,7 +58,7 @@ def model_id(model):
     """(provider, family, tier) of a model id or alias, or None for one no row of MODELS reads (or not a string)."""
     if not isinstance(model, str):
         return None
-    m = model.strip().lower()
+    m = _CONTEXT.sub("", model.strip().lower())
     for rx, prov, fam, grp in _MODELS:
         hit = rx.match(m)
         if hit:
@@ -141,6 +142,9 @@ def record_problems(rec, severity, head, files):
     author = rec.get("author") if isinstance(rec.get("author"), dict) else {}
     if not all(isinstance(author.get(k), str) and author[k].strip() for k in ("model", "session")):
         out.append("the author's model and session are missing: who wrote the change cannot be told from its reviewers")
+    elif model_id(author["model"]) is None:
+        out.append("the author's model %r is no model fwx can read (core.record.MODELS): its reviewers cannot be told apart from it"
+                   % author["model"])
     raw = rec.get("reviewers", [])
     if not isinstance(raw, list):
         out.append("reviewers is not a list")
@@ -197,7 +201,7 @@ def record_problems(rec, severity, head, files):
             out.append("finding %s: disposition %r is not one of %s" % (fid, disp, "/".join(DISPOSITIONS)))
         elif sev == "blocker" and disp == "consider":
             out.append("finding %s: a blocker is never consider" % fid)
-        elif disp == "dismiss" and not str(f.get("why") or "").strip():
+        elif disp == "dismiss" and not (isinstance(f.get("why"), str) and f["why"].strip()):
             out.append("finding %s: dismissed with no why" % fid)
         elif sev == "blocker" and disp == "fix" and f.get("rechecked_at") != head:
             out.append("finding %s: a fixed blocker not re-checked at %s" % (fid, head[:7]))

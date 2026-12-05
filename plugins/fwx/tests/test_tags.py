@@ -237,4 +237,15 @@ custom = tags.validate({"schema": 1, "unmatched": "low", "tags": {}}, "empty")
 for path in (".CLAUDE/fwx.json", ".GITHUB/workflows/ci.yml", ".github/TAGS.json", "sub/.github/scripts/gate.py"):
     s.eq("an empty catalogue: the gate path %s is critical" % path, tags.classify([path], custom)["severity"], "critical")
 
+# round 3: schema true is not 1, and composite actions are gate files. Red on e85eef3:
+#   FAIL: schema true is refused naming schema   (validate accepted it)
+#   FAIL: an empty catalogue: the gate path .github/actions/setup/action.yml is critical: got 'low', want 'critical'
+try:
+    tags.validate(dict(CAT, schema=True), "x.json")
+    s.ok("schema true is refused naming schema", False)
+except tags.TagsError as e:
+    s.ok("schema true is refused naming schema", "x.json: schema" in str(e), str(e))
+for path in (".github/actions/setup/action.yml", "sub/.GITHUB/actions/x/action.yaml"):
+    s.eq("an empty catalogue: the gate path %s is critical" % path, tags.classify([path], custom)["severity"], "critical")
+
 s.done()

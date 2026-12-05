@@ -232,4 +232,26 @@ fails("findings false", rec(findings=False), "medium", "findings is not a list")
 fails("reviewers false", rec(reviewers=False), "medium", "reviewers is not a list")
 fails("severity not a string", rec(severity=["high"]), "medium", "the record says")
 
+# round 3 (Gemini 4 Neon's pass 2 on e85eef3): an author model the parser cannot read is a refusal, as a reviewer's is; the real
+# ids with a context suffix or a thinking variant parse. Red on e85eef3:
+#   FAIL: medium: an author model no row reads ('unknown') fails: got [], want a problem naming 'author'
+#   FAIL: model_id('claude-opus-4-6[1m]'): got None, want ('anthropic', 'claude', 'opus')
+#   FAIL: a dismissal whose why is true fails: got [], want a problem naming 'no why'
+for model in ("unknown", "claude-opus-9-thinking-x", "gpt", ""):
+    fails("medium: an author model no row reads (%r)" % model, rec(author={"model": model, "session": "s-author"}), "medium", "author")
+    fails("critical: an author model no row reads (%r)" % model,
+          rec("critical", [seat("claude-opus-5-5", "s-1", "security"), seat("gemini-4-neon", "s-2")],
+              author={"model": model, "session": "s-author"}), "critical", "author")
+for given, want in (("claude-opus-4-6[1m]", CLAUDE + ("opus",)), ("claude-opus-5-5-thinking", CLAUDE + ("opus",)),
+                    ("claude-sonnet-4-5-20250929-thinking", CLAUDE + ("sonnet",)), ("opus[1m]", CLAUDE + ("opus",)),
+                    ("claude-3-7-sonnet-20250219-thinking", CLAUDE + ("sonnet",)), ("gemini-4-neon[1m]", ("google", "gemini", "4-neon"))):
+    s.eq("model_id(%r)" % given, record.model_id(given), want)
+fails("medium: the author's [1m] id and the reviewer's plain id are one model",
+      rec(author={"model": "claude-opus-5-5[1m]", "session": "s-author"}, reviewers=[seat("claude-opus-5-5", "s-1")]), "medium",
+      "author's own model")
+fails("critical: the security seat is the author's thinking variant",
+      rec("critical", [seat("claude-opus-5-5", "s-1", "security"), seat("gemini-4-neon", "s-2")],
+          author={"model": "claude-opus-5-5-thinking", "session": "s-author"}), "critical", "security")
+fails("a dismissal whose why is true", rec(findings=[finding(severity="should", disposition="dismiss", why=True)]), "medium", "no why")
+
 s.done()
