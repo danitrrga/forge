@@ -804,3 +804,163 @@ def mirror_for_codex(ctx, prof):
         gi,
         "" if ctx.apply or (state == "already current" and not gi) else "  [dry-run]",
     )
+
+
+# ---- the layers every project's lists start from (config/forge.json skill_keep) -------------------------------------
+# One pure resolver: scripts/sync/sync_skill_keep.py writes what it returns, profiles.resolve reads it. The tables are
+# data (skill_keep, see docs/portable-design.md section 4). Order is output: the unions append in list order, so nothing
+# here sorts. `~` in a common_env value is this HOME's, and `@NAME` in an extras row is skill_keep.sets[NAME], in place.
+
+def union(existing, additions):
+    """Order-preserving union: keep what's there, append what's missing."""
+    return list(dict.fromkeys(list(existing or []) + list(additions)))
+
+
+def expand_extras(rows, sets):
+    """{project file: names} with each `@NAME` replaced by sets[NAME]. A name no set answers to is a ValueError:
+    left as it is, `@NAME` would be written into a project as a skill."""
+    out = {}
+    for fn, row in rows.items():
+        names = []
+        for n in row:
+            if n.startswith("@"):
+                if n[1:] not in sets:
+                    raise ValueError("config/forge.json skill_keep.extras[%s] names %s, which is not in skill_keep.sets" % (fn, n))
+                names += sets[n[1:]]
+            else:
+                names.append(n)
+        out[fn] = names
+    return out
+
+
+def _opt_out(skill_keep, fn):
+    return set((skill_keep.get("common_opt_out") or {}).get(fn) or [])
+
+
+def _common_names(skill_keep, fn, key):
+    """The names of one common table this project takes: all of them minus its common_opt_out entry."""
+    out = _opt_out(skill_keep, fn)
+    return [n for n in (skill_keep.get(key) or []) if n not in out]
+
+
+def _strip_opted_out(skill_keep, fn, d, key):
+    """An opt-out is authoritative: a name it lists is removed from the project too, so taking a common name out is one
+    edit in forge.json rather than an edit there plus one in the project."""
+    out = _opt_out(skill_keep, fn)
+    cur = d.get(key)
+    if not out or not isinstance(cur, list):
+        return []
+    kept = [n for n in cur if n not in out]
+    if kept == cur:
+        return []
+    d[key] = kept
+    return ["%s -%s (COMMON_OPT_OUT)" % (key, sorted(set(cur) - set(kept)))]
+
+
+def _apply_common_plugins(skill_keep, fn, d):
+    """Union common_plugins into one project's plugins_keep. Separate from _apply_common on purpose: this layer
+    ignores common_exclude."""
+    if "plugins_keep" not in d:
+        return []
+    changes = _strip_opted_out(skill_keep, fn, d, "plugins_keep")
+    want = union(d["plugins_keep"], _common_names(skill_keep, fn, "common_plugins"))
+    if want == d["plugins_keep"]:
+        return changes
+    added = sorted(set(want) - set(d["plugins_keep"]))
+    d["plugins_keep"] = want
+    return changes + ["plugins +%s" % added]
+
+
+def _apply_design(skill_keep, d):
+    """Give a project that carries the design set the file access those skills need. Keyed off the skills themselves,
+    not a project list, so the two can never drift."""
+    if "design-taste" not in (d.get("skills_keep") or []):
+        return []
+    design = skill_keep.get("design_permissions") or {"allow": [], "additionalDirectories": []}
+    changes = []
+    perms = d.setdefault("permissions", collections.OrderedDict())
+    want = union(perms.get("allow"), design["allow"])
+    if want != (perms.get("allow") or []):
+        changes.append("design perms +%d" % len(set(want) - set(perms.get("allow") or [])))
+        perms["allow"] = want
+    want_dirs = union(perms.get("additionalDirectories"), design["additionalDirectories"])
+    if want_dirs != (perms.get("additionalDirectories") or []):
+        changes.append("design dirs +%s" % sorted(set(want_dirs) - set(perms.get("additionalDirectories") or [])))
+        perms["additionalDirectories"] = want_dirs
+    return changes
+
+
+def _apply_common(skill_keep, fn, d):
+    """Union common_skills / common_permissions / common_env into one project dict. Returns a list of human-readable
+    change descriptions (empty = already in sync)."""
+    if fn in (skill_keep.get("common_exclude") or []):
+        return []
+    changes = []
+
+    # skills -- trimmed projects only. A ["*"] project already keeps every global skill, so unioning names into it adds
+    # churn and no capability. A project that trims plugins but has no skills_keep would get every global skill switched
+    # off (an empty allowlist is trimming on), so it gets the common skills as its list.
+    if d.get("plugins_keep") and "skills_keep" not in d and lib.common_skills_for(fn, skill_keep):
+        d["skills_keep"] = lib.common_skills_for(fn, skill_keep)
+        changes.append("skills_keep = %s (plugins_keep without skills_keep)" % d["skills_keep"])
+    elif "skills_keep" in d and "*" not in (d["skills_keep"] or []):
+        changes += _strip_opted_out(skill_keep, fn, d, "skills_keep")
+        want = union(d["skills_keep"], _common_names(skill_keep, fn, "common_skills"))
+        if want != d["skills_keep"]:
+            changes.append("skills +%s" % sorted(set(want) - set(d["skills_keep"])))
+            d["skills_keep"] = want
+
+    perms = d.setdefault("permissions", collections.OrderedDict())
+    want = union(perms.get("allow"), (skill_keep.get("common_permissions") or {"allow": []})["allow"])
+    if want != (perms.get("allow") or []):
+        changes.append("perms +%d" % len(set(want) - set(perms.get("allow") or [])))
+        perms["allow"] = want
+    if not d["permissions"]:
+        del d["permissions"]
+
+    env = d.setdefault("env", collections.OrderedDict())
+    opted_out = _opt_out(skill_keep, fn)
+    for k, v in (skill_keep.get("common_env") or {}).items():
+        v = os.path.expanduser(v)
+        if k in opted_out:  # authoritative, as _strip_opted_out is for the lists: not added, removed
+            if k in env:
+                del env[k]
+                changes.append("env -%s (COMMON_OPT_OUT)" % k)
+        elif env.get(k) != v:
+            changes.append("env %s" % k)
+            env[k] = v
+    if not d["env"]:
+        del d["env"]
+
+    return changes
+
+
+def resolve_lists(prof, skill_keep, fn, extras=True):
+    """(lists, notes): `prof` (a project file's dict, not changed) with the layers of `skill_keep` on it, and one
+    human-readable note for each thing a layer changed. `fn` is the project file's name (NAME.claude.json), the key of
+    the per-project rows. Pure: it reads nothing from disk and writes nothing.
+      1. extras         per-project skills_keep, a full replace for the projects listed in it (`extras=False` leaves it
+                        out: a profile of a project has its own skills, not the project's row)
+      2. common         skills, permissions and env, union-merged into every project but common_exclude
+      3. common plugins plugins every trimmed project keeps on, no exclude
+      4. design         the file access of the projects that carry the design set; it runs after 1-2 so it sees the
+                        skills_keep those wrote, not the one the file held"""
+    d = copy.deepcopy(prof)
+    notes = []
+    rows = skill_keep.get("extras") or {}
+    if extras and fn in rows:
+        # common_skills folded in HERE too: this branch full-replaces skills_keep, so leaving them to the union below
+        # would strip and re-add them every run (a rewrite on each invocation instead of a clean no-op).
+        want = sorted(expand_extras({fn: rows[fn]}, skill_keep.get("sets") or {})[fn])
+        if fn not in (skill_keep.get("common_exclude") or []):
+            want = union(want, _common_names(skill_keep, fn, "common_skills"))
+        old = d.get("skills_keep", [])
+        if sorted(old) != sorted(want):
+            add = sorted(set(want) - set(old))
+            rem = sorted(set(old) - set(want))
+            notes.append("extras +%s -%s" % (add or "[]", rem or "[]"))
+            d["skills_keep"] = want
+    notes += _apply_common(skill_keep, fn, d)
+    notes += _apply_common_plugins(skill_keep, fn, d)
+    notes += _apply_design(skill_keep, d)
+    return d, notes
