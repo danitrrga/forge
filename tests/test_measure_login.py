@@ -255,6 +255,17 @@ def log_rows(log):
 
 def main():
     tmp = sandbox.mkdtemp("measure-login-")
+    # The default store is credentials/secrets.json of the checkout, the file every reader opens (mcp.secrets_file); only the path
+    # is compared, nothing is read. Red on master: "FAIL helper: the default store is credentials/secrets.json: want
+    # '<forge>/credentials/secrets.json', got '<forge>/config/secrets.json'".
+    import measure_login
+    saved = os.environ.pop("FORGE_SECRETS_FILE", None)
+    try:
+        want("helper: the default store is credentials/secrets.json", measure_login.store_path(),
+             os.path.join(measure_login.ROOT, "credentials", "secrets.json"))
+    finally:
+        if saved is not None:
+            os.environ["FORGE_SECRETS_FILE"] = saved
     fakedir, home = os.path.join(tmp, "path"), os.path.join(tmp, "home")
     os.makedirs(fakedir)
     for prog in ("git", "python3"):

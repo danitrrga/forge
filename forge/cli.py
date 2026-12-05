@@ -195,8 +195,8 @@ def frozen_drift(only=None):
         return lib.Result("FAIL", "frozen drift", "config/mcp-registry.json has no servers object, so nothing was compared")
     # The secrets the generator resolves a project's `${NAME}` env values from (mcp.load_inputs, without its lines); the
     # row prints a key's size, never a value.
-    secrets = lib.read_json(os.path.join(lib.ROOT, "config", "secrets.json"), quiet=True)
-    secrets = {k: v for k, v in secrets.items() if not k.startswith("_")} if isinstance(secrets, dict) else {}
+    from forge import mcp
+    secrets = mcp.load_secrets(quiet=True)
     drifts, unread, compared = [], [], 0
     for name, prof in sorted(frozen.items()):
         if not prof.get("project_path") or not os.path.isdir(prof["project_path"]):
@@ -872,6 +872,37 @@ def secret_deny_row():
     return lib.Result("PASS", "secret deny", "looked at %d rule(s): all are in permissions.deny of %s" % (len(want), where))
 
 
+def secret_store_row():
+    """The `secret store` row: every reader opens credentials/secrets.json directly (mcp.secrets_file). FAIL when it is not
+    there (a plain config/secrets.json beside it may hold the values: the fix says to move it) or does not hold a JSON object,
+    so no `${VAR}` resolves; WARN while a config/secrets.json beside it is a file or folder that is not a link: nothing reads
+    it any more, but it can hold old values (one stayed a copy for ten days, six secrets invisible; another time the two
+    files held different values), so the row says to compare it with the store, then delete it; PASS counting the store's keys (names only). An old config/secrets.json link is
+    harmless and left alone."""
+    from forge import mcp
+    store, old = mcp.secrets_file(), os.path.join(lib.ROOT, "config", "secrets.json")
+    try:
+        doc = lib.read_owned(store, None)
+    except lib.Unreadable as e:
+        return lib.Result("FAIL", "secret store", "credentials/secrets.json is unreadable, so no ${VAR} resolves: %s -- "
+                          "make it a JSON object of secret names" % e.reason)
+    if doc is None:
+        if os.path.isfile(old) and not os.path.islink(old):
+            # The values may be in that file (the store used to be reached through it): moving it keeps them.
+            return lib.Result("FAIL", "secret store", "credentials/secrets.json is not there, so no ${VAR} resolves, but "
+                              "config/secrets.json is -- if it holds the values, move config/secrets.json to "
+                              "credentials/secrets.json (mode 600)")
+        return lib.Result("FAIL", "secret store", "credentials/secrets.json is not there, so no ${VAR} resolves -- create it as {} "
+                          "with mode 600 (forge init does)")
+    keys = len([k for k in doc if not k.startswith("_")])
+    if os.path.lexists(old) and not os.path.islink(old):
+        return lib.Result("WARN", "secret store", "config/secrets.json is a file or folder that is not a link, a copy that can "
+                          "hold old values; forge reads only credentials/secrets.json (%d key(s)) -- compare it with "
+                          "credentials/secrets.json, then delete it" % keys)
+    return lib.Result("PASS", "secret store", "credentials/secrets.json holds %d key(s)%s" % (
+        keys, "; the old config/secrets.json link is read by nothing" if os.path.islink(old) else ""))
+
+
 def _loaded(loaded, file, c):
     """The document owned.current wants for claim `c` of `file`, read into `loaded` the first time and reused:
     the parsed JSON for a key, item or hook claim, the text for an ignore line or block, None for a whole-file claim
@@ -1028,6 +1059,8 @@ CHECKS = [
     ("codex hooks", codex_hooks_row, "forge sync --apply --all brings ~/.codex/hooks.json in line with codex_harness (forge's rows in with it true, out with it false); a file that does not parse is Codex's own to repair"),
     # Its failures carry their own fix (forge sync --apply --all), so the row's is empty.
     ("secret deny", secret_deny_row, ""),
+    # Its failures and its warning carry their own fix, so the row's is empty.
+    ("secret store", secret_store_row, ""),
     # Its failures carry their own fix, so the row's is empty.
     ("framework ignore", framework_ignore_row, ""),
     # Its detail names the unset fields, so the row's fix is empty.
@@ -1812,13 +1845,7 @@ def init_write(integrations, track):
     put(os.path.join(lib.ROOT, "config", "gateway.json"), example_text("gateway.json"))
     secrets = os.path.join(lib.ROOT, "credentials", "secrets.json")
     os.makedirs(os.path.dirname(secrets), mode=0o700, exist_ok=True)
-    put(secrets, "{}\n", mode=0o600)
-    link = os.path.join(lib.ROOT, "config", "secrets.json")
-    if os.path.lexists(link):
-        print("kept   %s" % rel(link))
-    else:
-        lib.symlink(os.path.join("..", "credentials", "secrets.json"), link)
-        print("linked %s" % rel(link))
+    put(secrets, "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file): no config/secrets.json link
     from forge import system_doc
     put(system_doc.CANON, example_text("AGENT-SYSTEM.md"))  # docs/AGENT-SYSTEM.md of a checkout from before the move is kept
     skills_dir = os.path.join(lib.ROOT, "skills")

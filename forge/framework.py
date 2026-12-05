@@ -11,7 +11,7 @@ What a `true` project gets, all of it per project and none of it at user scope:
     false` (the project keeps its documents out of its git on purpose) writes and checks no block and takes one out too.
   * in settings.local.json, `enabledPlugins["<plugin>@<plugin>"] = true` and `extraKnownMarketplaces.<plugin>`
     (written by skills.write_settings_local, which this module feeds through a Plan), both owned claims; and
-    `env.LINEAR_API_KEY` when config/secrets.json has the secret, else one line that is not a `!`.
+    `env.LINEAR_API_KEY` when credentials/secrets.json has the secret, else one line that is not a `!`.
   * in settings.local.json, `permissions.allow` gets the `allow` rules of config/framework-permissions.json (3.6, schema 1:
     narrow rules measured as denied by the auto-mode classifier, each with the roles that use it), and
     `permissions.additionalDirectories` the main checkout, so a session in a linked worktree may reach it. Both go in
@@ -402,7 +402,7 @@ def write(ctx, prof, p, name, secrets):
     if p.on:
         out += _write_file(ctx, prof, p, name)
         if not secrets.get(LINEAR_KEY):
-            out.append("   linear key -> NOT RUN, NOT ARMED: %s is not in config/secrets.json (%s linear exits 2)" % (LINEAR_KEY, p.name))
+            out.append("   linear key -> NOT RUN, NOT ARMED: %s is not in credentials/secrets.json (%s linear exits 2)" % (LINEAR_KEY, p.name))
         out += marketplace.register(ctx.apply, "framework", p.name, p.path)
     if not p.on:
         out += fwxignore.drop(ctx.apply, ppath, prof.get("project") or name)

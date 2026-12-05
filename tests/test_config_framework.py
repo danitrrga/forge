@@ -112,7 +112,6 @@ class World:
                 out.write(fh.read())
         os.makedirs(os.path.join(self.root, "credentials"), mode=0o700)
         write_json(os.path.join(self.root, "credentials", "secrets.json"), {})
-        os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(cfg, "secrets.json"))
         with open(os.path.join(self.root, "examples", "AGENT-SYSTEM.md"), encoding="utf-8") as fh, \
                 open(os.path.join(cfg, "AGENT-SYSTEM.md"), "w", encoding="utf-8") as out:
             out.write(fh.read())

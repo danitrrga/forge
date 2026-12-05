@@ -532,7 +532,8 @@ def drift_cases(tmp):
     # skills.settings_document's `NOT written` line) is not compared, and the line says why: taken as current, it
     # passed. Seen failing on a99aa50: "a frozen file that resolves elsewhere = ('PASS', False), want ('FAIL', True)".
     linked = drift_world(tmp, "drift-linked", {"p": ({"frozen": True, "env": {"TOK": "${TOY_SECRET}"}}, None)})
-    with open(os.path.join(linked, "config", "secrets.json"), "w") as fh:
+    os.makedirs(os.path.join(linked, "credentials"))  # the store frozen_drift reads (mcp.load_secrets)
+    with open(os.path.join(linked, "credentials", "secrets.json"), "w") as fh:
         json.dump({"TOY_SECRET": "toy-value"}, fh)
     elsewhere = os.path.join(linked, "elsewhere.json")
     with open(elsewhere, "w") as fh:
@@ -1039,12 +1040,11 @@ def project_world(tmp):
     # The frozen project's stale file: a dry-run of an unfrozen one would want to rewrite it.
     with open(os.path.join(paths["frozen"], ".claude", "settings.local.json"), "w") as fh:
         json.dump({"env": {"STALE": "1"}}, fh)
-    # The layout the generator insists on: config/secrets.json links to credentials/ (a copy is a '!').
+    # The secret store every reader opens (mcp.secrets_file); without it the generator prints a '!' line.
     os.makedirs(os.path.join(root, "credentials"))
     with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
         json.dump({}, fh)
     os.chmod(os.path.join(root, "credentials", "secrets.json"), 0o600)
-    os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
     # A bank for the healthy project: the per-project hindsight row (gone since T6) showed it, so a doctor
     # that still printed that row would fail "a healthy project has no hindsight row".
     canon = os.path.join(root, "config", "hindsight-coding-agents.json")
@@ -1429,6 +1429,70 @@ def call(fn_name, *args):
         return [("raised", "%s: %s" % (type(e).__name__, e))]
 
 
+def secret_store_cases(tmp):
+    """The `secret store` row: every reader opens credentials/secrets.json directly, so the row FAILs without it (or with one
+    that is not a JSON object), WARNs while a config/secrets.json beside it is a regular file (a copy nothing reads, that can
+    hold old values) and PASSes counting the store's keys, an old link noted as read by nothing. Toy keys only. Red on master,
+    where the row did not exist: "the secret store row is registered = None, want 'absent'" and every case "raised
+    AttributeError: module 'forge.cli' has no attribute 'secret_store_row'"."""
+    want("the secret store row is registered", {n: c for n, c, _ in cli.CHECKS}.get("secret store"),
+         getattr(cli, "secret_store_row", "absent"))
+
+    def world(name, store=None, old=None):
+        root = os.path.join(tmp, "store-" + name)
+        os.makedirs(os.path.join(root, "config"))
+        if store is not None:
+            os.makedirs(os.path.join(root, "credentials"))
+            with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
+                fh.write(store)
+        if old == "copy":
+            with open(os.path.join(root, "config", "secrets.json"), "w") as fh:
+                fh.write("{}")
+        elif old == "folder":
+            os.makedirs(os.path.join(root, "config", "secrets.json"))
+        elif old == "link":
+            os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
+        with toy(root):
+            return call("secret_store_row")
+
+    ok = '{"_doc": "toy", "TOY_A": "toy-a", "TOY_B": "toy-b"}'
+    want("store only", world("only", ok), [("PASS", "credentials/secrets.json holds 2 key(s)")])
+    want("store and the old link", world("link", ok, "link"),
+         [("PASS", "credentials/secrets.json holds 2 key(s); the old config/secrets.json link is read by nothing")])
+    copy = world("copy", ok, "copy")
+    # The copy once held DIFFERENT values than the store, so the row says to compare before deleting. Red before (the
+    # first round of this PR): the WARN said "delete config/secrets.json" with no comparison, "compare it with
+    # credentials/secrets.json, then delete it" in the text = False.
+    want("a config/secrets.json copy is a WARN that says to compare it, then delete it",
+         (at(copy, 0)[0], "compare it with credentials/secrets.json, then delete it" in at(copy, 0)[1], "toy-a" in str(copy)),
+         ("WARN", True, False))
+    # Negative control for the non-disclosure predicate above: the same detail with the toy value in it is caught, so the
+    # False there means the row printed no value, not that the predicate cannot see one.
+    leaked = [(at(copy, 0)[0], at(copy, 0)[1] + " (TOY_A=toy-a)")]
+    want("control: a toy value in the WARN's detail is caught by the non-disclosure predicate",
+         ("toy-a" in str(leaked), "toy-a" in str(copy)), (True, False))
+    # A folder is not "a regular file". Red before: the text said "config/secrets.json is a regular file" for a directory.
+    folder = world("folder", ok, "folder")
+    want("a config/secrets.json folder is named a file or folder that is not a link",
+         (at(folder, 0)[0], "a file or folder that is not a link" in at(folder, 0)[1], "regular file" in at(folder, 0)[1]),
+         ("WARN", True, False))
+    missing = world("missing", None, "copy")
+    # No store and a plain config/secrets.json: the values may be in that file, so the fix is to MOVE it, not to create {}.
+    # Red before: the FAIL said "create it as {} with mode 600" and never named the file.
+    want("no store beside a config/secrets.json file is a FAIL that says to move that file",
+         (at(missing, 0)[0], "credentials/secrets.json is not there" in at(missing, 0)[1],
+          "move config/secrets.json to credentials/secrets.json" in at(missing, 0)[1], "create it as {}" in at(missing, 0)[1]),
+         ("FAIL", True, True, False))
+    nothing = world("nothing", None)
+    want("control: no store and no config/secrets.json says to create it as {}",
+         (at(nothing, 0)[0], "create it as {}" in at(nothing, 0)[1], "move config/secrets.json" in at(nothing, 0)[1]),
+         ("FAIL", True, False))
+    bad = world("bad", "[]")
+    want("a store that is not an object is a FAIL", (at(bad, 0)[0], "unreadable" in at(bad, 0)[1]), ("FAIL", True))
+    # Negative control: the WARN is the copy's, not every store's: the same store with no config/secrets.json is a PASS.
+    want("control: the same store without the copy is no WARN", at(world("control", ok), 0)[0], "PASS")
+
+
 def extra_cases(tmp):
     """doctor_extra rows join the full doctor."""
     extra_row = [r for r in cli.CHECKS if r[0] == "doctor_extra"]
@@ -1766,6 +1830,7 @@ def main():
     wtguard_cases(tmp)
     ponytail_cases(tmp)
     pending_cases()
+    secret_store_cases(tmp)
     extra_cases(tmp)
     integrations_cases(tmp)
     codex_hooks_cases(tmp)

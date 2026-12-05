@@ -294,9 +294,7 @@ def generate(name, apply=True, prepare=None, servers=("toy-a", "toy-b"), env=Non
     project = os.path.join(base, "projects", "p")
     os.makedirs(pdir, exist_ok=True)
     seed(os.path.join(cfg, "mcp-registry.json"), json.dumps(REGISTRY))
-    seed(os.path.join(base, "secrets.json"), json.dumps(secrets or {}))
-    if not os.path.lexists(os.path.join(cfg, "secrets.json")):
-        os.symlink(os.path.join(base, "secrets.json"), os.path.join(cfg, "secrets.json"))
+    seed(os.path.join(base, "credentials", "secrets.json"), json.dumps(secrets or {}))
     seed(os.path.join(cfg, "project-relocations.json"), '{"relocations": []}')
     os.makedirs(project, exist_ok=True)
     if prepare:

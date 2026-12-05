@@ -201,9 +201,9 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        with open(os.path.join(self.base, "secrets.json"), "w") as f:
+        os.makedirs(os.path.join(self.base, "credentials"))
+        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
             json.dump({"LINEAR_API_KEY": SECRET} if secrets is None else secrets, f)
-        os.symlink(os.path.join(self.base, "secrets.json"), os.path.join(self.cfg, "secrets.json"))
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
         self.names = set()
@@ -557,7 +557,7 @@ code, out = w10.run()
 lines = [l for l in out.splitlines() if "NOT RUN, NOT ARMED" in l and "LINEAR_API_KEY" in l]
 check("no secret: one NOT RUN, NOT ARMED line, no `!` -- %s" % lines,
       len(lines) == 1 and not lines[0].lstrip().startswith("!") and "(toyfw linear exits 2)" in lines[0]
-      and "config/secrets.json" in lines[0], lines)
+      and "credentials/secrets.json" in lines[0], lines)
 check("no secret: exit 0, the file and the plugin are still there", code == 0 and os.path.exists(fwfile(pp10))
       and sl_keys(pp10)[0].get("toyfw@toyfw") is True, (code, bang(out)))
 check("no secret: no env key written", "LINEAR_API_KEY" not in sl_keys(pp10)[2], sl_keys(pp10)[2])

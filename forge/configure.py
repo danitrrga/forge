@@ -409,14 +409,14 @@ class Plan:
             self.record("off", "server", name, changed=False, note="not in this project's servers")
 
     def need_secrets(self, name):
-        """Refusal when the registry entry of `name` names a secret that config/secrets.json lacks: the generator would stop on it
-        at every sync of the project. The check is the generator's own (mcp.resolved_server); only names are read, never printed."""
-        secrets = {k: v for k, v in lib.read_json(os.path.join(lib.ROOT, "config", "secrets.json"), quiet=True).items() if not k.startswith("_")}
+        """Refusal when the registry entry of `name` names a secret that credentials/secrets.json lacks: the generator would stop on
+        it at every sync of the project. The check is the generator's own (mcp.resolved_server); only names are read, never printed."""
+        secrets = mcp.load_secrets(quiet=True)
         errors = []
         mcp.resolved_server(name, self.registry()[name], secrets, errors)
         if errors:
             raise Refusal("server '%s' cannot be switched on: %s. Every sync of project '%s' would stop on it. Put that secret in "
-                          "config/secrets.json (it links to credentials/secrets.json; name it there, never in the registry), or give "
+                          "credentials/secrets.json (name it there, never in the registry), or give "
                           "the registry entry another one" % (name, "; ".join(errors), self.name))
 
     def server_on(self, name):

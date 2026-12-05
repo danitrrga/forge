@@ -399,8 +399,9 @@ def main_world():
     want("the registry is empty", (read_json(w.path("config", "mcp-registry.json")) or {}).get("servers"), {})
     sec = w.path("credentials", "secrets.json")
     want("credentials/secrets.json is `{}`, mode 600", (read_json(sec), oct(os.stat(sec).st_mode & 0o777) if os.path.exists(sec) else None), ({}, "0o600"))
-    link = w.path("config", "secrets.json")
-    want("config/secrets.json links to ../credentials/secrets.json", os.readlink(link) if os.path.islink(link) else None, "../credentials/secrets.json")
+    # Every reader opens credentials/secrets.json (mcp.secrets_file), so init makes no config/secrets.json: a file symlink needs
+    # Developer Mode on Windows. Red on master: "FAIL init makes no config/secrets.json -- True, want False" (it linked one).
+    want("init makes no config/secrets.json", os.path.lexists(w.path("config", "secrets.json")), False)
     doc = w.path("config", "AGENT-SYSTEM.md")
     check("config/AGENT-SYSTEM.md is the example", os.path.exists(doc) and open(doc).read() == open(w.path("examples", "AGENT-SYSTEM.md")).read())
     # Red against init_write without the gateway put (1.1 U4): "config/gateway.json is the example".

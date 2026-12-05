@@ -147,8 +147,7 @@ def generate(name, project_file, apply=True, globals_=False, prepare=None):
     project = os.path.join(base, "projects", "p")
     os.makedirs(pdir)
     seed(os.path.join(cfg, "mcp-registry.json"), '{"servers": {}}')
-    seed(os.path.join(base, "secrets.json"), "{}")
-    os.symlink(os.path.join(base, "secrets.json"), os.path.join(cfg, "secrets.json"))
+    seed(os.path.join(base, "credentials", "secrets.json"), "{}")
     seed(os.path.join(cfg, "project-relocations.json"), '{"relocations": []}')
     os.makedirs(project, exist_ok=True)
     if prepare:

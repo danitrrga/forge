@@ -177,9 +177,9 @@ def sync_run(name, secrets_doc, apply=True):
     os.makedirs(proj)
     with open(os.path.join(cfg, "mcp-registry.json"), "w") as f:
         f.write('{"servers": {}}')
-    with open(os.path.join(base, "secrets.json"), "w") as f:
+    os.makedirs(os.path.join(base, "credentials"))
+    with open(os.path.join(base, "credentials", "secrets.json"), "w") as f:
         json.dump(secrets_doc, f)
-    os.symlink(os.path.join(base, "secrets.json"), os.path.join(cfg, "secrets.json"))
     with open(os.path.join(cfg, "project-relocations.json"), "w") as f:
         f.write('{"relocations": []}')
     with open(os.path.join(pdir, "toy.claude.json"), "w") as f:
