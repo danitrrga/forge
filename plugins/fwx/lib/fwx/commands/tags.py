@@ -4,12 +4,16 @@
     fwx tags check  [--base REF] [--phase DIR] [--labels a,b] [--json]
     fwx tags record --check FILE [--head SHA] [--base REF] [--phase DIR] [--labels a,b]
     fwx tags record --post --pr N FILE [--head SHA] [--base REF] [--phase DIR] [--labels a,b]
+    fwx tags audit  [--base REF]
 
 The catalogue is the one `REF` holds (core.tags.load), `REF` being `--base` or the project's `default_branch`. `check` prints the
 parcel of REF...HEAD as `<severity> [<tags>]: <why>`, with the `tags` and `ui` of the phase's tasks (its plan.md and its
 subphases'), the labels given, `protected_paths` and the trusted edits of the project's checks. `record` judges a record file by
 core.record against the parcel of REF...<head>: it prints `record valid` or the first problem; `--post` then puts it on the PR
-as the one marked comment (core.gh), and posts nothing for an invalid record.
+as the one marked comment (core.gh), and posts nothing for an invalid record. `audit` warns, one `WARN` line per file, where reach
+(core.reach: 10 or more non-test importers, high; named by a hook command of the committed .claude/settings.json, critical) is
+above the file's floor in the catalogue REF holds (HEAD when no --base and no default_branch); it changes nothing, ends with what
+it looked at, and exits 77 (NOT RUN, NOT ARMED) in a repository with no tracked Python file.
 
 Exit 0 done (a valid record), 1 the catalogue, the parcel or the record is wrong, 2 a bad option, git cannot say, or gh failed.
 """
@@ -20,11 +24,12 @@ import subprocess
 import sys
 
 from fwx import config, plan
-from fwx.core import gh, record, tags, trusted
+from fwx.core import gh, reach, record, tags, trusted
 
 USAGE = ("usage: fwx tags list [--base REF] [--json]\n"
          "       fwx tags check [--base REF] [--phase DIR] [--labels a,b] [--json]\n"
-         "       fwx tags record (--check FILE | --post --pr N FILE) [--head SHA] [--base REF] [--phase DIR] [--labels a,b]\n")
+         "       fwx tags record (--check FILE | --post --pr N FILE) [--head SHA] [--base REF] [--phase DIR] [--labels a,b]\n"
+         "       fwx tags audit [--base REF]\n")
 VALUED = ("--base", "--phase", "--labels", "--check", "--pr", "--head")
 
 
@@ -159,6 +164,36 @@ def _record(opts, rest):
     return 0
 
 
+def _audit(opts):
+    cfg, repo = _cfg(), config.repo_checkout(".")
+    files = reach.tracked(repo)
+    pys = [f for f in files if f.endswith(".py")]
+    if not pys:
+        print("fwx tags audit: NOT RUN, NOT ARMED (no Python file to measure)")
+        return 77
+    catalogue, source = tags.load(repo, opts.get("--base") or cfg["project"].get("default_branch") or "HEAD")
+    counts, resolved = reach.fan_in(repo, files)
+    commands = reach.hook_commands(repo)
+    hooked = reach.hooked(commands or [], files)
+    warns = 0
+    for f in sorted(set(counts) | set(hooked)):
+        if f in hooked:
+            want, why = "critical", "named by a hook command of %s (%s)" % (reach.SETTINGS, ", ".join(hooked[f]))
+        elif counts[f] >= reach.HIGH_IMPORTERS:
+            want, why = "high", "%d non-test importers" % counts[f]
+        else:
+            continue
+        has = tags.classify([f], catalogue)["severity"]
+        if tags.rank(want) > tags.rank(has):
+            warns += 1
+            print("WARN %s: %s by %s; the catalogue says %s" % (f, want, why, has))
+    print("catalogue: %s" % source)
+    print("files: %d Python files, %d imports resolved, %d files with importers" % (len(pys), resolved, len(counts)))
+    print("hooks: %d entries%s" % (len(commands or []), " (no committed %s)" % reach.SETTINGS if commands is None else ""))
+    print("warnings: %d" % warns)
+    return 0
+
+
 def main(argv):
     verb, argv = (argv[0], argv[1:]) if argv else (None, [])
     try:
@@ -169,6 +204,8 @@ def main(argv):
             return _check(opts)
         if verb == "record":
             return _record(opts, rest)
+        if verb == "audit" and not rest:
+            return _audit(opts)
         raise Usage("unknown verb or argument")
     except Usage as e:
         sys.stderr.write("fwx tags: %s\n%s" % (e, USAGE))

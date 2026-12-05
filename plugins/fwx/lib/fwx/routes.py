@@ -41,6 +41,7 @@ ROWS = [
     # the parcel of a change: its tags and severity, and its review record
     ("tags list", None, "tags", ["list"], "the tag catalogue in force and where it came from: [--base REF] [--json]"),
     ("tags check", None, "tags", ["check"], "the parcel of base...HEAD, `<severity> [<tags>]: <why>`: [--base REF] [--phase DIR] [--labels a,b] [--json]"),
+    ("tags audit", None, "tags", ["audit"], "warn where 10+ importers or a hook command put a file above its catalogue floor: [--base REF]"),
     ("tags record", None, "tags", ["record"], "check a review record, or post it on the PR: (--check FILE | --post --pr N FILE) [--head SHA] [--base REF]"),
     # a project's GitHub and Linear state
     # the waves of a part and the checkout an agent writes in
