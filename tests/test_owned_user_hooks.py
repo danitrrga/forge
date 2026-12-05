@@ -71,6 +71,7 @@ KEEP = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy/keep_row.py"
 GONE = {"event": "PreToolUse", "command": "python3 <ROOT>/hooks/retired_router.py", "timeout": 10,
        "marker": "retired_router.py", "matcher": "Write|Edit", "agents": ["claude", "codex"]}
 GONE_CMD = GONE["command"].replace("<ROOT>", lib.ROOT)
+GONE_JSON = json.dumps(GONE_CMD)[1:-1]  # as doctor prints it: a Windows path's backslashes doubled
 KEEP_CMD = KEEP["command"].replace("<ROOT>", lib.ROOT)
 _n = [0]
 
@@ -305,8 +306,8 @@ EDITED = 424242
 edit(SETTINGS, lambda e: e.update(timeout=EDITED) if e.get("command") == GONE_CMD else None)
 r = doctor()
 check("doctor after a hand edit: WARN naming the file and `at`, no value -- %r" % (r,),
-      r.level == "WARN" and "settings.json" in r.detail and GONE_CMD in r.detail
-      and str(EDITED) not in r.detail.replace(GONE_CMD, "") and "PreToolUse" in r.detail, r)
+      r.level == "WARN" and "settings.json" in r.detail and GONE_JSON in r.detail
+      and str(EDITED) not in r.detail.replace(GONE_JSON, "") and "PreToolUse" in r.detail, r)
 break_registry()
 r = doctor()
 check("doctor over a record that does not read: FAIL, reading it as the cause -- %r" % (r,),
