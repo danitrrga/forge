@@ -11,8 +11,8 @@ runner and a toy root can import it on any system.
 - spawn_group / kill_group: a process started in a group of its own (a new session on POSIX, a job object on Windows), and the
   kill of everything in it, a grandchild whose parent already ended included, through the handle the caller holds.
 - real_home: the user's home from the system's account database, never from HOME or USERPROFILE.
-- is_inside: path containment by whole components, case-blind where the file system is, False across drives (os.path.commonpath
-  raises there).
+- canonical / is_inside: the one spelling of a path every comparison uses (prefixes, case, trailing dots and separators), and
+  containment by whole components on it, False across drives.
 - is_private / make_private: a file the user alone can read (mode 0600 on POSIX; on Windows a protected ACL whose one entry is the
   user's SID, since os.chmod only sets the read-only bit there).
 - symlink / can_symlink: a real symbolic link on every system. On Windows without the privilege (Developer Mode off and not an
@@ -230,36 +230,45 @@ def real_home():
 
 
 def is_inside(path, root, pathmod=None):
-    """Whether `path` is `root` or under it, by whole components. With no `pathmod` both are resolved on this host first; with one
-    (ntpath or posixpath) they are compared as written, under that system's rules. Both sides are brought to one spelling first:
-    on Windows `\\\\?\\` and `\\\\?\\UNC\\` dropped, trailing dots and spaces of each name dropped (Windows does), case folded; on
-    macOS case folded (APFS is case-blind by default). ValueError for a Windows path naming an alternate data stream (`file:stream`):
-    no answer is safe for it."""
+    """Whether `path` is `root` or under it, by whole components, both sides compared in canonical() form. With no `pathmod` both are
+    resolved on this host first; with one (ntpath or posixpath) they are compared as written, under that system's rules. ValueError
+    for a Windows path naming an alternate data stream (`file:stream`): no answer is safe for it."""
     m = pathmod or os.path
     if pathmod is None:
         path, root = os.path.realpath(path), os.path.realpath(root)
-    fold = m is ntpath or (pathmod is None and sys.platform == "darwin")
-    p, r = _spelling(path, m, fold), _spelling(root, m, fold)
-    if p == r:
-        return True
-    return p.startswith(r if r.endswith(m.sep) else r + m.sep)
+    p, r = canonical(path, pathmod), canonical(root, pathmod)
+    return p == r or p.startswith(r if r.endswith(m.sep) else r + m.sep)
 
 
-def _spelling(path, m, fold):
-    if m is ntpath:
-        p = path.replace("/", "\\")
-        if p.startswith("\\\\?\\UNC\\"):
-            p = "\\\\" + p[8:]
-        elif p.startswith(("\\\\?\\", "\\\\.\\")):
-            p = p[4:]
-        drive, tail = ntpath.splitdrive(p)
-        if ":" in tail:
-            raise ValueError("%r names an alternate data stream" % path)
-        tail = "\\".join(s if s in (".", "..") else s.rstrip(" .") for s in tail.split("\\"))
-        p = ntpath.normpath(drive + tail)
-    else:
+# The Win32 prefixes that name the same file as the plain path, matched without regard to case (lower-cased here).
+_NT_PREFIXES = (("\\\\?\\unc\\", "\\\\"), ("\\\\.\\unc\\", "\\\\"), ("\\\\?\\", ""), ("\\\\.\\", ""))
+
+
+def canonical(path, pathmod=None):
+    """The one spelling of `path` that every comparison uses. Windows (ntpath): `/` as a backslash, the device prefixes (`?` or `.`
+    between backslashes) and their UNC forms (any case) dropped, each name's trailing dots and spaces dropped (Windows does), `.`,
+    `..` and doubled separators resolved, no trailing separator but on a drive root, case folded; ValueError for an alternate data
+    stream.
+    POSIX: normpath, case folded only for this host on macOS (APFS is case-blind by default). `pathmod` None is this host."""
+    m = pathmod or os.path
+    if m is not ntpath:
         p = posixpath.normpath(path)
-    return p.casefold() if fold else p
+        return p.casefold() if pathmod is None and sys.platform == "darwin" else p
+    p = path.replace("/", "\\")
+    low = p.lower()
+    for prefix, plain in _NT_PREFIXES:
+        if low.startswith(prefix):
+            p = plain + p[len(prefix):]
+            break
+    drive, tail = ntpath.splitdrive(p)
+    if ":" in tail:
+        raise ValueError("%r names an alternate data stream" % path)
+    tail = "\\".join(s if s in (".", "..") else s.rstrip(" .") for s in tail.split("\\"))
+    drive, tail = ntpath.splitdrive(ntpath.normpath(drive + tail))
+    tail = tail.rstrip("\\")
+    if not tail and not drive.startswith("\\\\"):
+        tail = "\\"  # a drive root keeps its separator; a share root has none
+    return (drive + tail).casefold()
 
 
 def is_private(path):

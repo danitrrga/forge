@@ -275,6 +275,54 @@ INSIDE = [
     ("C:\\a\\x", "C:\\a:ads", ntpath, ValueError),
 ]
 
+# Every spelling Windows gives one path (round 1 and round 2 of the security review): each row is a way to write a path, and
+# every spelling of a name must give the one canonical form. A new spelling is one row.
+#   (label, how to write a drive path "C:\\rest", how to write a UNC path "\\\\srv\\share\\rest")
+SPELLINGS = [
+    ("plain", lambda d, r: "%s:\\%s" % (d, r), lambda r: "\\\\srv\\share\\%s" % r),
+    ("forward slashes", lambda d, r: "%s:/%s" % (d, r.replace("\\", "/")), lambda r: "//srv/share/" + r.replace("\\", "/")),
+    ("upper case", lambda d, r: ("%s:\\%s" % (d, r)).upper(), lambda r: ("\\\\srv\\share\\%s" % r).upper()),
+    ("\\\\?\\ prefix", lambda d, r: "\\\\?\\%s:\\%s" % (d, r), lambda r: "\\\\?\\UNC\\srv\\share\\%s" % r),
+    ("\\\\?\\ prefix, lower-case unc", lambda d, r: "\\\\?\\%s:\\%s" % (d.lower(), r), lambda r: "\\\\?\\unc\\srv\\share\\%s" % r),
+    ("\\\\.\\ prefix", lambda d, r: "\\\\.\\%s:\\%s" % (d, r), lambda r: "\\\\.\\UNC\\srv\\share\\%s" % r),
+    ("\\\\.\\ prefix, lower-case unc", lambda d, r: "\\\\.\\%s:\\%s" % (d, r), lambda r: "\\\\.\\unc\\srv\\share\\%s" % r),
+    ("//?/ prefix", lambda d, r: "//?/%s:/%s" % (d, r.replace("\\", "/")), lambda r: "//?/UNC/srv/share/" + r.replace("\\", "/")),
+    ("trailing separator", lambda d, r: "%s:\\%s\\" % (d, r), lambda r: "\\\\srv\\share\\%s\\" % r),
+    ("trailing dots and spaces", lambda d, r: "%s:\\%s. ." % (d, r), lambda r: "\\\\srv\\share\\%s. ." % r),
+    ("a doubled separator", lambda d, r: "%s:\\\\%s" % (d, r), lambda r: "\\\\srv\\share\\\\%s" % r),
+]
+# (root rest, path rest, inside?) under C: and under \\srv\share; "" is the drive or share root itself
+NAMES = [
+    ("a\\credentials", "a\\credentials\\secret.txt", True),
+    ("a\\credentials", "a\\credentials", True),
+    ("", "a\\credentials", True),
+    ("a\\credentials", "a\\credentialsx\\s", False),
+    ("a\\credentials", "a\\other", False),
+]
+
+
+def t_spellings(tmp):
+    looked = 0
+    for name, drive, unc in SPELLINGS:
+        for _, drive2, unc2 in SPELLINGS:
+            for root_rest, path_rest, want in NAMES:
+                for kind, root, path in (("drive", drive("C", root_rest) if root_rest else drive("C", ""), drive2("C", path_rest)),
+                                         ("unc", unc(root_rest) if root_rest else unc(""), unc2(path_rest))):
+                    if not root_rest and name.startswith("trailing dots"):
+                        continue  # "C:\\. ." is not a spelling of the root
+                    looked += 1
+                    try:
+                        got = sysutil.is_inside(path, root, pathmod=ntpath)
+                    except Exception as e:
+                        got = "%s: %s" % (type(e).__name__, e)
+                    if got is not want:
+                        check(False, "is_inside(%r, %r) [%s]: got %r, want %r" % (path, root, kind, got, want))
+    for _, drive, unc in SPELLINGS:
+        for got, want in ((sysutil.canonical(drive("C", "a\\credentials"), ntpath), "c:\\a\\credentials"),
+                          (sysutil.canonical(unc("a\\credentials"), ntpath), "\\\\srv\\share\\a\\credentials")):
+            check(got == want, "canonical(...) is one form: got %r, want %r" % (got, want))
+    check(looked > 1000, "the spelling table looked at %d pairs" % looked)
+
 
 def t_inside(tmp):
     for path, root, mod, want in INSIDE:
@@ -461,7 +509,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)
