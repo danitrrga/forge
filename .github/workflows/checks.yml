@@ -191,8 +191,9 @@ jobs:
 
   # Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of the pull request's base and of its merge,
   # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.
-  # The self-test runs first: HEAD against itself is identical, and a one-character change in a generated line is caught. A part that
-  # changes Linux output on purpose names each changed line in its pull request. `unshare -rn` keeps the dry-runs off the network.
+  # The self-test runs first: HEAD against itself is identical, a one-character change in a generated line is caught, and a body
+  # must quote every changed line. A part that changes Linux output on purpose is labelled and quotes them (below). `unshare -rn`
+  # keeps the dry-runs off the network.
   dryrun_cmp:
     name: Linux dry-run unchanged
     if: ${{ github.event_name == 'pull_request' }}
@@ -213,10 +214,20 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: the comparison can fail
         run: python3 scripts/dev/dryrun_cmp.py --self-test
+      # A change on purpose: the pull request carries the label `dryrun-change` and its body quotes each changed line as the
+      # log prints it (`<forge>/...`). The label and body are read from the event, so they must be there before the push
+      # that runs this job (a re-run sees the old ones; push again).
       - name: base against head
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'dryrun-change') }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ "$LABELED" = "true" ]; then
+            printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.txt"
+            set -- --named-in "$RUNNER_TEMP/pr-body.txt"
+          fi
+          python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD "$@"
 
   # A push to the default branch runs the whole engine suite and the fwx group on Windows and macOS too (the ubuntu ones are the
   # `suite` and `fwx` jobs above). A test file that cannot run on one of them is named in that system's --expect-not-run value, built

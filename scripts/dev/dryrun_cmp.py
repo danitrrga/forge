@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of two revisions, compared byte for byte.
 
-    dryrun_cmp.py --base REV [--head REV]     exit 0 identical, 1 different (the diff is printed), 2 a revision could not run
+    dryrun_cmp.py --base REV [--head REV] [--named-in FILE]
+                                              exit 0 identical, 1 different (the diff is printed), 2 a revision could not run;
+                                              with --named-in (a pull request labelled dryrun-change), a difference is 0
+                                              when FILE, its body, quotes each changed line (as printed: <forge>/...)
     dryrun_cmp.py --self-test                 the comparison can fail: HEAD against itself is identical, and HEAD against a copy
                                               with one character changed in a generated line is not
 
@@ -12,6 +15,7 @@ trees. A part of the Windows and macOS phase that must not change Linux output k
 names each changed line in its pull request.
 """
 import argparse
+import collections
 import difflib
 import io
 import json
@@ -100,11 +104,33 @@ def outputs(top, rev, plant=False):
     engine, env = world(top, rev, plant)
     ns = list(sandbox.UNSHARE) if sandbox.unshare_ok()[0] else []  # (works, what the probe said)
     out = {}
+    # The world's paths as names, so a line can be quoted in a pull request: <forge>/AGENTS.md, not a temp folder.
+    names = [(os.path.join(top, n).encode(), ("<%s>" % n).encode()) for n in ("forge", "projects", "home")] + [
+        (top.encode(), b"<world>")]
     for label, args in STEPS:
         r = subprocess.run(ns + [sys.executable, os.path.join(engine, "bin", "forge")] + args, cwd=engine, env=env,
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
-        out[label] = r.stdout + b"exit %d\n" % r.returncode
+        text = r.stdout
+        for path, name in names:
+            text = text.replace(path, name)
+        out[label] = text + b"exit %d\n" % r.returncode
     return out
+
+
+def changed_lines(a, b):
+    """Each line, stripped, that one side prints more often than the other: what changed, without the lines a diff shows
+    only because their neighbours moved."""
+    out = set()
+    for label, _ in STEPS:
+        x = collections.Counter(a[label].decode(errors="replace").splitlines())
+        y = collections.Counter(b[label].decode(errors="replace").splitlines())
+        out.update(l.strip() for l in (x - y) + (y - x))
+    return sorted(l for l in out if l)
+
+
+def unnamed(a, b, body):
+    """The changed lines (changed_lines) that `body`, a pull request's text, does not quote."""
+    return [l for l in changed_lines(a, b) if l not in body]
 
 
 def compare(a, b, names=("base", "head")):
@@ -119,7 +145,7 @@ def compare(a, b, names=("base", "head")):
     return lines
 
 
-def run(base, head):
+def run(base, head, named_in=None):
     top = sandbox.mkdtemp("dryrun-cmp-")
     where = os.path.join(top, "w")
     a, b = outputs(where, base), outputs(where, head)
@@ -133,7 +159,19 @@ def run(base, head):
     if any(not b[label].strip() for label, _ in STEPS):  # looking at zero is a failure
         print("FAIL a dry-run printed nothing")
         return 1
-    return 1 if diff else 0
+    if not diff:
+        return 0
+    if named_in is None:
+        print("FAIL the Linux output changed; a change on purpose is labelled dryrun-change and its body quotes each changed line")
+        return 1
+    with open(named_in, encoding="utf-8") as fh:
+        missing = unnamed(a, b, fh.read())
+    for line in missing:
+        print("NOT NAMED in the pull request: %s" % line)
+    if missing:
+        return 1
+    print("changed on purpose: the pull request quotes each of the %d changed line(s)" % len(changed_lines(a, b)))
+    return 0
 
 
 def self_test():
@@ -149,6 +187,12 @@ def self_test():
     diff = compare(head, planted, ("HEAD", "planted"))
     if not diff:
         failures.append("a one-character change in a generated line (%s: %s -> %s) was not caught" % PLANT)
+    # A pull request labelled dryrun-change passes only when its body names every changed line.
+    changed = changed_lines(head, planted)
+    if not changed or unnamed(head, planted, "\n".join(changed)):
+        failures.append("a body naming every changed line does not pass: changed %r" % changed)
+    if not unnamed(head, planted, "a body that names nothing\n" + "\n".join(changed[1:])):
+        failures.append("a body missing a changed line passes")
     for label, _ in STEPS:
         print("%s: %d line(s) compared" % (label, head[label].count(b"\n")))
     if any(head[label].count(b"\n") < 2 for label, _ in STEPS):
@@ -167,12 +211,13 @@ def main(argv=None):
     ap.add_argument("--base")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--named-in", metavar="FILE", help="a pull request's body: a difference passes when it quotes each changed line")
     a = ap.parse_args(argv)
     if a.self_test:
         return self_test()
     if not a.base:
         ap.error("--base REV, or --self-test")
-    return run(a.base, a.head)
+    return run(a.base, a.head, a.named_in)
 
 
 if __name__ == "__main__":
