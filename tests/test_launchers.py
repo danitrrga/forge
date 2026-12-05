@@ -52,17 +52,23 @@ def stub(bin_dir, name, log, code):
 
 def tool_path(tmp, tools):
     """A PATH holding `tools` and no Python: each tool's own folder, or a link to the tool where that folder holds a Python
-    (/usr/bin on Linux)."""
+    (/usr/bin on Linux). None, with the reason in `notrun`, when a tool is missing or cannot be linked (Windows without
+    Developer Mode refuses a link)."""
     links = os.path.join(tmp, "tools")
     os.makedirs(links, exist_ok=True)
     dirs = []
     for t in tools:
         where = shutil.which(t)
         if not where:
+            notrun.append("githooks cases: %s is not on PATH" % t)
             return None
         d = os.path.dirname(where)
         if any(shutil.which(py, path=d) for py in PYTHONS):
-            os.symlink(where, os.path.join(links, t))
+            try:
+                os.symlink(where, os.path.join(links, t))
+            except OSError as e:
+                notrun.append("githooks cases: %s shares its folder with a Python and cannot be linked apart (%s)" % (t, e))
+                return None
             d = links
         if d not in dirs:
             dirs.append(d)
@@ -80,7 +86,6 @@ def githook_cases(tmp):
     hook_tools = ["git", "sh", "tr", "sed", "cat"]
     dirs = tool_path(tmp, hook_tools)
     if dirs is None:
-        notrun.append("githooks cases: one of %s is not on PATH" % hook_tools)
         return
     for py in ("python", "python3"):
         top = os.path.join(tmp, "a repo %s" % py)
@@ -97,12 +102,16 @@ def githook_cases(tmp):
         stub(bin_dir, py, log, 0)
         env = sandbox.bare_env(os.path.join(tmp, "home"), tmp, PATH=os.pathsep.join([bin_dir] + dirs))
         forge = os.path.join(top, "bin", "forge")
-        for hook, args, rest in (("pre-commit", [], ["lint", "--staged"]),
-                                 ("commit-msg", ["msg file"], ["lint", "--message", "msg file"])):
+        tip = "1" * 40
+        for hook, args, rest, stdin in (
+                ("pre-commit", [], ["lint", "--staged"], None),
+                ("commit-msg", ["msg file"], ["lint", "--message", "msg file"], None),
+                ("pre-push", ["origin", "https://example.test/repo.git"], ["lint", "--range", "remote:https://example.test/repo.git.." + tip],
+                 "refs/heads/x %s refs/heads/x %s\n" % (tip, "0" * 40))):
             if os.path.exists(log):
                 os.remove(log)
             r = subprocess.run([shutil.which("sh"), os.path.join("githooks", hook)] + args, cwd=top, env=env,
-                               capture_output=True, text=True)
+                               input=stdin or "", capture_output=True, text=True)
             got = read(log)
             want("%s, %s only: the stub's arguments (its stderr: %s)" % (hook, py, r.stderr.strip()[-200:]),
                  got.splitlines() if got is not None else None, [forge.replace("\\", "/") if WINDOWS else forge] + rest)
