@@ -19,7 +19,6 @@ shape_error validates the field and is called by lib.project_error, so a malform
 project out and name it. resolve() is the profile's lists; cmd_list is the command."""
 import contextlib
 import functools
-import importlib.util
 import json
 import os
 import re
@@ -200,10 +199,7 @@ def _skill_keep():
     """scripts/sync/sync_skill_keep.py as a module, loaded by path (scripts/ is no package): the one place that knows the
     common layer every project's lists start from. Importing it reads config/forge.json and the skills installed under
     ~/.claude/skills, as the script itself does."""
-    spec = importlib.util.spec_from_file_location("forge_sync_skill_keep", os.path.join(lib.ROOT, "scripts", "sync", "sync_skill_keep.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return lib.load_module("forge_sync_skill_keep", os.path.join(lib.ROOT, "scripts", "sync", "sync_skill_keep.py"))
 
 
 def _union(*lists):
@@ -553,11 +549,7 @@ def read_session(session_id):
     (a path, an empty string) has no record."""
     if not session_id or os.sep in session_id or session_id.startswith("."):
         return None
-    try:
-        with open(session_path(session_id), encoding="utf-8") as fh:
-            rec = json.load(fh)
-    except (OSError, ValueError):
-        return None
+    rec, _ = lib.json_or_error(session_path(session_id))
     return rec if isinstance(rec, dict) else None
 
 
@@ -582,10 +574,8 @@ def write_switch(session_id, to, launcher_pid, resume):
 def pending_switch(session_id, pid, now=None):
     """The request for session `session_id` that launcher `pid` must honour now, or None: there is none, it is not valid JSON of the
     right shape, it is for another launcher, or it is older than SWITCH_TTL. Nothing is deleted."""
-    try:
-        with open(switch_path(session_id), encoding="utf-8") as fh:
-            req = json.load(fh)
-    except (OSError, ValueError):
+    req, e = lib.json_or_error(switch_path(session_id))
+    if e is not None:
         return None
     now = time.time() if now is None else now
     if not (isinstance(req, dict) and isinstance(req.get("to"), str) and isinstance(req.get("at"), (int, float))

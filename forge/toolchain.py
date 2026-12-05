@@ -38,10 +38,8 @@ def entries():
     exact pinned version and a why, and optionally a `track` and, for a tool, `options` (extra keys of mise's
     inline table, e.g. the `url` of an `http:` tool). A file that cannot be read, a wrong shape or no entry at
     all is a reason, and the doc is then empty: a check that saw nothing is not a pass (non-negotiable 7)."""
-    try:
-        with open(MANIFEST, encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except (OSError, ValueError) as e:
+    doc, e = lib.json_or_error(MANIFEST)
+    if e is not None:
         return {}, "config/toolchain.json cannot be read: %s" % e
     if not isinstance(doc, dict):
         return {}, "config/toolchain.json is not an object with a \"tools\" and a \"pip\" list"

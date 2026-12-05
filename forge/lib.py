@@ -219,10 +219,7 @@ def _production_error():
     """production_error of hooks/guard_tool_use.py, the one definition of a valid `production` (the guard reads
     the same field at run time). Loaded by path and not imported by name: hooks/ is not a package, and the module
     is read only when a project carries the field."""
-    spec = importlib.util.spec_from_file_location("forge_guard_tool_use", os.path.join(ROOT, "hooks", "guard_tool_use.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.production_error
+    return load_module("forge_guard_tool_use", os.path.join(ROOT, "hooks", "guard_tool_use.py")).production_error
 
 
 def _object_error(field, obj, keys):
@@ -412,6 +409,32 @@ def read_owned(path, missing={}):
     if not isinstance(doc, dict):
         raise Unreadable(path, "top level is %s, not an object" % type(doc).__name__)
     return doc
+
+
+def json_or_error(path):
+    """(the parsed JSON of `path`, None), or (None, the OSError or ValueError that reading or parsing it raised:
+    FileNotFoundError for a missing file; UnicodeDecodeError and JSONDecodeError are ValueErrors). Read as UTF-8, no shape
+    check: each caller checks its own shape and words each failure its own way. Any other exception (a path of None) is
+    the caller's bug and is raised."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh), None
+    except (OSError, ValueError) as e:
+        return None, e
+
+
+def load_module(name, path):
+    """The Python file `path` as a module called `name`, loaded by path: hooks/ and scripts/ are no packages. Every call
+    runs the file afresh and nothing goes into sys.modules; a caller that wants one copy caches it."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def unreadable_projects(skipped):
+    """{project name: why} of the (file name, why) pairs projects() appended to `skipped`."""
+    return {f[:-len(".claude.json")]: why for f, why in skipped}
 
 
 def hook_entries(doc):
