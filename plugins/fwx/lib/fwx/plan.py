@@ -230,7 +230,8 @@ def _tasks(p, tasks):
         if not isinstance(t, dict):
             p.add(name, "must be an object")
             continue
-        p.unknown(t, ("id", "part", "subphase", "type", "wave", "files", "depends_on", "tests", "size", "ui", "firefox", "review"), name)
+        p.unknown(t, ("id", "part", "subphase", "type", "wave", "files", "depends_on", "tests", "size", "ui", "firefox", "review",
+                      "tags"), name)
         if p.value(t, "id", name, nonblank, "a non-empty string") is not None:
             if t["id"] in seen:
                 p.add(name + ".id", "duplicate of an earlier task")
@@ -261,6 +262,8 @@ def _tasks(p, tasks):
         if fx and ui is False:
             p.add(name + ".firefox", "true needs ui: true")
         p.one_of(t, "review", name, REVIEWS, required=False)
+        p.value(t, "tags", name, lambda v: isinstance(v, list) and all(nonblank(x) and isinstance(x, str) for x in v),
+                "a list of tag names", required=False)  # the names are plan_form's, against the repository's catalogue
         tests = _list(p, t, "tests", name)
         if tests is not None:
             if not tests and ui is False:

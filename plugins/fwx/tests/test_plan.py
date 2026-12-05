@@ -365,4 +365,21 @@ s.eq("section: a closer with text after it stays inside", sec("## Goal\n```\n```
 s.eq("section: a fence never closed runs to the end", sec("## Goal\n```\n## Size\nx\n", "Size"), None)
 s.eq("an info text with a backtick opens no fence", sec("## Goal\n``` `x`\n## Size\nreal\n", "Size"), "real")
 
+# a task's optional `tags`: its shape is plan.py's, its names plan_form's against the catalogue of the base (core.tags.load at
+# project.default_branch, else HEAD). Red before (12.1 T5):
+#   FAIL: only these: a task tag the catalogue has: got (1, 0), want (0, 0)   (plan.md: tasks[T1]: unknown field tags)
+case("a task tag the catalogue has", mutated(lambda f: task(f, "T1").update(tags=["area:hooks"])), exact=(0, 0))
+case("a task tag the catalogue lacks", mutated(lambda f: task(f, "T1").update(tags=["area:nope"])),
+     ["plan.md: tasks[T1].tags: area:nope is not in the catalogue"])
+case("task tags not a list", mutated(lambda f: task(f, "T1").update(tags="area:hooks")),
+     ["plan.md: tasks[T1].tags: must be a list of tag names"])
+case("a plan without tags lints as before", phase(), exact=(0, 0))
+nogit = helpers.mkdtemp_nogit()
+fm = base()
+task(fm, "T1")["tags"] = ["area:hooks"]
+helpers.write(nogit, "plan.md", fm_text(fm) + BODY)
+r = plan.check_phase(nogit)
+s.ok("task tags outside a git repository: NOT RUN, NOT ARMED", any("tasks[T1].tags" in w and "NOT RUN, NOT ARMED" in w for w in r["warnings"]),
+     repr(r["warnings"]))
+
 s.done()
