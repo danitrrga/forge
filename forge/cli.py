@@ -48,19 +48,19 @@ import time
 from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, toolchain, update, usage
 from forge import new as new_cmd
 
-# The order is the contract: the system doc comes last. (name, script, its dry-run flag, its apply flag,
-# extra arguments.) A session start runs these for its own project and nothing else; what it says about
+# The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
+# Every script is a dry-run until it is given its apply flag. A session start runs these for its own project and nothing else; what it says about
 # the machine (the toolchain) is check_and_tell.
 SYNC = [
-    ("agent config", "scripts/sync/sync_agent_config.py", None, "--apply", []),
-    ("system doc", "scripts/sync/sync_system_doc.py", None, "--apply", []),
+    ("agent config", "scripts/sync/sync_agent_config.py", "--apply", []),
+    ("system doc", "scripts/sync/sync_system_doc.py", "--apply", []),
 ]
 # forge skills: the user-scope steps, run on their own (docs/toolchain-design.md section 5). The skill links come
 # last: they link what the two steps before them wrote, and the first apply of a newly shipped skill linked none of
 # it while the links ran first.
 SKILLS = [
-    ("online skills", "scripts/sync/materialise_skills.py", None, "--apply", []),
-    ("skill links", "scripts/sync/relink_skills.py", "--dry-run", None, []),
+    ("online skills", "scripts/sync/materialise_skills.py", "--apply", []),
+    ("skill links", "scripts/sync/relink_skills.py", "--apply", []),
 ]
 
 
@@ -1199,8 +1199,8 @@ def run_steps(command, steps, apply, scope):
         os.close(fd)
     try:
         with lib.lock() if apply else contextlib.nullcontext():
-            for name, script, dry_flag, apply_flag, extra in steps:
-                flag = apply_flag if apply else dry_flag
+            for name, script, apply_flag, extra in steps:
+                flag = apply_flag if apply else None
                 print("== forge: %s ==" % name, flush=True)
                 env = None
                 if log:
@@ -1253,8 +1253,7 @@ CHANGED = re.compile(r"""
                                   # one ERROR line is "  ! <project> ERROR: <why> -- skipped..."
     | SKIP-                       # sync_system_doc.py             "  ~ <project>  SKIP-agents-md(non-forge
                                   #                                content):AGENTS.md", a file left alone
-    | relink_skills:.*(BLOCKED|SKIPPED|failed)  # relink_skills.py "| BLOCKED(real dir in mirror): <link>",
-                                  #                                "memory unlink failed: <why>" (exit 0, no
+    | relink_skills:.*(BLOCKED|SKIPPED)  # relink_skills.py "| BLOCKED(real dir in mirror): <link>" (exit 0, no
                                   #                                '!'); its FAILED summary starts with '!'
     # lib.may_write refusing (printed by lib.apply_allowed): from master that
     # means a settings.json nobody can parse, and a session start that silently writes nothing
@@ -1316,7 +1315,7 @@ def cmd_session_start(a):
             # directory resolved here: from the cwd, without it, each one ran over every project.
             env = dict(os.environ, CLAUDE_PROJECT_DIR=session, FORGE_WRITE_LOG=log)
             with lib.lock(timeout=20):
-                for step, script, _, apply_flag, extra in SYNC:
+                for step, script, apply_flag, extra in SYNC:
                     open(log, "w").close()
                     r = lib.run([script] + ([apply_flag] if apply_flag else []) + extra, capture=True, env=env)
                     lines = note_writes(log)

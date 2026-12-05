@@ -19,7 +19,7 @@ With CODEX_HOME set, the Codex mirror goes to $CODEX_HOME/skills, where Codex re
 the generator writes $CODEX_HOME/hooks.json. Seen failing on 32f2e47: "CODEX_HOME=
 <tmp>/ch: exit 0, $CODEX_HOME/skills links None, ~/.codex created True" -- the path was hardcoded.
 
-A --dry-run prints the counts the apply then makes, on the same world. A dangling link named after
+A dry-run (no flag) prints the counts the apply then makes, on the same world. A dangling link named after
 a current skill is one repoint: the dry-run, which never repoints it, also counted it as pruned.
 Seen failing on b6222aa: "dry-run vs apply, dangling link named alpha: dry (8, 2),
 apply (8, 1)". On a fresh HOME, with neither mirror there, the dry-run skipped each missing mirror
@@ -128,8 +128,8 @@ def counts(out):
 
 def parity(label, tmp, failures):
     """The dry-run's counts, then the apply's, on the same world: they must match."""
-    rc_dry, dry = run(tmp, "--dry-run")
-    rc, out = run(tmp)
+    rc_dry, dry = run(tmp)
+    rc, out = run(tmp, "--apply")
     if rc_dry or rc or counts(dry) != counts(out):
         failures.append("dry-run vs apply, %s: dry %s, apply %s: %s | %s"
                         % (label, counts(dry), counts(out), tail(dry, 1), tail(out, 1)))
@@ -159,7 +159,7 @@ def main():
 
     tmp = make_root(read_only=True)
     tmps.append(tmp)
-    rc, out = run(tmp)
+    rc, out = run(tmp, "--apply")
     mirror = os.path.join(tmp, "home", ".claude", "skills")
     named = [n for n in ("alpha", "beta", "gone") if os.path.join(mirror, n) in out.split("FAILED", 1)[-1]]
     codex = links(tmp, ".codex")
@@ -173,7 +173,7 @@ def main():
     # alone is reported, not failed.
     tmp = make_root(read_only=False)
     tmps.append(tmp)
-    rc, out = run(tmp)
+    rc, out = run(tmp, "--apply")
     got = links(tmp, ".claude")
     gone = os.path.lexists(os.path.join(tmp, "home", ".claude", "skills", "gone"))
     if rc or got != ["alpha", "beta", "delta"] or gone or "BLOCKED" not in out or not gamma_intact(tmp):
@@ -185,7 +185,7 @@ def main():
     tmp = make_root(read_only=False, codex=False)
     tmps.append(tmp)
     ch = os.path.join(tmp, "ch")
-    rc, out = run(tmp, CODEX_HOME=ch)
+    rc, out = run(tmp, "--apply", CODEX_HOME=ch)
     got = links(tmp, ch) if os.path.isdir(os.path.join(ch, "skills")) else None
     home_codex = os.path.lexists(os.path.join(tmp, "home", ".codex"))
     if rc or got != sorted(SKILLS) or home_codex:
@@ -209,9 +209,9 @@ def main():
     # A fresh HOME: the dry-run counts every link the apply makes, 4 per mirror, and creates nothing.
     tmp = bare_root()
     tmps.append(tmp)
-    rc_dry, dry = run(tmp, "--dry-run")
+    rc_dry, dry = run(tmp)
     made = [m for m in (".claude", ".codex") if os.path.lexists(os.path.join(tmp, "home", m))]
-    rc, out = run(tmp)
+    rc, out = run(tmp, "--apply")
     if rc_dry or rc or counts(dry) != counts(out) or counts(out) != (8, 0) or made:
         failures.append("dry-run vs apply, fresh HOME: dry %s, apply %s, the dry-run created %s: %s | %s"
                         % (counts(dry), counts(out), made, tail(dry, 1), tail(out, 1)))
@@ -224,8 +224,8 @@ def main():
     os.makedirs(os.path.dirname(blocker))
     with open(blocker, "w") as f:
         f.write("not a directory\n")
-    rc_dry, dry = run(tmp, "--dry-run")
-    rc, out = run(tmp)
+    rc_dry, dry = run(tmp)
+    rc, out = run(tmp, "--apply")
     named = [blocker in o.split("FAILED", 1)[-1] and "FAILED" in o for o in (dry, out)]
     if (rc_dry, counts(dry), named[0]) != (rc, counts(out), named[1]) or rc != 1 or not named[1]:
         failures.append("dry-run vs apply, a mirror that is a file: dry exit %d, %s, named %s, apply exit %d, %s, "
@@ -258,9 +258,9 @@ def main():
     want_gsd = [["gsd-a", "gsd-b", "gsd-toy"]] * 2
     for label, on in (("gsd off", False), ("gsd on (control)", True)):
         tmp = gsd_world(on)
-        rc_dry, dry = run(tmp, "--dry-run")
+        rc_dry, dry = run(tmp)
         left_dry = gsd_links(tmp)
-        rc, out = run(tmp)
+        rc, out = run(tmp, "--apply")
         if (rc_dry, rc) != (0, 0) or counts(dry) != counts(out) or counts(out) != (10, 0) or left_dry != [["gsd-a", "gsd-b"]] * 2:
             failures.append("%s: dry %s, apply %s, want both (10, 0); the dry-run left the links %s: %s | %s"
                             % (label, counts(dry), counts(out), left_dry, tail(dry, 1), tail(out, 1)))
@@ -272,36 +272,56 @@ def main():
         if links(tmp, ".claude") != sorted(SKILLS + ("gsd-a", "gsd-b", "gsd-toy")):
             failures.append("%s: the claude mirror links %s" % (label, links(tmp, ".claude")))
 
-    # Data-driven relink_skip (config/forge.json) replaces hardcoded plugin-specific DUPES:
-    # without relink_skip, a skill named `test-driven-development` is linked like any other;
-    # with `relink_skip: ["skipped-skill"]`, that skill is kept in skills/ without mirroring.
-    # Seen failing on 776868f (master, hardcoded DUPES, relink_skip unread):
-    #   FAIL no hardcoded DUPES (.claude): links ['alpha', 'beta', 'delta', 'gamma'], want ['alpha', 'beta', 'delta', 'gamma', 'test-driven-development']
-    #   FAIL no hardcoded DUPES (.codex): links ['alpha', 'beta', 'delta', 'gamma'], want ['alpha', 'beta', 'delta', 'gamma', 'test-driven-development']
-    #   FAIL relink_skip (.claude): links ['alpha', 'beta', 'delta', 'gamma', 'skipped-skill'], want ['alpha', 'beta', 'delta', 'gamma']
-    #   FAIL relink_skip (.codex): links ['alpha', 'beta', 'delta', 'gamma', 'skipped-skill'], want ['alpha', 'beta', 'delta', 'gamma']
+    # No flag is a dry-run, like every generator; --apply writes. The script used to apply unless --dry-run was
+    # given, which is why `forge skills` had to pass a flag only for its dry-run. Seen failing on master (2bbcdb2):
+    #   FAIL no flag is a dry-run: exit 0, created ['.claude', '.codex'], summary (8, 0), want nothing made and 8 would be linked: relink_skills: 4 skills | 8 linked, 0 pruned
     tmp = bare_root()
     tmps.append(tmp)
-    os.makedirs(os.path.join(tmp, "forge", "skills", "test-driven-development"))
-    parity("no hardcoded DUPES (test-driven-development linked)", tmp, failures)
-    want_all = sorted(SKILLS + ("test-driven-development",))
-    for m in (".claude", ".codex"):
-        if links(tmp, m) != want_all:
-            failures.append("no hardcoded DUPES (%s): links %s, want %s" % (m, links(tmp, m), want_all))
+    rc, out = run(tmp)
+    made = [m for m in (".claude", ".codex") if os.path.lexists(os.path.join(tmp, "home", m))]
+    if rc or made or counts(out) != (8, 0) or "would be linked" not in out:
+        failures.append("no flag is a dry-run: exit %d, created %s, summary %s, want nothing made and 8 would be linked: %s"
+                        % (rc, made, counts(out), tail(out, 1)))
+    rc, out = run(tmp, "--apply")
+    if rc or links(tmp, ".claude") != sorted(SKILLS) or links(tmp, ".codex") != sorted(SKILLS) or "would be" in out:
+        failures.append("--apply links both mirrors: exit %d, links %s / %s: %s"
+                        % (rc, links(tmp, ".claude"), links(tmp, ".codex"), tail(out, 1)))
 
+    # relink_skip is no longer read: none of the six names it held exists in skills/, and a key nothing reads is a lie in
+    # the file. A skill named there is linked like any other; so is one with a plugin's name (test-driven-development).
+    # Seen failing on master (2bbcdb2):
+    #   FAIL relink_skip is not read (.claude): links ['alpha', 'beta', 'delta', 'gamma', 'test-driven-development'], want ['alpha', 'beta', 'delta', 'gamma', 'skipped-skill', 'test-driven-development']
+    #   (the same for .codex)
     tmp = bare_root()
     tmps.append(tmp)
-    os.makedirs(os.path.join(tmp, "forge", "skills", "skipped-skill"))
+    for n in ("skipped-skill", "test-driven-development"):
+        os.makedirs(os.path.join(tmp, "forge", "skills", n))
     cfg = os.path.join(tmp, "forge", "config", "forge.json")
     with open(cfg) as f:
         doc = json.load(f)
     doc["relink_skip"] = ["skipped-skill"]
     with open(cfg, "w") as f:
         json.dump(doc, f)
-    parity("config relink_skip omits named skill", tmp, failures)
+    run(tmp, "--apply")
+    want_all = sorted(SKILLS + ("skipped-skill", "test-driven-development"))
     for m in (".claude", ".codex"):
-        if links(tmp, m) != sorted(SKILLS):
-            failures.append("relink_skip (%s): links %s, want %s" % (m, links(tmp, m), sorted(SKILLS)))
+        if links(tmp, m) != want_all:
+            failures.append("relink_skip is not read (%s): links %s, want %s" % (m, links(tmp, m), want_all))
+
+    # The native-memory unlink is gone: a `memory` link under ~/.claude/projects/<forge key> that points at <root>/memories
+    # is left alone by an apply (it ran there every apply, for a layout that no longer exists). Seen failing on master (2bbcdb2):
+    #   FAIL a memory link into <root>/memories survives the apply: link kept False, output 'relink_skills: native memory unlinked (disabled — see CLAUDE.md) | relink_skills: 4 skills | 8 linked, 0 pruned'
+    tmp = bare_root()
+    tmps.append(tmp)
+    root = os.path.join(tmp, "forge")
+    os.makedirs(os.path.join(root, "memories"))
+    mem = os.path.join(tmp, "home", ".claude", "projects", root.replace("/", "-"), "memory")
+    os.makedirs(os.path.dirname(mem))
+    os.symlink(os.path.join(root, "memories"), mem)
+    rc, out = run(tmp, "--apply")
+    if rc or not os.path.islink(mem) or "memory" in out:
+        failures.append("a memory link into <root>/memories survives the apply: link kept %s, output %r"
+                        % (os.path.islink(mem), tail(out, 2).replace("--", "-- ")))
 
     failures += RULE
     for msg in failures:

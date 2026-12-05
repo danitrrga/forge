@@ -1112,9 +1112,8 @@ def session_scope(name):
     return Scope({name} if name else set(), name == "forge")
 
 
-def context(argv, flag="--apply", invert=False):
-    """A generator's Ctx from its argv: applying is `flag` given (absent, with `invert`:
-    relink_skills applies unless --dry-run), downgraded by the one may_write() call, which prints
+def context(argv, flag="--apply"):
+    """A generator's Ctx from its argv: applying is `flag` given, downgraded by the one may_write() call, which prints
     the refusal once. sync_agent_config called may_write() a second time to downgrade its APPLY,
     on the reasoning that two writes happen before any project is looked at (the ~/.claude.json
     chmod and the key relocations). Only the chmod needed it: a refused apply writes nothing and
@@ -1125,7 +1124,7 @@ def context(argv, flag="--apply", invert=False):
     for a Bash command. It once happened that every forge or sibling-project session start rewrote all 19
     projects -- hot-reloading another project's sessions -- and a session in a forge worktree ran
     master's generators over all of them."""
-    applying = (flag in argv) != invert
+    applying = flag in argv
     argv, name = _project_arg(argv)
     # Only the installed checkout writes, however it is run (may_write). Dry-runs stay allowed.
     if applying and not apply_allowed(True):

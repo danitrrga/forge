@@ -90,6 +90,25 @@ check("cli.SKILLS names online skills and skill links, in that order", [s[0] for
 check("cli.SYNC names agent config and system doc", [s[0] for s in cli.SYNC] == ["agent config", "system doc"],
       "%s" % [s[0] for s in cli.SYNC])
 
+# Every step is a dry-run until its apply flag: a row is (name, script, apply flag, extra args), no column for a dry-run flag,
+# and no step is run with --dry-run (relink_skills.py was the one that needed it, and no longer does). Seen failing on
+# master (2bbcdb2): "every step row is (name, script, apply flag, extra) -- row widths [5, 5, 5, 5], '--dry-run' in a row True"
+rows = list(cli.SYNC) + list(cli.SKILLS)
+check("every step row is (name, script, apply flag, extra), and none passes --dry-run",
+      rows and all(len(r) == 4 for r in rows) and not any("--dry-run" in r for r in rows),
+      "row widths %s, '--dry-run' in a row %s" % ([len(r) for r in rows], any("--dry-run" in r for r in rows)))
+
+# examples/: what forge init copies for a stranger. No personal launcher, no key nothing reads, and the one command for
+# a new skill is `forge skills --apply` (`forge sync` does not link skills). Seen failing on master (2bbcdb2): "examples/forge.json
+# launchers = {'orq': ...}, relink_skip in it True" and "AGENT-SYSTEM.md's 'Add or edit a skill' row names ..., want forge skills --apply".
+ex = json.load(open(os.path.join(sandbox.FORGE, "examples", "forge.json"), encoding="utf-8"))
+check("examples/forge.json has no launcher of anyone's and no relink_skip", ex.get("launchers") == {} and "relink_skip" not in ex
+      and "relink_skip" not in ex.get("_doc", ""), "launchers = %r, relink_skip in it %s" % (ex.get("launchers"), "relink_skip" in ex))
+row = [l for l in open(os.path.join(sandbox.FORGE, "examples", "AGENT-SYSTEM.md"), encoding="utf-8").read().splitlines()
+       if l.startswith("| Add or edit a skill")]
+check("AGENT-SYSTEM.md's 'Add or edit a skill' row names forge skills --apply", len(row) == 1 and row[0].rstrip().endswith("`python3 bin/forge skills --apply` |"),
+      "row %r" % row)
+
 # --- 2. what a session start says, with the steps, the lock and the project resolver stubbed out
 REAL = (lib.run, lib.on, lib.lock, lib.resolve_project, lib.projects, cli.session_wait, toolchain.row, cli.SYNC)
 
