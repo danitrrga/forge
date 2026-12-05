@@ -748,7 +748,7 @@ def record_cases(tmp):
             ("  ~ app                  copy:AGENT-SYSTEM.md, create:CLAUDE.md", False),
             ("   wrote 2 changed: a.md, b.md", False),
             ("chmod 600 ~/.claude.json (it carries resolved secrets)", False),
-            ("   ~/.codex/hooks.json -> repaired UserPromptSubmit ref_corpus_router.py", False)):
+            ("   ~/.codex/hooks.json -> repaired PostToolUse hooks/read-injection-scanner.js [Read]", False)):
         want("cli.CHANGED shows %r" % line, bool(cli.CHANGED.search(line)), shown)
     return failures, want.count()
 

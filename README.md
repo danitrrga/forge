@@ -240,10 +240,9 @@ every run, so edit the project file, not them. The SessionStart hook runs `forge
 the project you opened, reports only what changed or failed, and always exits 0: a broken sync never blocks a
 session. A project marked `frozen` gets nothing.
 
-`forge/hooks.py` also writes a few hook rows that are safe on any machine and need no switch: the SessionStart
-sync, the memory check, a desktop notifier that exits quietly without `omarchy-notification-send`, and a router
-that reads `infra/ref/ref-index.tsv` when a project has one. Your own rows go in `user_hooks` in
-`config/forge.json`.
+`forge/hooks.py` also writes a few hook rows that are safe on any machine: the SessionStart sync, the memory check
+and the read scanner. A hook that belongs to one machine (a desktop notifier, a router for one project's files) is
+your own row: put it in `user_hooks` in `config/forge.json`, with its script under your own files.
 
 ## Integrations
 

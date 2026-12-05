@@ -28,14 +28,12 @@
 !/tests/
 /tests/test_gate.py
 
-# hooks/: the guards, the read scanner, the router, the notifier, Ponytail's scoping, and their tests.
+# hooks/: the guards, the read scanner, Ponytail's scoping, and their tests.
 !/hooks/
 /hooks/*
 !/hooks/guard_tool_use.py
 !/hooks/worktree_guard.py
 !/hooks/read-injection-scanner.js
-!/hooks/ref_corpus_router.py
-!/hooks/omarchy_notify.py
 !/hooks/ponytail_subagent.py
 !/hooks/test_ponytail_subagent.py
 !/hooks/test_guard_tool_use.py

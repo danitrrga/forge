@@ -75,8 +75,8 @@ PORTAL_KEY = {"mcpServers": {"stale-portal": {"command": "stale"}}}
 # anchor out of the generator: the indent row goes to forge/lib.py at S2, the timeout row to
 # forge/hooks.py at S6.
 CONTROLS = [
-    ("a USER_HOOKS timeout", os.path.join("forge", "hooks.py"), 'ref_corpus_router.py" % HOOK_DIR, 10,',
-     'ref_corpus_router.py" % HOOK_DIR, 12,'),
+    ("a USER_HOOKS timeout", os.path.join("forge", "hooks.py"), 'read-injection-scanner.js" % HOOK_DIR, 10,',
+     'read-injection-scanner.js" % HOOK_DIR, 12,'),
     ("the write_json indent", os.path.join("forge", "lib.py"),
      "return json.dumps(data, ensure_ascii=ensure_ascii, indent=2)",
      "return json.dumps(data, ensure_ascii=ensure_ascii, indent=3)"),
@@ -252,9 +252,9 @@ class Sandbox:
         # The fixture's forge.json has codex_harness true: --apply repairs this file like Claude's, and the entry
         # of forge's own (the exact command) stays, written as the row says. With the switch false it would
         # take that entry out and leave the rest (tests/test_codex_harness.py).
-        write_json(os.path.join(h, ".codex", "hooks.json"), {"hooks": {"Stop": "not a list", "UserPromptSubmit": [
-            "junk", {"hooks": [42, {"type": "command", "command": "python3 /old/ref_corpus_router.py", "timeout": 10},
-                               {"type": "command", "command": "python3 %s/hooks/ref_corpus_router.py" % self.forge,
+        write_json(os.path.join(h, ".codex", "hooks.json"), {"hooks": {"Stop": "not a list", "PostToolUse": [
+            "junk", {"hooks": [42, {"type": "command", "command": "node /old/hooks/read-injection-scanner.js", "timeout": 10},
+                               {"type": "command", "command": "node %s/hooks/read-injection-scanner.js" % self.forge,
                                 "timeout": 10}]}]}})
         write(os.path.join(h, ".hindsight", "coding-agents", "dist", "claude-hook.js"), "// stub runtime; knows autoInject\n")
         write_json(os.path.join(h, ".hindsight", "coding-agents", ".install-origin.json"), {"commit": "63da8d7" + "0" * 33})
@@ -379,7 +379,7 @@ def exercise(sb, check):
              "foreign hook kept": "node /opt/herdr/herdr.js" in cmds,
              "model": st.get("model") == "sonnet",
              "codex hooks.json repaired": isinstance(cx["hooks"]["Stop"], list)
-             and all(isinstance(g, dict) for g in cx["hooks"]["UserPromptSubmit"])}
+             and all(isinstance(g, dict) for g in cx["hooks"]["PostToolUse"])}
     check("--apply repairs the seeded user-scope files", all(seeds.values()), [k for k, v in seeds.items() if not v])
     dirty = git(sb.forge, "status", "--porcelain")
     check("--apply writes nothing git would track in the forge copy", not dirty, dirty.strip())
