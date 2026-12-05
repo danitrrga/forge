@@ -19,17 +19,45 @@ on:
   issue_comment: # zizmor: ignore[dangerous-triggers] the same: runs the default branch's copy, reads the PR through the API only
     types: [created, edited, deleted]
 
-# A newer event for the same PR replaces the run in flight: the latest state is the one that counts.
-concurrency:
-  group: review-gate-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: true
-
 permissions: {}
 
 jobs:
+  # The head commit the run is about: the status belongs to it, so the gate's runs queue per head (below). pull_request_target
+  # carries it; issue_comment does not, so it is read from the API. Only the token, read access.
+  head:
+    name: Head commit
+    if: ${{ github.event_name == 'pull_request_target' || github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - id: sha
+        run: |
+          if [ -z "$SHA" ]; then SHA=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha); fi
+          case "$SHA" in *[!0-9a-f]* | "") echo "not a commit SHA: $SHA" >&2; exit 1 ;; esac
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+
   gate:
     name: Gate (Review gate)
-    if: ${{ github.event_name == 'pull_request_target' || github.event.issue.pull_request }}
+    needs: head
+    # One queue per head commit, never two runs at once: every PR at that head decides its one status, and a run that started
+    # earlier must not post its older view after a later one (a review-labelled PR opened at the same head). A queued run is
+    # not cancelled by a newer event, only replaced by the newest queued one; the run that goes last re-reads every PR at the
+    # head and posts the final view.
+    concurrency:
+      group: review-gate-${{ needs.head.outputs.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
