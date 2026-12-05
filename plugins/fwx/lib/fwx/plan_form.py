@@ -10,7 +10,7 @@ errors and warnings as `<file>: <field>: <reason>`. A plan file whose frontmatte
 structure error is the one to fix first. Everything is an error but the first budget step.
 
 Per plan file: no edit history (git is the history); no `T<n>` or `C<n>` in the prose that `tasks` or `criteria` does not define; every `` `file:line` `` cite points at a file with that line (in the phase folder or the checkout of the part's
-repository, the main checkout when it has none); a plan's `repo` is a repo of `project.repos`; a task's `tags` names a tag of the repository's catalogue (core.tags, read at `project.default_branch`, else HEAD); a non-empty `## Size` when the plan exceeds its band or differs from `premortem.md`. Nothing caps the `## Goal` or the
+repository, the main checkout when it has none); a plan's `repo` is a repo of `project.repos`; a task's `tags` names a tag of the repository's catalogue (core.tags, read at the default branch of the part's repository, else HEAD); a non-empty `## Size` when the plan exceeds its band or differs from `premortem.md`. Nothing caps the `## Goal` or the
 body, and `plan.md` has no required heading. `premortem.md`: `## Verdict`, `## Failure reasons`, and the verdict matches the failure
 reasons listed. `postmortem.md`: `## Verdict`, `## Findings` and `## Needs from the owner before executing`; each finding (a list item under `## Findings`) has a severity and an `evidence:` field, a blocker or warning
 with `unproven` evidence is an error, and the verdict matches the findings; `security_review` is true when a task writes a file
@@ -326,8 +326,9 @@ def _repo_names(f, seen):
 
 
 def _task_tags(f, seen):
-    """Each task's `tags` names a tag of the repository's catalogue: `.github/tags.json` at `project.default_branch` (HEAD when
-    none is set), fwx's default when that ref has none."""
+    """Each task's `tags` names a tag of the repository's catalogue: `.github/tags.json` at the default branch of the part's
+    repository (its `project.repos` entry's `default_branch`, else `project.default_branch` for a part of the workspace itself,
+    else HEAD), fwx's default when that ref has none."""
     for rel, data in seen.items():
         named = [t for t in plan._tasks_of(data or {}) if isinstance(t.get("tags"), list) and t["tags"]]
         if not named:
@@ -338,7 +339,9 @@ def _task_tags(f, seen):
             f.warn(rel, "tasks[%s].tags" % named[0].get("id"), "NOT RUN, NOT ARMED: the catalogue is unknown (%s)" % (why or why_root))
             continue
         try:
-            catalogue, _ = tags.load(root, cfg["project"].get("default_branch") or "HEAD")
+            entry = cfg["project"]["repos"].get(f.repo(rel))
+            branch = entry.get("default_branch") if entry else cfg["project"].get("default_branch")
+            catalogue, _ = tags.load(root, branch or "HEAD")
         except tags.TagsError as e:
             f.warn(rel, "tasks[%s].tags" % named[0].get("id"), "NOT RUN, NOT ARMED: %s" % e)
             continue

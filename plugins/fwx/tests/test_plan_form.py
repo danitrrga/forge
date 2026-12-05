@@ -407,4 +407,24 @@ r = plan.check_phase(d)
 s.ok("repo with no configuration: NOT RUN, NOT ARMED, no error", r["errors"] == [] and any(
     w.startswith("plan.md: repo: NOT RUN, NOT ARMED") for w in r["warnings"]), repr(r))
 
+# task tags in a nested repository are checked against that repository's catalogue at its own default_branch (round 2 of PR 365's
+# review). Red on 8764441 (the workspace's default_branch, unset, so a's HEAD, whose catalogue was removed):
+#   FAIL: nothing at all: a task tag of a's catalogue at a's default_branch: got (['plan.md: tasks[T1].tags: area:db is not in the catalogue'], []), want ([], [])
+WS2 = helpers.toy_repo({".claude/fwx.json": json.dumps({"schema": 1, "project": {"repos": {"a": {"path": "a", "default_branch": "main"}}}})})
+A = os.path.join(WS2, "a")
+os.makedirs(A)
+helpers.git(A, "init", "-q", "-b", "main")
+helpers.write(A, ".github/tags.json", json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:db": {"floor": "high", "paths": ["db/**"]}}}))
+helpers.git(A, "add", "-A")
+helpers.git(A, "commit", "-qm", "catalogue")
+helpers.git(A, "checkout", "-q", "-b", "work")
+helpers.git(A, "rm", "-q", ".github/tags.json")
+helpers.write(A, "README.md", "a\n")
+helpers.git(A, "add", "-A")
+helpers.git(A, "commit", "-qm", "work")
+tagged = lambda f: task(f, "T1").update(tags=["area:db"])
+case("a task tag of a's catalogue at a's default_branch", phase(with_repo("a", tagged), root=WS2, body=NOCITE), exact=(0, 0))
+case("a task tag a's catalogue lacks", phase(with_repo("a", lambda f: task(f, "T1").update(tags=["area:nope"])), root=WS2, body=NOCITE),
+     ["plan.md: tasks[T1].tags: area:nope is not in the catalogue"])
+
 s.done()
