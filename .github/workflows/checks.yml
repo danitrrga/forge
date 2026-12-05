@@ -155,13 +155,16 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
 
-  # Every pull request, on Windows and macOS: the suites that hold what must work there before the engine itself does, run as plain
-  # scripts (forge.lib imports fcntl, so `forge test` cannot start on Windows until part 4 of the Windows and macOS phase moves it
-  # onto sysutil). Each names its own red line in its docstring. A suite added to this list is one that runs on both systems.
+  # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
+  # push to the default branch, `full_other_os` below). Each names its own red line in its docstring. A suite added to this list is
+  # one that runs on both systems.
   #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
   #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
   #   tests/test_testgroup_portable.py: the runner imports without fcntl, ends a test's whole tree, exits 77 on an unlisted 77.
   #   tests/test_launchers.py: the githooks and bin/forge.cmd start forge through `python` or `py` (the .cmd cases on Windows only).
+  #   forge itself (part 4): forge.lib imports and `bin/forge --help` runs; secret files private by ACL; deny rules in the form Claude
+  #   honours; no write into the account's own profile on Windows; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
+  #   rows kept; sysutil.
   portable:
     name: Portable (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -188,6 +191,18 @@ jobs:
       - name: the launchers
         if: ${{ !cancelled() }}
         run: python tests/test_launchers.py
+      - name: forge itself
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          rc=0
+          for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
+                   tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
+                   tests/test_orca_coexist.py tests/test_sysutil.py; do
+            echo "== $t"
+            python "$t" || rc=1
+          done
+          exit $rc
 
   # Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of the pull request's base and of its merge,
   # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.
@@ -230,11 +245,12 @@ jobs:
           python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD "$@"
 
   # A push to the default branch runs the whole engine suite and the fwx group on Windows and macOS too (the ubuntu ones are the
-  # `suite` and `fwx` jobs above). A test file that cannot run on one of them is named in that system's --expect-not-run value, built
-  # by running the suite there (parts 4 and 6 of the Windows and macOS phase), never from a hand list; an unlisted one exits 77, red.
+  # `suite` and `fwx` jobs above); so does a manual run of this workflow, which is how each list below is built. A test file that
+  # cannot run on one of them is named in that system's `expect` value, the output of such a run, never a hand list: an unlisted
+  # one exits 77, red, and a listed one that fails exits 1.
   full_other_os:
     name: Full suites (${{ matrix.os }})
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -250,7 +266,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: engine suite
-        run: python bin/forge test --jobs 4
+        shell: bash
+        env:
+          EXPECT_NOT_RUN: ${{ matrix.expect }}
+        run: python bin/forge test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
       - name: fwx suite
         if: ${{ !cancelled() }}
         run: python bin/forge test fwx --expect-not-run tests/test_linear_live.py
