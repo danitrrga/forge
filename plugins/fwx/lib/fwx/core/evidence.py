@@ -27,21 +27,14 @@ DEFAULT_RUNNER = "npm run"
 CI_SOURCE = "ci"  # the `source` of evidence the gate took from GitHub CI (core.ci_gate)
 
 
-def _commands(checks):
-    """The non-blank commands of a list of checks (strings, or dicts with a `command`), stripped."""
-    out = []
-    for check in checks or []:
-        command = check.get("command") if isinstance(check, dict) else check
-        if not isinstance(command, str):
-            raise ValueError("a check is a command or a dict with a command, got %r" % (check,))
-        if command.strip():
-            out.append(command.strip())
-    return out
+def project_commands(project_checks):
+    """The commands the project itself lists (no package.json fallback): `plan_checks` without a root."""
+    return trusted.commands(project_checks)
 
 
 def plan_checks(project_checks, repo_root):
     """The effective recipe, a list of commands: the project's, else the package.json scripts, else []."""
-    recipe = _commands(project_checks)
+    recipe = trusted.commands(project_checks)
     if recipe:
         return recipe
     try:

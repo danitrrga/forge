@@ -371,7 +371,7 @@ def _remember(part, base, recipe, folders, cfg):
     `clean` is True because `_unmoved` has just measured it, as `fwx verify` does."""
     if _record(base, recipe, folders):
         return
-    source = ("profile" if evidence.plan_checks(cfg["project"]["checks"], os.devnull) else "package")
+    source = ("profile" if evidence.project_commands(cfg["project"]["checks"]) else "package")
     ev = {"sha": base, "clean": True, "source": source, "commands": [{"cmd": c, "rc": 0} for c in recipe], "rc": 0}
     state.append_audit(part, "evidence", detail=json.dumps(ev), rc=0, sha=base)
 
@@ -467,7 +467,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
     ctx = {"run": run, "part": name, "folder": folder,
            "paths": {"context": str(owner["context"]),
                      "plan": str(paths["plan"])}}
-    quick = evidence.plan_checks(cfg["project"]["checks_quick"], os.devnull)
+    quick = evidence.project_commands(cfg["project"]["checks_quick"])
     made = _briefs(data, ctx, fixing, size, quick, revert is None and not gating)
     _setup(top, cfg, say)
     red = None if gating else _base_is_green(top, base, recipe, {part, phase}, say, cfg["project"]["check_timeout_s"], part, cfg)

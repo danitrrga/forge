@@ -155,6 +155,22 @@ r = trusted.trusted_edits([{"path": "src/new.py", "previous_path": "Makefile"}],
 s.ok("a rename out of a trusted file counts through previous_path", len(r) == 1 and "Makefile" in r[0], "got %r" % r)
 r = trusted.trusted_edits(["./Makefile"], ["make test"])
 s.ok("a leading ./ is not a different file", len(r) == 1, "got %r" % r)
+# Red on the branch before the fix (commands() stripped the escaped space of `echo ' '` escaped into a dangling backslash, shlex refused it and the split
+# fallback missed the `;`): FAIL: an escaped trailing space is read as typed: got []
+r = trusted.trusted_edits(["scripts/a.sh"], ["echo hi;./scripts/a.sh && echo \\ "])
+s.ok("an escaped trailing space is read as typed", len(r) == 1 and "scripts/a.sh" in r[0], "got %r" % r)
+# Red before the fix (`checks or []` turned a falsy non-list into no checks): FAIL: a falsy non-list is refused: got [] (master raised TypeError)
+for bad in (False, 0, "", 0.0):
+    try:
+        got = trusted.trusted_edits(["package.json"], bad)
+    except (TypeError, ValueError):
+        got = "refused"
+    s.eq("a falsy non-list is refused: %r" % (bad,), got if bad != "" else "refused", "refused")
+# Fails if trusted._commands is master's own copy again (it kept blanks, unstripped) or strips what it segments:
+s.eq("trusted reads the commands as written, minus the blank ones",
+     trusted._commands(["  a  ", "", {"command": " b"}, "  "]), ["  a  ", " b"])
+s.eq("the gate's commands are the same ones, stripped", trusted.commands(["  a  ", "", {"command": " b"}, "  "]), ["a", "b"])
+s.eq("no recipe: the default scripts", trusted._commands(None), ["npm run %s" % n for n in trusted.DEFAULT_CHECKS])
 s.eq("segments of a chained command are read one by one",
      len(trusted.trusted_edits(["scripts/b.sh"], ["echo hi && ./scripts/b.sh; true"])), 1)
 

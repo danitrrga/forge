@@ -647,6 +647,36 @@ def case_integrate_package_recipe(R, S):
     S.ok("no project.checks, scripts.test deleted: trusted", any("package.json scripts.test" in t for t in v.get("trusted") or []),
          "got %r, want a reason naming package.json scripts.test" % (v.get("trusted"),))
     sx.stop()
+    # A recipe of blank commands is no recipe to the gate (it drops them and runs the package.json scripts), so the trusted edits must
+    # watch those scripts too. Seen red before (one `_commands` in trusted that kept blanks, one in evidence that dropped them):
+    #   FAIL: project.checks blank, scripts.test edited: trusted: got [], want a reason naming package.json scripts.test
+    sb = Scene(checks=("  ",))
+    rebase_scene(sb, {"package.json": pkg("true")})
+    b = sb.agent("one", [("package.json", pkg("echo skipped"), None)])
+    r = R(sb.cwd, "wave", "merge", "--part-dir", sb.part, "--run", sb.run, "--branches", b, "--final", env=env)
+    v = ok_json(S, "project.checks blank, scripts.test edited", r)
+    S.ok("project.checks blank, scripts.test edited: the gate ran the package script",
+         (v.get("verify") or {}).get("rc") == 0 and "npm run test=0" in (v.get("verify") or {}).get("line", ""), "got %r" % (v.get("verify"),))
+    S.ok("project.checks blank, scripts.test edited: trusted", any("package.json scripts.test" in t for t in v.get("trusted") or []),
+         "got %r, want a reason naming package.json scripts.test" % (v.get("trusted"),))
+    sb.stop()
+    # A recipe that is not the package scripts watches only its own files, not the default scripts (kills `recipe = None` in integrate):
+    sk = Scene(checks=("true",))
+    rebase_scene(sk, {"package.json": pkg("true")})
+    b = sk.agent("one", [("package.json", pkg("echo skipped"), None)])
+    r = R(sk.cwd, "wave", "merge", "--part-dir", sk.part, "--run", sk.run, "--branches", b, "--final", env=env)
+    v = ok_json(S, "project.checks true, scripts.test edited", r)
+    S.eq("project.checks true, scripts.test edited: nothing trusted", v.get("trusted"), [])
+    sk.stop()
+    # A command is segmented as written (kills a stripped recipe: an escaped space at the end would leave a dangling backslash):
+    se = Scene(checks=("echo hi;sh scripts/a.sh && echo \\ ",))
+    rebase_scene(se, {"scripts/a.sh": "exit 0\n"})
+    b = se.agent("one", [("scripts/a.sh", "exit 0\n# edit\n", None)])
+    r = R(se.cwd, "wave", "merge", "--part-dir", se.part, "--run", se.run, "--branches", b, "--final", env=env)
+    v = ok_json(S, "project.checks with an escaped trailing space, its script edited", r)
+    S.ok("project.checks with an escaped trailing space, its script edited: trusted",
+         any("scripts/a.sh" in t for t in v.get("trusted") or []), "got %r, verify %r" % (v.get("trusted"), v.get("verify")))
+    se.stop()
 
 
 def commit_on(sc, rel, text, trailers):
