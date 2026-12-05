@@ -426,6 +426,22 @@ SDDL = [
 
 
 def t_private_sddl(tmp):
+    # A trustee written as an alias: the built-in Administrator (RID 500, a GitHub Windows runner's account) is `LA` in SDDL.
+    # Red before (the alias compared as text; and _sddl_private took no resolver): on windows-latest
+    #   FAIL make_private then is_private: the file is the user's alone  (sddl O:LAD:P(A;;FA;;;LA), user S-1-5-21-...-500)
+    alias = {"LA": U}.get
+    for sddl, want in (("O:LAD:P(A;;FA;;;LA)", True), ("O:LAD:P(A;;FA;;;LA)(A;;FR;;;WD)", False)):
+        try:
+            got = sysutil._sddl_private(sddl, U, lambda t: alias(t, t))
+        except Exception as e:
+            got = type(e).__name__
+        check(got is want, "_sddl_private(%r) with LA meaning the user: got %r, want %r" % (sddl, got, want))
+    check(sysutil._sddl_private("O:LAD:P(A;;FA;;;LA)", U) is False, "_sddl_private: an alias is no SID without a resolver")
+    if os.name == "nt":
+        check(sysutil._win_sid_text("LA").endswith("-500") and sysutil._win_sid_text("SY") == "S-1-5-18",
+              "_win_sid_text: LA is the RID 500 account and SY is S-1-5-18: got %r, %r"
+              % (sysutil._win_sid_text("LA"), sysutil._win_sid_text("SY")))
+        check(sysutil._win_sid_text(sysutil._win_user_sid()) == sysutil._win_user_sid(), "_win_sid_text: a SID string is itself")
     for sddl, want in SDDL:
         try:
             got = sysutil._sddl_private(sddl, U)

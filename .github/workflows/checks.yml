@@ -257,6 +257,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        # Each system's --expect-not-run value: the files a run of the whole suite there showed cannot run (exit 77), each for a
+        # Linux-only feature or a tool the system lacks. Empty: every file runs.
+        include:
+          - os: windows-latest
+            expect: ""
+          - os: macos-latest
+            expect: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

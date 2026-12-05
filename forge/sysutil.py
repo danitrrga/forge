@@ -472,19 +472,43 @@ def _win_dacl_sddl(path):
 
 
 def _win_only_user(path):
-    return _sddl_private(_win_dacl_sddl(path), _win_user_sid())
+    return _sddl_private(_win_dacl_sddl(path), _win_user_sid(), _win_sid_text)
 
 
-def _sddl_private(sddl, user):
+def _sddl_private(sddl, user, sid=lambda t: t):
     """Whether a security descriptor in SDDL (owner and DACL) leaves `path` to `user` alone: the owner is `user`, and every ACE that
-    is not a deny (A, and the object and callback kinds OA, XA, ZA) is for `user`'s SID, at least one of them."""
+    is not a deny (A, and the object and callback kinds OA, XA, ZA) is for `user`'s SID, at least one of them. `sid` turns a trustee
+    as SDDL writes it into the S-1-... form: Windows writes some accounts as a two-letter alias (the built-in Administrator, RID 500,
+    is `LA`, which a GitHub Windows runner runs as)."""
     owner = re.match(r"O:(S-[0-9-]+|[A-Z]{2})", sddl)
     i = sddl.find("D:")
-    if not owner or owner.group(1) != user or i < 0:
+    if not owner or sid(owner.group(1)) != user or i < 0:
         return False
     aces = [a.split(";") for a in _sddl_aces(sddl[i + 2:])]
     allows = [a for a in aces if a[0] not in ("D", "OD", "XD")]
-    return bool(allows) and all(len(a) > 5 and a[5] == user for a in allows)
+    return bool(allows) and all(len(a) > 5 and sid(a[5]) == user for a in allows)
+
+
+def _win_sid_text(trustee):
+    """A trustee of an SDDL string (`S-1-...` or an alias such as `LA`, `BA`, `SY`) as `S-1-...`; the text itself when Windows
+    cannot read it, which then matches no user."""
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    adv.ConvertStringSidToSidW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+    adv.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p))
+    k32.LocalFree.argtypes = (ctypes.c_void_p,)
+    p = ctypes.c_void_p()
+    if not adv.ConvertStringSidToSidW(trustee, ctypes.byref(p)):
+        return trustee
+    try:
+        s = ctypes.c_wchar_p()
+        if not adv.ConvertSidToStringSidW(p, ctypes.byref(s)):
+            return trustee
+        try:
+            return s.value
+        finally:
+            k32.LocalFree(s)
+    finally:
+        k32.LocalFree(p)
 
 
 def _sddl_aces(dacl):

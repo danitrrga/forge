@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 TOY = sandbox.mkdtemp("write-refusal-test-")
-WORLD = os.path.join(TOY, "a world")  # a space, as in "C:\Users\First Last"
+WORLD = os.path.join(TOY, "a world")  # a space, as in a Windows account named with two words
 HOME = os.path.join(WORLD, "home")
 os.makedirs(os.path.join(WORLD, "forge", "config", "projects"))
 os.makedirs(HOME)
