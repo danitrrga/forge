@@ -869,9 +869,10 @@ def secret_deny_row():
 
 def secret_store_row():
     """The `secret store` row: every reader opens credentials/secrets.json directly (mcp.secrets_file). FAIL when it is not
-    there or does not hold a JSON object, so no `${VAR}` resolves; WARN while a config/secrets.json beside it is a regular
-    file: nothing reads it any more, but it is a copy that can hold old values (one stayed a copy for ten days, six secrets
-    invisible), so the row says to delete it; PASS counting the store's keys (names only). An old config/secrets.json link is
+    there (a plain config/secrets.json beside it may hold the values: the fix says to move it) or does not hold a JSON object,
+    so no `${VAR}` resolves; WARN while a config/secrets.json beside it is a file or folder that is not a link: nothing reads
+    it any more, but it can hold old values (one stayed a copy for ten days, six secrets invisible; another time the two
+    files held different values), so the row says to compare it with the store, then delete it; PASS counting the store's keys (names only). An old config/secrets.json link is
     harmless and left alone."""
     from forge import mcp
     store, old = mcp.secrets_file(), os.path.join(lib.ROOT, "config", "secrets.json")
@@ -881,12 +882,18 @@ def secret_store_row():
         return lib.Result("FAIL", "secret store", "credentials/secrets.json is unreadable, so no ${VAR} resolves: %s -- "
                           "make it a JSON object of secret names" % e.reason)
     if doc is None:
+        if os.path.isfile(old) and not os.path.islink(old):
+            # The values may be in that file (the store used to be reached through it): moving it keeps them.
+            return lib.Result("FAIL", "secret store", "credentials/secrets.json is not there, so no ${VAR} resolves, but "
+                              "config/secrets.json is -- if it holds the values, move config/secrets.json to "
+                              "credentials/secrets.json (mode 600)")
         return lib.Result("FAIL", "secret store", "credentials/secrets.json is not there, so no ${VAR} resolves -- create it as {} "
                           "with mode 600 (forge init does)")
     keys = len([k for k in doc if not k.startswith("_")])
     if os.path.lexists(old) and not os.path.islink(old):
-        return lib.Result("WARN", "secret store", "config/secrets.json is a regular file, a copy that can hold old values; forge "
-                          "reads only credentials/secrets.json (%d key(s)) -- delete config/secrets.json" % keys)
+        return lib.Result("WARN", "secret store", "config/secrets.json is a file or folder that is not a link, a copy that can "
+                          "hold old values; forge reads only credentials/secrets.json (%d key(s)) -- compare it with "
+                          "credentials/secrets.json, then delete it" % keys)
     return lib.Result("PASS", "secret store", "credentials/secrets.json holds %d key(s)%s" % (
         keys, "; the old config/secrets.json link is read by nothing" if os.path.islink(old) else ""))
 

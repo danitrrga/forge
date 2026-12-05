@@ -577,9 +577,13 @@ def secrets_file(root=None):
 
 def load_secrets(root=None, quiet=False):
     """The secrets of the store of `root` without its `_` keys; {} when the store is missing, unreadable or not an object (an
-    unreadable one prints lib.read_json's line unless `quiet`). Callers use the names and pass values on; none prints one."""
+    unreadable one prints lib.read_json's line, one that parses but is not an object a '!' line of its own, unless `quiet`). Callers use the names and pass values on; none prints one."""
     doc = lib.read_json(secrets_file(root), quiet=quiet)
-    return {k: v for k, v in doc.items() if not k.startswith("_")} if isinstance(doc, dict) else {}
+    if not isinstance(doc, dict):
+        if not quiet:
+            print("  ! credentials/secrets.json is not a JSON object, so no secret resolves")
+        return {}
+    return {k: v for k, v in doc.items() if not k.startswith("_")}
 
 
 def load_inputs(cfg):

@@ -107,7 +107,7 @@ def fence(pdir):
             sys.exit("FENCE: %s names %s, outside the toy world %s -- nothing run" % (f, pp, TOY))
 
 
-def case(name, projects, relocations=(), only=None, globals_=False, secrets_link=True, registry=None, secrets=None):
+def case(name, projects, relocations=(), only=None, globals_=False, secrets_link=True, registry=None, secrets=None, secrets_text=None):
     """A fresh toy config/ and project dirs; returns (exit code, stdout, {name: project dir}).
     A project given as a string is written as that text, unparsed, and so is `relocations` given
     as a string. `registry` is the registry's text, written unparsed; None is an empty servers
@@ -123,6 +123,7 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
     # 15b, which lacks the key the store has.
     if secrets_link:
         seed(os.path.join(base, "credentials", "secrets.json"),
+             secrets_text if secrets_text is not None else
              '{"ADDED_SINCE": "fake"}' if secrets_link == "copy" else "{}" if secrets is None else json.dumps(secrets))
     if secrets_link == "copy":
         seed(os.path.join(cfg, "secrets.json"), "{}")
@@ -686,6 +687,21 @@ code, out, _ = case("no-secrets-link", {"a": {}}, secrets_link=False)
 said = [l for l in out.splitlines() if "credentials/secrets.json" in l and l.startswith("!!")]
 check(code == 1 and len(said) == 1 and "missing" in said[0] and "config/secrets.json" not in out,
       "no credentials/secrets.json: %r (exit %r)" % (said, code))
+
+# 14b. A store that exists and parses but is not a JSON object ([] or null) is reported like a missing one: one '!'
+# line naming credentials/secrets.json ("is not a JSON object"), so sync never goes on silently with no secrets.
+# Red on master of this branch (load_secrets returned {} with no line): "a [] store: [] (exit 0)" and
+# "a null store: [] (exit 0)".
+for label, text in (("[]", "[]"), ("null", "null"), ('"x"', '"x"')):
+    reset_home()
+    code, out, _ = case("secrets-notobj-" + label.strip('"[]') + str(len(label)), {"a": {}}, secrets_text=text)
+    said = [l for l in out.splitlines() if l.lstrip().startswith("!") and "credentials/secrets.json" in l and "is not a JSON object" in l]
+    check(len(said) == 1, "a %s store: %r (exit %r)" % (label, said, code))
+# Negative control: an object store prints no such line.
+reset_home()
+code, out, _ = case("secrets-notobj-ctl", {"a": {}}, secrets_text="{}")
+check(not [l for l in out.splitlines() if "is not a JSON object" in l and "credentials/secrets.json" in l],
+      "an object store prints no 'is not a JSON object' line (exit %r)" % code)
 
 # 15. ~/.claude.json is written only if nobody wrote it since the run loaded it: every open Claude
 # Code session saves it too, and our copy written over theirs drops what they just saved. The run

@@ -1448,6 +1448,8 @@ def secret_store_cases(tmp):
         if old == "copy":
             with open(os.path.join(root, "config", "secrets.json"), "w") as fh:
                 fh.write("{}")
+        elif old == "folder":
+            os.makedirs(os.path.join(root, "config", "secrets.json"))
         elif old == "link":
             os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
         with toy(root):
@@ -1458,11 +1460,28 @@ def secret_store_cases(tmp):
     want("store and the old link", world("link", ok, "link"),
          [("PASS", "credentials/secrets.json holds 2 key(s); the old config/secrets.json link is read by nothing")])
     copy = world("copy", ok, "copy")
-    want("a config/secrets.json copy is a WARN that says to delete it",
-         (at(copy, 0)[0], "delete config/secrets.json" in at(copy, 0)[1], "toy-a" in str(copy)), ("WARN", True, False))
+    # The copy once held DIFFERENT values than the store, so the row says to compare before deleting. Red before (the
+    # first round of this PR): the WARN said "delete config/secrets.json" with no comparison, "compare it with
+    # credentials/secrets.json, then delete it" in the text = False.
+    want("a config/secrets.json copy is a WARN that says to compare it, then delete it",
+         (at(copy, 0)[0], "compare it with credentials/secrets.json, then delete it" in at(copy, 0)[1], "toy-a" in str(copy)),
+         ("WARN", True, False))
+    # A folder is not "a regular file". Red before: the text said "config/secrets.json is a regular file" for a directory.
+    folder = world("folder", ok, "folder")
+    want("a config/secrets.json folder is named a file or folder that is not a link",
+         (at(folder, 0)[0], "a file or folder that is not a link" in at(folder, 0)[1], "regular file" in at(folder, 0)[1]),
+         ("WARN", True, False))
     missing = world("missing", None, "copy")
-    want("no store is a FAIL naming credentials/secrets.json",
-         (at(missing, 0)[0], "credentials/secrets.json is not there" in at(missing, 0)[1]), ("FAIL", True))
+    # No store and a plain config/secrets.json: the values may be in that file, so the fix is to MOVE it, not to create {}.
+    # Red before: the FAIL said "create it as {} with mode 600" and never named the file.
+    want("no store beside a config/secrets.json file is a FAIL that says to move that file",
+         (at(missing, 0)[0], "credentials/secrets.json is not there" in at(missing, 0)[1],
+          "move config/secrets.json to credentials/secrets.json" in at(missing, 0)[1], "create it as {}" in at(missing, 0)[1]),
+         ("FAIL", True, True, False))
+    nothing = world("nothing", None)
+    want("control: no store and no config/secrets.json says to create it as {}",
+         (at(nothing, 0)[0], "create it as {}" in at(nothing, 0)[1], "move config/secrets.json" in at(nothing, 0)[1]),
+         ("FAIL", True, False))
     bad = world("bad", "[]")
     want("a store that is not an object is a FAIL", (at(bad, 0)[0], "unreadable" in at(bad, 0)[1]), ("FAIL", True))
     # Negative control: the WARN is the copy's, not every store's: the same store with no config/secrets.json is a PASS.
