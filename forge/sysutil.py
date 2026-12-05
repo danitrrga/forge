@@ -312,17 +312,23 @@ def interpreter():
 
 
 def rule_path(path, windows=None):
-    """`path` (absolute) as the path part of a permission rule: `/` + the path on POSIX (`//srv/a`), `//<drive, lower-case>/<rest,
-    forward slashes>` on Windows (`C:\\src\\a` -> `//c/src/a`; docs/harness-facts.md: `/c/...` refuses nothing). `windows` None is
-    this host. ValueError for a Windows path with no drive letter, for which no form is known to refuse anything."""
+    """`path` (absolute) as the path part of a permission rule, `.` and `..` and doubled separators resolved: `//` + the path on
+    POSIX (`/srv/a` -> `//srv/a`), `//<drive, lower-case>/<rest, forward slashes>` on Windows (`C:\\src\\a` or `\\\\?\\C:\\src\\a`
+    -> `//c/src/a`; docs/harness-facts.md: `/c/...` refuses nothing). `windows` None is this host. ValueError for a relative path,
+    and for a Windows path with no drive letter, for which no form is known to refuse anything: a rule that refuses nothing is worse
+    than none."""
     if windows is None:
         windows = WINDOWS
     if not windows:
-        return "/" + posixpath.normpath(path)
+        if not path.startswith("/"):
+            raise ValueError("%r is not an absolute path, so there is no deny-rule form for it" % path)
+        return "//" + posixpath.normpath(path).lstrip("/")
     p = path.replace("\\", "/")
+    if p.startswith(("//?/", "//./")):
+        p = p[4:]
     if len(p) < 3 or p[1:3] != ":/" or not p[0].isascii() or not p[0].isalpha():
         raise ValueError("%r does not start with a drive letter (C:\\...), so there is no deny-rule form for it" % path)
-    return "//%s/%s" % (p[0].lower(), p[3:].rstrip("/"))
+    return "//%s/%s" % (p[0].lower(), posixpath.normpath("/" + p[3:]).lstrip("/"))
 
 
 # Windows: process, profile and ACL calls through ctypes (the standard library has none of them).

@@ -422,6 +422,13 @@ RULES = [
     ("C:\\src\\a\\forge", True, "//c/src/a/forge"),
     ("C:/src/a/forge/", True, "//c/src/a/forge"),
     ("D:\\x", True, "//d/x"),
+    # `..`, doubled separators and the \\?\ prefix normalised on both branches (review of 10.2)
+    ("/srv/a/../b", False, "//srv/b"),
+    ("/srv//a/", False, "//srv/a"),
+    ("//srv/a", False, "//srv/a"),
+    ("C:\\src\\..\\a", True, "//c/a"),
+    ("C:\\src\\\\a", True, "//c/src/a"),
+    ("\\\\?\\C:\\src\\a", True, "//c/src/a"),
 ]
 
 
@@ -429,13 +436,19 @@ def t_rule_path(tmp):
     for path, windows, want in RULES:
         got = sysutil.rule_path(path, windows=windows)
         check(got == want, "rule_path(%r, %s): got %r, want %r" % (path, "windows" if windows else "posix", got, want))
-        check(not (windows and got.startswith("/") and got[1:2] != "/"), "rule_path(%r) is never the void form /c/..." % path)
+        check(got.startswith("//") and not got.startswith("///"), "rule_path(%r) starts with exactly // (never /c/...): got %r" % (path, got))
     for bad in ("/srv/a", "\\\\srv\\share\\a", "a\\b"):
         try:
             got = sysutil.rule_path(bad, windows=True)
         except ValueError:
             got = "ValueError"
         check(got == "ValueError", "rule_path(%r, windows) refuses a path with no drive letter: got %r" % (bad, got))
+    for bad in ("c/src/a", "", "src"):
+        try:
+            got = sysutil.rule_path(bad, windows=False)
+        except ValueError:
+            got = "ValueError"
+        check(got == "ValueError", "rule_path(%r, posix) refuses a relative path: got %r" % (bad, got))
     here = sysutil.rule_path(ROOT)
     check(here.startswith("//"), "rule_path on the host gives the // form: got %r" % here)
 
