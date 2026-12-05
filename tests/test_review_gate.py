@@ -192,8 +192,7 @@ def suite():
         check(False, "a PR with zero changed files was classified (looking at zero is a failure)")
     except tags.TagsError:
         check(True, "")
-    tmp = tempfile.mkdtemp()
-    try:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         os.makedirs(os.path.join(tmp, ".github"))
         with open(os.path.join(tmp, ".github", "tags.json"), "w") as f:
             f.write('{"schema": 1, "unmatched": "mild", "tags": {}}')
@@ -204,8 +203,6 @@ def suite():
             check(False, "a malformed catalogue was read")
         except tags.TagsError as e:
             check("unmatched" in str(e), "a malformed catalogue's error does not name the field: %s" % e)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
     calls = []
 
@@ -266,8 +263,7 @@ print(json.dumps([a for a in calls if a[:2] == ["-X", "POST"]]))
 
 def import_failure_posts_error():
     """review_gate.py alone in a checkout with no fwx: its run must post `error`."""
-    tmp = tempfile.mkdtemp()
-    try:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         scripts = os.path.join(tmp, ".github", "scripts")
         os.makedirs(scripts)
         shutil.copy(os.path.join(ROOT, ".github", "scripts", "review_gate.py"), scripts)
@@ -277,8 +273,6 @@ def import_failure_posts_error():
         r = subprocess.run([sys.executable, "-I", probe, scripts], capture_output=True, text=True)
         posted = json.loads(r.stdout or "[]")
         return len(posted) == 1 and "state=error" in posted[0]
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # (name, file, old text, new text): each is a hole the suite must catch.
@@ -307,8 +301,7 @@ LOWER = "\n\ndef name_lowers(severity):\n    return True\n"
 def mutants():
     holes = []
     for name, rel, old, new in MUTANTS:
-        tmp = tempfile.mkdtemp()
-        try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             for part in (".github", os.path.join("plugins", "fwx", "lib"), os.path.join("plugins", "fwx", "data")):
                 shutil.copytree(os.path.join(ROOT, part), os.path.join(tmp, part), ignore=shutil.ignore_patterns("__pycache__"))
             os.makedirs(os.path.join(tmp, "tests"))
@@ -331,8 +324,6 @@ def mutants():
             print("mutant %s: exit %d, %s" % (name, r.returncode, fails[0] if fails else "no FAIL"))
             if r.returncode != 1 or not fails:
                 holes.append("%s: the suite still passes (exit %d)" % (name, r.returncode))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
     for h in holes:
         print("FAIL mutant " + h)
     print("%d mutant(s), %d hole(s)" % (len(MUTANTS), len(holes)))
