@@ -2,12 +2,13 @@
 """Path globs: `**` spans directories, `*` and `?` stay inside one, and a leading `**/` also matches the root.
 
 `vercel.json` names the root file only, `*.ts` a `.ts` file of the root, `**/migrations/**` a `migrations` directory at
-any depth, root included. A glob must cover the whole path. Everything else, `[`, `{` and `+` among it, is literal.
+any depth, root included. A glob must cover the whole path. Everything else, `[`, `{` and `+` among it, is literal. With
+`nocase` a glob ignores case (`**/.env` matches `.ENV`), for names a file system or a tool may spell either way.
 """
 import re
 
 
-def glob_to_regex(glob):
+def glob_to_regex(glob, nocase=False):
     """The compiled pattern of a glob."""
     source = []
     i = 0
@@ -29,14 +30,14 @@ def glob_to_regex(glob):
         else:
             source.append(re.escape(c))
             i += 1
-    return re.compile("".join(source) + r"\Z", re.DOTALL)
+    return re.compile("".join(source) + r"\Z", re.DOTALL | (re.IGNORECASE if nocase else 0))
 
 
-def matches(path, glob):
+def matches(path, glob, nocase=False):
     """True when the glob covers the whole path."""
-    return glob_to_regex(glob).match(path) is not None
+    return glob_to_regex(glob, nocase).match(path) is not None
 
 
-def matches_any(path, globs):
+def matches_any(path, globs, nocase=False):
     """True when any of the globs covers the path; False for no globs."""
-    return any(matches(path, g) for g in globs)
+    return any(matches(path, g, nocase) for g in globs)

@@ -38,6 +38,11 @@ ROWS = [
     ("linear new", "linear create", "linear", ["create"], "create issues from JSON on stdin: --template T"),
     ("linear comment", None, "linear", ["comment"], "comment on an issue, the body on stdin: ISSUE --kind K"),
     ("linear label", None, "linear", ["label"], "add and remove neutral labels: ISSUE +L -L ..."),
+    # the parcel of a change: its tags and severity, and its review record
+    ("tags list", None, "tags", ["list"], "the tag catalogue in force and where it came from: [--base REF] [--json]"),
+    ("tags check", None, "tags", ["check"], "the parcel of base...HEAD, `<severity> [<tags>]: <why>`: [--base REF] [--phase DIR] [--labels a,b] [--json]"),
+    ("tags audit", None, "tags", ["audit"], "warn where 10+ importers or a hook command put a file above its catalogue floor: [--base REF]"),
+    ("tags record", None, "tags", ["record"], "check a review record, or post it on the PR: (--check FILE | --post --pr N FILE) [--head SHA] [--base REF]"),
     # a project's GitHub and Linear state
     # the waves of a part and the checkout an agent writes in
     ("wave", "wave summary", "wave", ["summary"], "did a run's gate pass (the default of `wave`): --run R [--part-dir D]; --part-dir D --facts: what a finished part left"),

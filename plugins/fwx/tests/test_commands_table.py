@@ -16,6 +16,13 @@ Seen red with the row `wave report` (09.5 T51) in this table and not in lib/fwx/
   FAIL: wave report: routes to wave ['report', 'A', 'B']: got 'STUB wave ["summary", "report", "A", "B"]', want 'STUB wave ["report", "A", "B"]'
   FAIL: --help lists `fwx wave report`: got False, want True
 
+Seen red with the rows `tags list`, `tags check` and `tags record` (12.1 T3) in this table and the row `tags list` not in
+lib/fwx/routes.py:
+  FAIL: tags list: routes to tags ['list', 'A', 'B']: got ['fwx tags: unknown verb: list (check|record)'], want 'STUB tags ["list", "A", "B"]'
+
+Seen red with the row `tags audit` (12.1 T4) in this table and not in lib/fwx/routes.py:
+  FAIL: tags audit: routes to tags ['audit', 'A', 'B']: got ['fwx tags: unknown verb: audit (check|list|record)'], want 'STUB tags ["audit", "A", "B"]'
+
 Seen red with the rows `wave review` and `wave findings` (09.5 T53) in this table and not in lib/fwx/routes.py:
   FAIL: wave findings: routes to wave ['findings', 'A', 'B']: got 'STUB wave ["summary", "findings", "A", "B"]', want 'STUB wave ["findings", "A", "B"]'
   FAIL: --help lists `fwx wave review`: got False, want True
@@ -62,6 +69,8 @@ DECIDED = [
     ("linear list", None, "linear", ["list"]), ("linear list --waiting", "linear waiting", "linear", ["waiting"]),
     ("linear new", "linear create", "linear", ["create"]), ("linear comment", None, "linear", ["comment"]),
     ("linear label", None, "linear", ["label"]),
+    ("tags list", None, "tags", ["list"]), ("tags check", None, "tags", ["check"]), ("tags record", None, "tags", ["record"]),
+    ("tags audit", None, "tags", ["audit"]),
     ("wave new", "wave prepare", "wave", ["prepare"]), ("base", "wave check-base", "wave", ["check-base"]),
     ("scratch new", "wave scratch", "wave", ["scratch"]), ("wave merge", "wave integrate", "wave", ["integrate"]),
     ("wave report", None, "wave", ["report"]), ("wave review", None, "wave", ["review"]), ("wave findings", None, "wave", ["findings"]), ("wave fix", "wave fix-round", "wave", ["fix-round"]), ("wave revert", None, "wave", ["revert"]),

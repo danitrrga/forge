@@ -1,0 +1,255 @@
+"""`fwx tags`: the tag catalogue in force, the parcel of a change, and a review record checked or posted.
+
+    fwx tags list   [--base REF] [--json]
+    fwx tags check  [--base REF] [--phase DIR] [--labels a,b] [--json]
+    fwx tags record --check FILE [--head SHA] [--base REF] [--phase DIR] [--labels a,b]
+    fwx tags record --post --pr N FILE [--head SHA] [--base REF] [--phase DIR] [--labels a,b]
+    fwx tags audit  [--base REF]
+
+The catalogue is the one `REF` holds (core.tags.load), `REF` being `--base` or the project's `default_branch`. `check` prints the
+parcel of REF...HEAD as `<severity> [<tags>]: <why>`, with the `tags` and `ui` of the phase's tasks (its plan.md and its
+subphases'), the labels given, `protected_paths` and the trusted edits of the project's checks and `worktree_setup`. `record` judges a record file by
+core.record against the parcel of REF...<head>: it prints `record valid` or the first problem; `--post` then puts it on the PR
+as its newest marked comment (core.gh; an older one is never edited, so the posted record is the one the gate reads), and posts
+nothing for an invalid record. Every verb looks at the working tree it runs in (`git rev-parse --show-toplevel`), a linked
+worktree included, never the main checkout. `audit` warns, one `WARN` line per file, where reach
+(core.reach: 10 or more non-test importers, high; named by a hook command of the committed .claude/settings.json, critical) is
+above the file's floor in the catalogue REF holds (HEAD when no --base and no default_branch); it changes nothing, ends with what
+it looked at (zero hook entries is NOT RUN, NOT ARMED: no hook was looked at), exits 1 when the committed settings are malformed,
+and 77 (NOT RUN, NOT ARMED) in a repository with no tracked Python file.
+
+Exit 0 done (a valid record), 1 the catalogue, the parcel or the record is wrong, 2 a bad option, git cannot say, or gh failed.
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+
+from fwx import config, plan
+from fwx.core import gh, reach, record, tags, trusted
+
+USAGE = ("usage: fwx tags list [--base REF] [--json]\n"
+         "       fwx tags check [--base REF] [--phase DIR] [--labels a,b] [--json]\n"
+         "       fwx tags record (--check FILE | --post --pr N FILE) [--head SHA] [--base REF] [--phase DIR] [--labels a,b]\n"
+         "       fwx tags audit [--base REF]\n")
+VALUED = ("--base", "--phase", "--labels", "--check", "--pr", "--head")
+
+
+class Usage(Exception):
+    pass
+
+
+def _parse(argv):
+    opts, rest, args = {}, [], list(argv)
+    while args:
+        a = args.pop(0)
+        if a in VALUED:
+            if not args:
+                raise Usage("%s needs a value" % a)
+            opts[a] = args.pop(0)
+        elif a in ("--json", "--post"):
+            opts[a] = True
+        elif a.startswith("-"):
+            raise Usage("unknown option %r" % a)
+        else:
+            rest.append(a)
+    return opts, rest
+
+
+def _cfg():
+    return config.load(".", quiet=True)
+
+
+def _here():
+    """The top level of the working tree the command runs in: a linked worktree is itself, never the main checkout, since its
+    files and its HEAD are the change being classified."""
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if r.returncode:
+        raise Usage("not inside a git working tree: %s" % (r.stderr.strip() or "git rev-parse failed"))
+    return os.path.realpath(r.stdout.strip())
+
+
+def _post(pr, body, repo):
+    """Put the record on the PR as its newest marked comment, the one core.record.judge reads: `unchanged` when the newest marked
+    comment already is this body, else a new comment (`created`). An older marked comment is never edited, so a record posted
+    later always wins over it."""
+    marked = [c for c in gh.pages("repos/{owner}/{repo}/issues/%d/comments" % pr, cwd=repo)
+              if record.MARKER in (c.get("body") or "") and c.get("author_association") in record.HUMAN]  # judge's reading
+    if marked and marked[-1].get("body") == body:
+        return "unchanged"
+    gh.api("repos/{owner}/{repo}/issues/%d/comments" % pr, "POST", {"body": body}, repo)
+    return "created"
+
+
+def _base(opts, cfg):
+    base = opts.get("--base") or cfg["project"].get("default_branch")
+    if not base:
+        raise Usage("no --base given and no project.default_branch configured: say which ref holds the catalogue")
+    return base
+
+
+def _phase_inputs(dir_):
+    """(planner tags, any ui task) of a phase folder's plan.md and its subphases'."""
+    found, ui = [], False
+    for path in [os.path.join(dir_, "plan.md")] + sorted(glob.glob(os.path.join(dir_, "*", "plan.md"))):
+        if not os.path.isfile(path):
+            continue
+        try:
+            data = plan.read_frontmatter(path)
+        except plan.PlanError as e:
+            raise tags.TagsError(str(e))
+        for t in data.get("tasks") or []:
+            if isinstance(t, dict):
+                found += [x for x in t.get("tags") or [] if x not in found]
+                ui = ui or t.get("ui") is True
+    return found, ui
+
+
+def _parcel(opts, cfg, repo, head):
+    base = _base(opts, cfg)
+    catalogue, source = tags.load(repo, base)
+    paths = tags.changed(repo, base, head)
+    planner, ui = _phase_inputs(opts["--phase"]) if opts.get("--phase") else ([], False)
+    labels = [x for x in (opts.get("--labels") or "").split(",") if x]
+    recipe = trusted.raw_commands(cfg["project"]["checks"] or []) or None
+    p = tags.classify(paths, catalogue, tags=planner, labels=labels, protected=cfg["project"]["protected_paths"] or [],
+                      trusted=trusted.trusted_edits(paths, recipe, setup=cfg["project"]["worktree_setup"] or ()), ui=ui)
+    p.update(source=source, base=base, paths=paths)
+    return p
+
+
+def _diff_files(repo, base, head):
+    """[{filename, patch}] of base...head, patch False for a binary file (git's numstat `-`), as GitHub omits its patch."""
+    r = subprocess.run(["git", "-C", repo, "diff", "--numstat", "-M", "-z", "%s...%s" % (base, head)], capture_output=True, text=True,
+                       encoding="utf-8")
+    if r.returncode:
+        raise tags.TagsError("git diff %s...%s failed: %s" % (base, head, r.stderr.strip()))
+    fields, out, i = r.stdout.split("\0"), [], 0
+    while i < len(fields) and fields[i]:
+        added, _, path = fields[i].split("\t", 2)
+        if not path:  # a rename: the old and the new name follow
+            path, i = fields[i + 2], i + 3
+        else:
+            i += 1
+        out.append({"filename": path, "patch": added != "-"})
+    return out
+
+
+def _list(opts):
+    cfg = _cfg()
+    catalogue, source = tags.load(_here(), _base(opts, cfg))
+    if opts.get("--json"):
+        print(json.dumps({"source": source, "catalogue": catalogue}, indent=2, sort_keys=True))
+        return 0
+    print("catalogue: %s" % source)
+    print("unmatched: %s" % catalogue["unmatched"])
+    width = max([len(n) for n in catalogue["tags"]] + [4])
+    for name, t in sorted(catalogue["tags"].items()):
+        print("  %s  %-8s  %d glob%s" % (name.ljust(width), t["floor"], len(t["paths"]), "" if len(t["paths"]) == 1 else "s"))
+    return 0
+
+
+def _check(opts):
+    p = _parcel(opts, _cfg(), _here(), "HEAD")
+    print(json.dumps(p, indent=2, sort_keys=True) if opts.get("--json") else tags.line(p))
+    return 0
+
+
+def _record(opts, rest):
+    path = opts.get("--check") or (rest[0] if opts.get("--post") and len(rest) == 1 else None)
+    if not path or (opts.get("--post") and not opts.get("--pr", "").isdigit()) or (opts.get("--check") and rest):
+        raise Usage("say --check FILE, or --post --pr N FILE")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+    except (OSError, ValueError) as e:
+        print("cannot read the record %s: %s" % (path, e))
+        return 1
+    cfg, repo = _cfg(), _here()
+    asked = opts.get("--head") or "HEAD"
+    r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", asked + "^{commit}"], capture_output=True, text=True)
+    if r.returncode:
+        raise Usage("--head %s is not a commit here" % asked)
+    head = r.stdout.strip()
+    p = _parcel(opts, cfg, repo, head)
+    problems = record.record_problems(rec, p["severity"], head, _diff_files(repo, p["base"], head))
+    if problems:
+        print(problems[0])
+        return 1
+    if not opts.get("--post"):
+        print("record valid")
+        return 0
+    try:
+        done = _post(int(opts["--pr"]), record.render(rec), repo)
+    except gh.GhNotArmed as e:
+        sys.stderr.write("fwx tags record: NOT RUN, NOT ARMED (%s)\n" % e)
+        return 2
+    except gh.GhError as e:
+        sys.stderr.write("fwx tags record: %s\n" % e)
+        return 2
+    print("record valid; comment %s on #%s" % (done, opts["--pr"]))
+    return 0
+
+
+def _audit(opts):
+    cfg, repo = _cfg(), _here()
+    files = reach.tracked(repo)
+    pys = [f for f in files if f.endswith(".py")]
+    if not pys:
+        print("fwx tags audit: NOT RUN, NOT ARMED (no Python file to measure)")
+        return 77
+    catalogue, source = tags.load(repo, opts.get("--base") or cfg["project"].get("default_branch") or "HEAD")
+    counts, resolved = reach.fan_in(repo, files)
+    try:
+        commands = reach.hook_commands(repo)
+    except ValueError as e:
+        sys.stderr.write("fwx tags audit: %s\n" % e)
+        return 1
+    hooked = reach.hooked(commands or [], files)
+    warns = 0
+    for f in sorted(set(counts) | set(hooked)):
+        if f in hooked:
+            want, why = "critical", "named by a hook command of %s (%s)" % (reach.SETTINGS, ", ".join(hooked[f]))
+        elif counts[f] >= reach.HIGH_IMPORTERS:
+            want, why = "high", "%d non-test importers" % counts[f]
+        else:
+            continue
+        has = tags.classify([f], catalogue)["severity"]
+        if tags.rank(want) > tags.rank(has):
+            warns += 1
+            print("WARN %s: %s by %s; the catalogue says %s" % (f, want, why, has))
+    print("catalogue: %s" % source)
+    print("files: %d Python files, %d imports resolved, %d files with importers" % (len(pys), resolved, len(counts)))
+    if commands is None:
+        print("hooks: 0 entries (no committed %s): NOT RUN, NOT ARMED" % reach.SETTINGS)
+    elif not commands:
+        print("hooks: 0 entries: NOT RUN, NOT ARMED (no hook command in %s)" % reach.SETTINGS)
+    else:
+        print("hooks: %d entries" % len(commands))
+    print("warnings: %d" % warns)
+    return 0
+
+
+def main(argv):
+    verb, argv = (argv[0], argv[1:]) if argv else (None, [])
+    try:
+        opts, rest = _parse(argv)
+        if verb == "list" and not rest:
+            return _list(opts)
+        if verb == "check" and not rest:
+            return _check(opts)
+        if verb == "record":
+            return _record(opts, rest)
+        if verb == "audit" and not rest:
+            return _audit(opts)
+        raise Usage("unknown verb or argument")
+    except Usage as e:
+        sys.stderr.write("fwx tags: %s\n%s" % (e, USAGE))
+        return 2
+    except (tags.TagsError, plan.PlanError) as e:
+        sys.stderr.write("fwx tags: %s\n" % e)
+        return 1
+    except config.ConfigError as e:
+        sys.stderr.write("fwx tags: %s\n" % e)
+        return 2
