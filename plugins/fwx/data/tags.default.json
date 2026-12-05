@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "about": "fwx's default tag catalogue, used by a repository with no .github/tags.json on its base branch and copied by `forge new --framework`. A changed path takes the highest floor of the tags whose globs match it, `unmatched` when none does; a parcel's severity is the highest of its paths, its planner tags and its sev: labels, and nothing lowers it. Globs: ** crosses /, * and ? do not, a leading **/ also matches the root; no braces.",
+  "unmatched": "medium",
+  "tags": {
+    "area:docs": {"floor": "low", "paths": ["**/*.md", "**/*.txt", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp"],
+                  "description": "prose and pictures: reversible in the repository"},
+    "area:gate": {"floor": "critical", "paths": [".github/**", ".claude/fwx.json"],
+                  "description": "what decides whether a change may merge: CI, the review gate, fwx's recipe"},
+    "area:hooks": {"floor": "critical", "paths": [".claude/settings.json", "hooks/**", "githooks/**", ".husky/**"],
+                   "description": "what runs on every agent's or person's machine without being asked"},
+    "area:secrets": {"floor": "critical", "paths": ["**/.env", "**/.env.*"],
+                     "description": "credentials and what reads them"},
+    "surface:ui": {"floor": "medium", "paths": [],
+                   "description": "a screen a person looks at: the owner looks before the next part"}
+  }
+}
