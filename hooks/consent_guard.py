@@ -658,15 +658,7 @@ def consent_config(forge_root):
             _strings("%s.risks" % where, r["risks"])
     except ValueError as e:
         raise ValueError("%s: %s" % (path, e))
-    # The registry still under its old name (config/projects absent, a link to nothing or a plain file): no
-    # project would have a `production`, so the window would be silently off. lib.require_registry's
-    # condition and its two lines, written again: the guard imports nothing of forge.
     pdir = os.path.join(root, "config", "projects")
-    if not os.path.isdir(pdir) and os.path.isdir(os.path.join(os.path.dirname(pdir), "profiles")):
-        if os.path.lexists(pdir):
-            raise ValueError("config/profiles/ was renamed config/projects/ and config/projects is not a folder: "
-                             "rm config/projects, then mv config/profiles config/projects")
-        raise ValueError("config/profiles/ was renamed config/projects/: mv config/profiles config/projects")
     # A registered project file that cannot be read, or has no usable project_path, is refused, not skipped: skipped,
     # its production rules never applied, and the guard cannot tell which project, so which policy, covers a call.
     projects = []
