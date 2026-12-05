@@ -15,6 +15,7 @@ import os
 import secrets
 import subprocess
 import time
+import weakref
 
 WINDOWS = os.name == "nt"
 
@@ -74,7 +75,7 @@ def append_lf(path, text):
 def pid_alive(pid):
     """Whether a live process has this pid. Sends no signal. False for a value outside the system's pid range (Windows would wrap a
     larger one to 32 bits) and, on POSIX, for a zombie (ended, not yet reaped)."""
-    if not isinstance(pid, int) or pid <= 0 or pid > (0xFFFFFFFF if WINDOWS else 0x7FFFFFFF):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or pid > (0xFFFFFFFF if WINDOWS else 0x7FFFFFFF):
         return False
     if WINDOWS:
         return _win_pid_alive(pid)
@@ -122,7 +123,8 @@ def spawn_group(argv, **popen):
                 k32.CloseHandle(job)
             k32.TerminateProcess(h, 1)
             raise ctypes.WinError(err)
-        proc.sysutil_job = job
+        proc.sysutil_job = [job]
+        weakref.finalize(proc, _close_job, proc.sysutil_job)  # a group never killed still frees its job once the Popen is gone
         ntdll.NtResumeProcess(h)
     finally:
         k32.CloseHandle(h)
@@ -143,13 +145,18 @@ def kill_group(proc):
             pass
         return
     job = getattr(proc, "sysutil_job", None)
-    if job:
-        k32 = _kernel32()
-        k32.TerminateJobObject(job, 1)
-        k32.CloseHandle(job)
-        proc.sysutil_job = None
+    if job and job[0]:
+        _kernel32().TerminateJobObject(job[0], 1)
+        _close_job(job)
     else:
         proc.kill()
+
+
+def _close_job(job):
+    """Closes the job handle held in the one-item list `job`, once."""
+    if job[0]:
+        _kernel32().CloseHandle(job[0])
+        job[0] = None
 
 
 def write_private(path, text, retries=5, backoff=0.05):

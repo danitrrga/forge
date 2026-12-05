@@ -83,12 +83,12 @@ def t_pid_alive():
         child.kill()
         child.wait()
     s.ok("pid_alive: an ended child is not alive", not sysutil.pid_alive(child.pid))
-    for bad in (0, -1, 2 ** 32 + os.getpid(), 2 ** 64):
+    for bad in (0, -1, True, 2 ** 32 + os.getpid(), 2 ** 64):
         try:
             got = sysutil.pid_alive(bad)
         except Exception as e:
             got = type(e).__name__
-        s.eq("pid_alive(%d) is False, outside the pid range" % bad, got, False)
+        s.eq("pid_alive(%r) is False, outside the pid range" % bad, got, False)
     if os.name != "nt":
         z = subprocess.Popen(["sleep", "30"])
         helpers.deliberate_kill("test_sysutil pid_alive: a child left a zombie")
@@ -104,6 +104,30 @@ GRANDCHILD = ("import subprocess, sys, time\n"
               "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
               "print(g.pid, flush=True)\n"
               "time.sleep(%d)\n")
+
+
+def handle_growth(runs=25):
+    """How many handles this process gained over `runs` spawn_group + wait without kill_group (Windows only)."""
+    import ctypes
+    import gc
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.GetProcessHandleCount.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+
+    def count():
+        gc.collect()
+        n = wintypes.DWORD()
+        k32.GetProcessHandleCount(k32.GetCurrentProcess(), ctypes.byref(n))
+        return n.value
+    for _ in range(3):  # warm up: the first calls load DLLs and cache handles
+        sysutil.spawn_group([sys.executable, "-c", "pass"]).wait(30)
+    before = count()
+    for _ in range(runs):
+        proc = sysutil.spawn_group([sys.executable, "-c", "pass"])
+        proc.wait(30)
+        del proc
+    return count() - before
 
 
 def t_group():
@@ -133,6 +157,9 @@ def t_group():
     except ValueError:
         got = "ValueError"
     s.eq("kill_group refuses pid 0 (it names this process's own group)", got, "ValueError")
+    if os.name == "nt":
+        grew = handle_growth()
+        s.ok("spawn_group then wait, 25 times, leaks no job handle", grew < 5, "the process gained %d handles" % grew)
 
 
 def acl_entries(path):

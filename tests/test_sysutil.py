@@ -145,6 +145,20 @@ def t_write(tmp):
             sysutil.write_atomic(path, "m\n")
             got = os.stat(path).st_mode & 0o777
             check(got == old, "write_atomic keeps the target's mode %o: got %o" % (old, got))
+        os.chmod(path, 0o600)
+        real_new, at = sysutil._new_temp, []
+
+        def creation(*a):
+            fd, t = real_new(*a)
+            at.append(os.stat(t).st_mode & 0o777)
+            return fd, t
+
+        sysutil._new_temp = creation
+        try:
+            sysutil.write_atomic(path, "m\n")
+        finally:
+            sysutil._new_temp = real_new
+        check(at == [0o600], "write_atomic over a 0600 file makes its temp file 0600 from creation: got %s" % ["%o" % m for m in at])
         sysutil.write_atomic(path, "m\n", mode=0o640)
         got = os.stat(path).st_mode & 0o777
         check(got == 0o640, "write_atomic(mode=0o640) sets it: got %o" % got)
@@ -174,12 +188,12 @@ def t_pid_alive(tmp):
         child.wait()
     check(not sysutil.pid_alive(child.pid), "pid_alive: an ended child is not alive")
     check(not sysutil.pid_alive(0x3FFFFFF0), "pid_alive: a pid no process has is not alive")
-    for bad in (0, -1, 2 ** 32 + os.getpid(), 2 ** 64):
+    for bad in (0, -1, True, 2 ** 32 + os.getpid(), 2 ** 64):
         try:
             got = sysutil.pid_alive(bad)
         except Exception as e:
             got = type(e).__name__
-        check(got is False, "pid_alive(%d) is False, outside the pid range: got %r" % (bad, got))
+        check(got is False, "pid_alive(%r) is False, outside the pid range: got %r" % (bad, got))
     if os.name != "nt":
         z = subprocess.Popen(["sleep", "30"])
         sandbox.deliberate_kill("test_sysutil pid_alive: a child left a zombie")
@@ -195,6 +209,30 @@ GRANDCHILD = ("import subprocess, sys, time\n"
               "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
               "print(g.pid, flush=True)\n"
               "time.sleep(%d)\n")
+
+
+def handle_growth(runs=25):
+    """How many handles this process gained over `runs` spawn_group + wait without kill_group (Windows only)."""
+    import ctypes
+    import gc
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.GetProcessHandleCount.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+
+    def count():
+        gc.collect()
+        n = wintypes.DWORD()
+        k32.GetProcessHandleCount(k32.GetCurrentProcess(), ctypes.byref(n))
+        return n.value
+    for _ in range(3):  # warm up: the first calls load DLLs and cache handles
+        sysutil.spawn_group([sys.executable, "-c", "pass"]).wait(30)
+    before = count()
+    for _ in range(runs):
+        proc = sysutil.spawn_group([sys.executable, "-c", "pass"])
+        proc.wait(30)
+        del proc
+    return count() - before
 
 
 def t_group(tmp):
@@ -224,6 +262,9 @@ def t_group(tmp):
     except ValueError:
         got = "ValueError"
     check(got == "ValueError", "kill_group refuses pid 0 (it names this process's own group): got %s" % got)
+    if os.name == "nt":
+        grew = handle_growth()
+        check(grew < 5, "spawn_group then wait, 25 times, leaks no job handle: the process gained %d handles" % grew)
 
 
 def t_real_home(tmp):
@@ -391,8 +432,8 @@ def t_private(tmp):
     p2 = os.path.join(tmp, "secret2")
     real_new, seen = sysutil._new_temp, []
 
-    def at_creation(path, private):
-        fd, t = real_new(path, private)
+    def at_creation(path, private, *rest):
+        fd, t = real_new(path, private, *rest)
         seen.append(sysutil.is_private(t))
         try:
             with open(t, "rb"):

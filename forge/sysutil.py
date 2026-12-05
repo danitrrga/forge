@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import weakref
 
 WINDOWS = os.name == "nt"
 
@@ -102,9 +103,7 @@ def write_atomic(path, text, retries=5, backoff=0.05, private=False, mode=None):
             umask = os.umask(0o022)
             os.umask(umask)
             mode = 0o666 & ~umask
-    fd, tmp = _new_temp(path, private)
-    if mode is not None and not private and not WINDOWS:
-        os.fchmod(fd, mode)
+    fd, tmp = _new_temp(path, private, mode)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
@@ -121,18 +120,25 @@ def write_atomic(path, text, retries=5, backoff=0.05, private=False, mode=None):
             os.remove(tmp)
 
 
-def _new_temp(path, private):
+def _new_temp(path, private, mode=None):
     """(fd, name) of a new temp file beside `path`, created exclusively. `private`: the user's alone from its creation, before a
-    byte is written (0600; on Windows a protected ACL for the user, and no sharing while it is open)."""
+    byte is written (0600; on Windows a protected ACL for the user, and no sharing while it is open). Otherwise, on POSIX, created
+    with `mode` (None: 0666 less the umask), never wider for an instant."""
     d, base = os.path.split(path)
     while True:
         tmp = os.path.join(d, "%s.%s.tmp" % (base, secrets.token_hex(4)))
         try:
             if WINDOWS and private:
                 return _win_create_private(tmp), tmp
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600 if private else 0o666)
-            if private:
-                os.fchmod(fd, 0o600)
+            want = 0o600 if private else mode
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666 if want is None else want)
+            if want is not None and not WINDOWS:
+                try:
+                    os.fchmod(fd, want)  # exact: the umask may have narrowed it
+                except BaseException:
+                    os.close(fd)
+                    os.remove(tmp)
+                    raise
             return fd, tmp
         except FileExistsError:
             continue
@@ -141,7 +147,7 @@ def _new_temp(path, private):
 def pid_alive(pid):
     """Whether a live process has this pid. Sends no signal. False for a value outside the system's pid range (Windows would wrap a
     larger one to 32 bits) and, on POSIX, for a zombie (ended, not yet reaped)."""
-    if not isinstance(pid, int) or pid <= 0 or pid > (0xFFFFFFFF if WINDOWS else 0x7FFFFFFF):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or pid > (0xFFFFFFFF if WINDOWS else 0x7FFFFFFF):
         return False
     if WINDOWS:
         return _win_pid_alive(pid)
@@ -189,7 +195,8 @@ def spawn_group(argv, **popen):
                 k32.CloseHandle(job)
             k32.TerminateProcess(h, 1)
             raise ctypes.WinError(err)
-        proc.sysutil_job = job
+        proc.sysutil_job = [job]
+        weakref.finalize(proc, _close_job, proc.sysutil_job)  # a group never killed still frees its job once the Popen is gone
         ntdll.NtResumeProcess(h)
     finally:
         k32.CloseHandle(h)
@@ -210,13 +217,18 @@ def kill_group(proc):
             pass
         return
     job = getattr(proc, "sysutil_job", None)
-    if job:
-        k32 = _kernel32()
-        k32.TerminateJobObject(job, 1)
-        k32.CloseHandle(job)
-        proc.sysutil_job = None
+    if job and job[0]:
+        _kernel32().TerminateJobObject(job[0], 1)
+        _close_job(job)
     else:
         proc.kill()
+
+
+def _close_job(job):
+    """Closes the job handle held in the one-item list `job`, once."""
+    if job[0]:
+        _kernel32().CloseHandle(job[0])
+        job[0] = None
 
 
 def real_home():
