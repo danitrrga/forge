@@ -18,7 +18,6 @@ inherit from the default (a marketing session must not list the code skills, and
 shape_error validates the field and is called by lib.project_error, so a malformed `profiles` makes lib.projects() leave the
 project out and name it. resolve() is the profile's lists; cmd_list is the command."""
 import contextlib
-import functools
 import json
 import os
 import re
@@ -27,7 +26,7 @@ import shutil
 import sys
 import time
 
-from forge import lib, suggest
+from forge import lib, skills, suggest
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELDS = ("skills", "plugins", "servers")
@@ -194,12 +193,17 @@ def definition(name):
             **{k: v for k, v in doc.items() if k in DEFINITION}}
 
 
-@functools.lru_cache(maxsize=None)
 def _skill_keep():
-    """scripts/sync/sync_skill_keep.py as a module, loaded by path (scripts/ is no package): the one place that knows the
-    common layer every project's lists start from. Importing it reads config/forge.json and the skills installed under
-    ~/.claude/skills, as the script itself does."""
-    return lib.load_module("forge_sync_skill_keep", os.path.join(lib.ROOT, "scripts", "sync", "sync_skill_keep.py"))
+    """config/forge.json's skill_keep table: the one place that knows the common layer every project's lists start from."""
+    return lib.settings().get("skill_keep") or {}
+
+
+SKILLS_DIR = os.path.join(lib.HOME, ".claude", "skills")
+
+
+def _installed():
+    """The skills a project could keep: the folders of ~/.claude/skills that hold a SKILL.md."""
+    return set(skills.skill_dirs(SKILLS_DIR))
 
 
 def _union(*lists):
@@ -215,7 +219,7 @@ def default_lists(prof):
 
 def resolve(project, prof, profile):
     """The lists one session of `profile` runs with: {"description", "color", "skills_keep", "plugins_keep", "servers",
-    "permissions", "env"}. The base is the one sync_skill_keep.py gives every project (the common skills, plugins,
+    "permissions", "env"}. The base is the one skills.resolve_lists gives every project (the common skills, plugins,
     permissions and env, and the design set's file access), then the definition, then the project's row; the `@SET` of a
     skill is expanded from skill_keep.sets. Nothing is read from the project's own lists (a profile does not inherit from
     the default) and nothing is written. ProfileError, naming the project, the profile and the cause, when it cannot."""
@@ -233,16 +237,16 @@ def resolve(project, prof, profile):
     except ProfileError as e:
         raise fail(e)
     sk = _skill_keep()
-    sets = sk.SKILL_KEEP.get("sets") or {}
+    sets = sk.get("sets") or {}
     names = d["skills"] + row.get("skills", [])
     for n in names:
         if n.startswith("@") and n[1:] not in sets:
             raise fail("unknown skill set '%s' (skill_keep.sets in config/forge.json has: %s)" % (n, ", ".join(sorted(sets)) or "none"))
-    skills = sk.expand_extras({profile: names}, sets)[profile]
-    installed = sk.installed_skills()
-    for n in skills:
+    skills_of = skills.expand_extras({profile: names}, sets)[profile]
+    installed = _installed()
+    for n in skills_of:
         if n not in installed:
-            raise fail("unknown skill '%s' (no folder of that name in %s)" % (n, lib.short(sk.GLOBAL_SKILLS)))
+            raise fail("unknown skill '%s' (no folder of that name in %s)" % (n, lib.short(SKILLS_DIR)))
     extra = sorted(set(row.get("servers", {})) - set(d["server_kinds"]))
     if extra:
         raise fail("the row assigns a server to the kind '%s', which the definition does not list (server_kinds: %s)"
@@ -256,15 +260,12 @@ def resolve(project, prof, profile):
         if row["servers"][kind] not in registry:
             raise fail("server '%s' (kind '%s') is not in config/mcp-registry.json" % (row["servers"][kind], kind))
         servers.append(row["servers"][kind])
-    out = {"skills_keep": _union(skills), "plugins_keep": _union(d["plugins"], row.get("plugins", [])),
+    out = {"skills_keep": _union(skills_of), "plugins_keep": _union(d["plugins"], row.get("plugins", [])),
            "permissions": json.loads(json.dumps(d["permissions"]))}
-    fn = project + ".claude.json"
-    sk.apply_common(fn, out)
-    sk.apply_common_plugins(fn, out)
-    sk.apply_design(out)
+    out, _ = skills.resolve_lists(out, sk, project + ".claude.json", extras=False)
     for n in out["skills_keep"]:  # after the common layer: a common skill that is not installed is no better than one of the definition
         if n != "*" and n not in installed:
-            raise fail("unknown skill '%s' (no folder of that name in %s)" % (n, lib.short(sk.GLOBAL_SKILLS)))
+            raise fail("unknown skill '%s' (no folder of that name in %s)" % (n, lib.short(SKILLS_DIR)))
     out.setdefault("permissions", {})
     out["env"] = {**out.get("env", {}), **d["env"]}  # the definition's env last: it wins over the common layer's
     return {"description": d["description"], "color": d["color"], "skills_keep": out["skills_keep"],
@@ -422,7 +423,7 @@ def _contributes(prof, profile, lists):
     a plugin or a server. The common layer is in resolve()'s lists, so they cannot say it."""
     d, row, sk = definition(profile), prof["profiles"]["offered"][profile], _skill_keep()
     names = d["skills"] + row.get("skills", [])
-    return bool(sk.expand_extras({profile: names}, sk.SKILL_KEEP.get("sets") or {})[profile]
+    return bool(skills.expand_extras({profile: names}, sk.get("sets") or {})[profile]
                 or d["plugins"] or row.get("plugins") or lists["servers"])
 
 
