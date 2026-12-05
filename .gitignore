@@ -45,7 +45,7 @@
 !/hooks/test_read_injection_scanner.py
 !/hooks/test_read_injection_scanner.mjs
 
-# scripts/: the metrics, the maintenance scripts, and the sync generators with their tests.
+# scripts/: the metrics, the maintenance scripts, the review clone, and the sync generators with their tests.
 !/scripts/
 /scripts/*
 !/scripts/metrics/
@@ -53,6 +53,9 @@
 !/scripts/sync/
 !/scripts/consent/
 !/scripts/maintenance/
+!/scripts/dev/
+/scripts/dev/*
+!/scripts/dev/review_clone.py
 /scripts/sync/*
 !/scripts/sync/relink_skills.py
 !/scripts/sync/materialise_skills.py
