@@ -2443,7 +2443,9 @@ def secret_deny_table(mod):
         r"/\.zshrc": NOT_A_STORE, r"/profile\.ps1": NOT_A_STORE,
         r"\.ssh/": list(KEYS.values()),
         r"\.envrc\b": A_PROJECT_FILE,
-        r"credentials\.json": "none: any tool's file of that name (~/.config/neon/credentials.json); the guard is its layer",
+        # Any tool's file of that name (~/.config/neon/credentials.json) is the guard's layer; SECRET_DENY names the one
+        # that is a store of the machine's own: Claude Code's OAuth tokens (~/.claude/.credentials.json).
+        r"credentials\.json": ["Read(~/.claude/.credentials.json)"],
         r"id_rsa": [KEYS["id_rsa"]], r"id_ed25519": [KEYS["id_ed25519"]],
         r"/id_ecdsa": [KEYS["id_ecdsa"]], r"/id_dsa": [KEYS["id_dsa"]],
         r"\.pem\b": "none: a file type, not a named store; the guard is its layer",

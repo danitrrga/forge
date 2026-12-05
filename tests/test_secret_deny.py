@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""forge/hooks.py SECRET_DENY: a platform-aware builder, Claude Code's own OAuth store in the list, and the
+`secret deny` row of `forge doctor`. Runs in-process against a toy HOME; nothing real is read or written.
+
+1. hooks.secret_deny(root, windows): on Windows an absolute path is written `//<drive, lower-case>/<rest, forward
+   slashes>` (measured on native Windows, Claude Code 2.1.335: `Read(//c/work/a/forge/credentials/**)` refuses the
+   file; `/C:\\...`, `//C:/...` and backslashes do not). Elsewhere the output is what `"/%s/..." % ROOT` always gave,
+   byte for byte (the Linux list is spelled out below, not taken from hooks.py). The platform is a parameter, so both
+   forms are tested here on Linux. `~/` rules are the same on both (`~` is %USERPROFILE%, measured).
+   Seen failing on master (this file against its forge/hooks.py), the first lines:
+     FAIL windows form: raised AttributeError: module 'forge.hooks' has no attribute 'secret_deny'
+     FAIL the OAuth store is denied to Read -- missing Read(~/.claude/.credentials.json)
+     FAIL doctor row: no `secret deny` row in cli.CHECKS
+2. Read(~/.claude/.credentials.json), Claude Code's own OAuth store, is a rule (it was in none).
+3. The `secret deny` row: FAIL naming the fix when the user-scope settings.json lacks a SECRET_DENY rule (or is not
+   there, or does not parse, or holds a `permissions` or `deny` that is not an object or a list, `null` included: the
+   fix is then by hand, since forge sync leaves that shape alone); PASS saying how many rules it looked at. There is no
+   SKIP: SECRET_DENY is built when hooks is imported, so a root the builder refuses raises ValueError there, before the
+   row can run.
+Negative controls, each mutation put back, each seen red: the old `"/%s/..." % ROOT` form for a Windows root (1: the
+two root rules come out `/C:\\work\\...`); the drive letter left upper-case (1); the OAuth rule dropped (the rule
+check and the row's PASS); the row comparing none of the rules (the FAIL checks)."""
+import importlib
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+TOY = sandbox.mkdtemp("secret-deny-test-")
+HOME = os.path.join(TOY, "home")
+os.makedirs(HOME)
+os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
+    os.environ.pop(var, None)
+os.environ.update(sandbox.GIT_ENV)
+sys.argv = sys.argv[:1]
+sys.path.insert(0, sandbox.FORGE)
+from forge import lib  # noqa: E402
+
+lib.SETTINGS = os.path.join(TOY, "forge.json")
+with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
+    json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
+from forge import hooks  # noqa: E402
+from forge import cli  # noqa: E402
+
+assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+SETTINGS = os.path.join(HOME, ".claude", "settings.json")
+hooks.USER_SETTINGS = SETTINGS
+failures, n_checks = [], [0]
+
+
+def check(label, ok, detail=""):
+    n_checks[0] += 1
+    if not ok:
+        failures.append(label)
+        print("FAIL", label, "--", str(detail)[:600])
+
+
+def build(root, windows):
+    try:
+        return hooks.secret_deny(root, windows=windows)
+    except Exception as e:  # a missing builder is a red check, not a traceback
+        return "raised %s: %s" % (type(e).__name__, e)
+
+
+# The 24 rules, spelled out: the 23 there were, plus the OAuth store after ~/.claude.json*.
+HOME_RULES = [
+    "Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)",
+    "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)", "Read(~/.hindsight/*.env)",
+    "Read(~/.hindsight/profiles/*.env*)", "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
+    "Read(~/.npmrc)", "Read(~/.config/gh/hosts.yml)", "Read(~/.git-credentials)",
+    "Read(~/.local/share/com.vercel.cli/**)", "Read(~/.vercel/auth.json)", "Read(~/.supabase/access-token)",
+    "Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)", "Read(~/.docker/config.json)",
+    "Read(~/.ssh/id_rsa)", "Read(~/.ssh/id_ed25519)", "Read(~/.ssh/id_ecdsa)", "Read(~/.ssh/id_dsa)"]
+
+
+def spelled(cred, secrets):
+    return [cred, secrets] + HOME_RULES
+
+
+# 1. Linux and macOS: a POSIX root is `/` + root, as `"/%s/credentials/**" % ROOT` gave: byte for byte.
+posix = build("/srv/a/forge", False)
+check("posix form", posix == spelled("Read(//srv/a/forge/credentials/**)", "Read(//srv/a/forge/config/secrets*)"), posix)
+check("the module's SECRET_DENY is the builder's output for this machine",
+      hooks.SECRET_DENY == build(hooks.ROOT, os.name == "nt"), hooks.SECRET_DENY[:3])
+
+# 2. Windows: //<drive lower-case>/<rest with forward slashes>.
+want_win = spelled("Read(//c/work/a/forge/credentials/**)", "Read(//c/work/a/forge/config/secrets*)")
+for label, root in (("backslashes", "C:\\work\\a\\forge"), ("forward slashes", "C:/work/a/forge"),
+                    ("lower-case drive", "c:\\work\\a\\forge"), ("trailing separator", "C:\\work\\a\\forge\\"),
+                    ("mixed separators", "C:\\work/a\\forge")):
+    got = build(root, True)
+    check("windows form: %s" % label, got == want_win, got if isinstance(got, str) else got[:2])
+got = build("D:\\work\\forge", True)
+check("windows form: another drive, upper-case letter lowered",
+      isinstance(got, list) and got[:2] == ["Read(//d/work/forge/credentials/**)", "Read(//d/work/forge/config/secrets*)"], got)
+got = build("C:\\work\\a\\forge", True)
+bad = [r for r in got if "\\" in r or "C:" in r or r.startswith("Read(/C")] if isinstance(got, list) else got
+check("windows form: no backslash, no drive colon, no upper-case drive in any rule (the forms Claude Code does not refuse)",
+      bad == [], bad)
+old = "Read(/%s/credentials/**)" % "C:\\work\\a\\forge"
+check("control: the old formula on a Windows root is the form Claude Code does not refuse, and not the builder's",
+      old == "Read(/C:\\work\\a\\forge/credentials/**)" and old not in (got if isinstance(got, list) else []), old)
+# `~/` and `//**/` rules are the same on both platforms, and so are their order and number.
+if isinstance(posix, list) and isinstance(got, list):
+    check("the platform changes the two root rules only", posix[2:] == got[2:] and len(posix) == len(got) == 24,
+          (len(posix), len(got)))
+# A root the form cannot name is an error, never a guess: `/C:\...` would be a rule that refuses nothing.
+for label, root in (("a POSIX root", "/srv/a/forge"), ("a UNC path", "\\\\server\\share\\forge"), ("a relative path", "forge")):
+    got = build(root, True)
+    check("windows form: %s is a ValueError" % label,
+          isinstance(got, str) and got.startswith("raised ValueError"), got if isinstance(got, str) else got[:2])
+# The platform is the argument's: the same call under both values differs on the root rules only, in one process.
+check("an injected platform, not os.name", build("C:\\a\\b", True) != build("C:\\a\\b", False), "same output for both")
+
+# 3. The OAuth store.
+check("the OAuth store is denied to Read -- missing Read(~/.claude/.credentials.json)",
+      "Read(~/.claude/.credentials.json)" in hooks.SECRET_DENY, hooks.SECRET_DENY)
+check("SECRET_DENY has no duplicate", len(set(hooks.SECRET_DENY)) == len(hooks.SECRET_DENY) == 24, len(hooks.SECRET_DENY))
+
+
+# 4. The doctor row.
+def put(doc):
+    os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+    with open(SETTINGS, "w", encoding="utf-8") as fh:
+        fh.write(doc if isinstance(doc, str) else json.dumps(doc))
+
+
+def row():
+    try:
+        return cli.secret_deny_row()
+    except Exception as e:
+        return lib.Result("RAISED", "secret deny", "%s: %s" % (type(e).__name__, e))
+
+
+def drop():
+    if os.path.exists(SETTINGS):
+        os.remove(SETTINGS)
+
+
+check("doctor row: no `secret deny` row in cli.CHECKS",
+      {n: c for n, c, _ in cli.CHECKS}.get("secret deny") is getattr(cli, "secret_deny_row", 0), [n for n, _, _ in cli.CHECKS])
+every = list(hooks.SECRET_DENY)
+put({"theme": "dark", "permissions": {"deny": ["Read(//x/foreign)"] + every}})
+r = row()
+check("doctor row: every rule there is a PASS that says how many it looked at",
+      r.level == "PASS" and "%d rule" % len(every) in r.detail, (r.level, r.detail))
+for gone in every:  # each rule, one at a time
+    put({"permissions": {"deny": [x for x in every if x != gone]}})
+    r = row()
+    check("doctor row: %s missing is a FAIL naming it and the fix" % gone,
+          r.level == "FAIL" and gone in r.detail and "forge sync --apply --all" in r.detail and "1 of %d" % len(every) in r.detail,
+          (r.level, r.detail))
+put({"permissions": {"deny": every[:5]}})
+r = row()
+check("doctor row: several missing, all counted", r.level == "FAIL" and ("%d of %d" % (len(every) - 5, len(every))) in r.detail,
+      (r.level, r.detail))
+put({"theme": "dark"})
+r = row()
+check("doctor row: no permissions at all is a FAIL (the Windows machine's state)", r.level == "FAIL" and "forge sync" in r.detail,
+      (r.level, r.detail))
+for label, doc in (("deny is a string", {"permissions": {"deny": "Read(//x)"}}), ("permissions is a list", {"permissions": ["x"]}),
+                   ("the file does not parse", "{not json")):
+    put(doc)
+    r = row()
+    check("doctor row: %s is a FAIL, not a PASS over nothing" % label, r.level == "FAIL", (r.level, r.detail))
+# A shape forge sync leaves alone ("! permissions is not an object, left alone"; `null` included, which setdefault keeps) must
+# not be sent to `forge sync --apply --all`, which cannot repair it: the fix is by hand, then sync.
+# Seen failing on the previous commit (a null key was read as an absent one):
+#   FAIL doctor row: permissions is null: the fix is by hand, then forge sync -- ('FAIL', '24 of 24 secret-read deny rules
+#        are missing from ~/.claude/settings.json: Read(//tmp/...
+#   FAIL doctor row: deny is null: the fix is by hand, then forge sync -- (the same)
+for label, doc in (("permissions is null", {"permissions": None}), ("deny is null", {"permissions": {"deny": None}}),
+                   ("deny is a string", {"permissions": {"deny": "Read(//x)"}}), ("permissions is a list", {"permissions": ["x"]}),
+                   ("deny is an object", {"permissions": {"deny": {}}})):
+    put(doc)
+    r = row()
+    check("doctor row: %s: the fix is by hand, then forge sync" % label,
+          r.level == "FAIL" and "by hand" in r.detail and "permissions.deny" in r.detail and r.detail.rstrip().endswith("then forge sync --apply --all"),
+          (r.level, r.detail))
+for label, doc in (("permissions is absent", {"theme": "dark"}), ("deny is absent", {"permissions": {"allow": []}})):
+    put(doc)
+    r = row()  # a key that is not there is what sync does fix
+    check("doctor row: %s: sync alone is the fix (control: the by-hand wording is only for a wrong shape)" % label,
+          r.level == "FAIL" and "by hand" not in r.detail and r.detail.endswith("-- forge sync --apply --all"), (r.level, r.detail))
+drop()
+r = row()
+check("doctor row: no settings.json is a FAIL naming the fix", r.level == "FAIL" and "forge sync --apply --all" in r.detail,
+      (r.level, r.detail))
+if failures:
+    print("%d of %d checks failed" % (len(failures), n_checks[0]))
+    sys.exit(1)
+print("ok: %d checks" % n_checks[0])
