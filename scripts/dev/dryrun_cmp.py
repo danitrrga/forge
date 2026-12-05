@@ -31,6 +31,12 @@ STEPS = (("forge sync", ["sync"]), ("forge skills", ["skills"]))
 PLANT = (os.path.join("forge", "hooks.py"), '"hooks/read-injection-scanner.js", "Read",', '"hooks/read-injection-scanner.js", "Reaf",')
 
 
+def die(message):
+    """A revision or the world could not be built: exit 2, as the usage line says, never 1 (which means different)."""
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
 def unpack(rev, dst):
     """The tracked tree of `rev` at dst, which is emptied first."""
     if os.path.exists(dst):
@@ -38,7 +44,7 @@ def unpack(rev, dst):
     os.makedirs(dst)
     r = subprocess.run(["git", "-C", ROOT, "archive", "--format=tar", rev], capture_output=True, env=dict(os.environ, **sandbox.GIT_ENV))
     if r.returncode:
-        raise SystemExit("dryrun_cmp: git archive %s failed: %s" % (rev, r.stderr.decode(errors="replace").strip()))
+        die("dryrun_cmp: git archive %s failed: %s" % (rev, r.stderr.decode(errors="replace").strip()))
     with tarfile.open(fileobj=io.BytesIO(r.stdout)) as t:
         t.extractall(dst, filter="tar") if hasattr(tarfile, "data_filter") else t.extractall(dst)
 
@@ -79,7 +85,7 @@ def world(top, rev, plant=False):
         with open(p, encoding="utf-8") as fh:
             text = fh.read()
         if text.count(old) != 1:
-            raise SystemExit("dryrun_cmp: the plant's text %r is not in %s once" % (old, rel))
+            die("dryrun_cmp: the plant's text %r is not in %s once" % (old, rel))
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, new))
     # A git repository, as a checkout is (forge's write deny lists the checkout's tracked files).
@@ -92,7 +98,7 @@ def world(top, rev, plant=False):
 def outputs(top, rev, plant=False):
     """{step: its stdout and stderr and exit code} of each dry-run, for `rev` in the world at `top`."""
     engine, env = world(top, rev, plant)
-    ns = list(sandbox.UNSHARE) if sandbox.unshare_ok() else []
+    ns = list(sandbox.UNSHARE) if sandbox.unshare_ok()[0] else []  # (works, what the probe said)
     out = {}
     for label, args in STEPS:
         r = subprocess.run(ns + [sys.executable, os.path.join(engine, "bin", "forge")] + args, cwd=engine, env=env,
