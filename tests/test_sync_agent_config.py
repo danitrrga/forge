@@ -1199,7 +1199,7 @@ for label, prof, want, summary in (
 # with a note naming the event. Without it, deleting a row of the read scanner's marker from an event
 # (T1, in the data history: docs/archive/designs/hooks-phase-design.md) leaves the old entry firing on every prompt forever, because
 # reconcile never touched an event that has no row. Controls in the same case: a foreign entry beside
-# it, omarchy_notify.py (a Claude-only row) in a Codex Notification event, and the PostToolUse
+# it, memory_doctor.py (a Claude-only row) in a Codex Notification event, and the PostToolUse
 # read-scanner entry, all left as they were; a second run says nothing. Red before, both agents:
 # "notes ['dropped 1 stale UserPromptSubmit gsd_output_discipline.py'], UserPromptSubmit still carries
 # ['python3 .../hooks/gsd_output_discipline.py'], SessionEnd left ['python3 .../hooks/gsd_output_discipline.py',
@@ -1218,7 +1218,7 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
     doc["hooks"].setdefault("UserPromptSubmit", []).append({"hooks": [dict(stray)]})
     doc["hooks"]["SessionEnd"] = [{"hooks": [dict(stray), dict(foreign)]}]
     if agent == hooks.CODEX:
-        omarchy = {"type": "command", "command": "python3 /x/omarchy_notify.py", "timeout": 5}
+        omarchy = {"type": "command", "command": "python3 /x/memory_doctor.py --hook", "timeout": 5}
         doc["hooks"]["Notification"] = [{"hooks": [dict(omarchy)]}]
     notes = attempt(hooks.reconcile, doc, agent)
     cmds = lambda ev: [h.get("command") for g in doc["hooks"].get(ev) or [] for h in g.get("hooks", [])]
@@ -1228,7 +1228,7 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
                     "dropped 1 hooks/read-injection-scanner.js (SessionEnd: no row on this event)"]
           and gsd_prompt == [] and cmds("SessionEnd") == ["some-foreign-hook --flag"]
           and doc["hooks"]["PostToolUse"] == keep_post
-          and (agent == hooks.CLAUDE or cmds("Notification") == ["python3 /x/omarchy_notify.py"])
+          and (agent == hooks.CLAUDE or cmds("Notification") == ["python3 /x/memory_doctor.py --hook"])
           and again == [],
           "%s: notes %r, UserPromptSubmit still carries %r, SessionEnd left %r, PostToolUse kept %s, "
           "Notification %r, second run %r"

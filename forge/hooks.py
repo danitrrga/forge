@@ -45,13 +45,6 @@ BOTH = (CLAUDE, CODEX)
 # writes none and write_codex_hooks removes exactly those commands, whether the row is on or off, and
 # nothing else.
 _CODE_ROWS = [
-    # ref/ corpus router: projects with a large third-party reference corpus under ref/ need
-    # deterministic routing into context on prompt submit, because prose instructions to check
-    # reference material are skipped under load. Self-gates on infra/ref/ref-index.tsv, so it
-    # is inert in every other project.
-    ("UserPromptSubmit", "python3 %s/ref_corpus_router.py" % HOOK_DIR, 10,
-     "ref_corpus_router.py", None, BOTH),
-
     # Prompt-injection guard: the read scanner is forge's own (derived from GSD's, MIT, see NOTICE) and a core row.
     # Scanning files read into agent context catches prompt injection from untrusted repositories or
     # third-party docs via a deterministic hook rather than a prose rule (which can be overridden by
@@ -61,14 +54,6 @@ _CODE_ROWS = [
     # entry, which GSD's installer may have written into ~/.claude/settings.json (reconcile matches by marker).
     ("PostToolUse", "node %s/read-injection-scanner.js" % HOOK_DIR, 10,
      "hooks/read-injection-scanner.js", "Read", BOTH),
-
-    # Omarchy desktop toast on Notification. Claude Code's inputNeededNotifEnabled /
-    # agentPushNotifEnabled push to Anthropic's apps; neither reaches the local desktop, so a
-    # session waiting for input is invisible unless its window is on screen. The toast's click
-    # focuses the exact Hyprland window. Self-gates on `omarchy-notification-send` on PATH and
-    # exits 0 on every path.
-    ("Notification", "python3 %s/omarchy_notify.py" % HOOK_DIR, 10,
-     "omarchy_notify.py", None, (CLAUDE,)),
 
     # The consent window (hooks/guard_tool_use.py --consent): a push to a production branch, a command or an MCP
     # tool that acts on production waits for the user's yes in a window of its own. User scope because it must hold
@@ -137,11 +122,9 @@ RETIRED_SCOPES = ("mempalace",)
 # by marker: `coding-agents` is also what Hindsight's own installer writes, and one a person
 # installed themselves stays. HOOK_WARDS, by marker, is for retired rows only.
 #
-# One more gate, off unless the JSON true: `house_hooks` gates the two rows that are this machine's own (ROW_HOUSE).
 # A value is one integration, or a tuple of them when the row serves several: written while any is on.
 ROW_INTEGRATION = {"coding-agents": "hindsight", "memory_doctor.py": "hindsight",
                    "guard_tool_use.py --consent": "consent"}
-ROW_HOUSE = ("ref_corpus_router.py", "omarchy_notify.py")
 # marker -> the `onFailure` value of the row's entries. reconcile() writes it and compares it, so an entry that is
 # right but for it is repaired and not kept for ever; a row not listed is compared as before (command, timeout, matcher).
 ROW_ON_FAILURE = {"guard_tool_use.py --consent": "block"}
@@ -170,9 +153,7 @@ def _owner(marker):
 def _row_on(marker):
     """Whether forge's own row with this marker is written."""
     names = _integrations(marker)
-    if names and not any(lib.on(n) for n in names):
-        return False
-    return not (marker in ROW_HOUSE and lib.settings().get("house_hooks") is not True)
+    return not names or any(lib.on(n) for n in names)
 
 
 def _config_rows(scopes=None):

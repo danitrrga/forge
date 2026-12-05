@@ -1560,7 +1560,7 @@ def codex_hooks_cases(tmp):
     os.makedirs(os.path.dirname(target), exist_ok=True)
     real = hooks.CODEX_HOOKS
     hooks.CODEX_HOOKS = target
-    forge_cmd = "python3 %s/ref_corpus_router.py" % hooks.HOOK_DIR
+    forge_cmd = "node %s/read-injection-scanner.js" % hooks.HOOK_DIR
 
     def put(doc):
         with open(target, "w", encoding="utf-8") as fh:
@@ -1582,7 +1582,7 @@ def codex_hooks_cases(tmp):
             put({"hooks": {"SessionStart": [entry(forge_cmd)], "Stop": [entry("node /opt/herdr/notify.js")]}})
             want("a forge entry in the file: FAIL, naming the event and the command", call("codex_hooks_row"),
                  [("FAIL", "%s still holds 1 hook(s) forge wrote: SessionStart %s" % (lib.short(target), forge_cmd))])
-            put({"hooks": {"SessionStart": [entry("python3 /elsewhere/ref_corpus_router.py")]}})
+            put({"hooks": {"SessionStart": [entry("node /elsewhere/read-injection-scanner.js")]}})
             want("the same script under another path is not forge's: PASS", [l[0] for l in call("codex_hooks_row")], ["PASS"])
             put("{bad")
             want("a file that does not parse: FAIL", [l[0] for l in call("codex_hooks_row")], ["FAIL"])

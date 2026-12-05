@@ -94,7 +94,7 @@ def attempt(fn, *a, **k):
 
 
 def toy_settings(n, **over):
-    doc = {"integrations": dict(INTEGRATIONS), "house_hooks": True, "user_settings": {},
+    doc = {"integrations": dict(INTEGRATIONS), "user_settings": {},
            "user_hooks": []}
     doc.update(over)
     path = os.path.join(TOY, "forge-%d.json" % n)

@@ -93,7 +93,7 @@ def attempt(fn, *a, **k):
 def toy_settings(n, **over):
     """Write toy config/forge.json number n, point lib at it and reload hooks over it."""
     doc = {"integrations": {"codex": True, "gsd": True, "hindsight": True},
-           "house_hooks": True, "user_settings": {}, "user_hooks": []}
+           "user_settings": {}, "user_hooks": []}
     doc.update(over)
     doc = {k: v for k, v in doc.items() if v is not None}  # an override of None drops the key
     path = os.path.join(TOY, "forge-%d.json" % n)
@@ -168,8 +168,8 @@ check("gsd off: read-injection-scanner row missing",
 check("gsd off: no row names GSD's own gsd-read-injection-scanner.js any more",
       not [r for r in h.USER_HOOKS + h.OFF_HOOKS if "gsd-read-injection-scanner" in r[1]],
       "rows %r" % ([r[1] for r in h.USER_HOOKS + h.OFF_HOOKS if "gsd-read-injection-scanner" in r[1]],))
-check("off integrations: forge's other rows still are (omarchy, session sync), the memory gate follows hindsight",
-      {"omarchy_notify.py", "forge session-start"} <= {r[3] for r in h.USER_HOOKS}
+check("off integrations: forge's other rows still are (read scanner, session sync), the memory gate follows hindsight",
+      {SCAN_MARKER, "forge session-start"} <= {r[3] for r in h.USER_HOOKS}
       and "memory_doctor.py" not in {r[3] for r in h.USER_HOOKS},
       "markers %r" % sorted(r[3] for r in h.USER_HOOKS))
 # the codex rows go from codex's file whether or not their integration is on (it is off here)
@@ -243,8 +243,8 @@ check("a settings file with two user_hooks rows: the code's rows, then the two i
       "%d rows (code %d), last two %r" % (len(real), code_rows, real[-2:]))
 h = toy_settings(12, user_hooks=two, integrations={n: True for n in lib.INTEGRATIONS})
 real = [(r[0], r[3]) for r in h.USER_HOOKS]
-check("all integrations on and two user_hooks rows: 10 rows (8 and the two; the two Hindsight rows are written per project), the two after the code's",
-      len(real) == 10 and real[-2:] == [("UserPromptSubmit", "prompt_guard.py"), ("SessionStart", "toy_audit.py")],
+check("all integrations on and two user_hooks rows: 8 rows (6 and the two; the two Hindsight rows are written per project), the two after the code's",
+      len(real) == 8 and real[-2:] == [("UserPromptSubmit", "prompt_guard.py"), ("SessionStart", "toy_audit.py")],
       "%d rows, last two %r" % (len(real), real[-2:]))
 
 # 6. user_settings come from the file: its keys and nothing else.
@@ -287,7 +287,7 @@ forge_cmds = {"PostToolUse": [("node %s/read-injection-scanner.js" % h.HOOK_DIR,
                                    ("python3 %s/toy_codex_row.py" % h.ROOT, None, 10)],
               "Stop": [('node "%s/codex-stop-hook.js"' % h.HINDSIGHT_DIST, None, 60)]}
 foreign_cmds = {"UserPromptSubmit": [("node /opt/herdr/notify.js", None, 5), ("node /other/codex-hook.js", None, 30)],
-                "Notification": [("python3 /x/omarchy_notify.py", None, 5)]}
+                "Notification": [("python3 /x/desktop_notify.py", None, 5)]}
 doc = {"theme": "toy", "hooks": {}}
 for src in (forge_cmds, foreign_cmds):
     for event, rows in src.items():
@@ -306,7 +306,7 @@ with open(h.CODEX_HOOKS, encoding="utf-8") as fh:
     after = json.load(fh)
 left = sorted(c for ev in after.get("hooks", {}) for c, _, _ in entries(after, ev))
 check("codex on: every entry holding a command forge wrote is gone, and nothing else",
-      left == ["node /opt/herdr/notify.js", "node /other/codex-hook.js", "python3 /x/omarchy_notify.py"],
+      left == ["node /opt/herdr/notify.js", "node /other/codex-hook.js", "python3 /x/desktop_notify.py"],
       "left %r; line %r" % (left, line))
 check("codex on: an event that held only forge's entries is gone, a foreign event and key stay",
       sorted(after.get("hooks", {})) == ["Notification", "UserPromptSubmit"] and after.get("theme") == "toy",
@@ -336,16 +336,18 @@ check("write_user_settings settles (the second run is already current, no proxy 
       isinstance(line, str) and "already current" in line and "direct to Anthropic" not in line and "proxy" not in line,
       "returned %r" % (line,))
 
-# 10. A stranger's table. ref_corpus_router.py and omarchy_notify.py are this machine's own: written only with house_hooks
-# true (absent is false). memory_doctor.py --hook follows hindsight. A stranger's GSD entries under the
+# 10. A stranger's table. memory_doctor.py --hook follows hindsight. A stranger's GSD entries under the
 # same file names (GSD's own installer writes them into ~/.claude/settings.json, other commands) are
-# never replaced and never removed.
-HOUSE_ROWS = {"ref_corpus_router.py", "omarchy_notify.py"}
-SIX = HOUSE_ROWS | {"memory_doctor.py"}  # the scanner is a core row (SCAN_MARKER), written in every config
+# never replaced and never removed. The engine carries no row that is one machine's own: a machine's
+# desktop notifier or project router is a `user_hooks` row in its config/forge.json (no `house_hooks` switch).
+# Seen failing on master (the two rows were still ROW_HOUSE rows of forge/hooks.py), "house_hooks true (the retired
+# switch): no row of the two machine-own scripts is written" -- markers ['omarchy_notify.py', 'ref_corpus_router.py'].
+HOUSE_MARKERS = {"ref_corpus_router.py", "omarchy_notify.py"}
+ONE = {"memory_doctor.py"}  # the scanner is a core row (SCAN_MARKER), written in every config
 stranger = {"codex": False, "gsd": True, "hindsight": False}
-h = toy_settings(20, integrations=stranger, house_hooks=None)
-check("stranger (gsd on, no house_hooks, hindsight off): none of the three rows is written",
-      not (SIX & {r[3] for r in h.USER_HOOKS}), "USER_HOOKS holds %r" % (sorted(SIX & {r[3] for r in h.USER_HOOKS}),))
+h = toy_settings(20, integrations=stranger)
+check("stranger (gsd on, hindsight off): the memory gate row is not written",
+      not (ONE & {r[3] for r in h.USER_HOOKS}), "USER_HOOKS holds %r" % (sorted(ONE & {r[3] for r in h.USER_HOOKS}),))
 own = "node /x/.claude/hooks/gsd-prompt-guard.js"
 scan = "node /x/.claude/hooks/gsd-read-injection-scanner.js"
 doc = {"hooks": {"PreToolUse": [group(own, 5, "Write|Edit")], "PostToolUse": [group(scan, 5, "Read")]}}
@@ -358,41 +360,31 @@ check("stranger: GSD's own gsd-prompt-guard.js and scanner entries stay as they 
       "PreToolUse %r, PostToolUse %r" % (entries(doc, "PreToolUse"), entries(doc, "PostToolUse")))
 check("stranger: codex's file keeps the GSD entry too", entries(cdoc, "PreToolUse") == [(own, "Write|Edit", 5)],
       "%r" % (entries(cdoc, "PreToolUse"),))
-check("stranger: no forge row of the three lands in the file (the core scanner row does)",
+check("stranger: no forge row besides the core scanner row lands in the file",
       not [c for ev in doc["hooks"] for c, _, _ in entries(doc, ev)
            if (h.HOOK_DIR in c and "read-injection-scanner" not in c) or "memory_doctor" in c],
       "commands %r" % (sorted({c for ev in doc["hooks"] for c, _, _ in entries(doc, ev)}),))
-h = toy_settings(21, house_hooks=None)
-m = {r[3] for r in h.USER_HOOKS}
-check("house_hooks absent: ref_corpus_router and omarchy are not written",
-      not (HOUSE_ROWS & m), "markers %r" % (sorted(m),))
-h = toy_settings(22)
-m = {r[3] for r in h.USER_HOOKS}
-check("house_hooks true: ref_corpus_router and omarchy are written",
-      HOUSE_ROWS <= m, "markers %r" % (sorted(m),))
-h = toy_settings(23, house_hooks="yes")
-check("house_hooks: only the JSON true switches the house rows on",
-      not (HOUSE_ROWS & {r[3] for r in h.USER_HOOKS}), "markers %r" % (sorted(r[3] for r in h.USER_HOOKS),))
+h = toy_settings(22, house_hooks=True)
+m = {r[3] for r in h.USER_HOOKS} | {r[3] for r in h.OFF_HOOKS}
+check("house_hooks true (the retired switch): no row of the two machine-own scripts is written or taken out",
+      not (HOUSE_MARKERS & m) and not hasattr(h, "ROW_HOUSE"), "markers %r, ROW_HOUSE %s" % (sorted(HOUSE_MARKERS & m), hasattr(h, "ROW_HOUSE")))
 h = toy_settings(24, integrations={"codex": True, "gsd": True, "hindsight": False})
 check("hindsight off: memory_doctor.py --hook is not written", "memory_doctor.py" not in {r[3] for r in h.USER_HOOKS},
       "markers %r" % (sorted(r[3] for r in h.USER_HOOKS),))
 
-# The full config (house_hooks true, hindsight on) writes the table that was written
-# before the gates existed, in the same order.
+# The full config (hindsight on) writes the core table, in the same order.
 h = toy_settings(25)
 got = [(r[0], r[3], r[2], r[4], r[5], r[1].replace(h.ROOT, "<R>")) for r in h.USER_HOOKS]
 BOTH_A = ("claude", "codex")
 want = [
-    ("UserPromptSubmit", "ref_corpus_router.py", 10, None, BOTH_A, "python3 <R>/hooks/ref_corpus_router.py"),
     ("PostToolUse", SCAN_MARKER, 10, "Read", BOTH_A, "node <R>/hooks/read-injection-scanner.js"),
-    ("Notification", "omarchy_notify.py", 10, None, ("claude",), "python3 <R>/hooks/omarchy_notify.py"),
     ("SessionStart", "memory_doctor.py", 15, None, ("claude",), "python3 <R>/scripts/sync/memory_doctor.py --hook"),
 ]
 # The two Claude coding-agents rows are written per project (tests/test_hindsight_project_hooks.py);
 # the two Codex ones stay here.
-check("full config: today's rows, in today's order (three named, session sync, memory gate, the two codex coding-agents rows)",
+check("full config: today's rows, in today's order (read scanner, session sync, memory gate, the two codex coding-agents rows)",
       [g for g in got if g[1] not in ("forge session-start", "coding-agents")] == want
-      and [g[1] for g in got] == [w[1] for w in want[:3]] + ["forge session-start", "memory_doctor.py"] + ["coding-agents"] * 2
+      and [g[1] for g in got] == [SCAN_MARKER, "forge session-start", "memory_doctor.py"] + ["coding-agents"] * 2
       and [g[4] for g in got if g[1] == "coding-agents"] == [("codex",)] * 2,
       "got %r" % (got,))
 
