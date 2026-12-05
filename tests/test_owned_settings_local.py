@@ -36,6 +36,7 @@ for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 from forge import cli, lib, owned, skills  # noqa: E402
+import privmode  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 lib.may_write = lambda: (True, "")
@@ -284,16 +285,16 @@ check("an allow that is not a list: the deny list is still merged", doc(p)["perm
 for first in (0o600, 0o644):
     drop_registry()
     p = project({"permissions": {"allow": ["Bash(old)"]}})
-    os.chmod(slp(p), first)
+    (privmode.narrow if first == 0o600 else privmode.loosen)(slp(p))
     run_errors(p, **perms(allow=["Bash(ls)"]))
-    got = (os.stat(slp(p)).st_mode & 0o777, os.stat(slp(p) + ".bak").st_mode & 0o777)
-    check("a %o file with no secret stays %o, and so does its .bak" % (first, first), got == (first, first),
-          "(%o, %o)" % got)
+    got = (privmode.is_private(slp(p)), privmode.is_private(slp(p) + ".bak"))
+    check("a %o file with no secret stays %o, and so does its .bak" % (first, first), got == (first == 0o600,) * 2,
+          "(private %s, .bak private %s)" % got)
 drop_registry()
 p = project({"permissions": {"allow": ["Bash(old)"]}})
-os.chmod(slp(p), 0o644)
+privmode.loosen(slp(p))
 run(p, **perms(allow=["Bash(ls)"]))
-check("a file that now holds a secret is 0600", os.stat(slp(p)).st_mode & 0o777 == 0o600, oct(os.stat(slp(p)).st_mode))
+check("a file that now holds a secret is 0600", privmode.is_private(slp(p)), privmode.desc(slp(p)))
 
 print("%d checks, %d failed" % (n_checks[0], len(failures)))
 sandbox.cleanup(bool(failures))
