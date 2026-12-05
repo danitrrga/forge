@@ -7,8 +7,8 @@ Mirrors (links):  ~/.claude/skills   (Claude Code)
                   frontmatter format, added so both agents see the identical skill set)
 
 Non-destructive & idempotent: only CREATES / REPOINTS symlinks and PRUNES
-dangling ones. Never deletes or overwrites real skill content. Safe to run on
-every session start. Run manually after adding a skill:  python relink_skills.py
+dangling ones. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
+from `forge skills`, `forge init` and `forge update`. Run manually after adding a skill:  python relink_skills.py
 
 Project-dependent technical skills do NOT live here — they belong in the
 consuming project's .claude/skills (e.g. Tauri skills -> an-app/.claude/skills).
@@ -30,20 +30,21 @@ TARGETS = [
 ]
 CODEX_TARGET = TARGETS[1]  # only while integrations.codex is on in config/forge.json
 
-# Skills provided by an installed plugin (superpowers) — kept real in the source
-# but NOT mirrored, to avoid duplicate listings with the plugin.
-DUPES = {
-    "test-driven-development", "writing-plans", "systematic-debugging",
-    "executing-plans", "verification-before-completion", "writing-skills",
-}
+def skip_names():
+    """Skill directory names in config/forge.json `relink_skip`: kept in skills/
+    without mirroring into global skill dirs (for example, skills already supplied
+    by an installed plugin)."""
+    raw = lib.settings().get("relink_skip")
+    return {n for n in raw if isinstance(n, str)} if isinstance(raw, list) else set()
 
 
 def skill_names():
+    skip = skip_names()
     return [
         d for d in os.listdir(SRC)
         if os.path.isdir(os.path.join(SRC, d))
         and not d.startswith("_") and not d.startswith(".")
-        and d not in DUPES
+        and d not in skip
     ]
 
 

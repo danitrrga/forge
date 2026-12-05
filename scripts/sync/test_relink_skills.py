@@ -272,10 +272,41 @@ def main():
         if links(tmp, ".claude") != sorted(SKILLS + ("gsd-a", "gsd-b", "gsd-toy")):
             failures.append("%s: the claude mirror links %s" % (label, links(tmp, ".claude")))
 
+    # Data-driven relink_skip (config/forge.json) replaces hardcoded plugin-specific DUPES:
+    # without relink_skip, a skill named `test-driven-development` is linked like any other;
+    # with `relink_skip: ["skipped-skill"]`, that skill is kept in skills/ without mirroring.
+    # Seen failing on 776868f (master, hardcoded DUPES, relink_skip unread):
+    #   FAIL no hardcoded DUPES (.claude): links ['alpha', 'beta', 'delta', 'gamma'], want ['alpha', 'beta', 'delta', 'gamma', 'test-driven-development']
+    #   FAIL no hardcoded DUPES (.codex): links ['alpha', 'beta', 'delta', 'gamma'], want ['alpha', 'beta', 'delta', 'gamma', 'test-driven-development']
+    #   FAIL relink_skip (.claude): links ['alpha', 'beta', 'delta', 'gamma', 'skipped-skill'], want ['alpha', 'beta', 'delta', 'gamma']
+    #   FAIL relink_skip (.codex): links ['alpha', 'beta', 'delta', 'gamma', 'skipped-skill'], want ['alpha', 'beta', 'delta', 'gamma']
+    tmp = bare_root()
+    tmps.append(tmp)
+    os.makedirs(os.path.join(tmp, "forge", "skills", "test-driven-development"))
+    parity("no hardcoded DUPES (test-driven-development linked)", tmp, failures)
+    want_all = sorted(SKILLS + ("test-driven-development",))
+    for m in (".claude", ".codex"):
+        if links(tmp, m) != want_all:
+            failures.append("no hardcoded DUPES (%s): links %s, want %s" % (m, links(tmp, m), want_all))
+
+    tmp = bare_root()
+    tmps.append(tmp)
+    os.makedirs(os.path.join(tmp, "forge", "skills", "skipped-skill"))
+    cfg = os.path.join(tmp, "forge", "config", "forge.json")
+    with open(cfg) as f:
+        doc = json.load(f)
+    doc["relink_skip"] = ["skipped-skill"]
+    with open(cfg, "w") as f:
+        json.dump(doc, f)
+    parity("config relink_skip omits named skill", tmp, failures)
+    for m in (".claude", ".codex"):
+        if links(tmp, m) != sorted(SKILLS):
+            failures.append("relink_skip (%s): links %s, want %s" % (m, links(tmp, m), sorted(SKILLS)))
+
     failures += RULE
     for msg in failures:
         print("FAIL", msg)
-    print("%d failure(s) over 8 cases" % len(failures))
+    print("%d failure(s) over 10 cases" % len(failures))
     for t in tmps:  # writable again, so a kept dir can be removed too
         m = os.path.join(t, "home", ".claude", "skills")
         if os.path.isdir(m):

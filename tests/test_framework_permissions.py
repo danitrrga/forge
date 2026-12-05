@@ -3,7 +3,7 @@
 `with_permissions`, called from forge/sync.py), 3.6 U2a.
 
 For a project with `framework: true`, `forge sync` reads config/framework-permissions.json (schema 1: `allow` rows with
-`rule` and `roles`, `not_allowed`, `only_daniel` prefixes), lints it, and writes its `allow` rules into the project's
+`rule` and `roles`, `not_allowed`, `owner_only` prefixes — legacy `only_daniel` also accepted during migration), lints it, and writes its `allow` rules into the project's
 settings.local.json `permissions.allow` by the path the project's own permissions take (so the owned claims of
 forge/skills.py write them and take them out). It also writes `permissions.additionalDirectories` = the main checkout, so a
 session in a linked worktree may reach it (3.6 Appendix B).
@@ -14,7 +14,7 @@ session in a linked worktree may reach it (3.6 Appendix B).
     no `!`; the main checkout is still written.
   * lint, each class a `!` line, exit 1 and nothing written for that project (a settings.local.json that was there stays
     byte for byte): a tool without specifier (`Edit`), `Bash(*)`, `Bash(python3:*)`, `Agent`, `Workflow`; a rule that overlaps an
-    `only_daniel` prefix or a `production.commands` of the project (one is a prefix of the other); a role that is not a key of
+    `owner_only` (or legacy `only_daniel`) prefix or a `production.commands` of the project (one is a prefix of the other); a role that is not a key of
     `framework.models`; malformed JSON; a schema other than 1.
 
 Everything runs in-process against a toy HOME, a toy forge.json, toy projects and a toy config/. `claude` is a fake
@@ -33,7 +33,7 @@ permissions.additionalDirectories is a union in forge/skills.py (was an overwrit
 Negative controls on the finished code, each mutation put back from a copy, the checks that went red (17 mutations, each red):
 no lint at all (crash: the file did not finish); a lint error that does not stop the project (20: "nothing written for the project");
 rules not passed to settings.local.json (11); main checkout not passed (5); no `+` lines (3); no NOT RUN line (1); no production
-overlap (4); no only_daniel overlap (6) or only one direction of it (2); no role check (2); no runner check (13: `python3:*` and the
+overlap (4); no owner_only overlap (6) or only one direction of it (2); no role check (2); no runner check (13: `python3:*` and the
 rest); no bare-tool check (11: `Edit`, `Agent`, `Workflow`); no `*`-only check (6: `Bash(*)`, `Monitor(*)`); a false project served
 (9); schema not checked (2); roles not required (crash); malformed JSON ignored (2).
 """
@@ -224,7 +224,7 @@ R1, R2 = "Bash(fwx linear comment:*)", "Bash(fwx linear new:*)"
 LIST = {"_doc": "toy", "schema": 1,
         "allow": [row(R1), row(R2, ("orchestrator", "executor"))],
         "not_allowed": [{"action": "C2", "lever": "classifier", "owner": "3.x", "why": "toy", "measured": "toy-run/C2"}],
-        "only_daniel": [{"prefix": "Bash(git push", "why": "toy"}, {"prefix": "Edit(hooks/", "why": "toy"}]}
+        "owner_only": [{"prefix": "Bash(git push", "why": "toy"}, {"prefix": "Edit(hooks/", "why": "toy"}]}
 
 # A fake `claude` that does nothing and exits 0: the marketplace registration the framework step runs on --apply (the
 # real one is unreachable, PATH being this directory alone), so no `!` line comes from it.
@@ -255,7 +255,7 @@ before = raw(slp(pp))
 code, out = w.run()
 check("union: a second apply is byte-identical and prints no `+ allow` -- %s" % [l for l in out.splitlines() if "+ allow" in l],
       raw(slp(pp)) == before and "+ allow" not in out and code == 0, out)
-check("union: the list's other sections (not_allowed, only_daniel) write nothing", not any(
+check("union: the list's other sections (not_allowed, owner_only) write nothing", not any(
     r in (allow_of(pp) or []) for r in ("Bash(git push", "Edit(hooks/")) and "C2" not in str(perms_of(pp)), perms_of(pp))
 
 # the same list on a project that is false, and on one without the field: nothing, and the list is not even read.
@@ -375,9 +375,9 @@ BAD = [
     ("Agent", dict(LIST, allow=[row("Agent")])),
     ("Workflow", dict(LIST, allow=[row("Workflow")])),
     ("Monitor(*)", dict(LIST, allow=[row("Monitor(*)")])),
-    ("Bash(git:*) against only_daniel Bash(git push", dict(LIST, allow=[row("Bash(git:*)")])),
-    ("Bash(git push origin fwx/*) inside only_daniel", dict(LIST, allow=[row("Bash(git push origin fwx/*)")])),
-    ("Edit(hooks/guard.py) inside only_daniel Edit(hooks/", dict(LIST, allow=[row("Edit(hooks/guard.py)")])),
+    ("Bash(git:*) against owner_only Bash(git push", dict(LIST, allow=[row("Bash(git:*)")])),
+    ("Bash(git push origin fwx/*) inside owner_only", dict(LIST, allow=[row("Bash(git push origin fwx/*)")])),
+    ("Edit(hooks/guard.py) inside owner_only Edit(hooks/", dict(LIST, allow=[row("Edit(hooks/guard.py)")])),
     ("a role that is not a key of framework.models", dict(LIST, allow=[row(R1, ("orchestrator", "nobody"))])),
     ("a row without roles", dict(LIST, allow=[{"rule": R1, "why": "toy"}])),
     ("a rule that is not a string", dict(LIST, allow=[row(42)])),
@@ -449,6 +449,45 @@ for rule, prod in [("Bash(deploy:*)", ["deploy "]), ("Bash(deploy prod now:*)", 
     check("table: %s overlaps production %s -- %s" % (rule, prod, errs), len(errs) == 1 and "production" in errs[0], errs)
 errs = perr(dict(LIST, allow=[row("Bash(deploy staging:*)")]), MODELS, ["ship "])
 check("table: control, the same rule beside another production command is accepted -- %s" % errs, errs == [], errs)
+
+# owner_only (new spelling), only_daniel (legacy spelling during migration), and both merged.
+# Seen failing on 776868f (master, before owner_only was recognised): 12 of 120 checks red:
+#   FAIL lint Bash(git:*) against owner_only Bash(git push: a `!` line naming the list, exit 1 -- []
+#   FAIL table: owner_only rejects Bash(git:*) -- [] -- []
+#   FAIL table: owner_only non-list is rejected -- [] -- []
+#   FAIL table: owner_only row without prefix is rejected -- [] -- []
+#   FAIL table: merged rejects Bash(git push origin main) (from owner_only) -- [] -- []
+LEGACY_LIST = {k: v for k, v in LIST.items() if k != "owner_only"}
+LEGACY_LIST["only_daniel"] = LIST["owner_only"]
+for spelling, doc in (("owner_only", LIST), ("legacy only_daniel", LEGACY_LIST)):
+    for rule in ("Bash(git:*)", "Bash(git push origin fwx/*)", "Edit(hooks/guard.py)"):
+        errs = perr(dict(doc, allow=[row(rule)]), MODELS, [])
+        check("table: %s rejects %s -- %s" % (spelling, rule, errs), len(errs) == 1 and rule in errs[0], errs)
+    errs = perr(dict(doc, allow=[row(R1)]), MODELS, [])
+    check("table: %s accepts non-overlapping rule -- %s" % (spelling, errs), errs == [], errs)
+    bad_shape = dict(doc)
+    bad_shape["owner_only" if spelling == "owner_only" else "only_daniel"] = "not-a-list"
+    errs = perr(bad_shape, MODELS, [])
+    check("table: %s non-list is rejected -- %s" % (spelling, errs), len(errs) == 1, errs)
+    bad_row = dict(doc)
+    bad_row["owner_only" if spelling == "owner_only" else "only_daniel"] = [{"why": "missing prefix"}]
+    errs = perr(bad_row, MODELS, [])
+    check("table: %s row without prefix is rejected -- %s" % (spelling, errs), len(errs) == 1, errs)
+
+BOTH_LIST = {
+    "schema": 1,
+    "allow": [row(R1)],
+    "owner_only": [{"prefix": "Bash(git push", "why": "toy"}],
+    "only_daniel": [{"prefix": "Edit(hooks/", "why": "toy"}],
+}
+check("table: merged owner_only + only_daniel accepts non-overlapping rule -- %s" % perr(BOTH_LIST, MODELS, []),
+      perr(BOTH_LIST, MODELS, []) == [], perr(BOTH_LIST, MODELS, []))
+for label, rule in (("from owner_only", "Bash(git push origin main)"), ("from only_daniel", "Edit(hooks/guard.py)")):
+    errs = perr(dict(BOTH_LIST, allow=[row(rule)]), MODELS, [])
+    check("table: merged rejects %s (%s) -- %s" % (rule, label, errs), len(errs) == 1 and rule in errs[0], errs)
+DUP_BOTH = dict(BOTH_LIST, only_daniel=[{"prefix": "Bash(git push", "why": "toy"}])
+errs = perr(dict(DUP_BOTH, allow=[row("Bash(git push origin main)")]), MODELS, [])
+check("table: merged deduplicates identical prefix in both keys -- %s" % errs, len(errs) == 1, errs)
 
 sandbox.cleanup(bool(failures))
 for f in failures:

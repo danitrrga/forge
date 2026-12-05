@@ -5,22 +5,17 @@ stores, Bash writes to the harness, git hook bypasses, and Read/Write/Edit/Grep 
 protected files. Exit 2 + stderr message blocks the tool call.
 
 Reads the PreToolUse payload (tool_name, tool_input) on stdin.
-Copied from a downstream project's .claude/hooks/guard_tool_use.py at d923f2ce, which
-began as a copy of this file at forge d5000cd. Left out of the copy: the
-Portal-only rule (the Stop hook's pause file) and the deleted ones (an MCP allowlist
-and GUARD_BYPASS). Setting LEFTHOOK_BIN is refused like LEFTHOOK=0 (hook_bypass): lefthook's
-generated git hooks run whatever it names. PROJECT is CLAUDE_PROJECT_DIR, which Claude
-Code sets for hooks; alerts land in forge's logs/, where security_audit.py reads them.
-(Ported from guard_tool_use.ps1 for Linux. Handles both Claude tool names —
-Bash/Write/Edit/Read — and the Gemini equivalents.)
+Setting LEFTHOOK_BIN is refused like LEFTHOOK=0 (hook_bypass): lefthook's generated git hooks
+run whatever it names. PROJECT is CLAUDE_PROJECT_DIR, which Claude Code sets for hooks; alerts
+land in forge's logs/, where security_audit.py reads them.
+(Handles both Claude tool names — Bash/Write/Edit/Read — and the Gemini equivalents.)
 
 This is the EXTRA layer. The primary control for secret files is native: the
 `permissions.deny` Read rules forge writes (forge/hooks.py SECRET_DENY), which Claude Code
 applies to Read, Grep, Glob and the Bash file commands it recognises (cat, head, sed, ...).
 What those rules cannot see, `grep -r`, an interpreter, a redirect into a loop, is why this
-file exists. A pattern check never closes every shape (the downstream project's independent review of
-harness-security.md M1); the test suite next to this file pins the ones it
-does close, and the ones it does not are listed there too.
+file exists. A pattern check never closes every shape; the test suite next to this file pins
+the ones it does close, and the ones it does not are listed there too.
 
 Every check always ENFORCES. There is no off switch inside a tool call: the project turns
 the guard off, and a command it refuses that the user wants run, the user runs himself.
@@ -58,7 +53,7 @@ DANGEROUS_SHELL = [
     (r"base64\s+(-d|--decode)", "base64 decode into a shell or interpreter. Instead, decode into "
      "a file, read it, and run it as its own step"),
     # Anywhere, not only after `>`: `bash -i >& /dev/tcp/...` and `exec 3<>/dev/tcp/...`
-    # both reach it without a bare `> ` in front (harness-security.md m3).
+    # both reach it without a bare `> ` in front.
     (r"/dev/(?:tcp|udp)/", "bash /dev/tcp exfiltration. Instead, use curl against a named host"),
     (r"(\||;)\s*nc\s+", "netcat piping detected. Instead, use curl, or run the nc probe as a call of its own"),
     (r"(\||;)\s*ncat\s+", "netcat piping detected. Instead, use curl, or run the nc probe as a call of its own"),
@@ -69,9 +64,8 @@ DANGEROUS_SHELL = [
      "script as plain text"),
 ]
 # base64 decode is only dangerous when its output reaches a shell or an interpreter: a pipe
-# into one, a substitution that runs it, or a shell named anywhere. The downstream project's bare `\|`
-# matched any pipe, so `gh api ... --jq .content | base64 -d | head` was refused (29 of
-# a downstream project's 36 base64 refusals in the replay of its recorded commands).
+# into one, a substitution that runs it, or a shell named anywhere. Matching any pipe would
+# falsely refuse benign pipelines such as `gh api ... --jq .content | base64 -d | head`.
 PIPE_TO_SHELL = re.compile(
     r"(\|\s*(?:sudo\s+)?(?:zsh|dash|ksh|fish|python[\d.]*|perl|ruby|node|php|deno|bun|source|eval|xargs)\b"
     r"|\|\s*\.(?=\s|$)|\$\(|`|<\(|\bsh\b|\bbash\b|(?<![\w-])iex(?![\w-])|invoke-expression)", re.I)
@@ -81,21 +75,19 @@ OOB_DOMAINS = [
     r"\.ngrok-free\.app", r"\.trycloudflare\.com",
 ]
 # The last suffix of a tracked env template, which carries placeholder names only:
-# `.env.example`, and in forge also `.env.sample` (that project's, which its block-env-write.sh
-# allows; 64 of its 200 credential-store refusals in the replay were reads of it),
-# `.env.template` and `.env.dist`, after any other suffix (`.env.tunnel.sample`). Only the
-# last one counts: `.env.sample.local` is a secret, and the downstream project's `\b` let through
-# `.env.example.local`.
+# `.env.example`, `.env.sample`, `.env.template` and `.env.dist`, after any other suffix
+# (e.g. `.env.tunnel.sample`). Only the last suffix counts: `.env.sample.local` and
+# `.env.example.local` are secrets and stay blocked.
 ENV_TEMPLATE = r"(?:example|sample|template|dist)"
-# forge's credentials/ (addition 4), the real home of every token forge hands out, whose files
+# forge's credentials/, the real home of every token forge hands out, whose files
 # are not all named secrets.*. Matched by the checkout's own name, so `~/...`, `$HOME/...` and a
 # relative `forge/credentials` are seen as well as the absolute path. Lowercase, like the text
 # it is matched against.
 _FORGE_BASE = os.path.basename(FORGE).lower()
 _FORGE_NAME = re.escape(_FORGE_BASE)
 # ~/.hindsight/'s top level as forge/hooks.py SECRET_DENY names it (`*.json*`, `*.token`, `*.env`,
-# `profiles/*.env*`); its subdirectories stay readable, so `[^/]*` and not `.*`. The guard knew only
-# coding-agent.json and control.token until Codex read `session.json`.
+# `profiles/*.env*`); its subdirectories stay readable, so `[^/]*` and not `.*`. Covers
+# `session.json` alongside `coding-agent.json` and `control.token`.
 HINDSIGHT_STORE = r"/\.hindsight/(?:profiles/[^/\s'\"]*\.env|[^/\s'\"]*\.(?:json|token|env))"
 FORGE_CREDENTIALS_PATH = r"/" + _FORGE_NAME + r"/credentials(?:/|$)"
 FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
@@ -113,47 +105,40 @@ PROTECTED_FILES = [
     r"(?:^|/)\.env(?:[_-](?!(?:[^/]*[._-])?" + ENV_TEMPLATE + r"$)|\d)",
     r"id_rsa", r"id_ed25519", r"\.pem\b", r"\.key\b", r"/\.codex/",
     r"google/chrome/user data", r"mozilla/", r"microsoft/edge/user data",
-    # The stores SECRET_FILES blocks for Bash. Until a later fix the Read and Grep tools
-    # could open every one of them (break-it round on PR #23, U17 and U72). None ends in `$`, as
-    # SECRET_FILES does not: a renamed copy (`claude-code.json.disabled-20260917`, `.npmrc.bak`)
-    # holds the same bearer (round 9). `\b` where the Bash rule has it, so `.npmrc` is not `.npmrcx`.
+    # The same stores SECRET_FILES blocks for Bash, also blocked for Read and Grep.
+    # None ends in `$`, matching SECRET_FILES: a renamed backup copy (`claude-code.json.bak`,
+    # `.npmrc.bak`) holds the same bearer token. `\b` matches the Bash rule so `.npmrc` does
+    # not match `.npmrcx`.
     r"ovcli\.conf", r"/claude-code\.json", r"gate\.token", r"secrets\.(?:json|env)",
     r"/\.secrets\b", r"/\.config/gh/hosts\.yml\b", r"/\.npmrc\b", r"com\.vercel\.cli/auth\.json\b",
     r"/\.git-credentials\b", r"/\.supabase/access-token\b", r"/\.vercel/auth\.json\b",
     r"supabase/\.temp/", r"/\.aws/credentials\b", r"/\.kube/config\b", r"/\.docker/config\.json\b",
-    # Hindsight's live client config (its `apiToken`) and its local control panel's token,
-    # unguarded until they were added here. A `.bak` copy sits beside coding-agent.json.
+    # Hindsight's live client config (its `apiToken`) and its local control panel's token.
+    # A `.bak` copy may sit beside coding-agent.json.
     r"/coding-agent\.json", r"/control\.token",
-    # A login kept for a test run (`.dev-credentials.local` held the Playwright demo user's
-    # email and password, and `cat` of it passed every layer until this entry).
+    # Local test/dev credential files (e.g. `.dev-credentials.local`, `e2e-credentials.local`).
     r"credentials[^/]*\.local\b", r"/\.dev-credentials[^/]*$",
-    # Stores forge/hooks.py SECRET_DENY denies to Read that the downstream project's lists lack (addition 4):
+    # Additional stores forge/hooks.py SECRET_DENY denies to Read:
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
     r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
     HINDSIGHT_STORE, FORGE_CONFIG_SECRETS_PATH,
 ]
 
 # Credential stores whose CONTENT must never reach a transcript. Matched against the
-# shell command string, because that is the hole the PROTECTED_FILES check below
-# cannot see: that check only reads `file_path`, so it covers Read/Write/Edit and
-# never looks at Bash. Once the memory store's API key leaked through
-# `cat ~/.openviking/ovcli.conf | sed 's/.../<REDACTED>/'` -- a redaction that did not
-# match -- and from the transcript it reached a MEMORY, which recall then re-injected
-# into every later session until the key was rotated. The lesson is not "redact more
-# carefully": a redaction that silently fails looks exactly like one that worked.
-# id_ecdsa and id_dsa are forge's (addition 4), anchored so `valid_dsa.py` is not a key.
+# shell command string, because PROTECTED_FILES below only reads `file_path` (covering
+# Read/Write/Edit) and never inspects Bash. A redaction pipeline (`cat <store> | sed ...`)
+# that fails to match silently leaks the raw secret into the transcript and long-term memory,
+# so reads of credential stores are refused outright rather than relying on redaction.
+# id_ecdsa and id_dsa are anchored so ordinary identifiers like `valid_dsa.py` are not matched.
 SSH_KEYS = (r"id_rsa\b", r"id_ed25519\b", r"(?<!\w)id_ecdsa\b", r"(?<!\w)id_dsa\b")
 SECRET_FILES = [
-    # ovcli.conf was OpenViking's client config; claude-code.json and the two files under
-    # /etc/hindsight are its Hindsight successors, and they carry the same kind of bearer.
+    # OpenViking's client config and Hindsight's server/client configs carrying bearer tokens.
     r"ovcli\.conf", r"claude-code\.json", r"gate\.token", r"cp\.env", r"api\.env",
     r"secrets\.json", r"secrets\.env",
-    # Hindsight's client config after claude-code.json (its `apiToken`), and the token of
-    # its local control panel. Recorded commands in forge sessions read both.
+    # Hindsight's live client config (its `apiToken`) and local control panel token.
     r"coding-agent\.json", r"control\.token",
     # `process.env` and `import.meta.env` are JavaScript, not files, and searching source
-    # for them is ordinary work. An env template carries placeholder names only and is
-    # tracked (harness-security.md m7: blocking `.env.example` was the defect).
+    # for them is ordinary work. An env template carries placeholder names only and is tracked.
     # A backslash before it is the regex's escape (`process\.env\.X` in a sed or grep pattern).
     r"(?<!process)(?<!process\\)(?<!meta)(?<!meta\\)\.env(?!(?:\.[\w-]+)*?\." + ENV_TEMPLATE + r"(?![\w.-]))\b",
     # `.env_prod`, `.env2`: the `\b` above lets a `_` or a digit after `env` pass, which keeps
@@ -162,13 +147,12 @@ SECRET_FILES = [
     r"(?:^|[\s/'\"=])\.env(?=[_\d])(?!(?:[\w-]*[._])?" + ENV_TEMPLATE + r"(?![\w.-]))",
     r"\.envrc\b", r"\.secrets\b",
     r"credentials\.json", *SSH_KEYS, r"\.pem\b",
-    # .mcp.json and .codex/config.toml carry live tokens (this repo's .gitignore says
-    # so), and three user-level stores exist on this machine (harness-security.md M1c/d).
+    # .mcp.json, .codex/config.toml, and common user-level CLI credential stores carry live tokens.
     r"\.mcp\.json", r"\.codex[\\/]config\.toml",
     r"\.config/gh/hosts\.yml", r"\.npmrc\b", r"com\.vercel\.cli/auth\.json",
     r"\.git-credentials\b", r"\.supabase/access-token\b", r"\.vercel/auth\.json",
     r"supabase/\.temp/",
-    # Stores that are not on this machine today but are where these tools keep a login.
+    # Cloud and container CLI credential stores.
     r"\.aws/credentials\b", r"\.kube/config\b", r"\.docker/config\.json\b",
     # A test login in a gitignored file, `.dev-credentials.local` or `e2e-credentials.local`.
     # Anchored on the prefix or the suffix, so `grep -rn credentials docs` is not a read.
@@ -178,22 +162,18 @@ SECRET_FILES = [
     # A secret name built from pieces: `f=apps/web/.en; cat ${f}v.local`. The fragment
     # is a path segment that is exactly `.e` or `.en`, which no ordinary path has.
     r"(?:^|[\s=/'\"])\.en?(?=$|[\s;&|'\"}]|\$)",
-    # Addition 4, as in PROTECTED_FILES. `.claude.json` starts a path segment: forge's projects
-    # are named `<project>.claude.json`. A quote before it does not count: forge's project code
-    # quotes the suffix (`.replace('.claude.json', '')`, the replay of one project's commands), and the store is
-    # in $HOME, so a quoted relative name is a store only after a `cd ~` (cd_resolved follows it).
+    # `.claude.json` starts a path segment so project files named `<project>.claude.json` stay
+    # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
+    # is not refused; a relative name after `cd ~` is resolved by cd_resolved.
     r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS, HINDSIGHT_STORE,
     FORGE_CONFIG_SECRETS,
 ]
-# Where to look instead, for the store that project reached for most: 8 of its 45 refusals left after
-# the friction fixes, in the replay of its recorded commands, read ~/.claude.json
-# for MCP server definitions.
+# Hint when ~/.claude.json is blocked so agents inspect the placeholder-only source configs instead.
 HINTS = {p: " For MCP server definitions, read forge's config/mcp-registry.json and "
             "config/projects/<project>.claude.json, which hold ${VAR} placeholders, not values."
          for p in SECRET_FILES if p.endswith(r"\.claude\.json")}
-# The secret store that is NOT a file, and therefore matched nothing above. Once a
-# freshly minted Supabase token was printed into the transcript by `secret-tool search service
-# "Supabase CLI"`, which dumps `secret = <value>` along with the metadata.
+# System keyrings are not files, so no path check catches them: commands such as
+# `secret-tool search` dump `secret = <value>` alongside metadata straight to stdout.
 # Blocked unless the output is redirected to a file, which is how a secret is legitimately
 # moved into a rotation tool without ever reaching stdout.
 KEYRING_DUMP = re.compile(
@@ -203,9 +183,9 @@ KEYRING_DUMP = re.compile(
 # A redirect into a path. `> /dev/stdout` and `>&1` are not files and do not count.
 REDIRECT_TO_FILE = re.compile(r">\s*(?!&)(?!/dev/(?:stdout|stderr|fd))[\w./$\"'{}-]+")
 
-# A segment that names a secret is dangerous unless it is provably inert. There is no
-# list of dump verbs to satisfy first: that gate is why 44 of 80 probed leak shapes
-# passed (sort, cut, dd, interpreters, redirects, curl file://, vim -es; review M1).
+# A segment that names a secret is dangerous unless it is provably inert. Denylisting
+# dump verbs alone lets non-listed readers through (sort, cut, dd, interpreters, redirects,
+# curl file://, vim -es), so this check uses an allowlist of inert shapes instead.
 #
 # Segments split on ; && || & and newlines, never on a pipe, so `cat .env | sed`
 # stays one segment. Inert means:
@@ -233,14 +213,13 @@ INNER_SUBST = re.compile(r"(?:\$|<)\(([^()`]*)\)|`([^`$()]*)`")
 # parsing error lines back to stdout even on otherwise-inert metadata commands (wc, du, file).
 FILE_LIST_LONG = ("--files0-from", "--files-from", "--fromfile", "--magic-file")
 # awk's program, in the single quotes the shell leaves alone: its $6 is a field, not an
-# argument (that replay: `ls -l ~/.claude.json | awk '{print $6}'` was refused).
+# argument (so `ls -l ~/.claude.json | awk '{print $6}'` stays allowed).
 AWK_PROGRAM = re.compile(r"(\b[gmn]?awk\s+(?:-\S+\s+)*)('[^']*')")
 # What lets an awk program open a file or run a command, lowercased.
 AWK_OPENS = re.compile(r"getline|system|argv|@|[|<>]")
 # A read of the previous command's argument or of a file descriptor is not tied to any
 # path this guard can see: `ls .env; cat $_`. It only counts when the same command
-# names a secret somewhere. Counting it on its own blocked every `awk '{print $1}'`
-# and every script with `"$1"` (found live on an uncommitted draft).
+# names a secret somewhere, so ordinary `awk '{print $1}'` and `"$1"` scripts are not blocked.
 INDIRECT_READ = re.compile(r"\$_(?!\w)|\$\{?[0-9@*]|<&|<<<")
 # Commands whose quoted argument is prose (a message, a title, a body) to be
 # written, not a nested command to execute.
@@ -249,7 +228,7 @@ PROSE_BEARING = {
     ("gh", "pr"), ("gh", "issue"), ("gh", "release"),
 }
 SUBSTITUTION = re.compile(r"\$\([^()]*\)|`[^`]*`")
-# A one-word message is prose too (`git commit -m .env` was refused; Codex), but
+# A one-word message is prose too (`git commit -m .env`), but
 # only where the word is surely -m's value: a plain `git commit` with value-less flags before
 # it, and a word the shell neither expands nor ends early. `git commit -- -m .env`, `--author
 # -m .env` and `> -m .env` make .env a pathspec, and `-m .env*` a glob, so they stay checked.
@@ -352,8 +331,8 @@ def blank_file_heredocs(cmd):
 
 def _prose_heredocs(cmd):
     lines, out, i = cmd.split("\n"), [], 0
-    # Each idiom line re-parses everything before it, so thousands of them take seconds
-    # (break-it round, U63). Past 20 the text is kept whole: stricter, never looser.
+    # Each idiom line re-parses everything before it, so thousands of them would take seconds.
+    # Past 20 the text is kept whole: stricter, never looser.
     if sum(1 for ln in lines if any(r.match(ln) for r in PROSE_HEREDOC)) > 20:
         return cmd
     # The scan follows bash's heredocs: a line inside the body of any heredoc opened above it (an idiom's or
@@ -525,11 +504,10 @@ def _quoted_spans(seg):
 
 def strip_prose(cmd):
     """Blank out what is prose, not a command: the heredoc bodies above, and the
-    multi-word quoted arguments of PROSE_BEARING commands (`-m "fix the .env loader"`).
-    A replay of 8,741 recorded commands showed commit messages that merely mention
-    `.env.local`, `--no-verify` or a hooks path being blocked as if they ran them. A
-    substitution in a message still runs, so it is kept; the text is edited in place,
-    so redirects and operators stay exactly where they were."""
+    multi-word quoted arguments of PROSE_BEARING commands (`-m "fix the .env loader"`),
+    so commit or PR messages mentioning `.env.local`, `--no-verify` or a hooks path are
+    not blocked as if they ran them. A substitution in a message still runs, so it is kept;
+    the text is edited in place, so redirects and operators stay exactly where they were."""
     text = _python_prose(_prose_heredocs(cmd))
     parts = PROSE_SEP.split(text)
     seps = PROSE_SEP.findall(text)
@@ -568,9 +546,9 @@ def split_words(seg):
 SHELL_KEYWORDS = ("do", "then", "else", "if", "elif", "while", "until", "!")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # What runs another command after options of its own, with the short options that take a value (in
-# the next word or stuck to the option) and the long ones that take it in the next word. The guard
-# stopped at the first of these, so `nice tee .claude/settings.json` and `timeout 5 sh -c '...'`
-# were never read (round 9b, item 1).
+# the next word or stuck to the option) and the long ones that take it in the next word. Stepping
+# over these ensures `nice tee .claude/settings.json` and `timeout 5 sh -c '...'` resolve to the
+# wrapped command.
 # The secret check reads lowercased text, where env's `-C DIR` is `-c DIR`: env has no -c of its own.
 WRAPPER_VALUE_OPTS = {
     "sudo": "ughpCDRTU", "env": "uCSc", "nice": "n", "timeout": "sk", "exec": "a", "stdbuf": "ioe",
@@ -661,8 +639,8 @@ GIT_VALUE_OPTS = ("-c", "-C", "--git-dir", "--work-tree", "--namespace", "--conf
 
 def git_subcommand(args):
     """Skips git's global options (`git -C dir -c k=v --no-pager rm x`). Returns the -C
-    directory ("" when none) and the subcommand with its arguments. Reading args[0] as
-    the subcommand let `git -c x=y rm lefthook.yml` past every git rule (break-it, U14)."""
+    directory ("" when none) and the subcommand with its arguments, so `git -c x=y rm lefthook.yml`
+    cannot hide the subcommand behind global flags."""
     where, i = "", 0
     while i < len(args) and args[i].startswith("-"):
         if args[i] in GIT_VALUE_OPTS and i + 1 < len(args):
@@ -795,7 +773,7 @@ def only_pattern_names(pat, cmd, args, seg):
     """A search FOR a secret's name, not a read of the secret: `grep -n "\\.env" notes.md`.
     True only when the pattern operand (the first positional, or each -e value) is what
     names it: no file operand, glob or option does, and nothing in the segment reads a file
-    behind the guard's back (`$(`, a backtick, a `<` redirect). Break-it round, U13."""
+    behind the guard's back (`$(`, a backtick, a `<` redirect)."""
     if reads_behind(seg):
         return False
     ops = grep_operands(cmd, args)
@@ -1030,9 +1008,8 @@ def xargs_names_only(stage):
 
 
 def inert_segment(pat, seg):
-    """Every command of the pipeline that names the secret must be inert. Judging the
-    pipeline by its first command let `ls | cat apps/web/.env.local` through (found in the
-    fix round for PR #23)."""
+    """Every command of the pipeline that names the secret must be inert; judging the
+    pipeline by its first command alone would let `ls | cat apps/web/.env.local` through."""
     stages = pipeline(seg)
     # An xargs whose command is a name-only grep or rg puts no content on screen, so it is no executor here.
     rest = [" true " if xargs_names_only(st) else st for st in stages]
@@ -1054,13 +1031,12 @@ def seg_names_secret(pat, seg):
     return tokens is not None and any(re.search(pat, t) for t in tokens)
 
 
-# A for loop over names: `for f in .mcp.json AGENTS.md; do git ls-files "$f"; done` (the
-# replay of one project's commands). Its header only lists names, and each use of the variable is
-# checked as the name itself, so `for f in .env; do cat $f; done` is still `cat .env`. A
-# header whose list holds a substitution or a variable runs or hides something and stays
-# checked as it always was. Brackets, braces, a colon or a comma make it Python's
-# (`for p in ['~/.claude.json']:`), whose variable no `$p` reads: a first version without
-# them lost two of the replay's real catches.
+# A for loop over names: `for f in .mcp.json AGENTS.md; do git ls-files "$f"; done`.
+# Its header only lists names, and each use of the variable is checked as the name itself,
+# so `for f in .env; do cat $f; done` is still `cat .env`. A header whose list holds a
+# substitution or a variable runs or hides something and stays checked as it always was.
+# Brackets, braces, a colon or a comma reject Python loops (`for p in ['~/.claude.json']:`),
+# whose variable no `$p` reads.
 FOR_HEADER = re.compile(r"^\s*for\s+([a-z_]\w*)\s+in\s+([^`$<>()[\]{}:,]*?)\s*$")
 # echo and printf print their arguments, which are names, not contents: inert only when
 # nothing in the whole command substitutes, redirects into a file or hands its output to an
@@ -1107,7 +1083,7 @@ UNREADABLE_DIR = re.compile(r"[$`*?\[{(]")
 # stands for the directory in the text the patterns see. forge's config/ always counts: whether
 # it holds secrets* is on the disk, and a guard that reads the disk answers differently in a
 # scratch copy and in the checkout. A directory ABOVE one of them, walked recursively, counts as well
-# ($HOME, `~/.hindsight/..`, the directory above the checkout; round 9b); the repository root and `.`
+# ($HOME, `~/.hindsight/..`, the directory above the checkout); the repository root and `.`
 # there do not: a recursive grep of them is ordinary work, and test_guard_tool_use.py KNOWN_GAPS says so.
 DIR_READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "find", "tar", "bsdtar", "cp", "rsync", "zip"}
 
@@ -1175,7 +1151,7 @@ def globbed_store_dirs(path):
 
 def store_below(path):
     """A store file in a directory below path (a store directory inside it), else None: `grep -r .` of
-    $HOME reads ~/.hindsight/session.json (round 9b, item 3)."""
+    $HOME reads ~/.hindsight/session.json."""
     low = path.lower().rstrip("/")
     for d in store_dirs():
         if d.lower().startswith(low + "/"):
@@ -1230,8 +1206,7 @@ def _pat_matcher(pats):
 def cd_resolved(cmd, pats):
     """cmd with each relative word that a cd of the command points at a store replaced by its
     absolute path, so the secret check sees `cd credentials && cat x.txt` as a read of
-    credentials/x.txt (Codex; until then a cd was not followed and the owner accepted
-    the gap). The cwd of the event is the first directory; cd and pushd to a
+    credentials/x.txt. The cwd of the event is the first directory; cd and pushd to a
     literal path move it across && ; and newlines, one after `||` adds a second place the
     command may be in. A cd to a path the guard cannot read (a variable, a substitution, a
     glob, `cd -`) leaves it unsure until an absolute cd: a relative word with the shape of a
@@ -1245,7 +1220,7 @@ def cd_resolved(cmd, pats):
     groups, closing = [], []
     for i, seg in enumerate(segs):
         # A subshell `( ... )` keeps its cd and assignments to itself; a brace group's stay (as in
-        # _segments_write). What a segment closes is undone before the next one is read (round 9b, item 5).
+        # _segments_write). What a segment closes is undone before the next one is read.
         for closer in closing:
             if groups:
                 kind, saved = groups.pop()
@@ -1284,9 +1259,9 @@ def cd_resolved(cmd, pats):
                 continue
             if first:
                 # The command name of the stage, past the keywords, assignments and wrappers command_words steps
-                # over: an older list of six let `timeout 5 grep -r . ~/.hindsight` through as the command `timeout`.
+                # over (so `timeout 5 grep -r . ~/.hindsight` resolves to `grep`, not `timeout`).
                 # Every other word of the stage is still read, a wrapper's option values too: a store-named
-                # `env -C` value must stay visible to the nested-shell and glob checks (PR #329 review).
+                # `env -C` value must stay visible to the nested-shell and glob checks.
                 first = False
                 end = words.index("|", k) if "|" in words[k:] else len(words)
                 reads = []
@@ -1354,7 +1329,7 @@ def secret_dump(pat, low):
     flat = re.sub(r"['\"\\]", "", low)
     if not re.search(pat, low) and not re.search(pat, flat):
         return False
-    # A public key is not a secret: `cat ~/.ssh/id_ed25519.pub` (break-it round, U64). Only
+    # A public key is not a secret: `cat ~/.ssh/id_ed25519.pub`. Only
     # when every mention ends in .pub and nothing rebuilds a name (`${f%.pub}`) or pipes it on.
     if (pat in SSH_KEYS and not re.search(r"id_(?:rsa|ed25519|ecdsa|dsa)(?!\.pub\b)", flat)
             and not re.search(r"\$\{|\$\(|`", low) and not PIPE_TO_EXEC.search(low)):
@@ -1383,9 +1358,8 @@ def awk_fields(m):
 #
 # Harness files an agent's Bash call may not write: the hooks, skills and agents dirs,
 # settings.json, lefthook's config (and a lefthook-local.yml, which overrides it), husky's
-# hooks dir (a downstream project's git hook manager; forge's addition 5), and the installed git hooks.
-# The old rule looked only at the word after cp/mv/rm and needed a "/" before ".claude", so `cp /tmp/g.py .claude/hooks/guard_tool_use.py` and
-# `sed -i ... .claude/hooks/guard_tool_use.py` both passed (M6).
+# hooks dir, and the installed git hooks. Checking every write target prevents `cp` or `sed -i`
+# from mutating `.claude/hooks/guard_tool_use.py` or `.claude/settings.json` via relative paths.
 #
 # Only paths inside this repository, under ~/.claude, or in MACHINE_HARNESS count. A
 # scratch copy of the repo in /tmp is not the harness, and blocking it stopped the harness
@@ -1403,7 +1377,7 @@ HARNESS_PATH = re.compile(
 )
 REDIRECT_TARGET = re.compile(r"(?:^|[^<>&0-9])(?:[0-9]?>>?|&>>?|>\|)\s*['\"]?([^\s'\";&|<>()]+)")
 # A `>` inside quotes is text for the command that gets it (`sed 's/ ->.*//'`, `grep -o
-# '<title>.*</title>'`: the replay of one project's commands read both as a write into the glob `.*`), unless
+# '<title>.*</title>'` must not be read as redirects into the glob `.*`), unless
 # something in the same command runs quoted or piped text as shell, or writes from its own
 # program (`echo '> x' | sh`, `awk '{print > "x"}'`): then it stays a redirect.
 # An interpreter's spawn (os.system, subprocess, child_process, execSync) runs one too.
@@ -1425,17 +1399,15 @@ WRITEISH = re.compile(
     r"open\([^)]*,\s*['\"][^'\"]*[wax+]|write|unlink|remove|rename|replace\(|truncate"
     r"|copy|move|symlink|rmsync|rmtree|rmdir|chmod")
 # The directories that hold the harness. Removing, moving or replacing one of them takes
-# every harness file inside with it: `rm -rf .claude` passed while `rm -rf .claude/hooks`
-# was refused (break-it round, U47).
+# every harness file inside with it (so `rm -rf .claude` is refused alongside `rm -rf .claude/hooks`).
 HARNESS_DIRS = {os.path.join(PROJECT, d) for d in (".claude", ".gemini", ".git")} | {os.path.join(HOME, ".claude")}
-# The harness outside every project (docs/command-guard-design.md, addition 3). In the downstream project
-# the guard sits under .claude/hooks/ and is shielded by that; in forge it does not, and an
-# downstream agent could `sed -i` it. forge's live hooks/ and config/guard/ are found from this
-# file's own location, so a scratch copy of forge stays writable. ~/.codex/hooks.json is
-# Codex's ~/.claude/settings.json: forge writes the same user hooks into both (addition 6),
-# and a Bash rewrite of it would last until the next forge session regenerated it. The consent
-# window (--consent) runs in every session: config/gateway.json names the adapter it launches
-# and scripts/consent/ holds the adapters, so a Bash write to either would switch the window off.
+# The harness outside every project (docs/command-guard-design.md). forge's live hooks/ and
+# config/guard/ are resolved from this file's own location, so a scratch copy of forge stays
+# writable. ~/.codex/hooks.json is Codex's counterpart to ~/.claude/settings.json: forge writes
+# user hooks into both, and a Bash rewrite of it would persist until the next forge sync. The
+# consent window (--consent) runs in every session: config/gateway.json names the adapter it
+# launches and scripts/consent/ holds the adapters, so a Bash write to either would switch the
+# window off.
 MACHINE_HARNESS = [os.path.join(FORGE, "hooks"), os.path.join(FORGE, "config", "guard"),
                    os.path.join(FORGE, "config", "gateway.json"), os.path.join(FORGE, "scripts", "consent"),
                    os.path.join(HOME, ".codex", "hooks.json")]
@@ -1462,9 +1434,9 @@ DEST, WRITE, WHOLE = 0, 1, 2
 
 
 # One call may check this many alternatives, glob or brace, over all its write targets. A glob of
-# bare `*` parts stands for 17 names a part, so six of them are 24 million paths, which took over
-# 40 s and ran past the 10 s a hook has (round 9, guard-crash); 5000 take about 0.1 s. Past the
-# budget the command is refused: a check that gives up must not let the write through.
+# bare `*` parts stands for 17 names a part, so six of them are 24 million paths and would exceed
+# the 10 s hook timeout; 5000 take about 0.1 s. Past the budget the command is refused: a check
+# that gives up must not let the write through.
 CANDIDATE_BUDGET = 5000
 BUDGET = [CANDIDATE_BUDGET]
 OVER_BUDGET = [False]
@@ -1499,7 +1471,7 @@ def glob_reaches_harness(p):
     """False when a glob in p cannot expand to a harness path: the literal directories before its first
     glob part lead somewhere that is neither inside the harness, nor above it, nor the harness itself,
     and no later part climbs out with `..`. Such a target needs no expansion, so `cp x build/*/*/*/*/*/*`
-    is not spent from the budget (round 9b, item 6). Where it could, every alternative is still asked."""
+    is not spent from the budget. Where it could, every alternative is still asked."""
     parts = p.split("/")
     k = next(i for i, part in enumerate(parts) if GLOB.search(part))
     if ".." in parts[k:]:
@@ -1662,8 +1634,8 @@ def _masked(word):
 
 def brace_text(text):
     """text with each word that is a brace expansion replaced by the words it stands for, as the shell
-    makes them before the command opens anything: `cat .{mcp,x}.json` reads `.mcp.json` and `.x.json`
-    (round 9b, item 2). Quotes, a backslash and `${...}` keep a brace from being one. Each alternative is
+    makes them before the command opens anything: `cat .{mcp,x}.json` reads `.mcp.json` and `.x.json`.
+    Quotes, a backslash and `${...}` keep a brace from being one. Each alternative is
     counted against the call's budget; OverBudget when it runs out."""
     if "{" not in text or "," not in text:
         return text
@@ -1708,7 +1680,7 @@ def write_targets(seg, quoted_text=False):
         dest, srcs = paths[-1:], paths[:-1]
         for i, a in enumerate(args):
             # -t takes the destination, alone or at the end of a cluster (`-rt DIR`,
-            # `-tDIR`, `install -Dt DIR`); rsync's -t is --times (break-it round, U46).
+            # `-tDIR`, `install -Dt DIR`); rsync's -t is --times.
             m = re.match(r"^-[a-zA-Z]*t(.*)$", a) if cmd != "rsync" else None
             if (a == "--target-directory" or (m and not m.group(1))) and i + 1 < len(args):
                 dest, srcs = [args[i + 1]], [p for p in paths if p != args[i + 1]]
@@ -1724,7 +1696,7 @@ def write_targets(seg, quoted_text=False):
                 whole = s.endswith("/") or s.endswith("/.") or not name
                 out.append((d, WHOLE) if whole else (os.path.join(d, name), WRITE))
         # A move removes its sources; a link is a second name for its source, so a later
-        # write through the link lands in the harness (break-it round, U73).
+        # write through the link lands in the harness.
         if cmd == "mv":
             out += [(s, WHOLE) for s in srcs]
         elif cmd == "ln" or (cmd == "cp" and any(re.match(r"^-[a-zA-Z]*[sl]", a) or a in ("--link", "--symbolic-link") for a in args)):
@@ -1770,7 +1742,7 @@ def expand(word, env):
 def substitution_in_harness(t):
     """True when a write target holds a command substitution and the directory before it is a harness
     path: `tee .claude/$(echo settings).json` writes what the guard cannot resolve, and fails closed
-    only where it could be the harness (round 9b, item 8). A substitution at the start of the target
+    only where it could be the harness. A substitution at the start of the target
     is judged by the directory the command runs in."""
     m = re.search(r"\$\(|`", t)
     if not m:
@@ -1817,9 +1789,8 @@ def _harness_write(cmd):
             return True
     # An interpreter's inline code or heredoc that names a harness path and writes.
     code = [m.group(2) for m in INLINE_CODE.finditer(cmd)] + list(heredoc_code(cmd))
-    # Only a string literal that is a bare path counts. Code that edits a document which
-    # merely MENTIONS `.claude/settings.json` in prose was the main false positive when
-    # 8,735 recorded commands were replayed through this rule.
+    # Only a string literal that is a bare path counts, so code editing a document that
+    # merely mentions `.claude/settings.json` in prose is not falsely refused.
     for c in code:
         if WRITEISH.search(c) and any(harness_target(t) for t in re.findall(r"['\"]([^'\"\s`]+)['\"]", c)):
             return True
@@ -1859,8 +1830,7 @@ NESTED_SEEN = set()
 def _nested_write(part, base, env):
     """True when a nested shell's body (`bash -c '...'`) writes the harness. The body is walked as a
     command of its own, from the directory and the variables of the command that runs it, so its cd
-    moves it (round 9b, item 7) and a variable the command, or the env before it, sets reaches it
-    (item 1)."""
+    moves it and variables set by the command or a preceding env wrapper reach it."""
     assigns, words, _, chdir = command_words(split_words(part) or [])
     bodies = nested_bodies(words, NESTING_SHELLS + ("xargs",))
     if not bodies:
@@ -1954,8 +1924,7 @@ def harness_write(cmd):
 
 # ------------------------------------------------------------------ lefthook bypasses
 #
-# harness-security.md M3: none of these needed special knowledge, and the guard caught
-# none of them. The user keeps them for themselves, outside a tool call; CI is the net.
+# Git hook bypasses are reserved for manual human use outside tool calls; CI is the backstop.
 # A redirection, which is not a value: `2>&1`, `>/dev/null`, `> /tmp/h`, `&>x`. In quotes
 # (`'>x'`) the quotes stay behind, and so does a value.
 REDIRECTION = re.compile(r"(?:\d*|&)(?:>>?|<|>\|)(?:&(?:\d+|-)|\s*[^\s;&|<>()'\"]+)")
@@ -1979,7 +1948,7 @@ GIT_CONFIG_READ = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--li
 STDIN_SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
 # Interpreters that run their standard input as the program when given no program of their own:
 # `... | lua -`, `... | tclsh`, `... | python3`. A pipe into one hides what runs behind a string
-# no path check reads, exactly as a pipe into a shell does (Portal audit).
+# no path check reads, exactly as a pipe into a shell does.
 STDIN_INTERPRETERS = re.compile(r"^(?:python[\d.]*|perl|ruby|node|php|lua|luajit|tclsh)$")
 AWKS = ("awk", "gawk", "mawk", "nawk")
 AWK_SYSTEM = re.compile(r"\bsystem\s*\(")
@@ -2010,7 +1979,7 @@ def reads_script_from_stdin(words):
 
 def piped_shell_inputs(seg):
     """The text a pipe in seg feeds to a shell or interpreter that runs it: `printf '...' | sh` gives
-    `printf '...'`. A pipe into one hides what runs behind a string no path check reads (round 9b, item 9)."""
+    `printf '...'`. A pipe into one hides what runs behind a string no path check reads."""
     stages = pipeline(group_marks(seg)[0])
     return ["|".join(stages[:k]) for k in range(1, len(stages))
             if reads_script_from_stdin(strip_prefix(split_words(stages[k]) or []))]
@@ -2026,13 +1995,12 @@ _UNQUOTE = str.maketrans("", "", "'\"\\")
 
 def hookspath_set(cmd):
     """True when the command sets or unsets core.hooksPath, not when it reads it. Reading it is
-    how a session checks the hooks are installed (`git config --get core.hooksPath` was
-    blocked 17 times in the replay of recorded commands). Each command of a pipe is judged on
-    its own, redirections dropped first: `git config core.hooksPath 2>&1 | head -1` read
-    `2>&1` and then `head -1` as the value. A nested shell's body (`sh -c`, `eval`) is judged
-    the same way; the old loop never looked inside one. git reads options only before the key, so
-    a word after it is the value, however it starts (`-/x`, `--get`); a read mode counts only when
-    it comes before the key. Under xargs a key with no value gets one from stdin."""
+    how a session checks the hooks are installed (`git config --get core.hooksPath`). Each command
+    of a pipe is judged on its own, redirections dropped first, so `git config core.hooksPath 2>&1
+    | head -1` does not treat `2>&1` or `head -1` as a value. A nested shell's body (`sh -c`, `eval`)
+    is judged the same way. git reads options only before the key, so a word after it is the value,
+    however it starts (`-/x`, `--get`); a read mode counts only when it comes before the key. Under
+    xargs a key with no value gets one from stdin."""
     low = cmd.lower()
     if re.search(r"-c\s*core\.hookspath\s*=|git_config_(?:key|parameters|count)", low):
         return True
@@ -2115,8 +2083,8 @@ def command_assignments(text, depth=0):
 
 def hook_bypass(cmd):
     low = cmd.lower()
-    # git accepts any unique prefix of a long option, so `--no-veri` is --no-verify
-    # (break-it round, U44). `(?![\w-])` keeps `--no-verbose` and `--no-verify-signatures`.
+    # git accepts any unique prefix of a long option, so `--no-veri` is --no-verify.
+    # `(?![\w-])` keeps `--no-verbose` and `--no-verify-signatures`.
     # A search pattern is text: `grep -n 'a|--no-verify' PLAN.md` runs no commit.
     if re.search(r"--no-v(?:e(?:r(?:i(?:f(?:y)?)?)?)?)?(?![\w-])", blank_grep_patterns(low)):
         return "--no-verify bypasses the pre-commit and pre-push gates. " + FIX_THE_HOOK
@@ -2126,7 +2094,7 @@ def hook_bypass(cmd):
     if any(n == "husky" and SWITCH_OFF.match(v) for n, v in assigns):
         return "HUSKY=0 disables the git hooks gate. " + FIX_THE_HOOK
     # lefthook's generated .git/hooks/pre-commit runs "$LEFTHOOK_BIN" when it is set, so any value skips
-    # every hook (Portal audit). Setting it is refused; naming, reading and unsetting it are not.
+    # every hook. Setting it is refused; naming, reading and unsetting it are not.
     if any(n == "lefthook_bin" for n, v in assigns):
         return "LEFTHOOK_BIN=... replaces the program lefthook's git hooks run, so it skips the git hooks gate. " + FIX_THE_HOOK
     if "hookspath" in low.translate(_UNQUOTE) and hookspath_set(cmd):
@@ -3163,8 +3131,8 @@ def log_alert(severity, reason, detail):
         "severity": severity, "source": "guard", "reason": reason, "detail": detail,
     }
     # Every step of logging is inside the try: a log dir that cannot be made (an agent can
-    # replace the logs dir with a plain file) raised here, the guard exited 1, and exit 1 is
-    # not a block (break-it round, U11). The suite overrides the dir so its test artefacts
+    # replace the logs dir with a plain file) must not raise and exit 1, because exit 1 is
+    # not a block. The suite overrides the dir so its test artefacts
     # stay out of the real alert log.
     try:
         log_dir = os.environ.get("FORGE_GUARD_LOG_DIR") or os.path.join(ROOT, "logs")
@@ -3280,8 +3248,8 @@ def guard_main(args):
     tool = payload.get("tool_name")
     ti = payload.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
-    # A list or a dict raised TypeError in the set lookups below, and a crash exits 1, which
-    # does not block either (Codex).
+    # A list or a dict would raise TypeError in the set lookups below, and a crash exits 1,
+    # which does not block either.
     if not tool or not isinstance(tool, str):
         return
     if isinstance(payload.get("cwd"), str) and payload["cwd"]:

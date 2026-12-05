@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Cases for worktree_guard.py. Run: python3 hooks/test_worktree_guard.py (forge test runs it).
 
-Copied from the downstream project's .claude/hooks/test_worktree_guard.py at 77d2255e and made neutral
-(a research note on worktree guards, W1). It builds a
-real repository in a temp folder, with two linked worktrees under .claude/worktrees/, and a toy
-forge beside it: a copy of the hook under <toy>/hooks/ and toy projects under
+Builds a real repository in a temp folder, with two linked worktrees under .claude/worktrees/,
+and a toy forge beside it: a copy of the hook under <toy>/hooks/ and toy projects under
 <toy>/config/projects/, which the hook reads through `--project NAME`. Each PreToolUse payload
 goes to the hook in a subprocess. A block case checks the exit code and the reason, so a case
 blocked by the wrong rule fails too.
@@ -73,7 +71,7 @@ TOY_HOOK = os.path.join(TOY, "hooks", "worktree_guard.py")
 PARKED = os.path.join(BASE, "parked")           # an extra worktree_dirs folder of project `toy`
 SV = os.path.join(BASE, "sv-")                  # a worktree_dirs prefix of project `toy`, like GSD's /tmp/sv-
 PROJECTS = {
-    # write_roots: a folder (the downstream project's shared notes) and a prefix (its ~/.cache/elp-<name>/).
+    # write_roots: an allowed folder and an allowed cache prefix.
     "toy": {"project_path": MAIN, "worktree_guard": {
         "write_roots": [{"path": "~/wtguard-notes", "why": "shared notes"},
                         {"prefix": "~/.cache/wtguard-", "why": "large output"}],
@@ -133,8 +131,7 @@ def build_fixture():
     git("commit", "-qm", "init")
     git("worktree", "add", "-q", "-b", "agent-a", WT)
     git("worktree", "add", "-q", "-b", "agent-b", WT_B)
-    # A renamed branch, as in the downstream project's own day-5 worktree: GSD Core's guard would
-    # ignore it, because it is not agent-*.
+    # A renamed branch: GSD Core's guard would ignore it because it is not agent-*.
     git("branch", "-m", "agent-a", "system/renamed", cwd=WT)
     git("worktree", "add", "-q", "-b", "stray", STRAY)
     # A symlink inside the worktree that points into the main checkout.
@@ -217,8 +214,8 @@ WT_BLOCK = [
     bash("touch %s/x" % MAIN) + ("outside this worktree",),
     bash("mkdir -p %s/new" % MAIN) + ("outside this worktree",),
     bash("truncate -s 0 %s/AGENTS.md" % MAIN) + ("outside this worktree",),
-    # The reference of touch -r / truncate -r is read, but the files it is given with are written
-    # (round 10, wt-false-refusal): skipping the option's value must not skip a real target.
+    # The reference of touch -r / truncate -r is read, but the files it is given with are written:
+    # skipping the option's value must not skip a real target.
     bash("touch -r probe.txt %s/new.txt" % MAIN) + ("%s/new.txt resolves" % MAIN,),
     bash("touch -r %s/AGENTS.md %s/new.txt" % (MAIN, MAIN)) + ("%s/new.txt resolves" % MAIN,),
     bash("touch --reference probe.txt %s/new.txt" % MAIN) + ("%s/new.txt resolves" % MAIN,),
@@ -244,9 +241,8 @@ WT_BLOCK = [
     bash("bash -c \"true; cp a %s/x\"" % MAIN) + ("outside this worktree",),
     bash("sudo tee %s/f" % MAIN) + ("outside this worktree",),
     bash("ls | xargs -I{} cp {} %s/" % MAIN) + ("outside this worktree",),
-    # A wrapper with its own options before the writer (round 10 lead; the command guard has stepped
-    # over these since 2bb8472). strip_prefix knew sudo, command, nohup, time, env and exec only
-    # without options, so `timeout 5 rm F` was read as the command `timeout`.
+    # A wrapper with its own options before the writer. strip_prefix must step over wrapper
+    # options so `timeout 5 rm F` resolves to `rm` rather than `timeout`.
     bash("timeout 5 rm %s/AGENTS.md" % MAIN) + ("outside this worktree",),
     bash("timeout --signal=KILL 5 touch %s/x" % MAIN) + ("outside this worktree",),
     bash("timeout -k 2 5 tee %s/f" % MAIN) + ("outside this worktree",),
@@ -270,9 +266,9 @@ WT_BLOCK = [
     bash("S=%s; for f in a b; do echo x > $S/out_$f; done" % MAIN) + ("outside this worktree",),
     bash("rm -rf %s/apps 2>/dev/null" % MAIN) + ("outside this worktree",),
     bash("# don't touch it\necho x > %s/f" % MAIN) + ("outside this worktree",),
-    # Writes the guard did not read until Codex ran them from a worktree (each "SHOULD
-    # BLOCK but rc=0"): a download or unpack aimed outside, a write inside a command substitution,
-    # and an interpreter's inline code that writes a literal absolute path.
+    # Downloads or unpacks aimed outside, writes inside command substitutions, and an
+    # interpreter's inline code writing a literal absolute path (each red before: "SHOULD
+    # BLOCK but rc=0").
     bash("curl -o %s/escaped.txt https://x" % MAIN) + ("outside this worktree",),
     bash("curl -fsSLo %s/x https://x" % MAIN) + ("outside this worktree",),
     bash("curl --output=%s/x https://x" % MAIN) + ("outside this worktree",),
@@ -332,9 +328,8 @@ LOCATION_BLOCK = [
     ("git worktree add %s/.claude/worktrees/agent-a/.claude/worktrees/nested" % MAIN, "Worktrees of this project live only"),
     ("git worktree move %s %s/moved" % (WT_B, BASE), "Worktrees of this project live only"),
     ("sh -c 'git worktree add /opt/wt'", "Worktrees of this project live only"),
-    # mktemp -d is resolved where the worktree goes (the downstream project's review, s80): a
-    # template, -p DIR, --tmpdir=DIR, inline in the target, and `wt="$(...)"` quoted, which was
-    # read as the literal folder <cwd>/$(mktemp -d ...) and blocked for that wrong path.
+    # mktemp -d is resolved where the worktree goes: a template, -p DIR, --tmpdir=DIR, inline
+    # in the target, and `wt="$(...)"` quoted, which otherwise reads as a literal folder path.
     ("wt=$(mktemp -d /opt/wt-XXXXXX) && git worktree add \"$wt\" -b mk", "worktree at /opt/wt-XXXXXX"),
     ("wt=\"$(mktemp -d -p /opt sv-XXXXXX)\"; git worktree add \"$wt\"", "worktree at /opt/sv-XXXXXX"),
     ("git worktree add \"$(mktemp -d --tmpdir=/opt)\" -b mk", "worktree at /opt/tmp.XXXXXXXXXX"),
@@ -348,7 +343,7 @@ LOCATION_BLOCK = [
     ("git worktree add \"%s/$WTGUARD_NEVER_SET/wt\"" % PARKED, "cannot tell where"),
     # An unreadable -C (a command's output, a variable set outside the command) is judged against
     # the cwd's repository, which is this project's here; a literal -C of another repository stays
-    # allowed (LOCATION_ALLOW, and the OTHER cases in cases()). Round 10: each was let through.
+    # allowed (LOCATION_ALLOW, and the OTHER cases in cases()).
     ("git -C \"$(git rev-parse --show-toplevel)\" worktree add /opt/x -b p", "Worktrees of this project live only"),
     ("git -C \"$WTGUARD_NEVER_SET\" worktree add /opt/x -b p", "Worktrees of this project live only"),
     ("git -C $WTGUARD_NEVER_SET worktree add /opt/x", "Worktrees of this project live only"),
@@ -368,7 +363,7 @@ LOCATION_BLOCK = [
     ("git worktree add \"%s/$(printf '../../../evil')\"" % os.path.join(MAIN, ".claude", "worktrees"), "cannot tell where"),
     ("git worktree add %s/agent-`git branch --show-current`" % os.path.join(MAIN, ".claude", "worktrees"), "cannot tell where"),
     ("git worktree add %ssvx-$(printf 'x/../../evil')" % SV, "cannot tell where"),
-    # A wrapper in front of the git call hides nothing (round 10 lead).
+    # A wrapper in front of the git call hides nothing.
     ("timeout 5 git worktree add /opt/x", "Worktrees of this project live only"),
     ("nice -n 5 git worktree add /opt/x", "Worktrees of this project live only"),
     ("env GIT_TRACE=1 git -C %s worktree add /opt/x" % MAIN, "Worktrees of this project live only"),
@@ -440,7 +435,7 @@ WT_ALLOW = [
     bash("awk '/<deferred>/{p=1} p{print} /<\\/deferred>/{p=0}' %s/AGENTS.md" % MAIN),
     bash("node -e \"const p=require('%s/package.json'); console.log(Object.keys(p).filter(k=>k))\"" % MAIN),
     bash("mkdir -p out 2>/dev/null; touch out/x 2> /dev/null"),
-    # The reference file of touch and truncate is only read (round 10: "BLOCKED - shell write:
+    # The reference file of touch and truncate is only read (red before: "BLOCKED - shell write:
     # <ref> resolves to <ref>, outside this worktree" for `touch -r REF probe.txt`).
     # The twins of the wrapper blocks: the same wrappers on a write inside the worktree, or a read.
     bash("timeout 5 rm out"),
@@ -494,18 +489,17 @@ WT_ALLOW = [
     bash("node -e \"require('fs').writeFileSync('out.json', JSON.stringify(require('%s/package.json')))\"" % MAIN),
     bash("node -e \"const fs=require('fs'); fs.copyFileSync('%s/AGENTS.md', 'x')\"" % MAIN),
     bash("perl -ne 'print if /x/' %s/AGENTS.md > out" % MAIN),
-    # Shapes the replay of recorded worktree commands refused: a concatenated suffix.
+    # Shapes that must not be mistaken for literal absolute paths: a concatenated suffix.
     bash("python3 -c \"d='x'; open(d+'/ticket.yml','w').write('y')\""),
     bash("node -e \"require('fs').writeFileSync(require('os').homedir()+'/.cache/x', 'y')\""),
     bash("node -e \"require('fs').writeFileSync(require('path').join(__dirname, '/x'), 'y')\""),
-    # Interpreter code quoted as prose (a commit message, an echo) is not run: the house style
-    # quotes a finding's exact command in the commit body.
-    bash("git commit -F - <<'EOF'\nfix: Codex ran python3 -c \"open('%s/x','w')\"\nEOF" % MAIN),
+    # Interpreter code quoted as prose (a commit message, an echo) is not run.
+    bash("git commit -F - <<'EOF'\nfix: agent ran python3 -c \"open('%s/x','w')\"\nEOF" % MAIN),
     bash("git commit -m \"fix: python3 -c \\\"open('%s/x','w')\\\" escaped\"" % MAIN),
     bash("echo 'node -e \"require(\\'fs\\').writeFileSync(\\'%s/x\\', 1)\"' > notes.md" % MAIN),
     bash("gh pr create --body \"python3 -c \\\"open('%s/x','w')\\\"\"" % MAIN),
     bash("git commit -m \"fix: python3 -c 'open(\\\"%s/x\\\", \\\"w\\\")' was let through\"" % MAIN),
-    # `~` alone or `~/` is the home; `~name` is a relative file when no user is called so (Codex,
+    # `~` alone or `~/` is the home; `~name` is a relative file when no user is called so (red before:
     # "SHOULD ALLOW but rc=2 (- ~notes.txt resolves to /home/<user>notes.txt, ...").
     write("~notes.txt"),
     bash("echo x > ~notes.txt"),
@@ -554,8 +548,7 @@ def cases():
         out.append(("block", tool, ti, WT, why, None, toy))
     for cmd, why in LOCATION_BLOCK:
         out.append(("block", "Bash", {"command": cmd}, WT, why, None, toy))
-        # Enforced in the main checkout too, for this repository's worktrees only
-        # (Portal, supervising session).
+        # Enforced in the main checkout too, for this repository's worktrees only.
         out.append(("block", "Bash", {"command": cmd}, MAIN, why, None, toy))
         # Control: with project_path naming another repository, these are not this project's.
         out.append(("allow", "Bash", {"command": cmd}, MAIN, None, None, ("--project", "elsewhere")))
@@ -616,7 +609,7 @@ def cases():
     out.append(("block", "Write", {"file_path": os.path.join(ELP_X, "out", "f.log")}, WT, "outside this worktree", fake, toy))
     out.append(("block", "Bash", {"command": "echo x > ~/.cache/wtguard-x/out/f.log"}, WT, "outside this worktree", fake, toy))
     # $PWD is the event's cwd, moved by a cd of the command, never the hook process's own PWD: a
-    # subagent in a worktree runs hooks spawned from the main checkout (Codex: "SHOULD
+    # subagent in a worktree runs hooks spawned from the main checkout (red before: "SHOULD
     # ALLOW but rc=2 (- shell write: <main>/inside.txt resolves to <main>/inside.txt, ...").
     in_main = {"PWD": MAIN}
     for cmd in ('echo x > "$PWD/inside.txt"', "echo x > ${PWD}/inside.txt", "cp a $PWD/apps/"):
@@ -629,7 +622,7 @@ def cases():
             if tool == "Write" and not isinstance(ti.get("file_path"), str):
                 continue
             out.append(("allow", tool, ti, cwd, None, None, toy))
-    # The checkout cannot be read (Portal, review of PR #30, m1). Inside a .claude/worktrees/
+    # The checkout cannot be read. Inside a .claude/worktrees/
     # folder that crash blocks, as the header promises; anywhere else it allows.
     target = os.path.join(MAIN, "apps", "x.ts")
     for cwd in (WT + "\u0000x", HALF, NOT_UTF8, os.path.join(HALF, "sub")):
@@ -683,7 +676,7 @@ def latency(n):
 
 
 # ------------------------------------------------------------------ scans that were quadratic
-# Round 10 (wt-crash): three scans cost time quadratic in the command, so one ~100 KB command
+# Three scans previously cost time quadratic in the command, so one ~100 KB command
 # outran the hook's 10 s timeout. Before the fix, at 10,000 lines or words: drop_comments 13 s,
 # `python ` x N through INLINE_CODE/HEREDOC_CODE 14 s, `python <<A` x N 11 s, a 40,000-letter name
 # before `(` in inline code (_call_around) 17 s. What is checked here does not depend on the
@@ -723,7 +716,7 @@ class Counting(list):
 
 # The fixed scans take 0.1 to 0.3 s on an idle core; the quadratic ones took 11 to 17 s. The limit sits between, and wide on the
 # slow side: `forge test --jobs 4` runs this file at nice 19 beside three more CPU-bound files, and under that load a 1 s limit
-# failed one case in two (DTC-67: 8 of 10 runs on 4 cores with six busy loops, "rc=0 after 1.02 s .. 1.47 s, wanted rc 0 under 1 s").
+# failed one case in two (8 of 10 runs on 4 cores with six busy loops, "rc=0 after 1.02 s .. 1.47 s, wanted rc 0 under 1 s").
 WALL_LIMIT_S = 5.0
 
 

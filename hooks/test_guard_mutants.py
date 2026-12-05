@@ -2,18 +2,9 @@
 """Mutation check for test_guard_tool_use.py: weakens guard_tool_use.py one rule at a
 time and requires the suite to fail on every mutant. Runs under `forge test`.
 
-Copied from a downstream project's .claude/hooks/mutate_guard.py at d923f2ce, renamed so
-`forge test` runs it, less the downstream project's 6 mutants of rules the core does not carry (the
-GUARD_BYPASS toggle and environment switch, LEFTHOOK_BIN set and nested, the pause
-file's Write/Edit check and its lexical form; the core has the LEFTHOOK_BIN rule since a later round,
-and the mutants numbered 10 are its own); docs/command-guard-design.md. Of the downstream project's
-100 left, five search a text forge changed and are rewritten (marked); the mutants numbered
-1 to 7 are forge's additions and the "config:" ones its per-project config file.
-
-Why it exists: the independent review (harness-security.md M2) weakened
-the guard 25 ways and 11 of those weakened guards still passed the suite of the time.
-A suite that cannot tell a working guard from a broken one proves nothing. The mutants
-below cover the review's 25 where the rule still exists, plus every rule added since.
+Why it exists: a test suite that cannot tell a working guard from a weakened one proves
+nothing. The mutants below weaken each rule of guard_tool_use.py one at a time and require
+test_guard_tool_use.py to catch every mutation.
 
 Run: python3 hooks/test_guard_mutants.py
 """
@@ -52,8 +43,7 @@ MUTANTS = {
     "drop KEYRING_DUMP check":
         ("if KEYRING_DUMP.search(low) and not REDIRECT_TO_FILE.search(cmd):", "if False:"),
     "drop PROTECTED_FILES check (Read/Write/Edit)":
-        # Rewritten in forge: the loop also takes the config's secret_paths and every spelling of the path
-        # (as given, joined to the cwd, its realpath: H4 and PR #329).
+        # Matches the loop taking config secret_paths and every path spelling (as given, cwd-joined, realpath).
         ("            for pat in PROTECTED_FILES + secrets:\n                if any(re.search(pat, p) for p in spellings):\n"
          "                    deny(",
          "            for pat in PROTECTED_FILES + secrets:\n                if False:\n                    deny("),
@@ -97,7 +87,7 @@ MUTANTS = {
         ("    if any(re.search(pat, r) for r in reads):\n        return False  #", "    if False:\n        return False  #"),
     "echoes counts xargs -a FILE echo as an echo":
         ("    return not any(pat is None or re.search(pat, r) for r in reads) and bool(words) and", "    return bool(words) and"),
-    # FORGE_BLOCK 41, FORGE_ALLOW 41, FILE_CWD_CASES: the Neon review of a30fff2.
+    # FORGE_BLOCK 41, FORGE_ALLOW 41, FILE_CWD_CASES: wrapper -C, env -c, xargs -a, Grep glob.
     "the directory rewrite reaches a wrapper's -C value (env -C ~ grep -rn foo src refused)":
         ("            if not hit and cmdname in DIR_READERS and k > name_at:\n",
          "            if not hit and cmdname in DIR_READERS:\n"),
@@ -193,7 +183,7 @@ MUTANTS = {
         ("""    elif cmd in ("sed", "perl") and any(""", """    elif False and any("""),
     "drop redirect targets":
         # Rewritten in forge: a `>` in quotes is text unless the command runs quoted text (8f).
-        # Rewritten in forge: each redirect word is expanded for braces (round 9).
+        # Each redirect word is expanded for braces.
         ("    out = [(t, WRITE) for m in REDIRECT_TARGET.finditer(seg)\n"
          "           for t in brace_words(m.group(1) + (\"(\" if m.group(1).endswith(\"$\") and seg[m.end():m.end() + 1] == \"(\" else \"\"))\n"
          "           if not any(a <= seg.find(\">\", m.start()) < b for a, b in spans)]", "    out = []"),
@@ -235,7 +225,7 @@ MUTANTS = {
     "drop the Grep path check":
         # Rewritten in forge: Grep's key is a row of FILE_PATH_KEYS, beside NotebookEdit's.
         ('FILE_PATH_KEYS = {"Grep": "path", ', "FILE_PATH_KEYS = {"),
-    # Rules added in the fix round after the break-it round on PR #23.
+    # Rules for git global options, long-option prefixes, harness dirs, links, Read stores, and pipelines.
     "U11 log dir made outside the try (an unwritable log exits 1)":
         # Rewritten in forge: the variable is FORGE_GUARD_LOG_DIR.
         ('    try:\n        log_dir = os.environ.get("FORGE_GUARD_LOG_DIR") or os.path.join(ROOT, "logs")\n        os.makedirs(log_dir, exist_ok=True)\n',
@@ -259,7 +249,7 @@ MUTANTS = {
     "U47 a move's sources not checked":
         ("        if cmd == \"mv\":\n            out += [(s, WHOLE) for s in srcs]", "        if cmd == \"mv\":\n            pass"),
     "U47 globs in a target not expanded":
-        # Rewritten in forge: the answer is kept per target (round 9), so `return any(` moved.
+        # Target lookups are cached per (target, level, cwd).
         ("    if GLOB.search(p):\n        # Asked once", "    if False:\n        # Asked once"),
     "U47 no stand-in name for a glob":
         ('] + ["_g_"] if GLOB.search(part)', '] if GLOB.search(part)'),
@@ -268,17 +258,17 @@ MUTANTS = {
     "U73 a link's source not checked":
         ("            out += [(s, WRITE) for s in srcs]", "            pass"),
     "U17 the Read tool may open the user-level stores":
-        # Rewritten in forge: `\\b`, not `$`, after each name (round 9).
+        # Uses `\b`, not `$`, after each name so backup copies are matched too.
         ('    r"/\\.secrets\\b", r"/\\.config/gh/hosts\\.yml\\b", r"/\\.npmrc\\b", r"com\\.vercel\\.cli/auth\\.json\\b",\n', ""),
     "U17 the Read tool may open a test login":
-        # Rewritten in forge: the first entry ends in `\\b`, not `$` (round 9).
+        # First entry ends in `\b`, not `$`, so backup copies are matched too.
         ('    r"credentials[^/]*\\.local\\b", r"/\\.dev-credentials[^/]*$",\n', ""),
     "a test login readable from Bash":
         ('    r"credentials[^/\\s\'\\"]*\\.local\\b", r"\\.dev-credentials\\b",\n', ""),
     "Hindsight's client config and control token readable from Bash":
         ('    r"coding-agent\\.json", r"control\\.token",\n', ""),
     "the Read tool may open the .bak copy of Hindsight's client config":
-        # Rewritten in forge: control.token lost its `$` too (round 9), so only this one is put back.
+        # Anchoring coding-agent.json with `$` lets .bak copies through.
         ('r"/coding-agent\\.json", r"/control\\.token",', 'r"/coding-agent\\.json$", r"/control\\.token",'),
     "U72 drop the aws, kube and docker stores":
         ('    r"\\.aws/credentials\\b", r"\\.kube/config\\b", r"\\.docker/config\\.json\\b",\n', ""),
@@ -564,7 +554,7 @@ MUTANTS = {
     "16. a subshell's opening parenthesis hides its cd":
         ("        words = split_words(marked)\n", "        words = split_words(seg)\n"),
     "16. a word that is an option is resolved as a path":
-        # Rewritten in forge: the character class lost `*?[`, which a glob branch reads (round 9).
+        # Character class omits `*?[`, which the glob branch handles.
         ('            if w.startswith("-") or re.search(r"[\\s{},;<>()|&`]", w):\n                continue\n', ""),
     "16. git's subcommand is resolved as a path (git log in credentials/ refused)":
         ('                subcommand = cmdname == "git"\n', '                subcommand = False\n'),
@@ -690,7 +680,7 @@ MUTANTS = {
         ('        reason = _one_line(fh.read(4096).decode("utf-8", "replace").strip().split("\\n")[0], CONSENT_COMMAND_LOG)', '        reason = ""'),
     "consent: the adapter is left running after the cap":
         ("            os.killpg(proc.pid, signal.SIGKILL)", "            proc.kill()"),
-    # Round 9: a directory that holds a store (FORGE_BLOCK and FORGE_ALLOW 17).
+    # A directory that holds a store (FORGE_BLOCK and FORGE_ALLOW 17).
     "directory operands: no command reads the directory it is given":
         ("if not hit and cmdname in DIR_READERS and k > name_at:", "if False:"),
     "directory operands: every command reads the directory (over-block)":
@@ -704,7 +694,7 @@ MUTANTS = {
     "directory operands: the repository root is a store directory (over-block)":
         ('    if low.endswith("/" + _FORGE_BASE + "/config"):',
          '    if low.endswith("/" + _FORGE_BASE + "/config") or low == PROJECT.lower():'),
-    # Round 9: Read refuses a store's renamed copy (FORGE_FILE_CASES 13), which the `$` anchors let through.
+    # Read refuses a store's renamed copy (FORGE_FILE_CASES 13), which `$` anchors would let through.
     "Read: .npmrc anchored again":
         (r'r"/\.npmrc\b"', r'r"/\.npmrc$"'),
     "Read: ovcli.conf anchored again":
@@ -743,7 +733,7 @@ MUTANTS = {
         (r'r"/\.docker/config\.json\b",', r'r"/\.docker/config\.json$",'),
     "Read: a test login's copy anchored again":
         (r'r"credentials[^/]*\.local\b", r"/\.dev-credentials[^/]*$",', r'r"credentials[^/]*\.local$", r"/\.dev-credentials[^/]*$",'),
-    # Round 9: `.env_prod` and `.env2` are env files (FORGE_BLOCK and FORGE_ALLOW 19, FORGE_FILE_CASES 14).
+    # `.env_prod` and `.env2` are env files (FORGE_BLOCK and FORGE_ALLOW 19, FORGE_FILE_CASES 14).
     "Bash: .env_prod and .env2 pass again":
         (r'''    r"(?:^|[\s/'\"=])\.env(?=[_\d])(?!(?:[\w-]*[._])?" + ENV_TEMPLATE + r"(?![\w.-]))",''', ""),
     "Bash: .env_example is no template (over-block)":
@@ -760,7 +750,7 @@ MUTANTS = {
         (r'''(?:^|/)\.env(?:[_-](?!''', r'''(?:^|/)\.env(?:[_](?!'''),
     "Read: `src/cfg.env_file.ts` is an env file (over-block)":
         (r'''r"(?:^|/)\.env(?:[_-](?!''', r'''r"\.env(?:[_-](?!'''),
-    # Round 9: the glob candidates are lazy and share one budget (FAST_CASES; they run in real
+    # Glob candidates are lazy and share one budget (FAST_CASES; they run in real
     # subprocesses with a 10 s limit even here, so a mutant that hangs fails fast instead of stalling).
     "glob candidates: no budget (a bare-star glob of six parts hangs)":
         ("for c in counted(glob_candidates(p)))", "for c in glob_candidates(p))"),
@@ -775,7 +765,7 @@ MUTANTS = {
         ("    BUDGET[0], OVER_BUDGET[0] = CANDIDATE_BUDGET, False\n", "    pass\n"),
     "glob candidates: a refusal past the budget says it wrote a harness path":
         ("        if OVER_BUDGET[0]:\n", "        if False:\n"),
-    # Round 9: brace expansion in a write target (FORGE_BLOCK and FORGE_ALLOW 21, FAST_CASES).
+    # Brace expansion in a write target (FORGE_BLOCK and FORGE_ALLOW 21, FAST_CASES).
     "braces: a redirect target is not expanded":
         ('for t in brace_words(m.group(1) + (', 'for t in [m.group(1) + ('),
     "braces: the words of a command are not expanded":
@@ -797,7 +787,7 @@ MUTANTS = {
          '''    if "{" not in word or "," not in word:'''),
     "braces: a word too long to expand is let through":
         ("    if len(word) > 2000:", "    if False:"),
-    # Round 9: a cd inside a group (FORGE_BLOCK and FORGE_ALLOW 20).
+    # A cd inside a group (FORGE_BLOCK and FORGE_ALLOW 20).
     "groups: a subshell's cd is not followed (the group is not opened)":
         ('        if s.startswith("("):\n            opens.append("(")', '        if False:\n            opens.append("(")'),
     "groups: a brace group's cd is not followed (the group is not opened)":
@@ -814,7 +804,7 @@ MUTANTS = {
         ("for w in ungroup(words)]", "for w in words]"),
     "groups: a hooksPath's `)` stays on its value":
         ("    if opened and words:\n        last = words[-1]", "    if False:\n        last = words[-1]"),
-    # Round 9: a glob over a store name (FORGE_BLOCK and FORGE_ALLOW 18).
+    # A glob over a store name (FORGE_BLOCK and FORGE_ALLOW 18).
     "store globs: a glob is not matched against the store names":
         ('            if e is not None and GLOB.search(e) and not re.search(r"[$`]", e):', "            if False:"),
     "store globs: any glob that fnmatches a bare store name counts (over-block)":
@@ -833,7 +823,7 @@ MUTANTS = {
         ('        if name != "*" and not (fnmatch', '        if not (fnmatch'),
     "store globs: a glob after a cd is not resolved against the directory it moved to":
         ("store_glob(os.path.normpath(os.path.join(b, e))) for b in here)", "store_glob(os.path.normpath(os.path.join(PROJECT, e))) for b in here)"),
-    # Round 9b.
+    # Nested shells, wrappers, brace reads, ancestors, glob pruning, substitution targets, pipes.
     "nested shells: the body is not walked as a command of its own (cd, variables)":
         ("            if _nested_write(part, base, env):\n                return True\n", ""),
     "nested shells: the body starts from the repository, not from the directory the command is in":
@@ -973,7 +963,7 @@ MUTANTS = {
         ('    if cmd not in ("grep", "egrep", "fgrep", "rg") or', "    if False or"),
     "name-only readers: a -l after other options is not seen":
         ('        if re.match(r"^-[a-z]*[lcq][a-z]*$", a):', '        if i == 0 and re.match(r"^-[a-z]*[lcq][a-z]*$", a):'),
-    # False-positive round (a 30-day audit of the guard's own refusals). Each fix is pinned from both
+    # False-positive regressions. Each fix is pinned from both
     # sides: a mutant that removes it fails the allow case it opened, a mutant that widens it fails the
     # block case that keeps it narrow (the FP groups of test_guard_tool_use.py).
     "fp: commit -n reads every stage of a pipe (the -n of tail is commit's)":
@@ -1037,7 +1027,7 @@ MUTANTS = {
 # A mutant no realistic command tells apart from the real guard: bash also reads an
 # unterminated heredoc to the end, so nothing after it runs either way. The backslash-
 # newline join was on this list too, with the reason "it only makes the guard stricter";
-# `cat \<newline>ls <secret>` shows it does not, and a case now kills it (break-it, U65).
+# `cat \<newline>ls <secret>` shows it does not, and a case now kills it.
 MAY_SURVIVE = {"prose heredoc stripped without its closing delimiter (bash agrees, may survive)"}
 
 
@@ -1086,8 +1076,7 @@ def main():
             missing.append(name)
         else:
             work.append((i, name, old, new, tmp))
-    # Mutants run side by side; each suite stops at its first failing case. Run one
-    # after another with the full suite each, this took 377 s on the downstream project's CI runner.
+    # Mutants run side by side; each suite stops at its first failing case to keep runtime bounded.
     with ThreadPoolExecutor(max_workers=max(2, os.cpu_count() or 2)) as pool:
         for name, killed in pool.map(run_mutant, work):
             print("  %s  %s" % ("killed  " if killed else "SURVIVED", name))
