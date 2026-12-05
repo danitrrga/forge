@@ -89,11 +89,21 @@ def _give(f):
         fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def write_atomic(path, text, retries=5, backoff=0.05, private=False):
+def write_atomic(path, text, retries=5, backoff=0.05, private=False, mode=None):
     """`path` holds `text` as UTF-8 with the newlines it was given, or keeps what it held. `private`: the file is the user's alone
-    from before it is renamed into place."""
+    from before it is renamed into place. Otherwise, on POSIX, the file gets `mode`, else the mode the target had, else the umask's
+    default for a new file (0666 less the umask)."""
     path = os.path.abspath(path)
+    if not private and mode is None and not WINDOWS:
+        try:
+            mode = os.stat(path).st_mode & 0o777
+        except FileNotFoundError:
+            umask = os.umask(0o022)
+            os.umask(umask)
+            mode = 0o666 & ~umask
     fd, tmp = _new_temp(path, private)
+    if mode is not None and not private and not WINDOWS:
+        os.fchmod(fd, mode)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))

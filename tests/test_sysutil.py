@@ -132,6 +132,21 @@ def t_write(tmp):
     check(raised is not None and got == b"c\n", "write_atomic that cannot rename raises and keeps the old file: raised %r, file %r" % (raised, got))
     left = sorted(n for n in os.listdir(tmp) if n.startswith("w.txt."))
     check(left == [], "write_atomic leaves no temp file: %s" % left)
+    if os.name != "nt":  # Windows has no mode bits beyond read-only: the ACL is the folder's
+        for old in (0o644, 0o640, 0o755, 0o600):
+            os.chmod(path, old)
+            sysutil.write_atomic(path, "m\n")
+            got = os.stat(path).st_mode & 0o777
+            check(got == old, "write_atomic keeps the target's mode %o: got %o" % (old, got))
+        sysutil.write_atomic(path, "m\n", mode=0o640)
+        got = os.stat(path).st_mode & 0o777
+        check(got == 0o640, "write_atomic(mode=0o640) sets it: got %o" % got)
+        umask = os.umask(0o022)
+        os.umask(umask)
+        fresh = os.path.join(tmp, "fresh.txt")
+        sysutil.write_atomic(fresh, "n\n")
+        got = os.stat(fresh).st_mode & 0o777
+        check(got == 0o666 & ~umask, "a new file gets the umask's mode %o: got %o" % (0o666 & ~umask, got))
 
 
 def sleeper():
