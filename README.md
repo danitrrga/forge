@@ -244,6 +244,12 @@ session. A project marked `frozen` gets nothing.
 and the read scanner. A hook that belongs to one machine (a desktop notifier, a router for one project's files) is
 your own row: put it in `user_hooks` in `config/forge.json`, with its script under your own files.
 
+Next to Orca: forge takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
+rows and the servers it launches stay, and `forge doctor` does not flag them. The user-scope `mcpServers` of
+`~/.claude.json` is cleared on every run by design (a server there reaches every project), and each project's servers
+are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
+puts it back.
+
 ## Integrations
 
 Each one is a switch under `integrations` in `config/forge.json`. Set it to `true` and run
