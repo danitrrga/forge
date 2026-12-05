@@ -22,6 +22,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -97,6 +98,38 @@ rows = list(cli.SYNC) + list(cli.SKILLS)
 check("every step row is (name, script, apply flag, extra), and none passes --dry-run",
       rows and all(len(r) == 4 for r in rows) and not any("--dry-run" in r for r in rows),
       "row widths %s, '--dry-run' in a row %s" % ([len(r) for r in rows], any("--dry-run" in r for r in rows)))
+
+# A step whose apply flag is missing or empty runs as a dry-run for ever: a reviewer mutated the "skill links" row to pass no apply flag
+# and the suite stayed green. So (a) every row carries a truthy apply flag, and (b) in a toy world (the toy checkout named by the toy
+# HOME's settings.json, so lib.may_write allows it) `forge skills --apply` makes ~/.claude/skills/<skill> a link into the checkout, which a
+# silent dry-run never does. Seen failing on the mutant (cli.SKILLS "skill links" row with None as its apply flag):
+# "every step row carries an apply flag -- rows without one ['skill links']" and "forge skills --apply links the toy skill --
+# ~/.claude/skills/toy-skill islink False, exit 0".
+check("every step row carries a truthy apply flag", all(r[2] for r in rows),
+      "rows without one %s" % [r[0] for r in rows if not r[2]])
+
+atop = sandbox.mkdtemp("skills-apply-test-")
+aroot, ahome, atmp = (os.path.join(atop, d) for d in ("forge", "home", "tmp"))
+for d in (ahome, atmp):
+    os.makedirs(d)
+sandbox.copy_engine(aroot)
+sandbox.seed(aroot)
+sandbox.make_skill(os.path.join(aroot, "skills"), "toy-skill")
+sandbox.installed_settings(ahome, aroot)
+shutil.rmtree(os.path.join(aroot, "config", "projects"))  # the fixture projects' paths lie outside the toy HOME, which lib.may_write refuses
+afj = os.path.join(aroot, "config", "forge.json")
+adoc = json.load(open(afj))
+adoc["integrations"] = {n: False for n in adoc["integrations"]}
+json.dump(adoc, open(afj, "w"))
+AENV = sandbox.bare_env(ahome, atmp)
+link = os.path.join(ahome, ".claude", "skills", "toy-skill")
+r = subprocess.run([sys.executable, os.path.join(aroot, "bin", "forge"), "skills"], cwd=aroot, env=AENV, capture_output=True, text=True, timeout=600)
+check("forge skills (a dry-run) links nothing", r.returncode == 0 and not os.path.lexists(link),
+      "exit %d, lexists %s: %s" % (r.returncode, os.path.lexists(link), tail(r.stdout + r.stderr)))
+r = subprocess.run([sys.executable, os.path.join(aroot, "bin", "forge"), "skills", "--apply"], cwd=aroot, env=AENV, capture_output=True, text=True, timeout=600)
+check("forge skills --apply links the toy skill",
+      r.returncode == 0 and os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(aroot, "skills", "toy-skill")),
+      "~/.claude/skills/toy-skill islink %s, exit %d: %s" % (os.path.islink(link), r.returncode, tail(r.stdout + r.stderr)))
 
 # examples/: what forge init copies for a stranger. No personal launcher, no key nothing reads, and the one command for
 # a new skill is `forge skills --apply` (`forge sync` does not link skills). Seen failing on master (2bbcdb2): "examples/forge.json
