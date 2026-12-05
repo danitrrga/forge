@@ -15,7 +15,6 @@ trees. A part of the Windows and macOS phase that must not change Linux output k
 names each changed line in its pull request.
 """
 import argparse
-import collections
 import difflib
 import io
 import json
@@ -118,13 +117,13 @@ def outputs(top, rev, plant=False):
 
 
 def changed_lines(a, b):
-    """Each line, stripped, that one side prints more often than the other: what changed, without the lines a diff shows
-    only because their neighbours moved."""
+    """Each line, stripped, that the diff of a step removes or adds. A line that only moved (to another project's section,
+    or one place down a sorted list) is one of them: counting lines without their order would let a move pass unnamed."""
     out = set()
     for label, _ in STEPS:
-        x = collections.Counter(a[label].decode(errors="replace").splitlines())
-        y = collections.Counter(b[label].decode(errors="replace").splitlines())
-        out.update(l.strip() for l in (x - y) + (y - x))
+        diff = difflib.unified_diff(a[label].decode(errors="replace").splitlines(), b[label].decode(errors="replace").splitlines(),
+                                    lineterm="", n=0)
+        out.update(l[1:].strip() for l in diff if l[:1] in "+-" and l[:3] not in ("+++", "---"))
     return sorted(l for l in out if l)
 
 
@@ -156,7 +155,7 @@ def run(base, head, named_in=None):
     for line in diff:
         print(line)
     sandbox.cleanup()
-    if any(not b[label].strip() for label, _ in STEPS):  # looking at zero is a failure
+    if any(b[label].count(b"\n") < 2 for label, _ in STEPS):  # looking at zero is a failure: more than the `exit N` line
         print("FAIL a dry-run printed nothing")
         return 1
     if not diff:
@@ -193,6 +192,18 @@ def self_test():
         failures.append("a body naming every changed line does not pass: changed %r" % changed)
     if not unnamed(head, planted, "a body that names nothing\n" + "\n".join(changed[1:])):
         failures.append("a body missing a changed line passes")
+    # A line moved from one project's section to another's: the same lines, in another place, is a change too.
+    moved = dict(head)
+    lines = head["forge sync"].split(b"\n")
+    sections = [i for i, l in enumerate(lines) if l.startswith(b"== ") and l.endswith(b"==")]
+    first = next(i for i in range(sections[0] + 1, len(lines)) if lines[i].startswith(b"   "))
+    line = lines.pop(first)
+    lines.insert(sections[-1], line)
+    moved["forge sync"] = b"\n".join(lines)
+    if not compare(head, moved):
+        failures.append("the moved line made no difference: the case is wrong")
+    elif not unnamed(head, moved, "a body that names nothing"):
+        failures.append("a line moved between sections passes unnamed: %r" % line.strip())
     for label, _ in STEPS:
         print("%s: %d line(s) compared" % (label, head[label].count(b"\n")))
     if any(head[label].count(b"\n") < 2 for label, _ in STEPS):
