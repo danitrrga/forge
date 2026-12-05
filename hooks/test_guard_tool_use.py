@@ -159,11 +159,30 @@ BASH_BLOCK = [
     ('sudo ls .env.local', STORE),
     ('wc -l .env.local', STORE),
     ('file .env.local', STORE),
-    # NEW. A grep pattern or a heredoc body that names a store (the Write tool is the path). Red on master:
-    #   "SHOULD BLOCK but rc=0: 'grep -rn secrets.json docs'"
+    # NEW. A heredoc body that names a store (the Write tool is the path). Red on master:
     #   "SHOULD BLOCK but rc=0: \"gh pr create --body-file - <<'EOF'\nsee .env.local\nEOF\""
-    ('grep -rn secrets.json docs', STORE),
+    # (`grep -rn secrets.json docs` was a row here; the fix round's item 8 made a grep pattern an allow row.)
     ("gh pr create --body-file - <<'EOF'\nsee .env.local\nEOF", STORE),
+    # FIX ROUND (PR 359, item 4). The message table applies only when git, gh, forge or orca is the stage's verb and
+    # its subcommand carries a message. Red before: "SHOULD BLOCK but rc=0: 'cat -- git -m ~/.npmrc'" and
+    # "SHOULD BLOCK but rc=0: 'git log --notes ~/.npmrc'".
+    ('cat -- git -m ~/.npmrc', STORE),
+    ('cat -- git commit -m ~/.npmrc', STORE),
+    ('grep .env -e x', STORE),
+    ('git log --notes ~/.npmrc', STORE),
+    # FIX ROUND (item 8): a grep pattern is skipped, never a file operand, a -f file, an rg glob or a substitution.
+    ('grep TOKEN .env.local', STORE),
+    ('rg x ~/.npmrc', STORE),
+    ('grep -e x .env', STORE),
+    ('grep -f .env.local x', STORE),
+    ('grep -r .env ~/.ssh', STORE),
+    ('rg -g .env TOKEN', STORE),
+    ('rg --glob .env TOKEN', STORE),
+    ('grep -A 3 x .env', STORE),
+    ('grep "$(cat .env)" f', STORE),
+    ('git grep -e x -- .env', STORE),
+    ('grep -- -e .env', STORE),
+    ('grep --include .env -r x .', STORE),
     # NEW. Windows: a second, non-POSIX pass when the command holds `\`. Red on master:
     #   "SHOULD BLOCK but rc=0: 'type D:\\profile\\.aws\\credentials'"
     #   "SHOULD BLOCK but rc=0: 'type \"D:\\profile\\.ssh\\\"'"
@@ -207,6 +226,20 @@ BASH_ALLOW = [
     'git commit --message="see .env.local" docs/x.md',
     # `-m` outside those programs is an ordinary flag.
     'python3 -m json.tool x.json', 'grep -m 1 x f',
+    # forge run through its interpreter is still forge's verb (control for item 4: passes before and after).
+    'python3 bin/forge commit -m "rotate the secrets.json handling" docs/x.md',
+    # FIX ROUND (item 7): -b, -t, a short cluster ending in m, and the attached -m form. Red before:
+    #   "SHOULD ALLOW but rc=2 (this command names a credential store (matched (?<!process)(?<!pro): 'git commit -am ...'"
+    #   (and the same for each row below)
+    'git commit -am "fix: never cat .env.local"',
+    'git commit -m"see .env.local"',
+    'gh pr create -t "x" -b "the .env.local file"',
+    'gh issue create -t "drop ~/.npmrc" -b x',
+    # FIX ROUND (item 8): a grep or rg pattern that names a store, with no substitution. Red before:
+    #   "SHOULD ALLOW but rc=2 (this command names a credential store (matched secrets\\.json)...): 'grep -rn secrets.json docs'"
+    #   (and the same for each row below)
+    'grep -rn secrets.json docs', 'grep -r secrets.json docs', 'rg -n "\\.env\\.local" src', 'git grep -n credentials.json',
+    'grep -e .env.local -r src', 'grep -rn -e --no-verify docs',"git show HEAD:x.py | grep -n 'credentials\\.json'",
     # An unbalanced quote with no protected word.
     "echo 'oops",
     # NEW. A payload with non-ASCII text, read as UTF-8 whatever the locale (see run_payload's PYTHONIOENCODING).
@@ -241,6 +274,36 @@ BASH_BLOCK += [
     #   "SHOULD BLOCK but rc=0: 'GIT.EXE commit -n -m x'"
     ('echo LEFTHOOK=0', HOOK),
     ('GIT.EXE commit -n -m x', HOOK),
+    # FIX ROUND (PR 359). Holes master refused. Red before:
+    #   item 1, an empty quoted word taken as a separator: "SHOULD BLOCK but rc=0: 'git commit -m \"\" -n'",
+    #     "SHOULD BLOCK but rc=0: 'git -C \"\" commit -n'"
+    #   item 2, a substitution inside double quotes or backticks: "SHOULD BLOCK but rc=0: 'echo \"$(git commit
+    #     --no-verify -m x)\"'", "SHOULD BLOCK but rc=0: 'echo `git -c core.hooksPath=/dev/null commit`'"
+    #   item 3, an alias defined with -c: "SHOULD BLOCK but rc=0: \"git -c alias.ci='commit --no-verify' ci -m x\"",
+    #     "SHOULD BLOCK but rc=0: \"git -c alias.ci='!git commit --no-verify' ci\""
+    ('git commit -m "" -n', HOOK),
+    ('git -C "" commit -n', HOOK),
+    ('echo "$(git commit --no-verify -m x)"', HOOK),
+    ('echo `git -c core.hooksPath=/dev/null commit`', HOOK),
+    ("git -c alias.ci='commit --no-verify' ci -m x", HOOK),
+    ("git -c alias.ci='!git commit --no-verify' ci", HOOK),
+    # A `)` quoted inside the substitution does not end it. Red before: "SHOULD BLOCK but rc=0: 'echo \"$(echo \')\'
+    # ; git commit --no-verify)\"'" (master refused it).
+    ('echo "$(echo \')\' ; git commit --no-verify)"', HOOK),
+    # A doubled backslash is a literal backslash, and the substitution after it runs; so does one in a heredoc body
+    # whose delimiter is not quoted. (Controls of the literal cases in the allow rows.)
+    ('echo "\\\\$(git commit --no-verify)"', HOOK),
+    ("cat <<EOF\n\"$(git commit --no-verify -m x)\"\nEOF", HOOK),
+    # A quoted heredoc fed to a shell inside a substitution is still that shell's code.
+    ("x=\"$(sh <<'EOF'\ngit commit --no-verify -m x\nEOF\n)\"", HOOK),
+    ("x=\"$(cat <<'EOF' | sh\ngit commit --no-verify -m x\nEOF\n)\"", HOOK),
+    ("x=\"$(cat <<'EOF'\nok\nEOF\ngit commit --no-verify)\"", HOOK),
+    # Item 7: the attached form after a flag cluster; master refused it. Red before: "SHOULD BLOCK but rc=0:
+    # 'git commit -nm\"x y\"'". Its control: `-Fn` reads the file `n` (an allow row below).
+    ('git commit -nm"x y"', HOOK),
+    # FIX ROUND (item 9): GIT_CONFIG_KEY_n refuses only for core.hooksPath (an allow row below).
+    ('export GIT_CONFIG_KEY_0=core.hooksPath', HOOK),
+    ('env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x', HOOK),
     # NEW. Every `git config` call that is not a plain read. Red on master:
     #   "SHOULD BLOCK but rc=0: 'git config core.autocrlf true'"
     #   "SHOULD BLOCK but rc=0: 'git config --remove-section core'" (and every row below but the hooksPath ones,
@@ -270,6 +333,20 @@ BASH_ALLOW += [
     'git config --get core.hooksPath 2>&1', "git --git-dir=.forge-data.git config --get-regexp '^remote\\.'",
     'git config --list', 'git config -l', 'git config get k', 'git config --get-all remote.origin.url',
     'git -C /tmp/toy -c user.name=test -c user.email=t@example.test commit -m x',
+    # FIX ROUND (item 9). Red before: "SHOULD ALLOW but rc=2 (this switches the git hooks off (LEFTHOOK, HUSKY,
+    # LEFTHOOK_BIN or GIT_CONF): 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false git add -A'"
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false git add -A',
+    "git -c alias.ci='commit -v' ci -m x", 'git commit -Fn',
+    # Text bash runs no substitution in: an escaped `\$(` or `\``, and a heredoc body whose delimiter is quoted (found
+    # in this machine's replay: PR bodies and mail quoting a command). Red before the raw-text scan:
+    #   "SHOULD ALLOW but rc=2 (BLOCKED - --no-verify bypasses the git hooks ...): 'echo \"\\$(git commit --no-verify)\"'"
+    'echo "\\$(git commit --no-verify)"', 'gh pr comment 1 --body "run \\`git checkout .claude/settings.json\\`"',
+    "cat > /tmp/n.md <<'EOF'\nrun `cp x .git/hooks/y` or `git commit --no-verify`\nEOF",
+    "orca orchestration send --body \"$(cat <<'EOF'\nnever `git checkout .claude/settings.json`\nEOF\n)\"",
+    # `$(cat <<'EOF' ... EOF)` is its text, not code. Allowed before the fix round; red once item 2 parsed substitution
+    # bodies and before the idiom was dropped from them: "SHOULD ALLOW but rc=2 (BLOCKED - this command writes
+    # to a harness file (.git/hooks/pre-commit)...): 'orca orchestration send --body \"$(cat <<\'EOF\'\nsee a -> ..."
+    "orca orchestration send --body \"$(cat <<'EOF'\nsee a -> .git/hooks/pre-commit\nEOF\n)\"",
 ]
 
 # ------------------------------------------------------------------ K4: shell writes to the harness
@@ -314,6 +391,22 @@ BASH_BLOCK += [
     ('Remove-Item .claude\\settings.json', HARNESS),
     ('Copy-Item -Path x -Destination .claude\\settings.json', HARNESS),
     ('cmd /c "del .git\\hooks\\pre-commit"', HARNESS),
+    # FIX ROUND (PR 359). Red before:
+    #   item 1: "SHOULD BLOCK but rc=0: \"sed -i '' s/a/b/ .git/config\"", "SHOULD BLOCK but rc=0: 'cp \"\" x .git/hooks/x'"
+    #   item 5: "SHOULD BLOCK but rc=0: 'nice -n 5 cp x .git/hooks/x'", "... 'timeout -s KILL 5 rm ...'" (the -k row
+    #     passed before too: its value looks like a duration)
+    #   item 6: "SHOULD BLOCK but rc=0: 'cp x .git//hooks/pre-commit'", "... 'unlink .git/hooks/pre-commit'",
+    #     "... 'git mv x .claude/settings.json'", "... 'touch .git/hooks/x'" (and the other rows below)
+    ("sed -i '' s/a/b/ .git/config", HARNESS),
+    ('cp "" x .git/hooks/x', HARNESS),
+    ('nice -n 5 cp x .git/hooks/x', HARNESS),
+    ('timeout -s KILL 5 rm .git/hooks/pre-commit', HARNESS),
+    ('timeout -k 1 5 rm .git/hooks/pre-commit', HARNESS),
+    ('cp x .git//hooks/pre-commit', HARNESS),
+    ('cp x .git/./hooks/pre-commit', HARNESS),
+    ('unlink .git/hooks/pre-commit', HARNESS),
+    ('git mv x .claude/settings.json', HARNESS),
+    ('touch .git/hooks/x', HARNESS),
 ]
 BASH_ALLOW += [
     # NEW. Write intent: a reader of a harness file needs no list. Red on master:
@@ -346,6 +439,10 @@ BASH_BLOCK += [
     # NEW. Only stdout to a file counts. Red on master: "SHOULD BLOCK but rc=0: 'secret-tool lookup s x 2>/dev/null'"
     ('secret-tool lookup s x 2>/dev/null', KEYRING),
     ('secret-tool lookup s x 2>/tmp/err', KEYRING),
+    # FIX ROUND (item 2). Red before: "SHOULD BLOCK but rc=0: 'x=\"$(secret-tool lookup a b)\"'" and
+    # "SHOULD BLOCK but rc=0: 'export T=\"$(pass show x)\"'"
+    ('x="$(secret-tool lookup a b)"', KEYRING),
+    ('export T="$(pass show x)"', KEYRING),
 ]
 BASH_ALLOW += ['secret-tool lookup s x > "$T"', 'pass show x > /tmp/f', 'secret-tool lookup s x 1> /tmp/f', 'pass ls',
                'secret-tool store --label x s y']
@@ -356,6 +453,16 @@ BASH_ALLOW += ['secret-tool lookup s x > "$T"', 'pass show x > /tmp/f', 'secret-
 WRITE_HINT = ["cat > /tmp/n.md <<'EOF'\nsee apps/web/.env.local\nEOF",
               "cat > /tmp/n.md <<'EOF'\nit's the .git/hooks/x file\nEOF"]
 NO_WRITE_HINT = ['cat .env.local', 'git commit --no-verify -m x']
+# FIX ROUND (item 10): the refusal names the allowed path. (command, text the refusal must hold) Red before:
+#   "the refusal of \"python3 -c \\\"print(open('.git/hooks/pre-commit').read())\\\"\" must say 'git show', rc=2: ..."
+#   "the refusal of \"cat > /tmp/m.txt <<'EOF'\\ngit commit --no-verify\\nEOF\" must say 'heredoc body', rc=2: BLOCKED -
+#   --no-verify bypasses the git hooks (pre-commit, pre-push). Instead, fix what the hook reports, ..."
+#   "the refusal of \"forge commit -m \\\"$(cat <<'EOF'\\nsee .env.local\\nEOF\\n)\\\" docs/x.md\" must say 'literal
+#   multi-line -m', rc=2: ..."
+SAYS = [("python3 -c \"print(open('.git/hooks/pre-commit').read())\"", "git show"),
+        ("cd /tmp/x && sed -i s/a/b/ .git/config", "absolute path"),
+        ("cat > /tmp/m.txt <<'EOF'\ngit commit --no-verify\nEOF", "heredoc body"),
+        ("forge commit -m \"$(cat <<'EOF'\nsee .env.local\nEOF\n)\" docs/x.md", "literal multi-line -m")]
 
 # A project that IS forge, or a linked worktree of it: forge's relative paths count there, and only there.
 # (project, command, rc, reason substring)
@@ -419,6 +526,10 @@ KNOWN_GAPS = [
     'git remote set-url origin https://example.com/x.git',
     'git branch --set-upstream-to=origin/x',
     'git checkout master',
+    # K3: an alias defined with -c whose value is `commit -n` (the --no-verify spelling inside one is refused).
+    "git -c alias.ci='commit -n' ci -m x",
+    # K3/K5: a quoted heredoc opener written inside a string, which makes the next lines look like its literal body.
+    "echo \"<<'X'\"\necho \"$(git commit --no-verify)\"\nX",
     # K4: an unknown writer, a wrapper option that takes a value, a glob, a substitution, a link, a sweeping restore.
     'awk -i inplace 1 .git/config',
     'rsync /tmp/x .git/hooks/pre-commit',
@@ -924,6 +1035,11 @@ def check(case):
         if rc != 2 or ("heredoc body" in err.lower()) != (kind == "hint"):
             return "a refusal of %r must %scarry the heredoc hint (the Write tool), rc=%s: %s" % (
                 case[1], "" if kind == "hint" else "not ", rc, err.strip()[16:160])
+    elif kind == "says":
+        rc, err = run_tool("Bash", {"command": case[1]})
+        if rc != 2 or case[2].lower() not in err.lower():
+            return "the refusal of %r must say %r, rc=%s: %s" % (case[1], case[2], rc, err.strip()[16:160])
+        return bad_message(err)
     elif kind == "project":
         _, project, cmd, want, why = case
         rc, err = run_tool("Bash", {"command": cmd}, {"CLAUDE_PROJECT_DIR": project}, cwd=project)
@@ -979,6 +1095,7 @@ def main():
     file_cases = [(t, ti, REPO, rc, why) for t, ti, rc, why in FILE_CASES] + FILE_CWD_CASES
     cases = ([("block", c, r) for c, r in BASH_BLOCK] + [("allow", c) for c in BASH_ALLOW]
              + [("gap", c) for c in KNOWN_GAPS] + [("hint", c) for c in WRITE_HINT] + [("no-hint", c) for c in NO_WRITE_HINT]
+             + [("says",) + c for c in SAYS]
              + [("project",) + c for c in PROJECT_CASES] + [("file",) + c for c in file_cases]
              + [("malformed", m) for m in MALFORMED] + [("config",) + c for c in CONFIG_CASES]
              + [("log-unwritable",), ("bypass-env",), ("alert-log",)])
@@ -1010,7 +1127,8 @@ def main():
     for f in parity:
         found(f)
     print("bash: %d block, %d allow, %d known gaps asserted open, %d hint rows, %d project rows"
-          % (len(BASH_BLOCK), len(BASH_ALLOW), len(KNOWN_GAPS), len(WRITE_HINT) + len(NO_WRITE_HINT), len(PROJECT_CASES)))
+          % (len(BASH_BLOCK), len(BASH_ALLOW), len(KNOWN_GAPS), len(WRITE_HINT) + len(NO_WRITE_HINT) + len(SAYS),
+             len(PROJECT_CASES)))
     print("file tools: %d, malformed: %d, config: %d, crashes: %d, timed: %d (each under %.1f s)"
           % (len(file_cases), len(MALFORMED), len(CONFIG_CASES), len(CRASH_CASES), len(FAST_CASES), FAST_LIMIT))
     print("SECRET_DENY parity: %d guard patterns, %d SECRET_DENY rules" % (n_pats, len(forge_hooks.SECRET_DENY)))

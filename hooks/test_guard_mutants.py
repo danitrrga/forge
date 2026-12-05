@@ -31,7 +31,27 @@ MUTANTS = {
         ('lx.whitespace, lx.commenters, lx.whitespace_split = " \\t\\r", "", True',
          'lx.whitespace, lx.commenters, lx.whitespace_split = " \\t\\r", "", False'),
     "tokenizer: a redirect token taken as a separator":
-        ('        if set(t) <= PUNCT and "<" not in t and ">" not in t:', '        if set(t) <= PUNCT:'),
+        ('        if t and set(t) <= PUNCT and "<" not in t and ">" not in t:', '        if t and set(t) <= PUNCT:'),
+    "tokenizer: an empty quoted word taken as a separator (fix round, item 1)":
+        ('        if t and set(t) <= PUNCT and "<" not in t and ">" not in t:',
+         '        if set(t) <= PUNCT and "<" not in t and ">" not in t:'),
+    "tokenizer: a substitution's body inside a word not parsed (item 2)":
+        ('        for body in [b for st in stages for b in nested(st)] + substitutions(cmd):',
+         '        for body in [b for st in stages for b in nested(st)]:'),
+    "tokenizer: backtick bodies not parsed (item 2)":
+        ('''    out, j = [m.group(1) for m in re.finditer(r"(?<!(?<!\\\\)\\\\)`((?:\\\\.|[^`\\\\])*)`?", text) if free(m.start())], 0''',
+         '    out, j = [], 0'),
+    "tokenizer: an unquoted heredoc's body taken as literal (item 2)":
+        ('''QUOTED_HEREDOC = re.compile(r"<<-?[ \\t]*(['\\"])''', '''QUOTED_HEREDOC = re.compile(r"<<-?[ \\t]*(['\\"]?)'''),
+    "tokenizer: the `$(cat <<'EOF')` idiom taken for any command (item 2)":
+        ('CAT_HEREDOC = re.compile(r"\\s*cat\\s+', 'CAT_HEREDOC = re.compile(r"\\s*\\S+\\s+'),
+    "tokenizer: the `$(cat <<'EOF')` idiom taken with more on its opener line (item 2)":
+        ('\\1[ \\t]*\\n.*?^\\t*\\2', '\\1[^\\n]*\\n.*?^\\t*\\2'),
+    "tokenizer: a doubled backslash taken as escaping the substitution after it (item 2)":
+        ('re.finditer(r"(?<!(?<!\\\\)\\\\)\\$\\(", text)', 're.finditer(r"(?<!\\\\)\\$\\(", text)'),
+    "tokenizer: a quoted ) closes a substitution (item 2)":
+        ('''            quote = (None if ch == quote else quote) if quote else (ch if ch in "'\\"" else None)''',
+         '            quote = None'),
     "tokenizer: the Windows second pass off":
         ('    for posix in (True, False) if "\\\\" in cmd else (True,):', '    for posix in (True,):'),
     "tokenizer: cmd /c is not shell code":
@@ -40,14 +60,26 @@ MUTANTS = {
         ('        elif p in ("powershell", "pwsh"):', '        elif False:'),
     "tokenizer: .cmd and .bat not stripped from a program":
         ('    return re.sub(r"\\.(?:exe|cmd|bat)$", "", base)', '    return re.sub(r"\\.(?:exe)$", "", base)'),
-    "tokenizer: message values skipped for every program":
-        ('        at = self.find(MESSAGE_PROGRAMS)\n        out = set()\n        if at is None:\n            return out\n',
-         '        at = 0\n        out = set()\n'),
+    "tokenizer: message values taken wherever the program is in the stage, not as its verb (item 4)":
+        ('        # word: the substitution runs.\n        w, (at, name) = self.words, self.verb()\n',
+         '        # word: the substitution runs.\n        w, at = self.words, self.find(MESSAGE_TABLE)\n'
+         '        at, name = (at, program(w[at])) if at is not None else (0, "")\n'),
+    "tokenizer: message values for every subcommand (item 4)":
+        ('        if len(rest) < len(subs) or any(s is None or r.lower() not in s for r, s in zip(rest, subs)):',
+         '        if name not in MESSAGE_TABLE:'),
     "tokenizer: a message value skipped despite a substitution":
-        ('            if w in MESSAGE_OPTS and i + 1 < len(self.words) and not SUBSTITUTION.search(self.words[i + 1]):',
-         '            if w in MESSAGE_OPTS and i + 1 < len(self.words):'),
+        ('        return {i for i in out if i < len(w) and not SUBSTITUTION.search(w[i])}',
+         '        return {i for i in out if i < len(w)}'),
+    "grep: the first operand skipped despite -e or -f (item 8)":
+        ('        if es or any(c and c[1] == "f" for c in cs) or any(a.startswith(("--regexp", "--file")) for a in w[at + 1:stop]):',
+         '        if False:'),
+    "grep: the words after -- read as options (item 8)":
+        ('        stop = w.index("--", at + 1) if "--" in w[at + 1:] else len(w)', '        stop = len(w)'),
+    "grep: an option that takes a value before the operand ignored (item 8)":
+        ('all(cs[j] and not cs[j][1] for j in range(at + 1, first))', 'True'),
     "tokenizer: nested shell strings not tokenized again":
-        ('            for body in nested(st):', '            for body in []:'),
+        ('        for body in [b for st in stages for b in nested(st)] + substitutions(cmd):',
+         '        for body in substitutions(cmd):'),
     "stdin read with the locale's encoding":
         ('    raw = sys.stdin.buffer.read().decode("utf-8", "replace")', '    raw = sys.stdin.read()'),
     # ---- K1: a credential store named
@@ -104,13 +136,17 @@ MUTANTS = {
     "K3: --no-verify's prefixes not seen":
         ('NO_VERIFY = re.compile(r"^--no-v(?:e(?:r(?:i(?:f(?:y)?)?)?)?)?$")', 'NO_VERIFY = re.compile(r"^--no-verify$")'),
     "K3: commit -n not seen":
-        ('            elif re.match(r"^-[a-zA-Z]+$", a) and "n" in a[1:]:', '            elif False:'),
+        ('            if not skip and "n" in c[0]:', '            if False:'),
+    "K3: --no-verify inside a -c value (an alias) not seen (item 3)":
+        ('    if any(NO_VERIFY.match(p) for c in configs for p in norm(c).split()):', '    if False:'),
     "K3: LEFTHOOK_BIN= not seen":
         ('|lefthook_bin=|', '|'),
     "K3: HUSKY=0 not seen":
         ('(?:lefthook|husky)=(?:0|false|off)', '(?:lefthook)=(?:0|false|off)'),
-    "K3: GIT_CONFIG_* not seen":
-        ('|lefthook_bin=|git_config_(?:parameters|count|key_)', '|lefthook_bin='),
+    "K3: GIT_CONFIG_PARAMETERS not seen":
+        ('|lefthook_bin=|git_config_parameters"', '|lefthook_bin="'),
+    "K3: GIT_CONFIG_KEY_n=core.hooksPath not seen (item 9)":
+        (r'r"|git_config_key_\d+=core\.hookspath\b")', 'r"")'),
     "K3: -c core.hooksPath without = not read":
         ('            if a in ("-c", "--config-env"):\n                configs.append(args[i + 1])\n',
          '            if a in ("-c", "--config-env"):\n                pass\n'),
@@ -135,10 +171,18 @@ MUTANTS = {
         ('WRITE_VERBS = {"cp", "mv", "rm", ', 'WRITE_VERBS = {"cp", "mv", '),
     "K4: sed -i not taken as a write":
         ('    elif verb == "sed":\n        targets = operands if', '    elif verb == "sed":\n        targets = [] if'),
-    "K4: git rm, restore and checkout not taken as writes":
-        ('        targets = rest[1:] if rest[:1] and rest[0] in ("rm", "restore", "checkout") else []', '        targets = []'),
+    "K4: git rm, mv, restore and checkout not taken as writes":
+        ('        targets = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []', '        targets = []'),
+    "K4: git mv not taken as a write (item 6)":
+        ('rest[0] in ("rm", "mv", "restore", "checkout")', 'rest[0] in ("rm", "restore", "checkout")'),
+    "K4: unlink and touch dropped from the write verbs (item 6)":
+        ('"rm", "unlink", "touch", "tee",', '"rm", "tee",'),
+    "K4: a harness path not matched once normalised (item 6)":
+        ('    if HARNESS.search(w) or HARNESS.search(posixpath.normpath(w)):', '    if HARNESS.search(w):'),
+    "K4: nice -n's value taken as the verb (item 5)":
+        ('            i += 2 if w[i] in WRAPPER_VALUES.get(was, ()) else 1', '            i += 1'),
     "K4: the PowerShell and cmd verbs dropped":
-        ('"dd", "set-content", "add-content",\n               "out-file", "remove-item", "move-item", "copy-item", "new-item", "del", "copy", "move"}',
+        ('"dd", "set-content",\n               "add-content", "out-file", "remove-item", "move-item", "copy-item", "new-item", "del", "copy", "move"}',
          '"dd"}'),
     "K4: .claude, .git and .husky as whole words not seen":
         ('|(?:^|/)\\.(?:claude|git|husky)/?$', ''),

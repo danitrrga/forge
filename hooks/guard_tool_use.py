@@ -22,6 +22,7 @@ it refuses that the user wants run, the user runs himself.
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import shlex
 import sys
@@ -170,12 +171,19 @@ HINTS = {p: " For MCP server definitions, read forge's config/mcp-registry.json 
 # One shlex pass with comments off (`echo ${#HOME}; cat ~/.claude.json` would lose its second half) and whitespace
 # splitting on (`HEAD:hooks/x` and `D:/data/x` stay one word). shlex joins a run of punctuation into one token
 # (`);`, `|&`, `>|`, `&>`, `2>&1`'s `>&`), so a token of punctuation only is a redirect when it holds `<` or `>`, and a
-# separator otherwise. `$(cat .env)` comes out as `$ ( cat .env )`, so a substitution's command is a stage of its own;
-# a backtick body stays in its words; a heredoc body is more words.
+# separator otherwise (an empty word, `""`, is neither). `$(cat .env)` comes out as `$ ( cat .env )`, so a
+# substitution's command is a stage of its own; one inside double quotes, and a backtick body, is one word, and
+# parse() takes its body from the text as written (substitutions()); a heredoc body is more words.
 PUNCT = set(";&|()<>\n")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
-MESSAGE_OPTS = {"-m", "--message", "--body", "--title", "--subject", "--notes"}
-MESSAGE_PROGRAMS = {"git", "forge", "gh", "orca"}
+MESSAGE_OPTS = {"--message", "--body", "--title", "--subject", "--notes"}
+# Per program, when it is the stage's verb: the subcommands that carry a message (`gh pr create` is two words), its
+# short options that take a value, and those of them that are a message.
+MESSAGE_TABLE = {"git": ([{"commit", "tag", "notes"}], "mFCct", "m"), "forge": ([{"commit"}], "m", "m"),
+                 "gh": ([{"pr", "issue"}, {"create", "comment", "edit"}], "btBFHRalmp", "bt"),
+                 "orca": ([{"orchestration"}, {"send", "reply"}], "", "")}
+# A grep's short options that take a value; its pattern operand is skipped, never a file it reads.
+GREP_VALUES = {"grep": "ABCDdefm", "egrep": "ABCDdefm", "fgrep": "ABCDdefm", "rg": "ABCEMTdefgjmrt", "git": "ABCefm"}
 SUBSTITUTION = re.compile(r"\$\(|`|<\(")
 NESTING = 3
 
@@ -193,17 +201,24 @@ def program(word):
     return re.sub(r"\.(?:exe|cmd|bat)$", "", base)
 
 
+def cluster(word, values):
+    # A short option word as (flags, its first letter in `values`, the rest: that letter's value when not empty), or
+    # None: `-nmx` is (n, m, x), `-an` is (an, '', '').
+    m = values and re.match(r"^-([a-zA-Z]*?)([%s]|$)(.*)$" % values, word, re.S)
+    return m.groups() if m else None
+
+
 class Stage:
     """The run of tokens between two separators: `words` (redirects taken out), `redirects` as (operator, file
-    descriptor or None, target or None), `messages` (the indexes of words that are message values), and `raw` for
-    the fail-closed fallback, where no exception applies."""
+    descriptor or None, target or None), `messages` (the indexes of the words no rule reads: message values and a
+    grep's pattern), and `raw` for the fail-closed fallback, where no exception applies."""
 
     def __init__(self, tokens, raw=False):
         self.words, self.redirects, self.raw = [], [], raw
         i = 0
         while i < len(tokens):
             t = tokens[i]
-            if not raw and set(t) <= PUNCT and ("<" in t or ">" in t):
+            if not raw and t and set(t) <= PUNCT and ("<" in t or ">" in t):
                 fd = self.words.pop() if self.words and self.words[-1].isdigit() and tokens[i - 1].isdigit() else None
                 nxt = tokens[i + 1] if i + 1 < len(tokens) else None
                 # `<<`'s next token is a heredoc delimiter, and `>&1`/`>&-` only duplicates a descriptor: no file.
@@ -213,7 +228,7 @@ class Stage:
                 continue
             self.words.append(t)
             i += 1
-        self.messages = set() if raw else self.message_values()
+        self.messages = set() if raw else self.message_values() | self.grep_pattern()
 
     def find(self, names):
         """The index of the first word whose program is one of names (wrappers in front change nothing), or None."""
@@ -226,29 +241,77 @@ class Stage:
             i += 1
         return i
 
+    def verb(self):  # (index, program) of the stage's verb; `python3 bin/forge` is forge's
+        w, at = self.words, verb_at(self)
+        at += at + 1 < len(w) and bool(INTERPRETERS.match(program(w[at]))) and program(w[at + 1]) == "forge"
+        return at, program(w[at]) if at < len(w) else ""
+
     def message_values(self):
-        at = self.find(MESSAGE_PROGRAMS)
-        out = set()
-        if at is None:
-            return out
-        for i in range(at + 1, len(self.words)):
-            w = self.words[i]
-            if SUBSTITUTION.search(w):
-                continue  # a message with a substitution is checked like any word: the substitution runs
-            if w in MESSAGE_OPTS and i + 1 < len(self.words) and not SUBSTITUTION.search(self.words[i + 1]):
-                out.add(i + 1)
-            elif "=" in w and w.split("=", 1)[0] in MESSAGE_OPTS:
-                out.add(i)
-        return out
+        # The message values of the verb's subcommands in MESSAGE_TABLE. One with a substitution is checked like any
+        # word: the substitution runs.
+        w, (at, name) = self.words, self.verb()
+        subs, values, message = MESSAGE_TABLE.get(name, ([None], "", ""))
+        rest = git_parts(w[at + 1:])[1] if name == "git" else w[at + 1:]
+        if len(rest) < len(subs) or any(s is None or r.lower() not in s for r, s in zip(rest, subs)):
+            return set()
+        # `-m x`, `-am x` and `--body x` take the next word; `-mx` and `--body=x` are their own value.
+        cs = {i: cluster(w[i], values) or ("", "", "") for i in range(len(w) - len(rest) + len(subs), len(w))}
+        out = {i + (w[i] in MESSAGE_OPTS or (bool(c[1]) and not c[2])) for i, c in cs.items()
+               if (c[1] and c[1] in message) or w[i].split("=", 1)[0] in MESSAGE_OPTS}
+        return {i for i in out if i < len(w) and not SUBSTITUTION.search(w[i])}
+
+    def grep_pattern(self):
+        """A grep's pattern, a text to find and not a file to read: its -e values; with no -e or -f, its first operand
+        when every option before it is a flag cluster that takes no value. None after `--` or with a substitution."""
+        w, (at, name) = self.words, self.verb()
+        if name == "git":
+            rest = git_parts(w[at + 1:])[1]
+            at = len(w) - len(rest) if rest[:1] == ["grep"] else len(w)
+        if name not in GREP_VALUES or any(SUBSTITUTION.search(a) for a in w):
+            return set()
+        stop = w.index("--", at + 1) if "--" in w[at + 1:] else len(w)
+        cs = [cluster(a, GREP_VALUES[name]) if at < i < stop else None for i, a in enumerate(w)]
+        es = {i + (not c[2]) for i, c in enumerate(cs) if c and c[1] == "e"}
+        if es or any(c and c[1] == "f" for c in cs) or any(a.startswith(("--regexp", "--file")) for a in w[at + 1:stop]):
+            return es
+        first = next((i for i in range(at + 1, stop) if not w[i].startswith("-")), stop)
+        return {first} if first < stop and all(cs[j] and not cs[j][1] for j in range(at + 1, first)) else set()
 
     def checked(self):
         """The words the rules read: every word but a message value, and every redirect target."""
         return [w for i, w in enumerate(self.words) if i not in self.messages] + [t for _, _, t in self.redirects if t]
 
 
+# A heredoc body whose delimiter is quoted (`<<'EOF'`) is literal text: bash runs no substitution in it.
+QUOTED_HEREDOC = re.compile(r"<<-?[ \t]*(['\"])(\w+)\1[^\n]*\n(.*?)(?:^\t*\2[ \t]*$|\Z)", re.S | re.M)
+# `$(cat <<'EOF' ... EOF)`, the message idiom, is that text: its body is dropped from the substitution's code.
+CAT_HEREDOC = re.compile(r"\s*cat\s+<<-?[ \t]*(['\"])(\w+)\1[ \t]*\n.*?^\t*\2[ \t]*$", re.S | re.M)
+
+
+def substitutions(text):
+    # The bodies of the `$(...)` and backtick substitutions in a command's text, but for one after a backslash (`\$(`)
+    # or in a quoted heredoc body. A quoted `)` does not close one; one left open runs to the end.
+    lit = [m.span(3) for m in QUOTED_HEREDOC.finditer(text)]
+    free = lambda p: not any(a <= p < b for a, b in lit)  # noqa: E731
+    out, j = [m.group(1) for m in re.finditer(r"(?<!(?<!\\)\\)`((?:\\.|[^`\\])*)`?", text) if free(m.start())], 0
+    for m in re.finditer(r"(?<!(?<!\\)\\)\$\(", text):
+        if m.start() < j or not free(m.start()):
+            continue  # inside the last one (parsed with its body), or literal text
+        j, depth, quote = m.end(), 1, None
+        while j < len(text) and depth:
+            ch = text[j]
+            quote = (None if ch == quote else quote) if quote else (ch if ch in "'\"" else None)
+            depth += 0 if quote or ch in "'\"" else (ch == "(") - (ch == ")")
+            j += 1
+        body, cat = text[m.end():j - (depth == 0)], CAT_HEREDOC.match(text, m.end(), j)
+        out.append(body[cat.end() - m.end():] if cat else body)
+    return out
+
+
 def nested(st):
     """The strings of a stage that a shell will run as code: `sh -c`, `eval`, ssh's remote command, `env -S`,
-    `su -c`, `cmd /c`, `powershell -Command`. Nothing else is tokenized again: a message never is."""
+    `su -c`, `cmd /c`, `powershell -Command`. parse() adds the substitutions' bodies. Nothing else is tokenized again:
+    a message never is (one with a substitution is not a message)."""
     w, out = st.words, []
     for i, word in enumerate(w):
         p, rest = program(word), w[i + 1:]
@@ -281,7 +344,7 @@ def nested(st):
 def split_stages(tokens, raw=False):
     stages, cur = [], []
     for t in tokens + [";"]:
-        if set(t) <= PUNCT and "<" not in t and ">" not in t:
+        if t and set(t) <= PUNCT and "<" not in t and ">" not in t:
             if cur:
                 stages.append(Stage(cur, raw))
             cur = []
@@ -305,11 +368,11 @@ def parse(cmd, depth=0):
         return [Stage(cmd.split(), raw=True)], []
     stages, extra = good[0], good[1] if len(good) > 1 else []
     if depth < NESTING:
-        for st in list(stages):
-            for body in nested(st):
-                more, more_extra = parse(body, depth + 1)
-                stages += more
-                extra += more_extra
+        # A substitution inside double quotes or backticks is one word; its body is found in the text as written.
+        for body in [b for st in stages for b in nested(st)] + substitutions(cmd):
+            more, more_extra = parse(body, depth + 1)
+            stages += more
+            extra += more_extra
     return stages, extra
 
 
@@ -356,7 +419,9 @@ GIT_CONFIG_READ = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--li
 GIT_CONFIG_WRITE = {"--unset", "--unset-all", "--add", "--replace-all", "--remove-section", "--rename-section",
                     "-e", "--edit"}
 NO_VERIFY = re.compile(r"^--no-v(?:e(?:r(?:i(?:f(?:y)?)?)?)?)?$")
-SWITCHES = re.compile(r"(?:^|[\s;&|(])(?:lefthook|husky)=(?:0|false|off)\b|lefthook_bin=|git_config_(?:parameters|count|key_)")
+# GIT_CONFIG_KEY_n only for core.hooksPath: `GIT_CONFIG_KEY_0=core.autocrlf` is how a worktree's checkout is fixed.
+SWITCHES = re.compile(r"(?:^|[\s;&|(])(?:lefthook|husky)=(?:0|false|off)\b|lefthook_bin=|git_config_parameters"
+                      r"|git_config_key_\d+=core\.hookspath\b")
 FIX_THE_HOOK = "Instead, fix what the hook reports, or ask the user to run it themselves."
 
 
@@ -389,19 +454,21 @@ def hook_bypass(st):
     if at is None:
         return None
     configs, rest = git_parts(st.words[at + 1:])
+    # An alias defined with -c (`-c alias.ci='commit --no-verify'`) carries the flag inside its value.
+    if any(NO_VERIFY.match(p) for c in configs for p in norm(c).split()):
+        return "--no-verify bypasses the git hooks (pre-commit, pre-push). " + FIX_THE_HOOK
     if any(norm(c).startswith("core.hookspath") for c in configs):
         return "overriding core.hooksPath bypasses the git hooks. " + FIX_THE_HOOK
     if rest[:1] == ["commit"]:
-        skip = False
+        skip = False  # the word is the value of the option before it
         for a in rest[1:]:
+            c = cluster(a, "mFCct") or ("", "", "")  # -m, -F, -C, -c, -t take a value: `-Fn` reads n, `-nm"x"` is -n
             if a == "--":
                 break
-            if skip:
-                skip = False
-            elif a in ("-m", "-F", "-C", "-c", "-t", "--message", "--file", "--author", "--date"):
-                skip = True
-            elif re.match(r"^-[a-zA-Z]+$", a) and "n" in a[1:]:
+            if not skip and "n" in c[0]:
                 return "git commit -n is --no-verify, so it bypasses the git hooks (pre-commit). " + FIX_THE_HOOK
+            skip = not skip and (a in ("--message", "--file", "--author", "--date", "--template", "--reuse-message",
+                                       "--reedit-message") or (bool(c[1]) and not c[2]))
     if rest[:1] == ["config"] and (not rest[1:2] or rest[1].lower() not in GIT_CONFIG_READ
                                    or any(a.lower() in GIT_CONFIG_WRITE for a in rest)):
         return ("this changes git config, or reads it in a form the guard does not take as a read; every worktree of "
@@ -426,12 +493,13 @@ FORGE_RELATIVE = re.compile(r"^(?:\./)?(?:" + FORGE_HARNESS + ")")
 FORGE_ABSOLUTE = re.compile("|".join(re.escape(p) + "/(?:" + FORGE_HARNESS + ")" for p in dict.fromkeys(
     [norm(FORGE)] + ([pre + norm(FORGE)[len(norm(HOME)):] for pre in ("~", "$home", "${home}")]
                      if norm(FORGE).startswith(norm(HOME) + "/") else []))))
-# `/tmp/` as written too: on Windows its realpath is C:	mp, while Git Bash's /tmp is the user's temp directory.
+# `/tmp/` as written too: on Windows its realpath is C:\tmp, while Git Bash's /tmp is the user's temp directory.
 TEMP_DIRS = list(dict.fromkeys(["/tmp/"] + [norm(os.path.realpath(d)).rstrip("/") + "/" for d in
                                             ("/tmp", os.environ.get("TMPDIR") or "/tmp", tempfile.gettempdir())]))
 WRAPPERS = {"env", "timeout", "nice", "sudo", "command", "exec", "xargs"}
-WRITE_VERBS = {"cp", "mv", "rm", "tee", "chmod", "ln", "install", "truncate", "dd", "set-content", "add-content",
-               "out-file", "remove-item", "move-item", "copy-item", "new-item", "del", "copy", "move"}
+WRAPPER_VALUES = {"nice": ("-n", "--adjustment"), "timeout": ("-s", "--signal", "-k", "--kill-after")}
+WRITE_VERBS = {"cp", "mv", "rm", "unlink", "touch", "tee", "chmod", "ln", "install", "truncate", "dd", "set-content",
+               "add-content", "out-file", "remove-item", "move-item", "copy-item", "new-item", "del", "copy", "move"}
 LAST_OPERAND = {"cp", "install", "copy", "copy-item"}
 INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|perl|ruby)$")
 
@@ -444,7 +512,7 @@ def harness_word(word, harness):
         under = (norm(PROJECT) + "/", norm(FORGE) + "/")
         if any(w.startswith(t) for t in TEMP_DIRS) and not any(w.startswith(u) for u in under):
             return False
-    if HARNESS.search(w):
+    if HARNESS.search(w) or HARNESS.search(posixpath.normpath(w)):  # `.git//hooks/x`, `.git/./hooks/x`
         return True
     path = os.path.expanduser(word) if word.startswith("~") else os.path.join(CWD[0], word)
     path = os.path.normpath(path)
@@ -452,14 +520,14 @@ def harness_word(word, harness):
 
 
 def verb_at(st):
-    """The index of the stage's verb: after NAME=value words and the wrappers with their dash options, NAME=value
-    words and timeout's duration."""
+    """The index of the stage's verb: after NAME=value words and the wrappers with their dash options (and the values
+    of nice -n and timeout -s/-k), NAME=value words and timeout's duration."""
     w, i = st.words, st.command()
     while i < len(w) and program(w[i]) in WRAPPERS:
         was, i = program(w[i]), i + 1
         while i < len(w) and (w[i].startswith("-") or re.match(r"^[A-Za-z_]\w*=", w[i])
                               or (was == "timeout" and re.match(r"^\d+(?:\.\d+)?[smhd]?$", w[i]))):
-            i += 1
+            i += 2 if w[i] in WRAPPER_VALUES.get(was, ()) else 1
     return i
 
 
@@ -491,7 +559,7 @@ def written(st, harness):
     else:
         at = st.find({"git"})
         rest = git_parts(st.words[at + 1:])[1] if at is not None else []
-        targets = rest[1:] if rest[:1] and rest[0] in ("rm", "restore", "checkout") else []
+        targets = rest[1:] if rest[:1] and rest[0] in ("rm", "mv", "restore", "checkout") else []
     return next((t for t in targets if harness_word(t, harness)), None)
 
 
@@ -529,24 +597,28 @@ def file_tool_paths(path):
 
 def shell_refusal(cmd, secrets, harness):
     stages, extra = parse(cmd)
+    # A heredoc body is more words, and one with an apostrophe makes the command unparseable (the raw fallback).
+    # forge commit has no -F, so its message goes in -m as literal text.
+    heredoc = "" if "<<" not in cmd else " If it is named in a heredoc body, " + (
+        "give forge commit a literal multi-line -m '...' (it has no -F)." if any(st.verb()[1] == "forge" for st in stages)
+        else "write that text with the Write tool and pass the file (-F FILE, --body-file FILE).")
     for st in stages:
         reason = hook_bypass(st)
         if reason:
-            return "hook_bypass", reason
+            return "hook_bypass", reason + heredoc
         if keyring_dump(st):
             return "keyring_dump_blocked", (
                 "this would print a credential from the system keyring into the transcript. The keyring is not a "
                 "file, so no path check can catch it. Instead, redirect it straight into a file the rotation tool "
                 "reads (secret-tool lookup ... > \"$T\"), and never into stdout.")
-    # A heredoc body is more words, and one with an apostrophe makes the command unparseable (the raw fallback).
-    heredoc = (" If it is named in a heredoc body, write that text with the Write tool and pass the file (-F FILE, "
-               "--body-file FILE)." if "<<" in cmd else "")
     for st in stages + extra:
         target = written(st, harness)
         if target:
             return "harness_write", (
                 "this command writes to a harness file (%s). Instead, edit harness files with the Edit or Write tool, "
-                "so the change is a reviewable diff; deleting or renaming one is the user's to run.%s" % (target, heredoc))
+                "so the change is a reviewable diff; deleting or renaming one is the user's to run. To only read it "
+                "(python -c code), use cat, git show or the Read tool; after a cd elsewhere, give the absolute path.%s"
+                % (target, heredoc))
     pat = store_named(stages + extra, cmd, secrets)
     if pat:
         return "secret_dump_blocked", (
