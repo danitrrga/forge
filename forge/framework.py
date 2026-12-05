@@ -2,7 +2,7 @@
 on in that project; with `false` or the field absent it writes nothing and takes out what it wrote itself.
 
 What a `true` project gets, all of it per project and none of it at user scope:
-  * <project>/.claude/<plugin>.json, the one file the plugin reads (schema 1: project, factory, weekly, models,
+  * <project>/.claude/<plugin>.json, the one file the plugin reads (schema 1: project, factory, models,
     limits, rounds, linear.labels, integrations, paths). It is generated and rewritten on every sync.
   * one managed block at the end of the project's ignore file (forge/fwxignore.py): it ignores that file and
     .claude/worktrees/, and un-ignores `.fwx/**/*.md` after the project's own `*.md`, so the framework's documents are
@@ -51,8 +51,8 @@ from forge import fwxignore, lib, marketplace, owned
 
 PART = "framework"
 LINEAR_KEY = "LINEAR_API_KEY"
-# The three integrations the plugin's file reports (§ the file's `integrations`); a name forge has no switch for yet is false.
-INTEGRATIONS = ("consent", "notifications", "agent_browser")
+# The integrations the plugin's file reports (§ the file's `integrations`); a name forge has no switch for yet is false.
+INTEGRATIONS = ("consent", "notifications")
 PERMISSIONS_FILE = "framework-permissions.json"
 PERMISSIONS_SCHEMA = 1
 OWNER_ONLY_KEYS = ("owner_only", "only_daniel")  # legacy spelling accepted during migration
@@ -120,8 +120,7 @@ def _document(prof, name, ppath):
         v = section.get(key)
         return copy.deepcopy(v) if isinstance(v, dict) else {}
 
-    factory = {"mode": prof.get("factory", "off"), "ui_bugs": prof.get("factory_ui_bugs") is True}
-    factory.update({k: v for k, v in table("factory").items() if k not in factory})
+    factory = {"ui_bugs": prof.get("factory_ui_bugs") is True}  # the one key fwx reads of the table
     linear = table("linear")
     linear["labels"] = linear["labels"] if isinstance(linear.get("labels"), dict) else {}
     doc = {
@@ -140,12 +139,10 @@ def _document(prof, name, ppath):
             "ui": prof.get("ui") is True,
             # Fields the later parts of the framework add to projects: the schema's defaults until a project has them.
             "checks_quick": list(prof.get("checks_quick") or []),
-            "app_run": copy.deepcopy(prof.get("app_run")),
             "default_branch_protected": prof.get("default_branch_protected") is True,
             "ui_image": copy.deepcopy(prof.get("ui_image")),
         },
         "factory": factory,
-        "weekly": table("weekly"),
         "models": table("models"),
         "limits": table("limits"),
     }
@@ -159,8 +156,6 @@ def _document(prof, name, ppath):
     for key in ("rounds", "critique_rounds_unattended"):
         if key in section:
             doc[key] = section[key]
-    if isinstance(section.get("walk"), dict):  # the plugin validates its own keys; a section without one leaves it out
-        doc["walk"] = table("walk")
     doc["linear"] = linear
     doc["integrations"] = {n: (lib.on(n) if n in lib.INTEGRATIONS else False) for n in INTEGRATIONS}
     doc["paths"] = table("paths")
@@ -409,29 +404,23 @@ def write(ctx, prof, p, name, secrets):
     return out + _drop_stale(ctx, ppath, p.file if p.on else None)
 
 
-# The fields no one can fill in without looking at the project (3.6): which paths always go to a person, the quick build
-# commands `fwx wave` runs, how the UI walk starts the app. `forge new --framework` leaves them out on purpose.
-UNARMED_FIELDS = ("protected_paths", "checks_quick", "app_run")
-
-
-def wanted_fields(prof):
-    """The UNARMED_FIELDS this project is asked for: app_run only when the project has a screen (`ui: true`; the walk has nothing to
-    start otherwise)."""
-    return UNARMED_FIELDS if prof.get("ui") is True else UNARMED_FIELDS[:2]
+# The fields no one can fill in without looking at the project (3.6): which paths always go to a person and the quick build
+# commands `fwx wave` runs. `forge new --framework` leaves them out on purpose.
+UNARMED_FIELDS = ("protected_paths", "checks_quick")
 
 
 def fields_row(only=None):
-    """The `framework fields` row: for each project with `framework: true` (just `only`, when given), which of its wanted_fields the
+    """The `framework fields` row: for each project with `framework: true` (just `only`, when given), which of its UNARMED_FIELDS the
     project file leaves unset. All set in every project looked at is a PASS. Any unset is a SKIP, NOT RUN, NOT ARMED, which says which
     (never a FAIL: the owner may leave them). No framework project is a SKIP of the same wording: nothing was looked at."""
     wanted = {n: p for n, p in sorted(lib.projects().items()) if p.get("framework") is True and (only is None or n == only)}
     if not wanted:
         why = "%s has framework off" % only if only else "no project has framework: true"
         return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s, so no field was looked at" % why)
-    unset = {n: [k for k in wanted_fields(p) if not p.get(k)] for n, p in wanted.items()}
+    unset = {n: [k for k in UNARMED_FIELDS if not p.get(k)] for n, p in wanted.items()}
     unset = {n: ks for n, ks in unset.items() if ks}
     looked = "looked at %d framework project(s)" % len(wanted)
     if not unset:
-        return lib.Result("PASS", "framework fields", "%s: every field it is asked for is set (protected_paths, checks_quick, and app_run with ui true)" % looked)
+        return lib.Result("PASS", "framework fields", "%s: every field it is asked for is set (protected_paths, checks_quick)" % looked)
     return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s; unset: %s (propose them from the project's own files, then set them in "
                       "config/projects/<name>.claude.json)" % (looked, "; ".join("%s: %s" % (n, ", ".join(ks)) for n, ks in unset.items())))

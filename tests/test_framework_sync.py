@@ -112,7 +112,7 @@ check("control: `claude` is not reachable but through the fake directory (PATH i
 SECRET = "fake-linear-key-5d1e-NOT-REAL"
 NAME = "toyfw"
 FW = {"models": {"planner": {"small": "opus", "normal": "opus", "big": "opus"},
-                 "detector": {"small": "haiku", "normal": "haiku", "big": "haiku"}},
+                 "reviewer": {"small": "haiku", "normal": "haiku", "big": "haiku"}},
       "limits": {"on": False, "per_project": {}, "ram_min_free_gb": 0},
       "rounds": 4, "critique_rounds_unattended": 2,
       "factory": {"watchdog_nudge_min": 7, "watchdog_fail_min": 30, "cost_warn_x_median": 3, "classifier": "apply"},
@@ -349,23 +349,31 @@ check("true: checks, protected_paths, production, verdict_command and ui come fr
       proj.get("checks") == ["make test", "make lint"] and proj.get("protected_paths") == ["db/**"]
       and proj.get("production") == {"branches": ["release"], "commands": ["deploy "]}
       and proj.get("verdict_command") == "python3 verdict.py" and proj.get("ui") is True, proj)
-check("true: the later phases' project fields are the schema's defaults",
-      proj.get("checks_quick") == [] and proj.get("app_run") is None, proj)
+# The UI walk is deleted and fwx reads no `app_run`: the file no longer carries it (the project file may still name one: it is ignored).
+# Seen red on master: FAIL true: the later phases' project fields are the schema's defaults -- ... 'app_run': None ...
+check("true: the later phases' project fields are the schema's defaults, and the file has no app_run",
+      proj.get("checks_quick") == [] and "app_run" not in proj, proj)
 # The owner decided against `surface_context` (a project and its skill set specialise UI work): the key is not generated.
 # Seen red on master: FAIL true: the generated project table has no surface_context key -- key present: {}
 check("true: the generated project table has no surface_context key", "surface_context" not in proj,
       "key present: %r" % (proj.get("surface_context"),))
+# fwx reads one key of `factory` (ui_bugs: README of the plugin, "Any other key of the table is ignored") and none of `weekly`, so a
+# stale config/forge.json that still holds the factory thresholds, `weekly` or the project's factory mode no longer reaches the file.
+# Seen red on master: FAIL true: factory is exactly {"ui_bugs": true} -- {'mode': 'trial', 'ui_bugs': True, 'watchdog_nudge_min': 7, ...}
+#                     FAIL true: the file has no weekly table -- {'on': True, 'min_sessions': 5}
 fac = doc.get("factory", {})
-check("true: factory.mode and factory.ui_bugs come from the project", fac.get("mode") == "trial" and fac.get("ui_bugs") is True, fac)
-check("true: factory carries the framework section's keys", fac.get("watchdog_nudge_min") == 7 and fac.get("classifier") == "apply", fac)
-check("true: weekly, models, limits, rounds, critique_rounds_unattended and paths come from the framework section",
-      doc.get("weekly") == FW["weekly"] and doc.get("models") == FW["models"] and doc.get("limits") == FW["limits"]
+check("true: factory is exactly {\"ui_bugs\": true}, from the project's factory_ui_bugs (no mode, no section keys)", fac == {"ui_bugs": True}, fac)
+check("true: the file has no weekly table, though the framework section holds one", "weekly" not in doc, doc.get("weekly"))
+check("true: models, limits, rounds, critique_rounds_unattended and paths come from the framework section",
+      doc.get("models") == FW["models"] and doc.get("limits") == FW["limits"]
       and doc.get("rounds") == 4 and doc.get("critique_rounds_unattended") == 2 and doc.get("paths") == FW["paths"],
-      {k: doc.get(k) for k in ("weekly", "models", "limits", "rounds", "critique_rounds_unattended", "paths")})
+      {k: doc.get(k) for k in ("models", "limits", "rounds", "critique_rounds_unattended", "paths")})
 check("labels: linear.labels is copied from framework.linear -- linear.labels %s" % ("is empty" if not (doc.get("linear") or {}).get("labels") else ""),
       (doc.get("linear") or {}).get("labels") == {"needs-owner": "toy-needs-help"}, doc.get("linear"))
-check("true: integrations holds the three names, read from forge.json (notifications is not an integration yet: false)",
-      doc.get("integrations") == {"consent": True, "notifications": False, "agent_browser": False},
+# fwx's integrations are consent and notifications: the browser tool went with the UI walk. Seen red on master:
+#   FAIL true: integrations holds the two names ... -- {'consent': True, 'notifications': False, 'agent_browser': False}
+check("true: integrations holds the two names, read from forge.json (notifications is not an integration yet: false)",
+      doc.get("integrations") == {"consent": True, "notifications": False},
       doc.get("integrations"))
 gi = raw(os.path.join(pp, ".gitignore")) or b""
 check("true: the ignore line, inside the FORGE-FWX block, is in .gitignore",
@@ -415,8 +423,10 @@ w3.run()
 d3 = load(fwfile(pp3)) or {}
 check("defaults: without origin/HEAD, default_branch is the checkout's branch", d3.get("project", {}).get("default_branch") == "toy-main",
       d3.get("project"))
-check("defaults: absent project fields give factory off/false, no checks, no protected paths, no production, no verdict, ui false",
-      d3.get("factory", {}).get("mode") == "off" and d3.get("factory", {}).get("ui_bugs") is False
+# factory.mode is no longer written (see the factory check above): the default is {"ui_bugs": false} alone. Seen red on master (it wrote
+# {'mode': 'off', 'ui_bugs': False}): FAIL defaults: absent project fields give factory {ui_bugs: false}, no checks, no protected paths, ...
+check("defaults: absent project fields give factory {ui_bugs: false}, no checks, no protected paths, no production, no verdict, ui false",
+      d3.get("factory") == {"ui_bugs": False}
       and d3["project"].get("checks") == [] and d3["project"].get("protected_paths") == []
       and d3["project"].get("production") == {"branches": [], "commands": []}
       and d3["project"].get("verdict_command") is None and d3["project"].get("ui") is False, d3.get("project"))
@@ -454,10 +464,9 @@ w5.run()
 d5 = load(fwfile(pp5)) or {}
 check("no framework.linear: linear is {\"labels\": {}}", d5.get("linear") == {"labels": {}}, d5.get("linear"))
 check("a bare framework section: the tables are there and empty (the plugin lays its defaults under them)",
-      all(isinstance(d5.get(k), dict) for k in ("factory", "weekly", "models", "limits", "paths")), sorted(d5))
-# walk: a `walk` table in the section reaches the file as it is; a section without one leaves the key out (so the
-# plugin's defaults apply, as for rounds). Seen failing before the change, 1 of 189 checks:
-# `FAIL walk: framework.walk.browser_executable reaches fwx.json -- walk is missing from fwx.json -- None`.
+      all(isinstance(d5.get(k), dict) for k in ("factory", "models", "limits", "paths")) and "weekly" not in d5, sorted(d5))
+# walk: the UI walk is deleted, and a stale `walk` table in the section no longer reaches the file, as `open` below. Seen failing on
+# master: FAIL walk: a `walk` table in the section does not reach fwx.json -- walk is {'browser_executable': '/srv/browsers/chrome-headless-shell'}
 WALK = {"browser_executable": "/srv/browsers/chrome-headless-shell"}
 forge_json(fw=dict(FW, walk=WALK))
 pp5w = project()
@@ -465,10 +474,8 @@ w5w = World()
 w5w.put(project_file(pp5w, name="walk"))
 w5w.run()
 d5w = load(fwfile(pp5w)) or {}
-check("walk: framework.walk.browser_executable reaches fwx.json -- walk is %s" % d5w.get("walk", "missing from fwx.json"),
-      (d5w.get("walk") or {}).get("browser_executable") == WALK["browser_executable"], d5w.get("walk"))
-check("walk: no `walk` key in the section means no `walk` key in the file (bare section) -- %s" % d5.get("walk", "absent"),
-      "walk" not in d5 and "walk" not in doc, (d5.get("walk"), doc.get("walk")))
+check("walk: a `walk` table in the section does not reach fwx.json -- walk is %s" % d5w.get("walk", "absent"),
+      "walk" not in d5w and bool(d5w), d5w.get("walk"))
 # open: no fwx code reads an `open` key (there is no opener command), so an `open` table in the framework section does not
 # reach the file. Seen failing on 444f9ee (the key was copied as it is):
 #   "open: an `open` table in the section does not reach fwx.json -- open is {'command': ['toy-opener', '--new-window', '{url}', '{path}']}"
@@ -814,7 +821,7 @@ check("m15: examples/forge.json's framework.models equal the framework repo's DE
 
 # --------------------------------------------------------------------------- 7b. the generated file through fwx's own reader
 # The file `forge sync` writes for a project with examples/forge.json's framework section, read the way plugins/fwx's
-# config.load reads .claude/fwx.json: laid over DEFAULTS (_merge), retired roles dropped, then every check load runs that needs
+# config.load reads .claude/fwx.json: laid over DEFAULTS (_merge), then every check load runs that needs
 # no git (_validate, _check_setup, _check_timeout). Nothing tested the seam: each side had its own suite.
 # Negative control: the same file with one role fwx does not know. Seen failing on 444f9ee with the role added to the
 # generated file (the control's own mutation, as the negative control is written here):
@@ -830,7 +837,6 @@ def fwx_reads(data):
     cfg = copy.deepcopy(fwx_config.DEFAULTS)
     try:
         fwx_config._merge(cfg, data)
-        fwx_config._drop_retired(cfg)
         for step in (fwx_config._validate, fwx_config._check_setup, fwx_config._check_timeout):
             step(cfg, "fwx.json")
     except fwx_config.ConfigError as e:
@@ -933,12 +939,6 @@ GOOD_IMG = {"dockerfile": "Dockerfile.ui", "expect": "Sign in"}
 for label, field, value in (("checks_quick list", "checks_quick", ["pnpm tsc", "pnpm lint"]), ("checks_quick empty", "checks_quick", []),
                             ("default_branch_protected true", "default_branch_protected", True),
                             ("default_branch_protected false", "default_branch_protected", False),
-                            ("app_run", "app_run", GOOD_APP),
-                            ("app_run with login and container", "app_run", dict(GOOD_APP, login="make login", container=True)),
-                            ("app_run with ready", "app_run", dict(GOOD_APP, ready="Dashboard")),
-                            ("app_run with ready_timeout_s 45", "app_run", dict(GOOD_APP, ready_timeout_s=45)),
-                            ("app_run with ready_timeout_s 12.5", "app_run", dict(GOOD_APP, ready_timeout_s=12.5)),
-                            ("app_run with ready and ready_timeout_s", "app_run", dict(GOOD_APP, ready="Dashboard", ready_timeout_s=45)),
                             ("ui_image", "ui_image", GOOD_IMG),
                             ("worktree_setup list", "worktree_setup", ["npm ci", "make deps"]),
                             ("worktree_setup empty", "worktree_setup", []),
@@ -951,24 +951,6 @@ for label, field, value, word in (
         ("checks_quick as a string", "checks_quick", "pnpm tsc", "checks_quick"),
         ("checks_quick with a non-string", "checks_quick", ["pnpm tsc", 3], "checks_quick"),
         ("default_branch_protected \"yes\"", "default_branch_protected", "yes", "default_branch_protected"),
-        ("app_run as a string", "app_run", "make up", "app_run"),
-        ("app_run without url", "app_run", {k: v for k, v in GOOD_APP.items() if k != "url"}, "url"),
-        ("app_run without up", "app_run", {k: v for k, v in GOOD_APP.items() if k != "up"}, "up"),
-        ("app_run without run", "app_run", {k: v for k, v in GOOD_APP.items() if k != "run"}, "run"),
-        ("app_run without down", "app_run", {k: v for k, v in GOOD_APP.items() if k != "down"}, "down"),
-        ("app_run with a numeric url", "app_run", dict(GOOD_APP, url=3000), "url"),
-        ("app_run with login as a bool", "app_run", dict(GOOD_APP, login=True), "login"),
-        ("app_run with container \"yes\"", "app_run", dict(GOOD_APP, container="yes"), "container"),
-        ("app_run with a key it has no slot for", "app_run", dict(GOOD_APP, extra="x"), "extra"),
-        ("app_run with an empty ready", "app_run", dict(GOOD_APP, ready=""), "ready"),
-        ("app_run with a blank ready", "app_run", dict(GOOD_APP, ready="  "), "ready"),
-        ("app_run with a numeric ready", "app_run", dict(GOOD_APP, ready=3), "ready"),
-        ("app_run with ready_timeout_s true", "app_run", dict(GOOD_APP, ready_timeout_s=True), "ready_timeout_s"),
-        ("app_run with ready_timeout_s 0", "app_run", dict(GOOD_APP, ready_timeout_s=0), "ready_timeout_s"),
-        ("app_run with ready_timeout_s 0.0", "app_run", dict(GOOD_APP, ready_timeout_s=0.0), "ready_timeout_s"),
-        ("app_run with ready_timeout_s -1", "app_run", dict(GOOD_APP, ready_timeout_s=-1), "ready_timeout_s"),
-        ("app_run with ready_timeout_s \"30\"", "app_run", dict(GOOD_APP, ready_timeout_s="30"), "ready_timeout_s"),
-        ("app_run with ready_timeout_s infinity", "app_run", dict(GOOD_APP, ready_timeout_s=float("inf")), "ready_timeout_s"),
         # worktree_setup runs, in a fresh worktree, before any check: a string would be run one letter at a time and an
         # empty command names nothing to run.
         ("worktree_setup as a string", "worktree_setup", "npm ci", "worktree_setup"),
@@ -1012,15 +994,16 @@ pf = (load(fwfile(ppf)) or {}).get("project", {})
 check("fields: default_branch_protected true reaches project.default_branch_protected -- %s" % pf.get("default_branch_protected", "missing from fwx.json"),
       pf.get("default_branch_protected") is True, pf)
 check("fields: ui_image reaches project.ui_image", pf.get("ui_image") == GOOD_IMG, pf.get("ui_image"))
-check("fields: app_run and checks_quick still reach the file", pf.get("app_run") == GOOD_APP and pf.get("checks_quick") == ["pnpm tsc"], pf)
-ppr = project()
-wr = World()
-READY_APP = dict(GOOD_APP, ready="Dashboard", ready_timeout_s=12.5)
-wr.put(project_file(ppr, name="readyapp", app_run=READY_APP))
-code, out = wr.run()
-pr = (load(fwfile(ppr)) or {}).get("project", {})
-check("fields: app_run.ready and ready_timeout_s reach project.app_run unchanged -- %s" % pr.get("app_run", "missing from fwx.json"),
-      pr.get("app_run") == READY_APP, pr.get("app_run"))
+# app_run: the field is gone (nothing reads it since the UI walk was deleted): a project file that still names one is neither refused
+# nor written to the file. Seen red on master: FAIL fields: app_run in a project file is not written -- ... 'app_run': {'up': 'make up', ...
+check("fields: app_run in a project file is not written, and checks_quick still is -- %s" % pf.get("app_run", "absent"),
+      "app_run" not in pf and pf.get("checks_quick") == ["pnpm tsc"], pf)
+for label, value in (("a valid one", GOOD_APP), ("a malformed one", "make up"), ("an object without url", {"up": "x"})):
+    why = lib.project_error({"project": "x", "project_path": "/x", "app_run": value})
+    check("fields: project_error does not look at app_run (%s) -- %s" % (label, why), why is None, why)
+# negative control: the sibling object field is still checked, so the line above can fail
+why = lib.project_error({"project": "x", "project_path": "/x", "ui_image": "Dockerfile"})
+check("control: project_error still refuses a malformed ui_image -- %s" % why, why is not None and "ui_image" in why, why)
 ppd = project()
 wd = World()
 wd.put(project_file(ppd, name="defaults"))

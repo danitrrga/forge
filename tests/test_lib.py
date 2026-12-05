@@ -48,6 +48,7 @@ import inspect
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -1024,10 +1025,12 @@ def settings_cases(tmp):
         # MemPalace was retired the same way (never switched on; its file keeps `"mempalace": false`). Red on 70059b8, with
         # "mempalace" in the loop below and in the file above: "on('mempalace') on a file that still carries the removed key = False,
         # want True" (it was an integration, so lib.on answered the file's false instead of raising).
-        lib.SETTINGS = put("legacy.json", '{"integrations": {"codex": true, "jev": false, "caveman": true, "mempalace": false}}')
+        lib.SETTINGS = put("legacy.json", '{"integrations": {"codex": true, "jev": false, "caveman": true, "mempalace": false, "agent_browser": true}}')
         want("on('codex') on a file that still carries removed integrations' keys", lib.on("codex"), True)
         want("on('hindsight') with its key absent beside them", lib.on("hindsight"), False)
-        for gone in ("jev", "caveman", "mempalace"):
+        # agent_browser went with the UI walk it served (nothing asks for the tool any more): a machine's forge.json may keep the key. Red on
+        # master, with agent_browser still in INTEGRATIONS: "on('agent_browser') on a file that still carries the removed key = True, want ..."
+        for gone in ("jev", "caveman", "mempalace", "agent_browser"):
             want("on(%r) on a file that still carries the removed key" % gone,
                  str(raised(lib.on, gone)).startswith("('raised', 'ValueError'"), True)
 
@@ -1049,7 +1052,7 @@ def settings_cases(tmp):
         lib.SETTINGS = real
         lib.settings.cache_clear()
 
-    want("INTEGRATIONS", lib.INTEGRATIONS, ("codex", "hindsight", "consent", "agent_browser"))
+    want("INTEGRATIONS", lib.INTEGRATIONS, ("codex", "hindsight", "consent"))
     ours = json.load(open(os.path.join(FIXTURES, "forge.json")))
     want("tests/fixtures/config/forge.json integrations, all on",
          ours["integrations"], {"codex": True, "hindsight": True})  # consent is absent from the fixture: off
@@ -1078,6 +1081,27 @@ def settings_cases(tmp):
          ({"on": False, "per_project": {}, "ram_min_free_gb": 0}, 3, 2, {}))
     # The factory's thresholds and the weekly improvement's switches went with fwx's keys for them, which nothing read.
     want("examples/forge.json framework has no factory or weekly table", (fw.get("factory"), fw.get("weekly")), (None, None))
+    # The UI walk (fwx PRs #350, #351) is deleted and with it what only it read: the agent_browser integration, the app_run project field,
+    # the walk's config table and roles. No engine, plugin or doc file (not a test, not the benchmarks) names one of them any more. Red on
+    # master: "no engine file still names a deleted UI-walk leftover: want [], got ['README.md: agent_browser', 'forge/cli.py: agent_browser', ...]".
+    gone_words = re.compile(r"agent_browser|agent-browser|\bapp_run\b|APP_RUN_KEYS|\bUI walk\b|ui-walker|ui-verifier|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
+    named = []
+    for top in ("README.md", "bin", "forge", "scripts", "hooks", "examples", os.path.join("plugins", "fwx")):
+        start = os.path.join(REPO, top)
+        for dirpath, dirnames, files in (os.walk(start) if os.path.isdir(start) else [(os.path.dirname(start), [], [top])]):
+            dirnames[:] = [d for d in dirnames if d not in ("tests", "__pycache__", ".git", "docs")]
+            for f in files:
+                if f.startswith("test_") or f.endswith((".pyc", ".svg", ".excalidraw")):
+                    continue
+                path = os.path.join(dirpath, f)
+                try:
+                    text = open(path, encoding="utf-8").read()
+                except (OSError, UnicodeDecodeError):
+                    continue
+                named += ["%s: %s" % (os.path.relpath(path, REPO), m) for m in sorted(set(gone_words.findall(text)))]
+    want("no engine file still names a deleted UI-walk leftover", named, [])
+    want("CONTROL: the leftover pattern catches each word", [bool(gone_words.search(w)) for w in (
+        "integrations.agent_browser", "agent-browser open", "prof.get(\"app_run\")", "the UI walk starts", "RETIRED_ROLES", "_drop_retired(cfg)")], [True] * 6)
     want("examples/forge.json skill_keep tables are empty",
          {k: v for k, v in theirs.get("skill_keep", {}).items()
           if not k.startswith("_") and any(v.values() if isinstance(v, dict) else v)}, {})

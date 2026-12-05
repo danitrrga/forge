@@ -165,84 +165,33 @@ s.ok("_bad(None, ...): names `forge sync --apply --all`",
      "forge sync --apply --all" in str(bad_no_path), "message: %s" % bad_no_path)
 s.ok("_bad(None, ...): does not mention README.md", "README.md" not in str(bad_no_path), "message: %s" % bad_no_path)
 
-# --- a generated file that still names the retired `state` role (the other projects' files, until `forge sync --apply` rewrites
-# them) loads: the role is dropped on read, from `models` and from `limits.per_project`, and `fwx model` answers for the others
-# while it refuses `state` as an unknown role.
-# Seen red with `state` out of ROLES and no retired list:
-#   FAIL: a file whose models hold the retired `state` role is a ConfigError: ...: unknown role 'state' in models (roles: ...)
-old_state = helpers.toy_repo()
-put(old_state, {"schema": 1, "models": {"state": {"small": "haiku"}, "executor": {"small": "haiku"}},
-                "limits": {"per_project": {"state": 2, "executor": 2}}})
-cfg_state, _ = load(old_state)
-s.ok("a file whose models hold the retired `state` role loads", isinstance(cfg_state, dict), "load raised: %s" % cfg_state)
-if isinstance(cfg_state, dict):
-    s.ok("the retired role is dropped from models", "state" not in cfg_state["models"], "models: %s" % sorted(cfg_state["models"]))
-    s.eq("the other roles of that file are read", config.model(cfg_state, "executor", "small"), "haiku")
-    s.eq("`fwx model planner normal` answers", config.model(cfg_state, "planner", "normal"), "opus")
-    s.eq("the retired role is dropped from limits.per_project", config.cap(cfg_state, "executor"), 2)
-    s.ok("limits.per_project holds no `state`", "state" not in cfg_state["limits"]["per_project"], str(cfg_state["limits"]))
-    try:
-        config.model(cfg_state, "state", "small")
-        s.ok("model(state, small) raises", False, "returned")
-    except config.ConfigError as e:
-        s.ok("model(state, small): the unknown-role line", "unknown role 'state'" in str(e), str(e))
-r = helpers.fwx(old_state, "model", "planner", "normal")
-s.eq("fwx model planner normal answers on that file", (r.returncode, r.stdout, r.stderr), (0, "opus\n", ""))
-r = helpers.fwx(old_state, "model", "state", "small")
-s.ok("fwx model state small exits 2 with the unknown-role line",
-     r.returncode == 2 and r.stderr.startswith("fwx model: unknown role 'state' (roles: "), repr((r.returncode, r.stderr)))
-
-# --- the `decisions` role is retired as `state` was: the discuss records decisions itself (`fwx decision new`) and no agent runs under it.
-# A file forge wrote before that still names it loads, with the role dropped. Seen red on master (it was still in ROLES):
-#   FAIL: `decisions` is no role
-#   FAIL: the retired `decisions` role is dropped from models: models: [..., 'decisions', ...]
-old_decisions = helpers.toy_repo()
-put(old_decisions, {"schema": 1, "models": {"decisions": {"small": "haiku"}, "executor": {"small": "haiku"}},
-                    "limits": {"per_project": {"decisions": 2, "executor": 2}}})
-cfg_dec, _ = load(old_decisions)
-s.ok("a file whose models hold the retired `decisions` role loads", isinstance(cfg_dec, dict), "load raised: %s" % cfg_dec)
-if isinstance(cfg_dec, dict):
-    s.ok("the retired `decisions` role is dropped from models", "decisions" not in cfg_dec["models"], "models: %s" % sorted(cfg_dec["models"]))
-    s.ok("limits.per_project holds no `decisions`", "decisions" not in cfg_dec["limits"]["per_project"], str(cfg_dec["limits"]))
-s.ok("`decisions` is no role", "decisions" not in config.ROLES)
-s.ok("`decisions` is a retired role", "decisions" in config.RETIRED_ROLES)
-
-# --- the six roles reserved for phases that were never built (no agent file, no launch, no `fwx model` call names them) are retired
-# as `state` was. A user's config/forge.json made from the old template still seeds them, so a generated file that names them loads,
-# with the roles dropped.
-# Seen red on master (89ca85c, they were still in ROLES), 15 of 301 checks failed:
-#   FAIL: the retired reserved roles are dropped from models: got ['analytics-verifier', 'classifier', 'detector', 'factory-orchestrator', 'intake', 'vision'], want []
-#   FAIL: `detector` is no role
-#   FAIL: `detector` is a retired role
-#   FAIL: 14 roles: got 20, want 14
-RESERVED = ("factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision")
-old_reserved = helpers.toy_repo()
-put(old_reserved, {"schema": 1, "models": dict({r: {"small": "haiku"} for r in RESERVED}, executor={"small": "haiku"}),
-                   "limits": {"per_project": dict({r: 2 for r in RESERVED}, executor=2)}})
-cfg_res, _ = load(old_reserved)
-s.ok("a file whose models hold the reserved roles loads", isinstance(cfg_res, dict), "load raised: %s" % cfg_res)
-if isinstance(cfg_res, dict):
-    s.eq("the retired reserved roles are dropped from models", sorted(set(RESERVED) & set(cfg_res["models"])), [])
-    s.eq("the retired reserved roles are dropped from limits.per_project", sorted(set(RESERVED) & set(cfg_res["limits"]["per_project"])), [])
-    s.eq("the other roles of that file are still read", config.model(cfg_res, "executor", "small"), "haiku")
-for r in RESERVED:
-    s.ok("`%s` is no role" % r, r not in config.ROLES)
-    s.ok("`%s` is a retired role" % r, r in config.RETIRED_ROLES)
-
-# --- the UI walk's roles are retired with the walk (deleted as parked code): a file forge wrote with them still loads, without them.
-# Seen red on master (both were still in ROLES):
-#   FAIL: the retired walk roles are dropped from models: models: [..., 'ui-verifier', 'ui-walker']
-#   FAIL: `ui-walker` and `ui-verifier` are no roles
-old_walk = helpers.toy_repo()
-put(old_walk, {"schema": 1, "models": {"ui-walker": {"small": "haiku"}, "ui-verifier": {"big": "opus"}, "executor": {"small": "haiku"}},
-               "limits": {"per_project": {"ui-walker": 5, "executor": 2}}})
-cfg_walk, _ = load(old_walk)
-s.ok("a file whose models hold the walk's roles loads", isinstance(cfg_walk, dict), "load raised: %s" % cfg_walk)
-if isinstance(cfg_walk, dict):
-    s.ok("the retired walk roles are dropped from models", not {"ui-walker", "ui-verifier"} & set(cfg_walk["models"]),
-         "models: %s" % sorted(cfg_walk["models"]))
-    s.ok("limits.per_project holds no `ui-walker`", "ui-walker" not in cfg_walk["limits"]["per_project"], str(cfg_walk["limits"]))
-s.ok("`ui-walker` and `ui-verifier` are no roles", not {"ui-walker", "ui-verifier"} & set(config.ROLES))
+# --- a file that still names a role fwx dropped (state, decisions, the six reserved ones, ui-walker, ui-verifier) is refused, as any
+# unknown role is. fwx used to drop those roles on read (RETIRED_ROLES, _drop_retired) so that the files forge had written before
+# kept loading; forge no longer writes them, so the list and the dropping are gone and a stale file fails loudly, naming the role
+# and the fix (`forge sync --apply --all` after the role is out of config/forge.json's framework.models).
+# Seen red on master (the role was dropped on read): for each of the roles below
+#   FAIL: a file whose models hold the retired `state` role is refused naming it: load returned a configuration
+#   FAIL: RETIRED_ROLES and _drop_retired are gone: still there: ['RETIRED_ROLES', '_drop_retired']
+GONE_ROLES = ("state", "decisions", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision",
+              "ui-walker", "ui-verifier")
+s.ok("RETIRED_ROLES and _drop_retired are gone", not hasattr(config, "RETIRED_ROLES") and not hasattr(config, "_drop_retired"),
+     "still there: %s" % [n for n in ("RETIRED_ROLES", "_drop_retired") if hasattr(config, n)])
+for role in GONE_ROLES:
+    old = helpers.toy_repo()
+    put(old, {"schema": 1, "models": {role: {"small": "haiku"}, "executor": {"small": "haiku"}}})
+    got, _ = load(old)
+    s.ok("a file whose models hold the retired `%s` role is refused naming it" % role,
+         isinstance(got, config.ConfigError) and "unknown role %r in models" % role in str(got)
+         and "forge sync --apply --all" in str(got), "load returned %s" % (str(got)[:200] if isinstance(got, Exception) else "a configuration"))
+    s.ok("`%s` is no role" % role, role not in config.ROLES)
+# the same file without the role loads, so the refusal above is the role's and not the file's (negative control)
+ok_repo = helpers.toy_repo()
+put(ok_repo, {"schema": 1, "models": {"executor": {"small": "haiku"}}})
+got, _ = load(ok_repo)
+s.ok("control: the file without the retired role loads", isinstance(got, dict) and config.model(got, "executor", "small") == "haiku", repr(got)[:200])
+r = helpers.fwx(old, "model", "planner", "normal")
+s.ok("fwx model on a stale file exits 2 naming the unknown role", r.returncode == 2 and "unknown role 'ui-verifier' in models" in r.stderr,
+     repr((r.returncode, r.stderr[:300])))
 
 # --- outside a git repo
 outside = helpers.mkdtemp_nogit()

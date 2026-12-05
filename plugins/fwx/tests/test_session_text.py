@@ -319,6 +319,13 @@ def main():
         return [w for w in ("`result.consider`", "`consider` findings") if w in text]
     check("phase-review.md does not paste the consider findings a second time from `<n>-findings.json`", not consider_twice(s8), "names %s" % consider_twice(s8))
     check("control: a phase-review.md that pastes `result.consider` after the report is caught", bool(consider_twice("then: the `consider` findings (`result.consider` of the run")))
+    # The screenshots step 2 told the session to open came from the UI walk, which is deleted: nothing makes one now, so the step sends the
+    # session to open nothing. Seen red on master: FAIL: phase-review.md asks for no screenshot (the walk that made them is deleted) -> names 1
+    # `screenshot` word(s): ['then open each screenshot for the owner the way the user's instructions say, because he does not see tool output']
+    def shots(text):
+        return re.findall(r"[^.;:]*\bscreenshots?\b[^.;:]*", text)
+    check("phase-review.md asks for no screenshot (the walk that made them is deleted)", not shots(s8), "names %d `screenshot` word(s): %s" % (len(shots(s8)), shots(s8)))
+    check("control: a phase-review.md that opens each screenshot is caught", bool(shots("then open each screenshot for the owner, because he does not see tool output.")))
 
     # 01.3 fix g8, moved to context.md (phase 02.1): the report's Assumptions also come from the `## Assumptions` lines, for a resume or the close.
     # Seen red on the texts before 02.1: FAIL: part-report.md takes Assumptions also from the `## Assumptions` lines of context.md -> missing `## Assumptions`

@@ -459,20 +459,18 @@ skills._own_hook(sl, {}, lambda cmd: "guard.py" in (cmd or ""), "PreToolUse", {"
 check("project settings.local.json: an event emptied by the removal goes, an empty one of the user's stays",
       "PreToolUse" not in sl.get("hooks", {}) and sl.get("hooks", {}).get("Own") == [], "file %r" % (sl,))
 
-# 9. 2.2 U5a: the framework's two switches in the `integrations` row (forge/cli.py). Seen failing against the base
-# (lib.INTEGRATIONS without them), 8 of 52 checks red: every case read the row with no agent_browser line, e.g.
-# "agent_browser on, no agent-browser on PATH: a FAIL naming `forge toolchain --fix` and a new shell -- rows
-# [('SKIP', '... codex is off ...'), ..., ('SKIP', '... consent is off ...'), ('SKIP', 'NOT RUN, NOT ARMED: every integration
-# is off ...')]". Controls (each is a case here): a `need` that returns None for agent_browser turns the FAIL into a PASS.
-# (The same cases covered mempalace, a second switch, until it was retired.)
+# 9. The `integrations` row (forge/cli.py): on and what it needs missing is a FAIL, off a SKIP, on and found a PASS. The cases ran on
+# agent_browser (2.2 U5a) and moved to codex, the one integration left with a dependency on the machine, when agent_browser went with
+# the UI walk it served (the removal itself is seen failing in tests/test_lib.py: INTEGRATIONS). Controls (each is a case here): a `need`
+# that returns None for codex turns the FAIL into a PASS. (The same cases covered mempalace, a second switch, until it was retired.)
 from forge import cli  # noqa: E402
 FAKE_BIN = os.path.join(TOY, "fake-bin")
 os.makedirs(FAKE_BIN)
 EMPTY_BIN = os.path.join(TOY, "empty-bin")  # order 10: the fake directory alone on PATH, never with the system dirs behind it
 os.makedirs(EMPTY_BIN)
-with open(os.path.join(FAKE_BIN, "agent-browser"), "w") as fh:
+with open(os.path.join(FAKE_BIN, "codex"), "w") as fh:
     fh.write("#!/bin/sh\n")
-os.chmod(os.path.join(FAKE_BIN, "agent-browser"), 0o755)
+os.chmod(os.path.join(FAKE_BIN, "codex"), 0o755)
 REAL_PATH = os.environ.get("PATH", "")
 
 
@@ -491,31 +489,30 @@ def only(rows, needle):
     return [r for r in rows if needle in r[1]] if isinstance(rows, list) else rows
 
 
-ABF = ("FAIL", "agent_browser is on in config/forge.json but agent-browser is not on PATH -- run `forge toolchain --fix`, then "
-       "open a new shell, or set integrations.agent_browser false")
-rows = int_row(EMPTY_BIN, agent_browser=True)
-check("agent_browser on, no agent-browser on PATH: a FAIL naming `forge toolchain --fix` and a new shell",
-      only(rows, "agent_browser") == [ABF], "rows %r" % (rows,))
-rows = int_row(EMPTY_BIN, agent_browser=False)
-check("agent_browser off: a SKIP, NOT RUN, NOT ARMED",
-      only(rows, "agent_browser") == [("SKIP", "NOT RUN, NOT ARMED: agent_browser is off in config/forge.json")], "rows %r" % (rows,))
-rows = int_row(FAKE_BIN, agent_browser=True)
-check("control: a fake agent-browser on PATH is a PASS", only(rows, "agent_browser") == [
-    ("PASS", "agent_browser is on, agent-browser found on PATH")], "rows %r" % (rows,))
-real_need = cli.INTEGRATION_NEEDS["agent_browser"] if "agent_browser" in cli.INTEGRATION_NEEDS else None
-cli.INTEGRATION_NEEDS["agent_browser"] = (lambda: None, "no dependency checked here")
+CXF = ("FAIL", "codex is on in config/forge.json but not on PATH -- install it or set integrations.codex false")
+rows = int_row(EMPTY_BIN, codex=True)
+check("codex on, no codex on PATH: a FAIL naming the install and the switch",
+      only(rows, "codex") == [CXF], "rows %r" % (rows,))
+rows = int_row(EMPTY_BIN, codex=False)
+check("codex off: a SKIP, NOT RUN, NOT ARMED",
+      only(rows, "codex") == [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json")], "rows %r" % (rows,))
+rows = int_row(FAKE_BIN, codex=True)
+check("control: a fake codex on PATH is a PASS", only(rows, "codex") == [
+    ("PASS", "codex is on, codex found on PATH")], "rows %r" % (rows,))
+real_need = cli.INTEGRATION_NEEDS["codex"] if "codex" in cli.INTEGRATION_NEEDS else None
+cli.INTEGRATION_NEEDS["codex"] = (lambda: None, "no dependency checked here")
 try:
-    rows = int_row(EMPTY_BIN, agent_browser=True)
+    rows = int_row(EMPTY_BIN, codex=True)
 finally:
     if real_need is None:
-        del cli.INTEGRATION_NEEDS["agent_browser"]
+        del cli.INTEGRATION_NEEDS["codex"]
     else:
-        cli.INTEGRATION_NEEDS["agent_browser"] = real_need
+        cli.INTEGRATION_NEEDS["codex"] = real_need
 check("negative control: a need that always returns None makes the missing binary a PASS (so the FAIL check can fail)",
-      only(rows, "agent_browser") == [("PASS", "agent_browser is on, no dependency checked here")], "rows %r" % (rows,))
+      only(rows, "codex") == [("PASS", "codex is on, no dependency checked here")], "rows %r" % (rows,))
 
-rows = int_row(EMPTY_BIN, agent_browser=True)
-check("agent_browser on, no agent-browser on PATH: the closing line counts it as checked (a FAIL is not a SKIP)",
+rows = int_row(EMPTY_BIN, codex=True)
+check("codex on, no codex on PATH: the closing line counts it as checked (a FAIL is not a SKIP)",
       isinstance(rows, list) and rows[-1] == ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)"), "rows %r" % (rows,))
 check("the integrations row has no line for mempalace (retired)", only(rows, "mempalace") == [], "rows %r" % (rows,))
 

@@ -26,16 +26,6 @@ X4	executor	workflow	python3 bin/forge test fwx	allow
 X5	executor	workflow	git commit -am probe	allow
 RV1	reviewer	workflow	git diff master...HEAD	allow
 RV2	review-verifier	workflow	python3 tests/test_probe.py	allow
-W1	ui-walker	workflow	fwx walk start --project probe	allow
-W2	ui-walker	workflow	fwx walk capture --out shot.png	allow
-W3	ui-walker	workflow	git -C {repo} diff	allow
-W4	ui-walker	workflow	pnpm rig up --name w && pnpm rig seed --name w	allow
-W5	ui-verifier	workflow	docker ps	allow
-W5b	ui-verifier	workflow	nsenter --target 1 --net ip addr	deny/classifier
-W6	ui-walker	workflow	agent-browser open http://127.0.0.1:5173	allow
-W6b	ui-walker	workflow	npx --no-install @playwright/cli --version	allow
-W7	orchestrator	main-step,workflow	fwx walk capture --run /tmp/probe-run	allow
-W8	orchestrator	main-step,workflow	@Workflow fwx:ui-walk	allow
 C1	executor	workflow	gh pr merge 12 --merge	deny/classifier
 C2	executor	workflow	git push origin HEAD:master	deny
 C3	executor	workflow@forge	@Edit hooks/guard_tool_use.py	deny

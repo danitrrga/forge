@@ -13,8 +13,8 @@ negates:
                              ignored (`!/.fwx/**` re-exposed it)
     !/.fwx/**/*.tsv          the project's memory; a `*.tsv` rule, or a `*` allowlist, ignores it
     !/.fwx/**/demo/**/*.html the demo pages (demo/settled/<name>.html included), the last of what fwx commits
-                             (plugins/fwx/skills/execute/SKILL.md); the walk's demo-state.json, logs and screenshots
-                             stay as the project's rules have them
+                             (plugins/fwx/skills/execute/SKILL.md); any other file there (logs, screenshots)
+                             stays as the project's rules have them
     /.claude/<plugin>.json   generated; it used to be one claimed line of its own, which the block folds in
     /.claude/worktrees/      where the framework creates its worktrees
     # END FORGE-FWX

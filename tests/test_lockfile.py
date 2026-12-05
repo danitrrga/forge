@@ -78,7 +78,7 @@ put(os.path.join(root, "config", "mcp-registry.json"), json.dumps({"servers": {
 # the lock is published, so a plugin of the user's own is left out by name (config/forge.json lock_exclude)
 put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"]}))
 put(toolchain.MANIFEST, json.dumps({"tools": [{"name": "node", "version": "26.12.1", "why": "runtime"},
-                                              {"name": "pipx:optional", "version": "1.0", "why": "w", "when": {"integration": "agent_browser"}}],
+                                              {"name": "pipx:optional", "version": "1.0", "why": "w", "when": {"integration": "hindsight"}}],
                                     "pip": [{"name": "PyYAML", "version": "6.0.3", "why": "yaml"}]}))
 
 doc, problems = lockfile.collect()
@@ -159,7 +159,7 @@ code, out = versions()
 want("versions: tools, pip and the lock together",
      (code, "node 26.12.1" in out, "PyYAML 6.0.3" in out, "alpha@market 1.5.0" in out, "one " in out, "gsd" in out, "pkg-p 1.3.0" in out), (0, True, True, True, True, False, True))
 want("versions: a tool whose `when` is off is not listed (it is not installed)", "pipx:optional" in out, False)
-put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"], "integrations": {"agent_browser": True}}))
+put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"], "integrations": {"hindsight": True}}))
 lib.settings.cache_clear()
 want("versions: ... and is listed once its integration is on", "pipx:optional 1.0" in versions()[1], True)
 put(lib.SETTINGS, json.dumps({"lock_exclude": ["private@market"]}))

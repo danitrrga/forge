@@ -25,11 +25,6 @@ SCHEMA = 1
 FILE = os.path.join(".claude", "fwx.json")
 ROLES = ("orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem",
          "executor", "reviewer", "review-verifier", "security-reviewer", "skill-proposer", "runner")
-# A role the engine dropped: a generated file written before that (or from a config/forge.json that still seeds it) names it, and loads.
-# The six after `decisions` were reserved for phases that were never built: no agent file, no launch and no `fwx model` call named them;
-# `ui-walker` and `ui-verifier` went with the UI walk.
-RETIRED_ROLES = ("state", "decisions", "factory-orchestrator", "intake", "classifier", "detector", "analytics-verifier", "vision",
-                 "ui-walker", "ui-verifier")
 SIZES = ("small", "normal", "big")
 ALIASES = ("sonnet", "opus", "haiku", "fable")  # a model is one of these, never a full id
 REPO_KEYS = ("checks", "checks_quick", "worktree_setup", "protected_paths", "default_branch")  # what a `repos` entry replaces
@@ -208,16 +203,6 @@ def _merge(base, over):
     return base
 
 
-def _drop_retired(cfg):
-    """The retired roles taken out of `models` and `limits.per_project`, so `ROLES` stays the one list of roles and a file
-    that has not been regenerated yet is not refused for naming one."""
-    limits = cfg.get("limits")
-    for table in (cfg.get("models"), limits.get("per_project") if isinstance(limits, dict) else None):
-        if isinstance(table, dict):
-            for r in RETIRED_ROLES:
-                table.pop(r, None)
-
-
 def _bad(path, what):
     fix = ("run `forge sync --apply --all`, or edit the file by hand to the schema in README.md"
            if path else "run `forge sync --apply --all`")
@@ -303,7 +288,6 @@ def load(cwd=None, quiet=False):
             sys.stderr.write("fwx: no %s at %s; using defaults\n" % (FILE.replace(os.sep, "/"), path))
     else:
         _merge(cfg, data)
-        _drop_retired(cfg)
         source = path
     _validate(cfg, source)
     _check_setup(cfg, source)

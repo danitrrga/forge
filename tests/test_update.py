@@ -166,7 +166,7 @@ def doc_base():
             tool("python", "3.15.2"),
             tool("npm:frozen-tool", "1.0.0", track="frozen", why="the build that ships a skill, so it moves with that skill and not with forge update"),
             tool("npm:same-tool", "1.0.0"),
-            tool("aqua:toy/browser", "0.1.0", when={"integration": "agent_browser"}),
+            tool("aqua:toy/browser", "0.1.0", when={"integration": "hindsight"}),
             tool("http:toy-skills", OLD, track="latest", options={"url": TOY_URL, "checksum": OLD_SUM}),
         ],
         "pip": [tool("PyYAML", "6.0.0"), tool("native", "1.0.0"), tool("requests", "2.0.0")],
@@ -249,7 +249,7 @@ class World:
         with open(os.path.join(self.home, ".claude", "plugins", "installed_plugins.json"), "w") as fh:
             json.dump({"plugins": {"toy@market": [{"version": "1.2.3", "lastUpdated": "t1"}]}}, fh)
         with open(os.path.join(b, "forge.json"), "w") as fh:
-            json.dump({"integrations": {"agent_browser": False}}, fh)
+            json.dump({"integrations": {"hindsight": False}}, fh)
         self.lock_file = os.path.join(self.root, "config", "forge.lock.json")
         self.env = {"HOME": self.home, "PATH": os.path.join(b, "bin"), "XDG_CONFIG_HOME": os.path.join(b, "xdg/config"),
                     "XDG_DATA_HOME": os.path.join(b, "xdg/data"), "XDG_STATE_HOME": os.path.join(b, "xdg/state"),
@@ -382,7 +382,7 @@ def cases(tmp):
     want("dry-run: a changed tool", line(out, "node").split(), ["node", "26.0.0", "->", "26.1.0", "latest"])
     want("dry-run: an unchanged tool says so", "(up to date)" in line(out, "npm:same-tool"), True)
     want("dry-run: a frozen tool is skipped with its why", ("skipped, frozen: the build that ships a skill" in line(out, "npm:frozen-tool"), "9.9.9" in out), (True, False))
-    want("dry-run: a tool whose integration is off is skipped with the reason", "skipped, the integration agent_browser is not on" in line(out, "aqua:toy/browser"), True)
+    want("dry-run: a tool whose integration is off is skipped with the reason", "skipped, the integration hindsight is not on" in line(out, "aqua:toy/browser"), True)
     want("dry-run: an archive moves to the newest commit", line(out, "http:toy-skills").split()[:5], ["http:toy-skills", "aaaaaaaaaaaa", "->", "bbbbbbbbbbbb", "latest"])
     want("dry-run: a pip library with a wheel moves", line(out, "pip:PyYAML").split()[:4], ["pip:PyYAML", "6.0.0", "->", "6.0.1"])
     want("dry-run: a pip library whose latest has no wheel for python 3.15 is held, naming the reason",

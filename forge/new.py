@@ -20,9 +20,9 @@ with it when a later step fails. --memory lite adds the claude-mem-lite plugin t
 name). --worktree-guard writes `worktree_guard: true`. --no-baseline leaves out the skill_keep.extras row, and --no-git the `git init`.
 
 With --framework the project file also gets `framework: true`, `factory: "off"`, the stack's checks and its plugins as `plugins_keep`
-(the plugin is turned on through it). protected_paths, checks_quick and app_run need a look at the project, so they are left out.
+(the plugin is turned on through it). protected_paths and checks_quick need a look at the project, so they are left out.
 With --framework, after the sync, `forge doctor NAME` runs, then the handover (examples/new-handoff.md, printed and written nowhere)
-is printed for an agent in the project's folder to settle those three; the last line says how to open a session.
+is printed for an agent in the project's folder to settle those two; the last line says how to open a session.
 
 Only the folder of the project and forge's own project files are written. Never a CLAUDE.md, never anything outside
 `projects_dir` or `--path`. Never inside the forge checkout, and in a toy HOME never outside its world.
@@ -726,7 +726,7 @@ def create(a):
     print("  project     config/projects/%s%s" % (key, " (framework on, factory off)" if a.framework else ""))
     if a.framework:
         print("  framework   checks %s; plugins_keep %s" % (", ".join(project["checks"]) or "none", ", ".join(project["plugins_keep"]) or "none"))
-        print("              %s are left unarmed: the handover, printed after the run, hands them to an agent" % ", ".join(framework.wanted_fields(project)))
+        print("              %s are left unarmed: the handover, printed after the run, hands them to an agent" % ", ".join(framework.UNARMED_FIELDS))
     if account:
         for reg_name in account.names:
             print("  registry    %s -> %s%s" % (

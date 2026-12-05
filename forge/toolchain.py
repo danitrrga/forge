@@ -102,7 +102,7 @@ def _scalar_or_list(v):
 
 def wanted(e):
     """(whether tool entry `e` is wanted on this machine, why not): an entry with a `when` is wanted only while that
-    integration is on in config/forge.json (agent-browser comes only with `agent_browser`). A checkout with no
+    integration is on in config/forge.json. A checkout with no
     config/forge.json has every integration off."""
     when = e.get("when") or {}
     if "integration" in when:

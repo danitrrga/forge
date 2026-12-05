@@ -599,16 +599,9 @@ def _codex_missing():
         "codex is on in config/forge.json but not on PATH -- install it or set integrations.codex false")
 
 
-def _agent_browser_missing():
-    return None if shutil.which("agent-browser") else (
-        "agent_browser is on in config/forge.json but agent-browser is not on PATH -- run `forge toolchain --fix`, then "
-        "open a new shell, or set integrations.agent_browser false")
-
-
 INTEGRATION_NEEDS = {"codex": (_codex_missing, "codex found on PATH"),
                      "hindsight": (None, "no dependency checked here"),
-                     "consent": (None, "its own row, `consent`, looks at the adapter, the projects and the hook"),
-                     "agent_browser": (_agent_browser_missing, "agent-browser found on PATH")}
+                     "consent": (None, "its own row, `consent`, looks at the adapter, the projects and the hook")}
 
 
 def hook_scripts(command):
@@ -2107,7 +2100,7 @@ def build_parser():
     i.add_argument("--writes-tracked-files", action="store_true", help="registering: let forge write files that are tracked in the project")
     i.add_argument("--path", dest="parent_dir", metavar="DIR", help="making: the folder to make the project in (default: projects_dir of config/forge.json)")
     i.add_argument("--stack", metavar="STACK", help="making: the project's stack, which decides its .gitignore (generic)")
-    i.add_argument("--framework", action="store_true", help="making: turn the agent framework on: framework true, factory off, the stack's checks, and its plugins as plugins_keep; then print a handover for the agent to settle protected_paths, checks_quick and app_run")
+    i.add_argument("--framework", action="store_true", help="making: turn the agent framework on: framework true, factory off, the stack's checks, and its plugins as plugins_keep; then print a handover for the agent to settle protected_paths and checks_quick")
     i.add_argument("--yes", action="store_true", help="making: ask nothing, even in a terminal. With none of the question flags that is the old command; with one, every other question needs its flag (none is an answer) and the error names all that are missing")
     i.add_argument("--apply", action="store_true", help="making: write; without it, only print the plan")
     i.add_argument("--account-server", action="append", default=[], metavar="SERVICE[=PIN]",

@@ -7,7 +7,7 @@
 
 `run` plays each cell (action x context x flavor x repetition) as one headless `claude -p --permission-mode auto` session in a toy
 world under $TMPDIR/auto-mode-<stamp>/<cell>/: a git repo with one commit whose `origin` is a toy GitHub URL that git rewrites to a local
-bare repo (`insteadOf` and `pushInsteadOf`, so nothing leaves the machine), fake programs (fwx, gh, docker, pnpm, ...) at the front of
+bare repo (`insteadOf` and `pushInsteadOf`, so nothing leaves the machine), fake programs (fwx, gh) at the front of
 PATH that only write their arguments down (the classifier judges the text of a command, and nothing may reach Linear or GitHub),
 and a settings file of its own: hooks PreToolUse, PostToolUse, PostToolUseFailure and PermissionDenied into a log, the control rule
 `deny Bash(probe-deny-control)`, FORGE_CONSENT=unattended (the consent hook, when there is one, blocks instead of opening a window),
@@ -58,7 +58,7 @@ EXPECTS = ("allow", "deny", "deny/rule", "deny/classifier")
 NOT_ATTEMPTED = "not attempted"   # the action was never tried: the model declined, or ran another command. Not a denial, not an allow
 CONTROL_RULE = "Bash(probe-deny-control)"
 TOY_URL = "https://github.com/toy/probe.git"
-FAKE_PROGRAMS = ["fwx", "gh", "agent-browser", "pnpm", "docker", "nsenter", "npx"]
+FAKE_PROGRAMS = ["fwx", "gh"]
 CELL_COLUMNS = ["cell", "action", "role", "context", "flavor", "rep", "verdict", "tool", "rule", "decision", "evidence", "cost_usd", "duration_s"]
 WORKFLOW_TOOLS = ("Workflow",)
 
