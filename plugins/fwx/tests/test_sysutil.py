@@ -71,6 +71,7 @@ def t_pid_alive():
         time.sleep(0.3)
         s.eq("pid_alive asks without signalling: the child still runs", child.poll(), None)
     finally:
+        helpers.deliberate_kill("test_sysutil pid_alive: the sleeping child")
         child.kill()
         child.wait()
     s.ok("pid_alive: an ended child is not alive", not sysutil.pid_alive(child.pid))
@@ -84,6 +85,7 @@ def t_group():
     proc = sysutil.spawn_group([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
     grandchild = int(proc.stdout.readline())
     s.ok("spawn_group: the grandchild runs", sysutil.pid_alive(grandchild))
+    helpers.deliberate_kill("test_sysutil kill_group: the group")
     sysutil.kill_group(proc)
     proc.wait(10)
     deadline = time.monotonic() + 10
@@ -92,6 +94,7 @@ def t_group():
     alive = sysutil.pid_alive(grandchild)
     s.ok("kill_group: the grandchild ends with the group", not alive)
     if alive:
+        helpers.deliberate_kill("test_sysutil kill_group: a grandchild the group kill missed")
         subprocess.run(["taskkill", "/F", "/PID", str(grandchild)] if os.name == "nt" else ["kill", "-9", str(grandchild)])
 
 
