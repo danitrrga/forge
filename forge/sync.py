@@ -268,7 +268,6 @@ def _run(argv, rule):
         return
 
     # lib.PROJECTS read here, at call time: the in-process test points it at a toy directory.
-    lib.require_registry()
     projects =[os.path.join(lib.PROJECTS, f) for f in os.listdir(lib.PROJECTS) if f.endswith(".claude.json")]
     print("MODE:", "APPLY" if ctx.apply else "DRY-RUN (no files written; pass --apply to write)")
     print("registry servers: %d | secrets: %d | projects: %d\n" % (len(registry), len(secrets), len(projects)))

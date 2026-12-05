@@ -20,12 +20,6 @@ HOME = os.path.expanduser("~")
 STATE = os.path.join(HOME, ".local", "state", "forge")
 LOCK = os.path.join(STATE, "sync.lock")
 PROJECTS = os.path.join(ROOT, "config", "projects")
-# config/projects/ was named after "profile" until that word was left to mean the set of skills one session uses
-# (`forge start @profile`). A checkout whose data has not moved yet says so rather than find no projects (require_registry).
-RENAMED = "config/profiles/ was renamed config/projects/: mv config/profiles config/projects"
-# config/projects is there and is no folder (a link that leads nowhere, a plain file): the mv alone fails onto it.
-RENAMED_BLOCKED = ("config/profiles/ was renamed config/projects/ and config/projects is not a folder: "
-                   "rm config/projects, then mv config/profiles config/projects")
 # Codex's own convention for relocating ~/.codex. memory_doctor.py honoured it while the generator
 # wrote ~/.codex/hooks.json regardless, so the two could read and write different files.
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
@@ -91,21 +85,10 @@ def codex_harness():
     return on("codex") and settings().get("codex_harness") is True
 
 
-def require_registry():
-    """Exit 1 with RENAMED when the registry is still under its old name: the old folder there and
-    config/projects not a folder (absent; or, with RENAMED_BLOCKED, a link that leads nowhere or a plain
-    file; a link to the old folder, the bridge while the data moves, is a folder and counts as there).
-    Without it every project vanished silently, and a project file written there started a second,
-    split registry."""
-    if not os.path.isdir(PROJECTS) and os.path.isdir(os.path.join(os.path.dirname(PROJECTS), "profiles")):
-        sys.exit(RENAMED_BLOCKED if os.path.lexists(PROJECTS) else RENAMED)
-
-
 def projects(skipped=None):
     """{project name: its file's contents} for every config/projects/*.claude.json. A directory that is
     there but cannot be listed raises: glob swallowed the PermissionError and answered "no projects".
-    One that is not there has none (a toy checkout, e.g. test_rotate_secret.py's), unless the registry
-    is still under its old name (require_registry).
+    One that is not there has none (a toy checkout, e.g. test_rotate_secret.py's).
 
     A project that cannot be read or is not a JSON object is left out: every caller calls .get on
     each project, and one `null` file raised AttributeError in may_write and resolve_project, so
@@ -113,7 +96,6 @@ def projects(skipped=None):
     (file name, reason), which session start shows, and the generator names it too ('! could not
     read'). So is one with a field of the wrong type (project_error): a `project_path` of 5 raised
     TypeError in resolve_project's realpath, in every session start too."""
-    require_registry()
     out = {}
     try:
         names = sorted(os.listdir(PROJECTS))
@@ -579,8 +561,6 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     # a regular file silently detaches, say, a dotfiles-managed ~/.claude.json from its
     # repository, and the target is the file the link says is meant. A secret-bearing file whose
     # link could be planted checks where it resolves before calling this (write_codex_project_mcp).
-    if os.path.dirname(os.path.abspath(path)) == os.path.abspath(PROJECTS):
-        require_registry()  # a project file written while the registry is still under its old name
     path = os.path.realpath(path)
     if mode == "keep":
         try:

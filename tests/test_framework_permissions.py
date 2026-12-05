@@ -3,7 +3,7 @@
 `with_permissions`, called from forge/sync.py), 3.6 U2a.
 
 For a project with `framework: true`, `forge sync` reads config/framework-permissions.json (schema 1: `allow` rows with
-`rule` and `roles`, `not_allowed`, `owner_only` prefixes — legacy `only_daniel` also accepted during migration), lints it, and writes its `allow` rules into the project's
+`rule` and `roles`, `not_allowed`, `owner_only` prefixes; the old key of that list is refused), lints it, and writes its `allow` rules into the project's
 settings.local.json `permissions.allow` by the path the project's own permissions take (so the owned claims of
 forge/skills.py write them and take them out). It also writes `permissions.additionalDirectories` = the main checkout, so a
 session in a linked worktree may reach it (3.6 Appendix B).
@@ -14,7 +14,7 @@ session in a linked worktree may reach it (3.6 Appendix B).
     no `!`; the main checkout is still written.
   * lint, each class a `!` line, exit 1 and nothing written for that project (a settings.local.json that was there stays
     byte for byte): a tool without specifier (`Edit`), `Bash(*)`, `Bash(python3:*)`, `Agent`, `Workflow`; a rule that overlaps an
-    `owner_only` (or legacy `only_daniel`) prefix or a `production.commands` of the project (one is a prefix of the other); a role that is not a key of
+    `owner_only` prefix or a `production.commands` of the project (one is a prefix of the other); a role that is not a key of
     `framework.models`; malformed JSON; a schema other than 1.
 
 Everything runs in-process against a toy HOME, a toy forge.json, toy projects and a toy config/. `claude` is a fake
@@ -450,44 +450,30 @@ for rule, prod in [("Bash(deploy:*)", ["deploy "]), ("Bash(deploy prod now:*)", 
 errs = perr(dict(LIST, allow=[row("Bash(deploy staging:*)")]), MODELS, ["ship "])
 check("table: control, the same rule beside another production command is accepted -- %s" % errs, errs == [], errs)
 
-# owner_only (new spelling), only_daniel (legacy spelling during migration), and both merged.
-# Seen failing on 776868f (master, before owner_only was recognised): 12 of 120 checks red:
-#   FAIL lint Bash(git:*) against owner_only Bash(git push: a `!` line naming the list, exit 1 -- []
-#   FAIL table: owner_only rejects Bash(git:*) -- [] -- []
-#   FAIL table: owner_only non-list is rejected -- [] -- []
-#   FAIL table: owner_only row without prefix is rejected -- [] -- []
-#   FAIL table: merged rejects Bash(git push origin main) (from owner_only) -- [] -- []
-LEGACY_LIST = {k: v for k, v in LIST.items() if k != "owner_only"}
-LEGACY_LIST["only_daniel"] = LIST["owner_only"]
-for spelling, doc in (("owner_only", LIST), ("legacy only_daniel", LEGACY_LIST)):
-    for rule in ("Bash(git:*)", "Bash(git push origin fwx/*)", "Edit(hooks/guard.py)"):
-        errs = perr(dict(doc, allow=[row(rule)]), MODELS, [])
-        check("table: %s rejects %s -- %s" % (spelling, rule, errs), len(errs) == 1 and rule in errs[0], errs)
-    errs = perr(dict(doc, allow=[row(R1)]), MODELS, [])
-    check("table: %s accepts non-overlapping rule -- %s" % (spelling, errs), errs == [], errs)
-    bad_shape = dict(doc)
-    bad_shape["owner_only" if spelling == "owner_only" else "only_daniel"] = "not-a-list"
-    errs = perr(bad_shape, MODELS, [])
-    check("table: %s non-list is rejected -- %s" % (spelling, errs), len(errs) == 1, errs)
-    bad_row = dict(doc)
-    bad_row["owner_only" if spelling == "owner_only" else "only_daniel"] = [{"why": "missing prefix"}]
-    errs = perr(bad_row, MODELS, [])
-    check("table: %s row without prefix is rejected -- %s" % (spelling, errs), len(errs) == 1, errs)
-
-BOTH_LIST = {
-    "schema": 1,
-    "allow": [row(R1)],
-    "owner_only": [{"prefix": "Bash(git push", "why": "toy"}],
-    "only_daniel": [{"prefix": "Edit(hooks/", "why": "toy"}],
-}
-check("table: merged owner_only + only_daniel accepts non-overlapping rule -- %s" % perr(BOTH_LIST, MODELS, []),
-      perr(BOTH_LIST, MODELS, []) == [], perr(BOTH_LIST, MODELS, []))
-for label, rule in (("from owner_only", "Bash(git push origin main)"), ("from only_daniel", "Edit(hooks/guard.py)")):
-    errs = perr(dict(BOTH_LIST, allow=[row(rule)]), MODELS, [])
-    check("table: merged rejects %s (%s) -- %s" % (rule, label, errs), len(errs) == 1 and rule in errs[0], errs)
-DUP_BOTH = dict(BOTH_LIST, only_daniel=[{"prefix": "Bash(git push", "why": "toy"}])
-errs = perr(dict(DUP_BOTH, allow=[row("Bash(git push origin main)")]), MODELS, [])
-check("table: merged deduplicates identical prefix in both keys -- %s" % errs, len(errs) == 1, errs)
+# owner_only is the one spelling. A key the lint does not know (the old spelling of this one among them) is refused, not
+# ignored: ignored, a rule that overlaps what that key listed would be written silently.
+# Seen failing on d99d54b (master, which ignored an unknown top-level key), the new checks red:
+#   FAIL table: an unknown key is refused naming it and the known ones -- []
+#   FAIL table: a list that moved its owner-only rows under an old key is refused -- []
+for rule in ("Bash(git:*)", "Bash(git push origin fwx/*)", "Edit(hooks/guard.py)"):
+    errs = perr(dict(LIST, allow=[row(rule)]), MODELS, [])
+    check("table: owner_only rejects %s -- %s" % (rule, errs), len(errs) == 1 and rule in errs[0], errs)
+errs = perr(dict(LIST, allow=[row(R1)]), MODELS, [])
+check("table: owner_only accepts non-overlapping rule -- %s" % (errs,), errs == [], errs)
+errs = perr(dict(LIST, owner_only="not-a-list"), MODELS, [])
+check("table: owner_only non-list is rejected -- %s" % (errs,), len(errs) == 1, errs)
+errs = perr(dict(LIST, owner_only=[{"why": "missing prefix"}]), MODELS, [])
+check("table: owner_only row without prefix is rejected -- %s" % (errs,), len(errs) == 1, errs)
+errs = perr(dict(LIST, old_key=[{"prefix": "Edit(hooks/", "why": "toy"}]), MODELS, [])
+check("table: an unknown key is refused naming it and the known ones -- %s" % (errs,),
+      len(errs) == 1 and "old_key" in errs[0] and "owner_only" in errs[0], errs)
+OLD_LIST = {k: v for k, v in LIST.items() if k != "owner_only"}
+OLD_LIST["old_key"] = LIST["owner_only"]
+errs = perr(dict(OLD_LIST, allow=[row("Bash(git push origin main)")]), MODELS, [])
+check("table: a list that moved its owner-only rows under an old key is refused -- %s" % (errs,),
+      any("old_key" in e for e in errs), errs)
+errs = perr(dict(LIST, _note="a comment"), MODELS, [])
+check("table: control, a `_`-prefixed key (a comment) is accepted -- %s" % (errs,), errs == [], errs)
 
 sandbox.cleanup(bool(failures))
 for f in failures:
