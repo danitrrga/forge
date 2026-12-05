@@ -2,9 +2,11 @@
 """guard_tool_use.py — PreToolUse security guard, the core every guarded project shares
 (docs/command-guard-design.md). Exit 2 + one stderr line refuses the tool call.
 
-Reads the PreToolUse payload (tool_name, tool_input, cwd) on stdin as UTF-8. PROJECT is CLAUDE_PROJECT_DIR, which
-Claude Code sets for hooks; alerts land in forge's logs/, where security_audit.py reads them. Handles the Claude tool
-names (Bash, Read, Write, Edit, ...) and the Gemini equivalents.
+Reads the PreToolUse payload on stdin as UTF-8: Claude Code's and Codex's (tool_name, tool_input, cwd), or agy's
+(toolCall: {name, args}, cwd), which it answers on stdout ({"decision": "deny"}); a payload it cannot read, and a crash,
+are refused. PROJECT is CLAUDE_PROJECT_DIR, which Claude Code sets for hooks; alerts land in forge's logs/, where
+security_audit.py reads them. Handles the Claude tool names (Bash, PowerShell, Read, Write, Edit, ...), Codex's
+apply_patch, agy's (run_command, view_file, write_to_file, ...) and the Gemini equivalents.
 
 The rules, each one on the words of a command (one shlex tokenizer, no model of bash):
   K1  a credential store named in a shell command, the store directories included;
@@ -73,6 +75,14 @@ def is_forge(project):
 
 
 IN_FORGE = is_forge(PROJECT)
+
+
+def set_project(path):
+    """The project of a harness that names it only in its payload (agy)."""
+    global PROJECT, IN_FORGE
+    PROJECT = os.path.realpath(path)
+    IN_FORGE = is_forge(PROJECT)
+    CWD[0] = PROJECT
 _HOME = re.escape(norm(HOME))
 # A home directory as a command writes it: `~/`, `$HOME/`, `${HOME}/`, HOME's absolute path, and Windows' forms.
 HOME_WORD = r"(?<![\w.~-])(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile|" + _HOME + r")"
@@ -605,6 +615,29 @@ def keyring_dump(st):
 SHELL_TOOLS = {"Bash", "PowerShell", "run_shell_command", "shell"}
 FILE_TOOLS = {"Write", "Edit", "Read", "MultiEdit", "write_file", "replace", "read_file"}
 FILE_PATH_KEYS = {"Grep": "path", "NotebookEdit": "notebook_path"}
+# Codex's apply_patch names its files in the patch text.
+PATCH_FILE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)[ \t]*$", re.M)
+# agy's tools other than run_command, renamed `agy:<name>` by read_call(): every argument named like a path is one
+# (view_file's AbsolutePath, write_to_file's TargetFile, grep_search's SearchPath, list_dir's DirectoryPath).
+AGY = "agy:"
+AGY_PATH_KEY = re.compile(r"(?:path|file|directory|target|uri)s?$", re.I)
+
+
+def opened(tool, ti):
+    """(path, glob) for each file a tool other than a shell opens."""
+    if tool in FILE_TOOLS or tool in FILE_PATH_KEYS:
+        path = str(ti.get(FILE_PATH_KEYS.get(tool, "file_path")) or "")
+        if tool == "Grep":
+            # With no path Grep searches the call's cwd, and its glob names the files it reads.
+            glob = ti.get("glob")
+            return [(path or ".", glob if isinstance(glob, str) else "")]
+        return [(path, "")] if path else []
+    if tool == "apply_patch":
+        return [(p, "") for v in ti.values() if isinstance(v, str) for p in PATCH_FILE.findall(v)]
+    if tool.startswith(AGY):
+        values = [v for k, v in ti.items() if AGY_PATH_KEY.search(k)]
+        return [(p, "") for v in values for p in (v if isinstance(v, list) else [v]) if isinstance(p, str) and p]
+    return []
 
 
 def file_tool_paths(path):
@@ -656,26 +689,20 @@ def evaluate(tool, tool_input, cwd, config):
     secrets, harness = config
     CWD[0] = cwd or PROJECT
     if tool in SHELL_TOOLS:
-        cmd = str(tool_input.get("command") or "")
+        cmd = tool_input.get("command") or ""
+        # Codex's older shell tool gives its command as an argv list (`["bash", "-lc", "..."]`).
+        cmd = shlex.join(cmd) if isinstance(cmd, list) and all(isinstance(a, str) for a in cmd) else str(cmd)
         if cmd:
             refusal = shell_refusal(cmd, secrets, harness)
             if refusal:
                 return refusal
-    # Grep takes a `path` and NotebookEdit a `notebook_path`, not a `file_path`; for Grep the native Read deny
-    # rules are the primary control and this is the extra layer.
-    if tool in FILE_TOOLS or tool in FILE_PATH_KEYS:
-        path = str(tool_input.get(FILE_PATH_KEYS.get(tool, "file_path")) or "")
-        if tool == "Grep":
-            path = path or "."  # with no path Grep searches the call's cwd, and its glob names the files it reads
-        if path:
-            spellings = file_tool_paths(path)
-            glob = tool_input.get("glob") if tool == "Grep" else None
-            if isinstance(glob, str) and glob:
-                spellings += file_tool_paths(os.path.join(path, glob))
-            for pat in PROTECTED_FILES + secrets:
-                if any(re.search(pat, p) for p in spellings):
-                    return "protected_file", ("protected file or directory: %s. Instead, check it with ls or stat in "
-                                              "Bash, or ask the user to read or change it themselves" % path)
+    # For the file tools the native Read deny rules are the primary control and this is the extra layer.
+    for path, glob in opened(tool, tool_input):
+        spellings = file_tool_paths(path) + (file_tool_paths(os.path.join(path, glob)) if glob else [])
+        for pat in PROTECTED_FILES + secrets:
+            if any(re.search(pat, p) for p in spellings):
+                return "protected_file", ("protected file or directory: %s. Instead, check it with ls or stat in "
+                                          "Bash, or ask the user to read or change it themselves" % path)
     return None
 
 
@@ -772,9 +799,43 @@ def _one_line(text, cap=None):
 
 
 # ------------------------------------------------------------------ the wiring: stdin, alert log, exit
+# True while the call being judged is agy's, set by read_call().
+FROM_AGY = [False]
+
+
 def deny(reason):
-    sys.stderr.write("guard_tool_use: BLOCKED - %s\n" % reason)
+    """Refuse in the caller's form: Claude Code and Codex read exit 2 and the stderr line, agy a decision on stdout
+    (and it refuses on any exit but 0 too, so the exit stays 2)."""
+    line = "guard_tool_use: BLOCKED - %s" % reason
+    if FROM_AGY[0]:
+        sys.stdout.write(json.dumps({"decision": "deny", "reason": line}) + "\n")
+        sys.stdout.flush()
+    sys.stderr.write(line + "\n")
     sys.exit(2)
+
+
+def read_call(payload):
+    """(tool, tool_input, cwd) of a PreToolUse payload, or None when it is not one the guard can read. agy's
+    `toolCall: {name, args}` becomes Bash for run_command (CommandLine in its Cwd) and `agy:<name>` otherwise."""
+    if not isinstance(payload, dict):
+        return None
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
+    if "toolCall" not in payload:
+        tool, ti = payload.get("tool_name"), payload.get("tool_input", {})
+        return (tool, ti, cwd) if tool and isinstance(tool, str) and isinstance(ti, dict) else None
+    FROM_AGY[0] = True
+    # agy sets no CLAUDE_PROJECT_DIR and starts the hook in the folder of its hooks.json: the project is the workspace.
+    ws = payload.get("workspacePaths")
+    if not os.environ.get("CLAUDE_PROJECT_DIR") and isinstance(ws, list) and ws and isinstance(ws[0], str) and ws[0]:
+        set_project(ws[0])
+    call = payload["toolCall"]
+    name, args = (call.get("name"), call.get("args", {})) if isinstance(call, dict) else (None, None)
+    if not name or not isinstance(name, str) or not isinstance(args, dict):
+        return None
+    if name == "run_command":
+        run_in = args.get("Cwd")
+        return "Bash", {"command": args.get("CommandLine") or ""}, run_in if run_in and isinstance(run_in, str) else cwd
+    return AGY + name, args, cwd
 
 
 def log_alert(severity, reason, detail):
@@ -810,11 +871,7 @@ def main(argv=None):
 
 
 def guard_main(args):
-    try:
-        config = project_config(args)
-    except ValueError as e:
-        deny("guard config: %s. Every call is refused until it is fixed; instead of retrying, "
-             "fix that file in forge or ask the user." % e)
+    FROM_AGY[0] = False
     # Bytes, decoded as UTF-8: on Windows sys.stdin.read() uses the locale's code page, and a non-ASCII payload
     # would raise and be refused.
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
@@ -822,13 +879,19 @@ def guard_main(args):
         payload = json.loads(raw)
     except ValueError:
         payload = None
-    tool, ti, cwd = (payload.get("tool_name"), payload.get("tool_input", {}), payload.get("cwd")) \
-        if isinstance(payload, dict) else (None, None, None)
+    # Read first: it says how to refuse (agy) and, for agy, which project the config's harness_paths are under.
+    call = read_call(payload)
+    try:
+        config = project_config(args)
+    except ValueError as e:
+        deny("guard config: %s. Every call is refused until it is fixed; instead of retrying, "
+             "fix that file in forge or ask the user." % e)
     # A call the guard cannot read is a call it did not check.
-    if not tool or not isinstance(tool, str) or not isinstance(ti, dict):
+    if call is None:
         deny("the guard could not read this call (%r), so it is refused. Instead of retrying, tell the user which "
              "tool you called; a harness that sends this payload needs the guard fixed" % _one_line(raw, 80))
-    refusal = evaluate(tool, ti, cwd if isinstance(cwd, str) else "", config)
+    tool, ti, cwd = call
+    refusal = evaluate(tool, ti, cwd, config)
     if refusal:
         reason, message = refusal
         if reason in ("secret_dump_blocked", "keyring_dump_blocked"):

@@ -692,6 +692,55 @@ WINDOWS_CASES = [
     ("PowerShell", {"command": "Test-Path .env.example; git status"}, REPO, 0, ""),
 ]
 
+# ------------------------------------------------------------------ the Codex and agy payloads
+#
+# Codex sends Claude Code's shape (tool_name, tool_input, snake_case; its schema `pre-tool-use.command.input`) and
+# reads the same refusal, exit 2 with the reason on stderr. agy sends `toolCall: {name, args}` in camelCase and reads
+# `{"decision": "deny", "reason": ...}` on stdout (its bundled hook docs); it also refuses on any exit but 0. Its tools:
+# run_command (CommandLine, Cwd), view_file and read_file (AbsolutePath), write_to_file (TargetFile), grep_search
+# (SearchPath). Red before T3 (part 10.3): "agy read_file .env: wanted rc=2 deny 'protected file', got rc=2 stdout ''
+# (the guard could not read this call", and "codex apply_patch .mcp.json: wanted rc=2 'protected file', got rc=0".
+def agy(name, args, cwd=REPO):
+    return {"toolCall": {"id": "toolu_01", "name": name, "args": args}, "stepIdx": 3, "conversationId": "c-1",
+            "workspacePaths": [cwd], "modelName": "auto", "hookEventName": "PreToolUse", "cwd": cwd}
+
+
+def codex(tool, ti, cwd=REPO):
+    return {"session_id": "s-1", "turn_id": "t-1", "transcript_path": None, "cwd": cwd, "hook_event_name": "PreToolUse",
+            "model": "m", "permission_mode": "default", "tool_name": tool, "tool_input": ti, "tool_use_id": "u-1"}
+
+
+PATCH = "*** Begin Patch\n*** %s File: %s\n@@\n-a\n+b\n*** End Patch\n"
+# (label, payload, refused, reason substring); agy's rows are read on stdout, the others on stderr.
+HARNESS_CASES = [
+    ("agy run_command .env", agy("run_command", {"CommandLine": "cat .env.local", "Cwd": REPO}), True, STORE),
+    ("agy run_command --no-verify", agy("run_command", {"CommandLine": "git commit --no-verify -m x"}), True, "no-verify"),
+    ("agy run_command forge credentials",
+     agy("run_command", {"CommandLine": "type credentials\\x", "Cwd": GF()}, cwd=GF()), True, STORE),
+    ("agy read_file .env", agy("read_file", {"AbsolutePath": P(".env")}), True, "protected file"),
+    ("agy view_file ssh key", agy("view_file", {"AbsolutePath": HOME + "/.ssh/id_ed25519"}), True, "protected file"),
+    ("agy write_to_file .mcp.json", agy("write_to_file", {"TargetFile": P(".mcp.json"), "CodeContent": "{}"}),
+     True, "protected file"),
+    ("agy grep_search credentials", agy("grep_search", {"SearchPath": GF("credentials"), "Query": "x"}),
+     True, "protected file"),
+    ("agy toolCall not an object", {"toolCall": "read_file", "cwd": REPO}, True, "could not read"),
+    ("agy run_command git status", agy("run_command", {"CommandLine": "git status", "Cwd": REPO}), False, ""),
+    # Outside forge a relative credentials/ is a project's own folder; the suite itself runs from forge's root.
+    ("agy run_command credentials outside forge",
+     agy("run_command", {"CommandLine": "type credentials\\x", "Cwd": REPO}), False, ""),
+    ("agy read_file notes", agy("read_file", {"AbsolutePath": P("docs/notes.md")}), False, ""),
+    ("agy write_to_file naming .env in its content",
+     agy("write_to_file", {"TargetFile": P("docs/notes.md"), "CodeContent": "see .env.local"}), False, ""),
+    ("codex Bash .env", codex("Bash", {"command": "cat .env.local"}), True, STORE),
+    ("codex Bash argv", codex("Bash", {"command": ["bash", "-lc", "cat ~/.npmrc"]}), True, STORE),
+    ("codex apply_patch .mcp.json", codex("apply_patch", {"command": PATCH % ("Update", ".mcp.json")}),
+     True, "protected file"),
+    ("codex apply_patch adds .env", codex("apply_patch", {"command": PATCH % ("Add", "apps/web/.env.local")}),
+     True, "protected file"),
+    ("codex Bash git status", codex("Bash", {"command": "git status"}), False, ""),
+    ("codex apply_patch src", codex("apply_patch", {"command": PATCH % ("Update", "src/app.py")}), False, ""),
+]
+
 # Payloads the guard cannot read: each is refused, since a call it cannot read is a call it did not check. Red before
 # T1 (part 10.3): "malformed payload 'not json': wanted rc=2 'could not read', got rc=0".
 MALFORMED = ["", "not json", "[]", "\xff\xfe", json.dumps({"tool_input": {}}),
@@ -964,12 +1013,14 @@ def stdin_of(raw, encoding="utf-8"):
     return io.TextIOWrapper(io.BytesIO(raw.encode("utf-8")), encoding=encoding)
 
 
-def run_inproc(raw, env_extra=None, guard=GUARD, argv=()):
+def run_inproc(raw, env_extra=None, guard=GUARD, argv=(), out=None):
     saved_env = dict(os.environ)
     os.environ.update(FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO, **LOCALE)
     os.environ.update(env_extra or {})
-    old_in, old_err = sys.stdin, sys.stderr
+    old_in, old_err, old_out = sys.stdin, sys.stderr, sys.stdout
     sys.stdin, sys.stderr = stdin_of(raw, os.environ["PYTHONIOENCODING"]), io.StringIO()
+    if out is not None:
+        sys.stdout = io.StringIO()
     rc = 0
     try:
         # One module per file and project: the project is read when the module loads.
@@ -990,15 +1041,18 @@ def run_inproc(raw, env_extra=None, guard=GUARD, argv=()):
         rc = 1
     finally:
         err = sys.stderr.getvalue()
-        sys.stdin, sys.stderr = old_in, old_err
+        if out is not None:
+            out.append(sys.stdout.getvalue())
+        sys.stdin, sys.stderr, sys.stdout = old_in, old_err, old_out
         os.environ.clear()
         os.environ.update(saved_env)
     return rc, err
 
 
-def run_payload(raw, env_extra=None, guard=GUARD, argv=()):
+def run_payload(raw, env_extra=None, guard=GUARD, argv=(), out=None):
+    """(exit code, stderr); `out`, a list, gets stdout, where agy reads a hook's decision."""
     if INPROC:
-        return run_inproc(raw, env_extra, guard, argv)
+        return run_inproc(raw, env_extra, guard, argv, out)
     env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO, **LOCALE)
     env.update(env_extra or {})
     # Claude Code gives the hook 10 s (the project's entry); a guard that runs out of time does
@@ -1008,6 +1062,8 @@ def run_payload(raw, env_extra=None, guard=GUARD, argv=()):
                            env=env, timeout=20)
     except subprocess.TimeoutExpired:
         return 124, "guard_tool_use: timed out after 20 s"
+    if out is not None:
+        out.append(r.stdout.decode("utf-8", "replace"))
     return r.returncode, r.stderr.decode("utf-8", "replace")
 
 
@@ -1109,6 +1165,28 @@ def check(case):
         if rc != 2 or "could not read" not in err:
             return "malformed payload %r: wanted rc=2 'could not read', got rc=%s %s" % (case[1][:40], rc, err.strip()[:90])
         return bad_message(err)
+    elif kind == "harness":
+        _, label, payload, refused, why = case
+        out = []
+        # agy sets no CLAUDE_PROJECT_DIR and starts a hook in the folder of its hooks.json: the project is the
+        # payload's workspace.
+        project = "" if "toolCall" in payload else payload.get("cwd") or REPO
+        rc, err = run_payload(json.dumps(payload), {"CLAUDE_PROJECT_DIR": project}, out=out)
+        if "toolCall" in payload:
+            try:
+                said = json.loads(out[0]) if out[0].strip() else {}
+            except ValueError:
+                said = {"unparsed": out[0][:60]}
+            decision, reason = said.get("decision"), str(said.get("reason", ""))
+            got = (rc == 2 and decision == "deny" and why.lower() in reason.lower()) if refused \
+                else (rc == 0 and decision is None)
+            if not got:
+                return "%s: wanted %s, got rc=%s stdout %r (%s)" % (
+                    label, "rc=2 deny %r" % why if refused else "rc=0 and no decision", rc, out[0][:80], err.strip()[16:80])
+            return bad_message(reason) if refused else None
+        if rc != (2 if refused else 0) or why.lower() not in err.lower():
+            return "%s: wanted rc=%s %r, got rc=%s %s" % (label, 2 if refused else 0, why, rc, err.strip()[16:90])
+        return bad_message(err) if refused else None
     elif kind == "well-formed":
         rc, err = run_payload(case[1])
         if rc != 0:
@@ -1163,6 +1241,7 @@ def main():
              + [("says",) + c for c in SAYS]
              + [("project",) + c for c in PROJECT_CASES] + [("file",) + c for c in file_cases]
              + [("malformed", m) for m in MALFORMED] + [("well-formed", m) for m in WELL_FORMED]
+             + [("harness",) + c for c in HARNESS_CASES]
              + [("config",) + c for c in CONFIG_CASES] + [("load-crash",)]
              + [("log-unwritable",), ("bypass-env",), ("alert-log",)])
     # test_guard_mutants.py only needs to know that a weakened guard fails at least one case,
