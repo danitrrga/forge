@@ -20,7 +20,6 @@ not need a remote.)
 import argparse
 import os
 import secrets
-import shutil
 import stat
 import subprocess
 import sys
@@ -37,24 +36,95 @@ def say(msg):
     print(msg, file=sys.stderr)
 
 
+def clean_env():
+    """The environment without any GIT_* variable: GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like would
+    point a git call at some other repository (once, the source's own)."""
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+
+
 def git(*args, cwd=None):
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=clean_env())
     return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
+def is_link(path):
+    """A symlink or a Windows junction (both are reparse points); never follows it."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def _unlink_link(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        os.rmdir(path)  # a directory symlink or junction on Windows; removes the link, not its target
+
+
+def _writable(path, is_dir):
+    try:
+        os.chmod(path, (os.lstat(path).st_mode | stat.S_IWRITE | stat.S_IREAD | (stat.S_IEXEC if is_dir else 0)) & 0o7777)
+    except OSError:
+        pass
+
+
 def force_remove(path):
-    """rmtree that also deletes read-only files (git's object files are read-only on Windows)."""
-    def onerror(func, p, _exc):
-        os.chmod(p, stat.S_IWRITE)
-        func(p)
-    shutil.rmtree(path, onerror=onerror)
+    """Delete a tree without ever following a link (one inside it is removed as a link), making read-only
+    files and directories writable on the way (git's objects are read-only; a 0555 directory cannot be emptied)."""
+    if is_link(path):
+        _unlink_link(path)
+        return
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode):
+        _writable(path, True)
+        for name in os.listdir(path):
+            force_remove(os.path.join(path, name))
+        os.rmdir(path)
+        return
+    try:
+        os.unlink(path)
+    except PermissionError:
+        _writable(os.path.dirname(path), True)
+        _writable(path, False)
+        os.unlink(path)
+
+
+def clone_problem(path):
+    """Why `path` is not a clone this script made, or None. Not a link, its .git not a link, the marker a plain file."""
+    if is_link(path):
+        return "it is a link"
+    if not os.path.isdir(path):
+        return "no such directory"
+    dotgit = os.path.join(path, ".git")
+    if is_link(dotgit) or not os.path.isdir(dotgit):
+        return "its .git is missing or a link"
+    marker = os.path.join(dotgit, MARKER)
+    try:
+        if not stat.S_ISREG(os.lstat(marker).st_mode) or is_link(marker):
+            return "its marker is not a plain file"
+    except OSError:
+        return "no .git/%s" % MARKER
+    return None
 
 
 def is_clone(path):
-    return os.path.isfile(os.path.join(path, ".git", MARKER))
+    return clone_problem(path) is None
+
+
+def remove_all_remotes(repo):
+    """Remove every remote of `repo`; returns the names that are still there."""
+    code, names, _ = git("remote", cwd=repo)
+    for name in names.split():
+        git("remote", "remove", name, cwd=repo)
+    return git("remote", cwd=repo)[1].split()
 
 
 def create(ref, repo, root):
+    if repo and not os.path.isdir(repo):
+        say("not a directory: %s" % repo)
+        return 1
     code, top, err = git("rev-parse", "--show-toplevel", cwd=repo or ".")
     if code:
         say("not a git repository: %s" % (repo or os.getcwd()))
@@ -67,26 +137,25 @@ def create(ref, repo, root):
     os.makedirs(root, exist_ok=True)
     dest = os.path.join(root, "%s-%s-%s" % (os.path.basename(top), sha[:12], secrets.token_hex(3)))
     try:
-        code, _, err = git("clone", "--quiet", "--no-checkout", "--no-tags", top, dest)
+        # --no-local: objects travel through the transport, so none is hardlinked to the source and no alternates
+        # file is copied (overwriting a hardlinked object once broke the source's own fsck).
+        code, _, err = git("clone", "--quiet", "--no-local", "--no-checkout", "--no-tags", top, dest)
         if code:
             say("clone failed: " + err)
             return 1
-        # A ref that exists only as a remote-tracking ref of the source is not cloned: fetch it from the
-        # source's path (not a remote, so nothing is left configured).
+        # Tags, remote-tracking refs and a detached HEAD are not cloned; fetch them from the source's path (not a
+        # remote, so nothing stays configured) so that a commit only they reach still resolves.
+        git("fetch", "--quiet", "--no-tags", top, "+refs/tags/*:refs/tags/*", "+refs/remotes/*:refs/remotes/src/*",
+            "HEAD", cwd=dest)
         if git("cat-file", "-e", sha + "^{commit}", cwd=dest)[0]:
-            git("fetch", "--quiet", "--no-tags", top, "+refs/remotes/*:refs/remotes/src/*", cwd=dest)
+            git("fetch", "--quiet", "--no-tags", top, sha, cwd=dest)
         if git("cat-file", "-e", sha + "^{commit}", cwd=dest)[0]:
-            say("commit %s of %r is not reachable from a branch or remote-tracking ref of %s" % (sha[:12], ref, top))
+            say("commit %s of %r could not be copied from %s" % (sha[:12], ref, top))
             force_remove(dest)
             return 1
-        code, _, err = git("remote", "remove", "origin", cwd=dest)
-        if code:
-            say("could not remove origin: " + err)
-            force_remove(dest)
-            return 1
-        code, remotes, _ = git("remote", cwd=dest)
-        if code or remotes:
-            say("the clone still has a remote (%s); refusing to hand it out" % remotes.replace("\n", ", "))
+        left = remove_all_remotes(dest)
+        if left:
+            say("the clone still has a remote (%s); refusing to hand it out" % ", ".join(left))
             force_remove(dest)
             return 1
         code, _, err = git("checkout", "--quiet", "--detach", sha, cwd=dest)
@@ -97,7 +166,7 @@ def create(ref, repo, root):
         with open(os.path.join(dest, ".git", MARKER), "w", encoding="utf-8") as f:
             f.write("source %s\nref %s\nsha %s\n" % (top, ref, sha))
     except BaseException:
-        if os.path.isdir(dest):
+        if os.path.lexists(dest):
             force_remove(dest)
         raise
     say("cloned %s at %s (%s), no remote" % (top, ref, sha[:12]))
@@ -107,12 +176,18 @@ def create(ref, repo, root):
 
 def cleanup(paths, all_, root):
     if all_:
+        if paths:
+            say("cleanup --all takes no PATH (got %s); nothing deleted" % ", ".join(paths))
+            return 1
         root = os.path.abspath(root or default_root())
+        if is_link(root):
+            say("refused %s: --root is a link; nothing deleted" % root)
+            return 1
         found = []
         if os.path.isdir(root):
             for name in sorted(os.listdir(root)):
                 p = os.path.join(root, name)
-                if os.path.isdir(p) and is_clone(p):
+                if is_clone(p):
                     found.append(p)
         for p in found:
             force_remove(p)
@@ -125,11 +200,9 @@ def cleanup(paths, all_, root):
     bad = 0
     for p in paths:
         p = os.path.abspath(p)
-        if not os.path.isdir(p):
-            say("refused %s: no such directory" % p)
-            bad = 1
-        elif not is_clone(p):
-            say("refused %s: not a review clone (no .git/%s); nothing deleted" % (p, MARKER))
+        why = clone_problem(p)
+        if why:
+            say("refused %s: not a review clone (%s); nothing deleted" % (p, why))
             bad = 1
         else:
             force_remove(p)
