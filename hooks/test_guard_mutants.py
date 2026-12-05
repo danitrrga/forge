@@ -90,7 +90,8 @@ MUTANTS = {
     "K1: the key names dropped":
         ('    r"credentials\\.json", *SSH_KEYS, r"\\.pem\\b",\n', '    r"credentials\\.json", r"\\.pem\\b",\n'),
     "K1: the user CLI stores dropped":
-        ('    r"\\.config/gh/hosts\\.yml", r"\\.npmrc\\b", r"com\\.vercel\\.cli/auth\\.json",\n', ''),
+        ('    r"\\.config/gh/hosts\\.yml", r"\\.npmrc\\b", r"com\\.vercel\\.cli/(?:data/)?auth\\.json", r"github cli/hosts\\.yml",\n',
+         ''),
     "K1: Hindsight's store dropped":
         ('FORGE_CREDENTIALS, HINDSIGHT_STORE,\n', 'FORGE_CREDENTIALS,\n'),
     "K1: forge's credentials/ and config/secrets dropped":
@@ -103,11 +104,11 @@ MUTANTS = {
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + FORGE_RELATIVE_STORES + secrets'),
     "K1: .ssh and .aws as directories dropped":
-        ('FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,', 'FORGE_CONFIG_SECRETS, HOME_STORE_DIRS, HINDSIGHT_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,'),
     "K1: the home store directories dropped":
-        ('FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,', 'FORGE_CONFIG_SECRETS, STORE_DIRS, HINDSIGHT_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,'),
     "K1: ~/.hindsight's bare directories dropped":
-        ('FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,', 'FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS,'),
     "K1: the project's secret_paths not read":
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else [])'),
@@ -123,8 +124,8 @@ MUTANTS = {
          '        if hit:\n            return None if metadata(st, cmd) else hit\n'),
     # ---- K2: file tools
     "K2: the protected-path loop off":
-        ('                if any(re.search(pat, p) for p in spellings):\n                    return "protected_file"',
-         '                if False:\n                    return "protected_file"'),
+        ('            if any(re.search(pat, p) for p in spellings):\n                return "protected_file"',
+         '            if False:\n                return "protected_file"'),
     "K2: no cwd join (a relative path passes)":
         ('    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))', '    spellings = (path,)'),
     "K2: no realpath (a link into a store passes)":
@@ -199,6 +200,30 @@ MUTANTS = {
     # ---- the wiring
     "a crash in main exits 1 (the call runs)":
         ("        guard_main(args)\n    except Exception as e:\n", "        guard_main(args)\n    except ZeroDivisionError as e:\n"),
+    # ---- fail closed (part 10.3 T1): each turns a refusal of what the guard could not check into an allow
+    "an unreadable call is allowed (fail-closed trap off)":
+        ('    if call is None:\n        deny("the guard could not read this call', '    if call is None:\n        return\n        deny("'),
+    "a crash while the module loads exits 1 (no excepthook)":
+        ('    sys.excepthook = _crashed\n', '    pass\n'),
+    # ---- Windows (T2) and the other harnesses (T3)
+    "Windows: the PowerShell tool not guarded":
+        ('SHELL_TOOLS = {"Bash", "PowerShell", ', 'SHELL_TOOLS = {"Bash", '),
+    "Windows: the %APPDATA% store directories dropped":
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,'),
+    "Windows: harness_paths compared case- and separator-sensitively":
+        ('    path = norm(posixpath.normpath(norm(path)))\n    return any(path == h or path.startswith(h + "/") for h in map(norm, harness))',
+         '    path = os.path.normpath(path)\n    return any(path == h or path.startswith(h + os.sep) for h in harness)'),
+    "agy: a refusal not written on stdout":
+        ('    if FROM_AGY[0]:\n        sys.stdout.write(', '    if False:\n        sys.stdout.write('),
+    "agy: a refusal exits 0 (the decision alone)":
+        ('        sys.stdout.flush()\n    sys.stderr.write(line + "\\n")\n    sys.exit(2)',
+         '        sys.stdout.flush()\n        sys.exit(0)\n    sys.stderr.write(line + "\\n")\n    sys.exit(2)'),
+    "agy: a tool's path arguments not read":
+        ('    if tool.startswith(AGY):\n        values = [', '    if False:\n        values = ['),
+    "agy: the project taken from the hook's working folder, not the workspace":
+        ('        set_project(ws[0])\n', '        pass\n'),
+    "Codex: apply_patch's files not read":
+        ('    if tool == "apply_patch":\n', '    if False:\n'),
     "a broken config runs the core":
         ('        deny("guard config: %s. Every call is refused until it is fixed; instead of retrying, "\n'
          '             "fix that file in forge or ask the user." % e)',
