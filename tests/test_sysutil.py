@@ -25,14 +25,14 @@ import errno
 import ntpath
 import os
 import posixpath
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import sandbox  # noqa: E402
 from forge import sysutil  # noqa: E402
 
 FAILS = []
@@ -147,6 +147,7 @@ def t_pid_alive(tmp):
         code = child.poll()
         check(code is None, "pid_alive: the child still runs after it was asked about: got exit code %s" % code)
     finally:
+        sandbox.deliberate_kill("test_sysutil pid_alive: the sleeping child")
         child.kill()
         child.wait()
     check(not sysutil.pid_alive(child.pid), "pid_alive: an ended child is not alive")
@@ -161,6 +162,7 @@ def t_kill_tree(tmp):
     parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True, **sysutil.GROUP)
     grandchild = int(parent.stdout.readline())
     check(sysutil.pid_alive(grandchild), "kill_tree: the grandchild runs before the kill")
+    sandbox.deliberate_kill("test_sysutil kill_tree: the parent's tree")
     sysutil.kill_tree(parent.pid)
     parent.wait(10)
     deadline = time.monotonic() + 10
@@ -317,13 +319,12 @@ def t_rule_path(tmp):
 
 def main():
     for t in (t_lock, t_write, t_pid_alive, t_kill_tree, t_real_home, t_inside, t_private, t_symlink, t_interpreter, t_rule_path):
-        tmp = tempfile.mkdtemp(prefix="sysutil-")
+        tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)
         except Exception as e:
             check(False, "%s raised %s: %s" % (t.__name__, type(e).__name__, e))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+    sandbox.cleanup()
     check(LOOKED[0] > 30, "the checks looked at something")
     print("%d checks, %d FAIL" % (LOOKED[0], len(FAILS)))
     if FAILS:
