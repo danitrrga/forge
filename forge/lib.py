@@ -813,7 +813,7 @@ def exclude_site(ppath, entry):
     prefix = _git_out(ppath, "rev-parse", "--show-prefix")
     if not common or prefix is None:
         return None
-    return os.path.join(common, "info", "exclude"), "/" + prefix + entry
+    return os.path.normpath(os.path.join(common, "info", "exclude")), "/" + prefix + entry  # git prints C:/..., not C:\...
 
 
 def _exclude_entry(apply, ppath, entry):

@@ -30,6 +30,7 @@ os.makedirs(HOME)
 sandbox.set_home(HOME)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 from forge import lib, owned  # noqa: E402
+import privmode  # noqa: E402
 
 failures, n_checks = [], [0]
 FAKE_TOKEN = "fake-owned-token-9c1e-NOT-REAL"
@@ -106,7 +107,7 @@ check("the file is version 1 with one entry per path", doc.get("version") == 1 a
 got, warn = owned.previous(A)
 check("round trip: previous returns what record wrote", got == [perm1, perm2, env, hook, lnk] and warn == "", "%r %r" % (got, warn))
 check("a claim carries kind, at, sum, owner", set(perm1) == {"kind", "at", "sum", "owner"} and perm1["sum"] == owned.digest("Bash(ls:*)"), perm1)
-check("the registry file is private (0600)", os.stat(REGISTRY).st_mode & 0o777 == 0o600, oct(os.stat(REGISTRY).st_mode & 0o777))
+check("the registry file is private (0600)", privmode.is_private(REGISTRY), privmode.desc(REGISTRY))
 
 # no secret value in the file
 text = open(REGISTRY, encoding="utf-8").read()

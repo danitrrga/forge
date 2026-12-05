@@ -37,6 +37,7 @@ for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
 os.environ.update(sandbox.GIT_ENV)
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib, memory, owned  # noqa: E402
+import privmode  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 lib.may_write = lambda: (True, "")
@@ -125,10 +126,10 @@ check("C11: a rewrite re-claims the new document", "drift" in line and claims() 
 
 # a file whose mode is loose is corrected, and still claimed
 drop_registry()
-os.chmod(TARGET, 0o644)
+privmode.loosen(TARGET)
 line = run(APPLY)
 check("C11: a content-current file with a loose mode is corrected and claimed",
-      "mode corrected" in line and len(claims()) == 1 and (os.stat(TARGET).st_mode & 0o777) == 0o600, (line, claims()))
+      "mode corrected" in line and len(claims()) == 1 and privmode.is_private(TARGET), (line, claims()))
 
 # a dry-run over a changed file: nothing claimed
 drop_registry()
