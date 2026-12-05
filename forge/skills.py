@@ -945,6 +945,7 @@ def resolve_lists(prof, skill_keep, fn, extras=True):
       3. common plugins plugins every trimmed project keeps on, no exclude
       4. design         the file access of the projects that carry the design set; it runs after 1-2 so it sees the
                         skills_keep those wrote, not the one the file held"""
+    skill_keep = skill_keep or {}  # config/forge.json without the table
     d = copy.deepcopy(prof)
     notes = []
     rows = skill_keep.get("extras") or {}

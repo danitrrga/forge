@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """skills.resolve_lists: the layering of a project's lists (extras, common, common plugins, design), pinned.
 
-A refactor has no behaviour to see red: this test was written for the moved code and passes on it. The byte-identity of
-`forge sync` and of sync_skill_keep.py's dry-run against master (tests/test_sync_fixture.py --dump / --compare) is the proof
-that the layering did not change; this test pins it in one place. Its negative control is the last check: a table the
-layers must change, which would pass unchanged if resolve_lists returned its input."""
+A refactor has no behaviour to see red, so the cases below were written for the moved code and each was checked against a
+mutant of it (the commit message lists them, with the failure line each gave). That the layering did not change is
+shown by a differential run of the old script's functions against resolve_lists over 154 inputs and the real config
+(the review of the PR), by scripts/sync/test_sync_skill_keep.py (the script end to end, in a toy world) and by
+tests/test_profiles.py (profiles.resolve). tests/test_sync_fixture.py does not prove it: it never calls the resolver."""
 import copy
 import os
 import sys
@@ -22,12 +23,13 @@ def want(label, got, expected):
 
 TABLE = {
     "sets": {"web": ["w1", "w2"]},
-    "extras": {"ex.claude.json": ["@web", "own"], "excl.claude.json": ["own"]},
+    "extras": {"ex.claude.json": ["@web", "own"], "excl.claude.json": ["own"], "optx.claude.json": ["own"],
+               "dx.claude.json": ["design-taste"]},
     "common_skills": ["c1", "c2"],
     "common_plugins": ["p1"],
     "common_permissions": {"allow": ["Bash(a)", "Bash(b)"]},
     "common_env": {"K": "~/x", "OFF": "v"},
-    "common_opt_out": {"opt.claude.json": ["c2", "p1", "OFF"]},
+    "common_opt_out": {"opt.claude.json": ["c2", "p1", "OFF"], "optx.claude.json": ["c2", "OFF"]},
     "common_exclude": ["excl.claude.json"],
     "design_permissions": {"allow": ["Read(d)"], "additionalDirectories": ["/d"]},
 }
@@ -63,7 +65,8 @@ out, notes = run("opt.claude.json", {"skills_keep": ["mine", "c2"], "plugins_kee
 want("opt-out skills", out["skills_keep"], ["mine", "c1"])
 want("opt-out plugins", out["plugins_keep"], [])
 want("opt-out env", out["env"], {"Z": "1", "K": HOME_X})
-want("opt-out notes", notes[:2], ["skills_keep -['c2'] (COMMON_OPT_OUT)", "skills +['c1']"])
+want("opt-out notes", notes, ["skills_keep -['c2'] (COMMON_OPT_OUT)", "skills +['c1']", "perms +2", "env K",
+                              "env -OFF (COMMON_OPT_OUT)", "plugins_keep -['p1'] (COMMON_OPT_OUT)"])
 
 # extras: a full replace in sorted order, a @SET expanded, the common skills folded in; a project in common_exclude gets
 # neither the common skills nor the common permissions and env, but still the common plugins
@@ -79,11 +82,34 @@ want("excluded perms/env", ("permissions" in out, "env" in out), (False, False))
 out, _ = run("ex.claude.json", {"skills_keep": ["old"]}, extras=False)
 want("no extras", out["skills_keep"], ["old", "c1", "c2"])
 
-# the design set brings its file access, after the other layers have written skills_keep
+# the design set brings its file access, after the other layers have written skills_keep: here the extras row, not the
+# file, puts design-taste in the list
+out, notes = run("dx.claude.json", {"skills_keep": ["old"]})
+want("design (from extras) allow", out["permissions"]["allow"], ["Bash(a)", "Bash(b)", "Read(d)"])
+want("design (from extras) dirs", out["permissions"]["additionalDirectories"], ["/d"])
+want("design (from extras) notes", notes[-2:], ["design perms +1", "design dirs +['/d']"])
 out, notes = run("d.claude.json", {"skills_keep": ["design-taste"]})
 want("design allow", out["permissions"]["allow"], ["Bash(a)", "Bash(b)", "Read(d)"])
 want("design dirs", out["permissions"]["additionalDirectories"], ["/d"])
 want("design notes", notes[-2:], ["design perms +1", "design dirs +['/d']"])
+
+# extras only reorders: the file already holds the names, in its own order, so nothing is rewritten and the order stays
+held = ["w2", "own", "c2", "w1", "c1"]
+out, notes = run("ex.claude.json", {"skills_keep": list(held)})
+want("extras order kept", out["skills_keep"], held)
+want("extras no-op note", [n for n in notes if n.startswith("extras")], [])
+
+# the opt-out holds in the extras fold-in too: the file is already what the row and the common skills (less c2) give
+out, notes = run("optx.claude.json", {"skills_keep": ["own", "c1"]})
+want("extras opt-out skills", out["skills_keep"], ["own", "c1"])
+want("extras opt-out notes", notes, ["perms +2", "env K"])
+
+# no trimming, no skills_keep: a project with neither list gets neither, and plugins_keep: [] is no plugin trimming either
+out, _ = run("u.claude.json", {})
+want("untrimmed: no skills_keep", "skills_keep" in out, False)
+want("untrimmed: no plugins_keep", "plugins_keep" in out, False)
+out, _ = run("e.claude.json", {"plugins_keep": []})
+want("empty plugins_keep: no skills_keep", "skills_keep" in out, False)
 
 # a missing table is an empty table
 out, notes = run("bare.claude.json", {"skills_keep": ["a"]}, table={})
@@ -97,9 +123,11 @@ try:
 except ValueError as e:
     want("unknown set message", str(e), "config/forge.json skill_keep.extras[f] names @nope, which is not in skill_keep.sets")
 
-# negative control: an input the layers must change is seen to change
-out, _ = run("t.claude.json", {"skills_keep": ["mine"]})
-want("control: the layers change the list", out["skills_keep"] != ["mine"], True)
+# a skill_keep of None (config/forge.json without the table) is an empty table
+try:
+    want("skill_keep None", skills.resolve_lists({"skills_keep": ["a"]}, None, "x.claude.json"), ({"skills_keep": ["a"]}, []))
+except Exception as e:  # noqa: BLE001
+    failures.append("skill_keep None raised %s: %s" % (type(e).__name__, e))
 
 for f in failures:
     print("FAIL:", f)
