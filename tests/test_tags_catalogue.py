@@ -6,10 +6,15 @@
   (area:fwx-engine), forge/cli.py high (area:core);
 - area:gate is critical and holds the gate's own files: the rules it imports from fwx (core/tags, record, globs, trusted), the
   check runners (bin/forge, forge/testgroup.py), .coderabbit.yaml and .github/**;
-- a path no tag names is medium, prose is low, the hooks critical;
+- a path no tag names is medium, prose is low, the hooks critical, what steers the agents (CLAUDE.md, AGENTS.md, .claude/)
+  at least medium (area:agent-config, as fwx's default has), the modules that load secret values (mcp, launch, memory) critical;
+- everything the gate executes is area:gate: fwx's package __init__ files, a top-level module of plugins/fwx/lib (it would sit
+  on the gate's import path) and fwx's default catalogue;
 - every glob names at least one tracked file, so a renamed or missing folder cannot leave a tag that silently matches nothing
   (negative control: a planted glob naming no file must be reported).
 
+The agent-config, gate-import and secrets rows were seen failing first against the catalogue without them:
+  "FAIL CLAUDE.md steers the agents: want at least medium [area:agent-config], got low [area:docs]: CLAUDE.md is area:docs"
 Seen failing first, with section 3 of the design (proposal-tags-v2.md) copied as written:
   "FAIL forge/lib.py: want critical, got medium"
 """
@@ -31,12 +36,20 @@ def check(cond, label):
         FAILS.append(label)
 
 
-def unmatched_globs(catalogue, tracked, globs):
-    """`<glob>: matches no tracked file` for each glob of the catalogue that names no path of `tracked`."""
+# Globs that may match nothing today, each with why: a file that is ignored or not yet there, and must be classed if committed.
+ABSENT_OK = {"**/AGENTS.md": "CLAUDE.md is renamed AGENTS.md later",
+             "**/AGENTS.local.md": "CLAUDE.local.md is renamed later",
+             "**/CLAUDE.local.md": "ignored: private, classed if ever committed",
+             "**/.claude/**": "ignored in the engine (generated settings), classed if ever committed",
+             "plugins/fwx/lib/*": "no top-level file today: one there would sit on the gate's import path"}
+
+
+def unmatched_globs(catalogue, tracked, globs, absent_ok=ABSENT_OK):
+    """`<glob>: matches no tracked file` for each glob of the catalogue that names no path of `tracked`, but those of absent_ok."""
     out = []
     for name, t in sorted(catalogue["tags"].items()):
         for g in t["paths"]:
-            if not any(globs.matches(p, g, nocase=True) for p in tracked):
+            if g not in absent_ok and not any(globs.matches(p, g, nocase=True) for p in tracked):
                 out.append("%s (%s): matches no tracked file" % (g, name))
     return out
 
@@ -70,6 +83,15 @@ def main():
     want("forge/mcp.py", "critical", "area:secrets")
     want("plugins/fwx/agents/executor.md", "medium", "area:prompts")
     want("README.md", "low", "area:docs")
+    for p in ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md", "AGENTS.local.md", ".claude/settings.json", "examples/x/CLAUDE.md"):
+        got = tags.classify([p], catalogue)
+        check(tags.rank(got["severity"]) >= tags.rank("medium") and "area:agent-config" in got["tags"],
+              "%s steers the agents: want at least medium [area:agent-config], got %s" % (p, tags.line(got)))
+    for p in ("plugins/fwx/lib/fwx/__init__.py", "plugins/fwx/lib/fwx/core/__init__.py", "plugins/fwx/lib/shlex.py",
+              "plugins/fwx/data/tags.default.json"):
+        want(p, "critical", "area:gate")
+    want("forge/launch.py", "critical", "area:secrets")
+    want("forge/memory.py", "critical", "area:secrets")
     check(catalogue["unmatched"] == "medium", "unmatched is %s, want medium" % catalogue["unmatched"])
     got = tags.classify(["forge/render.py"], catalogue)
     check(got["severity"] == "medium" and got["tags"] == [], "a path no tag names: want medium [], got %s" % tags.line(got))
