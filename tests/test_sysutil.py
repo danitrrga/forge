@@ -285,6 +285,43 @@ def t_inside(tmp):
     check(not sysutil.is_inside(tmp, sub), "is_inside on the host: the parent is not inside the child")
 
 
+U = "S-1-5-21-1-2-3-1001"
+SDDL = [
+    # (security descriptor as SDDL, private for user U?)
+    ("O:%sD:P(A;;FA;;;%s)" % (U, U), True),
+    ("O:%sD:PAI(A;;FA;;;%s)(D;;FA;;;WD)" % (U, U), True),
+    ("O:%sD:P(A;;FA;;;%s)(XA;;FR;;;WD;(Member_of {SID(BA)}))" % (U, U), False),
+    ("O:%sD:P(A;;FA;;;%s)(OA;;FR;;;WD)" % (U, U), False),
+    ("O:%sD:P(A;;FA;;;%s)(ZA;;FR;;;WD;(x == 1))" % (U, U), False),
+    ("O:%sD:P(A;;FA;;;%s)(A;;FR;;;SY)" % (U, U), False),
+    ("O:BAD:P(A;;FA;;;%s)" % U, False),
+    ("D:P(A;;FA;;;%s)" % U, False),
+    ("O:%sD:" % U, False),
+    ("O:%sD:NO_ACCESS_CONTROL" % U, False),
+]
+
+
+def t_private_sddl(tmp):
+    for sddl, want in SDDL:
+        try:
+            got = sysutil._sddl_private(sddl, U)
+        except Exception as e:
+            got = type(e).__name__
+        check(got is want, "_sddl_private(%r): got %r, want %r" % (sddl, got, want))
+    if os.name == "nt":
+        path = os.path.join(tmp, "callback")
+        sysutil.write_atomic(path, "s\n", private=True)
+        sid = sysutil._win_user_sid()
+        sysutil._win_set_sddl(path, "O:%sD:P(A;;FA;;;%s)(XA;;FR;;;WD;(Member_of {SID(BA)}))" % (sid, sid))
+        check(not sysutil.is_private(path), "is_private on Windows: a callback ACE granting Everyone is not private")
+    else:
+        target = os.path.join(tmp, "real")
+        sysutil.write_atomic(target, "s\n", private=True)
+        link = os.path.join(tmp, "link")
+        os.symlink(target, link)
+        check(not sysutil.is_private(link), "is_private refuses a symbolic link, even to a private file")
+
+
 def t_private(tmp):
     path = os.path.join(tmp, "secret")
     with open(path, "w") as f:
@@ -404,7 +441,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)

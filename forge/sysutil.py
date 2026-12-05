@@ -26,6 +26,7 @@ import errno
 import ntpath
 import os
 import posixpath
+import re
 import secrets
 import shutil
 import subprocess
@@ -262,10 +263,14 @@ def _spelling(path, m, fold):
 
 
 def is_private(path):
-    """Whether only the user can read `path`."""
+    """Whether only the user can read `path`: not a symbolic link, owned by the user, and no access for anyone else (mode bits on
+    POSIX; on Windows every allowing ACE, the callback and object kinds included)."""
+    if os.path.islink(path):
+        return False
     if WINDOWS:
         return _win_only_user(path)
-    return (os.stat(path).st_mode & 0o077) == 0
+    st = os.lstat(path)
+    return st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0
 
 
 def make_private(path):
@@ -395,7 +400,7 @@ def _win_user_sid():
 
 
 def _win_dacl_sddl(path):
-    """The DACL of `path` as SDDL text (D:P(A;;FA;;;S-1-...)...)."""
+    """The owner and DACL of `path` as SDDL text (O:S-1-...D:P(A;;FA;;;S-1-...)...)."""
     adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
     adv.GetNamedSecurityInfoW.argtypes = (wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
                                           ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
@@ -403,12 +408,12 @@ def _win_dacl_sddl(path):
         ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_wchar_p), ctypes.c_void_p)
     k32.LocalFree.argtypes = (ctypes.c_void_p,)
     sd = ctypes.c_void_p()
-    rc = adv.GetNamedSecurityInfoW(path, 1, 4, None, None, None, None, ctypes.byref(sd))  # SE_FILE_OBJECT, DACL_SECURITY_INFORMATION
+    rc = adv.GetNamedSecurityInfoW(path, 1, 5, None, None, None, None, ctypes.byref(sd))  # SE_FILE_OBJECT, OWNER | DACL
     if rc:
         raise ctypes.WinError(rc)
     try:
         s = ctypes.c_wchar_p()
-        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4, ctypes.byref(s), None):
+        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 5, ctypes.byref(s), None):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             return s.value
@@ -419,12 +424,36 @@ def _win_dacl_sddl(path):
 
 
 def _win_only_user(path):
-    sddl = _win_dacl_sddl(path)
-    if not sddl.startswith("D:") or "(" not in sddl:
-        return False  # no DACL (everyone may read) or an empty one
-    user = _win_user_sid()
-    aces = [a.split(";") for a in sddl[sddl.index("("):].strip("()").split(")(")]
-    return all(a[0] != "A" or a[-1] == user for a in aces) and any(a[0] == "A" for a in aces)
+    return _sddl_private(_win_dacl_sddl(path), _win_user_sid())
+
+
+def _sddl_private(sddl, user):
+    """Whether a security descriptor in SDDL (owner and DACL) leaves `path` to `user` alone: the owner is `user`, and every ACE that
+    is not a deny (A, and the object and callback kinds OA, XA, ZA) is for `user`'s SID, at least one of them."""
+    owner = re.match(r"O:(S-[0-9-]+|[A-Z]{2})", sddl)
+    i = sddl.find("D:")
+    if not owner or owner.group(1) != user or i < 0:
+        return False
+    aces = [a.split(";") for a in _sddl_aces(sddl[i + 2:])]
+    allows = [a for a in aces if a[0] not in ("D", "OD", "XD")]
+    return bool(allows) and all(len(a) > 5 and a[5] == user for a in allows)
+
+
+def _sddl_aces(dacl):
+    """The ACE strings of an SDDL DACL (`P(A;;FA;;;S-1-...)(...)`), a callback ACE's own parentheses kept inside its string."""
+    out, depth, start = [], 0, 0
+    for i, c in enumerate(dacl):
+        if c == "(":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                out.append(dacl[start:i])
+        elif depth == 0 and c == ":":
+            break  # the next part (S: a SACL) begins
+    return out
 
 
 def _win_only_user_sddl():
