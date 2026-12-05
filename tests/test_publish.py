@@ -594,7 +594,7 @@ def allowlist_cases():
               "scripts/sync/test_sync_skill_keep.py", "scripts/sync/memory_doctor.py", "scripts/metrics/harness-metrics.mjs",
               "githooks/pre-commit", "githooks/commit-msg", "githooks/pre-push", "tests/sandbox.py",
               "tests/test_publish.py", "tests/test_sync_agent_config.py", ".gitignore", "CLAUDE.md", "README.md",
-              "scripts/sync/materialise_skills.py", "scripts/bench/skill_bench.py", "benchmarks/skill-bench/README.md",
+              "scripts/sync/materialise_skills.py", "scripts/bench/skill_bench.py", "scripts/dev/review_clone.py", "benchmarks/skill-bench/README.md",
               "config/forge.lock.json"]
     want("tracked and ignored by the allowlist, of the private paths", sorted(p for p in private if p in tracked and p not in ignored), [])
     want("tracked and not ignored, of the engine paths", sorted(p for p in public if p in tracked and p in ignored), [])

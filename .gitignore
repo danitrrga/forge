@@ -45,7 +45,7 @@
 !/hooks/test_read_injection_scanner.py
 !/hooks/test_read_injection_scanner.mjs
 
-# scripts/: the metrics, the maintenance scripts, the dev tools, and the sync generators with their tests.
+# scripts/: the metrics, the maintenance scripts, the dev tools (the review clone among them), and the sync generators with their tests.
 !/scripts/
 /scripts/*
 !/scripts/metrics/
@@ -55,8 +55,9 @@
 !/scripts/maintenance/
 !/scripts/dev/
 /scripts/sync/*
-# scripts/dev/: the phase's public tools one by one; gate.py, the merge gate, is the checkout owner's.
+# scripts/dev/: the public tools one by one; gate.py, the merge gate, is the checkout owner's.
 /scripts/dev/*
+!/scripts/dev/review_clone.py
 !/scripts/dev/dryrun_cmp.py
 !/scripts/dev/posix_calls.py
 !/scripts/dev/posix_baseline.txt
