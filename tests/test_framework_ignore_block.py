@@ -69,7 +69,7 @@ os.makedirs(HOME)
 os.makedirs(BIN)
 for tool in ("python3", "git"):
     os.symlink(shutil.which(tool), os.path.join(BIN, tool))
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 os.environ["PATH"] = BIN
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)

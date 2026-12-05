@@ -21,7 +21,7 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("agent-config-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 # Codex's own way to move ~/.codex; memory_doctor.py honoured it and the generator did not.
 CODEX_HOME = os.path.join(HOME, "codex-home")
 os.environ["CODEX_HOME"] = CODEX_HOME

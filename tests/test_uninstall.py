@@ -50,7 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 TOP = sandbox.mkdtemp("uninstall-test-")
-os.environ["HOME"] = os.path.join(TOP, "nohome")  # before the import: nothing here may see the real HOME
+sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
 sys.path.insert(0, sandbox.FORGE)
 from forge import owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
 

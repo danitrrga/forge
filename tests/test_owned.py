@@ -27,7 +27,7 @@ import sandbox  # noqa: E402
 top = sandbox.mkdtemp("owned-test-")
 HOME = os.path.join(top, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME
+sandbox.set_home(HOME)
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 from forge import lib, owned  # noqa: E402
 

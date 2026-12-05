@@ -15,6 +15,7 @@ Red before, tests/sandbox.py's bare_env on Windows (no USERPROFILE: Python canno
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -71,7 +72,38 @@ def main():
              "APPDATA": os.path.dirname(os.path.dirname(e["APPDATA"])),
              "LOCALAPPDATA": os.path.dirname(os.path.dirname(e["LOCALAPPDATA"]))}
     want("HOME in extra: the Windows home variables", {k: v for k, v in moved.items() if v != other}, {})
+    set_home_case(tmp)
     return report()
+
+
+# A suite that points this process at a toy home before importing forge sets HOME and the Windows profile variables together,
+# through sandbox.set_home: HOME alone leaves lib.HOME (expanduser, USERPROFILE on Windows) at the real profile there. Red before
+# (28 suites with `os.environ["HOME"] = ...` at module level):
+#   FAIL suites that set HOME alone at module level = ['tests/test_claude_md_excludes.py', 'tests/test_codex_harness.py', ...]
+HOME_ALONE = re.compile(r"""^os\.environ\[["']HOME["']\]\s*=""", re.M)
+
+
+def set_home_case(tmp):
+    files = subprocess.run(["git", "ls-files", "*test_*.py"], cwd=sandbox.FORGE, capture_output=True, text=True).stdout.split()
+    alone = []
+    for f in files:
+        with open(os.path.join(sandbox.FORGE, f), encoding="utf-8") as fh:
+            if HOME_ALONE.search(fh.read()):
+                alone.append(f)
+    want("tracked test files looked at (none is impossible)", bool(files), True)
+    want("suites that set HOME alone at module level", alone, [])
+    saved = {k: os.environ.get(k) for k in sandbox.PROFILE_VARS}
+    toy = os.path.join(tmp, "set-home")
+    try:
+        sandbox.set_home(toy)
+        want("set_home: expanduser('~')", norm(os.path.expanduser("~")), norm(toy))
+        want("set_home: APPDATA under the toy home", norm(os.environ["APPDATA"]).startswith(norm(toy)), True)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def report():

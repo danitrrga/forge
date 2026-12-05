@@ -31,7 +31,7 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("owned-hindsight-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: lib.STATE is computed there
+sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)

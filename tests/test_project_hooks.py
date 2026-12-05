@@ -58,7 +58,7 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("project-hooks-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)

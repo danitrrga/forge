@@ -60,7 +60,7 @@ os.makedirs(HOME)
 os.makedirs(BIN)
 for tool in ("python3", "git"):  # order 10: only the fake directory on PATH
     os.symlink(shutil.which(tool), os.path.join(BIN, tool))
-os.environ["HOME"] = HOME
+sandbox.set_home(HOME)
 os.environ["PATH"] = BIN
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)

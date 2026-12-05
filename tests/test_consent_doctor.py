@@ -43,7 +43,7 @@ REPO = sandbox.FORGE
 TOY = sandbox.mkdtemp("consent-doctor-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "FORGE_CONSENT"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
