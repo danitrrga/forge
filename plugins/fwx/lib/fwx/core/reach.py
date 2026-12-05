@@ -117,16 +117,20 @@ def fan_in(repo, files=None):
 
 
 def hook_commands(repo):
-    """([(event, command)] of the committed settings, or None when HEAD has no .claude/settings.json)."""
+    """([(event, command)] of the committed settings, or None when HEAD has no .claude/settings.json. ValueError when the file
+    is not JSON or its `hooks` is not an object: a broken file is not the same as no hooks."""
     r = _git(repo, "show", "HEAD:" + SETTINGS)
     if r.returncode:
         return None
     try:
-        hooks = json.loads(r.stdout).get("hooks") or {}
-    except (ValueError, AttributeError):
-        return []
+        data = json.loads(r.stdout)
+    except ValueError as e:
+        raise ValueError("%s at HEAD is not JSON (%s)" % (SETTINGS, e))
+    hooks = (data.get("hooks") if isinstance(data, dict) else None) or {}
+    if not isinstance(data, dict) or not isinstance(hooks, dict):
+        raise ValueError("%s at HEAD: hooks is not an object of events" % SETTINGS)
     out = []
-    for event, groups in (hooks.items() if isinstance(hooks, dict) else []):
+    for event, groups in hooks.items():
         for g in groups if isinstance(groups, list) else []:
             for h in (g.get("hooks") if isinstance(g, dict) else None) or []:
                 if isinstance(h, dict) and isinstance(h.get("command"), str):

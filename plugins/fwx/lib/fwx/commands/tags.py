@@ -13,7 +13,8 @@ core.record against the parcel of REF...<head>: it prints `record valid` or the 
 as the one marked comment (core.gh), and posts nothing for an invalid record. `audit` warns, one `WARN` line per file, where reach
 (core.reach: 10 or more non-test importers, high; named by a hook command of the committed .claude/settings.json, critical) is
 above the file's floor in the catalogue REF holds (HEAD when no --base and no default_branch); it changes nothing, ends with what
-it looked at, and exits 77 (NOT RUN, NOT ARMED) in a repository with no tracked Python file.
+it looked at (zero hook entries is NOT RUN, NOT ARMED: no hook was looked at), exits 1 when the committed settings are malformed,
+and 77 (NOT RUN, NOT ARMED) in a repository with no tracked Python file.
 
 Exit 0 done (a valid record), 1 the catalogue, the parcel or the record is wrong, 2 a bad option, git cannot say, or gh failed.
 """
@@ -143,7 +144,11 @@ def _record(opts, rest):
         print("cannot read the record %s: %s" % (path, e))
         return 1
     cfg, repo = _cfg(), config.repo_checkout(".")
-    head = opts.get("--head") or subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    asked = opts.get("--head") or "HEAD"
+    r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", asked + "^{commit}"], capture_output=True, text=True)
+    if r.returncode:
+        raise Usage("--head %s is not a commit here" % asked)
+    head = r.stdout.strip()
     p = _parcel(opts, cfg, repo, head)
     problems = record.record_problems(rec, p["severity"], head, _diff_files(repo, p["base"], head))
     if problems:
@@ -173,7 +178,11 @@ def _audit(opts):
         return 77
     catalogue, source = tags.load(repo, opts.get("--base") or cfg["project"].get("default_branch") or "HEAD")
     counts, resolved = reach.fan_in(repo, files)
-    commands = reach.hook_commands(repo)
+    try:
+        commands = reach.hook_commands(repo)
+    except ValueError as e:
+        sys.stderr.write("fwx tags audit: %s\n" % e)
+        return 1
     hooked = reach.hooked(commands or [], files)
     warns = 0
     for f in sorted(set(counts) | set(hooked)):
@@ -189,7 +198,12 @@ def _audit(opts):
             print("WARN %s: %s by %s; the catalogue says %s" % (f, want, why, has))
     print("catalogue: %s" % source)
     print("files: %d Python files, %d imports resolved, %d files with importers" % (len(pys), resolved, len(counts)))
-    print("hooks: %d entries%s" % (len(commands or []), " (no committed %s)" % reach.SETTINGS if commands is None else ""))
+    if commands is None:
+        print("hooks: 0 entries (no committed %s): NOT RUN, NOT ARMED" % reach.SETTINGS)
+    elif not commands:
+        print("hooks: 0 entries: NOT RUN, NOT ARMED (no hook command in %s)" % reach.SETTINGS)
+    else:
+        print("hooks: %d entries" % len(commands))
     print("warnings: %d" % warns)
     return 0
 

@@ -56,7 +56,7 @@ helpers.git(repo, "commit", "-qm", "hooks")
 r = helpers.fwx(repo, "tags", "check", "--base", "master", "--json")
 got = json.loads(r.stdout) if r.returncode == 0 else r.stderr
 s.eq("tags check --json: severity, tags, source", (got.get("severity"), got.get("tags"), got.get("source")) if isinstance(got, dict) else got,
-     ("critical", ["area:docs", "area:hooks"], "default"))
+     ("critical", ["area:agent-config", "area:docs", "area:hooks"], "default"))
 phase = helpers.mkdtemp("fwx-phase-")
 helpers.write(phase, "12.1-x/plan.md", "---\n" + json.dumps({"tasks": [{"id": "T1", "ui": True}]}) + "\n---\n")
 helpers.git(repo, "reset", "-q", "--hard", "HEAD~1")
@@ -151,5 +151,14 @@ def not_armed(path, key=None, cwd=None):
 gh.pages = not_armed
 code, out, err = run_inproc("record", "--post", "--pr", "7", good, "--base", "master")
 s.eq("record --post without gh: NOT RUN, NOT ARMED, exit 2", (code, "NOT RUN, NOT ARMED" in err), (2, True))
+
+# fix round: --head is resolved before it is compared, so a short sha or a ref names the same head. Red on 13b669e:
+#   FAIL: record --check --head <short sha>: record valid: got (1, ['stale: the record is for 85ee4b8, the head is 85ee4b8']), want (0, ['record valid'])
+#   FAIL: record --check --head <no commit>: exit 2 naming it: got (1, True), want (2, True)
+short = head[:9]
+r = helpers.fwx(repo, "tags", "record", "--check", good, "--base", "master", "--head", short)
+s.eq("record --check --head <short sha>: record valid", first(r)[:2], (0, ["record valid"]))
+r = helpers.fwx(repo, "tags", "record", "--check", good, "--base", "master", "--head", "nosuch-ref")
+s.eq("record --check --head <no commit>: exit 2 naming it", (r.returncode, "nosuch-ref" in r.stderr), (2, True))
 
 s.done()

@@ -106,4 +106,26 @@ if os.path.isfile(os.path.join(forge, "forge", "lib.py")):
     s.ok("forge without forge/lib.py's line: the audit names forge/lib.py", any(w.startswith("WARN forge/lib.py:") for w in warns),
          "%d %r" % (code, warns[:5]))
 
+# fix round: zero hook entries is NOT RUN, NOT ARMED (rule 4), and a malformed settings.json is reported, never read as zero.
+# Red on 13b669e:
+#   FAIL: no committed settings: the hooks line says NOT RUN, NOT ARMED: WARN pkg/core.py: ... hooks: 0 entries (no committed .claude/settings.json) ...
+#   FAIL: a malformed .claude/settings.json is reported, exit 1: got (0, False), want (1, True)
+#   FAIL: hooks that are not an object are reported, exit 1: got (0, False), want (1, True)
+code, warns, out, err = audit(fixture(10))
+s.ok("no committed settings: the hooks line says NOT RUN, NOT ARMED",
+     any(l.startswith("hooks: 0 entries (no committed .claude/settings.json)") and "NOT RUN, NOT ARMED" in l for l in out.splitlines()), out)
+repo = fixture(1, extra={".claude/settings.json": json.dumps({"permissions": {}})})
+code, warns, out, err = audit(repo)
+s.ok("settings without hooks: hooks: 0 entries, NOT RUN, NOT ARMED",
+     any(l.startswith("hooks: 0 entries") and "NOT RUN, NOT ARMED" in l for l in out.splitlines()), out)
+repo = fixture(1, extra={".claude/settings.json": "{not json"})
+code, warns, out, err = audit(repo)
+s.eq("a malformed .claude/settings.json is reported, exit 1", (code, ".claude/settings.json" in err and "not JSON" in err), (1, True))
+repo = fixture(1, extra={".claude/settings.json": json.dumps({"hooks": ["not", "an", "object"]})})
+code, warns, out, err = audit(repo)
+s.eq("hooks that are not an object are reported, exit 1", (code, "hooks" in err), (1, True))
+code, warns, out, err = audit(fixture(1, extra={"tools/guard.sh": "x\n", ".claude/settings.json": json.dumps(SETTINGS)}))
+s.ok("with hook entries the hooks line has no NOT RUN (control)",
+     any(l.startswith("hooks: 1 entries") and "NOT RUN" not in l for l in out.splitlines()), out)
+
 s.done()
