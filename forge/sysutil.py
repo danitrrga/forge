@@ -244,9 +244,10 @@ def real_home():
 def is_inside(path, root, pathmod=None):
     """Whether `path` is `root` or under it, by whole components, both sides compared in canonical() form. With no `pathmod` both are
     resolved on this host first; with one (ntpath or posixpath) they are compared as written, under that system's rules. ValueError
-    for a Windows path naming an alternate data stream (`file:stream`): no answer is safe for it."""
+    for a Windows path naming an alternate data stream (`file:stream`) on either side, wherever it sits: no answer is safe for it."""
     m = pathmod or os.path
     if pathmod is None:
+        canonical(path), canonical(root)  # a stream raises here: on Windows realpath turns `C:\\a:ads` into `a:ads`
         path, root = os.path.realpath(path), os.path.realpath(root)
     p, r = canonical(path, pathmod), canonical(root, pathmod)
     return p == r or p.startswith(r if r.endswith(m.sep) else r + m.sep)

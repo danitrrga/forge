@@ -365,6 +365,34 @@ def t_spellings(tmp):
     check(looked > 1000, "the spelling table looked at %d pairs" % looked)
 
 
+# A path naming an alternate data stream raises wherever the stream sits: inside the root, on the root itself, on an ancestor, on a
+# sibling or outside. Checked with ntpath and, on Windows, on the host too (os.path.realpath turns `C:\\a:ads` into `a:ads` there).
+STREAMS = [
+    ("C:\\a\\x:ads", "C:\\a"),
+    ("C:\\a:ads", "C:\\a"),
+    ("C:\\a:ads:$DATA", "C:\\a"),
+    ("C:\\b:x", "C:\\a"),
+    ("C:\\:x", "C:\\a\\b"),
+    ("D:\\b:x", "C:\\a"),
+    ("C:\\a\\x", "C:\\a:ads"),
+    ("C:\\a\\x", "C:\\b:x"),
+    ("\\\\srv\\share\\a:x", "\\\\srv\\share\\a"),
+]
+
+
+def t_streams(tmp):
+    for path, root in STREAMS:
+        for mod in (ntpath, None) if os.name == "nt" else (ntpath,):
+            try:
+                got = sysutil.is_inside(path, root, pathmod=mod)
+            except ValueError:
+                got = ValueError
+            except Exception as e:
+                got = "%s: %s" % (type(e).__name__, e)
+            check(got is ValueError, "is_inside(%r, %r) on %s raises for a stream: got %r"
+                  % (path, root, mod.__name__ if mod else "the host", got))
+
+
 def t_inside(tmp):
     for path, root, mod, want in INSIDE:
         try:
@@ -550,7 +578,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)
