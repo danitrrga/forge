@@ -150,17 +150,35 @@ def real_home():
 
 def is_inside(path, root, pathmod=None):
     """Whether `path` is `root` or under it, by whole components. With no `pathmod` both are resolved on this host first; with one
-    (ntpath or posixpath) they are compared as written, under that system's rules."""
+    (ntpath or posixpath) they are compared as written, under that system's rules. Both sides are brought to one spelling first:
+    on Windows `\\\\?\\` and `\\\\?\\UNC\\` dropped, trailing dots and spaces of each name dropped (Windows does), case folded; on
+    macOS case folded (APFS is case-blind by default). ValueError for a Windows path naming an alternate data stream (`file:stream`):
+    no answer is safe for it."""
     m = pathmod or os.path
     if pathmod is None:
         path, root = os.path.realpath(path), os.path.realpath(root)
-    p, r = m.normcase(m.normpath(path)), m.normcase(m.normpath(root))
-    if m.splitdrive(p)[0] != m.splitdrive(r)[0]:
-        return False
-    try:
-        return m.commonpath((p, r)) == r
-    except ValueError:
-        return False
+    fold = m is ntpath or (pathmod is None and sys.platform == "darwin")
+    p, r = _spelling(path, m, fold), _spelling(root, m, fold)
+    if p == r:
+        return True
+    return p.startswith(r if r.endswith(m.sep) else r + m.sep)
+
+
+def _spelling(path, m, fold):
+    if m is ntpath:
+        p = path.replace("/", "\\")
+        if p.startswith("\\\\?\\UNC\\"):
+            p = "\\\\" + p[8:]
+        elif p.startswith(("\\\\?\\", "\\\\.\\")):
+            p = p[4:]
+        drive, tail = ntpath.splitdrive(p)
+        if ":" in tail:
+            raise ValueError("%r names an alternate data stream" % path)
+        tail = "\\".join(s if s in (".", "..") else s.rstrip(" .") for s in tail.split("\\"))
+        p = ntpath.normpath(drive + tail)
+    else:
+        p = posixpath.normpath(path)
+    return p.casefold() if fold else p
 
 
 def is_private(path):

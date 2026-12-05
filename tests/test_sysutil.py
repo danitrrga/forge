@@ -204,6 +204,23 @@ INSIDE = [
     ("D:\\x", "C:\\a", ntpath, False),
     ("D:\\a\\x", "C:\\a", ntpath, False),
     ("\\\\srv\\share\\x", "C:\\a", ntpath, False),
+    # the spellings Windows resolves to the same file (security review of 10.2): each was False while the path is inside
+    ("\\\\?\\C:\\a\\credentials\\secret.txt", "C:\\a\\credentials", ntpath, True),
+    ("C:\\a\\credentials\\secret.txt", "\\\\?\\C:\\a\\credentials", ntpath, True),
+    ("C:\\a\\credentials \\new.txt", "C:\\a\\credentials", ntpath, True),
+    ("C:\\a.\\b", "C:\\a", ntpath, True),
+    ("C:\\a. .\\b", "C:\\a", ntpath, True),
+    ("\\\\SRV\\Share\\a", "\\\\srv\\share", ntpath, True),
+    ("\\\\?\\UNC\\srv\\share\\a", "\\\\srv\\share", ntpath, True),
+    ("\\\\srv\\share", "\\\\srv\\share", ntpath, True),
+    ("\\\\srv\\other\\a", "\\\\srv\\share", ntpath, False),
+    ("C:\\a\\..\\b", "C:\\a", ntpath, False),
+    ("C:\\", "C:\\", ntpath, True),
+    ("C:\\x", "C:\\", ntpath, True),
+    # an alternate data stream (`file:stream`) is refused, whichever side carries it
+    ("C:\\a:ads", "C:\\a", ntpath, ValueError),
+    ("C:\\a\\x:ads", "C:\\a", ntpath, ValueError),
+    ("C:\\a\\x", "C:\\a:ads", ntpath, ValueError),
 ]
 
 
@@ -212,8 +229,10 @@ def t_inside(tmp):
         try:
             got = sysutil.is_inside(path, root, pathmod=mod)
         except Exception as e:
-            check(False, "is_inside raised for %s under %s: %s: %s" % (path, root, type(e).__name__, e))
-            continue
+            got = type(e)
+            if want is not ValueError or got is not ValueError:
+                check(False, "is_inside raised for %s under %s: %s: %s" % (path, root, type(e).__name__, e))
+                continue
         check(got is want, "is_inside(%r, %r) on %s: got %r, want %r" % (path, root, mod.__name__, got, want))
     sub = os.path.join(tmp, "in", "x")
     os.makedirs(sub)
