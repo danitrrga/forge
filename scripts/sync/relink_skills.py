@@ -8,7 +8,7 @@ Mirrors (links):  ~/.claude/skills   (Claude Code)
 
 Non-destructive & idempotent: only CREATES / REPOINTS symlinks and PRUNES
 dangling ones. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
-from `forge skills`, `forge init` and `forge update`. Run manually after adding a skill:  python relink_skills.py
+from `forge skills`, `forge init` and `forge update`. Run manually after adding a skill:  python relink_skills.py --apply (without --apply it only says what it would do)
 
 Project-dependent technical skills do NOT live here — they belong in the
 consuming project's .claude/skills (e.g. Tauri skills -> an-app/.claude/skills).
@@ -30,55 +30,20 @@ TARGETS = [
 ]
 CODEX_TARGET = TARGETS[1]  # only while integrations.codex is on in config/forge.json
 
-def skip_names():
-    """Skill directory names in config/forge.json `relink_skip`: kept in skills/
-    without mirroring into global skill dirs (for example, skills already supplied
-    by an installed plugin)."""
-    raw = lib.settings().get("relink_skip")
-    return {n for n in raw if isinstance(n, str)} if isinstance(raw, list) else set()
-
-
 def skill_names():
-    skip = skip_names()
     return [
         d for d in os.listdir(SRC)
         if os.path.isdir(os.path.join(SRC, d))
         and not d.startswith("_") and not d.startswith(".")
-        and d not in skip
     ]
 
 
-def ensure_memory_link():
-    """Native Claude memory is DISABLED: project memory now comes from
-    Hindsight or the project's claude-mem-lite store, not an in-repo
-    file-per-fact store or the Obsidian Vault.
-    So each SessionStart removes the `memory` symlink under forge's own key,
-    ~/.claude/projects/<forge-key>/memory, when it points at forge/memories: a leftover of the
-    layout from before a project split, which bound curated memories/ files to the
-    harness's native recall. Only that link goes, never its target; a real directory there
-    (which the harness may create) is left untouched."""
-    key = ROOT.replace("/", "-")
-    link = os.path.join(HOME, ".claude", "projects", key, "memory")
-    target = os.path.join(ROOT, "memories")
-    try:
-        # Only remove our own symlink into <root>/memories — never the target dir itself.
-        if os.path.islink(link):
-            if os.path.realpath(link) == os.path.realpath(target):
-                lib.unlink(link)
-                print("relink_skills: native memory unlinked (disabled — see CLAUDE.md)")
-            return
-    except Exception as e:
-        print("relink_skills: memory unlink failed: %s" % e)
-
-
 def main():
-    # Applies unless --dry-run (forge sync without --apply); SessionStart runs it plain.
-    ctx = lib.context(sys.argv[1:], flag="--dry-run", invert=True)
+    # A dry-run until --apply, like every generator.
+    ctx = lib.context(sys.argv[1:])
     if not ctx.globals:
         return 0  # user-scope files; a SessionStart outside forge leaves them alone
     dry = not ctx.apply
-    if not dry:
-        ensure_memory_link()
     names = skill_names() if os.path.isdir(SRC) else []
     if not names:
         # A checkout with no skills/ (a stranger's, before it has any) or none in it: no mirror is

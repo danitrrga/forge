@@ -387,13 +387,13 @@ check("relink_skills, empty skills/: no mirror is made", not made, "created %r, 
 
 root, home = toy_root("relink-codex-off", {"codex": False}, RELINK)
 alpha(root)
-code, out = run_script(root, home, RELINK)
+code, out = run_script(root, home, RELINK, "--apply")
 check("relink_skills, codex off: ~/.claude/skills is linked and no $CODEX_HOME/skills is made",
       os.path.islink(os.path.join(home, ".claude", "skills", "alpha")) and not os.path.lexists(os.path.join(home, ".codex")),
       "exit %r, ~/.codex %s: %r" % (code, "exists" if os.path.lexists(os.path.join(home, ".codex")) else "absent", out))
 root, home = toy_root("relink-codex-on", {"codex": True}, RELINK)
 alpha(root)
-code, out = run_script(root, home, RELINK)
+code, out = run_script(root, home, RELINK, "--apply")
 check("control, relink_skills with codex on: both mirrors are linked",
       all(os.path.islink(os.path.join(home, m, "skills", "alpha")) for m in (".claude", ".codex")), "exit %r, %r" % (code, out))
 

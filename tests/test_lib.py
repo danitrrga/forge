@@ -44,6 +44,7 @@ steps CLAUDE_PROJECT_DIR [None, None, None, None]". With the flag-as-name guard 
 re-seen by mutation on when hook_scope folded into context."""
 import argparse
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -782,7 +783,9 @@ def record_cases(tmp):
     for line, shown in (
             ("  ~ other-app            copy:AGENT-SYSTEM.md, SKIP-agents-md(non-forge content):AGENTS.md", True),
             ("relink_skills: 86 skills | 0 linked, 0 pruned | BLOCKED(real dir in mirror): ~/.claude/skills/x", True),
-            ("relink_skills: memory unlink failed: [Errno 13] Permission denied", True),
+            # The native-memory unlink that printed this is deleted; its line is no longer one of ours. Seen failing on master
+            # (2bbcdb2): "FAIL cli.CHANGED shows 'relink_skills: memory unlink failed: ...' = True, want False".
+            ("relink_skills: memory unlink failed: [Errno 13] Permission denied", False),
             ("   ! any failure at all", True),
             ("  ! app                  ERROR: boom -- skipped, other projects unaffected", True),
             # sync_system_doc's only ERROR line starts with '!'; an ERROR anywhere else in a step's
@@ -1380,9 +1383,7 @@ def main():
     # for it, "context --apply from this checkout = ((True, None, True), 2, ''), want ((True, None,
     # True), 1, '')"; with the unknown-project exit moved after the refusal, "context --apply
     # --project nosuch from a copy = ((False, set(), False), 1, 'forge: ... is not the checkout ...'),
-    # want (('exit', 'forge: unknown project: nosuch'), 0, '')"; with `invert` ignored, "context,
-    # relink's inverted --dry-run, absent = ((False, None, True), 0, ''), want ((True, None, True), 1,
-    # '')"; with Ctx.wants() ignoring a None scope, "Ctx.wants = (True, False, False, False), want
+    # want (('exit', 'forge: unknown project: nosuch'), 0, '')"; with Ctx.wants() ignoring a None scope, "Ctx.wants = (True, False, False, False), want
     # (True, False, True, False)"; with context returning a plain tuple, "context returns a Ctx =
     # ('raised', 'AttributeError', \"'tuple' object has no attribute '_asdict'\"), want {'apply':
     # False, 'only': None, 'globals': True}" (re-seen when hook_scope folded into context).
@@ -1407,10 +1408,9 @@ def main():
     names(tmp)
     guard["context --apply from this checkout"] = (ctx_of(["--apply"]), ((True, None, True), 1, ""))
     guard["context --apply --project app"] = (ctx_of(["--apply", "--project", "app"]), ((True, {"app"}, False), 1, ""))
-    guard["context, relink's inverted --dry-run, absent"] = (ctx_of([], flag="--dry-run", invert=True),
-                                                             ((True, None, True), 1, ""))
-    guard["context, relink's inverted --dry-run, given"] = (ctx_of(["--dry-run"], flag="--dry-run", invert=True),
-                                                            ((False, None, True), 0, ""))
+    # lib.context has no `invert`: the one generator that applied unless --dry-run now applies on --apply like the rest.
+    # Seen failing on master (2bbcdb2): "may_write context takes no invert = 'invert', want 'no'"
+    guard["context takes no invert"] = (("invert" in inspect.signature(lib.context).parameters) and "invert" or "no", "no")
     wants = lambda ctx, name: ctx.wants(name)
     guard["Ctx.wants"] = ((wants(lib.Ctx(True, {"app"}, False), "app"), wants(lib.Ctx(True, {"app"}, False), "dev"),
                            wants(lib.Ctx(False, None, True), "dev"), wants(lib.Ctx(False, set(), False), "app")),

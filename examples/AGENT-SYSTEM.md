@@ -42,7 +42,7 @@ change), then with `--apply`, and restart the affected session.
 | Add or rotate a secret | `credentials/secrets.json` (git-ignored, the only place a real token lives; `config/secrets.json` links to it). The registry refers to it as `${VAR}` | `python3 bin/forge sync --apply --all` |
 | Keep a skill or a plugin in a project | add its name to the project's `skills_keep` or `plugins_keep` | `python3 bin/forge sync --apply NAME` |
 | Add a managed project | `python3 bin/forge new <path>`, which writes `config/projects/<name>.claude.json` | (`new` runs the sync for it) |
-| Add or edit a skill | `skills/<name>/SKILL.md` in forge; forge links it into `~/.claude/skills` | `python3 bin/forge sync --apply --all` |
+| Add or edit a skill | `skills/<name>/SKILL.md` in forge; `forge skills` links it into `~/.claude/skills` | `python3 bin/forge skills --apply` |
 | Add a skill to one project only | `<project>/.claude/skills/<name>/SKILL.md`. Claude Code reads it directly; for Codex forge mirrors it into `<project>/.agents/skills/<name>` | `python3 bin/forge sync --apply NAME` |
 | Add a hook for every session | a row in `user_hooks` in `config/forge.json` (forge writes `~/.claude/settings.json`, and `~/.codex/hooks.json` for a row that lists `codex` while `codex_harness` is true) | `python3 bin/forge sync --apply --all` |
 | Add a hook for one project | the project's own `.claude/settings.json`, which forge never touches; use an absolute path and the interpreter for the file (`python3`, `node`, `bash`) | restart the session |
