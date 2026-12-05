@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of two revisions, compared byte for byte.
+
+    dryrun_cmp.py --base REV [--head REV]     exit 0 identical, 1 different (the diff is printed), 2 a revision could not run
+    dryrun_cmp.py --self-test                 the comparison can fail: HEAD against itself is identical, and HEAD against a copy
+                                              with one character changed in a generated line is not
+
+Each revision's tracked tree (`git archive`) is unpacked at the same path, so no path in the output differs between them, into
+one toy world built from this checkout's tests/sandbox.py and tests/fixtures/config: the fixture projects under the world, a toy
+HOME, an environment built from nothing and, where `unshare -rn` works, no network. Nothing of this machine is read but the two
+trees. A part of the Windows and macOS phase that must not change Linux output keeps this at exit 0; one that changes it on purpose
+names each changed line in its pull request.
+"""
+import argparse
+import difflib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import sandbox  # noqa: E402
+
+STEPS = (("forge sync", ["sync"]), ("forge skills", ["skills"]))
+# The plant of --self-test: one character of a generated line of `forge sync` (the matcher of the read scanner's hook row,
+# which the dry-run prints as `[Read]`).
+PLANT = (os.path.join("forge", "hooks.py"), '"hooks/read-injection-scanner.js", "Read",', '"hooks/read-injection-scanner.js", "Reaf",')
+
+
+def unpack(rev, dst):
+    """The tracked tree of `rev` at dst, which is emptied first."""
+    if os.path.exists(dst):
+        sandbox.rmtree(dst)
+    os.makedirs(dst)
+    r = subprocess.run(["git", "-C", ROOT, "archive", "--format=tar", rev], capture_output=True, env=dict(os.environ, **sandbox.GIT_ENV))
+    if r.returncode:
+        raise SystemExit("dryrun_cmp: git archive %s failed: %s" % (rev, r.stderr.decode(errors="replace").strip()))
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as t:
+        t.extractall(dst, filter="tar") if hasattr(tarfile, "data_filter") else t.extractall(dst)
+
+
+def world(top, rev, plant=False):
+    """The toy world at `top` around `rev`'s engine: returns (engine dir, environment)."""
+    if os.path.exists(top):
+        sandbox.rmtree(top)
+    engine, home, projects, tmp = (os.path.join(top, n) for n in ("forge", "home", "projects", "tmp"))
+    unpack(rev, engine)
+    for d in (home, projects, tmp):
+        os.makedirs(d)
+    sandbox.seed(engine)  # this checkout's fixtures: the same world for both revisions
+    pdir = os.path.join(engine, "config", "projects")
+    for name in sorted(os.listdir(pdir)):
+        p = os.path.join(pdir, name)
+        with open(p, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data.get("project_path"), str):
+            data["project_path"] = os.path.join(projects, os.path.basename(data["project_path"]))
+            os.makedirs(data["project_path"], exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+                fh.write("\n")
+    skill = os.path.join(engine, "skills", "toy-common")
+    os.makedirs(skill)
+    with open(os.path.join(skill, "SKILL.md"), "w", encoding="utf-8") as fh:
+        fh.write("---\nname: toy-common\ndescription: stub\n---\n")
+    # A toy secret store (never the real one): without it the generator stops before every project.
+    os.makedirs(os.path.join(engine, "credentials"))
+    with open(os.path.join(engine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
+        fh.write("{}\n")
+    os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
+    sandbox.installed_settings(home, engine)
+    if plant:
+        rel, old, new = PLANT
+        p = os.path.join(engine, rel)
+        with open(p, encoding="utf-8") as fh:
+            text = fh.read()
+        if text.count(old) != 1:
+            raise SystemExit("dryrun_cmp: the plant's text %r is not in %s once" % (old, rel))
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(old, new))
+    # A git repository, as a checkout is (forge's write deny lists the checkout's tracked files).
+    sandbox.git(engine, "init", "-q")
+    sandbox.git(engine, "add", "-A")
+    sandbox.git(engine, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "world")
+    return engine, sandbox.bare_env(home, tmp)
+
+
+def outputs(top, rev, plant=False):
+    """{step: its stdout and stderr and exit code} of each dry-run, for `rev` in the world at `top`."""
+    engine, env = world(top, rev, plant)
+    ns = list(sandbox.UNSHARE) if sandbox.unshare_ok() else []
+    out = {}
+    for label, args in STEPS:
+        r = subprocess.run(ns + [sys.executable, os.path.join(engine, "bin", "forge")] + args, cwd=engine, env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        out[label] = r.stdout + b"exit %d\n" % r.returncode
+    return out
+
+
+def compare(a, b, names=("base", "head")):
+    """The lines of a unified diff of each step that differs; empty when every step is identical."""
+    lines = []
+    for label, _ in STEPS:
+        if a[label] == b[label]:
+            continue
+        lines.append("DIFFERENT %s" % label)
+        lines += difflib.unified_diff(a[label].decode(errors="replace").splitlines(), b[label].decode(errors="replace").splitlines(),
+                                      "%s: %s" % (names[0], label), "%s: %s" % (names[1], label), lineterm="")
+    return lines
+
+
+def run(base, head):
+    top = sandbox.mkdtemp("dryrun-cmp-")
+    where = os.path.join(top, "w")
+    a, b = outputs(where, base), outputs(where, head)
+    diff = compare(a, b)
+    for label, _ in STEPS:
+        print("%s %s: %d byte(s), %d line(s)" % ("same" if a[label] == b[label] else "DIFFERENT", label, len(b[label]),
+                                                 b[label].count(b"\n")))
+    for line in diff:
+        print(line)
+    sandbox.cleanup()
+    if any(not b[label].strip() for label, _ in STEPS):  # looking at zero is a failure
+        print("FAIL a dry-run printed nothing")
+        return 1
+    return 1 if diff else 0
+
+
+def self_test():
+    top = sandbox.mkdtemp("dryrun-cmp-self-")
+    where = os.path.join(top, "w")
+    head = outputs(where, "HEAD")
+    again = outputs(where, "HEAD")
+    planted = outputs(where, "HEAD", plant=True)
+    failures = []
+    same = compare(head, again)
+    if same:
+        failures.append("HEAD against itself differs (the dry-run is not deterministic):\n" + "\n".join(same[:20]))
+    diff = compare(head, planted, ("HEAD", "planted"))
+    if not diff:
+        failures.append("a one-character change in a generated line (%s: %s -> %s) was not caught" % PLANT)
+    for label, _ in STEPS:
+        print("%s: %d line(s) compared" % (label, head[label].count(b"\n")))
+    if any(head[label].count(b"\n") < 2 for label, _ in STEPS):
+        failures.append("a dry-run printed nothing to compare")
+    print("the plant shows as:")
+    for line in diff[:12]:
+        print("  " + line)
+    for f in failures:
+        print("FAIL " + f)
+    sandbox.cleanup()
+    return 1 if failures else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--base")
+    ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--self-test", action="store_true")
+    a = ap.parse_args(argv)
+    if a.self_test:
+        return self_test()
+    if not a.base:
+        ap.error("--base REV, or --self-test")
+    return run(a.base, a.head)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
