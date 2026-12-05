@@ -147,4 +147,41 @@ s.eq("no record", (r, why), (None, "no review record"))
 r, why = record.judge([comment(good, who="NONE")], "medium", HEAD, FILES)
 s.eq("a forged record (not a collaborator) is no record", (r, why), (None, "no review record"))
 
+# fix round (Sonnet review of PR 365). Red on 13b669e:
+#   FAIL: an author with no model fails: got [], want a problem naming 'author'
+#   FAIL: reviewers a number: a clean refusal: TypeError: 'int' object is not iterable
+#   FAIL: the newest record at the head decides, malformed or not: a malformed newest record refuses: ({...the older record...}, None)
+#   FAIL: critical: the security seat held by the author's model fails: got [], want a problem naming 'security'
+fails("an author with no model", rec(author={"session": "s-author"}), "medium", "author")
+fails("an author with no session", rec(author={"model": "claude-opus-5-5"}), "medium", "author")
+fails("an author that is not an object", rec(author="opus"), "medium", "author")
+for label, kw in (("reviewers not a list", {"reviewers": "claude-sonnet"}), ("findings not a list", {"findings": {"id": "F1"}}),
+                  ("reviewers a number", {"reviewers": 3})):
+    try:
+        got = problems(rec(**kw))
+        s.ok("%s: a clean refusal" % label, any("not a list" in p for p in got), repr(got))
+    except Exception as e:  # noqa: BLE001
+        s.ok("%s: a clean refusal" % label, False, "%s: %s" % (type(e).__name__, e))
+broken = comment(None, raw=record.MARKER + "\n```json\n{not json\n```\n")
+r, why = record.judge([comment(good), broken], "medium", HEAD, FILES)
+s.ok("the newest record at the head decides, malformed or not: a malformed newest record refuses", r is None and "malformed" in (why or ""),
+     repr((r, why)))
+r, why = record.judge([broken, comment(good)], "medium", HEAD, FILES)
+s.eq("a valid record after a malformed one passes", (r, why), (good, None))
+# critical: the security seat is held by a model that is not Haiku and is not the author's (claude-opus-5-5)
+sec_other = [seat("claude-sonnet-5-5", "s-1", "security"), seat("gemini-4-neon", "s-2")]
+passes("critical: the security seat held by another model than the author's", rec("critical", sec_other), "critical")
+passes("critical: the security seat held by the second provider", rec("critical", [seat("claude-opus-5-5", "s-1"),
+                                                                                  seat("gemini-4-neon", "s-2", "security")]), "critical")
+fails("critical: the security seat held by the author's model",
+      rec("critical", [seat("claude-opus-5-5", "s-1", "security"), seat("gemini-4-neon", "s-2")]), "critical", "security")
+fails("critical: the security seat held by Haiku",
+      rec("critical", [seat("claude-haiku-5-5", "s-1", "security"), seat("claude-sonnet-5-5", "s-2"), seat("gemini-4-neon", "s-3")]),
+      "critical", "security")
+passes("critical: Opus + Sonnet fallback over a Sonnet executor, Opus on security",
+       rec("critical", [seat("claude-opus-5-5", "s-1", "security"), seat("claude-sonnet-5-5", "s-2")],
+           author={"model": "sonnet", "session": "s-author"}, fallback="Neon did not start"), "critical")
+fails("critical: one reviewer of the author's model", rec("critical", [seat("claude-opus-5-5", "s-1", "security")]), "critical",
+      "author's own model")
+
 s.done()

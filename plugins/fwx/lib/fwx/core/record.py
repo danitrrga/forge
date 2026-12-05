@@ -9,15 +9,17 @@ A record is a comment by a collaborator (OWNER, MEMBER, COLLABORATOR) holding MA
      "findings": [{"id", "severity": "blocker|should|nit", "disposition": "fix|consider|dismiss", "why", "rechecked_at"}],
      "fallback": "<why Opus plus Sonnet stand for a two-family council>"}
 
-What a severity owes (record_problems): every reviewer of another session than the author's, of a known family, who read every
-file GitHub shows a patch for (a binary file has none and is not owed); not every reviewer of the author's own model. Medium: one
-reviewer. High: two models of two families, or one Claude Opus and one Claude Sonnet with `fallback` said; a Claude Haiku seat
-never counts toward a council. Critical: the same plus one reviewer with the security lens. Every finding that is not a nit has a
+What a severity owes (record_problems): an author with a model and a session; every reviewer of another session than the
+author's, of a known family, who read every file GitHub shows a patch for (a binary file has none and is not owed); not every
+reviewer of the author's own model. Medium: one reviewer. High: two models of two families, or one Claude Opus and one Claude
+Sonnet with `fallback` said; a Claude Haiku seat never counts toward a council. Critical: the same plus one reviewer with the
+security lens whose model is neither Haiku nor the author's. Every finding that is not a nit has a
 disposition; a blocker is never `consider`, a dismissal says why, a fixed blocker was re-checked at the head. The record's own
 severity is at least the parcel's.
 
 Models are named by id; fwx's aliases (ALIASES) map once to the id's stem. Two ids of one stem (`claude-sonnet`,
-`claude-sonnet-5-5`) are one model. The newest collaborator record at the head decides (judge): an older passing one does not.
+`claude-sonnet-5-5`) are one model. The newest collaborator record at the head decides (judge), malformed or not: a malformed
+record cannot show it is for another head, so it counts as one at the head, and an older passing record does not stand behind it.
 
 Moved from the stopped PR B (commit 20f9bdf, .github/scripts/review_gate.py), with severities for its classes and the fixes above.
 Imports fwx.core.tags and the standard library.
@@ -120,8 +122,14 @@ def record_problems(rec, severity, head, files):
     if rec.get("severity") not in SEVERITIES or rank(rec["severity"]) < rank(severity):
         out.append("the record says %s, the parcel is %s" % (rec.get("severity"), severity))
     author = rec.get("author") if isinstance(rec.get("author"), dict) else {}
-    revs = [r for r in rec.get("reviewers") or [] if isinstance(r, dict)]
-    if len(revs) != len(rec.get("reviewers") or []):
+    if not all(isinstance(author.get(k), str) and author[k].strip() for k in ("model", "session")):
+        out.append("the author's model and session are missing: who wrote the change cannot be told from its reviewers")
+    raw = rec.get("reviewers") or []
+    if not isinstance(raw, list):
+        out.append("reviewers is not a list")
+        raw = []
+    revs = [r for r in raw if isinstance(r, dict)]
+    if len(revs) != len(raw):
         out.append("a reviewer is not an object")
     if not revs:
         out.append("no reviewer")
@@ -141,9 +149,15 @@ def record_problems(rec, severity, head, files):
         out.append("every reviewer is the author's own model (%s)" % model_id(author.get("model")))
     if rank(severity) >= rank("high"):
         out += _council(revs, severity, fallback)
-    if rank(severity) >= rank("critical") and not any(r.get("lens") == "security" for r in revs):
-        out.append("critical owes one reviewer with the security lens")
-    for f in rec.get("findings") or []:
+    if rank(severity) >= rank("critical") and not any(
+            r.get("lens") == "security" and stem(r.get("model")) not in NEVER_SEAT and stem(r.get("model")) != stem(author.get("model"))
+            for r in revs):
+        out.append("critical owes one reviewer with the security lens, of a model that is neither Claude Haiku nor the author's")
+    findings = rec.get("findings") or []
+    if not isinstance(findings, list):
+        out.append("findings is not a list")
+        findings = []
+    for f in findings:
         if not isinstance(f, dict):
             out.append("a finding is not an object")
             continue
@@ -167,12 +181,12 @@ def record_problems(rec, severity, head, files):
 
 
 def judge(comments, severity, head, files):
-    """(record, None) when the newest collaborator record at `head` passes; (None, the first thing owed) otherwise. Without a
-    record at the head, the newest record of all says what is owed (stale, malformed)."""
+    """(record, None) when the newest collaborator record at `head` passes; (None, the first thing owed) otherwise. A malformed
+    record counts as one at the head. Without one, the newest record of all says what is owed (stale)."""
     recs = parse_records(comments)
     if not recs:
         return None, "no review record"
-    at_head = [x for x in recs if x[2] is None and isinstance(x[1], dict) and x[1].get("head") == head]
+    at_head = [x for x in recs if x[2] is not None or not isinstance(x[1], dict) or x[1].get("head") == head]
     _, rec, err = at_head[-1] if at_head else recs[-1]
     if err:
         return None, "malformed record: %s" % err
