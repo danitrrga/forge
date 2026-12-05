@@ -203,9 +203,12 @@ def _merge(base, over):
     return base
 
 
-def _bad(path, what):
-    fix = ("run `forge sync --apply --all`, or edit the file by hand to the schema in README.md"
-           if path else "run `forge sync --apply --all`")
+def _bad(path, what, fix=None):
+    """A ConfigError naming the file, the defect and the fix. The default fix suits a defect forge's generator can repair by itself;
+    a caller passes `fix` where the defect comes from a source forge copies as it is."""
+    if fix is None:
+        fix = ("run `forge sync --apply --all`, or edit the file by hand to the schema in README.md"
+               if path else "run `forge sync --apply --all`")
     return ConfigError("%s: %s; %s" % (path or "configuration", what, fix))
 
 
@@ -221,7 +224,12 @@ def _validate(cfg, path):
         raise _bad(path, "models is not a table of roles")
     for role, sizes in models.items():
         if role not in ROLES:
-            raise _bad(path, "unknown role %r in models (roles: %s)" % (role, ", ".join(ROLES)))
+            # forge copies config/forge.json framework.models into this file as it is, so a role left there comes back at every sync
+            # and a hand edit here is overwritten at the next session start: the role goes out at its source.
+            raise _bad(path, "unknown role %r in models (roles: %s)" % (role, ", ".join(ROLES)),
+                       "remove the role from config/forge.json framework.models, then run `forge sync --apply --all` "
+                       "(a hand edit of a file forge generated is overwritten at the next session start; "
+                       "edit this file by hand only if you wrote it yourself)")
         if not isinstance(sizes, dict):
             raise _bad(path, "models.%s is not a table of sizes (%s)" % (role, ", ".join(SIZES)))
         for size, name in sizes.items():

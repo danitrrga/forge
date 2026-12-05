@@ -184,6 +184,13 @@ for role in GONE_ROLES:
          isinstance(got, config.ConfigError) and "unknown role %r in models" % role in str(got)
          and "forge sync --apply --all" in str(got), "load returned %s" % (str(got)[:200] if isinstance(got, Exception) else "a configuration"))
     s.ok("`%s` is no role" % role, role not in config.ROLES)
+    # the message names the place forge generates the role from: a hand edit of .claude/fwx.json is overwritten at the next session
+    # start, so "edit the file by hand" alone sends the user nowhere. Seen red before the fix (the generic fix text):
+    #   FAIL: the retired `state` role: the message names config/forge.json framework.models: message: <tmp>/.claude/fwx.json: unknown role 'state' in models (roles: ...); run `forge sync --apply --all`, or edit the file by hand to the schema in README.md
+    s.ok("the retired `%s` role: the message names config/forge.json framework.models" % role,
+         isinstance(got, config.ConfigError)
+         and "remove the role from config/forge.json framework.models, then run `forge sync --apply --all`" in str(got)
+         and "overwritten at the next session start" in str(got), "message: %s" % got)
 # the same file without the role loads, so the refusal above is the role's and not the file's (negative control)
 ok_repo = helpers.toy_repo()
 put(ok_repo, {"schema": 1, "models": {"executor": {"small": "haiku"}}})
