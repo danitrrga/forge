@@ -37,6 +37,7 @@ import time
 import weakref
 
 WINDOWS = os.name == "nt"
+LINUX = sys.platform.startswith("linux")
 
 if WINDOWS:
     import ctypes

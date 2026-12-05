@@ -1003,7 +1003,14 @@ def may_write():
     if real_home is None:
         return False, ("forge: this account has no home on record, so whether HOME (%s) is a sandbox is unknown "
                        "-- nothing written" % HOME)
-    if os.path.realpath(HOME) != os.path.realpath(real_home):
+    if sysutil.canonical(os.path.realpath(HOME)) == sysutil.canonical(os.path.realpath(real_home)):
+        if sysutil.WINDOWS:
+            # The account's own profile gets nothing on Windows yet: the hook rows and settings forge renders today are
+            # not in a form Windows runs (a `python3` command line, a POSIX path). A toy world, whose USERPROFILE is a
+            # temporary home, still writes: real_home() reads the profile from the system, never from USERPROFILE.
+            return False, ("forge: on Windows forge does not write this account's own profile (%s) yet: its hook rows "
+                           "are not rendered for Windows -- nothing written" % real_home)
+    else:
         world_dir = os.path.dirname(os.path.realpath(ROOT))
         try:
             real_installed = installed_root(real_home)
@@ -1026,9 +1033,10 @@ def may_write():
             if common in (world_dir, real_installed):
                 return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
                                "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
-        world = world_dir + os.sep
+        # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
         out = [n for n, p in projects().items()
-               if p.get("project_path") and not os.path.realpath(p["project_path"]).startswith(world)]
+               if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world_dir)
+                                             or not sysutil.is_inside(p["project_path"], world_dir))]
         if out:
             return False, ("forge: HOME is a sandbox (%s) but projects point outside it (%s) -- nothing written"
                            % (HOME, ", ".join(out[:3])))
@@ -1038,7 +1046,7 @@ def may_write():
         inside = (os.path.realpath(HOME), world_dir)
         for var in WRITE_ENV:
             val = os.environ.get(var)
-            if val and not any(os.path.commonpath((os.path.realpath(val), d)) == d for d in inside):
+            if val and not any(sysutil.is_inside(val, d) for d in inside):
                 return False, ("forge: HOME is a sandbox (%s) but %s points outside it (%s) -- nothing written"
                                % (HOME, var, val))
     return True, ""

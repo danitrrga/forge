@@ -45,7 +45,7 @@ import sys
 import tempfile
 import time
 
-from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, toolchain, update, usage
+from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
@@ -1374,6 +1374,18 @@ def cmd_session_start(a):
     return 0
 
 
+# Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
+LINUX_ONLY = {"memory": "Hindsight memory", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
+              "profiles": "profiles"}
+
+
+def linux_only(name):
+    """The SKIP result of the doctor row `name` off Linux, or None when the row runs here."""
+    if sysutil.LINUX or name not in LINUX_ONLY:
+        return None
+    return lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (LINUX_ONLY[name], sys.platform))
+
+
 def cmd_doctor(a):
     rows, project = CHECKS, getattr(a, "project", None)
     if project is not None:
@@ -1386,6 +1398,9 @@ def cmd_doctor(a):
         rows = project_checks(project, known.get(project), unreadable.get(project))
     results = []
     for name, cmd, fix in rows:
+        if linux_only(name):
+            results.append(linux_only(name))
+            continue
         if callable(cmd):
             try:
                 res = cmd()
