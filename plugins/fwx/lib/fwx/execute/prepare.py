@@ -125,7 +125,7 @@ def _load(loader, path, label):
 def _security_why(data, post_path, cfg):
     """The reasons the security review is needed, from the post-mortem, or from the plan when a small plan skips it (a missing
     postmortem.md is accepted only then, and the plan must say `security_review`: a default would let an unasked-for review through).
-    A task on a default protected path (decide's table) or a `project.protected_paths` glob forces the review in a plan with no post-mortem, whatever the planner wrote."""
+    A task on a default protected path (`plan_form.DEFAULT_PROTECTED_PATHS`) or a `project.protected_paths` glob forces the review in a plan with no post-mortem, whatever the planner wrote."""
     if os.path.exists(post_path):
         post = _load(plan.load_postmortem, post_path, "postmortem.md")
         return ["postmortem.md security_review is true"] if post["security_review"] else []

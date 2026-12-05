@@ -93,7 +93,7 @@ os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
 s = helpers.Suite()
 try:
     from fwx import state  # noqa: E402
-    from fwx.core import evidence, gh  # noqa: E402
+    from fwx.core import gh  # noqa: E402
     from fwx.core import verify as core_verify  # noqa: E402
 except ImportError as e:
     print("FAIL: cannot import fwx.core.verify and fwx.core.gh: %s" % e)
@@ -209,8 +209,6 @@ s.eq("the detail is the evidence: sha, clean, source, commands, rc", detail,
      {"sha": sha, "clean": True, "source": "profile",
       "commands": [{"cmd": "true", "rc": 0}, {"cmd": "echo hello", "rc": 0}], "rc": 0})
 s.eq("stdout is the line for the phase report", r.stdout.strip(), "evidence %s true=0 echo hello=0" % sha)
-s.eq("the row proves the recipe at that sha (core.evidence)",
-     evidence.evidence_state(detail, sha, ["true", "echo hello"])["state"], "verified")
 s.ok("progress goes to stderr, with the short sha", "at %s" % sha[:7] in r.stderr, r.stderr)
 s.eq("a second run on the same phase is not dirty because of `.fwx/` (the row it wrote)", run(repo).returncode, 0)
 s.eq("and writes a second row", len(rows(phase)), 2)
@@ -266,9 +264,6 @@ got = rows(phase)
 d = json.loads(got[0]["detail"]) if got else {}
 s.eq("it writes a row for the sha it started from, clean false, rc 1",
      (got[0]["sha"], d.get("clean"), got[0]["rc"]) if got else None, (before, False, "1"))
-s.eq("such a row proves nothing (core.evidence: dirty)",
-     evidence.evidence_state(d, before, ["git -c user.email=t@t -c user.name=t -c core.hooksPath=/dev/null commit "
-                                          "--allow-empty -q -m moved"])["state"], "dirty")
 s.ok("the move is said on stderr", "HEAD moved" in r.stderr, r.stderr)
 
 # HEAD moving while GitHub CI runs (the CI path of the gate, not the local one): CodeRabbit 4696262703. A fake `ci_gate.run` commits while
@@ -356,7 +351,8 @@ s.ok("--json prints JSON on stdout", isinstance(parsed, dict), r.stdout)
 if isinstance(parsed, dict):
     s.eq("--json has the facts.evidence shape, plus source and rc", sorted(parsed), ["clean", "commands", "rc", "sha", "source"])
     s.eq("--json is what the row's detail holds", parsed, json.loads(rows(phase)[-1]["detail"]))
-    s.eq("--json is the evidence of HEAD", evidence.evidence_state(parsed, head(repo), ["true"])["state"], "verified")
+    s.eq("--json is the evidence of HEAD, clean, the recipe green", (parsed.get("sha"), parsed.get("clean"), parsed.get("commands")),
+         (head(repo), True, [{"cmd": "true", "rc": 0}]))
 
 # ---- the time limit of a check is the project's: project.check_timeout_s (DTC-113) ---------------------------------------
 # Seen red on master (the limit was the constant CHECK_TIMEOUT_S, 20 minutes, whatever the file said):
@@ -406,7 +402,7 @@ d = json.loads(rows(phase)[0]["detail"]) if rows(phase) else {}
 s.eq("a branch adding handoff.md, plan-v2.md (beside plan.md), notes.md.bak, brief and checkpoint passes when the project's check passes",
      (r.returncode, d.get("rc"), d.get("commands")), (0, 0, [{"cmd": "true", "rc": 0}]))
 s.ok("and says nothing about files", "never committed" not in r.stderr and "NOT RUN" not in r.stderr and "added-files" not in r.stdout, r.stderr)
-s.eq("the evidence proves the commit", evidence.evidence_state(d, head(repo), ["true"])["state"], "verified")
+s.eq("the evidence is of the commit, on a clean tree", (d.get("sha"), d.get("clean")), (head(repo), True))
 
 repo, phase = on_branch(LEFTOVERS, recipe=("false",), base_files={"plan.md": "p\n"})
 r = run(repo)

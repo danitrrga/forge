@@ -14,13 +14,13 @@ used with the author's permission.
     lib/fwx/core/globs.py    from lib/globs.ts
     lib/fwx/core/trusted.py  from lib/trusted-checks.ts
     lib/fwx/core/evidence.py from lib/evidence.ts
-    lib/fwx/core/decide.py   from lib/merge-decision.ts
+    lib/fwx/plan_form.py     from lib/merge-decision.ts (DEFAULT_PROTECTED_PATHS only, under a copied-from comment)
     lib/fwx/core/gh.py       from lib/github/pulls.ts (upsertComment)
     lib/fwx/core/verify.py   from hooks/verify.ts, lib/evidence.ts (runChecks, outputTail) and lib/recipe.ts (redact)
     lib/fwx/linear.py        from lib/linear.ts
     tests/test_linear.py     from scripts/linear-regressions.ts
-  Cases ported without a header: tests/test_decide.py, tests/test_evidence.py, tests/test_trusted.py and
-  tests/test_verify.py port cases of its merge-decision, evidence and trusted-edit regression scripts.
+  Cases ported without a header: tests/test_evidence.py, tests/test_trusted.py and tests/test_verify.py port cases of its
+  evidence and trusted-edit regression scripts.
 
 forge, the engine that installs this plugin, commits 2c95776, 59597b2 and 582258b (MIT when copied; forge and this folder are one
 repository under Apache-2.0 since the import).

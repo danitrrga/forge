@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The end-of-part gate on GitHub CI (09.6 T64, D26): lib/fwx/core/ci_gate.py, core/verify.py `ci=`, core/evidence.py, execute/integrate.py,
-execute/prepare.py `_record`, and `fwx decide`.
+execute/prepare.py `_record`. (Its cases of `fwx decide`, CI evidence judged by the merge decision, went with that command, deleted as
+parked code.)
 
 `fwx wave merge --final` keeps running `checks_quick`, then, with a GitHub origin, a `gh` that answers and the CI workflow at the head,
 the gate is CI: the phase branch is pushed (never forced, never the default or a production branch), a draft pull request is opened
@@ -17,17 +18,15 @@ Seen red at 3bb7ef7 (no core/ci_gate.py, `verify` with no `ci`), the first FAILs
 the only one:
   FAIL: a green CI run of the head is the gate: the local checks did not run: got 1, want 0
   FAIL: the phase branch is pushed to origin, at the head: got '', want '<sha>'
-  FAIL: decide: a green CI row of the head is evidence for the recipe: got (['evidence-recipe'], 0), want ([], 0)
 (The owner cut the inline mutants to security and data-loss invariants (kept: the branch never pushed with a force, nor the default or a production branch; and, restored after
 review, the fail-opens of the CI gate): the mutants named below that are no longer in the table
 were seen red when written and are cut; their cases stay as plain checks.)
 Controls: each of `MUTANTS` is a copy of lib/ with one line changed and must fail with the FAIL named there; the good code passes first
-(91 checks, 107 with the eight controls). Some of them, the FAIL seen:
+(85 checks, 99 with the seven controls). Some of them, the FAIL seen:
   a failed run is not red:        FAIL: a failed CI run is a red gate: exit and gate rc: got (0, 0), want (1, 1)
   verify takes CI by default:     FAIL: fwx verify by hand pushes nothing: got '<sha>', want ''
   the branch is pushed with a +:  FAIL: a rejected push is never forced: the remote branch is as it was: got '<sha>', want '<the remote's sha>'
   the default branch is pushed:   FAIL: the default branch is never pushed: the local gate runs: got (0, 0, '<sha>', [...gh calls...])
-  CI evidence judged by recipe:   FAIL: decide: a green CI row of the head is evidence for the recipe: got (['evidence-recipe'], 0), want ([], 0)
 """
 import json
 import os
@@ -362,46 +361,8 @@ def case_base_reuse(R, S):
     S.eq("a green row of other checks that is not CI's still stands in for nothing", (r.returncode, ran(runs)), (0, n + 1))
 
 
-RECIPE = "python3 bin/fwx test"
-HEAD = "a" * 40
-
-
-def decision_facts(evidence):
-    return {
-        "mode": "trial", "labels": ["factory"], "type": "bug", "risk": "low", "surfaces": [],
-        "agent": {"recommendation": "merge", "confident": True, "assumptions": ["sorted by name"]},
-        "pr": {"number": 7, "head_sha": HEAD, "base": "factory", "mergeable": True, "running": False,
-               "changed_files": [{"path": "src/list.py", "additions": 10, "deletions": 2}], "checks": [{"name": "ci", "state": "success"}]},
-        "evidence": evidence, "plan_files": ["**"], "review": {"open_medium_high": 0, "running": False},
-        "project": {"checks": [RECIPE], "protected_paths": [], "production": {"branches": [], "commands": []}, "ui_bugs": False},
-    }
-
-
-def case_decide(R, S):
-    repo = helpers.toy_repo()
-    tmp = helpers.mkdtemp("fwx-facts-")
-
-    def reasons(evidence):
-        p = helpers.write(tmp, "facts%d.json" % len(os.listdir(tmp)), json.dumps(decision_facts(evidence)))
-        r = R(repo, "decide", "--facts", p)
-        try:
-            return [x.split(":")[0] for x in json.loads(r.stdout)["reasons"]], r.returncode
-        except (ValueError, KeyError):
-            return ["<not JSON: %r %r>" % (r.stdout[:80], r.stderr[:120])], r.returncode
-
-    def ev(sha=HEAD, rc=0, source="ci", clean=True):
-        return {"sha": sha, "clean": clean, "source": source, "commands": [{"cmd": "ci:%s:run-9" % CI, "rc": rc}], "rc": rc}
-
-    S.eq("decide: a green CI row of the head is evidence for the recipe", reasons(ev()), ([], 0))
-    S.eq("decide: a red CI row is evidence-failed", reasons(ev(rc=1)), (["evidence-failed"], 0))
-    S.eq("decide: a CI row of another commit is evidence-head", reasons(ev(sha="b" * 40)), (["evidence-head"], 0))
-    S.eq("decide: a dirty CI row is evidence-dirty", reasons(ev(clean=False)), (["evidence-dirty"], 0))
-    S.eq("decide: the same command under another source is still outside the recipe", reasons(ev(source="profile")), (["evidence-recipe"], 0))
-    S.eq("decide: a CI row with no command proves nothing", reasons(dict(ev(), commands=[])), (["evidence-recipe"], 0))
-
-
-CASES = [case_green, case_red, case_runs, case_quick_red, case_fallback, case_by_hand, case_final_after_merge, case_base_reuse, case_decide]
-CG, V, E, I, P = ("lib/fwx/core/ci_gate.py", "lib/fwx/core/verify.py", "lib/fwx/core/evidence.py", "lib/fwx/execute/integrate.py", "lib/fwx/execute/prepare.py")
+CASES = [case_green, case_red, case_runs, case_quick_red, case_fallback, case_by_hand, case_final_after_merge, case_base_reuse]
+CG, V, I, P = ("lib/fwx/core/ci_gate.py", "lib/fwx/core/verify.py", "lib/fwx/execute/integrate.py", "lib/fwx/execute/prepare.py")
 # (name, case, file, old line, new line, the FAIL it must produce); each `old` is in its file exactly once.
 MUTANTS = [
     ("a failed run is not red", case_red, CG, 'failed = [r for r in runs if r.get("conclusion") == "failure"]', "failed = []",
@@ -413,8 +374,6 @@ MUTANTS = [
      "a production branch is never pushed"),
     ("no run is green", case_fallback, CG, "            if runs and all(r.get(", "            if all(r.get(", "no run within the window: the local gate runs and is green"),
     ("a cancelled run is green", case_fallback, CG, "    if odd:\n", "    if False:\n", "a cancelled run: the local gate runs and is green"),
-    ("CI evidence with no command is green", case_decide, E, 'evidence.get("source") == CI_SOURCE and bool(rows)', 'evidence.get("source") == CI_SOURCE',
-     "decide: a CI row with no command proves nothing"),
     ("any green row stands in for the base", case_base_reuse, P, 'detail.get("source") == evidence.CI_SOURCE and got and', "got and",
      "a green row of other checks that is not CI's still stands in for nothing"),
 ]

@@ -14,15 +14,15 @@ No check enforces these; they are a convention.
 | Family | Colour | Roles |
 |---|---|---|
 | talk | pink | `orchestrator`, `demo` |
-| research | cyan | `researcher`, `intake`, `classifier` |
+| research | cyan | `researcher` |
 | critique | yellow | `pre-mortem`, `post-mortem` |
-| plan | purple | `planner`, `factory-orchestrator` |
+| plan | purple | `planner` |
 | execute | green | `executor`, `runner` |
 | review | red | `reviewer`, `review-verifier`, `security-reviewer` |
-| UI | blue | `ui-walker`, `ui-verifier`, `vision` |
-| improve | orange | `skill-proposer`, `detector`, `analytics-verifier` |
+| UI | blue | `ui-walker`, `ui-verifier` |
+| improve | orange | `skill-proposer` |
 
-These are all 20 roles of `ROLES` in `lib/fwx/config.py`. `factory-orchestrator` sits in the plan family because it runs the loop with no owner to talk to, so it never takes pink. A new role gets a family before it gets a file, and a ninth family needs a ninth colour, which does not exist: fold it into an existing family.
+These are all 14 roles of `ROLES` in `lib/fwx/config.py`. A new role gets a family before it gets a file, and a ninth family needs a ninth colour, which does not exist: fold it into an existing family.
 
 A workflow's `agent()` call shows its colour only when it names the agent definition with `agentType`. Without it the row has a label and no colour.
 

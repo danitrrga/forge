@@ -64,7 +64,7 @@ behind every "built".
   its own container. Only work on a closed list of mechanical changes is offered to it, every change gets three
   attempts, and in the trial mode it never merges. Afterwards it merges into an integration branch, never into your
   main branch, and you pass that on when you choose. Planned; the pieces around it are built (the stage machine, the
-  Linear client, the skill that offers it work, the merge decision).
+  Linear client, the skill that offers it work).
 - **The weekly improvement.** Once a week an agent reads the transcripts of the week and proposes changes to the
   system. It applies Musk's algorithm in series, one agent per step: question the requirement, delete, simplify,
   accelerate, automate, in that order and never faster before the earlier steps are done. Each proposal names the layer
@@ -79,7 +79,7 @@ behind every "built".
    covers it. This is the inverted pyramid that Lauren Tan, who wrote pstack, describes. A rule without exceptions
    names what enforces it; without an enforcer it is written as a guideline. Built as the rules in
    `plugins/fwx/playbooks/principles.md`; each proposal's `layer` field of the weekly improvement is planned.
-2. **Every deciding step is a command, not the model's judgement.** Whether to merge is `fwx decide`. Whether the work
+2. **Every deciding step is a command, not the model's judgement.** Whether the work
    is good is `fwx verify`, which runs the project's checks on a clean tree at the exact commit. How many fix rounds a
    job may spend is `fwx rounds`. How many agents of a role run at once is the cap in the configuration, a fixed number that
    `fwx wave new` and `fwx walk start` print; nothing is measured. Which model a launch uses is `fwx model <role> <size>`, read from the project's file, never from a
@@ -145,7 +145,7 @@ source in a `referent:` line.
 - **Built, on the default branch:** the discuss skill, the premortem and execute commands, and the agents of the pre-mortem, plan and post-mortem; `fwx wave run`
   (a part's waves of executors in worktrees, each agent an Orca worker, up to three fix rounds per job, the gate, reviewers, the verifier, the
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
-  client and the `factory-issue` skill that offers work to the factory; the merge decision; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); the UI walk
+  client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); the UI walk
   (`plugins/fwx/workflows/ui-walk.js`, `fwx walk`), parked; and forge's
   framework step that installs all of it. No real session has closed yet.
 - **Retired:** MemPalace, a memory store that was tried and removed. The code projects keep claude-mem-lite, and Hindsight
