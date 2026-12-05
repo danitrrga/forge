@@ -59,7 +59,7 @@ def problems(r, severity="medium", files=FILES):
     return record.record_problems(r, severity, HEAD, files)
 
 
-def passes(label, r, severity="medium"):
+def passes(label, r, severity):
     s.eq(label + " passes", problems(r, severity), [])
 
 
@@ -68,7 +68,7 @@ def fails(label, r, severity, word):
     s.ok(label + " fails", any(word in p for p in got), "got %r, want a problem naming %r" % (got, word))
 
 
-passes("medium: one other-model reviewer who read every patched file", rec())
+passes("medium: one other-model reviewer who read every patched file", rec(), "medium")
 fails("medium: stale head", rec(head="f" * 40), "medium", "stale")
 fails("medium: the record says low", rec(severity="low"), "medium", "the record says low")
 fails("medium: the reviewer's session is the author's", rec(reviewers=[seat("claude-sonnet-5-5", "s-author")]), "medium", "session")
@@ -81,17 +81,34 @@ fails("medium: a patched file not read", rec(reviewers=[seat("claude-sonnet-5-5"
       "did not read lib/a.py")
 s.eq("a binary file (no patch) is not owed in looked_at", problems(rec()), [])
 fails("medium: version 2", rec(version=2), "medium", "version")
-s.eq("aliases map to ids", [record.model_id(m) for m in ("sonnet", "Opus", "haiku", "fable", "gemini-4-neon")],
-     ["claude-sonnet", "claude-opus", "claude-haiku", "claude-fable", "gemini-4-neon"])
-s.eq("families", [record.family(m) for m in ("sonnet", "claude-opus-5-5", "gemini-4-neon", "gpt-5", "mystery")],
-     ["claude", "claude", "gemini", "openai", None])
+# model_id: one parser, one table. A new id is one row here and, when it is a new kind, one row of record.MODELS.
+# Red on 8764441 (stem and family by prefix), among 25 such lines:
+#   FAIL: model_id('claude-3-5-haiku-20241022'): got 'claude-3-5-haiku-20241022', want ('anthropic', 'claude', 'haiku')
+#   FAIL: model_id('claudehaiku'): got 'claudehaiku', want None
+CLAUDE = ("anthropic", "claude")
+MODEL_ROWS = [
+    ("sonnet", CLAUDE + ("sonnet",)), ("Opus", CLAUDE + ("opus",)), ("haiku", CLAUDE + ("haiku",)), ("fable", CLAUDE + ("fable",)),
+    ("claude-sonnet-5-5", CLAUDE + ("sonnet",)), ("claude-opus-5-5", CLAUDE + ("opus",)), ("claude-haiku-5-5", CLAUDE + ("haiku",)),
+    ("claude-3-5-haiku-20241022", CLAUDE + ("haiku",)), ("claude-3-opus-20240229", CLAUDE + ("opus",)),
+    ("claude-3-5-sonnet-20241022", CLAUDE + ("sonnet",)), ("claude-sonnet-4-5@20250929", CLAUDE + ("sonnet",)),
+    ("claude-fable-5-2", CLAUDE + ("fable",)), ("claudehaiku", None), ("claude-3", None), ("claude", None),
+    ("gemini-4-neon", ("google", "gemini", "4-neon")), ("gemini-4-neon-0520", ("google", "gemini", "4-neon")),
+    ("gemini-4-neon-high", ("google", "gemini", "4-neon")), ("Gemini-2.5-Pro", ("google", "gemini", "2.5-pro")),
+    ("gemini-2.5-flash-preview-05-20", ("google", "gemini", "2.5-flash")),
+    ("gpt-5", ("openai", "openai", "gpt-5")), ("gpt-5-codex", ("openai", "openai", "gpt-5-codex")),
+    ("gpt-5.1-2025-11-13", ("openai", "openai", "gpt-5.1")), ("codex", ("openai", "openai", "codex")),
+    ("o3", ("openai", "openai", "o3")), ("o4-mini", ("openai", "openai", "o4-mini")),
+    ("mystery-1", None), ("", None), (None, None), (3, None),
+]
+for given, want in MODEL_ROWS:
+    s.eq("model_id(%r)" % (given,), record.model_id(given), want)
 
 # high: two families, or Opus plus Sonnet with `fallback`; Haiku never counts
 council = [seat("claude-opus-5-5", "s-1"), seat("gemini-4-neon", "s-2")]
-passes("high council whose Claude seat is the author's model (Claude + Gemini 4 Neon)", rec("high", council))
+passes("high council whose Claude seat is the author's model (Claude + Gemini 4 Neon)", rec("high", council), "high")
 fallback = [seat("claude-opus-5-5", "s-1"), seat("claude-sonnet-5-5", "s-2")]
 passes("high: Opus + Sonnet with fallback over a Sonnet executor",
-       rec("high", fallback, author={"model": "sonnet", "session": "s-author"}, fallback="Gemini 4 Neon did not start"))
+       rec("high", fallback, author={"model": "sonnet", "session": "s-author"}, fallback="Gemini 4 Neon did not start"), "high")
 fails("high: Opus + Sonnet without fallback", rec("high", fallback), "high", "two model families")
 haiku = [seat("claude-haiku-5-5", "s-1"), seat("claude-sonnet-5-5", "s-2")]
 got = problems(rec("high", haiku, fallback="Neon down"), "high")
@@ -103,9 +120,10 @@ fails("high: one reviewer", rec("high"), "high", "two")
 fails("high: two seats of one model", rec("high", [seat("claude-sonnet-5-5", "s-1"), seat("claude-sonnet-5-5", "s-2")],
                                               fallback="x"), "high", "two")
 # critical: the same plus one security lens
-passes("critical: council with a security seat", rec("critical", [seat("claude-opus-5-5", "s-1", "security"), seat("gemini-4-neon", "s-2")]))
+passes("critical: council with a security seat", rec("critical", [seat("claude-sonnet-5-5", "s-1", "security"), seat("gemini-4-neon", "s-2")]),
+       "critical")
 fails("critical: council with no security seat", rec("critical", council), "critical", "security")
-s.ok("a critical record stands for a high parcel", problems(rec("critical", [seat("claude-opus-5-5", "s-1", "security"),
+s.ok("a critical record stands for a high parcel", problems(rec("critical", [seat("claude-sonnet-5-5", "s-1", "security"),
                                                                             seat("gemini-4-neon", "s-2")]), "high") == [])
 
 # findings
@@ -115,8 +133,8 @@ def finding(**kw):
     return f
 
 
-passes("a fixed blocker re-checked at the head", rec(findings=[finding()]))
-passes("a nit with no disposition", rec(findings=[finding(severity="nit", disposition=None)]))
+passes("a fixed blocker re-checked at the head", rec(findings=[finding()]), "medium")
+passes("a nit with no disposition", rec(findings=[finding(severity="nit", disposition=None)]), "medium")
 fails("an open blocker", rec(findings=[finding(disposition=None)]), "medium", "open blocker")
 fails("a blocker as consider", rec(findings=[finding(disposition="consider")]), "medium", "never consider")
 fails("a dismissal with no why", rec(findings=[finding(severity="should", disposition="dismiss")]), "medium", "no why")
@@ -183,5 +201,35 @@ passes("critical: Opus + Sonnet fallback over a Sonnet executor, Opus on securit
            author={"model": "sonnet", "session": "s-author"}, fallback="Neon did not start"), "critical")
 fails("critical: one reviewer of the author's model", rec("critical", [seat("claude-opus-5-5", "s-1", "security")]), "critical",
       "author's own model")
+
+# round 2 (Gemini 4 Neon's security pass on 8764441). Red there:
+#   FAIL: high: dated Haiku + Sonnet with fallback fails: got ['`fallback` stands for one Claude Opus and one Claude Sonnet, not claude-3, claude-sonnet'], want a problem naming 'two models'
+#   FAIL: high: an undelimited claudehaiku + Gemini fails: got [], want a problem naming 'family'
+#   FAIL: high: dated Opus + dated Sonnet with fallback passes: got ['high owes two models: two families, or one Claude Opus and one Claude Sonnet with `fallback` (Claude Haiku never counts)'], want []
+#   FAIL: medium: a versioned id of the author's Gemini model fails: got [], want a problem naming "author's own model"
+#   FAIL: medium: a padded copy of the author's session fails: got [], want a problem naming 'session'
+#   FAIL: high: two seats of one session fails: got [], want a problem naming 'same session'
+#   FAIL: version true fails: got [], want a problem naming 'version'
+#   FAIL: findings false fails: got [], want a problem naming 'findings is not a list'
+fails("high: dated Haiku + Sonnet with fallback", rec("high", [seat("claude-3-5-haiku-20241022", "s-1"), seat("claude-sonnet-5-5", "s-2")],
+                                                    fallback="Neon down"), "high", "two models")
+fails("high: an undelimited claudehaiku + Gemini", rec("high", [seat("claudehaiku", "s-1"), seat("gemini-4-neon", "s-2")]), "high", "family")
+passes("high: dated Opus + dated Sonnet with fallback", rec("high", [seat("claude-3-opus-20240229", "s-1"),
+                                                                     seat("claude-3-5-sonnet-20241022", "s-2")],
+                                                            author={"model": "gemini-4-neon", "session": "s-author"}, fallback="x"), "high")
+fails("medium: a versioned id of the author's Gemini model",
+      rec(author={"model": "gemini-4-neon", "session": "s-author"}, reviewers=[seat("gemini-4-neon-0520", "s-1")]), "medium",
+      "author's own model")
+fails("high: two Gemini versions are one model", rec("high", [seat("gemini-4-neon", "s-1"), seat("gemini-4-neon-high", "s-2")]), "high",
+      "two models")
+fails("medium: a blank reviewer session", rec(reviewers=[seat("claude-sonnet-5-5", "  ")]), "medium", "session")
+fails("medium: a padded copy of the author's session", rec(reviewers=[seat("claude-sonnet-5-5", " s-author ")]), "medium", "session")
+fails("medium: a session that is not a string", rec(reviewers=[seat("claude-sonnet-5-5", 7)]), "medium", "session")
+fails("high: two seats of one session", rec("high", [seat("claude-opus-5-5", "s-1"), seat("gemini-4-neon", "s-1 ")]), "high",
+      "same session")
+fails("version true", rec(version=True), "medium", "version")
+fails("findings false", rec(findings=False), "medium", "findings is not a list")
+fails("reviewers false", rec(reviewers=False), "medium", "reviewers is not a list")
+fails("severity not a string", rec(severity=["high"]), "medium", "the record says")
 
 s.done()
