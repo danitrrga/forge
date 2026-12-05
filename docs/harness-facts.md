@@ -35,6 +35,7 @@ your permission settings".
 | `//C/<path>/...` (upper-case drive) | refused | refused |
 | `//c/<all lower-case path>/...` | refused | refused |
 | `/c/<path>/credentials/**` | **read** | **edited** |
+| `/C:\<path>/credentials/**` (what `"/%s" % path` gives; Read only) | **read** | - |
 | `C:\<path>\credentials\**` | refused | refused |
 | `C:/<path>/credentials/**` | refused | refused |
 | `credentials/**` (relative) | refused | refused |
@@ -44,8 +45,9 @@ your permission settings".
 | no rule, request `...\CREDENTIALS\...` (control) | read | - |
 
 With a space in the project path, `//c/`, `C:/` and `credentials/**` refuse both and the control reads and edits. So `//c/...` works
-and so does every native form; matching ignores case. `/c/...` (the MSYS form) is the one form that is silently void: Claude reads it
-as relative to the settings file. A renderer must never emit it.
+and so does every native form; matching ignores case. `/c/...` (the MSYS form) and `/C:\...` are silently void (the first, Claude reads
+as relative to the settings file). A renderer must never emit either; forge writes every rule through `sysutil.rule_path`. The
+`/C:\...` probe ran with its own controls: `//c/<path>/credentials/**` refused the Read, no rule read the secret.
 
 **A rule in a settings file outside the project** (`--settings <file>`, the project's deny list empty): `Read(//c/...)` and
 `Read(credentials/**)` (resolved against the working directory) refuse; the control reads. The same `Read(//c/...)` rule also stops

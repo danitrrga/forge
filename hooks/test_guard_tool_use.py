@@ -1032,14 +1032,16 @@ else:
     PARITY_NOT_RUN = None
 
 R = forge_hooks.ROOT if forge_hooks else "<forge>"
-CRED, CONFIG_SECRETS = "Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R
+RP = forge_hooks.sysutil.rule_path(R) if forge_hooks else "/<forge>"
+CRED, CONFIG_SECRETS = "Read(%s/credentials/**)" % RP, "Read(%s/config/secrets*)" % RP
 HS_JSON, HS_TOKEN = "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)"
 HS_ENV = ["Read(~/.hindsight/*.env)", "Read(~/.hindsight/profiles/*.env*)"]
 KEYS = {k: "Read(~/.ssh/%s)" % k for k in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")}
 NOT_A_STORE = "none: a file the guard keeps agents from rewriting, not a credential store"
 A_PROJECT_FILE = "none: a file inside a project, which SECRET_DENY does not name; the guard is its layer"
 REMOTE = "none: a Hindsight server file on a remote host (/etc/hindsight), not on this machine"
-WINDOWS_STORE = "none yet: a Windows store under %APPDATA%; SECRET_DENY's Windows rendering (part 10.4) adds its rule"
+# The Windows stores under %APPDATA%, which SECRET_DENY renders on Windows only (forge/hooks.py WINDOWS_STORES).
+GH_WIN, VERCEL_WIN = "Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"
 
 
 def secret_deny_table(mod):
@@ -1069,8 +1071,8 @@ def secret_deny_table(mod):
         r"/\.secrets\b": A_PROJECT_FILE,
         r"/\.config/gh/hosts\.yml\b": ["Read(~/.config/gh/hosts.yml)"],
         r"/\.npmrc\b": ["Read(~/.npmrc)"],
-        r"/com\.vercel\.cli(?:/|$)": ["Read(~/.local/share/com.vercel.cli/**)"],
-        r"/github cli(?:/|$)": WINDOWS_STORE,
+        r"/com\.vercel\.cli(?:/|$)": ["Read(~/.local/share/com.vercel.cli/**)", VERCEL_WIN],
+        r"/github cli(?:/|$)": [GH_WIN],
         r"/\.(?:aws|kube)$": ["Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)"],
         r"/\.git-credentials\b": ["Read(~/.git-credentials)"],
         r"/\.supabase/access-token\b": ["Read(~/.supabase/access-token)"],
@@ -1096,8 +1098,8 @@ def secret_deny_table(mod):
         r"\.codex[\\/]config\.toml": ["Read(//**/.codex/config.toml)"],
         r"\.config/gh/hosts\.yml": ["Read(~/.config/gh/hosts.yml)"],
         r"\.npmrc\b": ["Read(~/.npmrc)"],
-        r"com\.vercel\.cli/(?:data/)?auth\.json": ["Read(~/.local/share/com.vercel.cli/**)"],
-        r"github cli/hosts\.yml": WINDOWS_STORE,
+        r"com\.vercel\.cli/(?:data/)?auth\.json": ["Read(~/.local/share/com.vercel.cli/**)", VERCEL_WIN],
+        r"github cli/hosts\.yml": [GH_WIN],
         r"\.git-credentials\b": ["Read(~/.git-credentials)"],
         r"\.supabase/access-token\b": ["Read(~/.supabase/access-token)"],
         r"\.vercel/auth\.json": ["Read(~/.vercel/auth.json)"],
@@ -1122,7 +1124,7 @@ def secret_deny_table(mod):
                         ("HOME_STORE_DIRS", ["Read(~/.kube/config)", "Read(~/.docker/config.json)",
                                              "Read(~/.config/gh/hosts.yml)", "Read(~/.supabase/access-token)",
                                              "Read(~/.vercel/auth.json)"]),
-                        ("APPDATA_STORE_DIRS", WINDOWS_STORE)):
+                        ("APPDATA_STORE_DIRS", [GH_WIN, VERCEL_WIN])):
         if hasattr(mod, name):
             t[getattr(mod, name)] = rules
     return t
@@ -1139,7 +1141,9 @@ def secret_deny_parity():
     problems += ["the table lists %r, which the guard no longer has" % p for p in table if p not in pats]
     # Only the rules of patterns the guard has: a rule named for a pattern it lacks is uncovered.
     named = {r for p in pats if isinstance(table.get(p), list) for r in table[p]}
-    problems += ["the table names %s, which SECRET_DENY lacks" % r for r in sorted(named - set(forge_hooks.SECRET_DENY))]
+    # The Windows stores are in reach of every rendering: SECRET_DENY on Windows, its Windows rendering elsewhere.
+    rendered = set(forge_hooks.SECRET_DENY) | set(forge_hooks.WINDOWS_STORES)
+    problems += ["the table names %s, which SECRET_DENY lacks" % r for r in sorted(named - rendered)]
     problems += ["SECRET_DENY has %s, which no guard pattern names" % r for r in forge_hooks.SECRET_DENY if r not in named]
     return problems, len(pats)
 

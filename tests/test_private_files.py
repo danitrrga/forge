@@ -19,10 +19,7 @@ import sandbox  # noqa: E402
 TMP = sandbox.mkdtemp("forge-private-")
 HOME = os.path.join(TMP, "home")
 os.makedirs(HOME)
-for k, v in sandbox.bare_env(HOME, TMP).items():
-    if k in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-             "XDG_CACHE_HOME", "XDG_STATE_HOME"):
-        os.environ[k] = v
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib, mcp, sysutil  # noqa: E402
 

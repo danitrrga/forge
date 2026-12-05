@@ -10,7 +10,7 @@ writes them (lib.context's `globals`)."""
 import os
 import sys
 
-from forge import lib, owned
+from forge import lib, owned, sysutil
 
 ROOT = lib.ROOT
 HOME = lib.HOME
@@ -268,31 +268,21 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 # plus the path, which gives `//srv/a/forge/...`. On native Windows it is `//<drive letter, lower-case>/<rest,
 # forward slashes>` (`C:\src\a\forge` -> `//c/src/a/forge`, Claude Code's documented normalisation). Measured on
 # native Windows with Claude Code 2.1.335 (docs/harness-facts.md): `//c/...`, `//C/...`, `C:\...` and `C:/...` all
-# refuse the file and match without regard to case; `/c/...` (the MSYS form) is the one that refuses nothing, read as
-# relative to the settings file. `/C:\...` was not measured. `~/` is
-# %USERPROFILE% there, so those rules need no change. secret_deny() takes the platform as a parameter, so both
-# forms are tested on Linux.
+# refuse the file and match without regard to case; `/c/...` (the MSYS form) and `/C:\...` (what `"/%s" % path`
+# gives) refuse nothing. sysutil.rule_path writes the one form for both lists here and forge/sync.py's forge_deny.
+# `~/` is %USERPROFILE% there, so those rules need no change. secret_deny() takes the platform as a parameter, so
+# both forms are tested on Linux.
 #
 # ~/.claude/.credentials.json is Claude Code's own OAuth store (the login tokens); `~/.claude.json*` does not
 # reach it, being a sibling of the directory and not a file in it.
 
 
-def _rule_path(path, windows):
-    """`path` (absolute) as the path part of a permission rule: see the block above. Raises ValueError for a
-    Windows path with no drive letter (a POSIX path, a UNC path, a relative one), for which no form is known
-    to refuse anything: a rule that refuses nothing is worse than none."""
-    if not windows:
-        return "/" + path
-    p = path.replace("\\", "/")
-    if len(p) < 3 or p[1:3] != ":/" or not p[0].isascii() or not p[0].isalpha():
-        raise ValueError("%r does not start with a drive letter (C:\\...), so there is no deny-rule form for it" % path)
-    return "//%s/%s" % (p[0].lower(), p[3:].rstrip("/"))
-
-
 def secret_deny(root, windows=False):
     """SECRET_DENY for the checkout at `root`, on Windows (`windows` true) or elsewhere. Pure: nothing is read from
-    the machine. Only the two rules derived from `root` differ between the platforms."""
-    base = _rule_path(root, windows)
+    the machine. The two rules derived from `root` are written in sysutil.rule_path's form for the platform, and Windows
+    adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. ValueError for a root that
+    form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none."""
+    base = sysutil.rule_path(root, windows).rstrip("/")
     return [
         "Read(%s/credentials/**)" % base,
         "Read(%s/config/secrets*)" % base,
@@ -322,7 +312,15 @@ def secret_deny(root, windows=False):
         "Read(~/.ssh/id_ed25519)",
         "Read(~/.ssh/id_ecdsa)",
         "Read(~/.ssh/id_dsa)",
-    ]
+    ] + (WINDOWS_STORES if windows else [])
+
+
+# The same CLIs' stores where Windows keeps them, under %APPDATA% (`~/` is %USERPROFILE%; the default APPDATA is
+# ~/AppData/Roaming): the GitHub CLI's login and Vercel's store folder. Rendered for Windows only.
+WINDOWS_STORES = [
+    "Read(~/AppData/Roaming/GitHub CLI/hosts.yml)",
+    "Read(~/AppData/Roaming/com.vercel.cli/**)",
+]
 
 
 SECRET_DENY = secret_deny(ROOT, windows=os.name == "nt")

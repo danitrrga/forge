@@ -42,7 +42,7 @@ import os
 import subprocess
 import sys
 
-from forge import framework, hooks, lib, marketplace, mcp, memory, skills
+from forge import framework, hooks, lib, marketplace, mcp, memory, skills, sysutil
 
 CFG = os.path.join(lib.ROOT, "config")
 
@@ -114,7 +114,7 @@ def forge_deny(name, prof):
     rules = []
     for e in entries:
         tail = "/**" if tracked[e] else ""
-        rules += ["%s(/%s/%s%s)" % (t, root, e, tail) for t in FORGE_DENY_TOOLS]
+        rules += ["%s(%s%s)" % (t, sysutil.rule_path(os.path.join(root, e)), tail) for t in FORGE_DENY_TOOLS]
     return rules, None
 
 

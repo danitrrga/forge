@@ -167,6 +167,18 @@ if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
     signal.signal(signal.SIGTERM, _on_sigterm)
 
 
+PROFILE_VARS = ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA")
+
+
+def set_home(home):
+    """This process's home is `home`, before a suite imports forge (lib.HOME and every constant derived from it are computed
+    there): HOME and, since Windows reads the home from USERPROFILE (then HOMEDRIVE and HOMEPATH) and a program's settings from
+    APPDATA and LOCALAPPDATA, those too, as bare_env sets them. Setting HOME alone reaches the real profile on Windows."""
+    env = bare_env(home, tempfile.gettempdir())
+    for var in PROFILE_VARS:
+        os.environ[var] = env[var]
+
+
 def bare_env(home, tmp, bin_dir=None, **extra):
     """An environment built from nothing: no CLAUDE_PROJECT_DIR, which scopes every generator to
     one project, and no DBUS_SESSION_BUS_ADDRESS or XDG_RUNTIME_DIR, since a network namespace
