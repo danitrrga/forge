@@ -78,6 +78,16 @@ KINDS = [
     ("textwrite", "with open(path, \"w\") as f:\n", "with open(path, \"w\", newline=\"\") as f:\n"),
     ("textwrite", "open(log, 'a', encoding='utf-8')\n", "open(log, 'ab')\n"),
     ("textwrite", "pathlib.Path(p).write_text(s)\n", "pathlib.Path(p).write_bytes(b)\n"),
+    # the gaps the review of 10.2 found
+    ("textwrite", "f = os.fdopen(fd, \"w\")\n", "f = os.fdopen(fd, \"wb\")\n"),
+    ("textwrite", "with open(\n        path,\n        \"w\") as f:\n", "with open(\n        path,\n        \"w\",\n        newline=\"\") as f:\n"),
+    ("textwrite", "open(p, \"w\")  # newline= is not given\n", "open(p, \"w\", newline=\"\")  # LF on every system\n"),
+    ("textwrite", "open(p, \"w\", newline=None)\n", "open(p, \"w\", newline='\\n')\n"),
+    ("fchmod", "os.fchmod(f.fileno(), 0o600)\n", "sysutil.make_private(p)\n"),
+    ("chmod600", "os.chmod(p, 0o600)\n", "os.chmod(p, 0o755)\n"),
+    ("chmod600", "lib.chmod(path, 0o600)\n", "lib.chmod(path, 0o644)\n"),
+    ("termios", "import termios\n", "import shutil\n"),
+    ("termios", "import tty, termios\n", "import string\n"),
 ]
 
 

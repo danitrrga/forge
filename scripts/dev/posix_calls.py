@@ -4,7 +4,8 @@
 forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py are where forge and fwx do what differs between Linux, Windows and macOS. This
 lint reads every tracked Python file of the tree (a `.py`, or a file without one whose first line names python), except those two
 modules, itself, the test files and skill-bench's task fixtures, and finds the calls that break on Windows: fcntl, pwd, killpg, os.kill(pid, 0), /proc,
-signal.SIGHUP and SIGKILL, os.symlink, and a text-mode write without newline='' (CRLF on Windows).
+signal.SIGHUP and SIGKILL, os.symlink, os.fchmod, chmod to 0600 or 0700, termios and tty, and a text-mode write (open, os.fdopen or
+write_text, read over the whole call) without newline="" (CRLF on Windows).
 
 Today's sites are listed in scripts/dev/posix_baseline.txt as `path kind count`. A file with more sites of a kind than its line
 fails, naming each site's file and line; a line with more than the file holds fails too, asking to lower it: the baseline only
@@ -39,8 +40,15 @@ KINDS = (
     ("sighup", re.compile(r"\bsignal\.SIGHUP\b")),
     ("sigkill", re.compile(r"\bsignal\.SIGKILL\b")),
     ("symlink", re.compile(r"\bos\.symlink\s*\(")),
-    ("textwrite", re.compile(r"\bopen\s*\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?" + _MODE + r"|\.write_text\s*\(")),
+    ("fchmod", re.compile(r"\bos\.fchmod\s*\(")),
+    ("chmod600", re.compile(r"\bchmod\s*\(.*\b0o0?[67]00\b")),
+    ("termios", re.compile(r"^\s*(?:import\s+(?:[\w.]+\s*,\s*)*(?:termios|tty)\b|from\s+(?:termios|tty)\s+import\b)")),
 )
+# A text-mode write is read over the whole call, which may span lines: (fd)open( ... "w" ... ) or .write_text(. Only newline=""
+# or newline="\n" outside a comment keeps LF on Windows; newline=None translates like no argument.
+TEXT_CALL = re.compile(r"(?:\b(?:fd)?open|\.write_text)\s*\(")
+TEXT_WRITE = re.compile(r"\b(?:fd)?open\s*\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?" + _MODE + r"|\.write_text\s*\(")
+LF_ONLY = re.compile(r"""\bnewline\s*=\s*(?:""|''|"\\n"|'\\n')""")
 
 
 def tracked(root):
@@ -79,9 +87,39 @@ def scan(root, files):
             if line.lstrip().startswith("#"):
                 continue
             for kind, rx in KINDS:
-                if rx.search(line) and not (kind == "textwrite" and "newline=" in line):
+                if rx.search(line):
                     found[(rel, kind)].append((n, line.strip()))
+            if TEXT_CALL.search(line):
+                call = _call(lines, n - 1)
+                if TEXT_WRITE.search(call) and not LF_ONLY.search(call):
+                    found[(rel, "textwrite")].append((n, line.strip()))
     return found
+
+
+def _code(line):
+    """`line` without its comment (a `#` outside a string)."""
+    quote = None
+    for i, c in enumerate(line):
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "#":
+            return line[:i]
+    return line
+
+
+def _call(lines, i, most=8):
+    """The code of line `i` and the lines after it until its parentheses close (at most `most` lines), comments removed."""
+    out, depth = [], 0
+    for line in lines[i:i + most]:
+        code = _code(line)
+        out.append(code)
+        depth += code.count("(") - code.count(")")
+        if depth <= 0:
+            break
+    return " ".join(out)
 
 
 def read_baseline(path):
