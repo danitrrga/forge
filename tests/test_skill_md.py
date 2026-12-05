@@ -6,12 +6,16 @@ Claude Code writes its own bucket `~/.claude/skills/synced/` (a folder of skills
 so the walk that counted every folder wrote `"synced": "off"` into each project's settings.local.json, a skill
 that does not exist, and offered it to `forge configure` as a skill a project could keep.
 
-Red on master (forge/skills.py before the fix; the toy HOME holds `real` and `real-link` with a SKILL.md,
-`synced` and `.hidden` and `empty` without one):
-  "skill_dirs counted the folders without a SKILL.md: ['empty', 'real', 'real-link', 'synced']"
-  "global_skills counted the folders without a SKILL.md: ['empty', 'real', 'real-link', 'synced']"
-  "configure.installed_skills counted the folders without a SKILL.md: ['empty', 'real', 'real-link', 'synced']"
-  "a project's skillOverrides switched off a folder that is no skill: ['empty', 'real', 'real-link', 'synced']"
+Red on master (3240207, run in a toy HOME holding `real` and `real-link` with a SKILL.md, `synced` and `empty`
+without one, and the dot folder `.hidden`; configure.installed_skills there walked the folders itself and so also listed '.hidden'):
+  FAIL skill_dirs counted the folders without a SKILL.md: ['empty', 'real', 'real-link', 'synced']
+  FAIL global_skills counted the folders without a SKILL.md: ['empty', 'real', 'real-link', 'synced']
+  FAIL configure.installed_skills counted the folders without a SKILL.md: ['.hidden', 'empty', 'real', 'real-link', 'synced']
+  FAIL a project's skill folders: ['own', 'not-a-skill']
+  FAIL a project's skillOverrides switched off a folder that is no skill: ['empty', 'real', 'real-link', 'synced']
+  5 failure(s) over 6 checks (exit 1)
+scripts/sync/test_sync_skill_keep.py holds the same rule for sync_skill_keep.py (a bare folder and a dot folder named in
+common_skills are refused), so `forge config` and the script agree.
 Negative controls: the folders with a SKILL.md (a real folder, and a link to one, which is what relink_skills
 makes) are still counted, so a fix that counted nothing fails the same checks; a project's own
 .claude/skills/<name>/SKILL.md stays on, and a project folder without a SKILL.md is no project skill.

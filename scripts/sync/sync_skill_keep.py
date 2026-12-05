@@ -39,7 +39,7 @@ HOME = os.path.expanduser("~")
 GLOBAL_SKILLS = os.path.join(HOME, ".claude", "skills")
 PROF = os.path.join(ROOT, "config", "projects")
 sys.path.insert(0, ROOT)
-from forge import lib  # noqa: E402
+from forge import lib, skills  # noqa: E402
 CHECK = "--check" in sys.argv
 if CHECK and "--apply" in sys.argv:
     sys.exit("! --check never writes: drop --apply (or drop --check to write)")
@@ -183,13 +183,11 @@ def apply_common(fn, d):
 
 
 def installed_skills():
-    """Every skill name a project could actually keep: the dirs under ~/.claude/skills.
+    """Every skill name a project could actually keep: the skills under ~/.claude/skills (a folder with a
+    SKILL.md, skills.skill_dirs: the same rule as `forge config`'s configure.installed_skills).
     forge skills reach there as symlinks (relink_skills.py), standalone ones like
     omarchy lives there directly -- so this is the real universe, not `skills/`."""
-    if not os.path.isdir(GLOBAL_SKILLS):  # a stranger who has installed no skill yet
-        return set()
-    return set(d for d in os.listdir(GLOBAL_SKILLS)
-               if os.path.isdir(os.path.join(GLOBAL_SKILLS, d)))
+    return set(skills.skill_dirs(GLOBAL_SKILLS))  # a stranger who has installed no skill yet: empty
 
 
 def check_declared(installed):
