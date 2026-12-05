@@ -70,6 +70,7 @@ scripts/consent/omarchy termios 1
 scripts/consent/omarchy textwrite 1
 scripts/dev/dryrun_cmp.py chmod600 1
 scripts/dev/dryrun_cmp.py textwrite 4
+scripts/dev/review_clone.py textwrite 1
 scripts/maintenance/prune_worktrees.py kill0 1
 scripts/maintenance/prune_worktrees.py proc 1
 scripts/sync/sync_skill_keep.py textwrite 1

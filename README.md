@@ -309,13 +309,17 @@ licences in `SOURCES.md`.
 
 ## Security
 
-Secrets are kept from an agent by two layers, each working on its own:
+Secrets are kept from an agent by two layers:
 
 - **The harness's native deny rules are the primary control.** forge writes them for the file tools
   (`SECRET_DENY` in `forge/hooks.py`); the harness itself refuses the read, whatever the agent typed.
 - **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
   and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
   bypass, a write to the harness's own files and a keyring dump. A call it cannot read, or a crash, is refused.
+
+The two layers overlap only for Claude Code's file tools. For a shell command (a read in Bash or PowerShell), for
+every Codex and agy call, and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
+`%APPDATA%`), the guard is the only layer.
 
 What the guard cannot stop, on purpose: it matches words, it does not run or fully parse a language. Arbitrary
 PowerShell or .NET (`[IO.File]::ReadAllText($p)` with a path built at run time), obfuscation (a path built from
