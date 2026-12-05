@@ -152,26 +152,56 @@ def t_pid_alive(tmp):
         child.wait()
     check(not sysutil.pid_alive(child.pid), "pid_alive: an ended child is not alive")
     check(not sysutil.pid_alive(0x3FFFFFF0), "pid_alive: a pid no process has is not alive")
+    for bad in (0, -1, 2 ** 32 + os.getpid(), 2 ** 64):
+        try:
+            got = sysutil.pid_alive(bad)
+        except Exception as e:
+            got = type(e).__name__
+        check(got is False, "pid_alive(%d) is False, outside the pid range: got %r" % (bad, got))
+    if os.name != "nt":
+        z = subprocess.Popen(["sleep", "30"])
+        sandbox.deliberate_kill("test_sysutil pid_alive: a child left a zombie")
+        z.kill()
+        time.sleep(0.5)
+        try:
+            check(not sysutil.pid_alive(z.pid), "pid_alive: a zombie (ended, not reaped) is not alive")
+        finally:
+            z.wait()
 
 
-def t_kill_tree(tmp):
-    script = ("import subprocess, sys, time\n"
+GRANDCHILD = ("import subprocess, sys, time\n"
               "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
               "print(g.pid, flush=True)\n"
-              "time.sleep(60)\n")
-    parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True, **sysutil.GROUP)
-    grandchild = int(parent.stdout.readline())
-    check(sysutil.pid_alive(grandchild), "kill_tree: the grandchild runs before the kill")
-    sandbox.deliberate_kill("test_sysutil kill_tree: the parent's tree")
-    sysutil.kill_tree(parent.pid)
-    parent.wait(10)
-    deadline = time.monotonic() + 10
-    while sysutil.pid_alive(grandchild) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    alive = sysutil.pid_alive(grandchild)
-    if alive:
-        sysutil.kill_tree(grandchild)
-    check(not alive, "kill_tree: the grandchild ends with its parent's tree")
+              "time.sleep(%d)\n")
+
+
+def t_group(tmp):
+    for label, linger in (("a running parent", 60), ("a parent that already ended", 0)):
+        parent = sysutil.spawn_group([sys.executable, "-c", GRANDCHILD % linger], stdout=subprocess.PIPE, text=True)
+        grandchild = int(parent.stdout.readline())
+        if not linger:
+            parent.wait(10)
+        check(sysutil.pid_alive(grandchild), "kill_group, %s: the grandchild runs before the kill" % label)
+        sandbox.deliberate_kill("test_sysutil kill_group: the group of %s" % label)
+        sysutil.kill_group(parent)
+        parent.wait(10)
+        deadline = time.monotonic() + 10
+        while sysutil.pid_alive(grandchild) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        alive = sysutil.pid_alive(grandchild)
+        if alive:
+            sandbox.deliberate_kill("test_sysutil kill_group: a grandchild the group kill missed")
+            subprocess.run(["taskkill", "/F", "/PID", str(grandchild)] if os.name == "nt" else ["kill", "-9", str(grandchild)])
+        check(not alive, "kill_group, %s: the grandchild ends with the group" % label)
+
+    class Stub:
+        pid = 0
+    try:
+        sysutil.kill_group(Stub())
+        got = "no error"
+    except ValueError:
+        got = "ValueError"
+    check(got == "ValueError", "kill_group refuses pid 0 (it names this process's own group): got %s" % got)
 
 
 def t_real_home(tmp):
@@ -359,7 +389,7 @@ def t_rule_path(tmp):
 
 
 def main():
-    for t in (t_lock, t_write, t_pid_alive, t_kill_tree, t_real_home, t_inside, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_private, t_symlink, t_interpreter, t_rule_path):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)

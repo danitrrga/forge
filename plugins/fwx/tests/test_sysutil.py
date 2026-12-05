@@ -75,27 +75,56 @@ def t_pid_alive():
         child.kill()
         child.wait()
     s.ok("pid_alive: an ended child is not alive", not sysutil.pid_alive(child.pid))
+    for bad in (0, -1, 2 ** 32 + os.getpid(), 2 ** 64):
+        try:
+            got = sysutil.pid_alive(bad)
+        except Exception as e:
+            got = type(e).__name__
+        s.eq("pid_alive(%d) is False, outside the pid range" % bad, got, False)
+    if os.name != "nt":
+        z = subprocess.Popen(["sleep", "30"])
+        helpers.deliberate_kill("test_sysutil pid_alive: a child left a zombie")
+        z.kill()
+        time.sleep(0.5)
+        try:
+            s.ok("pid_alive: a zombie (ended, not reaped) is not alive", not sysutil.pid_alive(z.pid))
+        finally:
+            z.wait()
+
+
+GRANDCHILD = ("import subprocess, sys, time\n"
+              "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              "print(g.pid, flush=True)\n"
+              "time.sleep(%d)\n")
 
 
 def t_group():
-    script = ("import subprocess, sys, time\n"
-              "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-              "print(g.pid, flush=True)\n"
-              "time.sleep(60)\n")
-    proc = sysutil.spawn_group([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
-    grandchild = int(proc.stdout.readline())
-    s.ok("spawn_group: the grandchild runs", sysutil.pid_alive(grandchild))
-    helpers.deliberate_kill("test_sysutil kill_group: the group")
-    sysutil.kill_group(proc)
-    proc.wait(10)
-    deadline = time.monotonic() + 10
-    while sysutil.pid_alive(grandchild) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    alive = sysutil.pid_alive(grandchild)
-    s.ok("kill_group: the grandchild ends with the group", not alive)
-    if alive:
-        helpers.deliberate_kill("test_sysutil kill_group: a grandchild the group kill missed")
-        subprocess.run(["taskkill", "/F", "/PID", str(grandchild)] if os.name == "nt" else ["kill", "-9", str(grandchild)])
+    for label, linger in (("a running parent", 60), ("a parent that already ended", 0)):
+        proc = sysutil.spawn_group([sys.executable, "-c", GRANDCHILD % linger], stdout=subprocess.PIPE, text=True)
+        grandchild = int(proc.stdout.readline())
+        if not linger:
+            proc.wait(10)
+        s.ok("spawn_group, %s: the grandchild runs" % label, sysutil.pid_alive(grandchild))
+        helpers.deliberate_kill("test_sysutil kill_group: the group of %s" % label)
+        sysutil.kill_group(proc)
+        proc.wait(10)
+        deadline = time.monotonic() + 10
+        while sysutil.pid_alive(grandchild) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        alive = sysutil.pid_alive(grandchild)
+        s.ok("kill_group, %s: the grandchild ends with the group" % label, not alive)
+        if alive:
+            helpers.deliberate_kill("test_sysutil kill_group: a grandchild the group kill missed")
+            subprocess.run(["taskkill", "/F", "/PID", str(grandchild)] if os.name == "nt" else ["kill", "-9", str(grandchild)])
+
+    class Stub:
+        pid = 0
+    try:
+        sysutil.kill_group(Stub())
+        got = "no error"
+    except ValueError:
+        got = "ValueError"
+    s.eq("kill_group refuses pid 0 (it names this process's own group)", got, "ValueError")
 
 
 def acl_entries(path):

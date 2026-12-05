@@ -7,9 +7,9 @@ runner and a toy root can import it on any system.
 - lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows).
 - write_atomic: LF bytes on every system, through a temp file renamed over the target; a refused rename (Windows holds a file open
   by another process) is retried with a growing pause, and the old file is kept when it never succeeds.
-- pid_alive: whether a process exists, without signalling it (os.kill(pid, 0) on Windows terminates the process).
-- GROUP and kill_tree: Popen arguments that start a process in a group of its own, and the kill of that group (taskkill /T on
-  Windows, which ends the process's tree).
+- pid_alive: whether a live process has a pid, without signalling it (os.kill(pid, 0) on Windows terminates the process).
+- spawn_group / kill_group: a process started in a group of its own (a new session on POSIX, a job object on Windows), and the
+  kill of everything in it, a grandchild whose parent already ended included, through the handle the caller holds.
 - real_home: the user's home from the system's account database, never from HOME or USERPROFILE.
 - is_inside: path containment by whole components, case-blind where the file system is, False across drives (os.path.commonpath
   raises there).
@@ -39,12 +39,10 @@ if WINDOWS:
     import ctypes
     import msvcrt
     from ctypes import wintypes
-    GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
 else:
     import fcntl
     import pwd
     import signal
-    GROUP = {"start_new_session": True}
 
 DEV_MODE = ("Windows refused to make a symbolic link: forge needs Developer Mode. Turn it on in Settings > System > For developers "
             "> Developer Mode, then run the command again.")
@@ -130,8 +128,9 @@ def _new_temp(path, private):
 
 
 def pid_alive(pid):
-    """Whether a process with this pid exists. Sends no signal."""
-    if pid <= 0:
+    """Whether a live process has this pid. Sends no signal. False for a value outside the system's pid range (Windows would wrap a
+    larger one to 32 bits) and, on POSIX, for a zombie (ended, not yet reaped)."""
+    if not isinstance(pid, int) or pid <= 0 or pid > (0xFFFFFFFF if WINDOWS else 0x7FFFFFFF):
         return False
     if WINDOWS:
         return _win_pid_alive(pid)
@@ -140,19 +139,73 @@ def pid_alive(pid):
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
-    return True
-
-
-def kill_tree(pid):
-    """Ends the process `pid` started with GROUP and everything it started. No error when it is already gone."""
-    if WINDOWS:
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
         pass
+    return not _zombie(pid)
+
+
+def _zombie(pid):
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            return f.read().rsplit(b")", 1)[1].split()[0] == b"Z"
+    except FileNotFoundError:
+        if os.path.isdir("/proc/self"):
+            return False  # gone between the two looks: not alive either way, and os.kill said it existed
+    except OSError:
+        pass
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)  # macOS has no /proc
+    return r.stdout.strip().startswith("Z")
+
+
+def spawn_group(argv, **popen):
+    """subprocess.Popen(argv, **popen) in a group of its own, for kill_group: a new session on POSIX; on Windows a new job object
+    the process joins while it is still suspended, so everything it ever starts is in the job, even after it exits."""
+    if not WINDOWS:
+        return subprocess.Popen(argv, start_new_session=True, **popen)
+    flags = popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004  # CREATE_SUSPENDED
+    proc = subprocess.Popen(argv, creationflags=flags, **popen)
+    k32, ntdll = _kernel32(), ctypes.WinDLL("ntdll")
+    ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+    # the suspended process cannot end, so its pid cannot be reused before this handle is open
+    h = k32.OpenProcess(0x0001 | 0x0100 | 0x0800, False, proc.pid)  # TERMINATE | SET_QUOTA | SUSPEND_RESUME
+    if not h:
+        proc.kill()
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        job = k32.CreateJobObjectW(None, None)
+        if not job or not k32.AssignProcessToJobObject(job, h):
+            err = ctypes.get_last_error()
+            if job:
+                k32.CloseHandle(job)
+            k32.TerminateProcess(h, 1)
+            raise ctypes.WinError(err)
+        proc.sysutil_job = job
+        ntdll.NtResumeProcess(h)
+    finally:
+        k32.CloseHandle(h)
+    return proc
+
+
+def kill_group(proc):
+    """Ends `proc` (from spawn_group) and everything in its group, through what the caller holds (the job on Windows, the session's
+    group id on POSIX), never a bare pid it looked up. No error when it is already gone. Kill before reaping `proc` on POSIX: once
+    the leader is reaped and its whole group has ended, the group id is free for another process."""
+    if not isinstance(getattr(proc, "pid", None), int) or proc.pid <= 0:
+        raise ValueError("kill_group needs a process from spawn_group, not pid %r (0 or less names this process's own group)"
+                         % getattr(proc, "pid", None))
+    if not WINDOWS:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        return
+    job = getattr(proc, "sysutil_job", None)
+    if job:
+        k32 = _kernel32()
+        k32.TerminateJobObject(job, 1)
+        k32.CloseHandle(job)
+        proc.sysutil_job = None
+    else:
+        proc.kill()
 
 
 def real_home():
@@ -259,14 +312,25 @@ def rule_path(path, windows=None):
 
 # Windows: process, profile and ACL calls through ctypes (the standard library has none of them).
 
-def _win_pid_alive(pid):
+def _kernel32():
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.OpenProcess.restype = wintypes.HANDLE
     k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     k32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    synchronize, query_limited = 0x00100000, 0x1000
-    h = k32.OpenProcess(synchronize | query_limited, False, pid)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.LocalFree.argtypes = (ctypes.c_void_p,)
+    return k32
+
+
+def _win_pid_alive(pid):
+    k32 = _kernel32()
+    h = k32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
         return ctypes.get_last_error() == 5  # access denied: it exists, owned by someone else
     try:
