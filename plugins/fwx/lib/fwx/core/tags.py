@@ -6,16 +6,17 @@ reads it. A ref without the file gets fwx's data/tags.default.json; a malformed 
 default. In a `repos` workspace each nested repository is asked for its own catalogue (`load(<its folder>, ref)`).
 
     {"schema": 1, "unmatched": "medium", "about": "...",
-     "tags": {"area:hooks": {"floor": "critical", "paths": ["hooks/**"], "description": "..."}}}
+     "tags": {"area:hooks": {"floor": "critical", "paths": ["hooks/**"], "nocase": true, "description": "..."}}}
 
 A tag's name is its kind and a word (`area:` or `surface:`); its floor is a severity, low < medium < high < critical. A glob is
-fwx.core.globs's, the one engine (a `{` is refused, since it would be read literally).
+fwx.core.globs's, the one engine (a `{` is refused, since it would be read literally); `nocase: true` makes a tag's globs ignore
+case, so `**/.env` also names `.ENV`.
 
 The parcel (classify): its severity is the highest of each changed path's highest floor (`unmatched` for a path no tag names;
 the caller gives both names of a rename, as `changed` does), the floors of the planner's tags, the catalogue tags and `sev:`
 labels a person added, area:protected when a path matches `protected_paths`, area:gate when trusted_edits is non-empty, and
-surface:ui for a `ui: true` task. Nothing lowers it: the gate's own files (GATE_PATHS) are critical whatever the catalogue
-says. Zero changed paths is an error, never low. Unknown labels are ignored; a planner tag the catalogue lacks is an error.
+surface:ui for a `ui: true` task. Nothing lowers it: the gate's own files and fwx's recipe (GATE_PATHS) are critical whatever the
+catalogue says, and a catalogue cannot set a BUILTIN tag (area:gate, area:hooks, area:secrets, area:protected) below fwx's floor. Zero changed paths is an error, never low. Unknown labels are ignored; a planner tag the catalogue lacks is an error.
 
 Imports fwx.core.globs and the standard library.
 """
@@ -30,12 +31,13 @@ SEVERITIES = ("low", "medium", "high", "critical")
 FILE = ".github/tags.json"
 DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))),
                        "data", "tags.default.json")
-GATE_PATHS = [FILE, ".github/workflows/**", ".github/scripts/**"]
+GATE_PATHS = [FILE, ".github/workflows/**", ".github/scripts/**", ".claude/fwx.json"]
 # Tags fwx itself gives, at least at these floors whatever the catalogue says.
-BUILTIN = {"area:gate": "critical", "area:protected": "critical", "surface:ui": "medium"}
+BUILTIN = {"area:gate": "critical", "area:hooks": "critical", "area:secrets": "critical", "area:protected": "critical",
+           "surface:ui": "medium"}
 NAME = re.compile(r"(area|surface):[a-z0-9][a-z0-9-]*\Z")
 TOP_KEYS = ("schema", "about", "unmatched", "tags")
-TAG_KEYS = ("floor", "paths", "description")
+TAG_KEYS = ("floor", "paths", "nocase", "description")
 
 
 class TagsError(Exception):
@@ -72,6 +74,8 @@ def validate(data, where):
                 bad(field, "unknown field %r (known: %s)" % (k, ", ".join(TAG_KEYS)))
         if t.get("floor") not in SEVERITIES:
             bad(field + ".floor", "is %r, not one of %s" % (t.get("floor"), "|".join(SEVERITIES)))
+        if not isinstance(t.get("nocase", False), bool):
+            bad(field + ".nocase", "is %r, want true or false" % t.get("nocase"))
         paths = t.get("paths")
         if not isinstance(paths, list) or not all(isinstance(g, str) and g for g in paths):
             bad(field + ".paths", "not a list of globs")
@@ -119,7 +123,7 @@ def floor(catalogue, tag):
 
 def path_tags(path, catalogue):
     """The tags whose globs match `path`, with area:gate for a gate file."""
-    out = [name for name, t in catalogue["tags"].items() if globs.matches_any(path, t["paths"])]
+    out = [name for name, t in catalogue["tags"].items() if globs.matches_any(path, t["paths"], t.get("nocase", False))]
     if globs.matches_any(path, GATE_PATHS) and "area:gate" not in out:
         out.append("area:gate")
     return out

@@ -170,4 +170,43 @@ helpers.git(inner, "commit", "-qm", "own")
 c, source = tags.load(inner, "master")
 s.eq("a nested repo reads its own catalogue", (source, sorted(c["tags"])), ("master:.github/tags.json", ["area:db"]))
 
+# fix round (Sonnet review of PR 365): under-classification by the default catalogue and by a custom one. Red on 13b669e (the
+# nocase block cut off, since `nocase` was an unknown field there), 26 FAIL lines, among them:
+#   FAIL: default: requirements.txt is not low: low
+#   FAIL: default: CLAUDE.md steers agents, at least medium: low
+#   FAIL: default: .mcp.json is critical: got 'medium', want 'critical'
+#   FAIL: default: .ENV is critical: got 'medium', want 'critical'
+#   FAIL: a custom catalogue cannot set area:hooks to low (hooks/a.py): got 'low', want 'critical'
+#   FAIL: a custom catalogue without fwx.json in any tag: .claude/fwx.json is still critical: got 'medium', want 'critical'
+# and with it: TagsError: nocase: tags.area:secrets: unknown field 'nocase' (known: floor, paths, description)
+D = tags.default()[0]
+for path in ("requirements.txt", "CMakeLists.txt", "src/notes.txt"):
+    s.ok("default: %s is not low" % path, tags.classify([path], D)["severity"] != "low", tags.classify([path], D)["severity"])
+for path in ("CLAUDE.md", "sub/CLAUDE.local.md", "AGENTS.md", "AGENTS.local.md", "skills/x/SKILL.md", ".claude/agents/a.md",
+             ".claude/commands/c.md", ".claude/skills/s/notes.md"):
+    got = tags.classify([path], D)["severity"]
+    s.ok("default: %s steers agents, at least medium" % path, tags.rank(got) >= tags.rank("medium"), got)
+for path in ("README.md", "docs/guide.md", "LICENSE", "NOTICE", "CHANGELOG.md", "logo.png"):
+    s.eq("default: %s is prose, low" % path, tags.classify([path], D)["severity"], "low")
+for path in (".claude/settings.local.json", ".claude/hooks/pre.sh", ".mcp.json", ".pre-commit-config.yaml", ".githooks/pre-commit",
+             "githooks/pre-push", "certs/server.pem", "deploy/id.key", ".ENV", "app/.Env.local", "certs/SERVER.PEM"):
+    s.eq("default: %s is critical" % path, tags.classify([path], D)["severity"], "critical")
+custom = tags.validate({"schema": 1, "unmatched": "low", "tags": {
+    "area:hooks": {"floor": "low", "paths": ["hooks/**"]}, "area:secrets": {"floor": "low", "paths": ["**/.env"]},
+    "area:gate": {"floor": "low", "paths": [".claude/fwx.json"]}}}, "custom")
+for path, why in (("hooks/a.py", "area:hooks"), (".env", "area:secrets"), (".claude/fwx.json", "area:gate")):
+    s.eq("a custom catalogue cannot set %s to low (%s)" % (why, path), tags.classify([path], custom)["severity"], "critical")
+s.eq("a custom catalogue without fwx.json in any tag: .claude/fwx.json is still critical",
+     tags.classify([".claude/fwx.json"], cat())["severity"], "critical")
+nocase = tags.validate({"schema": 1, "unmatched": "low", "tags": {
+    "area:secrets": {"floor": "critical", "paths": ["**/.env"], "nocase": True},
+    "area:docs": {"floor": "low", "paths": ["**/*.md"]}}}, "nocase")
+s.eq("a nocase tag matches .ENV", tags.classify([".ENV"], nocase)["severity"], "critical")
+s.eq("a tag without nocase stays case-sensitive (control)", tags.classify(["README.MD"], nocase)["severity"], "low")
+try:
+    tags.validate({"schema": 1, "unmatched": "low", "tags": {"area:x": {"floor": "low", "paths": [], "nocase": "yes"}}}, "x.json")
+    s.ok("nocase must be true or false", False)
+except tags.TagsError as e:
+    s.ok("nocase must be true or false, naming the field", "x.json: tags.area:x.nocase" in str(e), str(e))
+
 s.done()
