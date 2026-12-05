@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "about": "forge's tag catalogue: the review gate and fwx read it from the base branch. A changed path takes the highest floor of the tags whose globs match it, `unmatched` when none does; a PR's severity is the highest of its paths, its planner tags and its sev: labels. low merges on green CI, medium after one review by another model, high after a two-family council (or Opus plus Sonnet with `fallback`), critical waits for the owner's merge. Globs: ** crosses /, * and ? do not; no braces; every match ignores case.",
+  "unmatched": "medium",
+  "tags": {
+    "area:docs": {"floor": "low", "paths": ["**/*.md", "**/*.png", "**/*.svg"],
+                  "description": "prose and pictures: reversible in the repository"},
+    "area:prompts": {"floor": "medium",
+                     "paths": ["plugins/fwx/agents/**", "plugins/fwx/skills/**", "plugins/fwx/playbooks/**", "plugins/fwx/templates/**"],
+                     "description": "what steers fwx's agents"},
+    "area:core": {"floor": "high",
+                  "paths": ["forge/cli.py", "forge/sync.py", "forge/skills.py", "forge/framework.py", "forge/marketplace.py", "forge/owned.py",
+                            "forge/uninstall.py", "forge/publish.py", "forge/configure.py", "forge/fwxignore.py", "forge/gitblock.py",
+                            "scripts/sync/**", "scripts/maintenance/**", "examples/**", "tests/sandbox.py", ".gitignore"],
+                  "description": "what writes every project's agent setup or decides what is published"},
+    "area:fwx-engine": {"floor": "high",
+                        "paths": ["plugins/fwx/lib/fwx/execute/**", "plugins/fwx/lib/fwx/core/**", "plugins/fwx/lib/fwx/config.py",
+                                  "plugins/fwx/lib/fwx/plan_form.py", "plugins/fwx/lib/fwx/state.py", "plugins/fwx/lib/fwx/plan.py"],
+                        "description": "fwx's engine: how a phase is planned, run, reviewed and merged"},
+    "area:keystone": {"floor": "critical", "paths": ["forge/lib.py"],
+                      "description": "imported by most of forge, holds may_write and the secrets writer: the owner merges it"},
+    "area:hooks": {"floor": "critical", "paths": ["hooks/**", "githooks/**", "forge/hooks.py"],
+                   "description": "what runs on every agent's or person's machine without being asked"},
+    "area:secrets": {"floor": "critical", "paths": ["forge/mcp.py", "scripts/consent/**"],
+                     "description": "credentials and what reads them"},
+    "area:gate": {"floor": "critical",
+                  "paths": [".github/**", ".coderabbit.yaml", "plugins/fwx/lib/fwx/core/tags.py", "plugins/fwx/lib/fwx/core/record.py",
+                            "plugins/fwx/lib/fwx/core/globs.py", "plugins/fwx/lib/fwx/core/trusted.py", "bin/forge", "forge/testgroup.py"],
+                  "description": "what decides whether a change may merge: CI, the review gate and the rules it imports, the check runners"}
+  }
+}
