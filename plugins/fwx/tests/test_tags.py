@@ -198,15 +198,43 @@ for path, why in (("hooks/a.py", "area:hooks"), (".env", "area:secrets"), (".cla
     s.eq("a custom catalogue cannot set %s to low (%s)" % (why, path), tags.classify([path], custom)["severity"], "critical")
 s.eq("a custom catalogue without fwx.json in any tag: .claude/fwx.json is still critical",
      tags.classify([".claude/fwx.json"], cat())["severity"], "critical")
-nocase = tags.validate({"schema": 1, "unmatched": "low", "tags": {
-    "area:secrets": {"floor": "critical", "paths": ["**/.env"], "nocase": True},
-    "area:docs": {"floor": "low", "paths": ["**/*.md"]}}}, "nocase")
-s.eq("a nocase tag matches .ENV", tags.classify([".ENV"], nocase)["severity"], "critical")
-s.eq("a tag without nocase stays case-sensitive (control)", tags.classify(["README.MD"], nocase)["severity"], "low")
-try:
-    tags.validate({"schema": 1, "unmatched": "low", "tags": {"area:x": {"floor": "low", "paths": [], "nocase": "yes"}}}, "x.json")
-    s.ok("nocase must be true or false", False)
-except tags.TagsError as e:
-    s.ok("nocase must be true or false, naming the field", "x.json: tags.area:x.nocase" in str(e), str(e))
+any_case = tags.validate({"schema": 1, "unmatched": "low", "tags": {
+    "area:secrets": {"floor": "critical", "paths": ["**/.env"]}, "area:docs": {"floor": "low", "paths": ["**/*.md"]}}}, "any-case")
+s.eq("every catalogue glob ignores case: **/.env matches .ENV", tags.classify([".ENV"], any_case)["severity"], "critical")
+s.eq("a protected glob ignores case", tags.classify(["SRC/x.py"], any_case, protected=["src/**"])["severity"], "critical")
+
+# round 2 (Gemini 4 Neon's security pass on 8764441): every catalogue match ignores case, and the hook, secret, gate and
+# agent-config paths of the default match at any depth; the .codex paths are classed. Each listed input and its class. Red there:
+#   FAIL: every catalogue glob ignores case: **/.env matches .ENV: got 'low', want 'critical'
+#   FAIL: default class of claude.md: want medium with area:agent-config: got ('low', ['area:docs'])
+#   FAIL: default class of .GITHUB/workflows/ci.yml: want critical with area:gate: got ('medium', [])
+#   FAIL: default class of sub/.mcp.json: want critical with area:hooks: got ('medium', [])
+CLASS = [
+    ("CLAUDE.md", "medium", "area:agent-config"), ("claude.md", "medium", "area:agent-config"),
+    ("agents.md", "medium", "area:agent-config"), ("AGENTS.md", "medium", "area:agent-config"),
+    ("skills/x/skill.md", "medium", "area:agent-config"), ("skills/x/SKILL.md", "medium", "area:agent-config"),
+    (".Claude/agents/evil.md", "medium", "area:agent-config"), ("pkg/.claude/agents/a.md", "medium", "area:agent-config"),
+    (".codex/instructions.md", "medium", "area:agent-config"), (".codex/AGENTS.md", "medium", "area:agent-config"),
+    (".CLAUDE/fwx.json", "critical", "area:gate"), (".claude/fwx.json", "critical", "area:gate"),
+    (".GITHUB/workflows/ci.yml", "critical", "area:gate"), (".github/workflows/ci.yml", "critical", "area:gate"),
+    ("sub/.github/workflows/ci.yml", "critical", "area:gate"),
+    (".mcp.json", "critical", "area:hooks"), ("sub/.mcp.json", "critical", "area:hooks"), (".MCP.json", "critical", "area:hooks"),
+    (".claude/settings.json", "critical", "area:hooks"), ("sub/.claude/settings.json", "critical", "area:hooks"),
+    ("sub/.claude/settings.local.json", "critical", "area:hooks"), ("sub/.claude/hooks/x.sh", "critical", "area:hooks"),
+    (".codex/hooks.json", "critical", "area:hooks"), (".codex/config.toml", "critical", "area:hooks"),
+    ("sub/.codex/config.toml", "critical", "area:hooks"), ("sub/.pre-commit-config.yaml", "critical", "area:hooks"),
+    ("sub/.husky/pre-commit", "critical", "area:hooks"), ("sub/.githooks/pre-push", "critical", "area:hooks"), ("src/hooks/useThing.ts", "medium", None),
+    (".ENV", "critical", "area:secrets"), ("app/.env.local", "critical", "area:secrets"), ("CERT.PEM", "critical", "area:secrets"),
+    ("deploy/ID.KEY", "critical", "area:secrets"),
+    ("README.md", "low", "area:docs"), ("readme.MD", "low", "area:docs"), ("LICENSE", "low", "area:docs"),
+    ("requirements.txt", "medium", None), ("src/app.py", "medium", None),
+]
+for path, want, tag in CLASS:
+    p = tags.classify([path], D)
+    s.ok("default class of %s: want %s%s" % (path, want, " with " + tag if tag else ""),
+         p["severity"] == want and (tag is None or tag in p["tags"]), "got %r" % ((p["severity"], p["tags"]),))
+custom = tags.validate({"schema": 1, "unmatched": "low", "tags": {}}, "empty")
+for path in (".CLAUDE/fwx.json", ".GITHUB/workflows/ci.yml", ".github/TAGS.json", "sub/.github/scripts/gate.py"):
+    s.eq("an empty catalogue: the gate path %s is critical" % path, tags.classify([path], custom)["severity"], "critical")
 
 s.done()

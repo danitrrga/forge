@@ -6,11 +6,12 @@ reads it. A ref without the file gets fwx's data/tags.default.json; a malformed 
 default. In a `repos` workspace each nested repository is asked for its own catalogue (`load(<its folder>, ref)`).
 
     {"schema": 1, "unmatched": "medium", "about": "...",
-     "tags": {"area:hooks": {"floor": "critical", "paths": ["hooks/**"], "nocase": true, "description": "..."}}}
+     "tags": {"area:hooks": {"floor": "critical", "paths": ["hooks/**"], "description": "..."}}}
 
 A tag's name is its kind and a word (`area:` or `surface:`); its floor is a severity, low < medium < high < critical. A glob is
-fwx.core.globs's, the one engine (a `{` is refused, since it would be read literally); `nocase: true` makes a tag's globs ignore
-case, so `**/.env` also names `.ENV`.
+fwx.core.globs's, the one engine (a `{` is refused, since it would be read literally). Every match of a catalogue, of GATE_PATHS and
+of `protected_paths` ignores case: a file system or a tool that folds case (`.ENV`, `.Claude/`, `.GITHUB/`) gets no way around a
+tag. GATE_PATHS match at any depth.
 
 The parcel (classify): its severity is the highest of each changed path's highest floor (`unmatched` for a path no tag names;
 the caller gives both names of a rename, as `changed` does), the floors of the planner's tags, the catalogue tags and `sev:`
@@ -31,13 +32,13 @@ SEVERITIES = ("low", "medium", "high", "critical")
 FILE = ".github/tags.json"
 DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))),
                        "data", "tags.default.json")
-GATE_PATHS = [FILE, ".github/workflows/**", ".github/scripts/**", ".claude/fwx.json"]
+GATE_PATHS = ["**/" + FILE, "**/.github/workflows/**", "**/.github/scripts/**", "**/.claude/fwx.json"]
 # Tags fwx itself gives, at least at these floors whatever the catalogue says.
 BUILTIN = {"area:gate": "critical", "area:hooks": "critical", "area:secrets": "critical", "area:protected": "critical",
            "surface:ui": "medium"}
 NAME = re.compile(r"(area|surface):[a-z0-9][a-z0-9-]*\Z")
 TOP_KEYS = ("schema", "about", "unmatched", "tags")
-TAG_KEYS = ("floor", "paths", "nocase", "description")
+TAG_KEYS = ("floor", "paths", "description")
 
 
 class TagsError(Exception):
@@ -74,8 +75,6 @@ def validate(data, where):
                 bad(field, "unknown field %r (known: %s)" % (k, ", ".join(TAG_KEYS)))
         if t.get("floor") not in SEVERITIES:
             bad(field + ".floor", "is %r, not one of %s" % (t.get("floor"), "|".join(SEVERITIES)))
-        if not isinstance(t.get("nocase", False), bool):
-            bad(field + ".nocase", "is %r, want true or false" % t.get("nocase"))
         paths = t.get("paths")
         if not isinstance(paths, list) or not all(isinstance(g, str) and g for g in paths):
             bad(field + ".paths", "not a list of globs")
@@ -123,8 +122,8 @@ def floor(catalogue, tag):
 
 def path_tags(path, catalogue):
     """The tags whose globs match `path`, with area:gate for a gate file."""
-    out = [name for name, t in catalogue["tags"].items() if globs.matches_any(path, t["paths"], t.get("nocase", False))]
-    if globs.matches_any(path, GATE_PATHS) and "area:gate" not in out:
+    out = [name for name, t in catalogue["tags"].items() if globs.matches_any(path, t["paths"], nocase=True)]
+    if globs.matches_any(path, GATE_PATHS, nocase=True) and "area:gate" not in out:
         out.append("area:gate")
     return out
 
@@ -143,7 +142,7 @@ def classify(paths, catalogue, tags=(), labels=(), protected=(), trusted=(), ui=
     for p in paths:
         hit = path_tags(p, catalogue)
         found.update(hit)
-        if protected and globs.matches_any(p, protected):
+        if protected and globs.matches_any(p, protected, nocase=True):
             hit.append("area:protected")
             found.add("area:protected")
         if not hit:
