@@ -8,9 +8,8 @@
       "planning": ["postmortem", "executing", "discuss"],
       "postmortem": ["planning", "executing", "discuss"],
       "executing": ["reviewing", "phase-review"],
-      "reviewing": ["executing", "ui-walk", "phase-review"],
-      "ui-walk": ["phase-review", "discuss", "executing"],
-      "phase-review": ["executing", "closed", "discuss", "ui-walk", "planning"]
+      "reviewing": ["executing", "phase-review"],
+      "phase-review": ["executing", "closed", "discuss", "planning"]
     }
   },
   "factory": {

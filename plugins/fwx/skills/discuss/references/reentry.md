@@ -4,7 +4,7 @@
 
 You own the resume point. Read the prior trail, don't redo it.
 
-The phase is back in `discuss` (`bound.reentry`): a critique or its review sent it back, or the owner did not sign off on the UI walk. Make no phase and gather no context.
+The phase is back in `discuss` (`bound.reentry`): a critique or its review sent it back, or the owner sent the part back to it at its review. Make no phase and gather no context.
 
 - Read the last `stage` row of the phase's `audit.tsv`: its detail says where the phase came back from and why.
 - Read `## Decisions` and `## Assumptions` of `context.md`: the reopened decision is edited in place, so read the line the owner's new words replace.

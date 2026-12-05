@@ -96,16 +96,6 @@
         "normal": "sonnet",
         "big": "sonnet"
       },
-      "ui-walker": {
-        "small": "haiku",
-        "normal": "sonnet",
-        "big": "sonnet"
-      },
-      "ui-verifier": {
-        "small": "sonnet",
-        "normal": "sonnet",
-        "big": "sonnet"
-      },
       "skill-proposer": {
         "small": "sonnet",
         "normal": "sonnet",

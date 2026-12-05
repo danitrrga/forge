@@ -368,66 +368,22 @@ def case_fix(R, S):
     S.eq("fix: --control-findings alone keeps the plan's briefs", all(isinstance(t["brief"], str) for t in tasks_of(ok).values()), True)
 
 
-# The shape `fwx walk converge` writes into fix.json (3.5 acceptance, second pass, D5): the verifier's row, with `line: null`.
-WALK = {"id": "T1-7", "source": "w1-F2", "verdict": "CONFIRMED", "severity": "medium", "file": "src/a.py", "line": None,
-        "claim": "ArrowRight steps the month and drops keyboard focus.", "evidence": "Tab x3, ArrowRight: activeElement BODY. screenshot-1.png",
-        "screen": "?view=calendar", "steps": "Open calendar, Tab 3 times, press ArrowRight", "expected": "Keyboard user keeps a visible focus",
-        "type": "unclear", "kind": "observed", "why": "Month stepped and focus lost."}
-
-
-def case_fix_walk(R, S):
-    """D5: the file `fwx walk converge` writes is the one `prepare --fix` takes, and the review page keeps reading the full file.
-    Red before the change, with WALK fed to `--fix` (python3 tests/test_wave_brief.py):
-      FAIL: fix walk: the walk's fix.json: exit: got (2, "fwx wave new: --fix <file>: finding 1 has the key 'expected', which is not one of id, file, line, claim, evidence, severity; finding 1 has the key 'kind', ..."), want (0, '')
-      FAIL: fix walk: a walk finding with file null: says the file, the id and what to do: ... finding 2: file is not a non-empty string ... (refused for its keys, not named for its file)"""
-    sc = wp.Scene(tasks=[wp.task("T1", 1, ["src/a.py"]), wp.task("T2", 2, ["src/b.py"])])
-    f = findings_file([WALK, dict(WALK, id="T1-8", file="src/b.py", line=12, evidence=["one.png", "two.png"])])
-    r = sc.prepare(R, "--fix", f)
-    S.eq("fix walk: the walk's fix.json: exit", (r.returncode, r.stderr.strip()[:200] if r.returncode else ""), (0, ""))
-    a = wp.args_of(r) or {}
-    fx = a.get("fix") or {}
-    got = fx.get("findings") or [{}, {}]
-    S.eq("fix walk: source is the walk's file itself (the review page reads its full rows)", fx.get("source"), f)
-    S.eq("fix walk: the findings reach the brief in plan C.5's keys", sorted(got[0]), sorted(("id", "file", "line", "claim", "evidence", "severity")))
-    S.eq("fix walk: a null line stays null, an integer stays", (got[0].get("line"), got[1].get("line")), (None, 12))
-    S.ok("fix walk: the claim carries what was expected and the steps", "keeps a visible focus" in got[0].get("claim", "") and "press ArrowRight" in got[0].get("claim", ""),
-         repr(got[0].get("claim")))
-    S.ok("fix walk: a list of evidence is one string", got[1].get("evidence") == "one.png two.png", repr(got[1].get("evidence")))
-    path = fx.get("brief")
-    text = read(path) if isinstance(path, str) and os.path.isfile(path) else ""
-    fields, _ = sections(text)
-    S.ok("fix walk: ACCEPTANCE names the file with no line, never 'None'", "(src/a.py, medium)" in fields.get("ACCEPTANCE", "") and "None" not in fields.get("ACCEPTANCE", ""),
-         fields.get("ACCEPTANCE", ""))
-    S.ok("fix walk: ACCEPTANCE gives the line when there is one", "(src/b.py:12, medium)" in fields.get("ACCEPTANCE", ""), fields.get("ACCEPTANCE", ""))
-    S.ok("fix walk: SCOPE has the files of the findings", "src/a.py" in fields.get("SCOPE", "") and "src/b.py" in fields.get("SCOPE", ""), fields.get("SCOPE", ""))
-    runs = sorted(os.listdir(runs_dir(sc)))
-    bad = findings_file([WALK, dict(WALK, id="T1-10", file=None)])
-    r = sc.prepare(R, "--fix", bad)
-    S.eq("fix walk: a walk finding with file null: exit", r.returncode, 2)
-    S.ok("fix walk: a walk finding with file null: says the file, the id and what to do",
-         "--fix" in r.stderr and "finding 2" in r.stderr and "T1-10" in r.stderr and "file is null" in r.stderr and "drop" in r.stderr, r.stderr)
-    S.eq("fix walk: nothing written for a refused file", sorted(os.listdir(runs_dir(sc))), runs)
-    plain = findings_file([dict(FINDING, line=None)])
-    r = sc.prepare(R, "--fix", plain)
-    S.ok("fix walk: a hand-written finding (no walk key) still needs an integer line", r.returncode == 2 and "line" in r.stderr, r.stderr)
-    r = sc.prepare(R, "--fix", findings_file([dict(WALK, fix="x")]))
-    S.ok("fix walk: an unknown key on a walk finding is still refused", r.returncode == 2 and "'fix'" in r.stderr, r.stderr)
-
-
-def case_fix_walk_steps_list(R, S):
-    """The verifier's schema lets `steps` be a list, and the fixer sees no field but the claim, so a list of steps is kept, in order, in the claim.
-    Seen red on the base (only a string was read, so the steps were dropped):
-      FAIL: fix walk steps list: the claim carries the steps, in order: 'ArrowRight steps the month and drops keyboard focus. Expected: Keyboard user keeps a visible focus.'
-    The string case of case_fix_walk is the control: it is unchanged."""
+def case_fix_walk_row(R, S):
+    """The UI walk is deleted (parked code), and with it the rows its converge step wrote into fix.json (extra keys, `line: null`): `--fix`
+    takes plan C.5's shape only, so such a row is refused, naming the key, and nothing is written.
+    Seen red on master (the walk's rows were accepted and normalized):
+      FAIL: fix walk row: refused, exit 2, naming the key 'screen': got (0, ''), want (2, True)"""
     sc = wp.Scene(tasks=[wp.task("T1", 1, ["src/a.py"])])
-    f = findings_file([dict(WALK, steps=["open the calendar", "press Tab 3 times", "press ArrowRight"])])
-    r = sc.prepare(R, "--fix", f)
-    S.eq("fix walk steps list: exit", r.returncode, 0)
-    claim = ((wp.args_of(r) or {}).get("fix") or {}).get("findings", [{}])[0].get("claim", "")
-    S.ok("fix walk steps list: the claim carries the steps, in order", "open the calendar" in claim and claim.index("open the calendar") < claim.index("press Tab 3 times")
-         < claim.index("press ArrowRight"), repr(claim))
-    r = sc.prepare(R, "--fix", findings_file([dict(WALK, steps=[])]))
-    S.ok("fix walk steps list: an empty list adds no Steps clause", r.returncode == 0 and "Steps" not in (((wp.args_of(r) or {}).get("fix") or {}).get("findings", [{}])[0].get("claim", "")), r.stderr)
+    row = dict(FINDING, screen="?view=calendar", verdict="CONFIRMED")
+    listed = lambda: sorted(os.listdir(runs_dir(sc))) if os.path.isdir(runs_dir(sc)) else []
+    runs = listed()
+    r = sc.prepare(R, "--fix", findings_file([row]))
+    S.eq("fix walk row: refused, exit 2, naming the key 'screen'", (r.returncode, "'screen'" in r.stderr), (2, True))
+    S.eq("fix walk row: nothing written for a refused file", listed(), runs)
+    r = sc.prepare(R, "--fix", findings_file([dict(FINDING, line=None)]))
+    S.ok("fix walk row: a finding with a null line is refused", r.returncode == 2 and "line" in r.stderr, r.stderr)
+    ok = wp.ok_args(S, "fix walk row control", sc.prepare(R, "--fix", findings_file([FINDING])))
+    S.ok("fix walk row: control, the plain finding is taken", bool((ok.get("fix") or {}).get("findings")), repr(ok.get("fix")))
 
 
 def case_revert(R, S):
@@ -559,7 +515,7 @@ def case_agents(R, S):
 B = "lib/fwx/execute/brief.py"
 P = "lib/fwx/execute/prepare.py"
 T = "data/executor-brief.md"
-CASES = [case_briefs, case_template, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk, case_fix_walk_steps_list, case_revert, case_agents]
+CASES = [case_briefs, case_template, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
 MUTANTS = [
     ("task id not checked", case_refused, P, 'if not brief.ID.match(t["id"]):', "if False:", "a task id that cannot name a file: exit"),
 ]

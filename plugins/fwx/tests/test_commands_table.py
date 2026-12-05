@@ -9,8 +9,6 @@ differs from the table. The real handlers keep their own end-to-end tests (test_
 them by the new names.
 
 Seen red against master before lib/fwx/routes.py existed (bin/fwx routed by file name; 302 checks, 166 failed; first lines):
-  FAIL: walk capture: routes to screenshot ['A', 'B']: got 'STUB walk ["capture", "A", "B"]', want 'STUB screenshot ["A", "B"]'
-  FAIL: old name `screenshot` is refused with one line, naming `fwx walk capture`: got (0, 'STUB screenshot ["A"]\n', ''), want (2, '', "fwx screenshot: now 'fwx walk capture'\n")
   FAIL: session: routes to state ['resolve', 'A', 'B']: got ['fwx: unknown command: session'], want 'STUB state ["resolve", "A", "B"]'
   FAIL: lib/fwx/routes.py exists
 
@@ -55,7 +53,6 @@ DECIDED = [
     ("model", None, "model", []),
     ("rounds", None, "rounds", []), ("stage", None, "stage", []),
     ("verify", None, "verify", []),
-    ("walk capture", "screenshot", "screenshot", []),
     ("session", "state resolve", "state", ["resolve"]), ("session attach", "state use", "state", ["use"]),
     ("phase list", "state list", "state", ["list"]), ("phase new", "state new-phase", "state", ["new-phase"]),
     ("subphase new", "state new-subphase", "state", ["new-subphase"]), ("milestone new", "state new-milestone", "state", ["new-milestone"]),
@@ -70,13 +67,7 @@ DECIDED = [
     ("wave report", None, "wave", ["report"]), ("wave review", None, "wave", ["review"]), ("wave findings", None, "wave", ["findings"]), ("wave fix", "wave fix-round", "wave", ["fix-round"]), ("wave revert", None, "wave", ["revert"]),
     ("wave remove", "wave cleanup", "wave", ["cleanup"]), ("wave", "wave summary", "wave", ["summary"]),
     ("wave run", None, "wave", ["run"]), ("wave list", None, "wave", ["list"]),
-    ("walk start", "walk up", "walk", ["up"]), ("walk stop", "walk down", "walk", ["down"]),
-    ("walk stop --orphans", "walk sweep", "walk", ["sweep"]), ("walk ab", None, "walk", ["ab"]), ("walk pw", None, "walk", ["pw"]),
-    ("control new", "walk arm-control", "walk", ["arm-control"]), ("control judge", None, "walk", ["control-judge"]), ("walk converge", "walk findings", "walk", ["findings"]),
-    ("review new", "walk review-page", "walk", ["review-page"]), ("review read", "walk review-answers", "walk", ["review-answers"]),
-    ("walk selftest", None, "walk", ["selftest"]),
     # not in the table, kept under the name they have (their units are others', or the table does not name them)
-    ("walk check-screens", None, "walk", ["check-screens"]),
     ("wave setup", None, "wave", ["setup"]),
 ]
 # what `fwx OBJECT` with no verb runs: (words, handler module, handler argv)
@@ -189,8 +180,8 @@ def scenario(work):
     # Seen red on the router before this (`--help` went to the handler after a verb), and the same for `-h`:
     #   FAIL: `--help` after a verb prints help and runs nothing, on 55 rows: 43 failed, e.g. ['budget --help (exit 0, reached the handler)',
     #         'model --help (exit 0, reached the handler)']
-    #   FAIL: real `fwx walk selftest --help`: exit 0, usage on stdout, nothing on stderr: got (2, False, '--help is not an option of this
-    #         command\nusage: fwx walk selftest [--dir D] [--repo P] [--image-id ID] [--json]\n'), want (0, True, '')
+    #   FAIL: real `fwx <object> <verb> --help`: exit 0, usage on stdout, nothing on stderr: got (2, False, '--help is not an option of this
+    #         command\nusage: ...'), want (0, True, '')
     # Control: routes.py with the interception made inert (`and row[2] != OWN_HELP` -> `and False`) is seen red on the same check.
     for flagword in ("--help", "-h"):
         bad = []
@@ -212,8 +203,12 @@ def scenario(work):
                        # the cap of agents is a number of the configuration (D90): no command answers how many can start now, and the old
                        # names are not refused with a "now ...": there is no natural target. Red on master (both were rows of the table):
                        #   FAIL: fwx capacity: exit 2 and 'unknown command: capacity': got (0, False, ...)
-                       #   FAIL: fwx walk capacity: exit 2 and 'unknown verb: capacity': got (0, False, ...)
-                       (("capacity",), "unknown command: capacity"), (("walk", "capacity"), "unknown verb: capacity"),
+                       (("capacity",), "unknown command: capacity"),
+                       # the UI walk is deleted (parked code): its objects and the old name `screenshot` are unknown, not redirected.
+                       # Red on master (they were rows of the table):
+                       #   FAIL: fwx walk start: exit 2 and 'unknown command: walk': got (0, False, 'STUB walk ["up"]\n'), want (2, True, '')
+                       (("walk", "start"), "unknown command: walk"), (("screenshot",), "unknown command: screenshot"),
+                       (("control", "new"), "unknown command: control"), (("review", "new"), "unknown command: review"),
                        # the workflow tree is a picture only (D19): its checker and both commands are gone, and the old object is not
                        # redirected to a new one that is gone too. Red at d348f8d (both were rows, `playbooks` an OLD_OBJECTS entry):
                        #   FAIL: fwx playbook list: exit 2 and 'unknown command: playbook': got (0, False, 'STUB playbooks ["tree"]\n'), want (2, True, '')
@@ -245,8 +240,6 @@ def scenario(work):
             check("--help does not list `fwx %s`" % old, old in listed, False)
             check("--help: no line says `fwx %s`" % old, bool(re.search(r"\bfwx " + re.escape(old) + r"(?![\w-])", r.stdout)), False)
     check("--help names no capacity command", "capacity" in r.stdout, False)
-    r = run(work, "walk", "--help")
-    check("`fwx walk --help` names no capacity verb", "capacity" in r.stdout, False)
     r = run(work, "wave", "--help")
     verbs = {re.split(r"\s{2,}", line.strip()[4:], maxsplit=1)[0] for line in r.stdout.splitlines() if line.startswith("  fwx ")}
     check("`fwx wave --help` lists the verbs of wave and no other object",
@@ -331,7 +324,7 @@ for p in texts:
 s.eq("control: a text that names `fwx capacity` is caught", _unknown_commands("it runs `fwx capacity --role executor`"), ["unknown command: fwx capacity"])
 
 # ---- `--help` after a verb, on the real handlers --------------------------------------------------------------------------
-# The reported case: `fwx walk selftest --help` printed "--help is not an option of this command" on stderr and exited 2. Run as the
+# The reported case: a handler with its own argparse (`selftest` of a command since deleted) printed "--help is not an option of this command" on stderr and exited 2. Run as the
 # real command in an empty folder with an empty environment, so it needs no project, no key and no configuration.
 empty = helpers.mkdtemp("fwx-help-")
 REAL_FWX = os.path.join(helpers.ROOT, "bin", "fwx")
@@ -342,9 +335,9 @@ def real_help(*args):
                           timeout=60)
 
 
-r = real_help("walk", "selftest", "--help")
-s.eq("real `fwx walk selftest --help`: exit 0, usage on stdout, nothing on stderr",
-     (r.returncode, "usage: fwx walk" in r.stdout and "fwx walk selftest" in r.stdout, r.stderr), (0, True, ""))
+r = real_help("wave", "run", "--help")
+s.eq("real `fwx wave run --help`: exit 0, usage on stdout, nothing on stderr",
+     (r.returncode, "usage: fwx wave" in r.stdout and "fwx wave run" in r.stdout, r.stderr), (0, True, ""))
 # the rows left to their own handler print real help too
 own = [n for n, o, m, a in DECIDED if m == OWN_HELP]
 bad = []
@@ -374,7 +367,7 @@ def _unknown_slash(text, known):
 
 
 known = ({d for d in os.listdir(os.path.join(helpers.ROOT, "skills")) if os.path.isfile(os.path.join(helpers.ROOT, "skills", d, "SKILL.md"))}
-         | {f[:-3] for f in os.listdir(os.path.join(helpers.ROOT, "workflows")) if f.endswith(".js")})
+         | {os.path.basename(f)[:-3] for f in glob.glob(os.path.join(helpers.ROOT, "workflows", "*.js"))})
 slash_texts = texts + sorted(glob.glob(os.path.join(helpers.ROOT, "workflows", "*.js")))
 looked = 0
 for p in slash_texts:
@@ -383,10 +376,10 @@ for p in slash_texts:
     looked += seen
     rel = os.path.relpath(p, helpers.ROOT)
     s.eq("%s names no skill or workflow: write it or remove the line" % rel, ["%s:%s" % (rel, b) for b in bad], [])
-s.ok("the `/fwx:` scan looked at %d names in %d files (zero is a failure)" % (looked, len(slash_texts)), looked > 0 and "ui-walk" in known, looked)
+s.ok("the `/fwx:` scan looked at %d names in %d files (zero is a failure)" % (looked, len(slash_texts)), looked > 0 and "discuss" in known, looked)
 # control: a text that names `/fwx:nope` is caught, and a real name is not
 s.eq("control: a text that names `/fwx:nope` is caught", _unknown_slash("a\nthen give `/fwx:nope`", known), (["2: /fwx:nope"], 1))
-s.eq("control: a text that names a skill and a workflow is not", _unknown_slash("`/fwx:discuss` and /fwx:ui-walk", known), ([], 2))
+s.eq("control: a text that names two skills is not", _unknown_slash("`/fwx:discuss` and /fwx:execute", known), ([], 2))
 
 # Phase 02 lane 4 (D1): the skills `session`, `plan`, `pre-mortem` and `post-mortem` are gone, and a text can still call one by its Skill-tool form
 # `fwx:<name>` (the slash form is scanned above). Every `fwx:<name>` must be a skill folder, a workflow or an agent file. Seen red with a toy text:
@@ -415,6 +408,6 @@ for p in slash_texts:
     s.eq("%s names no skill, workflow or agent that does not exist" % rel, ["%s:%s" % (rel, b) for b in bad], [])
 s.ok("the `fwx:<name>` scan looked at %d names (zero is a failure)" % looked, looked > 0, looked)
 s.eq("control: a text that calls `fwx:session` is caught", _unknown_plain("a\nrun `fwx:session <phase>`", known_all), (["2: fwx:session"], 1))
-s.eq("control: a text that names an agent and a workflow is not", _unknown_plain("`fwx:executor` and fwx:ui-walk", known_all), ([], 2))
+s.eq("control: a text that names an agent and a skill is not", _unknown_plain("`fwx:executor` and fwx:discuss", known_all), ([], 2))
 
 s.done()

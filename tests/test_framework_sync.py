@@ -815,7 +815,7 @@ check("m15: examples/forge.json's framework.models equal the framework repo's DE
 # --------------------------------------------------------------------------- 7b. the generated file through fwx's own reader
 # The file `forge sync` writes for a project with examples/forge.json's framework section, read the way plugins/fwx's
 # config.load reads .claude/fwx.json: laid over DEFAULTS (_merge), retired roles dropped, then every check load runs that needs
-# no git (_validate, _check_walk, _check_setup, _check_timeout). Nothing tested the seam: each side had its own suite.
+# no git (_validate, _check_setup, _check_timeout). Nothing tested the seam: each side had its own suite.
 # Negative control: the same file with one role fwx does not know. Seen failing on 444f9ee with the role added to the
 # generated file (the control's own mutation, as the negative control is written here):
 #   "fwx reads the generated file -- ConfigError: configuration: unknown role 'no-such-role' in models (roles: orchestrator, ..."
@@ -831,7 +831,7 @@ def fwx_reads(data):
     try:
         fwx_config._merge(cfg, data)
         fwx_config._drop_retired(cfg)
-        for step in (fwx_config._validate, fwx_config._check_walk, fwx_config._check_setup, fwx_config._check_timeout):
+        for step in (fwx_config._validate, fwx_config._check_setup, fwx_config._check_timeout):
             step(cfg, "fwx.json")
     except fwx_config.ConfigError as e:
         return "ConfigError: %s" % e

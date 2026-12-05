@@ -334,7 +334,7 @@ def _controls(path):
     problems = brief.finding_problems(data) if isinstance(data, list) else ["it is not a list"]
     if problems:
         raise WaveError("--control-findings %s: %s" % (path, "; ".join(problems)))
-    return brief.normalize(data)
+    return data
 
 
 def _newest(steps, step, want=None):

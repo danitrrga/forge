@@ -6,8 +6,8 @@ commit line of `.fwx/` does what it says in a toy repo, a rejection is asked bef
 command passes it, nothing launches a `decisions` agent or tells the session to ask without a recommendation.
 
 Plain Python, no network: it reads those folders of the checkout it sits in (`python3 tests/test_session_text.py [ROOT]` reads another
-tree) and runs that tree's `bin/fwx --help` for the command list. Commands that only exist on another branch (`walk` on the UI-walk
-branch) are SKIPped with their reason printed, never silently; the rest must exist.
+tree) and runs that tree's `bin/fwx --help` for the command list. Commands that only exist on another branch (none
+now: ELSEWHERE is empty) are SKIPped with their reason printed, never silently; the rest must exist.
 
 09.3 T33 kept the checks that a code path reads (a command, a field, a stage the table allows, the commit line of `.fwx/` that SKILL.md runs) or that guard a rule the
 owner set (DTC-34 on worktrees, D9 on recommendations, D11 on the end of fwx's work at the pull request, D17 on recording decisions), and
@@ -15,16 +15,12 @@ removed the checks that pinned wording (the steps' sentences, the sub-steps of t
 skills' "another model", the shared marker `Noticed:`) together with their red logs.
 
 Seen red on copies of the real texts (a copy of plugins/fwx with the pinned words changed; the first FAIL line printed):
-  references/ui-review.md, "details.unverified" -> "details.unverfied":  FAIL: references/ui-review.md cites only fields the workflow returns -> not returned: ['unverfied']
-  references/ui-review.md, "revert it?" -> "proceed?":  FAIL: ui-review.md asks before the revert -> no 'revert it?' before the first '--revert'
   SKILL.md, "-name '*.tsv'" -> "-name '*.tsvx'" (the line of rule 4 is run in a toy repo):  FAIL: rule 4's commit line adds the documents and the demo pages -> rc 0, tracked ['.fwx/PROJECT.md', ..., '.fwx/milestones/v1/phases/01-a/research/r.md'] (no audit.tsv)
   SKILL.md, "--state merged" -> "--state open" (DTC-34):  FAIL: SKILL.md step 0 clears merged worktrees: merged PR, clean, no force -> missing: ['--state merged']
   SKILL.md, "fwx session --json" -> "fwx session --jsn":  FAIL: SKILL.md step 0 clears worktrees before the retake and the resume -> order is not sweep, retake, resume
   SKILL.md, "Recommended:" -> "Suggested:" (D9):  FAIL: every question to the owner carries a `Recommended:` line -> no `Recommended:` in ['SKILL.md rule 6', 'SKILL.md step 4', 'SKILL.md step 8']
 09.6 T61 (the session runs `fwx wave run`; the same kind of copy, the first FAIL line printed):
   SKILL.md, the texts at a8f5904 (`fwx:execute` at :23, :46, :52):  FAIL: the session names no fwx:execute -> SKILL.md:23, :46, :52, ui-review.md:10
-  references/ui-review.md, "fwx wave run ... --revert" -> "fwx wave new ... --revert":  FAIL: the session runs no `fwx wave new`: `fwx wave run` prepares the part itself -> ui-review.md:10
-  references/ui-review.md, "--revert" -> "--revertt":  FAIL: every flag of a `fwx wave run` the texts give is one `wave run` takes -> named [..., '--revertt'], not taken: ['--revertt']
   references/executing.md, "with `run_in_background`" -> "and wait":  FAIL: executing.md runs `fwx wave run` in the background -> run commands [...], run_in_background False
   references/executing.md, "`result.consider`" -> "`result.considr`":  FAIL: executing.md reads the leftovers from fields the run's own files have -> cites ['file', 'considr', ...], the files have [...]
   references/executing.md, a correction's `executing` row -> a first one (`part <N> branch <branch>`):  FAIL: executing.md writes no first `executing` row for a part -> writes ['`part <N> branch <branch>`']
@@ -49,9 +45,7 @@ PLAYBOOKS = os.path.join(ROOT, "playbooks")
 fails, skips, looked = [], [], [0]
 
 # Commands that only exist on a branch this one does not contain yet; each is SKIPped with its reason.
-ELSEWHERE = {
-    "walk": "the UI-walk branch (feat/3.5-ui-walk)",
-}
+ELSEWHERE = {}
 
 
 def check(name, ok, detail=""):
@@ -73,49 +67,10 @@ def read_or_empty(rel, base):
         return ""
 
 
-def returned_fields(js):
-    """(top, details): the keys at the first level of the object a workflow script returns (its last top-level `return {`), and the keys at the
-    first level of its `details` object, found by the braces (comment lines left out, nested objects not counted)."""
-    body = "\n".join(ln for ln in js[js.rindex("\nreturn {"):].splitlines() if not ln.strip().startswith("//"))
-    keys, depth, i = {0: set(), 1: set()}, 0, 0
-    inside = None  # the depth at which the `details` object's keys sit
-    while i < len(body):
-        c = body[i]
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if inside is not None and depth < inside:
-                inside = None
-        else:
-            m = re.match(r"([a-z][a-z_]*):", body[i:]) if (c.isalpha() and not body[i - 1].isalnum() and body[i - 1] != "_") else None
-            if m:
-                if depth == 1:
-                    keys[0].add(m.group(1))
-                    if m.group(1) == "details":
-                        inside = 2
-                elif inside is not None and depth == inside:
-                    keys[1].add(m.group(1))
-                i += len(m.group(1))
-        i += 1
-    return keys[0], keys[1]
-
-
-def cited_missing(text, returned):
-    """The `details.<field>` words of a text that the returned object's `details` has no key for (a top-level field such as `reason` is not
-    one: `details.reason` is a field nobody returns)."""
-    return [k for k in re.findall(r"details\.([a-z][a-z_]*)", text) if k not in returned[1]]
-
-
-def asks_before_revert(text):
-    ask, flag = text.find("revert it?"), text.find("--revert")
-    return ask != -1 and (flag == -1 or ask < flag)
-
-
 def commit_effect(line, stale=False, demo=True, twice=False):
-    """Run rule 4's commit line in a toy repo holding the documents of a phase beside what the UI walk leaves, and say what it did:
+    """Run rule 4's commit line in a toy repo holding the documents of a phase beside other files (a session file, a log, captures), and say what it did:
     (exit code, tracked files under .fwx/, untracked ones, files of the last commit, exit code of a second run or None). `<main_checkout>` is
-    the toy, `<message>` is `m`. `stale`: an older session tracked a walk's `demo-state.json` (not a document) and it has changed since;
+    the toy, `<message>` is `m`. `stale`: an older session tracked a `session-state.json` (not a document) and it has changed since;
     `demo` False: the phase has no demo page; `twice`: the line runs a second time with nothing new."""
     with tempfile.TemporaryDirectory(prefix="fwx-rule4-") as toy:
         return _commit_effect(line, toy, stale, demo, twice)
@@ -126,7 +81,7 @@ def _commit_effect(line, toy, stale, demo, twice):
                GIT_CONFIG_NOSYSTEM="1")
     env = {k: v for k, v in env.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
     phase = ".fwx/milestones/v1/phases/01-a"
-    old_state = phase + "/ui-walk/0-0/demo-state.json"
+    old_state = phase + "/scratch/0-0/session-state.json"
     run = lambda cmd: subprocess.run(cmd, shell=True, cwd=toy, env=env, capture_output=True, text=True)
     run("git init -q -b master && echo x > README && git add -A && git commit -q -m toy")
     if stale:
@@ -137,7 +92,7 @@ def _commit_effect(line, toy, stale, demo, twice):
         with open(os.path.join(toy, old_state), "w") as f:
             f.write("changed\n")
     for rel in (".fwx/project.md", ".fwx/milestones/v1/milestone.md", phase + "/context.md", phase + "/audit.tsv", phase + "/research/r.md", phase + "/demo/page.html",
-                phase + "/demo/shot.png", phase + "/ui-walk/1-1/demo-state.json", phase + "/ui-walk/1-1/up.log", phase + "/ui-walk/1-1/shot.png"):
+                phase + "/demo/shot.png", phase + "/scratch/1-1/session-state.json", phase + "/scratch/1-1/up.log", phase + "/scratch/1-1/shot.png"):
         if not demo and "/demo/page.html" in rel:
             continue
         os.makedirs(os.path.dirname(os.path.join(toy, rel)), exist_ok=True)
@@ -169,7 +124,7 @@ def in_order(text, *words):
 
 
 def fwx_commands(text):
-    """Top-level `fwx <name>` words; `fwx:ui-walk` (a workflow) has a colon and is not one."""
+    """Top-level `fwx <name>` words; `fwx:discuss` (a skill) has a colon and is not one."""
     return set(re.findall(r"\bfwx ([a-z][a-z-]*)\b", text))
 
 
@@ -199,8 +154,8 @@ def first_executing_rows(text):
 
 
 def main():
-    texts = {rel: read(rel) for rel in ("SKILL.md", os.path.join("references", "branch.md"), os.path.join("references", "executing.md"), os.path.join("references", "ui-walk.md"),
-                                        os.path.join("references", "phase-review.md"), os.path.join("references", "ui-review.md"), os.path.join("references", "part-report.md"),
+    texts = {rel: read(rel) for rel in ("SKILL.md", os.path.join("references", "branch.md"), os.path.join("references", "executing.md"),
+                                        os.path.join("references", "phase-review.md"), os.path.join("references", "part-report.md"),
                                         os.path.join("references", "closing.md"), os.path.join("references", "factory-return.md"))}
     # The flow before the execution: the premortem command, its references, and the two playbooks both commands read. Keys carry the folder.
     flow = {"premortem/SKILL.md": read_or_empty("SKILL.md", PREMORTEM), "premortem/references/stop.md": read_or_empty(os.path.join("references", "stop.md"), PREMORTEM),
@@ -209,11 +164,11 @@ def main():
     for rel, t in flow.items():
         check("%s exists and has text" % rel, len(t.split()) > 30, "missing or empty")
     texts.update(flow)
-    skill, review, closing = texts["SKILL.md"], texts[os.path.join("references", "ui-review.md")], texts[os.path.join("references", "closing.md")]
+    skill, closing = texts["SKILL.md"], texts[os.path.join("references", "closing.md")]
     orchestrating, premortem, stop = flow["playbooks/orchestrating.md"], flow["premortem/SKILL.md"], flow["premortem/references/stop.md"]
     rep_ref = texts[os.path.join("references", "part-report.md")]
     # The stages' texts (they were steps 5, 6 and 8 of SKILL.md; the step numbers are gone, each stage is its own reference file).
-    s5, s6, s8 = (texts[os.path.join("references", f)] for f in ("executing.md", "ui-walk.md", "phase-review.md"))
+    s5, s8 = (texts[os.path.join("references", f)] for f in ("executing.md", "phase-review.md"))
     execute_all = "\n".join(t for rel, t in texts.items() if rel == "SKILL.md" or (rel.startswith("references") and not rel.startswith("references/factory")))
     sys.path.insert(0, os.path.join(ROOT, "lib"))
     from fwx import plan, state  # noqa: E402
@@ -339,24 +294,23 @@ def main():
     check("control: texts with no key rule are caught", len(key_problems("the items", "## Outside\n## Evidence", "unfiled go in the `--why`")) == 4)
 
     # 01.3 fix g11, r1-F1 and r1-SO1 (fix-2), moved to the `-file` twins (DTC-144): a `--why` that carries text of a report, a finding or the app under
-    # test (`filed:`, `outside:`, the walkers' findings) goes in through `--why-file`, said once in the Stages rule of playbooks/orchestrating.md; inside
-    # double quotes a `$(...)` or backtick in that text runs. Steps 5 and 6 point at the rule, and no text keeps the old single-quoted heredoc form.
+    # test (`filed:`, `outside:`, a reviewer's findings) goes in through `--why-file`, said once in the Stages rule of playbooks/orchestrating.md; inside
+    # double quotes a `$(...)` or backtick in that text runs. executing.md points at the rule, and no text keeps the old single-quoted heredoc form.
     # Seen red on origin/master (the rule was in `session/SKILL.md` and used the heredoc):
     #   FAIL: every `--why` that carries report, finding or app text goes in through `--why-file` -> the Stages rule has no `--why-file`; ...
-    def why_quoting_problems(rules, step5, step6, all_texts):
+    def why_quoting_problems(rules, step5, all_texts):
         return (["the Stages rule has no `--why-file`"] if "`--why-file`" not in rules else []) + (
             ["the Stages rule does not say the text is never pasted inside double quotes"] if "never pasted inside double quotes" not in rules else []) + (
-            ["executing.md does not point at the Stages rule"] if "(Stages)" not in step5 or "`--why-file`" not in step5 else []) + (
-            ["ui-walk.md has no `wave fix --part-dir <part> --why-file -`"] if "wave fix --part-dir <part> --why-file -" not in step6 else []) + [
+            ["executing.md does not point at the Stages rule"] if "(Stages)" not in step5 or "`--why-file`" not in step5 else []) + [
             "heredoc terminator in: %s" % rel for rel, t in all_texts.items() if "<<'WHY" in t or "WHY_END" in t] + [
             "double-quoted `--why \"<%s>\"` in %s" % (w, rel) for rel, t in all_texts.items() for w in re.findall(r'--why "<([^>]*)>', t) if w not in ("text", "PR <url>", "commit <sha>")]
     stages_rule = next((ln for ln in orchestrating.splitlines() if ln.startswith("3. **Stages.**")), "")
-    why_found = why_quoting_problems(stages_rule, s5, s6, texts)
+    why_found = why_quoting_problems(stages_rule, s5, texts)
     check("every `--why` that carries report, finding or app text goes in through `--why-file`", not why_found, "; ".join(why_found))
     good = {"SKILL.md": "`--why-file` never pasted inside double quotes (Stages) wave fix --part-dir <part> --why-file - --why \"<text>\""}
-    bad_toy = why_quoting_problems("a --why", "step", "wave fix --why \"<findings>\"", {"SKILL.md": "<<'WHY_END_7f3a' --why \"<findings>\""})
+    bad_toy = why_quoting_problems("a --why", "step", {"SKILL.md": "<<'WHY_END_7f3a' --why \"<findings>\""})
     check("control: texts with no `-file` rule, the old terminator and a double-quoted findings `--why` are caught",
-          len(bad_toy) == 6 and not why_quoting_problems(good["SKILL.md"], good["SKILL.md"], good["SKILL.md"], good), "got %s" % bad_toy)
+          len(bad_toy) == 5 and not why_quoting_problems(good["SKILL.md"], good["SKILL.md"], good), "got %s" % bad_toy)
 
     # 01.3 fix g4: the `consider` findings print once, in the report's Done (templates/phase/report.md); step 8.2 no longer pastes them again from the
     # run's raw `<n>-findings.json`. Seen red at a913be9:
@@ -450,8 +404,6 @@ def main():
     #   FAIL: the spots that record a decision write a line of `## Decisions` -> discuss/SKILL.md: recording sentence not found; ui-review.md step 3: recording sentence not found; ...
     factory_text = texts[os.path.join("references", "factory-return.md")]
     spots = [("discuss/SKILL.md", discuss_text, r"Write each decision of the turn yourself into the `## Decisions` of the phase's `context.md`"),
-             ("ui-review.md step 3", review, r"A `not_defect` note you write word for word yourself as a line of `## Decisions`"),
-             ("ui-review.md step 5", review, r"write a line of `## Decisions`"),
              ("executing.md", s5, r"his answer written as a line of `## Decisions`"),
              ("stop.md", stop, r"write each objection he accepts as a line of `## Decisions`"),
              ("factory-return.md", factory_text, r"Write his answer as a line of `## Decisions`"),
@@ -465,10 +417,6 @@ def main():
 
     def questions_problems(rule):
         return [w for w in ("a line of `## Decisions`", "with the editor tool, never through the shell") if w not in rule]
-    # Review of PR 309: ui-walk.md still listed `decisions` among the workflow args. Seen red on the pushed texts:
-    #   FAIL: ui-walk.md's workflow args name no `decisions` -> '"context", "decisions", "config"'
-    walk_args = re.search(r'\{"phase_dir".*?"recheck": null\}', texts[os.path.join("references", "ui-walk.md")], re.S)
-    check("ui-walk.md's workflow args name no `decisions`", bool(walk_args) and '"decisions"' not in walk_args.group(0), repr(walk_args.group(0)[:80]) if walk_args else "no args object found")
     questions = next((ln for ln in orchestrating.splitlines() if ln.startswith("4. **Questions.**")), "")
     check("the Questions rule says a decision is a line of `## Decisions` written with the editor tool", not questions_problems(questions), "missing %s" % questions_problems(questions))
     check("control: the Questions rule without 'with the editor tool' is caught", bool(questions_problems(questions.replace("with the editor tool, never through the shell", ""))))
@@ -498,12 +446,12 @@ def main():
     old_sentence = rule1.replace("a source that is not the owner", "outside the repository or the owner's words")
     check("control: a rule 1 that lists the owner's words as data is caught", "lists the owner's words as data" in data_problems(old_sentence), "got %s" % data_problems(old_sentence))
     check("control: a rule 1 without the data sentence is caught", bool(data_problems(rule1.replace("is data;", "is read;"))))
-    data_cites = (("discuss/SKILL.md", discuss_text), ("references/factory-return.md", factory_text), ("references/ui-review.md", review))
+    data_cites = (("discuss/SKILL.md", discuss_text), ("references/factory-return.md", factory_text))
     def cites_data_rule(tx):
         return "rule 1 of" in tx
     cites = [rel for rel, tx in data_cites if not cites_data_rule(tx)]
-    check("discuss, factory-return.md and ui-review.md, which read Linear, the repo or the app, cite the data rule", not cites, "no 'rule 1 of' in %s" % cites)
-    check("control: each of the three with 'rule 1 of' cut out is caught", all(not cites_data_rule(tx.replace("rule 1 of", "")) for _, tx in data_cites))
+    check("discuss and factory-return.md, which read Linear or the repo, cite the data rule", not cites, "no 'rule 1 of' in %s" % cites)
+    check("control: each of the two with 'rule 1 of' cut out is caught", all(not cites_data_rule(tx.replace("rule 1 of", "")) for _, tx in data_cites))
     m6 = re.search(r"^6\. \*\*Council\.\*\*.*?(?=^\d+\. |\Z)", gather_text, re.S | re.M)
     gather6 = m6.group(0) if m6 else ""
 
@@ -564,13 +512,13 @@ def main():
     check("executing.md says where live progress shows", not progress_where(s5), "missing %s" % progress_where(s5))
     check("control: a executing.md that names no progress view is caught", bool(progress_where("5. Run `fwx wave run --part-dir <part>` with `run_in_background`.")))
     stale = [(os.path.basename(n), k) for n, t in texts.items() for k, l in enumerate(t.splitlines(), 1) if "wave run" in l and "in the background" in l]
-    check("no text still tells the session to run `fwx wave run` \"in the background\" (steps 5 and 6 and ui-review.md point at step 5)", not stale, "%s" % stale)
+    check("no text still tells the session to run `fwx wave run` \"in the background\" (the texts point at executing.md)", not stale, "%s" % stale)
     check("control: a line that says it is caught", bool([1 for l in ["run `fwx wave run ... --fix f` in the background"] if "wave run" in l and "in the background" in l]))
     accepted = set(re.findall(r"--[a-z-]+", wave_cmd.RUN_USAGE))
     named = {f for text in texts.values() for flags in run_flags(text) for f in flags}
     check("every flag of a `fwx wave run` the texts give is one `wave run` takes", named <= accepted and len(named) >= 6, "named %s, not taken: %s" % (sorted(named), sorted(named - accepted)))
     check("control: a flag `wave run` does not take is caught", {"--part-dir", "--rounds"} - accepted == {"--rounds"})
-    need = {"step 5": (s5, {"--from", "--fix", "--resume"}), "step 6": (s6, {"--fix"}), "references/ui-review.md": (review, {"--revert", "--fix"})}
+    need = {"step 5": (s5, {"--from", "--fix", "--resume"})}
     for name, (text, flags) in need.items():
         given = set().union(*run_flags(text)) if run_flags(text) else set()
         check("%s runs `fwx wave run` with %s" % (name, " and ".join(sorted(flags))), flags <= given, "its run commands carry %s" % sorted(given))
@@ -621,40 +569,12 @@ def main():
 
     check("phase-review.md reads `review: blocking` and the plan accepts that value", "`review: blocking`" in s8 and "blocking" in plan.REVIEWS,
           "step 8 names it: %s; plan.REVIEWS: %s" % ("`review: blocking`" in s8, plan.REVIEWS))
-    check("executing.md and phase-review.md read `ui: true` and plan.py has a task key `ui`", "`ui: true`" in s5 and "`ui: true`" in s8 and '"ui"' in open(os.path.join(ROOT, "lib", "fwx", "plan.py"), encoding="utf-8").read(),
+    check("phase-review.md reads `ui: true` and plan.py has a task key `ui`", "`ui: true`" in s8 and '"ui"' in open(os.path.join(ROOT, "lib", "fwx", "plan.py"), encoding="utf-8").read(),
           "the text or the task keys lack it")
-    check("the stage table allows phase-review -> ui-walk and phase-review -> planning (phase-review.md sends the session there)",
-          stages.allowed("session", "phase-review", "ui-walk") and stages.allowed("session", "phase-review", "planning"), "refused")
-    # ui-review.md writes a `not a defect` line that names the screen url (the next walk quotes it as the screen's `reference`) and no line for a `redo`.
-    # Seen red on the texts before 02.1: FAIL: ui-review.md writes a `not a defect` line with the screen url and none for a `redo` -> ...
-    def review_lines(text):
-        return [w for w in ("ui-walk review, not a defect (<screen url>)", "`redo` gets no line") if w not in text]
-    check("ui-review.md writes a `not a defect` line with the screen url and none for a `redo`", not review_lines(review), "missing %s" % review_lines(review))
-    check("control: a ui-review.md that records `redo` too is caught", bool(review_lines(review.replace("`redo` gets no line", "`redo` is a line too"))))
-    check("ui-review.md asks before the revert", asks_before_revert(review), "no 'revert it?' before the first '--revert'")
-
-    # A walk that did not finish is not "no findings": the session texts name the fields the workflow returns (`status`, `reason`, `details.unverified`,
-    # `details.gaps`: copied from the object `workflows/ui-walk.js` returns, which tests/test_ui_walk_workflow.py pins key by key), so a renamed field
-    # breaks this check. Top-level fields and `details` fields are kept apart (review of PR 125).
-    with open(os.path.join(ROOT, "workflows", "ui-walk.js"), encoding="utf-8") as f:
-        js = f.read()
-    returned = returned_fields(js)
-    top, det = returned
-    check("the workflow returns the top-level fields the session texts cite", {"status", "reason", "phase_dir", "details"} <= top, "top-level %s" % sorted(top))
-    check("the workflow returns the details fields the session texts cite", {"gaps", "unverified", "fix_file", "lost_slots"} <= det, "details %s" % sorted(det))
-    for name, text in (("references/ui-walk.md", s6), ("references/ui-review.md", review)):
-        check("%s cites only fields the workflow returns" % name, not cited_missing(text, returned), "not returned: %s" % cited_missing(text, returned))
-    # a walk with no `fix_file` has no `fix.json`, so `fwx review new` would stop: ui-review.md says to skip the command then (review of PR 125).
-    check("references/ui-review.md says what to do when `details.fix_file` is null", "`details.fix_file` null" in review and "do not run the command" in review, "missing")
-    check("control: `details.reason` is flagged, `reason` is a top-level field only", cited_missing("read `details.reason`", returned) == ["reason"], "got %s" % cited_missing("read `details.reason`", returned))
-    check("control: a details field is read as a details field", cited_missing("read `details.gaps` and `details.fix_file`", returned) == [])
-    check("control: a cited field the workflow does not return is caught", cited_missing("read `details.unverfied`", returned) == ["unverfied"])
-    # the runner has its own model role (haiku in the seed): step 6 reads it from `fwx model runner small`, not from the executor's.
-    # Seen red on d348f8d: FAIL: SKILL.md step 6 reads models.runner from `fwx model runner small` -> missing
-    check("references/ui-walk.md reads models.runner from `fwx model runner small`", "`models.runner` from `fwx model runner small`" in s6 and "models.runner` from `fwx model executor" not in s6, "missing")
-
-    # Rule 4: the documents are committed in the main checkout, only the documents: `.md` and `.tsv` files and the `demo/` pages, so the walk's
-    # `demo-state.json` (demo session cookies), logs and screenshots stay untracked. The command line is run here as written, in a toy repo. A
+    check("the stage table allows phase-review -> planning (phase-review.md sends the session there)",
+          stages.allowed("session", "phase-review", "planning"), "refused")
+    # Rule 4: the documents are committed in the main checkout, only the documents: `.md` and `.tsv` files and the `demo/` pages, so a
+    # session file, logs and screenshots stay untracked. The command line is run here as written, in a toy repo. A
     # `:(glob)` pathspec per pattern was tried first: `git add` fails outright when one pattern matches nothing, so the list comes from `find`.
     rule4 = next((ln for ln in skill.splitlines() if ln.startswith("- **Commits of `.fwx/`**")), "")
     lines = re.findall(r"`(cd <main_checkout> && find [^`]*)`", rule4)
@@ -665,13 +585,13 @@ def main():
         check("the `.fwx/` commit line adds the documents and the demo pages", rc == 0 and all(f in tracked for f in (
             ".fwx/project.md", ".fwx/milestones/v1/milestone.md", phase + "/context.md", phase + "/audit.tsv", phase + "/research/r.md", phase + "/demo/page.html")),
               "rc %s, tracked %s" % (rc, tracked))
-        check("the `.fwx/` commit line leaves demo-state.json, a log and a screenshot untracked", all(any(u.endswith(n) for u in untracked) for n in (
-            "demo-state.json", "up.log", "ui-walk/1-1/shot.png", "demo/shot.png")) and not [f for f in tracked if f.endswith(("demo-state.json", ".log", ".png"))],
+        check("the `.fwx/` commit line leaves session-state.json, a log and a screenshot untracked", all(any(u.endswith(n) for u in untracked) for n in (
+            "session-state.json", "up.log", "scratch/1-1/shot.png", "demo/shot.png")) and not [f for f in tracked if f.endswith(("session-state.json", ".log", ".png"))],
               "untracked %s, tracked %s" % (untracked, tracked))
-        # Review of PR 130: a `commit -- .fwx` records the working-tree contents of every tracked file under it, so a `demo-state.json` tracked by an
+        # Review of PR 130: a `commit -- .fwx` records the working-tree contents of every tracked file under it, so a `session-state.json` tracked by an
         # older session and changed since went into the commit although `find` left it out of `git add`.
         rc, _, _, last, _ = commit_effect(lines[0], stale=True)
-        check("the `.fwx/` commit line leaves a changed, previously tracked walk file out of the commit", rc == 0 and bool(last) and not [f for f in last if f.endswith("demo-state.json")],
+        check("the `.fwx/` commit line leaves a changed, previously tracked session file out of the commit", rc == 0 and bool(last) and not [f for f in last if f.endswith("session-state.json")],
               "rc %s, the commit holds %s" % (rc, last))
         rc, tracked, _, last, _ = commit_effect(lines[0], demo=False)
         check("the `.fwx/` commit line works in a phase with no demo page", rc == 0 and ".fwx/milestones/v1/phases/01-a/context.md" in last and not [f for f in tracked if "/demo/" in f],
@@ -679,8 +599,8 @@ def main():
         rc, _, _, _, again = commit_effect(lines[0], twice=True)
         check("the `.fwx/` commit line run again with nothing new exits 1 (git: nothing to commit) and makes no empty commit", rc == 0 and again == 1, "rc %s, second rc %s" % (rc, again))
     old = commit_effect("git -C <main_checkout> add .fwx && git -C <main_checkout> commit -m \"<message>\" -- .fwx")
-    check("control: the old line `git add .fwx` tracks the walk's session file", any(f.endswith("demo-state.json") for f in old[1]), "tracked %s" % old[1])
-    check("control: `commit -- .fwx` after the find-built add commits a previously tracked walk file", any(f.endswith("demo-state.json") for f in commit_effect(
+    check("control: the old line `git add .fwx` tracks the session file", any(f.endswith("session-state.json") for f in old[1]), "tracked %s" % old[1])
+    check("control: `commit -- .fwx` after the find-built add commits a previously tracked session file", any(f.endswith("session-state.json") for f in commit_effect(
         "cd <main_checkout> && find .fwx -type f ! -name '.*' \\( -name '*.md' -o -name '*.tsv' -o -path '*/demo/*.html' \\) -print0 | git add --pathspec-from-file=- --pathspec-file-nul && git commit -m \"<message>\" -- .fwx",
         stale=True)[3]), "the control line did not commit it")
 
@@ -689,7 +609,7 @@ def main():
     #   FAIL: closing.md the cleanup step does not send an agent to remove worktrees -> 'Step 0 of `SKILL.md`' is in it
     #   FAIL: no execute text sweeps merged worktrees itself -> SKILL.md names '--state merged'
     cleanup = next((ln for ln in closing.splitlines() if re.match(r"\d+\. \*\*Cleanup\.\*\*", ln)), "")
-    check("closing.md the cleanup step found", "fwx walk stop --orphans" in cleanup, "not found")
+    check("closing.md the cleanup step found", "fwx wave remove --run <R>" in cleanup, "not found")
     check("closing.md the cleanup step does not remove the phase worktree", "git worktree remove" not in cleanup, "`git worktree remove` is in it")
     check("closing.md the cleanup step does not send an agent to remove worktrees", "Step 0" not in cleanup and "cleanup automation" in cleanup,
           "'Step 0' is in it, or it does not name the cleanup automation")
@@ -708,7 +628,7 @@ def main():
     after_pr_bans = ("babysit", "watch", "gh pr merge", "gh pr checks", "wait for CI", "poll")
     check("closing.md has a step after `gh pr create`", bool(after_pr_steps), "no numbered step after it")
     check("closing.md adds no merge, babysit or watch to the steps after the pull request",
-          not [w for w in after_pr_bans if w in after_pr.replace("fwx walk", "")] and "merge it" not in after_pr, "found: %s" % [w for w in after_pr_bans if w in after_pr])
+          not [w for w in after_pr_bans if w in after_pr] and "merge it" not in after_pr, "found: %s" % [w for w in after_pr_bans if w in after_pr])
     check("control: a closing text that promotes after `closed` fails", not in_order("fwx stage <phase folder> closed then .fwx/adr/NNNN-slug.md", promote, "fwx stage <phase folder> closed"))
     check("control: a step that babysits the pull request is caught", "babysit" in "6. **Babysit.** After `gh pr create`, babysit the PR until CI is green.".split("gh pr create")[1])
 
@@ -723,7 +643,7 @@ def main():
     # D9, D17: the session records decisions itself with `fwx decision new` (no `decisions` agent) and every question to the owner carries a
     # recommendation. The texts are the session skill, its references and the three critique skills.
     skill_files = {"SKILL.md": os.path.join(SESSION, "SKILL.md")}
-    for ref in ("branch.md", "executing.md", "ui-walk.md", "phase-review.md", "ui-review.md", "factory-return.md", "closing.md", "part-report.md"):
+    for ref in ("branch.md", "executing.md", "phase-review.md", "factory-return.md", "closing.md", "part-report.md"):
         skill_files["references/" + ref] = os.path.join(SESSION, "references", ref)
     skill_files["premortem/SKILL.md"] = os.path.join(PREMORTEM, "SKILL.md")
     skill_files["premortem/references/stop.md"] = os.path.join(PREMORTEM, "references", "stop.md")
@@ -734,18 +654,18 @@ def main():
     for name, path in skill_files.items():
         with open(path, encoding="utf-8") as f:
             scanned[name] = f.read()
-    check("the texts scanned for the decisions agent and the recommendation rule are looked at", len(scanned) == 14 and all(scanned.values()), "scanned %d" % len(scanned))
+    check("the texts scanned for the decisions agent and the recommendation rule are looked at", len(scanned) == 12 and all(scanned.values()), "scanned %d" % len(scanned))
     decisions_hits = ["%s:%d" % (n, i) for n, t in scanned.items() for i, ln in enumerate(t.splitlines(), 1) if re.search(r"`(fwx:)?decisions`|decisions agent", ln)]
     if os.path.exists(os.path.join(ROOT, "agents", "decisions.md")):
         decisions_hits.append("agents/decisions.md exists")
     check("no text launches or names the `decisions` agent, and its file is gone", not decisions_hits, ", ".join(decisions_hits))
-    recorders = [n for n in ("references/phase-review.md", "references/ui-review.md", "references/factory-return.md", "playbooks/orchestrating.md") if "## Decisions" not in scanned[n]]
-    check("the session, the UI review and the factory return record decisions in `## Decisions`", not recorders, "missing in %s" % recorders)
+    recorders = [n for n in ("references/phase-review.md", "references/factory-return.md", "playbooks/orchestrating.md") if "## Decisions" not in scanned[n]]
+    check("the session and the factory return record decisions in `## Decisions`", not recorders, "missing in %s" % recorders)
     silent = ["%s:%d" % (n, i) for n, t in scanned.items() for i, ln in enumerate(t.splitlines(), 1)
               if re.search(r"never recommend|no recommendation|without a recommendation|unasked", ln, re.I)]
     check("no text tells the session to ask without a recommendation", not silent, ", ".join(silent))
     asking = [n for n, t in (("orchestrating.md Questions", rule6_of(orchestrating)), ("stop.md", stop), ("references/phase-review.md", s8),
-                             ("references/ui-review.md", review), ("references/factory-return.md", scanned["references/factory-return.md"])) if "Recommended:" not in t]
+                             ("references/factory-return.md", scanned["references/factory-return.md"])) if "Recommended:" not in t]
     check("every question to the owner carries a `Recommended:` line", not asking, "no `Recommended:` in %s" % asking)
     # CodeRabbit PR 279: a worker failure after execution starts is kept in the run state (`st["result"]["why"]`, not committed); the only reason on the
     # branch is the `--why` of the stage row, and only when the factory gave one. Step 2 must say what to do when it has none. Seen red on the text at ced1761:
@@ -873,7 +793,7 @@ def main():
     def missing_stages(text):
         return [st for st in machine_stages if "`%s`" % st not in text]
     stage_text = flow["playbooks/stage-commands.md"]
-    check("stage-commands.md names every stage of the session machine", len(machine_stages) >= 10 and not missing_stages(stage_text), "missing %s" % missing_stages(stage_text))
+    check("stage-commands.md names every stage of the session machine", len(machine_stages) >= 9 and not missing_stages(stage_text), "missing %s" % missing_stages(stage_text))
     check("control: a table without the phase-review row is caught", missing_stages(stage_text.replace("`phase-review`", "")) == ["phase-review"])
 
     # A discuss started and not yet frozen has no stage (`stage` null in `fwx phase list --json`); catch-up read it as a stage the table does not list.
@@ -902,7 +822,7 @@ def main():
     # D8, lane 4 PR 2: execute's SKILL.md maps each stage it owns to the reference file read there. Read from the stage machine, so a stage added later
     # needs a row. Seen red against the real SKILL.md with the `phase-review` row cut (the control below does the same on a copy):
     #   FAIL: execute's stage table names every stage it owns and every file it names exists -> missing ['phase-review']
-    OWNED = ("executing", "reviewing", "ui-walk", "phase-review", "closed")
+    OWNED = ("executing", "reviewing", "phase-review", "closed")
 
     def execute_table_problems(text):
         rows = [ln.split("|") for ln in text.splitlines() if ln.startswith("|")]
@@ -922,21 +842,21 @@ def main():
     check("execute's stage table names every stage it owns and every file it names exists", set(OWNED) <= set(machine_stages) and not execute_table_problems(skill),
           "; ".join(execute_table_problems(skill)) or "stage not in the machine")
     # Review of PR 303: factory-return.md still said "Steps 5 to 8 run as written", steps that moved into the stage files. Seen red on the text before the fix:
-    #   FAIL: factory-return.md sends a retaken job to the stage files, not to steps of SKILL.md -> still says 'Steps 5 to 8'; does not name ['executing.md', 'ui-walk.md', 'phase-review.md']
+    #   FAIL: factory-return.md sends a retaken job to the stage files, not to steps of SKILL.md -> still says 'Steps 5 to 8'; does not name ['executing.md', 'phase-review.md']
     def fr_pointer_problems(text):
         return (["still says 'Steps 5 to 8'"] if re.search(r"Steps? 5 to 8", text) else []) + [
-            "does not name %s" % [fn for fn in ("executing.md", "ui-walk.md", "phase-review.md") if fn not in text]] * any(fn not in text for fn in ("executing.md", "ui-walk.md", "phase-review.md"))
+            "does not name %s" % [fn for fn in ("executing.md", "phase-review.md") if fn not in text]] * any(fn not in text for fn in ("executing.md", "phase-review.md"))
     fr_text = texts[os.path.join("references", "factory-return.md")]
     check("factory-return.md sends a retaken job to the stage files, not to steps of SKILL.md", not fr_pointer_problems(fr_text), "; ".join(fr_pointer_problems(fr_text)))
     check("control: the old 'Steps 5 to 8 run as written' is caught", len(fr_pointer_problems("Steps 5 to 8 run as written;")) == 2)
     check("control: a stage table without the phase-review row is caught", execute_table_problems(skill.replace("`phase-review`", "")) == ["missing ['phase-review']"])
-    # Review of PR 303: the table passed with two stages mapped to each other's files. Seen red with the executing and ui-walk files swapped in the real table:
-    #   FAIL: execute's stage table sends each stage to a file that opens with that stage -> wrong file for a stage: ui-walk.md is read at executing but its first line says 'Read when the stage is `ui-walk`, or ...
-    swapped = skill.replace("references/executing.md", "@@").replace("references/ui-walk.md", "references/executing.md").replace("@@", "references/ui-walk.md")
+    # Review of PR 303: the table passed with two stages mapped to each other's files. Seen red with two files swapped in the real table:
+    #   FAIL: execute's stage table sends each stage to a file that opens with that stage -> wrong file for a stage: <file> is read at executing but its first line says ...
+    swapped = skill.replace("references/executing.md", "@@").replace("references/phase-review.md", "references/executing.md").replace("@@", "references/phase-review.md")
     check("execute's stage table sends each stage to a file that opens with that stage", "wrong file for a stage" not in " ".join(execute_table_problems(skill)),
           "; ".join(execute_table_problems(skill)))
     check("control: a stage table with two files swapped is caught", any("wrong file for a stage" in p for p in execute_table_problems(swapped)), "got %s" % execute_table_problems(swapped))
-    check("control: a stage table naming a file that is not there is caught", execute_table_problems(skill.replace("references/ui-walk.md", "references/gone.md")) == ["names no file ['gone.md']"])
+    check("control: a stage table naming a file that is not there is caught", execute_table_problems(skill.replace("references/phase-review.md", "references/gone.md")) == ["names no file ['gone.md']"])
 
     # D14 (lane 6's sentence): a UI screen with no settled prototype blocks the close, unless the owner says it needs none.
     def d14_problems(text):
@@ -946,8 +866,6 @@ def main():
 
     # controls of the checks above.
     check("control: a cited reference that is not there is caught", set(re.findall(r"references/([a-z-]+\.md)", "see references/gone.md and references/here.md")) - {"here.md"} == {"gone.md"})
-    check("control: revert before the question fails", not asks_before_revert("run wave new --revert 1, then ask: revert it?"))
-    check("control: question before the revert passes", asks_before_revert("ask: revert it? Then wave new --revert 1"))
     check("control: a command that does not exist is not known", "frobnicate" not in known and "frobnicate" in fwx_commands("run fwx frobnicate now"))
 
 

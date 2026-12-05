@@ -54,20 +54,6 @@ ROWS = [
     ("wave setup", None, "wave", ["setup"], "run the project's worktree setup in the current linked worktree: [--force]"),
     ("base", "wave check-base", "wave", ["check-base"], "step 0 of an agent that writes: exit 42 unless the worktree starts at the commit: <sha> [--worktree P]"),
     ("scratch new", "wave scratch", "wave", ["scratch"], "the folder an agent writes its report and its TMPDIR in: <run> <unit>"),
-    # the UI walk
-    ("walk start", "walk up", "walk", ["up"], "start the app and a run"),
-    ("walk stop", "walk down", "walk", ["down"], "close a run: its browsers, its app, its files"),
-    ("walk stop --orphans", "walk sweep", "walk", ["sweep"], "stop every open run whose owner process is gone"),
-    ("walk ab", None, "walk", ["ab"], "agent-browser, guarded to the run's own app"),
-    ("walk pw", None, "walk", ["pw"], "Playwright, guarded to the run's own app"),
-    ("walk check-screens", None, "walk", ["check-screens"], "check the screens a part changed against the walk's own list"),
-    ("walk converge", "walk findings", "walk", ["findings"], "the walkers' verdicts into fix.json and contradicted.json"),
-    ("walk selftest", None, "walk", ["selftest"], "the walk's own check on a toy app"),
-    ("walk capture", "screenshot", "screenshot", [], "one capture per walked screen of a run, with no model: --run R [--screens JSON] [--out DIR]"),
-    ("control new", "walk arm-control", "walk", ["arm-control"], "plant the control the walkers must find: --run R --screen URL [--kind functional|hierarchy]"),
-    ("control judge", None, "walk", ["control-judge"], "did the walkers find the planted control: --run R FINDINGS_FILE..."),
-    ("review new", "walk review-page", "walk", ["review-page"], "the review page the owner answers"),
-    ("review read", "walk review-answers", "walk", ["review-answers"], "the owner's answers from the review page"),
 ]
 
 # An old name that two new ones replaced, or that is now a command of another tool: the text after "now", whole.
@@ -154,19 +140,19 @@ def route(argv):
             return ("verb?", obj) if verbs else None
     key = (obj, verb) if verb else (obj,)
     row = new[key]
-    for k, r in new.items():  # a row that needs a flag: `linear list --waiting`, `walk stop --orphans`
+    for k, r in new.items():  # a row that needs a flag: `linear list --waiting`
         if len(k) == len(key) + 1 and k[:len(key)] == key and k[-1].startswith("--") and k[-1] in rest:
             rest.remove(k[-1])
             row = r
             break
-    if rest and rest[0] in ("-h", "--help") and row[2] != OWN_HELP:  # `fwx walk selftest --help`: help, and the handler never runs
+    if rest and rest[0] in ("-h", "--help") and row[2] != OWN_HELP:  # `fwx wave run --help`: help, and the handler never runs
         return "help", obj
     return row[2], row[3] + lead + rest
 
 
 def shown(module, handler_argv):
     """The new name of the command a handler was started as, for the messages it writes: `phase new` for module `state` and
-    [`new-phase`]; `walk capture` for `screenshot`. The module's own name when no row has it."""
+    [`new-phase`]. The module's own name when no row has it."""
     best = None
     for r in ROWS:
         n = len(r[3])

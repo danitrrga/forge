@@ -303,7 +303,7 @@ def status_line(result):
 
 # ---------------------------------------------------------------- the chain
 
-PAST = ("executing", "reviewing", "ui-walk", "phase-review", "closed")  # the stages after the chain
+PAST = ("executing", "reviewing", "phase-review", "closed")  # the stages after the chain
 
 
 def _step_word(d, step):

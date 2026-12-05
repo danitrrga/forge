@@ -14,7 +14,7 @@
 <Each defect seen outside the work (`outside` and `to file` of the facts): where, what, the fix, and its Linear key as the facts print it (`none filed` or `no Linear` when it has none). `None` otherwise.>
 
 ## Evidence
-<Commit `<sha>`, the command and its exit code, copied from the facts' gate line (the last `evidence` row of `audit.tsv`). The `protected` paths the part changed, when there are any. A walk that did not finish is said here, not left out.>
+<Commit `<sha>`, the command and its exit code, copied from the facts' gate line (the last `evidence` row of `audit.tsv`). The `protected` paths the part changed, when there are any.>
 
 ## PR
 <The pull request URL. Before the close: `not opened yet`. With no GitHub `origin`: `git diff <base>..<head>`.>
