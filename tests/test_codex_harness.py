@@ -85,6 +85,7 @@ lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 from forge import hooks, mcp, memory, sync  # noqa: E402
+import privmode  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 hooks.CODEX_HOOKS = os.path.join(HOME, ".codex", "hooks.json")
@@ -361,7 +362,7 @@ generated = read(cfg_path)
 FOREIGN_TOP = '# my own codex settings\nmodel = "toy-model"\n\n[profiles.review]\nmodel = "toy-review"\n\n'
 FOREIGN_MCP = '\n# a server of mine\n[mcp_servers.mine]\ncommand = "toy-own"\n\n[mcp_servers.mine.env]\nX = "1"\n'
 seed(cfg_path, FOREIGN_TOP + generated + FOREIGN_MCP)
-os.chmod(cfg_path, 0o600)
+privmode.chmod(cfg_path, 0o600)
 before_doc = tomllib.loads(read(cfg_path))
 world(harness=False)
 before = open(cfg_path, "rb").read()
@@ -386,7 +387,7 @@ check("true -> false, apply: the user's comments and text are kept as written",
       "# my own codex settings" in text and "# a server of mine" in text and 'command = "toy-own"' in text
       and "toy-a" not in text and "toy-b" not in text and "a.js" not in text, text)
 check("true -> false, apply: the file keeps mode 600 and no .bak is left holding what forge wrote",
-      (os.stat(cfg_path).st_mode & 0o777) == 0o600 and not os.path.exists(cfg_path + ".bak"), "")
+      privmode.is_private(cfg_path) and not os.path.exists(cfg_path + ".bak"), privmode.desc(cfg_path))
 check("true -> false, apply: the .agents/skills link is still there",
       os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
 before = open(cfg_path, "rb").read()
@@ -531,7 +532,7 @@ code, out, proj = generate("pol-switch", prepare=with_config(OLD_FORGE), env=ENV
 check("true, a second run: policy and .bak stay as they are (control)",
       "toy-secret-value-xyz" in toml_text(proj) and os.path.exists(bak_of(proj)), "")
 seed(cfg_path, "# mine\nmodel = \"toy-model\"\n\n" + toml_text(proj))
-os.chmod(cfg_path, 0o600)
+privmode.chmod(cfg_path, 0o600)
 world(harness=False)
 before = open(cfg_path, "rb").read()
 code, out, proj = generate("pol-switch", apply=False, prepare=prep, env=ENV, secrets=SECRETS)
