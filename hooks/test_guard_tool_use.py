@@ -731,6 +731,16 @@ HARNESS_CASES = [
     ("agy read_file notes", agy("read_file", {"AbsolutePath": P("docs/notes.md")}), False, ""),
     ("agy write_to_file naming .env in its content",
      agy("write_to_file", {"TargetFile": P("docs/notes.md"), "CodeContent": "see .env.local"}), False, ""),
+    # Review of part 10.3: agy calls that passed where Claude's same call is refused. Red before the fix:
+    # "agy grep_search Includes .env.local: wanted rc=2 deny 'protected file', got rc=0 stdout ''" and the same for
+    # codebase_search's TargetDirectories ('directorys?' missed 'Directories') and a non-string AbsolutePath.
+    ("agy grep_search Includes .env.local",
+     agy("grep_search", {"SearchPath": P("apps"), "Query": "KEY", "Includes": [".env.local"]}), True, "protected file"),
+    ("agy codebase_search TargetDirectories",
+     agy("codebase_search", {"Query": "x", "TargetDirectories": [HOME + "/.aws/credentials"]}), True, "protected file"),
+    ("agy read_file path not a string", agy("read_file", {"AbsolutePath": {"p": P(".env")}}), True, "could not read"),
+    ("agy grep_search Includes *.py", agy("grep_search", {"SearchPath": P("src"), "Query": "x", "Includes": ["*.py"]}),
+     False, ""),
     ("codex Bash .env", codex("Bash", {"command": "cat .env.local"}), True, STORE),
     ("codex Bash argv", codex("Bash", {"command": ["bash", "-lc", "cat ~/.npmrc"]}), True, STORE),
     ("codex apply_patch .mcp.json", codex("apply_patch", {"command": PATCH % ("Update", ".mcp.json")}),
@@ -743,7 +753,7 @@ HARNESS_CASES = [
 
 # Payloads the guard cannot read: each is refused, since a call it cannot read is a call it did not check. Red before
 # T1 (part 10.3): "malformed payload 'not json': wanted rc=2 'could not read', got rc=0".
-MALFORMED = ["", "not json", "[]", "\xff\xfe", json.dumps({"tool_input": {}}),
+MALFORMED = ["", "not json", "[]", b"\xff\xfe{}", json.dumps({"tool_input": {}}),
              json.dumps({"tool_name": "Bash", "tool_input": ["x"]}),
              json.dumps({"tool_name": ["Bash"], "tool_input": {}}),
              json.dumps({"tool_name": {"Bash": 1}, "tool_input": {"command": "cat .env"}})]
@@ -1010,7 +1020,12 @@ LOCALE = {"PYTHONIOENCODING": "cp1252"}
 
 
 def stdin_of(raw, encoding="utf-8"):
-    return io.TextIOWrapper(io.BytesIO(raw.encode("utf-8")), encoding=encoding)
+    return io.TextIOWrapper(io.BytesIO(as_bytes(raw)), encoding=encoding)
+
+
+def as_bytes(raw):
+    """A payload as the harness pipes it: a str as UTF-8, bytes (an undecodable payload) as they are."""
+    return raw if isinstance(raw, bytes) else raw.encode("utf-8")
 
 
 def run_inproc(raw, env_extra=None, guard=GUARD, argv=(), out=None):
@@ -1058,7 +1073,7 @@ def run_payload(raw, env_extra=None, guard=GUARD, argv=(), out=None):
     # Claude Code gives the hook 10 s (the project's entry); a guard that runs out of time does
     # not block, so a slow case is a failing case, not a crash of this suite.
     try:
-        r = subprocess.run([sys.executable, guard] + list(argv), input=raw.encode("utf-8"), capture_output=True,
+        r = subprocess.run([sys.executable, guard] + list(argv), input=as_bytes(raw), capture_output=True,
                            env=env, timeout=20)
     except subprocess.TimeoutExpired:
         return 124, "guard_tool_use: timed out after 20 s"

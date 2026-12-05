@@ -620,7 +620,13 @@ PATCH_FILE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)[
 # agy's tools other than run_command, renamed `agy:<name>` by read_call(): every argument named like a path is one
 # (view_file's AbsolutePath, write_to_file's TargetFile, grep_search's SearchPath, list_dir's DirectoryPath).
 AGY = "agy:"
-AGY_PATH_KEY = re.compile(r"(?:path|file|directory|target|uri)s?$", re.I)
+AGY_PATH_KEY = re.compile(r"(?:path|file|director(?:y|ies)|target|uri)s?$", re.I)
+
+
+def agy_strings(value):
+    """An agy argument as a list of strings (one string or a list of them), or None when it is anything else."""
+    items = value if isinstance(value, list) else [value]
+    return items if all(isinstance(v, str) for v in items) else None
 
 
 def opened(tool, ti):
@@ -635,8 +641,11 @@ def opened(tool, ti):
     if tool == "apply_patch":
         return [(p, "") for v in ti.values() if isinstance(v, str) for p in PATCH_FILE.findall(v)]
     if tool.startswith(AGY):
-        values = [v for k, v in ti.items() if AGY_PATH_KEY.search(k)]
-        return [(p, "") for v in values for p in (v if isinstance(v, list) else [v]) if isinstance(p, str) and p]
+        # read_call() refused any of these that is not a string or a list of strings. grep_search's Includes are
+        # globs, read like Grep's glob, under its SearchPath or the call's cwd.
+        paths = [p for k, v in ti.items() if AGY_PATH_KEY.search(k) for p in agy_strings(v) if p]
+        globs = [g for g in agy_strings(ti.get("Includes") or []) if g]
+        return [(p, "") for p in paths] + [(p, g) for p in (paths or ["."]) for g in globs]
     return []
 
 
@@ -835,6 +844,8 @@ def read_call(payload):
     if name == "run_command":
         run_in = args.get("Cwd")
         return "Bash", {"command": args.get("CommandLine") or ""}, run_in if run_in and isinstance(run_in, str) else cwd
+    if any(agy_strings(v) is None for k, v in args.items() if AGY_PATH_KEY.search(k) or k == "Includes"):
+        return None
     return AGY + name, args, cwd
 
 

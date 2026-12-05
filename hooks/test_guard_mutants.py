@@ -219,9 +219,15 @@ MUTANTS = {
         ('        sys.stdout.flush()\n    sys.stderr.write(line + "\\n")\n    sys.exit(2)',
          '        sys.stdout.flush()\n        sys.exit(0)\n    sys.stderr.write(line + "\\n")\n    sys.exit(2)'),
     "agy: a tool's path arguments not read":
-        ('    if tool.startswith(AGY):\n        values = [', '    if False:\n        values = ['),
+        ('    if tool.startswith(AGY):\n', '    if False:\n'),
     "agy: the project taken from the hook's working folder, not the workspace":
         ('        set_project(ws[0])\n', '        pass\n'),
+    "agy: grep_search's Includes not read as globs":
+        ('        globs = [g for g in agy_strings(ti.get("Includes") or []) if g]', '        globs = []'),
+    "agy: a plural Directories argument not read as a path":
+        ('director(?:y|ies)|target', 'directory|target'),
+    "agy: a path argument that is not a string read as it can be":
+        ('    if any(agy_strings(v) is None for k, v in args.items()', '    if False and any(agy_strings(v) is None for k, v in args.items()'),
     "Codex: apply_patch's files not read":
         ('    if tool == "apply_patch":\n', '    if False:\n'),
     "a broken config runs the core":
