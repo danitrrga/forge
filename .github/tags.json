@@ -30,7 +30,7 @@
                   "paths": [".github/**", ".coderabbit.yaml", "plugins/fwx/lib/fwx/core/tags.py", "plugins/fwx/lib/fwx/core/record.py",
                             "plugins/fwx/lib/fwx/core/globs.py", "plugins/fwx/lib/fwx/core/trusted.py", "plugins/fwx/lib/*",
                             "plugins/fwx/lib/*/__init__.py", "plugins/fwx/lib/fwx/core/__init__.py", "plugins/fwx/data/tags.default.json",
-                            "bin/forge", "forge/testgroup.py"],
-                  "description": "what decides whether a change may merge: CI, the review gate and every file it imports or reads (fwx's packages and its import path), the check runners"}
+                            "bin/forge", "forge/__init__.py", "forge/testgroup.py"],
+                  "description": "what decides whether a change may merge: CI, the review gate and every file it imports or reads (fwx's packages and its import path), the check runners and the package every forge command imports first"}
   }
 }

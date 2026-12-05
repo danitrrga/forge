@@ -88,7 +88,7 @@ def main():
         check(tags.rank(got["severity"]) >= tags.rank("medium") and "area:agent-config" in got["tags"],
               "%s steers the agents: want at least medium [area:agent-config], got %s" % (p, tags.line(got)))
     for p in ("plugins/fwx/lib/fwx/__init__.py", "plugins/fwx/lib/fwx/core/__init__.py", "plugins/fwx/lib/shlex.py",
-              "plugins/fwx/data/tags.default.json"):
+              "plugins/fwx/data/tags.default.json", "forge/__init__.py"):
         want(p, "critical", "area:gate")
     want("forge/launch.py", "critical", "area:secrets")
     want("forge/memory.py", "critical", "area:secrets")
