@@ -116,7 +116,7 @@ DEFAULT_PROD = {"branches": ["main"], "commands": ["vercel deploy --prod"]}
 
 def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects="prod", guard="good", entry="ok",
           cap=300, on_failure="block", tools=("gum", "omarchy-launch-floating-terminal-with-presentation"),
-          adapter_mode=EXE, prod=DEFAULT_PROD):
+          adapter_mode=EXE, prod=DEFAULT_PROD, consent_guard="ok"):
     """A toy forge root, HOME and PATH for one case; returns the fake guard's directory. `gateway`: "ok", "missing",
     "broken" or a path for the adapter; `projects`: "prod", "none" or "invalid"; `entry`: "ok", "missing",
     "nofile" (the command names a .py that is not there), "no-settings" (no settings.json at all)."""
@@ -127,6 +127,8 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
         os.makedirs(os.path.join(root, sub))
     for name in ("guard_tool_use.py", "consent_guard.py"):  # the doctor row loads consent_guard.py for consent_config
         shutil.copy(os.path.join(REPO, "hooks", name), os.path.join(root, "hooks", name))
+    if consent_guard == "missing":
+        os.remove(os.path.join(root, "hooks", "consent_guard.py"))
     write(os.path.join(root, "scripts", "consent", "omarchy"), "#!/bin/sh\nexit 0\n", adapter_mode)
     write(os.path.join(root, "scripts", "consent", "custom"), "#!/bin/sh\nexit 0\n", adapter_mode)
     if adapter == "not-there":
@@ -241,6 +243,12 @@ check("only an MCP tool name in production: FAIL (no Bash payload to send)", r.l
 fails("gateway.json missing", dict(gateway="missing"), "gateway.json", "cp examples/gateway.json config/gateway.json")
 fails("gateway.json not JSON", dict(gateway="broken"), "gateway.json", "cannot be read")
 fails("gateway.json with an adapter outside scripts/consent", dict(gateway="forbidden"), "outside scripts/consent", "gateway.json")
+# hooks/consent_guard.py missing: the fix is to restore it, not to edit gateway.json (the file the row named before).
+# Red before, against 16b7781: "consent_guard.py missing: names ('restore hooks/consent_guard.py', 'git checkout
+# hooks/consent_guard.py') -- [Errno 2] No such file or directory: '.../hooks/consent_guard.py' -- fix
+# config/gateway.json (examples/gateway.json is the template: ...)" and "does not send the user to gateway.json".
+r = fails("consent_guard.py missing", dict(consent_guard="missing"), "restore hooks/consent_guard.py", "git checkout hooks/consent_guard.py")
+check("consent_guard.py missing: does not send the user to gateway.json", "gateway.json" not in r.detail, r.detail)
 fails("adapter not there", dict(adapter="not-there"), "not there", "scripts/consent/absent")
 fails("adapter not executable", dict(adapter_mode=0o644), "not executable", "chmod +x")
 fails("built-in adapter without gum", dict(tools=("omarchy-launch-floating-terminal-with-presentation",)), "`gum`", "install gum")

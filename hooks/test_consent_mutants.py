@@ -108,8 +108,16 @@ MUTANTS = {
         ("            os.killpg(proc.pid, signal.SIGKILL)", "            proc.kill()"),
 }
 
+# Mutants of guard_tool_use.py's hand-over, each written beside the unmutated consent_guard.py.
+GUARD_MUTANTS = {
+    # The except removed (narrowed to an exception the load never raises): a consent_guard.py that cannot be loaded
+    # crashes with exit 1, which does not block, instead of refusing with CONSENT_ERROR and exit 2.
+    "hand-over: a consent_guard.py that cannot be loaded crashes instead of refusing":
+        ("        entry = mod.consent_main\n    except Exception as e:", "        entry = mod.consent_main\n    except ZeroDivisionError as e:"),
+}
 
-def place(tmp, label, text):
+
+def place(tmp, label, text, guard_text=GUARD_SRC):
     """Writes text as <tmp>/<label>/hooks/consent_guard.py next to a copy of the real guard_tool_use.py, the layout
     of a forge checkout: `guard_tool_use.py --consent` loads the consent_guard.py beside it, and both find forge
     from their own location, so a mutant written anywhere else would fail every case and count as killed. Returns
@@ -118,13 +126,16 @@ def place(tmp, label, text):
     os.makedirs(d)
     open(os.path.join(d, "consent_guard.py"), "w", encoding="utf-8").write(text)
     path = os.path.join(d, "guard_tool_use.py")
-    open(path, "w", encoding="utf-8").write(GUARD_SRC)
+    open(path, "w", encoding="utf-8").write(guard_text)
     return path
 
 
 def run_mutant(item):
-    """Writes one mutant and runs the suite against it, stopping at its first failure."""
-    i, name, old, new, tmp = item
+    """Writes one mutant (of consent_guard.py, or of guard_tool_use.py when `of_guard`) and runs the suite against it,
+    stopping at its first failure."""
+    i, name, old, new, tmp, of_guard = item
+    if of_guard:
+        return name, suite_fails(place(tmp, "m%03d" % i, SRC, GUARD_SRC.replace(old, new, 1)))
     return name, suite_fails(place(tmp, "m%03d" % i, SRC.replace(old, new, 1)))
 
 
@@ -151,21 +162,22 @@ def main():
         sandbox.cleanup(["unmutated"])
         return 1
     survived, missing, work = [], [], []
-    for i, (name, (old, new)) in enumerate(MUTANTS.items()):
-        if old not in SRC:
+    every = [(n, m, False) for n, m in MUTANTS.items()] + [(n, m, True) for n, m in GUARD_MUTANTS.items()]
+    for i, (name, (old, new), of_guard) in enumerate(every):
+        if old not in (GUARD_SRC if of_guard else SRC):
             missing.append(name)
         else:
-            work.append((i, name, old, new, tmp))
+            work.append((i, name, old, new, tmp, of_guard))
     # Mutants run side by side; each suite stops at its first failing case to keep runtime bounded.
     with ThreadPoolExecutor(max_workers=max(2, os.cpu_count() or 2)) as pool:
         for name, killed in pool.map(run_mutant, work):
             print("  %s  %s" % ("killed  " if killed else "SURVIVED", name))
             if not killed:
                 survived.append(name)
-    print("mutants: %d, not applied: %d, survived: %d" % (len(MUTANTS), len(missing), len(survived)))
+    print("mutants: %d, not applied: %d, survived: %d" % (len(every), len(missing), len(survived)))
     for n in missing:
         print("  NOT APPLIED (the code it mutates moved): %s" % n)
-    failed = not MUTANTS or missing or survived
+    failed = not MUTANTS or not GUARD_MUTANTS or missing or survived
     sandbox.cleanup(failed)
     return 1 if failed else 0
 

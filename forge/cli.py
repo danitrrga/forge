@@ -727,7 +727,8 @@ def consent_probe(command, cwd, payload_command, timeout, want_code, want_text=N
 
 def consent_row():
     """The `consent` row: SKIP (NOT RUN, NOT ARMED) while integrations.consent is off. On, the first problem found is
-    a FAIL that names its fix, in this order: config/gateway.json missing or invalid (the guard's consent_config);
+    a FAIL that names its fix, in this order: hooks/consent_guard.py that cannot be loaded (restore it); config/gateway.json
+    missing or invalid (the guard's consent_config);
     the adapter missing or not executable, or the built-in one without `gum` or the Omarchy launcher; no project
     declares `production` (looking at zero is a failure: the window would never open); ~/.claude/settings.json
     without the `--consent` entry or with it lacking "onFailure": "block"; consent.timeout_s not below the entry's
@@ -740,6 +741,10 @@ def consent_row():
     gateway = os.path.join(lib.ROOT, "config", "gateway.json")
     try:
         guard = _consent_guard()
+    except Exception as e:
+        return fail("hooks/consent_guard.py could not be loaded (%s: %s) -- restore hooks/consent_guard.py (git checkout "
+                    "hooks/consent_guard.py), or set integrations.consent false and run forge sync --apply --all" % (type(e).__name__, e))
+    try:
         cfg = guard.consent_config(lib.ROOT)
     except Exception as e:
         return fail("%s -- fix config/gateway.json (examples/gateway.json is the template: cp examples/gateway.json config/gateway.json), "

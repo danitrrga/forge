@@ -1040,6 +1040,36 @@ def delegation_row(argv):
 
 DELEGATION_ROWS = [["--consent"], [], ["--project", "fx"]]
 
+# A consent_guard.py that cannot be loaded refuses the call: missing, not Python, raising as it is read, or without
+# consent_main. Exit 1 does not block, so a load that crashes with a traceback would let the call through wherever the
+# hook row lacks "onFailure": "block". The refusal is one CONSENT_ERROR line that names hooks/consent_guard.py as the
+# fix. A SystemExit from the module (the exit-9 hand-over row above) is not caught: it passes through as it is.
+# Red before, against 16b7781 (the load outside any try), each row "consent_guard.py <case>: wanted rc=2 and one
+# CONSENT_ERROR line naming hooks/consent_guard.py, got rc=1 'Traceback (most recent call last): ...'" with
+# FileNotFoundError, SyntaxError, RuntimeError('broken at import') and AttributeError (no attribute 'consent_main').
+LOAD_SIBLINGS = {
+    "missing": None,
+    "a syntax error": "def consent_main(:\n",
+    "raising at import": "raise RuntimeError('broken at import')\n",
+    "without consent_main": "import sys\n",
+}
+
+
+def load_row(name):
+    d = sandbox.mkdtemp("guard-test-load-")
+    guard = os.path.join(d, "hooks", "guard_tool_use.py")
+    os.makedirs(os.path.dirname(guard))
+    shutil.copyfile(GUARD, guard)
+    if LOAD_SIBLINGS[name] is not None:
+        with open(os.path.join(d, "hooks", "consent_guard.py"), "w", encoding="utf-8") as fh:
+            fh.write(LOAD_SIBLINGS[name])
+    rc, err = run_tool("Bash", {"command": "git status"}, None, guard, ["--consent"])
+    if rc != 2 or not err.startswith("CONSENT_ERROR:") or "hooks/consent_guard.py" not in err:
+        return ("consent_guard.py %s: wanted rc=2 and one CONSENT_ERROR line naming hooks/consent_guard.py, got rc=%s %r"
+                % (name, rc, err.strip()[:160]))
+    why = bad_message(err)
+    return "consent_guard.py %s: %s" % (name, why) if why else None
+
 
 def bad_message(err):
     """Every refusal is one line that says what was refused and what to do instead: an agent
@@ -1056,6 +1086,8 @@ def check(case):
     kind = case[0]
     if kind == "delegation":
         return delegation_row(case[1])
+    elif kind == "load":
+        return load_row(case[1])
     elif kind == "consent-config":
         return consent_config_row(*case[1:])
     elif kind == "consent-production":
@@ -1074,7 +1106,7 @@ def check(case):
 
 
 def main():
-    cases = [("delegation", a) for a in DELEGATION_ROWS] + CONSENT_CASES
+    cases = [("delegation", a) for a in DELEGATION_ROWS] + [("load", n) for n in LOAD_SIBLINGS] + CONSENT_CASES
     # test_consent_mutants.py only needs to know that a weakened consent_guard.py fails at least one case,
     # so it sets GUARD_TEST_FAIL_FAST and the run stops at the first failure.
     fail_fast = os.environ.get("GUARD_TEST_FAIL_FAST") == "1"
@@ -1089,8 +1121,8 @@ def main():
                 os._exit(1)
             if f:
                 fails.append(f)
-    print("consent cases: %d hand-over, %d config, %d production, %d project, %d mode, %d match, %d rules-only, %d flow"
-          % (len(DELEGATION_ROWS), len(CONSENT_CONFIG), len(CONSENT_PRODUCTION), len(CONSENT_PROJECTS),
+    print("consent cases: %d hand-over, %d load, %d config, %d production, %d project, %d mode, %d match, %d rules-only, %d flow"
+          % (len(DELEGATION_ROWS), len(LOAD_SIBLINGS), len(CONSENT_CONFIG), len(CONSENT_PRODUCTION), len(CONSENT_PROJECTS),
              len(CONSENT_MODE_ROWS), len(CONSENT_MATCH), len(CONSENT_RULES_ONLY), len(CONSENT_FLOW)))
     if not CONSENT_CASES or not CONSENT_MATCH or not CONSENT_FLOW:
         print("zero cases processed")

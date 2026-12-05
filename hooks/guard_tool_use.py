@@ -2331,13 +2331,24 @@ def project_config(argv):
 #
 # `--consent` (the user-scope hook row, written when integrations.consent is on) runs only the consent rules, never
 # the core. They live in consent_guard.py next to this file, loaded here by path and only for `--consent`, so an
-# ordinary call never reads them.
+# ordinary call never reads them. A consent_guard.py that cannot be loaded (missing, not Python, raising as it is read,
+# without consent_main) refuses the call with exit 2: a crash exits 1, and exit 1 does not block. A SystemExit raised
+# by the module is not an Exception, so it passes through as it is.
 def consent_main():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "consent_guard.py")
-    spec = importlib.util.spec_from_file_location("consent_guard", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.consent_main()
+    try:
+        spec = importlib.util.spec_from_file_location("consent_guard", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        entry = mod.consent_main
+    except Exception as e:
+        sys.stderr.write("CONSENT_ERROR: hooks/consent_guard.py could not be loaded (%s: %s). Every call is refused until "
+                         "it is fixed; instead of retrying or going around it, tell the user what you wanted to run. Fix: "
+                         "restore hooks/consent_guard.py (git checkout hooks/consent_guard.py). To switch the window off: "
+                         "set integrations.consent to false in config/forge.json and run `forge sync --apply`, which "
+                         "removes the hook row.\n" % (type(e).__name__, _one_line(str(e), 200)))
+        sys.exit(2)
+    return entry()
 
 
 def _one_line(text, cap=None):
