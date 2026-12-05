@@ -126,7 +126,7 @@ def hook_commands(repo):
         data = json.loads(r.stdout)
     except ValueError as e:
         raise ValueError("%s at HEAD is not JSON (%s)" % (SETTINGS, e))
-    hooks = (data.get("hooks") if isinstance(data, dict) else None) or {}
+    hooks = data.get("hooks", {}) if isinstance(data, dict) else None
     if not isinstance(data, dict) or not isinstance(hooks, dict):
         raise ValueError("%s at HEAD: hooks is not an object of events" % SETTINGS)
     out = []

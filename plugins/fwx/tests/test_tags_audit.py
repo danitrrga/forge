@@ -128,4 +128,10 @@ code, warns, out, err = audit(fixture(1, extra={"tools/guard.sh": "x\n", ".claud
 s.ok("with hook entries the hooks line has no NOT RUN (control)",
      any(l.startswith("hooks: 1 entries") and "NOT RUN" not in l for l in out.splitlines()), out)
 
+# round 2: a hooks list is malformed, not empty. Red on 8764441:
+#   FAIL: hooks as a list is reported, exit 1: got (0, False), want (1, True)
+repo = fixture(1, extra={".claude/settings.json": json.dumps({"hooks": []})})
+code, warns, out, err = audit(repo)
+s.eq("hooks as a list is reported, exit 1", (code, "hooks" in err), (1, True))
+
 s.done()

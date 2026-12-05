@@ -8,9 +8,11 @@
 
 The catalogue is the one `REF` holds (core.tags.load), `REF` being `--base` or the project's `default_branch`. `check` prints the
 parcel of REF...HEAD as `<severity> [<tags>]: <why>`, with the `tags` and `ui` of the phase's tasks (its plan.md and its
-subphases'), the labels given, `protected_paths` and the trusted edits of the project's checks. `record` judges a record file by
+subphases'), the labels given, `protected_paths` and the trusted edits of the project's checks and `worktree_setup`. `record` judges a record file by
 core.record against the parcel of REF...<head>: it prints `record valid` or the first problem; `--post` then puts it on the PR
-as the one marked comment (core.gh), and posts nothing for an invalid record. `audit` warns, one `WARN` line per file, where reach
+as its newest marked comment (core.gh; an older one is never edited, so the posted record is the one the gate reads), and posts
+nothing for an invalid record. Every verb looks at the working tree it runs in (`git rev-parse --show-toplevel`), a linked
+worktree included, never the main checkout. `audit` warns, one `WARN` line per file, where reach
 (core.reach: 10 or more non-test importers, high; named by a hook command of the committed .claude/settings.json, critical) is
 above the file's floor in the catalogue REF holds (HEAD when no --base and no default_branch); it changes nothing, ends with what
 it looked at (zero hook entries is NOT RUN, NOT ARMED: no hook was looked at), exits 1 when the committed settings are malformed,
@@ -59,6 +61,26 @@ def _cfg():
     return config.load(".", quiet=True)
 
 
+def _here():
+    """The top level of the working tree the command runs in: a linked worktree is itself, never the main checkout, since its
+    files and its HEAD are the change being classified."""
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if r.returncode:
+        raise Usage("not inside a git working tree: %s" % (r.stderr.strip() or "git rev-parse failed"))
+    return os.path.realpath(r.stdout.strip())
+
+
+def _post(pr, body, repo):
+    """Put the record on the PR as its newest marked comment, the one core.record.judge reads: `unchanged` when the newest marked
+    comment already is this body, else a new comment (`created`). An older marked comment is never edited, so a record posted
+    later always wins over it."""
+    marked = [c for c in gh.pages("repos/{owner}/{repo}/issues/%d/comments" % pr, cwd=repo) if record.MARKER in (c.get("body") or "")]
+    if marked and marked[-1].get("body") == body:
+        return "unchanged"
+    gh.api("repos/{owner}/{repo}/issues/%d/comments" % pr, "POST", {"body": body}, repo)
+    return "created"
+
+
 def _base(opts, cfg):
     base = opts.get("--base") or cfg["project"].get("default_branch")
     if not base:
@@ -91,7 +113,7 @@ def _parcel(opts, cfg, repo, head):
     labels = [x for x in (opts.get("--labels") or "").split(",") if x]
     recipe = trusted.raw_commands(cfg["project"]["checks"] or []) or None
     p = tags.classify(paths, catalogue, tags=planner, labels=labels, protected=cfg["project"]["protected_paths"] or [],
-                      trusted=trusted.trusted_edits(paths, recipe), ui=ui)
+                      trusted=trusted.trusted_edits(paths, recipe, setup=cfg["project"]["worktree_setup"] or ()), ui=ui)
     p.update(source=source, base=base, paths=paths)
     return p
 
@@ -115,7 +137,7 @@ def _diff_files(repo, base, head):
 
 def _list(opts):
     cfg = _cfg()
-    catalogue, source = tags.load(config.repo_checkout("."), _base(opts, cfg))
+    catalogue, source = tags.load(_here(), _base(opts, cfg))
     if opts.get("--json"):
         print(json.dumps({"source": source, "catalogue": catalogue}, indent=2, sort_keys=True))
         return 0
@@ -128,7 +150,7 @@ def _list(opts):
 
 
 def _check(opts):
-    p = _parcel(opts, _cfg(), config.repo_checkout("."), "HEAD")
+    p = _parcel(opts, _cfg(), _here(), "HEAD")
     print(json.dumps(p, indent=2, sort_keys=True) if opts.get("--json") else tags.line(p))
     return 0
 
@@ -143,7 +165,7 @@ def _record(opts, rest):
     except (OSError, ValueError) as e:
         print("cannot read the record %s: %s" % (path, e))
         return 1
-    cfg, repo = _cfg(), config.repo_checkout(".")
+    cfg, repo = _cfg(), _here()
     asked = opts.get("--head") or "HEAD"
     r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", asked + "^{commit}"], capture_output=True, text=True)
     if r.returncode:
@@ -158,7 +180,7 @@ def _record(opts, rest):
         print("record valid")
         return 0
     try:
-        done = gh.upsert_comment(int(opts["--pr"]), record.MARKER, record.render(rec), cwd=repo)
+        done = _post(int(opts["--pr"]), record.render(rec), repo)
     except gh.GhNotArmed as e:
         sys.stderr.write("fwx tags record: NOT RUN, NOT ARMED (%s)\n" % e)
         return 2
@@ -170,7 +192,7 @@ def _record(opts, rest):
 
 
 def _audit(opts):
-    cfg, repo = _cfg(), config.repo_checkout(".")
+    cfg, repo = _cfg(), _here()
     files = reach.tracked(repo)
     pys = [f for f in files if f.endswith(".py")]
     if not pys:

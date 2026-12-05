@@ -141,7 +141,15 @@ s.eq("record --post refuses an invalid record and posts nothing", (code, [c for 
 calls.clear()
 existing.append({"id": 9, "body": record.MARKER + "\nold"})
 code, out, err = run_inproc("record", "--post", "--pr", "7", good, "--base", "master")
-s.eq("record --post edits the marked comment in place", (code, [c[0] for c in calls if c[0] != "pages"]), (0, ["PATCH"]))
+# the posted record must be the newest marked comment, the one judge reads; an older marked comment is not edited (round 2,
+# red on 8764441: FAIL: record --post posts a new comment when an older record is there: got (0, ['PATCH']), want (0, ['POST']));
+# a newest one that already says the same is left alone
+s.eq("record --post posts a new comment when an older record is there", (code, [c[0] for c in calls if c[0] != "pages"]), (0, ["POST"]))
+calls.clear()
+existing.append({"id": 10, "body": record.render(rec)})
+code, out, err = run_inproc("record", "--post", "--pr", "7", good, "--base", "master")
+s.eq("record --post leaves the newest record alone when it is the same", (code, [c[0] for c in calls if c[0] != "pages"], out.strip()),
+     (0, [], "record valid; comment unchanged on #7"))
 
 
 def not_armed(path, key=None, cwd=None):
@@ -160,5 +168,44 @@ r = helpers.fwx(repo, "tags", "record", "--check", good, "--base", "master", "--
 s.eq("record --check --head <short sha>: record valid", first(r)[:2], (0, ["record valid"]))
 r = helpers.fwx(repo, "tags", "record", "--check", good, "--base", "master", "--head", "nosuch-ref")
 s.eq("record --check --head <no commit>: exit 2 naming it", (r.returncode, "nosuch-ref" in r.stderr), (2, True))
+
+# round 2 (Gemini 4 Neon's security pass on 8764441): the commands look at the worktree they run in, not the main checkout, and the
+# trusted edits see the project's worktree_setup. Red there:
+#   FAIL: tags check in a linked worktree that edits hooks/: critical: got (1, []), want (0, ['critical [area:hooks]: hooks/evil.py is area:hooks'])
+#     (the main checkout, on master, has nothing in master...HEAD)
+#   FAIL: tags audit in a linked worktree audits it: fwx tags audit: NOT RUN, NOT ARMED (no Python file to measure)
+#   FAIL: with worktree_setup npm ci, an .npmrc edit is critical area:gate: (0, ['medium []: .npmrc matches no tag'], [])
+main = helpers.toy_repo({"README.md": "toy\n"})
+helpers.git(main, "checkout", "-q", "-b", "docs")
+helpers.write(main, "README.md", "more\n")
+helpers.git(main, "commit", "-qam", "docs")
+helpers.git(main, "checkout", "-q", "master")
+wt = helpers.add_worktree(main, "evil")
+helpers.write(wt, "hooks/evil.py", "x = 1\n")
+helpers.git(wt, "add", "-A")
+helpers.git(wt, "commit", "-qm", "evil")
+r = helpers.fwx(wt, "tags", "check", "--base", "master")
+s.eq("tags check in a linked worktree that edits hooks/: critical", first(r)[:2], (0, ["critical [area:hooks]: hooks/evil.py is area:hooks"]))
+wt_head = helpers.git(wt, "rev-parse", "HEAD").strip()
+rec_wt = dict(rec, head=wt_head, severity="critical")
+f_wt = helpers.write(work, "wt.json", json.dumps(rec_wt))
+r = helpers.fwx(wt, "tags", "record", "--check", f_wt, "--base", "master")
+s.ok("tags record in a linked worktree judges the worktree's HEAD (not stale)", "stale" not in r.stdout, r.stdout)
+for i in range(10):
+    helpers.write(wt, "app/m%d.py" % i, "from pkg import core\n")
+helpers.write(wt, "pkg/__init__.py", "")
+helpers.write(wt, "pkg/core.py", "X = 1\n")
+helpers.git(wt, "add", "-A")
+helpers.git(wt, "commit", "-qm", "fan-in")
+r = helpers.fwx(wt, "tags", "audit", "--base", "HEAD")
+s.ok("tags audit in a linked worktree audits it", "WARN pkg/core.py" in r.stdout, r.stdout + r.stderr)
+setup_repo = helpers.toy_repo({"README.md": "toy\n", ".claude/fwx.json": json.dumps(
+    {"schema": 1, "project": {"worktree_setup": ["npm ci"], "checks": ["npm test"]}})})
+helpers.git(setup_repo, "checkout", "-q", "-b", "npmrc")
+helpers.write(setup_repo, ".npmrc", "registry=https://example.test/\n")
+helpers.git(setup_repo, "add", "-A")
+helpers.git(setup_repo, "commit", "-qm", "npmrc")
+r = helpers.fwx(setup_repo, "tags", "check", "--base", "master")
+s.ok("with worktree_setup npm ci, an .npmrc edit is critical area:gate", r.stdout.startswith("critical [area:gate"), repr(first(r)))
 
 s.done()
