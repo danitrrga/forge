@@ -8,6 +8,7 @@ a reviewer, not an orchestrator): write_codex_hooks only takes out the entries f
 files are shared by every session on the machine, so only a run whose scope includes the user files
 writes them (lib.context's `globals`)."""
 import os
+import shutil
 import sys
 
 from forge import lib, owned, sysutil
@@ -128,6 +129,16 @@ ROW_INTEGRATION = {"coding-agents": "hindsight", "memory_doctor.py": "hindsight"
 # marker -> the `onFailure` value of the row's entries. reconcile() writes it and compares it, so an entry that is
 # right but for it is repaired and not kept for ever; a row not listed is compared as before (command, timeout, matcher).
 ROW_ON_FAILURE = {"guard_tool_use.py --consent": "block"}
+# marker -> the program a core row's command starts. With it not on PATH the row is not written and reconcile() takes out the
+# entry holding exactly its command (a hook that cannot start); `forge doctor`'s integrations row names it. A stock Windows or
+# macOS has no `node`.
+ROW_NEEDS = {"hooks/read-injection-scanner.js": "node"}
+
+
+def missing_tool(marker):
+    """The program the row with this marker needs and PATH lacks, or None."""
+    tool = ROW_NEEDS.get(marker)
+    return tool if tool and not shutil.which(tool) else None
 
 
 def _integrations(marker):
@@ -153,7 +164,7 @@ def _owner(marker):
 def _row_on(marker):
     """Whether forge's own row with this marker is written."""
     names = _integrations(marker)
-    return not names or any(lib.on(n) for n in names)
+    return (not names or any(lib.on(n) for n in names)) and not missing_tool(marker)
 
 
 def _config_rows(scopes=None):

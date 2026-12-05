@@ -647,6 +647,11 @@ def integrations_row():
         out.append(lib.Result("FAIL", "integrations", "user_hooks not checked, forge.hooks could not read them: %s: %s"
                               % (type(e).__name__, e)))
         rows, scopes, unread = [], [], True
+    else:
+        for marker, tool in hooks.ROW_NEEDS.items():
+            if hooks.missing_tool(marker):
+                out.append(lib.Result("SKIP", "integrations", "%sthe %s hook row is not written: %s is not on PATH"
+                                      % (NOT_ARMED, marker, tool)))
     for ((event, command, _, marker, _, _), on), scope in zip(rows, scopes):
         scripts = hook_scripts(command)
         if not scripts:
@@ -1817,7 +1822,7 @@ def init_choices(yes, with_names, without_names, have, ask):
 
 
 def init_preflight():
-    """Prints one line per tool (python and git must be there, claude is a WARN, pnpm and codex are
+    """Prints one line per tool (python and git must be there, claude is a WARN, pnpm, codex, node and agy are
     optional) and returns ({"codex": bool, "pnpm": bool}, whether a required tool is missing)."""
     py = sys.version_info
     new_enough = py >= (3, 11)
@@ -1825,7 +1830,9 @@ def init_preflight():
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
             ("PASS" if shutil.which("claude") else "WARN", "claude", shutil.which("claude") or "not on PATH: install Claude Code to use what forge writes"),
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
-            ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off")]
+            ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off"),
+            ("PASS" if shutil.which("node") else "SKIP", "node", shutil.which("node") or "not on PATH: the read scanner hook row is not written"),
+            ("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional")]
     for level, name, detail in rows:
         print("%-4s  %-8s %s" % (level, name, detail))
     return {"codex": bool(shutil.which("codex")), "pnpm": bool(shutil.which("pnpm"))}, any(r[0] == "FAIL" for r in rows)
