@@ -28,6 +28,20 @@ import shlex
 import sys
 import tempfile
 
+
+def _crashed(kind, err, tb):
+    # Claude Code and Codex run a call whose hook exits 1 (an uncaught exception) unchecked; exit 2 refuses it in both,
+    # and agy refuses on any exit but 0. Set before the module's own top-level code runs, which can raise too.
+    sys.stderr.write("guard_tool_use: BLOCKED - the guard crashed on this call (%s: %s), so it is refused. Instead of "
+                     "retrying or going around it, tell the user what you wanted to run\n"
+                     % (kind.__name__, " ".join(str(err).split())[:200]))
+    sys.stderr.flush()
+    os._exit(2)
+
+
+if __name__ == "__main__":
+    sys.excepthook = _crashed
+
 # forge: this file lives in <forge>/hooks/, and its alert log in <forge>/logs/.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORGE = os.path.realpath(ROOT)
@@ -798,16 +812,16 @@ def guard_main(args):
     # would raise and be refused.
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
     try:
-        payload = json.loads(raw) if raw else None
-    except Exception:
-        return
-    if not isinstance(payload, dict):
-        return
-    tool, ti, cwd = payload.get("tool_name"), payload.get("tool_input"), payload.get("cwd")
-    # A list or a dict would raise TypeError in the set lookups, and a crash exits 1, which does not block either.
-    if not tool or not isinstance(tool, str):
-        return
-    refusal = evaluate(tool, ti if isinstance(ti, dict) else {}, cwd if isinstance(cwd, str) else "", config)
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    tool, ti, cwd = (payload.get("tool_name"), payload.get("tool_input", {}), payload.get("cwd")) \
+        if isinstance(payload, dict) else (None, None, None)
+    # A call the guard cannot read is a call it did not check.
+    if not tool or not isinstance(tool, str) or not isinstance(ti, dict):
+        deny("the guard could not read this call (%r), so it is refused. Instead of retrying, tell the user which "
+             "tool you called; a harness that sends this payload needs the guard fixed" % _one_line(raw, 80))
+    refusal = evaluate(tool, ti, cwd if isinstance(cwd, str) else "", config)
     if refusal:
         reason, message = refusal
         if reason in ("secret_dump_blocked", "keyring_dump_blocked"):

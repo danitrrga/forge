@@ -657,12 +657,20 @@ FILE_CWD_CASES = [
     ("Grep", {"pattern": "foo", "glob": ".env.example"}, REPO, 0, ""),
 ]
 
-# Payloads the guard must survive without blocking or crashing; a tool_name that is not a string passes like the
-# others (a crashing hook exits 1, which does not block either).
-MALFORMED = ["", "not json", "[]", json.dumps({"tool_input": {}}),
+# Payloads the guard cannot read: each is refused, since a call it cannot read is a call it did not check. Red before
+# T1 (part 10.3): "malformed payload 'not json': wanted rc=2 'could not read', got rc=0".
+MALFORMED = ["", "not json", "[]", "\xff\xfe", json.dumps({"tool_input": {}}),
              json.dumps({"tool_name": "Bash", "tool_input": ["x"]}),
              json.dumps({"tool_name": ["Bash"], "tool_input": {}}),
              json.dumps({"tool_name": {"Bash": 1}, "tool_input": {"command": "cat .env"}})]
+# A call the guard reads and has no rule for passes: the control of the rows above.
+WELL_FORMED = [json.dumps({"tool_name": "mcp__x__y", "tool_input": {}}),
+               json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})]
+# A project whose .git file is not UTF-8 makes the guard raise while it loads, before main() runs. Red before T1:
+# "a crash while loading: wanted rc=2 'crashed', got rc=1 Traceback (most recent call last):".
+BROKEN_PROJECT = sandbox.mkdtemp("guard-test-broken-git-")
+with open(os.path.join(BROKEN_PROJECT, ".git"), "wb") as fh:
+    fh.write(b"gitdir: \xff\xfe\n")
 
 
 # A guard that crashes exits 1, and exit 1 does not block: the call ran. main() refuses on any exception instead.
@@ -1055,8 +1063,22 @@ def check(case):
             return bad_message(err)
     elif kind == "malformed":
         rc, err = run_payload(case[1])
+        if rc != 2 or "could not read" not in err:
+            return "malformed payload %r: wanted rc=2 'could not read', got rc=%s %s" % (case[1][:40], rc, err.strip()[:90])
+        return bad_message(err)
+    elif kind == "well-formed":
+        rc, err = run_payload(case[1])
         if rc != 0:
-            return "malformed payload %r: rc=%s %s" % (case[1][:40], rc, err.strip()[:90])
+            return "well-formed payload %r: wanted rc=0, got rc=%s %s" % (case[1][:40], rc, err.strip()[:90])
+    elif kind == "load-crash":
+        # A real subprocess even in-process mode: the crash is in the module's own loading.
+        env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=BROKEN_PROJECT)
+        r = subprocess.run([sys.executable, GUARD], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+                           .encode("utf-8"), capture_output=True, env=env, timeout=20)
+        err = r.stderr.decode("utf-8", "replace")
+        if r.returncode != 2 or "crashed" not in err:
+            return "a crash while loading: wanted rc=2 'crashed', got rc=%s %s" % (r.returncode, err.strip()[:90])
+        return bad_message(err)
     elif kind == "config":
         _, argv, tool, ti, want, why = case
         rc, err = (run_tool(tool, ti, None, CFG_GUARD, argv) if tool else run_payload(ti, None, CFG_GUARD, argv))
@@ -1097,7 +1119,8 @@ def main():
              + [("gap", c) for c in KNOWN_GAPS] + [("hint", c) for c in WRITE_HINT] + [("no-hint", c) for c in NO_WRITE_HINT]
              + [("says",) + c for c in SAYS]
              + [("project",) + c for c in PROJECT_CASES] + [("file",) + c for c in file_cases]
-             + [("malformed", m) for m in MALFORMED] + [("config",) + c for c in CONFIG_CASES]
+             + [("malformed", m) for m in MALFORMED] + [("well-formed", m) for m in WELL_FORMED]
+             + [("config",) + c for c in CONFIG_CASES] + [("load-crash",)]
              + [("log-unwritable",), ("bypass-env",), ("alert-log",)])
     # test_guard_mutants.py only needs to know that a weakened guard fails at least one case,
     # so it sets GUARD_TEST_FAIL_FAST and the run stops at the first failure.
