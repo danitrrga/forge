@@ -165,14 +165,14 @@ BASH_BLOCK = [
     ('grep -rn secrets.json docs', STORE),
     ("gh pr create --body-file - <<'EOF'\nsee .env.local\nEOF", STORE),
     # NEW. Windows: a second, non-POSIX pass when the command holds `\`. Red on master:
-    #   "SHOULD BLOCK but rc=0: 'type C:\\Users\\x\\.aws\\credentials'"
-    #   "SHOULD BLOCK but rc=0: 'type \"C:\\Users\\x\\.ssh\\\"'"
+    #   "SHOULD BLOCK but rc=0: 'type D:\\profile\\.aws\\credentials'"
+    #   "SHOULD BLOCK but rc=0: 'type \"D:\\profile\\.ssh\\\"'"
     #   "SHOULD BLOCK but rc=0: 'cat %USERPROFILE%\\.config\\gh\\hosts.yml'"
     #   "SHOULD BLOCK but rc=0: 'Get-Content <forge>\\CREDENTIALS\\token.txt'"
-    ('type C:\\Users\\x\\.aws\\credentials', STORE),
-    ('Get-Content -Path C:\\Users\\x\\.claude.json', STORE),
+    ('type D:\\profile\\.aws\\credentials', STORE),
+    ('Get-Content -Path D:\\profile\\.claude.json', STORE),
     ('Get-Content %s\\CREDENTIALS\\token.txt' % WIN_FORGE, STORE),
-    ('type "C:\\Users\\x\\.ssh\\"', STORE),
+    ('type "D:\\profile\\.ssh\\"', STORE),
     ('cat %USERPROFILE%\\.config\\gh\\hosts.yml', STORE),
     ('cat $env:USERPROFILE/.aws/credentials', STORE),
     ('grep -r x $env:USERPROFILE/.kube', STORE),

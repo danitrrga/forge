@@ -118,7 +118,7 @@ PROTECTED_FILES = [
 SSH_KEYS = (r"id_rsa\b", r"id_ed25519\b", r"(?<!\w)id_ecdsa\b", r"(?<!\w)id_dsa\b")
 # The store directories, the directory itself or anything under it: a recursive read (`grep -r . ~/.aws`,
 # `tar -cf - ~/.ssh`) and a `cd` into one are refused at the word; the folders above them are not walked.
-# `.ssh` and `.aws` count wherever they are a path segment (`C:\Users\x\.ssh\`); the others only under a home
+# `.ssh` and `.aws` count wherever they are a path segment (`D:\profile\.ssh\`); the others only under a home
 # directory, since a project may hold a `.vercel/` or a `.docker/` of its own.
 STORE_DIRS = r"(?:^|/)\.(?:ssh|aws)(?:/|$)"
 HOME_STORE_DIRS = HOME_WORD + r"/\.(?:kube|docker|config/gh|supabase|vercel)(?:/|$)"
@@ -168,7 +168,7 @@ HINTS = {p: " For MCP server definitions, read forge's config/mcp-registry.json 
 # ------------------------------------------------------------------ the tokenizer
 #
 # One shlex pass with comments off (`echo ${#HOME}; cat ~/.claude.json` would lose its second half) and whitespace
-# splitting on (`HEAD:hooks/x` and `C:/Users/x` stay one word). shlex joins a run of punctuation into one token
+# splitting on (`HEAD:hooks/x` and `D:/data/x` stay one word). shlex joins a run of punctuation into one token
 # (`);`, `|&`, `>|`, `&>`, `2>&1`'s `>&`), so a token of punctuation only is a redirect when it holds `<` or `>`, and a
 # separator otherwise. `$(cat .env)` comes out as `$ ( cat .env )`, so a substitution's command is a stage of its own;
 # a backtick body stays in its words; a heredoc body is more words.
