@@ -111,16 +111,23 @@ def _norm(path):
     return path[2:] if path.startswith("./") else path
 
 
-def _commands(checks):
-    if checks is None:
-        return ["npm run %s" % name for name in DEFAULT_CHECKS]
+def commands(checks):
+    """The non-blank commands of a list of checks (strings, or dicts with a `command`), stripped: the commands the gate runs
+    (`evidence.plan_checks` reads its recipe through this), so what is watched is what is run."""
     out = []
-    for check in checks:
+    for check in checks or []:
         command = check.get("command") if isinstance(check, dict) else check
         if not isinstance(command, str):
             raise ValueError("a check is a command or a dict with a command, got %r" % (check,))
-        out.append(command)
+        if command.strip():
+            out.append(command.strip())
     return out
+
+
+def _commands(checks):
+    if checks is None:
+        return ["npm run %s" % name for name in DEFAULT_CHECKS]
+    return commands(checks)
 
 
 def _touched(changed_files):

@@ -52,7 +52,6 @@ TAIL_CHARS = 4000
 COMMENT_MARKER = "<!-- fwx:evidence -->"
 _SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?KEY|AUTH", re.I)
 GATE_LOCK_ENV = "FWX_GATE_LOCK"  # the lock path, exported to the checks while the gate holds the lock
-_NO_ROOT = os.devnull  # a root with no package.json: `plan_checks` then returns only the project's checks
 
 
 def redact(text, environ=None):
@@ -258,7 +257,7 @@ def verify(cwd, dir=None, say=lambda line: None, timeout=None, environ=None, ci=
         say("HEAD moved while CI ran, so it proves neither commit")
         ev = dict(ev, clean=False, rc=1)
     if ev is None:
-        source = "profile" if evidence.plan_checks(cfg["project"]["checks"], _NO_ROOT) else "package"
+        source = "profile" if evidence.project_commands(cfg["project"]["checks"]) else "package"
         say("running %d check%s from the %s at %s" % (len(recipe), "" if len(recipe) == 1 else "s",
                                                        "project" if source == "profile" else "package.json scripts", sha[:7]))
         with gate_lock(root):

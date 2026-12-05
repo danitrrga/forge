@@ -47,6 +47,13 @@ def pkg(**scripts):
 
 
 plan = evidence.plan_checks
+# project_commands is the recipe with no root (replaces the os.devnull roots); trusted.commands is the one reader both modules share.
+# Seen red before the helper existed: AttributeError: module 'fwx.core.evidence' has no attribute 'project_commands'
+s.eq("project_commands: stripped, blanks dropped, dicts read",
+     evidence.project_commands(["  a ", "", {"command": " b"}, "  "]), ["a", "b"])
+s.eq("project_commands: none is empty", evidence.project_commands(None), [])
+s.eq("project_commands is what plan_checks takes from a root with no package.json",
+     evidence.project_commands([" x "]), plan([" x "], os.devnull))
 only_dev = pkg(dev="next dev")
 two = pkg(lint="eslint", test="vitest", dev="next dev")
 

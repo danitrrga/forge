@@ -141,7 +141,7 @@ def _quick(top, cfg, say=lambda line: None):
     """{ran, cmds, rc}: project.checks_quick, run in the checkout; rc is 0 or the first exit that is not. A check stopped by
     `project.check_timeout_s` is rc 1 as before, and the result also has `timed_out` (those commands) and `limit` (the seconds each
     had), so that it is not taken for a failing check; `say` says so with what to do (only then: the shape is unchanged otherwise)."""
-    cmds = evidence.plan_checks(cfg["project"]["checks_quick"], os.devnull)
+    cmds = evidence.project_commands(cfg["project"]["checks_quick"])
     limit = cfg["project"]["check_timeout_s"]
     rc, late = 0, []
     for c in cmds:
@@ -266,7 +266,7 @@ def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
              "config": os.path.join(config.main_checkout(top), config.FILE)}
     folder = brief.folder_of(config.fwx_dir(top), run)
     ctx = {"run": run, "part": os.path.basename(part), "folder": folder, "paths": paths,
-           "quick": evidence.plan_checks(cfg["project"]["checks_quick"], os.devnull)}
+           "quick": evidence.project_commands(cfg["project"]["checks_quick"])}
     kind = "resolve" if result["next"] == "resolve" else "fix"
     unit, path = brief.next_unit(folder, kind)
     if kind == "resolve":
@@ -389,9 +389,9 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
         if result["ok"]:
             changed = _changed(top, base, cfg)
             setup = cfg["project"]["worktree_setup"]
-            # With no project.checks the gate runs the package.json scripts (evidence.plan_checks); None is trusted's mode for that recipe,
+            # With no project.checks (or only blank ones) the gate runs the package.json scripts (evidence.plan_checks); None is trusted's mode for that recipe,
             # which reads the scripts at both ends, so a script the part deletes from the recipe still counts.
-            recipe = cfg["project"]["checks"] or None
+            recipe = trusted.commands(cfg["project"]["checks"]) or None
             package_json = (_show(top, base, trusted.PACKAGE_JSON), _show(top, "HEAD", trusted.PACKAGE_JSON))
             manifest = package_json if setup else None
             result["trusted"] = trusted.trusted_edits(changed, recipe, package_json=package_json, setup=setup, manifest=manifest)
