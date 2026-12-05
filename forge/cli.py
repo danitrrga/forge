@@ -694,9 +694,9 @@ CONSENT_SMOKE_BENIGN = "git status"
 
 
 def _consent_guard():
-    """hooks/guard_tool_use.py of this checkout, loaded by path: it holds consent_config and production_error,
+    """hooks/consent_guard.py of this checkout, loaded by path: it holds consent_config and production_error,
     the one definition of what gateway.json and a project's `production` may say."""
-    return lib.load_module("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "guard_tool_use.py"))
+    return lib.load_module("forge_consent_guard", os.path.join(lib.ROOT, "hooks", "consent_guard.py"))
 
 
 def consent_probe(command, cwd, payload_command, timeout, want_code, want_text=None):
@@ -1374,9 +1374,11 @@ def cmd_doctor(a):
 
 
 # Suites `forge test` does not run unless asked (`forge test --mutants`), each with why: the file, relative
-# to ROOT, and the reason. hooks/test_guard_mutants.py runs 326 mutants on max(2, cpu_count) workers, each a
+# to ROOT, and the reason. hooks/test_guard_mutants.py runs 417 mutants on max(2, cpu_count) workers, each a
 # test_guard_tool_use.py of about six cores: it once took a voice detector from 0.3 s to 50+ s.
-ON_DEMAND = {"hooks/test_guard_mutants.py": "326 mutants on every core, minutes of full CPU; it stalls the machine"}
+# hooks/test_consent_mutants.py runs the 38 of consent_guard.py the same way, each a test_consent_guard.py.
+ON_DEMAND = {"hooks/test_guard_mutants.py": "417 mutants on every core, minutes of full CPU; it stalls the machine",
+             "hooks/test_consent_mutants.py": "38 mutants on every core, each a run of the consent suite's toy git worlds"}
 # The groups of `forge test GROUP`: a suite with its own runner (forge/testgroup.py), named by the folder it lives in.
 GROUPS = {"fwx": "plugins/fwx"}
 FWX_PREFIX = GROUPS["fwx"] + "/"

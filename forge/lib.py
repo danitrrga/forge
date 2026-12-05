@@ -216,10 +216,10 @@ def worktree_guard_on(prof):
 
 @functools.lru_cache(maxsize=None)
 def _production_error():
-    """production_error of hooks/guard_tool_use.py, the one definition of a valid `production` (the guard reads
-    the same field at run time). Loaded by path and not imported by name: hooks/ is not a package, and the module
-    is read only when a project carries the field."""
-    return load_module("forge_guard_tool_use", os.path.join(ROOT, "hooks", "guard_tool_use.py")).production_error
+    """production_error of hooks/consent_guard.py, the one definition of a valid `production` (the consent window
+    reads the same field at run time). Loaded by path and not imported by name: hooks/ is not a package, and the
+    module is read only when a project carries the field."""
+    return load_module("forge_consent_guard", os.path.join(ROOT, "hooks", "consent_guard.py")).production_error
 
 
 def _object_error(field, obj, keys):

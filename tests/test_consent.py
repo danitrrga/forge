@@ -151,7 +151,7 @@ def seed(event, cmd, matcher=None, timeout=None, extra=None):
 
 
 def guard_module():
-    spec = importlib.util.spec_from_file_location("guard_tool_use_toy", os.path.join(REPO, "hooks", "guard_tool_use.py"))
+    spec = importlib.util.spec_from_file_location("consent_guard_toy", os.path.join(REPO, "hooks", "consent_guard.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

@@ -125,7 +125,8 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
     root = os.path.join(top, "forge")
     for sub in ("hooks", "config/projects", "scripts/consent"):
         os.makedirs(os.path.join(root, sub))
-    shutil.copy(os.path.join(REPO, "hooks", "guard_tool_use.py"), os.path.join(root, "hooks", "guard_tool_use.py"))
+    for name in ("guard_tool_use.py", "consent_guard.py"):  # the doctor row loads consent_guard.py for consent_config
+        shutil.copy(os.path.join(REPO, "hooks", name), os.path.join(root, "hooks", name))
     write(os.path.join(root, "scripts", "consent", "omarchy"), "#!/bin/sh\nexit 0\n", adapter_mode)
     write(os.path.join(root, "scripts", "consent", "custom"), "#!/bin/sh\nexit 0\n", adapter_mode)
     if adapter == "not-there":
