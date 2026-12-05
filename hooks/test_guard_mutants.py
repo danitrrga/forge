@@ -180,7 +180,7 @@ MUTANTS = {
     "K4: unlink and touch dropped from the write verbs (item 6)":
         ('"rm", "unlink", "touch", "tee",', '"rm", "tee",'),
     "K4: a harness path not matched once normalised (item 6)":
-        ('    if HARNESS.search(w) or HARNESS.search(posixpath.normpath(w)):', '    if HARNESS.search(w):'),
+        ('def harness_word(word, harness):\n    w = canon(word)', 'def harness_word(word, harness):\n    w = norm(word)'),
     "K4: nice -n's value taken as the verb (item 5)":
         ('            i += 2 if w[i] in WRAPPER_VALUES.get(was, ()) else 1', '            i += 1'),
     "K4: the PowerShell and cmd verbs dropped":
@@ -226,13 +226,37 @@ MUTANTS = {
          '            pass\n            if tool == "exec_command":'),
     "Windows: agy's commands not taken as cmd/PowerShell":
         ('        RUN_BY_OTHER_SHELL[0] = True\n        return "Bash"', '        pass\n        return "Bash"'),
-    "Windows: an NTFS stream not stripped from a file tool's path":
-        ('    spellings += [NTFS_STREAM.sub("", p) for p in spellings]\n', '    pass\n'),
+    "normaliser: a file tool's path not canon()-spelled":
+        ('    spellings += [canon(p) for p in spellings]\n', '    pass\n'),
+    "normaliser: an NTFS stream and trailing dots kept":
+        ('(n.split(":", 1)[0].rstrip(" .") or n.split(":", 1)[0])', 'n'),
+    "normaliser: . and .. not resolved":
+        ('    return drive + (posixpath.normpath(p) if p else "")', '    return drive + p'),
+    "normaliser: a command's words not canon()-spelled for the stores":
+        ('        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w)))]',
+         '        words = [norm(w) for w in st.checked()]'),
+    "nested shell: not refused":
+        ('    shell = next((st.words[st.verb()[0]] for st in stages + extra if nested_shell(st)), None)',
+         '    shell = None'),
+    "nested shell: cmd not one":
+        ('NESTED_SHELLS = {"powershell", "pwsh", "cmd"}', 'NESTED_SHELLS = {"powershell", "pwsh"}'),
+    "nested shell: %COMSPEC% not one":
+        ('(name in NESTED_SHELLS or bool(COMSPEC.match(norm(st.words[at]))))', '(name in NESTED_SHELLS)'),
+    "Windows: git config writes not refused in a cmd/PowerShell command":
+        ('                           r"|(?<![\\w-])git(?:\\.exe)?\\s+(?:-c\\s+\\S+\\s+)*config(?![\\w-])"',
+         '                           r"|(?!x)x"'),
+    "Windows: the hook and git variables set in a cmd/PowerShell command not refused":
+        ('                           r"|set-item\\s+(?:-path\\s+)?env:(?:husky|lefthook|git_)|%(?:husky|lefthook|git_\\w+)%\\s*="',
+         '                           r""'),
+    "Windows: bare .git and .claude not protected in a cmd/PowerShell command":
+        ('|(?:^|[\\s/=:(,;])\\.(?:git|claude)(?=[\\s;|&),]|$)")', '")'),
+    "Codex: an argv's items read with the metadata exception":
+        ('        pat = argv and store_named([Stage(argv, raw=True)], cmd, secrets)', '        pat = None'),
     "Windows: the %APPDATA% store directories dropped":
         ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,'),
-    "Windows: harness_paths compared case- and separator-sensitively":
-        ('    path = norm(posixpath.normpath(norm(path)))\n    return any(path == h or path.startswith(h + "/") for h in map(norm, harness))',
-         '    path = os.path.normpath(path)\n    return any(path == h or path.startswith(h + os.sep) for h in harness)'),
+    "harness_paths: resolved under the project only, not every root agy names":
+        ('for h in out["harness_paths"] for root in dict.fromkeys([PROJECT] + ROOTS)]',
+         'for h in out["harness_paths"] for root in [PROJECT]]'),
     "agy: a refusal not written on stdout":
         ('    if FROM_AGY[0]:\n        sys.stdout.write(', '    if False:\n        sys.stdout.write('),
     "agy: a refusal exits 0 (the decision alone)":

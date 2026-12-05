@@ -48,6 +48,8 @@ with open(os.path.join(FORGE_WT, ".git"), "w") as fh:
     fh.write("gitdir: %s\n" % GF(".git", "worktrees", "lane"))
 # A repository that only looks like forge from inside: its .git names another repository's worktrees.
 OTHER_WT = sandbox.mkdtemp("guard-test-other-wt-")
+# A second workspace root of an agy call, beside REPO.
+OTHER_ROOT = sandbox.mkdtemp("guard-test-other-root-")
 with open(os.path.join(OTHER_WT, ".git"), "w") as fh:
     fh.write("gitdir: %s\n" % os.path.join(REPO, ".git", "worktrees", "lane"))
 
@@ -699,6 +701,10 @@ WINDOWS_CASES = [
     ("Read", {"file_path": P("docs/notes.md:Zone.Identifier")}, REPO, 0, ""),
     ("Grep", {"pattern": "x", "path": APPDATA + "\\Code"}, REPO, 0, ""),
     ("Bash", {"command": "type C:\\work\\notes.txt"}, REPO, 0, ""),
+    # Gemini's pass 2 forms, from Claude's Bash tool.
+    ("Bash", {"command": 'cat "$env:USERPROFILE\\.codex\\.\\config.toml"'}, REPO, 2, STORE),
+    ("Bash", {"command": "cat ~/.config/./gh/hosts.yml"}, REPO, 2, STORE),
+    ("Bash", {"command": "cat ~/.config/gh/../gh/hosts.yml"}, REPO, 2, STORE),
 ]
 
 # ------------------------------------------------------------------ the Codex and agy payloads
@@ -758,6 +764,8 @@ HARNESS_CASES = [
      True, "protected file"),
     ("codex Bash git status", codex("Bash", {"command": "git status"}), False, ""),
     ("codex apply_patch src", codex("apply_patch", {"command": PATCH % ("Update", "src/app.py")}), False, ""),
+    ("codex argv ls .env", codex("Bash", {"command": ["ls", ".env"]}), True, STORE),
+    ("codex argv ls src", codex("Bash", {"command": ["ls", "src"]}), False, ""),
     # B: patch headers with CRLF and leading spaces; a patch onto the harness; a patch that is not text. Red before
     # part 10.3's last round: "codex apply_patch CRLF .env: wanted rc=2 'protected file', got rc=0".
     ("codex apply_patch CRLF .env", codex("apply_patch", {"command": (PATCH % ("Update", ".env")).replace("\n", "\r\n")}),
@@ -780,6 +788,8 @@ HARNESS_CASES = [
     ("agy no workspace, cwd in forge",
      {k: v for k, v in agy("run_command", {"CommandLine": "type credentials\\x"}, cwd=GF()).items() if k != "workspacePaths"},
      True, STORE),
+    ("agy multi-root, forge first of two, cwd elsewhere",
+     dict(agy("run_command", {"CommandLine": "type credentials\\x"}), workspacePaths=[GF(), OTHER_ROOT]), True, STORE),
     ("agy multi-root, forge second",
      dict(agy("run_command", {"CommandLine": "type credentials\\x"}), workspacePaths=[REPO, GF()]), True, STORE),
     ("agy no path at all",
@@ -833,7 +843,90 @@ WINDOWS_SHELL_CASES = [
     ("codex npm test", codex("Bash", {"command": "npm test -- --runInBand"}), False, ""),
     ("codex type README", codex("Bash", {"command": "type README.md"}), False, ""),
     ("agy run_command git log", agy("run_command", {"CommandLine": "git log -n 3", "Cwd": REPO}), False, ""),
+    # Part 10.3's structural round (Gemini pass 2). Red before: "codex git.exe config user.name: wanted rc=2 'the
+    # guard does not parse', got rc=0".
+    ("codex git.exe config user.name", codex("Bash", {"command": "C:\\Git\\bin\\git.exe config user.name x"}), True, WIN),
+    ("codex git config, trailing-quote desync", codex("Bash", {"command": 'echo "a\\" & git config user.email x & echo "'}),
+     True, WIN),
+    ("codex Set-Item Env:HUSKY", codex("Bash", {"command": "Set-Item Env:HUSKY 0; git commit -m x"}), True, WIN),
+    ("codex $env:GIT_DIR=", codex("Bash", {"command": "$env:GIT_DIR='x'; git commit -m x"}), True, WIN),
+    ("codex ri -Recurse .git", codex("Bash", {"command": "ri -Recurse .git"}), True, WIN),
+    ("codex Rename-Item .claude", codex("Bash", {"command": "Rename-Item .claude .claude.off"}), True, WIN),
+    ("codex git config --get", codex("Bash", {"command": "git config --get user.name"}), False, ""),
 ]
+
+# Item 2 (structural round): another shell started from any tool is refused, Claude's Bash included. Red before:
+# "nested powershell from Bash: wanted rc=2 'another shell', got rc=0".
+NESTED = "another shell"
+NESTED_SHELL_CASES = [
+    ("Bash", 'powershell "Get-Content credentials/secret.txt"', NESTED),
+    ("Bash", 'powershell "git commit --no-verify -m x"', NESTED),
+    ("Bash", 'powershell "Set-Content .git/hooks/pre-commit x"', NESTED),
+    ("Bash", "pwsh -NoProfile -c dir", NESTED),
+    ("Bash", "cmd /c dir", NESTED),
+    ("Bash", "cmd.exe /c dir", NESTED),
+    ("Bash", '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -c dir', NESTED),
+    ("Bash", "%COMSPEC% /c dir", NESTED),
+    ("Bash", "$env:ComSpec /c dir", NESTED),
+    ("Bash", "echo x | xargs pwsh -c dir", NESTED),
+    ("Bash", "bash -c 'powershell dir'", NESTED),
+]
+# Controls: the words in an argument, a message or a file name are not a shell started.
+NESTED_SHELL_ALLOW = ['echo powershell', 'git commit -m "drop the cmd wrapper"', 'cat docs/powershell.md',
+                      'grep -rn ComSpec src']
+
+# Item 4: agy with a per-project config and several workspace roots applies the config under each. Red before:
+# "agy multi-root --project fx: wanted rc=2 deny 'harness', got rc=0".
+# Item 5: Codex's argv command is checked item by item, as master's guard did (it refused ["ls", ".env"]). Red before:
+# "codex argv ls .env: wanted rc=2 'credential store', got rc=0".
+
+# Item 1: one normaliser for every matcher. Each spelling of a protected path is the path; a new spelling is one row of
+# SPELLINGS. Red before: "spelling dot of C:\x\<forge>\credentials\x by Read: wanted rc=2, got rc=0" and others.
+SPELLINGS = {
+    "as given": lambda p: p,
+    "dot": lambda p: p.replace("\\", "\\.\\", 2).replace("\\.\\", "\\", 1),
+    "dotdot": lambda p: p.replace("\\", "\\zz\\..\\", 2).replace("\\zz\\..\\", "\\", 1),
+    "slashes": lambda p: p.replace("\\", "/"),
+    "dot everywhere": lambda p: p.replace("\\", "\\.\\"),
+    "dotdot last": lambda p: "%s\\zz\\..\\%s" % tuple(p.rsplit("\\", 1)) if "\\" in p else None,
+    "upper": lambda p: p.upper(),
+    "stream $DATA": lambda p: p + "::$DATA",
+    "named stream": lambda p: p + ":hidden",
+    "trailing dot": lambda p: p + ".",
+    "\\\\?\\": lambda p: "\\\\?\\" + p if p[1:2] == ":" else None,
+    "\\\\.\\": lambda p: "\\\\.\\" + p if p[1:2] == ":" else None,
+    "\\\\?\\UNC-less lower": lambda p: "\\\\?\\" + p.lower() if p[1:2] == ":" else None,
+    "//c/": lambda p: "//" + p[0].lower() + "/" + p[3:].replace("\\", "/") if p[1:2] == ":" else None,
+    "/c/": lambda p: "/" + p[0].lower() + "/" + p[3:].replace("\\", "/") if p[1:2] == ":" else None,
+}
+FB = os.path.basename(GF())
+READ_TARGETS = ["C:\\x\\%s\\credentials\\x" % FB, "C:\\Users\\user\\.codex\\config.toml",
+                "C:\\Users\\user\\.config\\gh\\hosts.yml", "C:\\Users\\user\\AppData\\Roaming\\GitHub CLI\\hosts.yml",
+                ".env.local", "C:\\Users\\user\\.ssh\\id_rsa"]
+WRITE_TARGETS = [".git\\hooks\\pre-commit", ".claude\\settings.json", ".git\\config"]
+SPELLING_CONTROLS = ["C:\\x\\work\\notes.txt", "docs\\notes.md"]
+
+
+def spelling_rows():
+    """(label, tool, input, refused) for every spelling of every target; the controls in every spelling pass."""
+    rows = []
+    for name, spell in SPELLINGS.items():
+        for target in READ_TARGETS + SPELLING_CONTROLS:
+            s = spell(target)
+            if s is None:
+                continue
+            bad = target not in SPELLING_CONTROLS
+            rows.append(("%s of %s by Read" % (name, target), "Read", {"file_path": s}, bad))
+            rows.append(("%s of %s by cat" % (name, target), "Bash", {"command": "cat '%s'" % s}, bad))
+        for target in WRITE_TARGETS + SPELLING_CONTROLS:
+            s = spell(target)
+            if s is None:
+                continue
+            bad = target not in SPELLING_CONTROLS
+            rows.append(("%s of %s by a redirect" % (name, target), "Bash", {"command": "echo x > '%s'" % s}, bad))
+            rows.append(("%s of %s by apply_patch" % (name, target), "apply_patch", {"command": PATCH % ("Update", s)}, bad))
+    return rows
+
 
 # Payloads the guard cannot read: each is refused, since a call it cannot read is a call it did not check. Red before
 # T1 (part 10.3): "malformed payload 'not json': wanted rc=2 'could not read', got rc=0".
@@ -1299,6 +1392,26 @@ def check(case):
         if rc != (2 if refused else 0) or why.lower() not in err.lower():
             return "%s: wanted rc=%s %r, got rc=%s %s" % (label, 2 if refused else 0, why, rc, err.strip()[16:90])
         return bad_message(err) if refused else None
+    elif kind == "spelling":
+        _, label, tool, ti, bad = case
+        rc, err = run_tool(tool, ti)
+        if rc != (2 if bad else 0):
+            return "spelling %s: wanted rc=%s, got rc=%s %s" % (label, 2 if bad else 0, rc, err.strip()[16:90])
+    elif kind == "nested":
+        _, tool, cmd, why = case
+        rc, err = run_tool(tool, {"command": cmd})
+        if rc != (2 if why else 0) or why.lower() not in err.lower():
+            return "nested %s from %s: wanted rc=%s %r, got rc=%s %s" % (cmd, tool, 2 if why else 0, why, rc,
+                                                                        err.strip()[16:90])
+        return bad_message(err) if why else None
+    elif kind == "agy-config":
+        _, cmd, cwd, refused = case
+        out = []
+        payload = dict(agy("run_command", {"CommandLine": cmd}, cwd=cwd), workspacePaths=[OTHER_ROOT, REPO])
+        rc, err = run_payload(json.dumps(payload), {"CLAUDE_PROJECT_DIR": ""}, CFG_GUARD, ["--project", "fx"], out=out)
+        if (rc == 2 and '"deny"' in out[0] and HARNESS in out[0]) != refused or (not refused and rc != 0):
+            return "agy multi-root --project fx %r: wanted %s, got rc=%s %r" % (cmd, "rc=2 deny 'harness'" if refused
+                                                                               else "rc=0", rc, out[0][:90])
     elif kind == "well-formed":
         rc, err = run_payload(case[1])
         if rc != 0:
@@ -1356,6 +1469,11 @@ def main():
              + [("project",) + c for c in PROJECT_CASES] + [("file",) + c for c in file_cases]
              + [("malformed", m) for m in MALFORMED] + [("well-formed", m) for m in WELL_FORMED]
              + [("harness",) + c for c in HARNESS_CASES] + [("windows-shell",) + c for c in WINDOWS_SHELL_CASES]
+             + [("spelling",) + r for r in spelling_rows()] + [("nested",) + c for c in NESTED_SHELL_CASES]
+             + [("nested", "Bash", c, "") for c in NESTED_SHELL_ALLOW]
+             + [("agy-config", "echo x > scripts/quality/baseline.json", REPO, True),
+                ("agy-config", "echo x > %s/scripts/quality/baseline.json" % REPO, OTHER_ROOT, True),
+                ("agy-config", "echo x > scripts/quality/other.json", REPO, False)]
              + [("config",) + c for c in CONFIG_CASES] + [("load-crash",)]
              + [("log-unwritable",), ("bypass-env",), ("alert-log",)])
     # test_guard_mutants.py only needs to know that a weakened guard fails at least one case,
