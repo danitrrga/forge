@@ -112,7 +112,9 @@ PROTECTED_FILES = [
     # `.npmrc.bak`) holds the same bearer token. `\b` matches the Bash rule so `.npmrc` does
     # not match `.npmrcx`.
     r"ovcli\.conf", r"/claude-code\.json", r"gate\.token", r"secrets\.(?:json|env)",
-    r"/\.secrets\b", r"/\.config/gh/hosts\.yml\b", r"/\.npmrc\b", r"com\.vercel\.cli/auth\.json\b",
+    r"/\.secrets\b", r"/\.config/gh/hosts\.yml\b", r"/\.npmrc\b", r"com\.vercel\.cli/(?:data/)?auth\.json\b",
+    # The GitHub CLI's token on Windows (%APPDATA%\GitHub CLI\hosts.yml); Vercel's is com.vercel.cli\Data\auth.json.
+    r"/github cli/hosts\.yml\b",
     r"/\.git-credentials\b", r"/\.supabase/access-token\b", r"/\.vercel/auth\.json\b",
     r"supabase/\.temp/", r"/\.aws/credentials\b", r"/\.kube/config\b", r"/\.docker/config\.json\b",
     # Hindsight's live client config (its `apiToken`) and its local control panel's token.
@@ -137,6 +139,8 @@ SSH_KEYS = (r"id_rsa\b", r"id_ed25519\b", r"(?<!\w)id_ecdsa\b", r"(?<!\w)id_dsa\
 # directory, since a project may hold a `.vercel/` or a `.docker/` of its own.
 STORE_DIRS = r"(?:^|/)\.(?:ssh|aws)(?:/|$)"
 HOME_STORE_DIRS = HOME_WORD + r"/\.(?:kube|docker|config/gh|supabase|vercel)(?:/|$)"
+# The same CLIs' stores on Windows, under %APPDATA% as a command writes it.
+APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata)/(?:github cli|com\.vercel\.cli)(?:/|$)"
 # ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
 HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
 SECRET_FILES = [
@@ -158,7 +162,7 @@ SECRET_FILES = [
     r"credentials\.json", *SSH_KEYS, r"\.pem\b",
     # .mcp.json, .codex/config.toml, and common user-level CLI credential stores carry live tokens.
     r"\.mcp\.json", r"\.codex[\\/]config\.toml",
-    r"\.config/gh/hosts\.yml", r"\.npmrc\b", r"com\.vercel\.cli/auth\.json",
+    r"\.config/gh/hosts\.yml", r"\.npmrc\b", r"com\.vercel\.cli/(?:data/)?auth\.json", r"github cli/hosts\.yml",
     r"\.git-credentials\b", r"\.supabase/access-token\b", r"\.vercel/auth\.json",
     r"supabase/\.temp/",
     # Cloud and container CLI credential stores.
@@ -170,7 +174,7 @@ SECRET_FILES = [
     # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
     # is not refused.
     r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS, HINDSIGHT_STORE,
-    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,
+    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,
 ]
 STORE_ANY = re.compile("|".join("(?:%s)" % p for p in SECRET_FILES))
 # In forge itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.
@@ -529,8 +533,9 @@ def harness_word(word, harness):
     if HARNESS.search(w) or HARNESS.search(posixpath.normpath(w)):  # `.git//hooks/x`, `.git/./hooks/x`
         return True
     path = os.path.expanduser(word) if word.startswith("~") else os.path.join(CWD[0], word)
-    path = os.path.normpath(path)
-    return any(path == h or path.startswith(h + os.sep) for h in harness)
+    # Compared as norm() spells it: `SCRIPTS\x` is scripts/x on Windows and macOS, whose disks ignore case.
+    path = norm(posixpath.normpath(norm(path)))
+    return any(path == h or path.startswith(h + "/") for h in map(norm, harness))
 
 
 def verb_at(st):
@@ -595,7 +600,9 @@ def keyring_dump(st):
 
 
 # ------------------------------------------------------------------ evaluate: the rules, without the wiring
-SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
+# Claude Code's PowerShell tool takes a `command` like Bash. Its words go through the same tokenizer, which is not a
+# PowerShell parser: the native deny rules are the primary control there (README.md, "Security").
+SHELL_TOOLS = {"Bash", "PowerShell", "run_shell_command", "shell"}
 FILE_TOOLS = {"Write", "Edit", "Read", "MultiEdit", "write_file", "replace", "read_file"}
 FILE_PATH_KEYS = {"Grep": "path", "NotebookEdit": "notebook_path"}
 

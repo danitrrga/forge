@@ -307,6 +307,23 @@ licences in `SOURCES.md`.
   someone has looked at it. An optional `config/publish-deny.txt` adds your own patterns. The hooks in `githooks/`
   run it on every commit, commit message and push.
 
+## Security
+
+Secrets are kept from an agent by two layers, each working on its own:
+
+- **The harness's native deny rules are the primary control.** forge writes them for the file tools
+  (`SECRET_DENY` in `forge/hooks.py`); the harness itself refuses the read, whatever the agent typed.
+- **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
+  and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
+  bypass, a write to the harness's own files and a keyring dump. A call it cannot read, or a crash, is refused.
+
+What the guard cannot stop, on purpose: it matches words, it does not run or fully parse a language. Arbitrary
+PowerShell or .NET (`[IO.File]::ReadAllText($p)` with a path built at run time), obfuscation (a path built from
+pieces, a glob, `-EncodedCommand`, base64), an interpreter one-liner that computes its path (`python -c`,
+`node -e`), and a script written in one call and run in the next all get past it. Its test suite lists the known
+cases (`KNOWN_GAPS` in `hooks/test_guard_tool_use.py`). On Linux a sandbox can hide the stores too; on Windows and
+macOS the deny rules and the guard are the protection, so keep the deny rules on.
+
 ## Commands
 
 ```

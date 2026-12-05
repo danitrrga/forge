@@ -540,6 +540,8 @@ KNOWN_GAPS = [
     'tee $(echo .claude/settings.json)',
     'ln -s $PWD /tmp/p && echo x > /tmp/p/.claude/hooks/guard_tool_use.py',
     'git checkout db48fdda -- .',
+    # K1 on Windows: a path quoted in pieces is several words to the POSIX tokenizer (no PowerShell parser).
+    "gc $env:APPDATA\\'GitHub CLI'\\hosts.yml",
 ]
 
 # ------------------------------------------------------------------ K2: file tools
@@ -657,6 +659,39 @@ FILE_CWD_CASES = [
     ("Grep", {"pattern": "foo", "glob": ".env.example"}, REPO, 0, ""),
 ]
 
+# Windows: drive letters, backslashes and case, the %APPDATA% stores, and Claude Code's PowerShell tool, which takes
+# a `command` like Bash. Each row holds on every system: the guard compares spellings, it opens none of these files.
+# Red before T2 (part 10.3): "PowerShell credentials\x in <forge>: wanted rc=2 'credential store', got rc=0" and
+# "Read C:\Users\user\AppData\Roaming\GitHub CLI\hosts.yml in <repo>: wanted rc=2 'protected file', got rc=0".
+APPDATA = "C:\\Users\\user\\AppData\\Roaming"
+WINDOWS_CASES = [
+    ("Read", {"file_path": WIN_FORGE + "\\CREDENTIALS\\x"}, REPO, 2, "protected file"),
+    ("Read", {"file_path": "//c/x/%s/credentials/x" % os.path.basename(GF())}, REPO, 2, "protected file"),
+    ("Read", {"file_path": "C:\\Users\\user\\.SSH\\ID_RSA"}, REPO, 2, "protected file"),
+    ("Read", {"file_path": APPDATA + "\\GitHub CLI\\hosts.yml"}, REPO, 2, "protected file"),
+    ("Read", {"file_path": APPDATA + "\\com.vercel.cli\\Data\\auth.json"}, REPO, 2, "protected file"),
+    ("Bash", {"command": "Get-Content credentials\\x"}, GF(), 2, STORE),
+    ("Bash", {"command": "cmd /c type credentials\\x"}, GF(), 2, STORE),
+    ("Bash", {"command": 'type "%s\\GitHub CLI\\hosts.yml"' % APPDATA}, REPO, 2, STORE),
+    ("Bash", {"command": "cat /c/Users/user/AppData/Roaming/com.vercel.cli/Data/auth.json"}, REPO, 2, STORE),
+    ("PowerShell", {"command": "Get-Content credentials\\x"}, GF(), 2, STORE),
+    ("PowerShell", {"command": "Get-Content " + WIN_FORGE + "\\Credentials\\x"}, REPO, 2, STORE),
+    ("PowerShell", {"command": "gc .env.local"}, REPO, 2, STORE),
+    ("PowerShell", {"command": 'Get-Content "$env:APPDATA\\GitHub CLI\\hosts.yml"'}, REPO, 2, STORE),
+    ("PowerShell", {"command": 'Get-ChildItem -Recurse "$env:APPDATA\\GitHub CLI"'}, REPO, 2, STORE),
+    ("PowerShell", {"command": "[IO.File]::ReadAllText('C:\\Users\\user\\.aws\\credentials')"}, REPO, 2, STORE),
+    ("PowerShell", {"command": "cmd /c type .env"}, REPO, 2, STORE),
+    ("PowerShell", {"command": "Set-Content .git\\hooks\\pre-commit x"}, REPO, 2, HARNESS),
+    ("PowerShell", {"command": "git commit --no-verify -m x"}, REPO, 2, "no-verify"),
+    # Controls: an ordinary file, written in every one of those forms.
+    ("Read", {"file_path": "C:\\work\\notes.txt"}, REPO, 0, ""),
+    ("Read", {"file_path": APPDATA + "\\Code\\User\\settings.json"}, REPO, 0, ""),
+    ("Bash", {"command": "type C:\\work\\notes.txt"}, REPO, 0, ""),
+    ("PowerShell", {"command": "Get-Content C:\\work\\notes.txt"}, REPO, 0, ""),
+    ("PowerShell", {"command": "Get-ChildItem $env:APPDATA"}, REPO, 0, ""),
+    ("PowerShell", {"command": "Test-Path .env.example; git status"}, REPO, 0, ""),
+]
+
 # Payloads the guard cannot read: each is refused, since a call it cannot read is a call it did not check. Red before
 # T1 (part 10.3): "malformed payload 'not json': wanted rc=2 'could not read', got rc=0".
 MALFORMED = ["", "not json", "[]", "\xff\xfe", json.dumps({"tool_input": {}}),
@@ -737,6 +772,7 @@ KEYS = {k: "Read(~/.ssh/%s)" % k for k in ("id_rsa", "id_ed25519", "id_ecdsa", "
 NOT_A_STORE = "none: a file the guard keeps agents from rewriting, not a credential store"
 A_PROJECT_FILE = "none: a file inside a project, which SECRET_DENY does not name; the guard is its layer"
 REMOTE = "none: a Hindsight server file on a remote host (/etc/hindsight), not on this machine"
+WINDOWS_STORE = "none yet: a Windows store under %APPDATA%; SECRET_DENY's Windows rendering (part 10.4) adds its rule"
 
 
 def secret_deny_table(mod):
@@ -766,7 +802,8 @@ def secret_deny_table(mod):
         r"/\.secrets\b": A_PROJECT_FILE,
         r"/\.config/gh/hosts\.yml\b": ["Read(~/.config/gh/hosts.yml)"],
         r"/\.npmrc\b": ["Read(~/.npmrc)"],
-        r"com\.vercel\.cli/auth\.json\b": ["Read(~/.local/share/com.vercel.cli/**)"],
+        r"com\.vercel\.cli/(?:data/)?auth\.json\b": ["Read(~/.local/share/com.vercel.cli/**)"],
+        r"/github cli/hosts\.yml\b": WINDOWS_STORE,
         r"/\.git-credentials\b": ["Read(~/.git-credentials)"],
         r"/\.supabase/access-token\b": ["Read(~/.supabase/access-token)"],
         r"/\.vercel/auth\.json\b": ["Read(~/.vercel/auth.json)"],
@@ -791,7 +828,8 @@ def secret_deny_table(mod):
         r"\.codex[\\/]config\.toml": ["Read(//**/.codex/config.toml)"],
         r"\.config/gh/hosts\.yml": ["Read(~/.config/gh/hosts.yml)"],
         r"\.npmrc\b": ["Read(~/.npmrc)"],
-        r"com\.vercel\.cli/auth\.json": ["Read(~/.local/share/com.vercel.cli/**)"],
+        r"com\.vercel\.cli/(?:data/)?auth\.json": ["Read(~/.local/share/com.vercel.cli/**)"],
+        r"github cli/hosts\.yml": WINDOWS_STORE,
         r"\.git-credentials\b": ["Read(~/.git-credentials)"],
         r"\.supabase/access-token\b": ["Read(~/.supabase/access-token)"],
         r"\.vercel/auth\.json": ["Read(~/.vercel/auth.json)"],
@@ -815,7 +853,8 @@ def secret_deny_table(mod):
                         ("STORE_DIRS", list(KEYS.values()) + ["Read(~/.aws/credentials)", "Read(~/.aws/config)"]),
                         ("HOME_STORE_DIRS", ["Read(~/.kube/config)", "Read(~/.docker/config.json)",
                                              "Read(~/.config/gh/hosts.yml)", "Read(~/.supabase/access-token)",
-                                             "Read(~/.vercel/auth.json)"])):
+                                             "Read(~/.vercel/auth.json)"]),
+                        ("APPDATA_STORE_DIRS", WINDOWS_STORE)):
         if hasattr(mod, name):
             t[getattr(mod, name)] = rules
     return t
@@ -880,6 +919,9 @@ CONFIG_CASES = [
     (["--project", "fx"], "Bash", {"command": "echo '{}' > scripts/quality/baseline.json"}, 2, HARNESS),
     (["--project", "fx"], "Bash", {"command": "echo '{}' > ~/.guard-test-harness.json"}, 2, HARNESS),
     (["--project", "fx"], "Bash", {"command": "cp /tmp/b.json scripts/quality/baseline.json"}, 2, HARNESS),
+    # The same path in Windows' spelling, case and separators: red before T2 (part 10.3), "wanted rc=2 'harness',
+    # got rc=0".
+    (["--project", "fx"], "PowerShell", {"command": "Copy-Item b.json SCRIPTS\\Quality\\baseline.JSON"}, 2, HARNESS),
     (["--project", "fx"], "Bash", {"command": "echo x > scripts/quality/other.json"}, 0, ""),
     (["--project", "fx"], "Bash", {"command": "cat scripts/quality/baseline.json"}, 0, ""),
     (["--project", "fx"], "Bash", {"command": "git restore ."}, 0, ""),
@@ -1055,9 +1097,10 @@ def check(case):
             return "in the project %s, wanted rc=%s %r, got rc=%s (%s): %r" % (project, want, why, rc, err.strip()[16:90], cmd)
     elif kind == "file":
         _, tool, ti, cwd, want, why = case
-        rc, err = run_tool(tool, ti, cwd=cwd)
+        # A row run from forge is a call in forge, where its relative store paths count.
+        rc, err = run_tool(tool, ti, {"CLAUDE_PROJECT_DIR": cwd} if cwd == GF() else None, cwd=cwd)
         if rc != want or why.lower() not in err.lower():
-            path = ti.get("file_path") or ti.get("path") or ti.get("notebook_path")
+            path = ti.get("file_path") or ti.get("path") or ti.get("notebook_path") or ti.get("command")
             return "%s %s in %s: wanted rc=%s %r, got rc=%s %s" % (tool, path, cwd, want, why, rc, err.strip()[16:90])
         if rc == 2:
             return bad_message(err)
@@ -1114,7 +1157,7 @@ def check(case):
 
 
 def main():
-    file_cases = [(t, ti, REPO, rc, why) for t, ti, rc, why in FILE_CASES] + FILE_CWD_CASES
+    file_cases = [(t, ti, REPO, rc, why) for t, ti, rc, why in FILE_CASES] + FILE_CWD_CASES + WINDOWS_CASES
     cases = ([("block", c, r) for c, r in BASH_BLOCK] + [("allow", c) for c in BASH_ALLOW]
              + [("gap", c) for c in KNOWN_GAPS] + [("hint", c) for c in WRITE_HINT] + [("no-hint", c) for c in NO_WRITE_HINT]
              + [("says",) + c for c in SAYS]
