@@ -116,7 +116,7 @@ def loose_files(paths):
     follows it to someone else's file -- and only the mode is looked at, never the content.
     Shared by .codex/config.toml, its .bak, and, through loose_secrets, the .bak of ~/.claude.json
     and of the Hindsight config."""
-    return [p for p in paths if os.path.isfile(p) and not os.path.islink(p) and os.stat(p).st_mode & 0o077]
+    return [p for p in paths if os.path.isfile(p) and not os.path.islink(p) and lib.readable_by_others(p)]
 
 
 def loose_secrets(path):
@@ -126,7 +126,7 @@ def loose_secrets(path):
     The file itself must be exactly 600, and the check follows a link by design, so a 0400 file is
     corrected too. The .bak is checked where lib.write_text keeps it, beside the resolved file, and
     never through a link (loose_files): a .bak beside the link itself is one write_text never makes."""
-    loose = [path] if os.path.exists(path) and (os.stat(path).st_mode & 0o777) != 0o600 else []
+    loose = [path] if os.path.exists(path) and not lib.mode_is(path, 0o600) else []
     return loose + loose_files([os.path.realpath(path) + ".bak"])
 
 

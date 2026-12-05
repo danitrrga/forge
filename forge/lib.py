@@ -474,9 +474,29 @@ def record(what, path):
 
 
 def chmod(path, mode):
-    """os.chmod, recorded."""
-    os.chmod(path, mode)
+    """os.chmod, recorded. On Windows, where os.chmod sets only the read-only bit, 0600 is sysutil.make_private (a protected ACL for
+    the user alone)."""
+    if sysutil.WINDOWS and mode == 0o600:
+        sysutil.make_private(path)
+    else:
+        os.chmod(path, mode)
     record("chmod", path)
+
+
+def mode_is(path, mode):
+    """Whether `path` (followed) has `mode`. On Windows the one mode forge sets is 0600, read as sysutil.is_private; any other
+    mode is not one the system keeps, so it always holds."""
+    if sysutil.WINDOWS:
+        return mode != 0o600 or sysutil.is_private(os.path.realpath(path))
+    return (os.stat(path).st_mode & 0o777) == mode
+
+
+def readable_by_others(path):
+    """Whether someone other than the user can read the file `path`: group or others bits on POSIX, any ACE for another
+    account on Windows."""
+    if sysutil.WINDOWS:
+        return not sysutil.is_private(path)
+    return bool(os.stat(path).st_mode & 0o077)
 
 
 def symlink(target, link):
@@ -506,17 +526,19 @@ def _create(path, mode):
     left a secret-bearing temp file 644 in between. Any leftover at the name is removed first;
     O_EXCL never writes through a link planted there."""
     _remove(path)
-    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else mode)
+    if sysutil.WINDOWS and mode == 0o600:
+        return sysutil.create_private(path)
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666 if mode is None else mode)
 
 
 def _put(tmp, text, mode, fsync, check):
     """`text` into a new `tmp` with `mode`, synced to disk when `fsync`, then shown to `check`."""
-    with open(_create(tmp, mode), "w", encoding="utf-8") as fh:
+    with open(_create(tmp, mode), "w", encoding="utf-8", newline="") as fh:  # newline="": LF stays LF on Windows
         fh.write(text)
         if fsync:
             fh.flush()
             os.fsync(fh.fileno())
-    if mode is not None:
+    if mode is not None and not sysutil.WINDOWS:
         os.chmod(tmp, mode)
     if check is not None:
         check(tmp)
@@ -564,14 +586,15 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     path = os.path.realpath(path)
     if mode == "keep":
         try:
-            mode = os.stat(path).st_mode & 0o777
+            mode = (0o600 if sysutil.is_private(path) else None) if sysutil.WINDOWS else os.stat(path).st_mode & 0o777
         except FileNotFoundError:
             mode = 0o600
     bak = path + ".bak"
     # A .bak that is itself a link is never copied to, chmodded or written through: its target is
     # someone else's file, and os.chmod follows links.
     bak_ours = backup and not os.path.islink(bak)
-    if mode is not None and bak_ours and os.path.exists(bak) and os.stat(bak).st_mode & 0o777 & ~mode:
+    if mode is not None and bak_ours and os.path.exists(bak) and (
+            (mode == 0o600 and readable_by_others(bak)) if sysutil.WINDOWS else os.stat(bak).st_mode & 0o777 & ~mode):
         # A .bak made before its file was written with a mode (~/.hindsight/coding-agent.json.bak
         # was 644, holding the bearer). Checked before the unchanged-content return:
         # so was every project's .codex/config.toml.bak was 644 beside a current file.
@@ -585,7 +608,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     # rewritten to it, and CRLF text was rewritten on every run (attack round 3).
     if holds(path, text):
         try:
-            if mode is None or (os.stat(path).st_mode & 0o777) == mode:
+            if mode is None or mode_is(path, mode):
                 return
         except OSError:
             pass
@@ -596,7 +619,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
         try:
             with open(path, "rb") as src, open(_create(bak, mode), "wb") as dst:
                 shutil.copyfileobj(src, dst)
-            if mode is not None:
+            if mode is not None and not sysutil.WINDOWS:
                 os.chmod(bak, mode)
             record("wrote", bak)
             from forge import owned  # lazily: owned imports lib

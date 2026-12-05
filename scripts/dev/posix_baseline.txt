@@ -11,7 +11,7 @@ forge/launch.py killpg 2
 forge/launch.py sighup 1
 forge/launch.py sigkill 3
 forge/launch.py textwrite 2
-forge/lib.py textwrite 2
+forge/lib.py textwrite 1
 forge/lockfile.py textwrite 1
 forge/mcp.py chmod600 1
 forge/mcp.py textwrite 2

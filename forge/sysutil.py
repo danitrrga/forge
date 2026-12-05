@@ -13,7 +13,7 @@ runner and a toy root can import it on any system.
 - real_home: the user's home from the system's account database, never from HOME or USERPROFILE.
 - canonical / is_inside: the one spelling of a path every comparison uses (prefixes, case, trailing dots and separators), and
   containment by whole components on it, False across drives.
-- is_private / make_private: a file the user alone can read (mode 0600 on POSIX; on Windows a protected ACL whose one entry is the
+- is_private / make_private / create_private: a file the user alone can read (mode 0600 on POSIX; on Windows a protected ACL whose one entry is the
   user's SID, since os.chmod only sets the read-only bit there).
 - symlink / can_symlink: a real symbolic link on every system. On Windows without the privilege (Developer Mode off and not an
   administrator) SymlinkError says how to turn Developer Mode on; nothing stands in for the link: agy follows no junction and a copy
@@ -305,6 +305,21 @@ def make_private(path):
         _win_set_only_user(path)
     else:
         os.chmod(path, 0o600)
+
+
+def create_private(path):
+    """A write descriptor of the new file `path`, the user's alone from its creation (0600; on Windows a protected ACL for the user,
+    with no sharing while it is open), in binary mode. FileExistsError when `path` exists; a link there is never followed."""
+    if WINDOWS:
+        return _win_create_private(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fchmod(fd, 0o600)  # exact: the umask may have narrowed it
+    except BaseException:
+        os.close(fd)
+        os.remove(path)
+        raise
+    return fd
 
 
 def symlink(target, link):
