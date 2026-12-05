@@ -60,6 +60,17 @@ def main():
     # `extra` still wins over every one of them.
     other = os.path.join(tmp, "other")
     want("extra wins", sandbox.bare_env(home, tmp, USERPROFILE=other)["USERPROFILE"], other)
+    # Windows' temp folder is TEMP (then TMP), never TMPDIR: the toy world's too. A HOME given in `extra` moves every
+    # Windows home variable with it. Red before:
+    #   FAIL TEMP and TMP = (None, None), want ('<tmp>', '<tmp>')
+    #   FAIL HOME in extra: the Windows home variables = {'USERPROFILE': '<home>', 'HOMEDRIVE+HOMEPATH': '<home>', ...}
+    e = sandbox.bare_env(home, tmp)
+    want("TEMP and TMP", (e.get("TEMP"), e.get("TMP")), (tmp, tmp))
+    e = sandbox.bare_env(home, tmp, HOME=other)
+    moved = {"USERPROFILE": e["USERPROFILE"], "HOMEDRIVE+HOMEPATH": e["HOMEDRIVE"] + e["HOMEPATH"],
+             "APPDATA": os.path.dirname(os.path.dirname(e["APPDATA"])),
+             "LOCALAPPDATA": os.path.dirname(os.path.dirname(e["LOCALAPPDATA"]))}
+    want("HOME in extra: the Windows home variables", {k: v for k, v in moved.items() if v != other}, {})
     return report()
 
 

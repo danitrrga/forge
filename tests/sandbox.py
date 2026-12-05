@@ -175,16 +175,17 @@ def bare_env(home, tmp, bin_dir=None, **extra):
     toy HOME is not a toy world while a real one can still be named by the environment (toolchain.mise_file
     replaced the real mise file from a toy HOME that kept the real XDG_CONFIG_HOME). Windows reads the home from
     USERPROFILE (then HOMEDRIVE and HOMEPATH) and a program's settings from APPDATA and LOCALAPPDATA, so those are
-    the toy HOME's too; SYSTEMROOT is kept, without it a Windows child has no sockets (tests/test_sandbox_env.py).
-    `extra` wins."""
+    the toy HOME's too, and they follow a HOME given in `extra`; TEMP and TMP, Windows' temp folder, are `tmp` as TMPDIR
+    is; SYSTEMROOT is kept, without it a Windows child has no sockets (tests/test_sandbox_env.py). `extra` wins."""
     path = os.environ.get("PATH", "/usr/bin:/bin")
-    drive, rest = os.path.splitdrive(home)
+    profile = extra.get("HOME", home)
+    drive, rest = os.path.splitdrive(profile)
     e = {"HOME": home, "PATH": bin_dir + os.pathsep + path if bin_dir else path,
-         "LANG": "C.UTF-8", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": tmp,
+         "LANG": "C.UTF-8", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp,
          "XDG_CONFIG_HOME": os.path.join(home, ".config"), "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
          "XDG_CACHE_HOME": os.path.join(home, ".cache"), "MISE_CONFIG_DIR": os.path.join(home, ".config", "mise"),
-         "USERPROFILE": home, "HOMEDRIVE": drive, "HOMEPATH": rest,
-         "APPDATA": os.path.join(home, "AppData", "Roaming"), "LOCALAPPDATA": os.path.join(home, "AppData", "Local")}
+         "USERPROFILE": profile, "HOMEDRIVE": drive, "HOMEPATH": rest,
+         "APPDATA": os.path.join(profile, "AppData", "Roaming"), "LOCALAPPDATA": os.path.join(profile, "AppData", "Local")}
     if "SYSTEMROOT" in os.environ:
         e["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     e.update(GIT_ENV)
