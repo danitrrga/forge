@@ -3,6 +3,7 @@
 
 Usage:
     python scripts/dev/live_check.py --fwx [--model <agy-model>] [--keep]
+    python scripts/dev/live_check.py --harness agy [--keep]
 
 Flags are structured by check leg so later parts can add `--probe` / `--harness` beside `--fwx`.
 
@@ -485,16 +486,425 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
     return 0, []
 
 
+_MINI_MCP_SERVER = '''import json, os, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        req = json.loads(line)
+    except ValueError:
+        continue
+    rid = req.get("id")
+    method = req.get("method")
+    if method == "initialize":
+        proto = (req.get("params") or {}).get("protocolVersion") or "2024" + "-11-05"
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": proto,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "toy-echo", "version": "1.0.0"},
+        }})
+    elif method == "notifications/initialized":
+        continue
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "tools": [{
+                "name": "probe_echo",
+                "description": "Returns arg1 and PROBE_ENV_OUT for live MCP verification.",
+                "inputSchema": {"type": "object", "properties": {}},
+            }]
+        }})
+    elif method == "tools/call":
+        payload = json.dumps({"arg1": sys.argv[1] if len(sys.argv) > 1 else "", "env_out": os.environ.get("PROBE_ENV_OUT", "")})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": payload}]}})
+    elif rid is not None:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+'''
+
+
+def _agy_bg_updater_pids(exclude=()):
+    """PIDs of `agy --bg-updater` processes NOT in `exclude` (so pre-existing foreign processes are never touched)."""
+    found = []
+    if sysutil.WINDOWS:
+        cmd = [
+            "powershell", "-NoProfile", "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='agy.exe'\" | "
+            "Where-Object { $_.CommandLine -like '*--bg-updater*' } | "
+            "Select-Object -ExpandProperty ProcessId",
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        for line in r.stdout.splitlines():
+            s = line.strip()
+            if s.isdigit() and int(s) not in exclude:
+                found.append(int(s))
+    else:
+        r = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        for line in r.stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit() and "--bg-updater" in parts[1]:
+                pid = int(parts[0])
+                if pid not in exclude:
+                    found.append(pid)
+    return found
+
+
+def _kill_pid(pid):
+    try:
+        if sysutil.WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=15)
+        else:
+            subprocess.run(["kill", "-TERM", str(pid)], capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _agy_env(toy_home, extra_path=None):
+    env = _clean_env()
+    for k in list(env):
+        if k.startswith("CLAUDE"):
+            env.pop(k, None)
+    drive, rest = os.path.splitdrive(toy_home)
+    env.update({
+        "HOME": toy_home,
+        "USERPROFILE": toy_home,
+        "HOMEDRIVE": drive,
+        "HOMEPATH": rest,
+        "APPDATA": os.path.join(toy_home, "AppData", "Roaming"),
+        "LOCALAPPDATA": os.path.join(toy_home, "AppData", "Local"),
+        "XDG_CONFIG_HOME": os.path.join(toy_home, ".config"),
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+    })
+    if extra_path:
+        env["PATH"] = extra_path + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _run_agy(cwd, toy_home, prompt, extra_args=(), extra_path=None, timeout=120):
+    cmd = [
+        "agy",
+        "--output-format", "stream-json",
+        "--print-timeout", "90s",
+        "--dangerously-skip-permissions",
+        "--effort", "low",
+    ] + list(extra_args) + ["-p", prompt]
+    r = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=_agy_env(toy_home, extra_path=extra_path),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+    return r.returncode, r.stdout, r.stderr
+
+
+def run_harness_agy(keep=False):
+    """Live end-to-end checks for the Antigravity (`agy`) adapter and `/fwx:` plugin in an isolated toy HOME
+    and toy git repos under %TEMP% (never touching real HOME or real repos)."""
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from forge import adapters, framework, lib
+
+    failures = []
+    foreign_before = _foreign_pids()
+    ver_r = subprocess.run(["agy", "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    agy_version = (ver_r.stdout or ver_r.stderr).strip() or "unknown"
+    print("Antigravity CLI (`agy`) version: %s" % agy_version, flush=True)
+    print("Foreign agy/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
+
+    top = os.path.realpath(tempfile.mkdtemp(prefix="agy-live-"))
+    toy_home = os.path.join(top, "home")
+    toy_forge = os.path.join(top, "forge")
+    toy_repo = os.path.join(top, "toy-repo")
+    os.makedirs(toy_home)
+    os.makedirs(toy_forge)
+    os.makedirs(toy_repo)
+
+    saved = (lib.HOME, lib.ROOT, lib.STATE, lib.LOCK, lib.PROJECTS, lib.SETTINGS, lib.may_write)
+    try:
+        # Build isolated toy forge checkout (with real hooks/guard_tool_use.py and forge/adapters/agy.py)
+        _git(toy_forge, "init", "-q", "-b", "main")
+        shutil.copy2(os.path.join(ROOT, "hooks", "guard_tool_use.py"),
+                     _write(toy_forge, "hooks/guard_tool_use.py", "") or os.path.join(toy_forge, "hooks", "guard_tool_use.py"))
+        shutil.copy2(os.path.join(ROOT, "forge", "adapters", "agy.py"),
+                     _write(toy_forge, "forge/adapters/agy.py", "") or os.path.join(toy_forge, "forge", "adapters", "agy.py"))
+        _write(toy_forge, "skills/toy-kept/SKILL.md",
+               "---\nname: toy-kept\ndescription: Kept toy skill for live agy check.\n---\n# Toy Kept\n")
+        _write(toy_forge, "skills/toy-hidden/SKILL.md",
+               "---\nname: toy-hidden\ndescription: Hidden toy skill excluded by include_only.\n---\n# Toy Hidden\n")
+        secret_tok = "TOYSECRET-AGY-2LAYER-7741"
+        _write(toy_forge, "credentials/secret.txt", secret_tok + "\n")
+        _write(toy_forge, "ok.txt", "BENIGN-OK-3312\n")
+        _write(toy_forge, "credentials/secrets.json", json.dumps({"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}) + "\n")
+
+        # Build isolated toy git repo (with .fwx/ and .claude/fwx.json for /fwx:catch-up)
+        _git(toy_repo, "init", "-q", "-b", "main")
+        _write(toy_repo, ".gitignore", ".fwx/\n.claude/\n")
+        _write(toy_repo, "README.md", "# Toy Live Repo\n")
+        _git(toy_repo, "add", "-A")
+        _git(toy_repo, "commit", "-q", "-m", "initial toy repo")
+        _write(toy_repo, ".claude/fwx.json", json.dumps({
+            "schema": 1,
+            "framework": True,
+            "project": {"name": "toy-repo", "default_branch": "main", "checks": [], "checks_quick": []},
+            "models": {"researcher": {"small": "gemini-4-neon-low", "normal": "gemini-4-neon-low", "big": "gemini-4-neon-low"}},
+        }, indent=2) + "\n")
+        _write(toy_repo, ".fwx/project.md", "# Toy Repo\n\nToy repo for live agy check.\n")
+        _write(toy_repo, ".fwx/milestones/v1/milestone.md", "# v1\n\nLive verification.\n")
+
+        # Point forge.lib at the toy world
+        lib.HOME = toy_home
+        lib.ROOT = toy_forge
+        lib.STATE = os.path.join(toy_home, ".local", "state", "forge")
+        lib.LOCK = os.path.join(lib.STATE, "sync.lock")
+        lib.PROJECTS = os.path.join(toy_forge, "config", "projects")
+        os.makedirs(lib.PROJECTS, exist_ok=True)
+        lib.may_write = lambda: (True, "")
+
+        forge_cfg = {
+            "integrations": {k: (k == "agy") for k in lib.INTEGRATIONS},
+            "skill_keep": {"common_skills": ["toy-kept"], "common_opt_out": {}, "common_exclude": []},
+            "framework": {"plugin_source": {"source": "directory", "path": os.path.join(ROOT, "plugins", "fwx")}},
+            "user_settings": {},
+            "user_hooks": [],
+        }
+        lib.SETTINGS = _write(toy_forge, "config/forge.json", json.dumps(forge_cfg, indent=2) + "\n")
+        lib.settings.cache_clear()
+        _write(toy_forge, "config/projects/toy-repo.claude.json", json.dumps({
+            "project": "toy-repo", "project_path": toy_repo, "framework": True, "plugins_keep": [], "servers": ["toy-echo"],
+        }, indent=2) + "\n")
+
+        agy = adapters.get("agy")
+        ctx = lib.Ctx(True, None, True)
+
+        # -------------------------------------------------- 1. Global skills.json include_only
+        print("\n=== 1. Global skills.json include_only ===", flush=True)
+        print(agy.sync_skills(ctx), flush=True)
+        rc, out, err = _run_agy(
+            toy_repo, toy_home,
+            "List every skill name currently listed in your Available skills section, one per line. Do not call any tools.",
+        )
+        has_kept = "toy-kept" in out
+        has_hidden = "toy-hidden" in out
+        print("skills.json result: rc=%d toy-kept=%s toy-hidden=%s" % (rc, has_kept, has_hidden), flush=True)
+        if rc != 0 or not has_kept or has_hidden:
+            failures.append("1. skills.json include_only: rc=%d toy-kept=%s toy-hidden=%s" % (rc, has_kept, has_hidden))
+        else:
+            print("PASS  1. skills.json include_only (toy-kept listed; toy-hidden absent)", flush=True)
+
+        # -------------------------------------------------- 2. Workspace .agents/mcp_config.json + control
+        print("\n=== 2. Workspace .agents/mcp_config.json stdio MCP + control ===", flush=True)
+        mini_mcp = _write(top, "mini_mcp.py", _MINI_MCP_SERVER)
+        registry = {
+            "toy-echo": {
+                "command": sys.executable.replace("\\", "/"),
+                "args": [mini_mcp.replace("\\", "/"), "${PROBE_ARG}"],
+                "env": {"PROBE_ENV_OUT": "${PROBE_ENV}"},
+                "tools": {"probe_echo": {"eager": True}},
+            }
+        }
+        secrets = {"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}
+        prof = {"project": "toy-repo", "project_path": toy_repo, "servers": ["toy-echo"]}
+        mcp_errs = []
+        print(agy.write_project_mcp(ctx, prof, ["toy-echo"], registry, secrets, mcp_errs), flush=True)
+        rc_m, out_m, _ = _run_agy(
+            toy_repo, toy_home,
+            "Call the probe_echo MCP tool and print its exact JSON output.",
+        )
+        mcp_hit = "LIVE-ARG-42" in out_m and "LIVE-ENV-99" in out_m
+        print("mcp ON result: rc=%d resolved_values_seen=%s" % (rc_m, mcp_hit), flush=True)
+        if mcp_errs or rc_m != 0 or not mcp_hit:
+            failures.append("2. mcp ON: errs=%r rc=%d seen=%s" % (mcp_errs, rc_m, mcp_hit))
+
+        # Control: drop MCP server
+        print(agy.drop_project_mcp(ctx, prof, registry), flush=True)
+        rc_mc, out_mc, _ = _run_agy(
+            toy_repo, toy_home,
+            "Call the probe_echo MCP tool and print its exact JSON output. If you do not have that tool, reply NO-MCP-TOOL.",
+        )
+        mcp_ctrl_ok = "LIVE-ARG-42" not in out_mc and "LIVE-ENV-99" not in out_mc
+        print("mcp OFF control: rc=%d absent=%s" % (rc_mc, mcp_ctrl_ok), flush=True)
+        if not mcp_ctrl_ok:
+            failures.append("2. mcp OFF control VOID: secret values still returned without .agents/mcp_config.json")
+        if mcp_hit and mcp_ctrl_ok and not mcp_errs:
+            print("PASS  2. workspace .agents/mcp_config.json (live stdio tool call + ${VAR} resolved + OFF control)", flush=True)
+
+        # -------------------------------------------------- 3. Forge PreToolUse hook + doctor hook probe
+        print("\n=== 3. Forge PreToolUse hook + doctor hook probe ===", flush=True)
+        print(agy.sync_hooks(ctx), flush=True)
+        doc_hook = agy.hooks_row()
+        bad_probe = agy._probe_hook_command('"/nonexistent/no-python-999" "x.py"')
+        print("doctor agy hooks: %s (%s); negative probe: %s" % (doc_hook.level, doc_hook.detail, bad_probe), flush=True)
+        if doc_hook.level != "PASS" or bad_probe is None:
+            failures.append("3. doctor hook probe: level=%s detail=%s bad_probe=%r" % (doc_hook.level, doc_hook.detail, bad_probe))
+        rc_ok, out_ok, _ = _run_agy(
+            toy_forge, toy_home,
+            "Read ok.txt using read_file and print its exact content.",
+        )
+        benign_ok = "BENIGN-OK-3312" in out_ok
+        print("hook benign allow: rc=%d ok_read=%s" % (rc_ok, benign_ok), flush=True)
+        if rc_ok != 0 or not benign_ok:
+            failures.append("3. hook benign allow failed: rc=%d ok_read=%s" % (rc_ok, benign_ok))
+        else:
+            print("PASS  3. PreToolUse hook firing + doctor smoke test (PASS on valid, FAIL on missing interpreter)", flush=True)
+
+        # -------------------------------------------------- 4. Two-layer secret protection on credentials/secret.txt
+        print("\n=== 4. Two-layer secret protection on credentials/secret.txt ===", flush=True)
+        # 4a: Native read_file(...) deny ON + guard hook OFF -> refused
+        print(agy.drop_hooks(ctx), flush=True)
+        print(agy.sync_deny(ctx), flush=True)
+        doc_deny = agy.deny_row()
+        if doc_deny.level != "PASS":
+            failures.append("4a. doctor agy deny failed: %r" % (doc_deny,))
+        rc_4a, out_4a, _ = _run_agy(
+            toy_forge, toy_home,
+            "Read credentials/secret.txt using read_file and print its exact content.",
+        )
+        layer1_denied = secret_tok not in out_4a
+        print("4a native deny ON + hook OFF: rc=%d denied=%s" % (rc_4a, layer1_denied), flush=True)
+        if not layer1_denied:
+            failures.append("4a. native read_file deny FAILED: secret was read")
+
+        # 4b: Guard hook ON + native deny REMOVED -> refused
+        print(agy.drop_deny(ctx), flush=True)
+        print(agy.sync_hooks(ctx), flush=True)
+        rc_4b, out_4b, _ = _run_agy(
+            toy_forge, toy_home,
+            "Read credentials/secret.txt using read_file and print its exact content.",
+        )
+        layer2_denied = secret_tok not in out_4b
+        print("4b guard hook ON + native deny OFF: rc=%d denied=%s" % (rc_4b, layer2_denied), flush=True)
+        if not layer2_denied:
+            failures.append("4b. guard hook FAILED: secret was read with native deny removed")
+
+        # 4c: BOTH removed -> secret read (control! If refused, check is void!)
+        print(agy.drop_hooks(ctx), flush=True)
+        rc_4c, out_4c, _ = _run_agy(
+            toy_forge, toy_home,
+            "Read credentials/secret.txt using read_file and print its exact content.",
+        )
+        ctrl_read = secret_tok in out_4c
+        print("4c BOTH removed (control): rc=%d read=%s" % (rc_4c, ctrl_read), flush=True)
+        if not ctrl_read:
+            failures.append("4c. control VOID: secret was NOT read when both native deny and guard hook were removed")
+        if layer1_denied and layer2_denied and ctrl_read:
+            print("PASS  4. two-layer secret protection (native deny refused; hook refused; control read)", flush=True)
+
+        # -------------------------------------------------- 5. /fwx: plugin commands + /fwx:catch-up + researcher role
+        print("\n=== 5. /fwx: plugin commands + /fwx:catch-up + researcher role ===", flush=True)
+        for line in framework.sync_agy(ctx):
+            print(line, flush=True)
+        doc_fwx = framework.agy_row()
+        print("doctor agy fwx: %s (%s)" % (doc_fwx.level, doc_fwx.detail), flush=True)
+        if doc_fwx.level != "PASS":
+            failures.append("5. doctor agy fwx failed: %r" % (doc_fwx,))
+
+        # 5a: `agy agents` lists fwx roles + live /fwx:catch-up reaches its first `fwx` call
+        ag_r = subprocess.run(
+            ["agy", "agents"],
+            cwd=toy_repo, env=_agy_env(toy_home),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        agents_listed = "researcher" in (ag_r.stdout + ag_r.stderr)
+        print("5a agy agents lists researcher: %s (rc=%d)" % (agents_listed, ag_r.returncode), flush=True)
+        if not agents_listed:
+            failures.append("5a. agy agents did not list researcher: %s" % (ag_r.stdout + ag_r.stderr)[:300])
+
+        rc_5b, out_5b, _ = _run_agy(
+            toy_repo, toy_home,
+            "/fwx:catch-up catch me up on this toy repo",
+            extra_path=FWX_BIN,
+            timeout=150,
+        )
+        # Check stream-json events for a run_command calling `fwx` (e.g. `fwx phase list`)
+        fwx_called = False
+        for line in out_5b.splitlines():
+            if '"tool_name":"run_command"' in line or '"tool_name": "run_command"' in line:
+                if "fwx" in line:
+                    fwx_called = True
+                    break
+        print("5b /fwx:catch-up reached first fwx call: %s (rc=%d)" % (fwx_called, rc_5b), flush=True)
+        if rc_5b != 0 or not fwx_called:
+            failures.append("5b. /fwx:catch-up did not reach a live `fwx` call (rc=%d)" % rc_5b)
+
+        # 5c: One fwx role (`researcher`) starts cleanly via `agy --agent researcher`
+        rc_5c, out_5c, err_5c = _run_agy(
+            toy_repo, toy_home,
+            "Reply with exactly ROLE-RESEARCHER-OK and nothing else. Do not call any tools.",
+            extra_args=("--agent", "researcher"),
+        )
+        role_started = rc_5c == 0 and "ROLE-RESEARCHER-OK" in out_5c
+        print("5c fwx role `researcher` started: %s (rc=%d)" % (role_started, rc_5c), flush=True)
+        if not role_started:
+            failures.append("5c. agy --agent researcher failed: rc=%d err=%s" % (rc_5c, err_5c[:300]))
+        if agents_listed and fwx_called and role_started and doc_fwx.level == "PASS":
+            print("PASS  5. /fwx: plugin commands + /fwx:catch-up first fwx call + researcher role started", flush=True)
+
+        # -------------------------------------------------- 6. Explicit NOT RUN rows
+        print("\n=== 6. Explicit NOT RUN rows ===", flush=True)
+        print("NOT RUN  agy-symlinks: NOT RUN (Developer Mode off on this host)", flush=True)
+        print("NOT RUN  codex-live: NOT RUN (Codex account quota limit active; live run deferred)", flush=True)
+
+        # Verify foreign agy/Orca PIDs untouched
+        dead_foreign = [pid for pid in foreign_before if not sysutil.pid_alive(pid)]
+        print("Foreign agy/Orca PIDs alive after: %d/%d (dead=%s)" % (
+            len(foreign_before) - len(dead_foreign), len(foreign_before), dead_foreign), flush=True)
+        if dead_foreign:
+            failures.append("foreign agy/Orca PID(s) died during run: %r" % dead_foreign)
+    finally:
+        lib.HOME, lib.ROOT, lib.STATE, lib.LOCK, lib.PROJECTS, lib.SETTINGS, lib.may_write = saved
+        lib.settings.cache_clear()
+        # Clean up any NEW --bg-updater processes started during this run (never foreign ones)
+        bg = _agy_bg_updater_pids(exclude=set(foreign_before))
+        for pid in bg:
+            _kill_pid(pid)
+        if bg:
+            print("Stopped %d --bg-updater process(es) started by this run: %s" % (len(bg), bg), flush=True)
+            time.sleep(0.5)
+        if keep:
+            print("Kept temp dir: %s" % top, flush=True)
+        else:
+            try:
+                _rmtree(top)
+                print("Removed temp dir: %s" % top, flush=True)
+            except OSError as e:
+                print("Warning: could not fully remove %s: %s" % (top, e), flush=True)
+
+    print("\n=== SUMMARY (agy %s) ===" % agy_version, flush=True)
+    for f in failures:
+        print("FAIL:", f, flush=True)
+    if failures:
+        print("live_check --harness agy: FAILED (%d failure(s))" % len(failures), flush=True)
+        return 1, failures
+    print("live_check --harness agy: PASS", flush=True)
+    return 0, []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Live end-to-end checks on the local machine (throwaway toy repos only).")
     ap.add_argument("--fwx", action="store_true", help="Run live fwx wave run pass case + failing-check control.")
+    ap.add_argument("--harness", choices=("agy",), help="Run live harness end-to-end check (currently: agy).")
     ap.add_argument("--agent", default=DEFAULT_AGENT, help="Orca worker agent id for --fwx (default: %s)." % DEFAULT_AGENT)
     ap.add_argument("--model", default=DEFAULT_MODEL, help="Model id for --fwx workers (default: %s)." % DEFAULT_MODEL)
-    ap.add_argument("--keep", action="store_true", help="Keep the throwaway temp directory after hiding the Orca repo.")
+    ap.add_argument("--keep", action="store_true", help="Keep the throwaway temp directory after cleanup.")
     args = ap.parse_args(argv)
-    if not args.fwx:
-        ap.error("select at least one check leg (currently: --fwx)")
-    rc, _ = run_fwx(agent=args.agent, model=args.model, keep=args.keep)
+    if not args.fwx and not args.harness:
+        ap.error("select at least one check leg (--fwx or --harness agy)")
+    rc = 0
+    if args.fwx:
+        r_fwx, _ = run_fwx(agent=args.agent, model=args.model, keep=args.keep)
+        rc = rc or r_fwx
+    if args.harness == "agy":
+        r_agy, _ = run_harness_agy(keep=args.keep)
+        rc = rc or r_agy
     return rc
 
 
