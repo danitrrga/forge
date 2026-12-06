@@ -283,7 +283,7 @@ def instruction_file_blocks(only=None):
             except OSError:
                 continue
             owner[real] = name
-            rel = os.path.relpath(real, root) if real.startswith(root + os.sep) else real
+            rel = os.path.relpath(real, root) if sysutil.is_inside(real, root) else real
             for i, line in enumerate(lines, 1):
                 for m in FOREIGN_BLOCK.finditer(line):
                     found.append(("%s:%s:%d" % (name, rel, i), "BEGIN:" + m.group(1),
@@ -757,7 +757,7 @@ def consent_row():
     if not os.path.isfile(adapter) or not os.access(adapter, os.X_OK):
         return fail("the adapter %s is %s -- restore it (git checkout scripts/consent/) and chmod +x it, or point consent.adapter in %s at one that is"
                     % (lib.short(adapter), "not executable" if os.path.isfile(adapter) else "not there", lib.short(gateway)))
-    if adapter == os.path.realpath(os.path.join(lib.ROOT, "scripts", "consent", "omarchy")):
+    if sysutil.same(adapter, os.path.join(lib.ROOT, "scripts", "consent", "omarchy")):
         for tool, fix in (("gum", "install gum (pacman -S gum)"), ("omarchy-launch-floating-terminal-with-presentation", "this is not an Omarchy session: use another adapter")):
             if not shutil.which(tool):
                 return fail("the omarchy adapter needs `%s` on PATH and it is not there -- %s" % (tool, fix))

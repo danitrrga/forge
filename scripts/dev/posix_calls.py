@@ -5,7 +5,8 @@ forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py are where forge and fwx do w
 lint reads every tracked Python file of the tree (a `.py`, or a file without one whose first line names python), except those two
 modules, itself, the test files and skill-bench's task fixtures, and finds the calls that break on Windows: fcntl, pwd, killpg, os.kill(pid, 0), /proc,
 signal.SIGHUP and SIGKILL, os.symlink, os.fchmod, chmod to 0600 or 0700, termios and tty, and a text-mode write (open, os.fdopen or
-write_text, read over the whole call) without newline="" (CRLF on Windows).
+write_text, read over the whole call) without newline="" (CRLF on Windows); in forge/ alone, a path check by os.path.commonpath or
+startswith(... os.sep) instead of sysutil.is_inside or sysutil.same (pathcmp).
 
 Today's sites are listed in scripts/dev/posix_baseline.txt as `path kind count`. A file with more sites of a kind than its line
 fails, naming each site's file and line; a line with more than the file holds fails too, asking to lower it: the baseline only
@@ -44,6 +45,10 @@ KINDS = (
     ("chmod600", re.compile(r"\bchmod\s*\(.*\b0o0?[67]00\b")),
     ("termios", re.compile(r"^\s*(?:import\s+(?:[\w.]+\s*,\s*)*(?:termios|tty)\b|from\s+(?:termios|tty)\s+import\b)")),
 )
+# In the engine (forge/) a path check goes through sysutil.is_inside or sysutil.same: os.path.commonpath and startswith(x + os.sep)
+# compare paths as strings, which is wrong where the file system is case-blind (Windows, macOS) or spells a path two ways.
+PATHCMP = ("pathcmp", re.compile(r"\bos\.path\.commonpath\s*\(|\.startswith\s*\([^)]*\bos\.sep\b"))
+PATHCMP_SCOPE = "forge/"
 # A text-mode write is read over the whole call, which may span lines: (fd)open( ... "w" ... ) or .write_text(. Only newline=""
 # or newline="\n" outside a comment keeps LF on Windows; newline=None translates like no argument.
 TEXT_CALL = re.compile(r"(?:\b(?:fd)?open|\.write_text)\s*\(")
@@ -86,7 +91,7 @@ def scan(root, files):
         for n, line in enumerate(lines, 1):
             if line.lstrip().startswith("#"):
                 continue
-            for kind, rx in KINDS:
+            for kind, rx in KINDS + ((PATHCMP,) if rel.startswith(PATHCMP_SCOPE) else ()):
                 if rx.search(line):
                     found[(rel, kind)].append((n, line.strip()))
             if TEXT_CALL.search(line):

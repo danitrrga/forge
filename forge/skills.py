@@ -9,7 +9,7 @@ import copy
 import functools
 import os
 
-from forge import lib, mcp, owned
+from forge import lib, mcp, owned, sysutil
 
 
 def skill_dirs(path):
@@ -59,7 +59,7 @@ def neighbour_skills(ppath):
         if not prof.get("project_path"):
             continue
         other = os.path.realpath(prof["project_path"])
-        if other == here or not (other.startswith(here + os.sep) or here.startswith(other + os.sep)):
+        if sysutil.same(other, here) or not (sysutil.is_inside(other, here) or sysutil.is_inside(here, other)):
             continue
         if _repo_root(other) == root:
             found.update(skill_dirs(os.path.join(prof["project_path"], ".claude", "skills")))
@@ -107,7 +107,7 @@ def _runs_forge_guard(command, script=GUARD_SCRIPT):
     project's copy (a frozen project keeps one under .claude/hooks) and a relative path are not forge's."""
     want = os.path.realpath(os.path.join(lib.ROOT, "hooks", script))
     return isinstance(command, str) and any(
-        os.path.isabs(t) and os.path.realpath(t) == want for t in command.split())
+        os.path.isabs(t) and sysutil.same(t, want) for t in command.split())
 
 
 def _holds(sl, ours):
@@ -758,8 +758,7 @@ def mirror_for_codex(ctx, prof):
             # with absolute links straight to the copilot sources; .claude/skills/<name> there
             # links to those same directories, so repointing would churn thirteen correct links
             # (three now) to say the same thing a different way.
-            if os.path.exists(link) and os.path.realpath(link) == os.path.realpath(
-                    os.path.join(src, name)):
+            if os.path.exists(link) and sysutil.same(link, os.path.join(src, name)):
                 continue
             if not ctx.apply:
                 repointed.append(name)

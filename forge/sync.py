@@ -99,7 +99,7 @@ def forge_deny(name, prof):
     history cannot be read or has nothing to deny."""
     root = os.path.realpath(lib.ROOT)
     ppath = prof.get("project_path") or ""
-    if name == FORGE_PROJECT or os.path.realpath(ppath) == root or not os.path.isdir(ppath):
+    if name == FORGE_PROJECT or sysutil.same(ppath or os.curdir, root) or not os.path.isdir(ppath):
         # a project folder that is not there gets nothing: writing the file would make the folder and hide the `!` line
         # the codex step prints for it
         return [], None

@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -938,7 +939,7 @@ def resolve_project(path):
     best = None
     for name, prof in projects().items():
         pp = os.path.realpath(prof.get("project_path") or "/nonexistent")
-        if (path == pp or path.startswith(pp + os.sep)) and (best is None or len(pp) > len(best[1])):
+        if sysutil.is_inside(path, pp) and (best is None or len(pp) > len(best[1])):
             best = (name, pp)
     if best is None:
         return None
@@ -947,9 +948,42 @@ def resolve_project(path):
     return best[0]
 
 
-# A hook command that runs some checkout's `forge session-start`; group 1 is that checkout. The end
-# matters: `forge session-start-audit` is another command. installed_root and uninstall share it.
-SESSION_START = re.compile(r"(\S+)/bin/forge session-start(?:\s|$)")
+# The word of a hook command that is some checkout's bin/forge, in either separator.
+_FORGE_BIN = re.compile(r"[/\\]bin[/\\]forge$")
+
+
+def session_start_roots(command, args=None, windows=None):
+    """The checkouts a hook runs as `<checkout>/bin/forge session-start`, or [] for any other command (`session-start-audit` is
+    another). `command` is a shell command line, or with `args` (a list) the exec form's program. A shell line is split as its
+    system quotes (shlex on POSIX; on Windows backslashes are a path's, and quotes are taken off), and since a path that holds a
+    space may come unquoted (hooks.py renders ROOT as it is), each spelling the words allow is returned, longest first: the caller
+    keeps the one whose bin/forge exists. installed_root and uninstall share it. `windows` None is this host."""
+    windows = sysutil.WINDOWS if windows is None else windows
+    if isinstance(args, list):
+        words = [command] + [a for a in args if isinstance(a, str)]
+    else:
+        try:
+            words = shlex.split(command, posix=not windows)
+        except ValueError:
+            words = command.split()
+        if windows:
+            words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
+    out = []
+    for i in range(1, len(words)):
+        if words[i] == "session-start" and _FORGE_BIN.search(words[i - 1]):
+            out += [_FORGE_BIN.sub("", " ".join(words[j:i])) for j in range(i - 1, -1, -1)]
+    return out
+
+
+def _hook_commands(x):
+    """(command, args) of every hook entry under `x`, whatever shape the hooks are in; a bare string is a command."""
+    if isinstance(x, dict):
+        if isinstance(x.get("command"), str):
+            return [(x["command"], x.get("args"))]
+        x = list(x.values())
+    if isinstance(x, list):
+        return [c for v in x for c in _hook_commands(v)]
+    return [(x, None)] if isinstance(x, str) else []
 
 
 def installed_root(home=None):
@@ -977,12 +1011,12 @@ def installed_root(home=None):
     if doc is None:
         return None
 
-    def strings(x):  # every string under x, whatever shape the hooks are in
-        x = list(x.values()) if isinstance(x, dict) else x
-        return [s for v in x for s in strings(v)] if isinstance(x, list) else [x] if isinstance(x, str) else []
-    roots = {os.path.realpath(m.group(1)) for m in (SESSION_START.search(s)
-                                                     for s in strings(doc.get("hooks"))) if m}
-    roots = sorted(r for r in roots if os.path.isfile(os.path.join(r, "bin", "forge")))
+    roots = set()
+    for command, args in _hook_commands(doc.get("hooks")):
+        here = [r for r in session_start_roots(command, args) if r and os.path.isfile(os.path.join(r, "bin", "forge"))]
+        if here:
+            roots.add(os.path.realpath(here[0]))
+    roots = sorted(roots)
     if len(roots) > 1:
         raise ValueError("%s runs two checkouts: %s" % (settings, ", ".join(roots)))
     return roots[0] if roots else None
@@ -1046,14 +1080,18 @@ def may_write():
         except (OSError, ValueError) as e:
             return False, ("forge: HOME is a sandbox (%s) and cannot tell which checkout %s runs: %s "
                            "-- nothing written" % (HOME, real_home, e))
-        if real_installed:
-            try:
-                common = os.path.commonpath((real_installed, world_dir))
-            except ValueError:
-                common = None
-            if common in (world_dir, real_installed):
-                return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
-                               "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
+        # Every comparison through sysutil: case-blind on Windows and macOS, whole components, False across drives.
+        if real_installed and (sysutil.is_inside(real_installed, world_dir) or sysutil.is_inside(world_dir, real_installed)):
+            return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
+                           "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
+        if sysutil.is_inside(real_home, world_dir):
+            return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds this account's home (%s) -- nothing written"
+                           % (HOME, world_dir, real_home))
+        if sysutil.WINDOWS and not sysutil.is_inside(HOME, world_dir):
+            # While Windows' own profile is refused (above), a toy HOME must lie in its world: a toy USERPROFILE elsewhere could
+            # name folders of the real profile.
+            return False, ("forge: HOME is a sandbox (%s) outside its world (%s) -- nothing written on Windows"
+                           % (HOME, world_dir))
         # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
         out = [n for n, p in projects().items()
                if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world_dir)

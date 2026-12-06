@@ -28,7 +28,7 @@ import re
 import subprocess
 import sys
 
-from forge import lib
+from forge import lib, sysutil
 
 DENY = os.path.join("config", "publish-deny.txt")
 ALLOWLIST = os.path.join("publish", "engine.gitignore")
@@ -150,7 +150,7 @@ def main_checkout(root):
         if len(lines) < 2 or not lines[0] or not lines[1]:
             return None
         gitdir, common = (os.path.abspath(os.path.join(root, x)) for x in lines[:2])
-        if os.path.realpath(gitdir) == os.path.realpath(common):
+        if sysutil.same(gitdir, common):
             return None
         cfg = ["git", "config", "--file", os.path.join(common, "config")]
         bare = subprocess.run(cfg + ["--bool", "--get", "core.bare"], capture_output=True, text=True, env=env).stdout.strip()
@@ -167,7 +167,7 @@ def main_checkout(root):
         raise CheckError("%s is a linked worktree whose main checkout cannot be found (a checkout made with "
                          "`git init --separate-git-dir` leaves no record of it), so the private list cannot be "
                          "read: run the check from the main checkout" % root)
-    return None if os.path.realpath(main) == os.path.realpath(root) else main
+    return None if sysutil.same(main, root) else main
 
 
 def load_deny(root):
@@ -496,8 +496,7 @@ def cmd_commit(a):
         return 2
     paths = []
     for p in a.paths:
-        rel = os.path.relpath(os.path.abspath(p), lib.ROOT)
-        if rel == ".." or rel.startswith(".." + os.sep):
+        if not sysutil.is_inside(os.path.abspath(p), lib.ROOT):
             print("forge commit: %s is outside the checkout (%s)" % (p, lib.ROOT), file=sys.stderr)
             return 2
         paths.append(rel)

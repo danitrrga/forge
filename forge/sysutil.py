@@ -258,6 +258,12 @@ def is_inside(path, root, pathmod=None):
     return p == r or p.startswith(r if r.endswith(m.sep) else r + m.sep)
 
 
+def same(a, b):
+    """Whether `a` and `b` name the same place: both resolved on this host, then compared in canonical() form (case-blind on Windows
+    and macOS, separators and device prefixes unified on Windows)."""
+    return canonical(os.path.realpath(a)) == canonical(os.path.realpath(b))
+
+
 # The Win32 prefixes that name the same file as the plain path, matched without regard to case (lower-cased here).
 _NT_PREFIXES = (("\\\\?\\unc\\", "\\\\"), ("\\\\.\\unc\\", "\\\\"), ("\\\\?\\", ""), ("\\\\.\\", ""))
 

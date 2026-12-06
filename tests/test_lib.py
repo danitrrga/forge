@@ -1253,9 +1253,93 @@ def may_write_real_home_cases(tmp):
 
         # Positive control: a disjoint toy world beside the same real_home_nested is allowed.
         lib.ROOT = toy_forge
+        if WINDOWS:  # a toy HOME must lie in its world there while the profile refusal stands
+            lib.HOME = os.path.join(os.path.dirname(toy_forge), "home")
+            os.makedirs(lib.HOME, exist_ok=True)
+            env = sandbox.bare_env(lib.HOME, base)
+            for var in lib.WRITE_ENV:
+                if var in env:
+                    os.environ[var] = env[var]
         want("control: may_write disjoint toy world beside real_installed", lib.may_write(), (True, ""))
     finally:
         lib.ROOT, lib.HOME, lib.PROJECTS, lib.sysutil.real_home = real_root, real_home, real_projects, saved_user_lookup
+        for var, val in saved_env.items():
+            if val is None:
+                os.environ.pop(var, None)
+            else:
+                os.environ[var] = val
+    return failures, want.count()
+
+
+def may_write_world_cases(tmp):
+    """may_write's world checks compare paths through sysutil (council fix, phase 10 part 4).
+
+    - The real installed checkout named in another case than the world: on Windows and macOS (case-blind file systems) it is the
+      same folder, so a copy nested in it, or a world holding it, is refused. Red before, with os.path.commonpath compared as
+      strings: the case's own message.
+    - A toy HOME whose world holds the real home (the real checkout under a toy USERPROFILE, or the world being the real home) is
+      refused even when the real home names no checkout. Red before: "(True, '')".
+    - Windows, while its profile refusal stands: a HOME outside the world is refused. Red before: "(True, '')"."""
+    want, failures = checker()
+    base = os.path.realpath(os.path.join(tmp, "world-cases"))
+    os.makedirs(base)
+    saved = (lib.ROOT, lib.HOME, lib.PROJECTS, lib.installed_root, lib.sysutil.real_home)
+    saved_env = {var: os.environ.get(var) for var in lib.WRITE_ENV}
+    empty = os.path.join(base, "empty-projects")
+    os.makedirs(empty)
+    try:
+        for var in lib.WRITE_ENV:
+            os.environ.pop(var, None)
+        lib.PROJECTS = empty
+        real_home = os.path.join(base, "real-home")
+        os.makedirs(real_home)
+        lib.sysutil.real_home = lambda: real_home
+        if WINDOWS or sys.platform == "darwin":
+            installed = os.path.join(base, "Real", "Forge")
+            copy = os.path.join(installed, "sub", "copy")
+            os.makedirs(copy)
+            toy_home = os.path.join(installed, "sub", "home")
+            os.makedirs(toy_home)
+            for spelled in (installed.upper(), installed.lower()):
+                lib.installed_root = lambda home=None, s=spelled: None if home is None else s
+                lib.ROOT, lib.HOME = copy, toy_home
+                ok, msg = lib.may_write()
+                want("may_write a copy nested in the installed checkout spelled %s" % ("upper" if spelled.isupper() else "lower"),
+                     (ok, "holds the checkout this machine runs" in msg), (False, True))
+                # A copy beside it: its world (base/Real) holds the installed checkout.
+                lib.ROOT = os.path.join(base, "Real", "copy")
+                lib.HOME = os.path.join(base, "Real", "home")
+                os.makedirs(lib.ROOT, exist_ok=True)
+                os.makedirs(lib.HOME, exist_ok=True)
+                ok, msg = lib.may_write()
+                want("may_write a world holding the installed checkout spelled %s" % ("upper" if spelled.isupper() else "lower"),
+                     (ok, "holds the checkout this machine runs" in msg), (False, True))
+        lib.installed_root = lambda home=None: None
+        # The world (the folder holding the checkout) holds the real home: refused, no installed checkout needed.
+        lib.ROOT = os.path.join(base, "forge")
+        lib.HOME = os.path.join(base, "toy-home")
+        os.makedirs(lib.HOME)
+        ok, msg = lib.may_write()
+        want("may_write a world that holds the real home", (ok, real_home in msg), (False, True))
+        # Control: the same world without the real home in it writes.
+        lib.sysutil.real_home = lambda: os.path.join(tmp, "elsewhere-home")
+        want("control: may_write a world beside the real home", lib.may_write(), (True, ""))
+        # forge new's same rule for the folder it makes: the world itself is not inside the world. Red before: None for it.
+        from forge import new
+        world = os.path.dirname(lib.ROOT)
+        want("new.world_error of the world itself", new.world_error(world) is not None, True)
+        want("new.world_error of the world spelled in another case", new.world_error(world.swapcase()) is not None, True)
+        want("control: new.world_error of a folder in the world", new.world_error(os.path.join(world, "projects", "x")), None)
+        if WINDOWS:
+            outside = os.path.join(tmp, "outside-home")
+            os.makedirs(outside, exist_ok=True)
+            lib.HOME = outside
+            ok, msg = lib.may_write()
+            want("may_write a toy HOME outside its world (Windows)", (ok, "outside" in msg), (False, True))
+        else:
+            NOT_RUN.append("may_write a toy HOME outside its world: the rule holds on Windows only (its profile refusal)")
+    finally:
+        lib.ROOT, lib.HOME, lib.PROJECTS, lib.installed_root, lib.sysutil.real_home = saved
         for var, val in saved_env.items():
             if val is None:
                 os.environ.pop(var, None)
@@ -1458,6 +1542,28 @@ def main():
     names(text=json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command":
                            "python3 %s/bin/forge session-start-audit" % other}]}]}}))
     guard["installed_root, only a session-start-audit row"] = (lib.installed_root(), None)
+    # A checkout whose path holds a space or a backslash is still recognised (council fix of 10.4): the regex (\S+)/bin/forge
+    # captured 'Smith\forge' or nothing, so forge read as uninstalled. Red before: "installed_root, a path with a space ... = None"
+    # and "session_start_roots ... = AttributeError ... no attribute 'session_start_roots'".
+    spaced = os.path.join(tmp, "has space", "forge")
+    os.makedirs(os.path.join(spaced, "bin"), exist_ok=True)
+    open(os.path.join(spaced, "bin", "forge"), "w").close()
+    for label, command in (("quoted", 'python3 "%s/bin/forge" session-start' % spaced),
+                           ("unquoted, as hooks.py renders it", "python3 %s/bin/forge session-start || printf x" % spaced)):
+        names(text=json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}}))
+        guard["installed_root, a path with a space, %s" % label] = (raised(lib.installed_root), os.path.realpath(spaced))
+    names(text=json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3",
+                                                                  "args": [os.path.join(spaced, "bin", "forge"), "session-start"]}]}]}}))
+    guard["installed_root, the exec form (command and args)"] = (raised(lib.installed_root), os.path.realpath(spaced))
+    alice = "C:\\Users\\Alice Smith\\forge"
+    roots = lambda *a, **k: raised(lambda: [r for r in lib.session_start_roots(*a, **k)])  # noqa: E731
+    guard["session_start_roots, a Windows path with a space"] = (
+        alice in (roots("python3 %s/bin/forge session-start" % alice, windows=True) or []), True)
+    guard["session_start_roots, a quoted Windows path"] = (
+        alice in (roots('python "%s\\bin\\forge" session-start' % alice, windows=True) or []), True)
+    guard["session_start_roots, the exec form on Windows"] = (
+        alice in (roots("python", [alice + "\\bin\\forge", "session-start"], windows=True) or []), True)
+    guard["session_start_roots, another command"] = (roots("python3 %s/bin/forge session-start-audit" % alice, windows=True), [])
     names(gone)
     guard["names a checkout no longer on disk (forge relocated)"] = (lib.may_write(), (True, ""))
     names(other)
@@ -1688,7 +1794,7 @@ def main():
 
     more = 0
     for part in (read_cases, project_type_cases, production_load_cases, holds_cases, write_cases, git_cases, symlink_cases,
-                 record_cases, cli_test_cases, settings_cases, may_write_real_home_cases):
+                 record_cases, cli_test_cases, settings_cases, may_write_real_home_cases, may_write_world_cases):
         f, n = part(tmp)
         failures += f
         more += n

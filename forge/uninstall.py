@@ -43,14 +43,13 @@ SLP = os.path.join(".claude", "settings.local.json")
 
 
 def _inside(p, d):
-    return p == d or p.startswith(d + os.sep)
+    return sysutil.is_inside(p, d)
 
 
 def _session_start(cmd):
     """Whether hook command `cmd` runs this checkout's `forge session-start`, with whatever else it says
-    (lib.SESSION_START, the rule lib.installed_root reads too)."""
-    m = lib.SESSION_START.search(cmd) if isinstance(cmd, str) else None
-    return bool(m) and os.path.realpath(m.group(1)) == os.path.realpath(lib.ROOT)
+    (lib.session_start_roots, the rule lib.installed_root reads too)."""
+    return isinstance(cmd, str) and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(cmd))
 
 
 def _session_row():

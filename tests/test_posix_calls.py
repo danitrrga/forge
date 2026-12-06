@@ -88,7 +88,21 @@ KINDS = [
     ("chmod600", "lib.chmod(path, 0o600)\n", "lib.chmod(path, 0o644)\n"),
     ("termios", "import termios\n", "import shutil\n"),
     ("termios", "import tty, termios\n", "import string\n"),
+    # path checks in forge/ go through sysutil (the council's review of 10.4: commonpath and startswith compared case-blind paths
+    # as strings)
+    ("pathcmp", "common = os.path.commonpath((a, b))\n", "inside = sysutil.is_inside(a, b)\n"),
+    ("pathcmp", "ok = p.startswith(root + os.sep)\n", "ok = sysutil.is_inside(p, root)\n"),
 ]
+
+
+def t_pathcmp_scope():
+    """pathcmp looks at forge/ only, the engine whose path checks go through sysutil: a hook keeps its own (part 3's guard)."""
+    d, bl = toy({"forge/x.py": "x = 1\n", "hooks/h.py": "ok = p.startswith(root + os.sep)\n"})
+    try:
+        code, out = run(d, bl)
+        check(code == 0, "pathcmp leaves hooks/ alone", out)
+    finally:
+        sandbox.rmtree(d)
 
 
 def t_kinds():
@@ -181,7 +195,7 @@ def t_real_tree():
 
 
 def main():
-    for t in (t_kinds, t_exempt, t_shebang, t_baseline, t_nothing, t_real_tree):
+    for t in (t_kinds, t_pathcmp_scope, t_exempt, t_shebang, t_baseline, t_nothing, t_real_tree):
         try:
             t()
         except Exception as e:
