@@ -6,7 +6,7 @@ author {model, session}, reviewers [{model, session, lens, looked_at}], findings
 stand for a two-family council. Each rule below has its negative control: a valid record with one property broken, named by
 its problem. Moved from 20f9bdf:.github/scripts/review_gate.py with severity in place of R0-R3 and these fixes: the fallback
 counts only one Claude Opus and one Claude Sonnet (Haiku never counts for a council); the newest record at the head decides;
-looked_at owes only the files GitHub shows a patch for; models are named by id, fwx's aliases mapped once; a reviewer of the
+looked_at owes every changed file, one GitHub shows no patch for (binary, or too large) included; models are named by id, fwx's aliases mapped once; a reviewer of the
 author's own model is refused only when no reviewer of another model is there (a Claude plus Gemini 4 Neon council whose Claude
 seat is the executor's model passes, and so does an Opus plus Sonnet fallback over a Sonnet executor).
 
@@ -38,8 +38,8 @@ except ImportError as e:
 
 HEAD = "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0"
 FILES = [{"filename": "lib/a.py", "patch": "@@ -1 +1 @@"}, {"filename": "README.md", "patch": "@@ -1 +1 @@"},
-         {"filename": "logo.png"}]
-READ = ["lib/a.py", "README.md"]
+         {"filename": "logo.png"}, {"filename": "big.lock", "patch": None}]
+READ = ["lib/a.py", "README.md", "logo.png", "big.lock"]
 
 
 def rec(severity="medium", reviewers=None, **kw):
@@ -79,7 +79,12 @@ fails("medium: a model of no known family", rec(reviewers=[seat("mystery-1", "s-
 fails("medium: no reviewer", rec(reviewers=[]), "medium", "no reviewer")
 fails("medium: a patched file not read", rec(reviewers=[seat("claude-sonnet-5-5", "s-1", looked=["README.md"])]), "medium",
       "did not read lib/a.py")
-s.eq("a binary file (no patch) is not owed in looked_at", problems(rec()), [])
+# A file with no patch (binary, or GitHub's large-diff cut) is owed: a high PR once passed with looked_at=[] over such files.
+# Red on the rule that skipped it: FAIL: medium: a binary file (no patch) not read fails: got [], want a problem naming 'did not read logo.png'
+fails("medium: a binary file (no patch) not read", rec(reviewers=[seat("claude-sonnet-5-5", "s-1", looked=["lib/a.py", "README.md", "big.lock"])]),
+      "medium", "did not read logo.png")
+fails("medium: a file whose patch is None not read", rec(reviewers=[seat("claude-sonnet-5-5", "s-1", looked=["lib/a.py", "README.md", "logo.png"])]),
+      "medium", "did not read big.lock")
 fails("medium: version 2", rec(version=2), "medium", "version")
 # model_id: one parser, one table. A new id is one row here and, when it is a new kind, one row of record.MODELS.
 # Red on 8764441 (stem and family by prefix), among 25 such lines:

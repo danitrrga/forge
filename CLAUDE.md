@@ -97,25 +97,38 @@ The default branch takes changes by pull request only: work on a branch (`feat/.
 open a PR from the PR template, and merge when `All checks` is green. `.github/workflows/ci.yml` (from
 `repo-kit/`) aggregates the engine's own checks in `checks.yml`, a secrets scan and a workflow audit (actionlint,
 zizmor) into that one check; add a job to `checks.yml`, never to `ci.yml`. Every action is pinned by commit hash
-(`zizmor.yml` enforces it). `repo-kit/kit.py ruleset --repo danitrrga/forge --coderabbit --apply` puts the same rule on GitHub.
-CodeRabbit reviews a PR only when someone asks (`.coderabbit.yaml` has automatic review off): comment `@coderabbitai review` on the PR
-(`full review` after a failed one). It gets about one review an hour on the OSS tier, and a rate-limited push gets no review, so
-ask only where the standard says to:
+(`zizmor.yml` enforces it). `repo-kit/kit.py ruleset --repo danitrrga/forge --review-gate --apply` puts the same rule on GitHub, requiring
+`All checks` and the status `Review gate` (without `--review-gate` the base ruleset, which lacks it, is applied).
 
-- **Security**: a PR that touches the risky paths of `.coderabbit.yaml` or carries the label `security`. Ask BEFORE merge; its
-  approval is required: the status `CodeRabbit approval` (`coderabbit-gate.yml`) stays pending until it approves the head commit.
-- **Never**: every other PR, architecture and logic included (a contract between parts, fwx core, a PR that closes a part). Its
-  review is the part's own fwx reviewer and security reviewer, or a separate reviewer agent outside a phase, and the PR body says
-  what they found. CodeRabbit reviews about one PR an hour, one at a time, and that queue was the merge bottleneck.
+**Review gate.** Who reviews and who merges follows from the tags of what a PR changes. `.github/tags.json`, read from the base
+branch, gives each changed path (both names of a rename) the highest floor of the tags that match it, and a path no tag names is
+medium; a PR's severity is the highest of its paths, its planner tags and any `sev:` or tag label (a label only raises), and an edit
+to what the checks run (fwx's `trusted_edits`) or to the gate's own files is critical. `.github/workflows/review-gate.yml`
+(pull_request_target and issue_comment, both checking out the default branch, so a PR never judges itself; only an open PR into
+the default branch is judged) runs `.github/scripts/review_gate.py`, which
+imports fwx's `core.tags` and `core.record` from that checkout (every file it imports is `area:gate`) and posts `Review gate` on the head commit as
+`<severity> [<tags>]: <what passed or is owed>`. A status belongs to the commit, not the PR, so every open PR into the default
+branch at that head counts together: their labels and files united, the newest of all their records deciding.
 
-A PR gets at most one external review, asked only after its separate adversarial review, the fixes and a second pass over them
-(CodeRabbit does not review a closed PR, so a request after the merge gets "Pull request is closed"). What it finds is fixed and
-checked by the coordinator, with no second review. When several security reviews wait, the oldest goes
-first. A finding that is not a real defect is dismissed with one line saying why. A PR too large for CodeRabbit gets a separate
-reviewer agent instead of being split. On a Dependabot PR the owner's approval releases the gate. A security PR CodeRabbit never approves (the owner cannot approve
-their own PR) is merged by the owner with GitHub's admin bypass, only through a PR; agents never do (`gh pr merge --admin` is denied).
-The same holds for a PR whose one review ended as "changes requested": GitHub keeps it blocked after the fixes, even with every
-check green.
+| Severity | Review | Passes when (at the head) | Merges |
+|---|---|---|---|
+| low | none | at once | agent, on green |
+| medium | 1 reviewer, another session and model than the author | a valid review record | agent |
+| high | Claude + Gemini 4 Neon, blind to each other; else Opus + Sonnet, said in `fallback` (Haiku never) | a valid review record | agent |
+| critical | as high, one seat with the security lens | never: pending "owner merges" | the owner merges |
+
+Agents merge a low, medium or high PR once `Review gate` and `All checks` are green (`gh pr merge N --merge`); a `review`
+label makes the owner the merger at any severity. A Dependabot PR follows the tags like any other. The evidence is a
+review record, a PR comment posted with `fwx tags record --post --pr N FILE` after the same rules pass locally (`--check FILE`): the
+newest collaborator record at the head decides, valid when every reviewer read every changed file (one GitHub shows no patch for included), no blocker is
+open and every fixed blocker was re-checked at that head; a new push makes the gate pending until the reviewers re-check. A record is
+self-attested (agents post as the owner): the gate catches a missing review, a stale head, one family where two are owed and an
+unread file, not a false record. A critical PR is merged by the owner, only through a PR; agents never use the admin bypass
+(`gh pr merge --admin` is denied).
+
+CodeRabbit is optional and never a required check (`.coderabbit.yaml` has automatic review off): the owner, or a council in doubt,
+asks with `@coderabbitai review` on the PR before the merge (it does not review a closed PR; it gets about one review an hour). A
+finding that is not a real defect is dismissed with one line saying why.
 Work in a git worktree, since only the installed checkout writes (rule 1).
 `githooks/ci-local` runs the same checks on this machine (fwx's suite and the engine suite take minutes, the rest seconds) (control: a planted AWS key in a commit makes
 its gitleaks step, and so the script, fail); use it when Actions minutes are out.
