@@ -74,6 +74,12 @@ lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 from forge import hooks, memory, sync  # noqa: E402
+from forge import sysutil  # noqa: E402
+
+if not sysutil.can_symlink():  # Windows without Developer Mode: the Codex skill mirror is made of links
+    print("NOT RUN, NOT ARMED: this process may not make a symbolic link (Windows needs Developer Mode), and the Codex skill mirror is made of links")
+    sandbox.cleanup()
+    sys.exit(77)
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 
@@ -309,7 +315,7 @@ forge_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/toy
 code, out, d = generate("mcporter-set", {}, prepare=repo)
 text, got = mcporter_of(d)
 check("MCPORTER_CONFIG comes from skill_keep.common_env, `~` expanded",
-      got == os.path.join(HOME, "toy", "mcporter.json"), "set to %r, config.toml:\n%s" % (got, text))
+      os.path.normpath(got or "") == os.path.join(HOME, "toy", "mcporter.json"), "set to %r, config.toml:\n%s" % (got, text))
 forge_json({"codex": True})
 code, out, d = generate("mcporter-none", {}, prepare=repo)
 text, got = mcporter_of(d)
@@ -322,7 +328,7 @@ forge_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/.co
 code, out, d = generate("mcporter-real", {}, prepare=repo)
 text, got = mcporter_of(d)
 check("a forge.json with the path the code hard-coded: MCPORTER_CONFIG is that path",
-      got == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
+      os.path.normpath(got or "") == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
 
 # This checkout's own config/forge.json, where it has one: the same value comes out of it.
 REAL_SETTINGS = os.path.join(sandbox.FORGE, "config", "forge.json")
@@ -338,7 +344,7 @@ if os.path.exists(REAL_SETTINGS):
     code, out, d = generate("mcporter-machine", {}, prepare=repo)
     text, got = mcporter_of(d)
     check("this machine's forge.json: MCPORTER_CONFIG is the path the code hard-coded",
-          got == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
+          os.path.normpath(got or "") == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
 else:
     print("NOT RUN: this machine's forge.json MCPORTER_CONFIG -- no config/forge.json in this checkout")
 
