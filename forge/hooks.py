@@ -157,7 +157,8 @@ def claim_integrations(c):
     at = c.get("at") if c.get("kind") == "hook" else None
     if not (isinstance(at, list) and len(at) == 3 and isinstance(at[2], str)):
         return ()
-    return next((_integrations(m) for m in ROW_INTEGRATION if m in at[2]), ())
+    text = lib.hook_text(lib.hook_fields(at[2]))  # an exec form's identity is JSON: its words, joined
+    return next((_integrations(m) for m in ROW_INTEGRATION if m in text), ())
 
 
 def _owner(marker):
@@ -178,8 +179,8 @@ def _expand(command):
     that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as everywhere else."""
     if not sysutil.WINDOWS or "<ROOT>" not in command:
         return command.replace("<ROOT>", ROOT)
-    try:
-        words = shlex.split(command)
+    try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
     except ValueError:
         words = None
     if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):

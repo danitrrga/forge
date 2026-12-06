@@ -120,6 +120,7 @@ def main():
 
     code, out = forge(engine, env, "sync", "--apply", "--all")
     check("forge sync --apply wrote the toy user file", os.path.isfile(user_file), out)
+    check("sync started the toy, which is on (control)", os.path.isfile(os.path.join(home, "toy-started")), out)
     check("forge sync --apply wrote the toy project file of each project", all(map(os.path.isfile, proj_files)),
           [p for p in proj_files if not os.path.isfile(p)])
 
@@ -197,6 +198,8 @@ def registry_cases(top, toy):
     code, out = forge(eng, env, "sync", "--apply", "--all")
     check("an optional adapter that is off writes nothing (OPTIONAL defaults to True)",
           not os.path.exists(os.path.join(env["HOME"], ".toy")) and "toy settings" not in out, out[-800:])
+    # Red before (6dd0434): sync started every adapter of the registry, the off ones too.
+    check("an optional adapter that is off is never started", not os.path.exists(os.path.join(env["HOME"], "toy-started")))
 
 
 if __name__ == "__main__":
