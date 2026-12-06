@@ -49,7 +49,7 @@ def save(name, data):
     tmp = "%s.%d.tmp" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
-    os.replace(tmp, path)
+    sysutil.replace(tmp, path)
 
 
 STATE = {}  # the state of the call in progress: `save_state` writes it only when changed, while `state.lock` is held
@@ -352,10 +352,12 @@ def _dispatch(argv):
                 settings = json.load(f)
         except (OSError, ValueError):
             settings = None
+        settings_path = os.path.join(wt, ".claude", "settings.local.json")
         try:
-            fmode = os.stat(os.path.join(wt, ".claude", "settings.local.json")).st_mode & 0o777
+            fmode = os.stat(settings_path).st_mode & 0o777
+            fpriv = sysutil.is_private(settings_path)
         except OSError:
-            fmode = None
+            fmode, fpriv = None, None
         state["n"] += 1
         did = "ctx_%d" % state["n"]
         unit = (marker or {}).get("unit", "?")
@@ -373,7 +375,7 @@ def _dispatch(argv):
             post(state, run=flag(argv, "--run"), type="worker_done", subject="done " + unit, to="run:" + str(flag(argv, "--run")), payload={"dispatchId": did})
         if behave.get("close_sender_after") == state["n"] and sender in state.get("terminals", {}):  # the owner closes the run's terminal after the N-th start
             state["terminals"][sender]["open"] = False
-        done_log(start={"dispatch": did, "unit": unit, "role": (marker or {}).get("role"), "launch": launch, "marker": marker, "spec": spec, "settings": settings, "settings_mode": fmode,
+        done_log(start={"dispatch": did, "unit": unit, "role": (marker or {}).get("role"), "launch": launch, "marker": marker, "spec": spec, "settings": settings, "settings_mode": fmode, "settings_private": fpriv,
                         "status": git(wt, "status", "--porcelain").stdout, "head": git(wt, "rev-parse", "HEAD").stdout.strip(),
                         "open_before": len(open_now), "worktree": wt, "agent": flag(argv, "--agent"), "model": flag(argv, "--model"), "run": flag(argv, "--run"), "sender": sender,
                         "title": flag(argv, "--task-title"), "files_at_start": sorted(os.listdir(wt))})

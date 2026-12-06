@@ -255,7 +255,7 @@ def _put_session(d, sid, subproject, stored):
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"subproject": subproject, "phase_dir": stored}, f)
             f.write("\n")
-        os.replace(tmp, path)
+        sysutil.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)

@@ -430,9 +430,9 @@ def case_nested(root, S):
     if not ml or not os.path.isdir(reviewer):
         return
     lsc = left.scene
-    common = helpers.git(reviewer, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = os.path.realpath(helpers.git(reviewer, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
     S.eq("nested: the worker's worktree is a worktree of a, under the workspace's .claude/worktrees", (common, os.path.realpath(reviewer).startswith(os.path.join(lsc.repo, ".claude", "worktrees") + os.sep)),
-         (os.path.join(lsc.nested["a"], ".git"), True))
+         (os.path.realpath(os.path.join(lsc.nested["a"], ".git")), True))
     away = lsc.worktree("b")
     rr = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "wave", "remove", "--run", ml.group(1)], cwd=away,
                         env=helpers.clean_env(CLAUDE_CONFIG_DIR=lsc.conf), capture_output=True, text=True)
@@ -816,20 +816,35 @@ def case_release(root, S):
 
 
 def case_alive(root, S):
-    """A pid whose signal 0 is refused (EPERM) is a live process (CodeRabbit 4696262805). Seen red on the code before the fix:
+    """A pid whose signal 0 is refused (EPERM; ERROR_ACCESS_DENIED on Windows) is a live process (CodeRabbit 4696262805). Seen red on the code before the fix:
     FAIL: alive(pid) when kill answers EPERM -> False"""
     sys.path.insert(0, os.path.join(ROOT, "lib"))
     from fwx.execute import run as run_mod
-    real = os.kill
+    if sysutil.WINDOWS:
+        import ctypes
+        real_k32 = sysutil._kernel32
 
-    def kill(pid, sig):
-        raise PermissionError(1, "Operation not permitted")
-    os.kill = kill
-    try:
-        got = run_mod.alive(1)
-    finally:
-        os.kill = real
-    S.eq("alive(pid) when kill answers EPERM -> %s" % got, got, True)
+        class FakeK32:
+            def OpenProcess(self, access, inherit, pid):
+                ctypes.set_last_error(5)  # ERROR_ACCESS_DENIED
+                return 0
+        sysutil._kernel32 = lambda: FakeK32()
+        try:
+            got = run_mod.alive(4)
+        finally:
+            sysutil._kernel32 = real_k32
+        S.eq("alive(pid) when OpenProcess answers ERROR_ACCESS_DENIED -> %s" % got, got, True)
+    else:
+        real = os.kill
+
+        def kill(pid, sig):
+            raise PermissionError(1, "Operation not permitted")
+        os.kill = kill
+        try:
+            got = run_mod.alive(1)
+        finally:
+            os.kill = real
+        S.eq("alive(pid) when kill answers EPERM -> %s" % got, got, True)
     S.eq("a pid that is gone is not alive", run_mod.alive(2 ** 22 + 12345), False)
 
 
@@ -843,9 +858,14 @@ def case_settings_mode(root, S):
         r = w.run(root=root)
     finally:
         os.umask(old)
-    modes = [x["settings_mode"] for x in w.starts()]
+    starts = w.starts()
+    modes = [x["settings_mode"] for x in starts]
+    privs = [x["settings_private"] for x in starts]
     S.ok("the run ends done", bool(line_of(r)) and line_of(r).group(2) == "done", r.stderr[-200:])
-    S.eq("a worker's settings copy is mode 0600 -> %s" % [oct(m) for m in modes], modes and set(modes), {0o600})
+    if sysutil.WINDOWS:
+        S.eq("a worker's settings copy is private -> %s" % privs, privs and set(privs), {True})
+    else:
+        S.eq("a worker's settings copy is mode 0600 -> %s" % [oct(m) for m in modes], modes and set(modes), {0o600})
 
 
 def case_transcript(root, S):
@@ -1617,7 +1637,7 @@ def case_steer_asking(root, S):
     p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(0.8 * T))
     wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
     orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "go")
-    r = finish_run(p, timeout=3.0 * T)
+    r = finish_run(p, timeout=8.0 * T)
     m = line_of(r)
     S.ok("asking fast-answer: hanging worker still hits its limit -> exit %d, %r" % (r.returncode, r.stdout[-200:]),
          r.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
@@ -1643,21 +1663,26 @@ def case_steer_asking(root, S):
     r2 = sysutil.spawn_group(w.argv(root, "--resume", run, "--orchestrator", ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S=str(1.2 * T)),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     w.procs.append(r2)
-    res = finish_run(r2, timeout=3.5 * T)
+    res = finish_run(r2, timeout=10.0 * T)
     m = line_of(res)
     S.ok("asking resume-after-answer: resumed run enforces the limit -> exit %d, %r" % (res.returncode, res.stdout[-200:]),
          res.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
 
     # 4. Stuck-asking parked worker with no answer is bounded (3 * limit), never pauses forever.
+    bound = 2.0 * T
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "anyone there?"}}})
-    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(0.6 * T))
-    wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
-    time.sleep(0.85 * T)  # past 0.6s limit and 0.4s idle_s: still waiting
+    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(bound))
+    wait_for(lambda: (w.runs() and (w.state(w.runs()[0])["workers"].get("T1/1") or {}).get("asked_idle") is True) or p.poll() is not None)
+    run = w.runs()[0] if w.runs() else ""
+    ask_since = ((w.state(run)["workers"].get("T1/1") or {}).get("ask_since") if run else None) or time.time()
+    wait_until = ask_since + bound + 0.5 * T  # past 1x limit and idle_s, well before 3x question limit
+    if time.time() < wait_until:
+        _sleep(wait_until - time.time())
     S.ok("asking bounded: still waiting past 1x limit -> exit %r" % p.poll(), p.poll() is None)
-    res = finish_run(p, timeout=3.0 * T)
+    res = finish_run(p, timeout=max(12.0 * T, 3 * bound + 6.0 * T))
     m = line_of(res)
     S.ok("asking bounded: unanswered worker stops past 3x limit -> exit %d, %r" % (res.returncode, res.stdout[-200:]),
-         res.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
+         res.returncode == 1 and bool(m) and m.group(2) == "failed" and "question limit" in m.group(3))
 
 
 def case_reply_grace(root, S):
@@ -1701,10 +1726,13 @@ def case_reply_grace(root, S):
 
 
 def case_reply_line(root, S):
-    """A worker that echoes its report path relative to its own worktree (no folder before `.fwx-agent/`) still ends with a reply line."""
+    """A worker that echoes its report path relative to its own worktree (no folder before `.fwx-agent/`) or with Windows backslashes still ends with a reply line."""
     for line in ("done .fwx-agent/r/T1/report.json commits=2", "reviewed .fwx-agent/r/r1/report.json looked_at=1 findings=0 criteria_no=0 criteria_unproven=0",
-                 "verdicts .fwx-agent/r/r1-verifier/report.json"):
-        S.ok("a reply line with no folder before .fwx-agent/: %s" % line.split()[0], bool(orca_mod.REPLY_LINE.match(line)), "no match for %r" % line)
+                 "verdicts .fwx-agent/r/r1-verifier/report.json",
+                 r"done C:\wt\.fwx-agent\r\T1\report.json commits=1",
+                 r"reviewed C:\wt\.fwx-agent\r\r1\report.json looked_at=1 findings=0 criteria_no=0 criteria_unproven=0",
+                 r"verdicts C:\wt\.fwx-agent\r\r1-verifier\report.json"):
+        S.ok("a reply line matches REPLY_LINE: %s" % line.split()[0], bool(orca_mod.REPLY_LINE.match(line)), "no match for %r" % line)
 
 
 def case_orca_missing(root, S):

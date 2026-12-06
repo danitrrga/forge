@@ -246,7 +246,7 @@ class Run:
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(self.st, f, indent=1)
             f.write("\n")
-        os.replace(tmp, path)
+        sysutil.replace(tmp, path)
 
     def note(self, line):
         """`progress`, and the line kept (the last EVENTS) in the state for `wave list --json`: called per step of the run, never per poll tick."""
@@ -458,6 +458,7 @@ class Run:
         except orca.OrcaError:
             self._check_sender()
             raise
+        rec["started"] = time.time()
         self.st["workers"][key] = rec
         self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, job.model, ", attempt %d" % k if k > 1 else ""))
         return rec

@@ -184,6 +184,13 @@ def t_private():
              "got %d entries" % len(entries))
     else:
         s.eq("write_private: mode 0600", os.stat(path).st_mode & 0o777, 0o600)
+    s.eq("is_private: true on a write_private file", sysutil.is_private(path), True)
+    plain = os.path.join(tmp, "plain.txt")
+    with open(plain, "w", encoding="utf-8") as f:
+        f.write("open\n")
+    if os.name != "nt":
+        os.chmod(plain, 0o644)
+    s.eq("is_private: false on a default-permissions file", sysutil.is_private(plain), False)
     sysutil.write_private(path, "two\n")
     with open(path, "rb") as f:
         s.eq("write_private replaces an existing file", f.read(), b"two\n")

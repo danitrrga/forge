@@ -9,8 +9,8 @@ it carries its own copy of the few calls forge's forge/sysutil.py also has.
   kill of everything in it, a grandchild whose parent already ended included, through the handle the caller holds.
 - posix_shell / shell_env: the bash a project's command runs in (Git's on Windows, never the WSL launcher) and its environment
   (MSYS_NO_PATHCONV=1 on Windows).
-- write_private: a file the user alone may read, from before it is in place (0600 on POSIX; on Windows a protected ACL whose one
-  entry is the user's SID: os.fchmod does not exist there and os.chmod only sets the read-only bit).
+- write_private / is_private: a file the user alone may read, from before it is in place (0600 on POSIX; on Windows a protected
+  ACL whose one entry is the user's SID: os.fchmod does not exist there and os.chmod only sets the read-only bit).
 """
 import contextlib
 import errno
@@ -252,6 +252,29 @@ def shell_env(env):
     return env
 
 
+def is_private(path):
+    """Whether only the user can read `path`: not a symbolic link, owned by the user, and no access for anyone else (mode bits on
+    POSIX; on Windows every allowing ACE, the callback and object kinds included)."""
+    if os.path.islink(path):
+        return False
+    if WINDOWS:
+        return _win_only_user(path)
+    st = os.lstat(path)
+    return st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0
+
+
+def replace(src, dst, retries=5, backoff=0.05):
+    """`os.replace(src, dst)`, retried with a growing pause on PermissionError (Windows: another process holds `dst` open for reading)."""
+    for n in range(retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if n == retries - 1:
+                raise
+            time.sleep(backoff * (2 ** n))
+
+
 def write_private(path, text, retries=5, backoff=0.05):
     """`path` holds `text` (UTF-8, newlines as given), readable by the user alone from the temp file's creation, before a byte is
     written, to its rename into place. A refused rename (Windows: a reader holds the target open) is retried with a growing pause;
@@ -261,14 +284,7 @@ def write_private(path, text, retries=5, backoff=0.05):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
-        for n in range(retries):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if n == retries - 1:
-                    raise
-                time.sleep(backoff * (2 ** n))
+        replace(tmp, path, retries=retries, backoff=backoff)
     finally:
         if os.path.lexists(tmp):
             os.remove(tmp)
@@ -370,3 +386,86 @@ def _create_private(path):
             raise FileExistsError(errno.EEXIST, "exists", path)
         raise ctypes.WinError(err)
     return msvcrt.open_osfhandle(h, 0)
+
+
+def _win_dacl_sddl(path):
+    """The owner and DACL of `path` as SDDL text (O:S-1-...D:P(A;;FA;;;S-1-...)...)."""
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), _kernel32()
+    adv.GetNamedSecurityInfoW.argtypes = (wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_wchar_p), ctypes.c_void_p)
+    sd = ctypes.c_void_p()
+    rc = adv.GetNamedSecurityInfoW(path, 1, 5, None, None, None, None, ctypes.byref(sd))  # SE_FILE_OBJECT, OWNER | DACL
+    if rc:
+        raise ctypes.WinError(rc)
+    try:
+        s = ctypes.c_wchar_p()
+        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 5, ctypes.byref(s), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return s.value
+        finally:
+            k32.LocalFree(s)
+    finally:
+        k32.LocalFree(sd)
+
+
+def _win_only_user(path):
+    return _sddl_private(_win_dacl_sddl(path), _user_sid(), _win_sid_text)
+
+
+def _sddl_private(sddl, user, sid=lambda t: t):
+    """Whether a security descriptor in SDDL (owner and DACL) leaves `path` to `user` alone: the owner is `user`, and every ACE that
+    is not a deny (A, and the object and callback kinds OA, XA, ZA) is for `user`'s SID, at least one of them. `sid` turns a trustee
+    as SDDL writes it into the S-1-... form: Windows writes some accounts as a two-letter alias (the built-in Administrator, RID 500,
+    is `LA`, which a GitHub Windows runner runs as)."""
+    owner = re.match(r"O:(S-[0-9-]+|[A-Z]{2})", sddl)
+    i = sddl.find("D:")
+    if not owner or sid(owner.group(1)) != user or i < 0:
+        return False
+    # The DACL's flags come before its first ACE; without P (protected) the parent's ACEs are inherited later.
+    flags = re.match(r"[A-Z_]*", sddl[i + 2:]).group(0)
+    if "P" not in flags.replace("NO_ACCESS_CONTROL", ""):
+        return False
+    aces = [a.split(";") for a in _sddl_aces(sddl[i + 2:])]
+    allows = [a for a in aces if a[0] not in ("D", "OD", "XD")]
+    return bool(allows) and all(len(a) > 5 and sid(a[5]) == user for a in allows)
+
+
+def _win_sid_text(trustee):
+    """A trustee of an SDDL string (`S-1-...` or an alias such as `LA`, `BA`, `SY`) as `S-1-...`; the text itself when Windows
+    cannot read it, which then matches no user."""
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), _kernel32()
+    adv.ConvertStringSidToSidW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+    adv.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p))
+    p = ctypes.c_void_p()
+    if not adv.ConvertStringSidToSidW(trustee, ctypes.byref(p)):
+        return trustee
+    try:
+        s = ctypes.c_wchar_p()
+        if not adv.ConvertSidToStringSidW(p, ctypes.byref(s)):
+            return trustee
+        try:
+            return s.value
+        finally:
+            k32.LocalFree(s)
+    finally:
+        k32.LocalFree(p)
+
+
+def _sddl_aces(dacl):
+    """The ACE strings of an SDDL DACL (`P(A;;FA;;;S-1-...)(...)`), a callback ACE's own parentheses kept inside its string."""
+    out, depth, start = [], 0, 0
+    for i, c in enumerate(dacl):
+        if c == "(":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                out.append(dacl[start:i])
+        elif depth == 0 and c == ":":
+            break  # the next part (S: a SACL) begins
+    return out
