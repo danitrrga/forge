@@ -58,6 +58,7 @@ WT_B = os.path.join(MAIN, ".claude", "worktrees", "agent-b")
 STRAY = os.path.join(BASE, "stray-wt")          # a worktree made outside .claude/worktrees
 SCRATCH = os.path.join(BASE, "scratch")        # stands for /tmp
 ELSEWHERE = os.path.join(BASE, "home")         # a folder in no repository, like ~/notes
+ROOT_HOME = os.path.realpath(os.path.expanduser("~root"))  # /root on Linux; /private/var/root on macOS
 NOREPO = os.path.join(BASE, "norepo")          # a cwd outside any repository
 OTHER = os.path.join(BASE, "other")            # another project's repository
 # Worktree folders whose `.git` file the guard cannot read: half-written, and not UTF-8.
@@ -188,9 +189,9 @@ WT_BLOCK = [
     write("../agent-b/x.ts") + ("outside this worktree",),
     write(os.path.join(ELSEWHERE, "notes.md")) + ("outside this worktree",),
     write("~/wtguard-probe.md") + ("outside this worktree",),
-    # `~user/` is that user's home, as the shell reads it.
-    write("~root/wtguard-probe.md") + ("resolves to /root/wtguard-probe.md",),
-    bash("echo x > ~root/wtguard-probe") + ("resolves to /root/wtguard-probe",),
+    # `~user/` is that user's home, as the shell reads it (resolved: macOS keeps root's under /var, a link to /private/var).
+    write("~root/wtguard-probe.md") + ("resolves to %s/wtguard-probe.md" % ROOT_HOME,),
+    bash("echo x > ~root/wtguard-probe") + ("resolves to %s/wtguard-probe" % ROOT_HOME,),
     ("Write", {"file_path": [], "content": "x"}, "not a path"),
     ("Edit", {"file_path": {"p": 1}}, "not a path"),
     bash("echo x > %s/f" % MAIN) + ("outside this worktree",),
