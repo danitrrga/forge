@@ -7,7 +7,8 @@ TITLE = "Codex"
 OPTIONAL = True
 TOOL = "codex"
 ORDER = 10
-CAPABILITIES = {"skills": True, "mcp": True, "hooks": True, "deny": "no native deny rules rendered by forge yet",
+CAPABILITIES = {"skills": "every global skill: forge does not trim Codex's per project yet", "mcp": True, "hooks": True,
+                "deny": "no native deny rules rendered by forge yet",
                 "instructions": "reads AGENTS.md only: no AGENTS.local.md"}
 
 
