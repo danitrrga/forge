@@ -81,13 +81,17 @@ Second round, after the external review (each assertion seen failing against fe9
 import hashlib
 import json
 import os
-import pty
 import re
 import select
 import shlex
 import subprocess
 import sys
 import time
+
+if os.name == "nt":  # before `pty` and `termios`, which Windows has not got
+    print("NOT RUN, NOT ARMED: the screen cases drive a terminal through a pty, which Windows has not got")
+    sys.exit(77)
+import pty  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)

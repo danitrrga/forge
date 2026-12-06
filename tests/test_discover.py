@@ -32,6 +32,10 @@ import shutil
 import subprocess
 import sys
 
+if os.name == "nt":  # shell completion is Linux-only; the world below also needs test_configure, which needs a pty
+    print("NOT RUN, NOT ARMED: shell completion is not offered on Windows, and its world drives a terminal through a pty")
+    sys.exit(77)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
