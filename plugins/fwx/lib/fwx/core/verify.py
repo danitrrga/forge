@@ -28,21 +28,19 @@ checks, and a `gate_lock` that finds its own path there does not lock again: a c
 The output tail of a red check goes to the terminal, so secrets are taken out of it first: the value of any environment
 variable named like a credential, and the shapes of tokens (`redact`). Nothing else of the output is kept or written.
 
-Imports only the standard library, state, config, core.evidence and core.ci_gate.
+Imports only the standard library, state, config, sysutil, core.evidence and core.ci_gate.
 """
 import contextlib
-import fcntl
 import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import time
 
-from fwx import config, state
+from fwx import config, state, sysutil
 from fwx.core import ci_gate, evidence
 
 CHECK_TIMEOUT_S = config.DEFAULTS["project"]["check_timeout_s"]  # the default; a project sets its own: project.check_timeout_s
@@ -111,8 +109,8 @@ def run_check(command, cwd, timeout=CHECK_TIMEOUT_S):
     with tempfile.TemporaryFile() as out, _child_env() as env:
         rc, note, timed_out = None, "", False
         try:
-            proc = subprocess.Popen([_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
-                                    stderr=subprocess.STDOUT, start_new_session=True, env=env)
+            proc = sysutil.spawn_group([_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                                       stderr=subprocess.STDOUT, env=env)
         except OSError as e:
             proc, note = None, "\ncould not start: %s" % e
         if proc:
@@ -120,14 +118,14 @@ def run_check(command, cwd, timeout=CHECK_TIMEOUT_S):
                 rc = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    sysutil.kill_group(proc)
                 except OSError:
                     pass
                 proc.wait()
                 note, timed_out = ("\ntimed out after %d s; raise `project.check_timeout_s` if the check needs longer" % timeout), True
             except BaseException:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    sysutil.kill_group(proc)
                 except OSError:
                     pass
                 proc.wait()
@@ -153,12 +151,10 @@ def gate_lock(root):
     if os.environ.get(GATE_LOCK_ENV) == path:  # a check of the recipe running `fwx verify`: its own gate already holds the lock
         yield path
         return
-    with open(path, "a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with open(path, "a+b") as f:
+        if not sysutil.try_lock(f):
             sys.stderr.write("fwx: waiting for another gate of this repo to finish (lock %s)\n" % path)
-            fcntl.flock(f, fcntl.LOCK_EX)
+            sysutil.wait_lock(f, None, path)
         before = os.environ.get(GATE_LOCK_ENV)
         os.environ[GATE_LOCK_ENV] = path  # the checks inherit it, so a nested gate of this repo does not wait for its own parent
         try:
@@ -168,7 +164,7 @@ def gate_lock(root):
                 os.environ.pop(GATE_LOCK_ENV, None)
             else:
                 os.environ[GATE_LOCK_ENV] = before
-            fcntl.flock(f, fcntl.LOCK_UN)
+            sysutil.unlock(f)
 
 
 def _git(root, *args):

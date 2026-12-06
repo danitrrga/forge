@@ -49,9 +49,8 @@ the gate and its CI wait as `gate: ...` lines, the review and its findings), and
 set ORCA_TERMINAL_HANDLE (`sender`; left open), else one it makes in the phase worktree it runs from (never in the main checkout, which would put a tab in the owner's own workspace) and closes.
 Its status mail to the orchestrator has a short subject and a body that adds to it, never the same text twice.
 
-Imports the standard library, fwx.config, fwx.state, core.stages and execute.base, cleanup and orca.
+Imports the standard library, fwx.config, fwx.state, fwx.sysutil, core.stages and execute.base, cleanup and orca.
 """
-import fcntl
 import json
 import os
 import signal
@@ -60,7 +59,7 @@ import sys
 import threading
 import time
 
-from fwx import config, state as audit
+from fwx import config, state as audit, sysutil
 from fwx.core import stages
 from fwx.execute import cleanup, orca
 from fwx.execute.base import WaveError
@@ -97,12 +96,9 @@ class Stop(Exception):
 
 def alive(pid):
     try:
-        os.kill(int(pid), 0)
-    except PermissionError:
-        return True  # the process exists, it is only not ours to signal
-    except (OSError, ValueError, TypeError):
+        return sysutil.pid_alive(int(pid))
+    except (ValueError, TypeError):
         return False
-    return True
 
 
 def runs_folder(top):
@@ -127,10 +123,12 @@ def lock_branch(top, branch):
     (the lock goes with it, so a run that was killed blocks nobody). Two `wave run` commands on one branch cannot both pass this."""
     path = lock_path(top, branch)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    f = open(path, "a")
+    f = open(path, "a+b")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        taken = sysutil.try_lock(f)
     except OSError:
+        taken = False
+    if not taken:
         f.close()
         raise WaveError("another `fwx wave run` on %s is starting or running (lock %s): wait for it" % (branch, path))
     return f
@@ -245,7 +243,7 @@ class Run:
     def save(self):
         path = os.path.join(self.folder, "state.json")
         tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(self.st, f, indent=1)
             f.write("\n")
         os.replace(tmp, path)
@@ -354,7 +352,7 @@ class Run:
         n = self.st["told"] = self.st.get("told", 0) + 1
         path = os.path.join(self.folder, "told", "%d.md" % n)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(body.rstrip("\n") + "\n")
         orca.send_status(self.st["terminal"], self.orchestrator, subject, path)
 
@@ -431,7 +429,7 @@ class Run:
         text = "\n\n".join(p for p in parts if p) + "\n"
         path = os.path.join(self.folder, "specs", "%s-%d.md" % (job.unit, k))
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         return path
 

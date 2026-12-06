@@ -26,16 +26,15 @@ the driver) is held is another process's work in progress (a second session swee
 run of the repo would take the worktrees and report folders of a live one): `cleanup` refuses it with a WaveError naming the run and the
 pid. The one exempt is the pid of the caller itself, which is the live driver cleaning up at the end of its own run.
 
-Imports the standard library, fwx.config and execute.base.
+Imports the standard library, fwx.config, fwx.sysutil and execute.base.
 """
-import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
 
-from fwx import config
+from fwx import config, sysutil
 from fwx.execute.base import AGENT_DIR, WaveError, git, out, require_top
 
 PROC = "/proc"
@@ -231,11 +230,12 @@ def branch_locked(top, branch):
         return True
     try:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not sysutil.try_lock(f):
+                return True
         except OSError:
             return True
         try:
-            fcntl.flock(f, fcntl.LOCK_UN)
+            sysutil.unlock(f)
         except OSError:
             pass
         return False

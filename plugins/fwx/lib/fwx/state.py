@@ -14,7 +14,7 @@ the default branch through the phase's pull request. The signal is `project.defa
 Reading creates nothing. Rejections raise StateError before anything is written. A path outside a git repository is
 config.ConfigError, whose message names the fix.
 
-Imports only the standard library and config.
+Imports only the standard library, config and sysutil.
 """
 import contextlib
 import io
@@ -26,7 +26,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fwx import config
+from fwx import config, sysutil
 
 PLAN_DIR = ".fwx"
 AUDIT_COLUMNS = ("date", "kind", "sha", "detail", "rc")
@@ -242,7 +242,7 @@ def _put_session(d, sid, subproject, stored):
     path = os.path.join(d, sid + ".json")
     tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"subproject": subproject, "phase_dir": stored}, f)
             f.write("\n")
         os.replace(tmp, path)
@@ -361,7 +361,7 @@ def append_row(path, columns, values):
         raise StateError("%s: the folder does not exist" % path)
     line = "\t".join(_clean(v) for v in values) + "\n"
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = sysutil.open_append(path)
     except OSError as e:
         raise StateError("%s cannot be written (%s)" % (path, e.strerror))
     try:
@@ -429,12 +429,12 @@ def _check_slug(slug):
 
 def _new_tsv(path, columns):
     """A TSV made with its header, so that a writer never has to. `x`: an existing file is an error, not overwritten."""
-    with open(str(path), "x", encoding="utf-8") as f:
+    with open(str(path), "x", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(columns) + "\n")
 
 
 def _write_new(path, text):
-    with open(str(path), "x", encoding="utf-8") as f:
+    with open(str(path), "x", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 

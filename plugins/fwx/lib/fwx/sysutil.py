@@ -1,7 +1,8 @@
 """What fwx does differently on Linux, Windows and macOS, in one module. It imports nothing of forge (the plugin stands alone), so
 it carries its own copy of the few calls forge's forge/sysutil.py also has.
 
-- lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows).
+- lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows); try_lock, wait_lock
+  and unlock do the same on a file the caller keeps open (a lock held for the life of the process).
 - append_lf: one append of UTF-8 bytes in a single write, LF on every system (a text-mode append writes CRLF on Windows).
 - pid_alive: whether a live process has a pid, without signalling it (os.kill(pid, 0) on Windows terminates the process).
 - spawn_group / kill_group: a process started in a group of its own (a new session on POSIX, a job object on Windows), and the
@@ -24,7 +25,6 @@ if WINDOWS:
     import msvcrt
     from ctypes import wintypes
 else:
-    import fcntl
     import signal
 
 
@@ -32,19 +32,44 @@ else:
 def lock(path, timeout=60):
     """`path` locked for this process for the block; TimeoutError after `timeout` seconds of another holder (None: no limit)."""
     with open(path, "a+b") as f:
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while True:
-            try:
-                _take(f)
-                break
-            except OSError:
-                if deadline is not None and time.monotonic() > deadline:
-                    raise TimeoutError("another process still holds %s after %ss" % (path, timeout))
-                time.sleep(0.1)
+        wait_lock(f, timeout, path)
         try:
             yield
         finally:
-            _give(f)
+            unlock(f)
+
+
+def try_lock(f):
+    """Locks the open binary file `f` exclusively now: True, or False when another holder has it; any other failure is raised.
+    The lock goes with the process however it ends."""
+    try:
+        _take(f)
+        return True
+    except OSError as e:
+        if not _held_elsewhere(e):
+            raise  # EBADF, ENOLCK and the like: no other holder to wait for
+        return False
+
+
+def wait_lock(f, timeout=None, name=None):
+    """Locks the open binary file `f`, waiting for another holder; TimeoutError after `timeout` seconds (None: no limit)."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while not try_lock(f):
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError("another process still holds %s after %ss" % (name or f.name, timeout))
+        time.sleep(0.1)
+
+
+def unlock(f):
+    _give(f)
+
+
+def _held_elsewhere(e):
+    """Whether a failed lock call means another process holds the lock: flock's EWOULDBLOCK (BlockingIOError) on POSIX;
+    msvcrt.locking's EACCES (PermissionError) or EDEADLOCK on Windows."""
+    if isinstance(e, BlockingIOError):
+        return True
+    return WINDOWS and (isinstance(e, PermissionError) or e.errno in (errno.EACCES, errno.EDEADLOCK))
 
 
 def _take(f):
@@ -52,6 +77,7 @@ def _take(f):
         f.seek(0)
         msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
     else:
+        import fcntl  # here, not at the top: every fwx module imports without fcntl, as on Windows (tests/test_state.py)
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
@@ -60,12 +86,31 @@ def _give(f):
         f.seek(0)
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
     else:
+        import fcntl
         fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def open_append(path):
+    """A binary file descriptor of `path` (made when missing) whose every os.write lands whole at the end of the file, however many
+    processes or threads append at once: O_APPEND on POSIX; on Windows a handle with append access alone (FILE_APPEND_DATA), since
+    the C runtime's O_APPEND seeks to the end and then writes, two steps another writer can come between."""
+    if not WINDOWS:
+        return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    k32 = _kernel32()
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.HANDLE)
+    # FILE_APPEND_DATA | SYNCHRONIZE | FILE_READ_ATTRIBUTES (fstat), share read, write and delete, OPEN_ALWAYS, NORMAL
+    h = k32.CreateFileW(os.path.abspath(path), 0x0004 | 0x00100000 | 0x0080, 0x7, None, 4, 0x80, None)
+    if h in (None, wintypes.HANDLE(-1).value):
+        err = ctypes.get_last_error()
+        raise OSError(errno.ENOENT if err in (2, 3) else errno.EACCES, ctypes.FormatError(err).strip(), path, err)
+    return msvcrt.open_osfhandle(h, os.O_APPEND)
 
 
 def append_lf(path, text):
     """`text` appended to `path` (made when missing) as UTF-8 bytes, in one write."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
+    fd = open_append(path)
     try:
         os.write(fd, text.encode("utf-8"))
     finally:

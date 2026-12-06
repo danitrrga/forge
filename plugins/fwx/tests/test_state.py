@@ -91,8 +91,6 @@ import helpers  # noqa: E402
 
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 from fwx import config, state  # noqa: E402
-from fwx.core import verify  # noqa: E402
-from fwx.execute import brief, cleanup, run as run_mod  # noqa: E402
 
 for k in [k for k in os.environ if k.startswith("GIT_")]:  # a hook run exports GIT_DIR: not for these toy repos
     del os.environ[k]
@@ -106,6 +104,26 @@ s = helpers.Suite()
 r = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.modules['fcntl'] = None; sys.path.insert(0, %r); import fwx.state" % os.path.join(helpers.ROOT, "lib")],
                    capture_output=True, text=True)
 s.eq("fwx.state imports with fcntl blocked (as on Windows): exit code (stderr %r)" % r.stderr[-200:], r.returncode, 0)
+
+# Every module of fwx imports with fcntl blocked: locks and pid checks go through fwx.sysutil. Seen red with run.py's, verify.py's and
+# cleanup.py's own `import fcntl` (and on Windows itself, where this file's own `from fwx.core import verify` failed the same way):
+#   FAIL: every fwx module imports with fcntl blocked (43 modules): got ['fwx.commands.verify', 'fwx.commands.wave', 'fwx.core.verify',
+#   'fwx.execute.cleanup', 'fwx.execute.facts', 'fwx.execute.integrate', 'fwx.execute.prepare', 'fwx.execute.review', 'fwx.execute.run'], want []
+LIB = os.path.join(helpers.ROOT, "lib")
+MODULES = sorted(os.path.relpath(os.path.join(d, n), LIB)[:-3].replace(os.sep, ".").replace(".__init__", "")
+                 for d, _, ns in os.walk(os.path.join(LIB, "fwx")) for n in ns if n.endswith(".py"))
+IMPORT_ALL = """import importlib, sys
+sys.modules['fcntl'] = None
+sys.path.insert(0, sys.argv[1])
+for m in sys.argv[2:]:
+    try:
+        importlib.import_module(m)
+    except ImportError:
+        print(m)
+"""
+r = subprocess.run([sys.executable, "-I", "-c", IMPORT_ALL, LIB] + MODULES, capture_output=True, text=True)
+s.ok("every fwx module is looked at (%d found)" % len(MODULES), len(MODULES) >= 40 and "fwx.execute.run" in MODULES)
+s.eq("every fwx module imports with fcntl blocked (%d modules)" % len(MODULES), r.stdout.split(), [])
 
 
 def refuses(label, fn, needle=None):
@@ -279,6 +297,19 @@ finally:
     os.write = real_write
 s.eq("first write (header and row): os.write calls", first, 1)
 s.eq("later write: os.write calls", second, 1)
+# A TSV stays LF on every system: one made with its header (as a phase folder's are) and one append_row creates. Seen red on Windows 11,
+# where the text-mode write of the header and the default (text) mode of os.open wrote CRLF:
+#   fwx.state.StateError: ...\fwx-tsv-0u28cwzo\t.tsv has the header 'a\tb\r', not 'a\tb'   (at the earlier dict-row append of this section)
+for name, make in (("made.tsv", lambda p: state._new_tsv(p, ("a", "b"))), ("appended.tsv", lambda p: None)):
+    p = os.path.join(tw, name)
+    make(p)
+    try:
+        state.append_row(p, ("a", "b"), ["1", "2"])
+        state.append_row(p, ("a", "b"), ["3", "4"])
+    except state.StateError as e:
+        s.ok("%s: two appends: raised StateError: %s" % (name, e), False)
+        continue
+    s.eq("%s: LF only, the header once" % name, read(p), b"a\tb\n1\t2\n3\t4\n")
 # many threads appending: no row is torn
 f3 = os.path.join(tw, "many.tsv")
 state.append_row(f3, ("w", "i", "pad"), ["-", "-", "p" * 300])  # the header exists: see append_row's docstring
@@ -688,6 +719,8 @@ try:
 except ValueError:
     s.ok("session --json at the workspace root prints JSON", False, r.stdout[-200:] + r.stderr[-200:])
 
+from fwx.core import verify  # noqa: E402
+from fwx.execute import brief, cleanup, run as run_mod  # noqa: E402
 with verify.gate_lock(na_wt) as lock:
     s.eq("gate_lock from a worktree of repo a locks the workspace's file", lock, os.path.join(ws_fwx, "gate.lock"))
 s.eq("runs_folder from a worktree of repo a", run_mod.runs_folder(na_wt), os.path.join(ws_fwx, "runs"))

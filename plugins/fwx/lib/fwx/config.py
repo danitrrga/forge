@@ -83,6 +83,8 @@ def _repo(cwd):
     cwd = os.getcwd() if cwd is None else cwd
     r = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     common = r.stdout.strip()
+    if common:
+        common = os.path.normpath(common)  # git on Windows answers C:/x/.git: the system's own form, as every other path here
     if r.returncode or not common:
         raise ConfigError("not in a git repository: %s (run fwx inside the project's checkout)" % cwd)
     wt = _git(cwd, "config", "--file", os.path.join(common, "config"), "--get", "core.worktree")

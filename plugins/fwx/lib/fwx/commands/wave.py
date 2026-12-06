@@ -327,7 +327,7 @@ def _record(top, run, step, args, result, code):
     n = 1 + max([int(m.group(1)) for m in (re.match(r"(\d+)-", f) for f in os.listdir(folder)) if m], default=0)
     path = os.path.join(folder, "%d-%s.json" % (n, step))
     try:
-        with open(path, "x", encoding="utf-8") as f:
+        with open(path, "x", encoding="utf-8", newline="\n") as f:
             json.dump({"step": step, "exit": code, "args": args, "result": result}, f, indent=1)
             f.write("\n")
     except OSError as e:

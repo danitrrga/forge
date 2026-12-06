@@ -381,7 +381,7 @@ def render_review(facts):
 def put(path, text):
     """Write a brief (the folder is made); an existing file is an error, since a run's brief is never rewritten."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "x", encoding="utf-8") as f:
+    with open(path, "x", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 

@@ -153,7 +153,7 @@ def _remember(path, kept, before, top):
     there before. Best effort: a file that cannot be written leaves the old list."""
     try:
         after = {e for e in _ignored(top) if _present(top, e)}  # an empty folder is not something to vouch for: it would never be "there"
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(sorted((after - before) | (set(kept) & after)), f)
             f.write("\n")
     except (OSError, WaveError):
@@ -167,7 +167,7 @@ def record_failure(cwd, line):
     if top is None:
         return
     try:
-        with open(os.path.join(agent_root(top), FAILED), "w", encoding="utf-8") as f:
+        with open(os.path.join(agent_root(top), FAILED), "w", encoding="utf-8", newline="\n") as f:
             json.dump({"setup_failed": line.strip()}, f)
             f.write("\n")
     except OSError:
@@ -353,7 +353,7 @@ def run(cwd, commands, force=False, timeout=TIMEOUT_S, log_cap=LOG_CAP):
                           "refuse; what they create must be in the project's .gitignore (log %s):\n%s"
                           % (log_path, "\n".join("  " + line for line in left)))
     try:
-        with open(marker_path, "w", encoding="utf-8") as f:
+        with open(marker_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(fingerprint, f)
             f.write("\n")
     except OSError as e:

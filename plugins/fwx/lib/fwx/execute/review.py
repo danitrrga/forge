@@ -288,7 +288,7 @@ def _fixer(top, part_dir, run, fix):
     unit, path = brief.next_unit(ctx["folder"], "fix")
     source = os.path.join(ctx["folder"], "briefs", "_findings-%s.json" % unit)
     os.makedirs(os.path.dirname(source), exist_ok=True)
-    with open(source, "x", encoding="utf-8") as f:
+    with open(source, "x", encoding="utf-8", newline="\n") as f:
         json.dump(fix, f, indent=1)
         f.write("\n")
     try:

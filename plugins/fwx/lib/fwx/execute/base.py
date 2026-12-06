@@ -112,7 +112,7 @@ def agent_root(top):
     os.makedirs(root, exist_ok=True)
     ignore = os.path.join(root, ".gitignore")
     if not os.path.exists(ignore):
-        with open(ignore, "w", encoding="utf-8") as f:
+        with open(ignore, "w", encoding="utf-8", newline="\n") as f:
             f.write("*\n")
     return root
 
