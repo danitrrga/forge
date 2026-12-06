@@ -58,7 +58,7 @@ def _env():
 
 def call(*args, timeout=120):
     try:
-        return subprocess.run([sysutil.program("orca")] + list(args), capture_output=True, text=True, env=_env(), timeout=timeout)
+        return subprocess.run([sysutil.program("orca")] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace", env=_env(), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise OrcaError("orca %s: %s" % (" ".join(args[:2]), e))
 

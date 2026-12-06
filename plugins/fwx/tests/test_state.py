@@ -159,6 +159,14 @@ def rel(p, base):
     return os.path.relpath(str(p), base).replace(os.sep, "/")  # the session file stores it with / on every OS
 
 
+def shown(path):
+    """`path` relative to the plugin for a message, or as it is on another drive (a Windows runner keeps its temp dir on D:)."""
+    try:
+        return rel(path, helpers.ROOT)
+    except ValueError:
+        return str(path)
+
+
 # ---- plan_root: against the main checkout -------------------------------------------------------------------------
 main = helpers.toy_repo()
 wt = helpers.add_worktree(main, "feature")
@@ -670,12 +678,12 @@ def frontmatter(path):
     text = read(path).decode()
     lines = text.split("\n")
     if lines[0] != "---" or "---" not in lines[1:]:
-        return None, "%s: no frontmatter between two --- lines" % rel(path, helpers.ROOT)
+        return None, "%s: no frontmatter between two --- lines" % shown(path)
     end = lines.index("---", 1)
     try:
         return json.loads("\n".join(lines[1:end])), "\n".join(lines[end + 1:])
     except ValueError:
-        return None, "%s: frontmatter is not JSON" % rel(path, helpers.ROOT)
+        return None, "%s: frontmatter is not JSON" % shown(path)
 
 
 for name, heads in SECTIONS.items():

@@ -176,6 +176,14 @@ def cmd_audit(a):
 DOCS = re.compile(r"(.*/)?[^/]*\.(md|tsv)\Z|(.*/)?demo/.*\.html\Z")  # a path under .fwx/, with /
 
 
+def docs_files(main):
+    """The documents `fwx docs commit` commits in the checkout `main`, relative to it with /: the .md and .tsv files and the demo/
+    pages under `.fwx/`, no file whose name starts with a dot (forge's ignore block un-ignores the same set: tests/test_framework_ignore_block.py)."""
+    root = os.path.join(main, state.PLAN_DIR)
+    return sorted(os.path.relpath(os.path.join(d, n), main).replace(os.sep, "/") for d, _, names in os.walk(root) for n in names
+                  if not n.startswith(".") and DOCS.match(os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")))
+
+
 def cmd_commit_docs(a):
     """The documents of `.fwx/` (its .md and .tsv files and demo/ pages, no file whose name starts with a dot) committed in the main
     checkout with git alone, so it runs from any shell: a log, a capture or any other file stays out, a tracked one included."""
@@ -184,11 +192,10 @@ def cmd_commit_docs(a):
         raise state.StateError("%s/ is ignored in %s (its history lives on the data side): commit it the way the project's "
                                "instructions say" % (state.PLAN_DIR, main))
     root = os.path.join(main, state.PLAN_DIR)
-    files = sorted(os.path.relpath(os.path.join(d, n), main).replace(os.sep, "/") for d, _, names in os.walk(root) for n in names
-                   if not n.startswith(".") and DOCS.match(os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")))
+    files = docs_files(main)
     if files:
         r = subprocess.run(["git", "-C", main, "add", "--pathspec-from-file=-", "--pathspec-file-nul"], input="\0".join(files),
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode:
             raise state.StateError("git add failed: %s" % r.stderr.strip())
     if state._git(main, "diff", "--cached", "--quiet").returncode == 0:

@@ -81,7 +81,7 @@ def _child_env():
     here = env.get("TMPDIR") or tempfile.gettempdir()
     probe = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # a hook's GIT_DIR would make every folder look inside
     try:
-        inside = subprocess.run(["git", "-C", here, "rev-parse", "--is-inside-work-tree"], env=probe, capture_output=True, text=True)
+        inside = subprocess.run(["git", "-C", here, "rev-parse", "--is-inside-work-tree"], env=probe, capture_output=True, text=True, encoding="utf-8", errors="replace")
         inside = inside.returncode == 0 and inside.stdout.strip() == "true"
     except OSError:
         inside = False
@@ -165,7 +165,7 @@ def gate_lock(root):
 
 def _git(root, *args):
     try:
-        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True)
+        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
         raise state.StateError("cannot run git (%s)" % e)
 

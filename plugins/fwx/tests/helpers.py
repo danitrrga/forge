@@ -45,7 +45,7 @@ def git(cwd, *args):
     r = subprocess.run(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t",
                         "-c", "init.defaultBranch=master", "-c", "core.hooksPath=/dev/null",
                         "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"]
-                       + list(args), env=clean_env(), capture_output=True, text=True)
+                       + list(args), env=clean_env(), capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         raise RuntimeError("git %s failed (%d): %s" % (" ".join(args), r.returncode, r.stderr.strip()))
     return r.stdout

@@ -41,7 +41,7 @@ def api(path, method="GET", body=None, cwd=None):
     cmd = [sysutil.program("gh"), "api", "--method", method, path] + (["--input", "-"] if body is not None else [])
     try:
         r = subprocess.run(cmd, cwd=cwd, input=None if body is None else json.dumps(body), capture_output=True,
-                           text=True, timeout=TIMEOUT_S)
+                           text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
     except FileNotFoundError:
         raise GhNotArmed("gh is not installed or not on PATH")
     except subprocess.TimeoutExpired:

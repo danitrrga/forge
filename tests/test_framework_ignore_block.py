@@ -1322,37 +1322,33 @@ code, out = w.run()
 check("9: framework false: .gitignore byte-identical, no block line", text(gi(p)) == STAR and not blines(out) and code == 0, (text(gi(p)), out))
 
 # ------------------------------------------- 19. the block un-ignores exactly what fwx commits (plugins/fwx/skills/execute/SKILL.md)
-# fwx commits .fwx/ with one `find` (execute/SKILL.md, "Commits of `.fwx/`"): the .md and .tsv files and the demo/ pages
-# (`-path '*/demo/*.html'`, the settled pages under demo/settled/ included), never the walk's demo-state.json, logs or
-# screenshots. The block un-ignores the same set and nothing more: that command is read from the skill and run over a tree
-# holding every shape, and git must show, under an ignore-everything rule, exactly the files it names. A project's own rules
+# fwx commits .fwx/ with `fwx docs commit` (execute/SKILL.md, "Commits of `.fwx/`"; until phase 10 a `find` pipeline there): the .md
+# and .tsv files and the demo/ pages (the settled pages under demo/settled/ included), never the walk's demo-state.json, logs or
+# screenshots. The block un-ignores the same set and nothing more: the skill must name the command, its selection
+# (fwx.commands.state.docs_files) is run over a tree holding every shape, and git must show, under an ignore-everything rule,
+# exactly the files it names. A project's own rules
 # (.env, node_modules/, *.log, *.key, *.mp4, *.png) still hide what fwx never commits under research/, durable/ and demo/.
 # Seen failing on 444f9ee (the block had no demo line):
 #   "19: under an ignore-everything rule git shows exactly what fwx commits -- hidden: ['.fwx/milestones/v1/phases/01-x/demo/3/index.html',
 #    '.fwx/milestones/v1/phases/01-x/demo/a.html', '.fwx/milestones/v1/phases/01-x/demo/settled/page.html'], shown beyond it: []"
 # and on a152e31 (research/**, durable/**, demo/** re-included whole folders):
 #   "19: a project's own rules still hide what fwx never commits -- shown: ['.fwx/durable/secret.key', '.fwx/research/.env', ...]"
-if not os.path.exists("/bin/sh"):  # the `find` runs under /bin/sh with the POSIX find
-    NOTRUN.append("19 fwx's `find` over the tree: no /bin/sh on this platform")
-    finish()
 SKILL = os.path.join(sandbox.FORGE, "plugins", "fwx", "skills", "execute", "SKILL.md")
-m = re.search(r"`cd <main_checkout> && (find \.fwx .*?) -print0 \|", text(SKILL) or "")
-check("19: execute/SKILL.md holds the `find` that chooses what fwx commits -- %s" % (m and m.group(1)), m is not None, SKILL)
+m = re.search(r'`fwx docs commit -m "<message>"`', text(SKILL) or "")
+check("19: execute/SKILL.md commits .fwx/ with `fwx docs commit`", m is not None, SKILL)
+sys.path.insert(0, os.path.join(sandbox.FORGE, "plugins", "fwx", "lib"))
+from fwx.commands import state as fwx_state  # noqa: E402  (the selection `fwx docs commit` makes)
 PH = ".fwx/milestones/v1/phases/01-x/"
 COMMITTED = [".fwx/project.md", ".fwx/adr/0001-x.md", ".fwx/milestones/v1/milestone.md", ".fwx/subprojects/a/project.md",
              ".fwx/factory/KEY-1/plan.md", PH + "context.md", PH + "audit.tsv", PH + "research/r.md", PH + "demo/a.html",
              PH + "demo/3/index.html", PH + "demo/settled/page.html"]
 NOT_COMMITTED = [".fwx/tree.excalidraw", ".fwx/progress.spec.json", ".fwx/durable/x.key", PH + "research/chart.png",
                  PH + "demo/x.png", PH + "demo/demo-state.json", PH + "demo/run.log"]
-SYS_PATH = dict(os.environ, PATH="/usr/bin:/bin")  # find and sh, for this one command; the suite's PATH holds python3 and git only
 
 
 def fwx_commits(p):
-    """The paths fwx's own `find` names in project `p`, or None when it cannot run."""
-    if m is None:
-        return None
-    r = subprocess.run(m.group(1), shell=True, executable="/bin/sh", cwd=p, capture_output=True, text=True, env=SYS_PATH)
-    return None if r.returncode else sorted(l[2:] if l.startswith("./") else l for l in r.stdout.splitlines())
+    """The paths `fwx docs commit` commits in project `p`."""
+    return fwx_state.docs_files(p)
 
 
 def shown_under(p, top=".fwx/"):

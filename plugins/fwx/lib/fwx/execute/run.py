@@ -293,7 +293,7 @@ class Run:
 
     def call(self, words, echo):
         argv = [sys.executable, FWX] + list(words)
-        p = subprocess.Popen(argv, cwd=self.top, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen(argv, cwd=self.top, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         t = None
         try:
             if echo is None:

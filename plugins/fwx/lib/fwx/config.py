@@ -80,7 +80,7 @@ class UnreadableFile(ConfigError):
 
 def _git(cwd, *args):
     try:
-        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True)
+        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
         raise ConfigError("cannot run git (%s); fwx finds its configuration through git" % e)
 

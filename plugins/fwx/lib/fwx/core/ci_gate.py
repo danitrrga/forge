@@ -42,7 +42,7 @@ def _git(root, *args, timeout=GIT_TIMEOUT_S):
     """git in `root`, never asking for a password: the CompletedProcess, or one with exit 124 (out of time) or 127 (no git)."""
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     try:
-        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout, env=env)
+        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(list(args), 124, "", "git %s did not finish in %d s" % (args[0], timeout))
     except OSError as e:
@@ -81,7 +81,7 @@ def base_green(top, base, say, cfg):
     api = "repos/%s/%s/actions/runs?head_sha=%s&event=push&branch=%s&per_page=100" % (found[0], found[1], base, quote(branch, safe=""))
     try:
         r = subprocess.run([sysutil.program("gh"), "api", api, "--jq", '.workflow_runs[] | [.path, .status, (.conclusion // "")] | @tsv'], cwd=top,
-                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return no("gh did not answer in %d s" % CI_TIMEOUT_S)
     except OSError as e:

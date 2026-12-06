@@ -328,6 +328,8 @@ def case_integrate_lock(R, S):
     S.eq("refused a stale lock: %s" % (v.get("ok") is not True), (v.get("ok"), v.get("merged")), (True, [b_dead]))
     sd.stop()
 
+    if not os.path.isdir("/proc"):
+        return helpers.not_run_case("integrate, a live pid with another start time", "no /proc: a lock's start time cannot be read")
     so = Scene()
     b_start = so.agent("start", [("src/a.py", "a1\n", None)])
     pid, start = so.live()
@@ -848,9 +850,12 @@ def case_cleanup(R, S):
     S.ok("cleanup: kept a live-locked worktree", livel in kept and "live" in kept[livel] and exists(sc.trees[livel]), repr(kept))
     S.ok("cleanup: the phase branch and its worktree are never touched", exists(sc.cwd) and "phase" in helpers.git(sc.repo, "branch", "--list"))
     left = v.get("leftover") or []
-    S.ok("cleanup: lists the process planted in a worktree of the run", any(x.get("pid") == p.pid for x in left), repr(left))
     S.ok("cleanup: does not kill it", p.poll() is None)
-    S.ok("cleanup: the planted process's worktree is listed too", any(x.get("pid") == p.pid and x.get("worktree") == sc.trees[busy] for x in left), repr(left))
+    if os.path.isdir("/proc"):
+        S.ok("cleanup: lists the process planted in a worktree of the run", any(x.get("pid") == p.pid for x in left), repr(left))
+        S.ok("cleanup: the planted process's worktree is listed too", any(x.get("pid") == p.pid and x.get("worktree") == sc.trees[busy] for x in left), repr(left))
+    else:
+        helpers.not_run_case("cleanup: lists the leftover processes", "no /proc to read a process's current folder")
     S.eq("cleanup: the call left its file in the run", sc.step_files(), ["1-cleanup.json"])
     sc.stop()
 

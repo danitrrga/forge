@@ -58,7 +58,7 @@ def _now():
 
 def _git(cwd, *args):
     try:
-        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True)
+        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
         raise StateError("cannot run git (%s)" % e)
 

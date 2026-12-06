@@ -146,7 +146,7 @@ def _zombie(pid):
             return False  # gone between the two looks: not alive either way, and os.kill said it existed
     except OSError:
         pass
-    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)  # macOS has no /proc
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace")  # macOS has no /proc
     return r.stdout.strip().startswith("Z")
 
 

@@ -31,7 +31,7 @@ class WaveError(Exception):
 
 def git(cwd, *args, input=None):
     try:
-        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, input=input)
+        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace", input=input)
     except OSError as e:
         raise WaveError("cannot run git (%s)" % e)
 
