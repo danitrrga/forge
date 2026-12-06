@@ -70,8 +70,9 @@ Q_LIST = ("query($project: String!, $labels: [String!]) { issues(first: %d, filt
           "nodes { %s } pageInfo { hasNextPage } } }" % (PAGE, ISSUE_FIELDS))
 Q_ISSUE = ("query($id: String!) { issue(id: $id) { %s comments(first: %d) { nodes { body createdAt user { name } } "
            "pageInfo { hasNextPage } } } }" % (ISSUE_FIELDS, PAGE))
-Q_LABEL = ("query($name: String!) { issueLabels(first: 50, filter: { name: { eqIgnoreCase: $name } }) "
-           "{ nodes { id name isGroup parent { id } team { id } } } }")
+Q_LABEL = ("query($name: String!, $team: ID!) { issueLabels(first: 50, filter: { name: { eqIgnoreCase: $name }, "
+           "or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }) "
+           "{ nodes { id name isGroup parent { id } team { id } } pageInfo { hasNextPage } } }")
 Q_BY_ID = "query($id: String!) { issue(id: $id) { identifier url } }"
 M_COMMENT = "mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }"
 M_UPDATE = "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }"
@@ -114,8 +115,9 @@ def label_table():
 
 def severity(name):
     """The rank of a `sev:` label (0 low .. 3 critical), or None for any other name."""
-    if name.startswith(SEV) and name[len(SEV):] in catalogue.SEVERITIES:
-        return catalogue.rank(name[len(SEV):])
+    low = name.lower()  # Linear and GitHub fold the case of a label's name
+    if low.startswith(SEV) and low[len(SEV):] in catalogue.SEVERITIES:
+        return catalogue.rank(low[len(SEV):])
     return None
 
 
@@ -259,8 +261,11 @@ class Client:
 
     def _find_label(self, linear_name):
         """The label node of that Linear name in this project's team, else the workspace's; None when there is none."""
-        nodes = _dig(self._gql(Q_LABEL, {"name": linear_name}), "issueLabels", "nodes")
         team = self.project()["team"]["id"]
+        page = _dig(self._gql(Q_LABEL, {"name": linear_name, "team": team}), "issueLabels")
+        if (page.get("pageInfo") or {}).get("hasNextPage"):
+            self.warn("Linear has more than one page of labels named %r; only the first is looked at" % linear_name)
+        nodes = _dig(page, "nodes")
         mine = [n for n in nodes if (n.get("team") or {}).get("id") == team] or [n for n in nodes if not n.get("team")]
         return mine[0] if mine else None
 
@@ -403,6 +408,16 @@ class Client:
         sevs = sorted((n for n in names if severity(n) is not None), key=severity)
         want = ([GROUP] if sevs else []) + [n for n in names if severity(n) is None] + sevs
         found = {n: self._find_label(n if n == GROUP else config.label_to_linear(self.cfg, n)) for n in want}
+        group, wrong = found.get(GROUP), []
+        if group and not (group.get("isGroup") and (group.get("team") or {}).get("id") == team):
+            wrong.append("%s is a %s label, not a label group of this team" % (GROUP, "plain" if not group.get("isGroup") else
+                                                                                 "workspace"))
+        for n in sevs:
+            if found[n] and (not group or (found[n].get("parent") or {}).get("id") != group["id"]):
+                wrong.append("%s is not in the team's %s group" % (n, GROUP))
+        if wrong:
+            raise LinearError("Linear's labels are not as fwx needs them: %s; fix them in Linear (fwx never edits a label)"
+                              % "; ".join(wrong), "usage")
         missing = [n for n in want if found[n] is None]
         created = []
         for n in missing if apply else ():

@@ -112,6 +112,7 @@ class Fake:
         self.redirect_to = None
         self.page_size = 100
         self.comment_page = 100
+        self.label_page = 50
         self.n = 0
         self.projects = {"toy-project": {"id": "p1", "teams": [{"id": "t1", "key": "TOY"}]},
                          "other-project": {"id": "p2", "teams": [{"id": "t2", "key": "OTH"}]}}
@@ -227,8 +228,11 @@ class Fake:
             self.labels.append(made)
             return {"data": {"issueLabelCreate": {"success": True, "issueLabel": {"id": made["id"]}}}}
         if "issueLabels(" in query:
-            nodes = [l for l in self.labels if l["name"].lower() == v["name"].lower()]
-            return {"data": {"issueLabels": {"nodes": [dict({"id": l["id"], "name": l["name"], "team": l["team"]},
+            nodes = [l for l in self.labels if l["name"].lower() == v["name"].lower()
+                     and ("team" not in v or not l["team"] or l["team"]["id"] == v["team"])]
+            more = len(nodes) > self.label_page
+            nodes = nodes[:self.label_page]
+            return {"data": {"issueLabels": {"pageInfo": {"hasNextPage": more}, "nodes": [dict({"id": l["id"], "name": l["name"], "team": l["team"]},
                                                             **({"isGroup": l.get("isGroup", False)} if "isGroup" in query else {}),
                                                             **({"parent": {"id": l["parent"]} if l.get("parent") else None}
                                                                if "parent" in query else {}))
@@ -530,6 +534,46 @@ c2, _, _ = client(f, TMAP, tags=TAGS)
 r = c2.sync_labels(want, apply=True)
 s.eq("sync: a second --apply creates nothing", (len(f.mutations()), r["missing"], r["created"]), (0, [], []))
 fails("sync: a name that is no tag", lambda: c2.sync_labels(["Bug"]), code="usage")
+f.close()
+
+# council of PR 367: a severity in another case is still a severity; the Severity parent is the team's group, and every child is
+# its child; the label lookup asks for this team's labels and says when a page is not the whole answer
+f = sev_fake(present=("Sev:Low", "sev:high"))
+f.add_issue("TOY-9", labels=["Sev:Low"])
+c, _, _ = client(f, tags=TAGS)
+try:
+    c.label("TOY-9", ["sev:high"], [])
+except linear.LinearError as e:
+    s.ok("tags: sev:high on an issue labelled Sev:Low", False, "LinearError: %s" % e)
+s.eq("tags: sev:high on an issue labelled Sev:Low replaces it", f.issues["TOY-9"]["labels"], ["sev:high"])
+s.ok("the label lookup names the project's team", any(r["variables"].get("team") == "t1" for r in f.requests
+                                                      if "issueLabels(" in r["query"]), "no lookup carried team t1")
+f.close()
+SEVS4 = ["sev:" + x for x in ("low", "medium", "high", "critical")]
+for why, group in (("a workspace label", {"team": None, "isGroup": True}), ("a plain label", {"isGroup": False})):
+    f = sev_fake(present=())
+    next(l for l in f.labels if l["name"] == "Severity").update(group)
+    c, _, _ = client(f, tags=TAGS)
+    fails("sync: Severity is %s" % why, lambda: c.sync_labels(SEVS4, apply=True), code="usage", needle="Severity")
+    s.eq("sync: Severity is %s: nothing made" % why, f.mutations(), [])
+    f.close()
+f = sev_fake(present=("sev:medium",))
+next(l for l in f.labels if l["name"] == "sev:medium")["parent"] = None
+c, _, _ = client(f, tags=TAGS)
+fails("sync: a sev: label outside the group", lambda: c.sync_labels(SEVS4, apply=True), code="usage", needle="sev:medium")
+s.eq("sync: a sev: label outside the group: nothing made", f.mutations(), [])
+f.close()
+f = sev_fake(present=("sev:low",))
+f.labels = [l for l in f.labels if l["name"] != "Severity"]
+c, _, _ = client(f, tags=TAGS)
+fails("sync: a sev: label and no group", lambda: c.sync_labels(SEVS4, apply=True), code="usage", needle="sev:low")
+s.eq("sync: a sev: label and no group: nothing made", f.mutations(), [])
+f.close()
+f = sev_fake()
+f.label_page = 0
+c, _, warns = client(f, tags=TAGS)
+c.sync_labels(["area:core"])
+s.ok("a label lookup with more pages is said", any("more" in w for w in warns), "warnings %r" % warns)
 f.close()
 
 # --- create
