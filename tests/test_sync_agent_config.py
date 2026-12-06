@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
@@ -40,7 +41,7 @@ from forge import lib  # noqa: E402
 # of forge.hooks).
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "fixtures", "config")
 lib.SETTINGS = os.path.join(FIXTURES, "forge.json")
-from forge import hooks, mcp, memory, skills, sync  # noqa: E402
+from forge import hooks, mcp, memory, skills, sync, sysutil  # noqa: E402
 import privmode  # noqa: E402
 
 assert hooks.HOME == HOME and hooks.USER_SETTINGS.startswith(HOME + os.sep), "the import saw the real HOME"
@@ -50,8 +51,28 @@ assert lib.HOME == HOME and lib.CODEX_HOME == CODEX_HOME, "forge/lib.py saw the 
 run_ctx = lib.context([])._replace(apply=True)
 lib.context = lambda argv: run_ctx
 memory.LITE_ROOT = os.path.join(TOY, "lite")
-real_write_hindsight_config = memory.write_hindsight_config  # case 5 calls it on a toy ROOT
-real_check_hindsight_runtime = memory.check_hindsight_runtime  # and case 17 this one
+WINDOWS = os.name == "nt"
+
+
+def sl(text):
+    """forge prints a path the system's way (backslashes on Windows); the cases spell it with /. A no-op on POSIX."""
+    return text.replace("\\", "/") if WINDOWS and isinstance(text, str) else text
+
+
+def key(path):
+    """A project's ~/.claude.json key: forward slashes, the form Claude Code writes (forge/mcp.py project_key)."""
+    return mcp.project_key(path)
+
+
+_write_hindsight_config = memory.write_hindsight_config
+real_write_hindsight_config = lambda *a: sl(_write_hindsight_config(*a))  # noqa: E731  case 5 calls it on a toy ROOT
+_check_hindsight_runtime = memory.check_hindsight_runtime
+
+
+def real_check_hindsight_runtime(errs, *a):  # and case 17 this one, its line and errors spelled with /
+    got = _check_hindsight_runtime(errs, *a)
+    errs[:] = [sl(e) for e in errs]
+    return sl(got)
 # Everything that reaches the Hindsight runtime is stubbed, and each stub says
 # it ran: a run that went around one would reach the real thing and nothing here would notice.
 ran = set()
@@ -164,6 +185,7 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
         except Exception as e:  # a crash is a result too, and a readable one
             code = "raised %s: %s" % (type(e).__name__, e)
     exit_rule(name, code, out.getvalue())
+    out = io.StringIO(sl(out.getvalue()))
     if globals_:
         check(ran == STUBS, "%s: stub(s) %s never ran -- the run went around them"
               % (name, ", ".join(sorted(STUBS - ran))))
@@ -236,7 +258,7 @@ for target in (CJ, os.path.join(HOME, ".claude", "settings.json"), os.path.join(
         reset_home()
         seed(target, text)
         code, out, _ = case("corrupt-%s-%d" % (os.path.basename(target), i), {"a": {}}, globals_=True)
-        short = target.replace(HOME, "~")
+        short = sl(target.replace(HOME, "~"))
         what = "%s holding %s" % (short, "truncated JSON" if text == CORRUPT else text)
         check(read(target) == text, "corrupt %s was rewritten: %r" % (what, read(target)[:80]))
         check(code == 1, "corrupt %s: exit %r, want 1" % (what, code))
@@ -260,7 +282,7 @@ check(code == 1, "corrupt settings.local.json: exit %r, want 1" % code)
 reset_home()
 code, out, dirs = case("missing", {"a": {}}, globals_=True)
 check(code == 0, "clean toy run: exit %r, want 0\n%s" % (code, out))
-check(os.path.exists(CJ) and dirs["a"] in json.loads(read(CJ)).get("projects", {}),
+check(os.path.exists(CJ) and key(dirs["a"]) in json.loads(read(CJ)).get("projects", {}),
       "clean toy run did not write the project key into a missing ~/.claude.json")
 # The fixture's forge.json has codex_harness true, so Codex is configured like Claude Code: hooks.json is
 # created in $CODEX_HOME (never in ~/.codex while CODEX_HOME is set). With the switch false none is created:
@@ -308,7 +330,7 @@ for only, moved in (({"a"}, False), ({"b"}, True), (None, True)):
     seed(CJ, json.dumps({"projects": {"/old/b": {"allowedTools": ["y"]}}}))
     code, out, _ = case(name, {"a": {}, "b": {}}, relocations=[{"from": "/old/b", "to": b}], only=only)
     got = json.loads(read(CJ))["projects"]
-    check(("/old/b" not in got and got.get(b, {}).get("allowedTools") == ["y"]) == moved,
+    check(("/old/b" not in got and got.get(key(b), {}).get("allowedTools") == ["y"]) == moved,
           "run scoped to %r: relocation of b's key %s" % (only, "not applied" if moved else "applied anyway"))
 
 # 4. One key per project, in the form Claude Code writes: a trailing slash in a project does not
@@ -319,32 +341,33 @@ reset_home()
 base = os.path.join(TOY, "dupkey", "projects")
 a, A = os.path.join(base, "a"), os.path.join(base, "A")
 entry = {"allowedTools": ["Bash(ls:*)"], "hasTrustDialogAccepted": True, "disabledMcpServers": ["x"]}
-seed(CJ, json.dumps({"projects": {a: dict(entry), A: {"allowedTools": ["other dir"]}}}))
+seed(CJ, json.dumps({"projects": {key(a): dict(entry), key(A): {"allowedTools": ["other dir"]}}}))
 code, out, _ = case("dupkey", {"a": {"project_path": a + "/"}})
 got = json.loads(read(CJ))["projects"]
-check(a + "/" not in got, "a trailing slash in project_path became the key %r" % (a + "/"))
-check(all(got.get(a, {}).get(k) == v for k, v in entry.items()),
-      "the real key lost its entry: %r" % got.get(a))
-check(got.get(A) == {"allowedTools": ["other dir"]}, "a case-distinct key was folded in: %r" % sorted(got))
+check(key(a) + "/" not in got, "a trailing slash in project_path became the key %r" % (key(a) + "/"))
+check(all(got.get(key(a), {}).get(k) == v for k, v in entry.items()),
+      "the real key lost its entry: %r" % got.get(key(a)))
+if not WINDOWS:  # Windows' paths are case-blind: there A is a, and folding it in is right
+    check(got.get(key(A)) == {"allowedTools": ["other dir"]}, "a case-distinct key was folded in: %r" % sorted(got))
 
 reset_home()
 base = os.path.join(TOY, "dupmerge", "projects")
 a = os.path.join(base, "a")
-seed(CJ, json.dumps({"projects": {a: {"allowedTools": ["canonical wins"]}, a + "/": dict(entry)}}))
+seed(CJ, json.dumps({"projects": {key(a): {"allowedTools": ["canonical wins"]}, key(a) + "/": dict(entry)}}))
 code, out, _ = case("dupmerge", {"a": {}})
 got = json.loads(read(CJ))["projects"]
 want = dict(entry, allowedTools=["canonical wins"])
-check(a + "/" not in got and all(got.get(a, {}).get(k) == v for k, v in want.items()),
+check(key(a) + "/" not in got and all(got.get(key(a), {}).get(k) == v for k, v in want.items()),
       "folding the duplicate key lost part of its entry: %r" % got)
 
 # The same fold when a relocation lands on a key that already exists.
 reset_home()
 b = os.path.join(TOY, "relocmerge", "projects", "b")
-seed(CJ, json.dumps({"projects": {"/old/b": dict(entry), b: {"allowedTools": ["canonical wins"]}}}))
+seed(CJ, json.dumps({"projects": {"/old/b": dict(entry), key(b): {"allowedTools": ["canonical wins"]}}}))
 code, out, _ = case("relocmerge", {"b": {}}, relocations=[{"from": "/old/b", "to": b}])
 got = json.loads(read(CJ))["projects"]
-check("/old/b" not in got and all(got.get(b, {}).get(k) == v for k, v in want.items()),
-      "a relocation onto an existing key lost part of the old entry: %r" % got.get(b))
+check("/old/b" not in got and all(got.get(key(b), {}).get(k) == v for k, v in want.items()),
+      "a relocation onto an existing key lost part of the old entry: %r" % got.get(key(b)))
 
 # A relocation's ends are keys too, compared and written in project_key() form: a trailing
 # slash or a `.` in config/project-relocations.json used to miss the key, or move it onto a
@@ -671,7 +694,7 @@ check(len(said) == 1, "a malformed project: %d '! could not read' line(s), want 
 reset_home()
 code, out, dirs = case("no-path", {"a": {}, "bad": "{not json", "c": {}, "nopath": {"project_path": None}})
 skipped = [l for l in out.splitlines() if l.lstrip().startswith("! no project_path")]
-check(code == 1 and len(skipped) == 2 and "claude key: %s" % dirs["c"] in out and "== ~/.claude.json" in out,
+check(code == 1 and len(skipped) == 2 and "claude key: %s" % key(dirs["c"]) in out and "== ~/.claude.json" in out,
       "projects with no project_path: exit %r, %d skip line(s), later project and ~/.claude.json %s"
       % (code, len(skipped), "reached" if "== ~/.claude.json" in out else "never reached"))
 
@@ -759,12 +782,12 @@ for i, (label, bad, why) in enumerate((
     code, out, dirs = case(name, {"bad": bad, "c": {}}, globals_=True)
     lines = out.splitlines()
     check(code == 1 and "   ! %s -- nothing written for this project" % why in lines
-          and "claude key: %s" % dirs["c"] in out and "== ~/.claude.json (MCP servers, every project) ==" in lines
+          and "claude key: %s" % key(dirs["c"]) in out and "== ~/.claude.json (MCP servers, every project) ==" in lines
           and "== Hindsight coding-agents (config + runtime) ==" in lines
           and not os.path.exists(os.path.join(TOY, name, "projects", "bad", ".claude")),
           "a project with %s: exit %r, '!' lines %r, later project %s, ~/.claude.json %s"
           % (label, code, [l for l in lines if l.lstrip().startswith("!")],
-             "reached" if "claude key: %s" % dirs.get("c") in out else "never reached",
+             "reached" if "claude key: %s" % key(dirs.get("c") or "") in out else "never reached",
              "reached" if "== ~/.claude.json" in out else "never reached"))
 
 # ... and its key is never relocated: the loop says nothing was written for it, so a relocation
@@ -871,11 +894,11 @@ for i, (sub, apply) in enumerate(((".agents", True), (".agents", False), (os.pat
     code, out, dirs = case(name, {"a": {}, "b": {}})
     run_ctx = run_ctx._replace(apply=True)
     gi = os.path.join(d, ".gitignore")
-    want_line = "   ! codex sees project skills -> %s NOT linked (%s is not a directory)" % (
-        os.path.join(d, ".agents", "skills"), sub)
+    want_line = sl("   ! codex sees project skills -> %s NOT linked (%s is not a directory)" % (
+        os.path.join(d, ".agents", "skills"), sub))
     check(want_line in out.splitlines() and read(os.path.join(d, sub)) == "not a directory"
           and (not os.path.exists(gi) or ".agents/" not in read(gi).splitlines())
-          and "claude key: %s" % dirs.get("b") in out,
+          and "claude key: %s" % key(dirs.get("b") or "") in out,
           "%s a regular file, %s: exit %r, mirror lines %r, .gitignore %r"
           % (sub, "--apply" if apply else "dry-run", code,
              [l for l in out.splitlines() if "codex sees" in l] or out[-300:],
@@ -928,7 +951,9 @@ code, out, _ = case("mcporter-home", {"a": {}})
 toml = os.path.join(d, ".codex", "config.toml")
 body = read(toml) if os.path.exists(toml) else ""
 said = [l for l in body.splitlines() if "MCPORTER_CONFIG" in l]
-check(code == 0 and said == ['"MCPORTER_CONFIG" = "%s"' % os.path.join(HOME, ".config", "mcporter", "mcporter.json")],
+# The value as TOML reads it, compared as a path: Windows writes it escaped and may mix the two slashes.
+values = [os.path.normpath(tomllib.loads(l)["MCPORTER_CONFIG"]) for l in said]
+check(code == 0 and values == [os.path.normpath(os.path.join(HOME, ".config", "mcporter", "mcporter.json"))],
       "a project with no env: exit %r, MCPORTER_CONFIG lines %r" % (code, said))
 
 # 22. A .codex/config.toml that is not UTF-8 is rewritten 0600, and the projects after it still
@@ -1030,7 +1055,7 @@ for i, (text, want) in enumerate((
     code, out, _ = case(name, {"a": {}}, relocations=text)
     said = [l.strip() for l in out.splitlines() if l.strip().startswith(RELOC)]
     got = json.loads(read(CJ))["projects"]
-    check(code == 1 and said == [want] and "/old/a" in got and a in got,
+    check(code == 1 and said == [want] and "/old/a" in got and key(a) in got,
           "relocations %r: exit %r, lines %r, /old/a kept %s, a's key written %s"
           % (text, code, said, "/old/a" in got, a in got))
 
@@ -1049,7 +1074,7 @@ for i, (bad, want) in enumerate((
     code, out, _ = case(name, {"a": {}}, relocations=json.dumps({"relocations": [bad, {"from": "/old/a", "to": a}]}))
     said = [l.strip() for l in out.splitlines() if l.strip().startswith(RELOC)]
     got = json.loads(read(CJ))["projects"]
-    moved = "/old/a" not in got and got.get(a, {}).get("allowedTools") == ["y"]
+    moved = "/old/a" not in got and got.get(key(a), {}).get("allowedTools") == ["y"]
     check(code == 1 and said == [want] and moved,
           "relocation entry %r: exit %r, lines %r, the valid entry beside it applied %s" % (bad, code, said, moved))
 
@@ -1278,6 +1303,10 @@ DENY = ["Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R, "Read(~
         "Read(~/.local/share/com.vercel.cli/**)", "Read(~/.vercel/auth.json)", "Read(~/.supabase/access-token)",
         "Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)", "Read(~/.docker/config.json)",
         "Read(~/.ssh/id_rsa)", "Read(~/.ssh/id_ed25519)", "Read(~/.ssh/id_ecdsa)", "Read(~/.ssh/id_dsa)"]
+if WINDOWS:  # the checkout in a rule's //c/... form, and the two stores Windows keeps under %APPDATA% (forge/hooks.py)
+    DENY[:2] = ["Read(%s/credentials/**)" % sysutil.rule_path(R), "Read(%s/config/secrets*)" % sysutil.rule_path(R)]
+    DENY += ["Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"]
+N = len(DENY)  # 24 on Linux and macOS, 26 on Windows
 reset_home()
 seed(hooks.USER_SETTINGS, json.dumps({"theme": "dark"}))
 for run in ("first", "again"):
@@ -1286,9 +1315,9 @@ for run in ("first", "again"):
     line = [l for l in out.splitlines() if "settings.json" in l]
     perms = doc.get("permissions")
     check(code == 0 and isinstance(perms, dict) and perms.get("deny") == DENY and doc.get("theme") == "dark"
-          and len(DENY) == 24 and len(set(DENY)) == 24 and len(line) == 1
-          and (("permissions.deny +24 (secret files)" in line[0]) if run == "first"
-               else ("(already current)" in line[0] and "24 secret-read deny rules" in line[0])),
+          and N == (26 if WINDOWS else 24) and len(set(DENY)) == N and len(line) == 1
+          and (("permissions.deny +%d (secret files)" % N in line[0]) if run == "first"
+               else ("(already current)" in line[0] and "%d secret-read deny rules" % N in line[0])),
           "no permissions, %s run: exit %r, permissions %r, line %r" % (run, code, perms, line))
 reset_home()
 seed(hooks.USER_SETTINGS, json.dumps({"permissions": {"deny": ["Read(//x/foreign)", DENY[2]], "allow": ["Bash(ls)"],
@@ -1299,7 +1328,7 @@ line = [l for l in out.splitlines() if "settings.json" in l]
 perms = doc.get("permissions") or {}
 check(code == 0 and perms.get("deny") == ["Read(//x/foreign)", DENY[2]] + [r for r in DENY if r != DENY[2]]
       and perms.get("allow") == ["Bash(ls)"] and perms.get("defaultMode") == "auto"
-      and len(line) == 1 and "permissions.deny +23 (secret files)" in line[0],
+      and len(line) == 1 and "permissions.deny +%d (secret files)" % (N - 1) in line[0],
       "a foreign deny rule and one of ours already present: exit %r, permissions %r, line %r" % (code, perms, line))
 for label, value, warn in (("null", None, "   ! permissions is not an object, left alone"),
                            ("a list", ["x"], "   ! permissions is not an object, left alone"),
@@ -1342,7 +1371,7 @@ def home_match(rule, name):
                  for t in re.split(r"(\*\*|\*)", body) if t)
     return re.fullmatch(rx, name) is not None
 store_rules = [r for r in DENY if r.startswith("Read(~/") and not r.startswith("Read(~/.hindsight/")
-               and r not in ("Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)")]
+               and r not in ("Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)") and not r.startswith("Read(~/AppData/")]
 check(len(store_rules) == 14, "%d machine-store rules, expected 14: %r" % (len(store_rules), store_rules))
 # Claude Code's own OAuth store is one of forge's ten: it matches its rule, and its neighbours in ~/.claude/ match none.
 check(home_match("Read(~/.claude/.credentials.json)", ".claude/.credentials.json"), "the OAuth store matches no rule")
