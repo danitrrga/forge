@@ -102,6 +102,24 @@ def t_lock(tmp):
         with open(os.path.join(tmp, "inside"), "w") as f:
             f.write("x")
     check(os.path.exists(os.path.join(tmp, "inside")), "lock: free once the holder ended")
+    # Only "another holder" is waited for: any other failure of the lock call is raised at once, not blamed on another sync after
+    # the whole timeout (Sonnet's review of 10.4). Red before: "lock: an EBADF from the lock call is raised at once: got TimeoutError".
+    real_take = sysutil._take
+
+    def broken(f):
+        raise OSError(errno.EBADF, "Bad file descriptor")
+    sysutil._take = broken
+    try:
+        try:
+            with sysutil.lock(path, timeout=0.3):
+                got = "taken"
+        except TimeoutError:
+            got = "TimeoutError"
+        except OSError as e:
+            got = "OSError %d" % e.errno
+    finally:
+        sysutil._take = real_take
+    check(got == "OSError %d" % errno.EBADF, "lock: an EBADF from the lock call is raised at once: got %s" % got)
 
 
 def t_write(tmp):

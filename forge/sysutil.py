@@ -70,7 +70,9 @@ def lock(path, timeout=60):
             try:
                 _take(f)
                 break
-            except OSError:
+            except OSError as e:
+                if not _held_elsewhere(e):
+                    raise  # EBADF, ENOLCK and the like: no other holder to wait for
                 if deadline is not None and time.monotonic() > deadline:
                     raise TimeoutError("another process still holds %s after %ss" % (path, timeout))
                 time.sleep(0.1)
@@ -78,6 +80,14 @@ def lock(path, timeout=60):
             yield
         finally:
             _give(f)
+
+
+def _held_elsewhere(e):
+    """Whether a failed lock call means another process holds the lock: flock's EWOULDBLOCK (BlockingIOError) on POSIX;
+    msvcrt.locking's EACCES (PermissionError) or EDEADLOCK on Windows."""
+    if isinstance(e, BlockingIOError):
+        return True
+    return WINDOWS and (isinstance(e, PermissionError) or e.errno in (errno.EACCES, errno.EDEADLOCK))
 
 
 def _take(f):
