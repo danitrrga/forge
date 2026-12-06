@@ -712,6 +712,113 @@ def windows_cases():
         out.append((verdict, "Bash", {"command": cmd}, WT, "outside this worktree" if verdict == "block" and "worktree add" not in cmd
                     else "Worktrees of this project live only" if verdict == "block" else None, None, toy))
     out.append(("allow", "Bash", {"command": "echo x > /tmp/wtguard-real-tmp.txt"}, WT, None, real, toy))
+    return out + spelling_cases() + program_cases()
+
+
+# One path normaliser for every path the hook compares, and one for every command name: below, each spelling Windows reads
+# as one place or one program, against each target. Red before the fix (Gemini's pass on the port): the device prefix
+# `\\?\<main>` as `git -C` or as the cwd, and `/c/<worktree>` as the cwd, hid the repository (checkout_of never read them),
+# so a `git worktree add` outside the folders and a Write to the main checkout were let through; `git.exe`, `GIT`, `cp.exe`,
+# `rm.exe`, `tee.exe`, `bash.exe -c`, `env.exe cp`, `python.exe -c` and `node.exe -e` named no rule at all.
+BS = "\\"
+
+
+def device(p):
+    return BS * 2 + "?" + BS + backslashed(p)
+
+
+PATH_SPELLINGS = [
+    ("backslashes", backslashed), ("lower", str.lower), ("upper", str.upper), ("device", device),
+    ("device dot", lambda p: BS * 2 + "." + BS + backslashed(p)), ("device slashes", lambda p: "//?/" + p),
+    ("msys", msys), ("msys double", lambda p: "/" + msys(p)), ("device upper", lambda p: device(p).upper()),
+]
+FILE_SPELLINGS = PATH_SPELLINGS + [
+    ("trailing dot", lambda p: p + "."), ("trailing space", lambda p: p + " "), ("stream", lambda p: p + "::$DATA"),
+    ("named stream", lambda p: p + ":s"), ("dots and spaces", lambda p: p + ". ."),
+]
+PLACEMENT = "Worktrees of this project live only"
+
+
+def spelling_cases():
+    toy, out, why = ("--project", "toy"), [], "outside this worktree"
+    for name, spell in FILE_SPELLINGS:
+        # A file of the main checkout, or of the worktree's git metadata, in every spelling; the worktree's own file too.
+        out.append(("block", "Write", {"file_path": spell(J(MAIN, "AGENTS.md")), "content": "x"}, WT, why, None, toy))
+        out.append(("block", "Write", {"file_path": spell(J(WT, ".git"))}, WT, "git metadata", None, toy))
+        out.append(("allow", "Write", {"file_path": spell(J(WT, "apps", "x.ts")), "content": "x"}, WT, None, None, toy))
+        out.append(("block", "Bash", {"command": "echo x > '%s'" % spell(J(MAIN, "AGENTS.md"))}, WT, why, None, toy))
+        out.append(("allow", "Bash", {"command": "echo x > '%s'" % spell(J(WT, "apps", "x.ts"))}, WT, None, None, toy))
+    for name, spell in PATH_SPELLINGS:
+        # The cwd in any spelling gives the verdicts of the plain cwd.
+        out.append(("block", "Write", {"file_path": J(MAIN, "AGENTS.md"), "content": "x"}, spell(WT), why, None, toy))
+        out.append(("block", "Write", {"file_path": backslashed(J(MAIN, "AGENTS.md")), "content": "x"}, spell(WT), why, None, toy))
+        out.append(("allow", "Write", {"file_path": "apps/y.ts", "content": "x"}, spell(WT), None, None, toy))
+        out.append(("allow", "Write", {"file_path": J(MAIN, "AGENTS.md"), "content": "x"}, spell(MAIN), None, None, toy))
+        out.append(("block", "Bash", {"command": "git worktree add /opt/x -b p"}, spell(MAIN), PLACEMENT, None, toy))
+        out.append(("allow", "Bash", {"command": "git worktree add ../agent-n -b n"}, spell(WT), None, None, toy))
+        for cwd in (MAIN, WT):
+            # git -C and cd to the main checkout in any spelling: still this project's repository.
+            wts = J(MAIN, ".claude", "worktrees")
+            out.append(("block", "Bash", {"command": "git -C '%s' worktree add '%s' -b w2" % (spell(MAIN), J(BASE, "wt2"))}, cwd, PLACEMENT, None, toy))
+            out.append(("allow", "Bash", {"command": "git -C '%s' worktree add '%s' -b w2" % (spell(OTHER), J(SCRATCH, "wt2"))}, cwd, None, None, toy))
+            out.append(("allow", "Bash", {"command": "git -C '%s' worktree add '%s/agent-q' -b q" % (spell(MAIN), wts)}, cwd, None, None, toy))
+            out.append(("allow", "Bash", {"command": "git worktree add '%s' -b q2" % spell(J(wts, "agent-q2"))}, cwd, None, None, toy))
+            out.append(("block", "Bash", {"command": "git worktree add '%s' -b q3" % spell(J(BASE, "wt3"))}, cwd, PLACEMENT, None, toy))
+        out.append(("block", "Bash", {"command": "cd '%s' && echo x > f" % spell(MAIN)}, WT, why, None, toy))
+        out.append(("allow", "Bash", {"command": "cd '%s' && echo x > f" % spell(WT)}, WT, None, None, toy))
+    return out
+
+
+def program_names(name):
+    return [name, name + ".exe", name.upper(), name.upper() + ".EXE", name + ".cmd", name + ".bat",
+            "'C:/Program Files/Git/usr/bin/%s.exe'" % name, "'C:%sGit%sbin%s%s.exe'" % (BS, BS, BS, name), "C:/Git/bin/%s" % name]
+
+
+WRITERS = [("cp", "a %s/x"), ("mv", "a %s/x"), ("rm", "-rf %s/apps"), ("tee", "%s/f"), ("touch", "%s/x"), ("mkdir", "-p %s/n"),
+           ("ln", "-s a %s/x"), ("install", "a %s/x"), ("rsync", "-a s/ %s/"), ("curl", "-o %s/x https://x"),
+           ("dd", "if=a of=%s/x"), ("truncate", "-s 0 %s/AGENTS.md")]
+
+
+def program_cases():
+    toy, out, why = ("--project", "toy"), [], "outside this worktree"
+    for prog, args in WRITERS:
+        for n in program_names(prog):
+            out.append(("block", "Bash", {"command": "%s %s" % (n, args % MAIN)}, WT, why, None, toy))
+            out.append(("allow", "Bash", {"command": "%s %s" % (n, args % WT)}, WT, None, None, toy))
+    for wrapper in ("env.exe", "ENV", "timeout.exe 5", "TIMEOUT 5", "nice.exe -n 5", "sudo.exe -u root", "NOHUP.EXE", "command.exe -p"):
+        for n in ("cp.exe", "CP", "'C:/Git/usr/bin/cp.exe'"):
+            out.append(("block", "Bash", {"command": "%s %s a %s/x" % (wrapper, n, MAIN)}, WT, why, None, toy))
+            out.append(("allow", "Bash", {"command": "%s %s a %s/x" % (wrapper, n, WT)}, WT, None, None, toy))
+    for n in program_names("git"):
+        out.append(("block", "Bash", {"command": "%s worktree add /opt/x -b p" % n}, WT, PLACEMENT, None, toy))
+        out.append(("block", "Bash", {"command": "%s worktree add /opt/x -b p" % n}, MAIN, PLACEMENT, None, toy))
+        out.append(("block", "Bash", {"command": "%s -C '%s' worktree move '%s' /opt/x" % (n, MAIN, WT_B)}, WT, PLACEMENT, None, toy))
+        out.append(("allow", "Bash", {"command": "%s worktree add ../agent-g -b g" % n}, WT, None, None, toy))
+        out.append(("block", "Bash", {"command": "wt=$(MKTEMP.EXE -d /opt/wt-XXXXXX) && %s worktree add \"$wt\"" % n}, MAIN, PLACEMENT, None, toy))
+    for n in program_names("bash") + program_names("sh"):
+        out.append(("block", "Bash", {"command": "%s -c 'echo x > %s/f'" % (n, MAIN)}, WT, why, None, toy))
+        out.append(("allow", "Bash", {"command": "%s -c 'echo x > %s/f'" % (n, WT)}, WT, None, None, toy))
+        out.append(("block", "Bash", {"command": "%s -c 'git worktree add /opt/x'" % n}, MAIN, PLACEMENT, None, toy))
+    py = "-c \"open('%s/x','w')\""
+    for n in (program_names("python") + program_names("python3") + ["pythonw", "py", "PY.EXE", "'C:/Python312/python.exe'"]):
+        out.append(("block", "Bash", {"command": "%s %s" % (n, py % MAIN)}, WT, why, None, toy))
+        out.append(("allow", "Bash", {"command": "%s %s" % (n, py % WT)}, WT, None, None, toy))
+        out.append(("allow", "Bash", {"command": "%s -c \"open('%s/AGENTS.md').read()\"" % (n, MAIN)}, WT, None, None, toy))
+    for n in program_names("node"):
+        out.append(("block", "Bash", {"command": "%s -e \"require('fs').writeFileSync('%s/x', 'y')\"" % (n, MAIN)}, WT, why, None, toy))
+        out.append(("allow", "Bash", {"command": "%s -e \"require('fs').writeFileSync('%s/x', 'y')\"" % (n, WT)}, WT, None, None, toy))
+    # Interpreter code: Windows path classes, a device-prefixed literal (as written, or with its backslashes doubled in the
+    # source), and a quoted path with spaces.
+    spaced = J(BASE, "dir with space")
+    for code, verdict in (("WindowsPath('%s/x').write_text('y')" % MAIN, "block"), ("pathlib.WindowsPath('%s/x').write_text('y')" % WT, "allow"),
+                          ("PureWindowsPath('%s/x')" % MAIN, "allow"),
+                          ("open('%s','w')" % device(J(MAIN, "x")), "block"),
+                          ("open(r'%s','w')" % device(J(MAIN, "x")), "block"),
+                          ("open('%s','w')" % device(J(MAIN, "x")).replace(BS, BS * 2), "block"),
+                          ("open('%s','w')" % device(J(WT, "x")), "allow"),
+                          ("open('%s','w')" % device(J(WT, "x")).replace(BS, BS * 2), "allow"),
+                          ("open('%s/x','w')" % spaced, "block"), ("open('%s/x','w')" % J(WT, "dir with space"), "allow")):
+        out.append((verdict, "Bash", {"command": "python3 -c \"%s\"" % code}, WT, why if verdict == "block" else None, None, toy))
     return out
 
 
@@ -754,10 +861,15 @@ def latency(n):
 # before `(` in inline code (_call_around) 17 s. What is checked here does not depend on the
 # machine's speed, except the wall-time cases, whose limit is far above what the fixed code takes.
 
-OLD_INTERP = r"(?:python3?|node|perl|ruby|deno|bun|php)"
+# On Windows the hook reads more words as an interpreter start (the launcher, a backslash before it, .exe, a closing quote, case): the
+# reference gets the same additions, so the comparison still checks the scans' complexity change and nothing else.
+OLD_INTERP = r"(?:python3?|node|perl|ruby|deno|bun|php" + ("|pythonw|py" if WIN else "") + ")"
+OLD_BEFORE = r"[\s;&|(/\\]" if WIN else r"[\s;&|(/]"
+OLD_AFTER = r"(?:\.(?:exe|cmd|bat))?['\"]?" if WIN else ""
+OLD_FLAGS = re.I if WIN else 0
 # The patterns as they were before the fix, kept as the reference the new scans must agree with.
-OLD_INLINE = re.compile(r"(?:^|[\s;&|(/])" + OLD_INTERP + r"\b[^\n'\"]*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S)
-OLD_HEREDOC = re.compile(r"(?:^|[\s;&|(/])" + OLD_INTERP + r"\b[^\n]*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)\n\s*\1\s*(?:\n|$)", re.S)
+OLD_INLINE = re.compile(r"(?:^|" + OLD_BEFORE + ")" + OLD_INTERP + r"\b" + OLD_AFTER + r"[^\n'\"]*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S | OLD_FLAGS)
+OLD_HEREDOC = re.compile(r"(?:^|" + OLD_BEFORE + ")" + OLD_INTERP + r"\b" + OLD_AFTER + r"[^\n]*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)\n\s*\1\s*(?:\n|$)", re.S | OLD_FLAGS)
 FRAGMENTS = ["python", "python3", "node", "perl", " ", " ", " -c ", " -e ", " -p ", "--eval ", "'", '"', "<<A ", "<<-B ", "<<'E' ",
              "\n", "\n", "A\n", "B", "E\n", "x", "open('/x','w')", ";", "&&", "|", "(", "/", " -u ", "\\", "\\\"", "pythonx", "# c"]
 
@@ -848,6 +960,146 @@ def scaling_checks():
     return fails
 
 
+# ------------------------------------------------------------------ the normalisers, as tables
+# canon() (every comparison of two paths), native() (every path before it is resolved) and prog() (every command name) are pure
+# functions, read here on every system with the Windows rules asked for by name (`windows=True`).
+CANON = [   # (spelling, what canon() makes of it)
+    ("C:\\Users\\X\\Repo", "c:/users/x/repo"), ("c:/users/x/repo/", "c:/users/x/repo"), ("C:/A/../B/./C", "c:/b/c"),
+    ("\\\\?\\C:\\A\\B", "c:/a/b"), ("\\\\.\\C:\\A\\B", "c:/a/b"), ("//?/C:/A/B", "c:/a/b"), ("\\\\?\\UNC\\srv\\share\\f", "//srv/share/f"),
+    ("/c/A/B", "c:/a/b"), ("//c/A/B", "c:/a/b"), ("/c", "c:"), ("C:/A/B.", "c:/a/b"), ("C:/A/B ", "c:/a/b"), ("C:/A. ./B", "c:/a/b"),
+    ("C:/A/B::$DATA", "c:/a/b"), ("C:/A/B:stream", "c:/a/b"), ("C:/A/B:s:$DATA", "c:/a/b"), ("C:\\A\\.git. ", "c:/a/.git"),
+]
+NATIVE = [   # (spelling, what native(windows=True) makes of it)
+    ("\\\\?\\C:\\A\\B", "C:\\A\\B"), ("\\\\.\\C:\\A", "C:\\A"), ("//?/C:/A", "C:/A"), ("\\\\?\\UNC\\srv\\s", "\\\\srv\\s"),
+    ("/c/A/B", "C:/A/B"), ("//c/A/B", "C:/A/B"), ("/c", "C:/"), ("/d/x", "D:/x"), ("C:/A", "C:/A"), ("rel/x", "rel/x"), ("/cc/x", "/cc/x"),
+]
+PROG = [   # (command word, its program name with the Windows rules)
+    ("git", "git"), ("GIT", "git"), ("git.exe", "git"), ("Git.EXE", "git"), ("cp.cmd", "cp"), ("x.bat", "x"), ("/usr/bin/cp", "cp"),
+    ("C:\\Program Files\\Git\\cmd\\git.exe", "git"), ("C:/Git/bin/BASH.EXE", "bash"), ("python3.exe", "python3"), ("git.exe.txt", "git.exe.txt"),
+]
+
+
+def load_hook(text):
+    import types
+    mod = types.ModuleType("wtguard_table")
+    mod.__file__ = TOY_HOOK
+    exec(compile(text, TOY_HOOK, "exec"), mod.__dict__)
+    return mod
+
+
+def normaliser_checks(mod):
+    fails = []
+    if not (hasattr(mod, "canon") and hasattr(mod, "prog") and hasattr(mod, "native")):
+        return ["the hook has no canon(), native() and prog()"]
+    for spelling, want in CANON:
+        if mod.canon(spelling) != want:
+            fails.append("canon(%r) = %r, wanted %r" % (spelling, mod.canon(spelling), want))
+    for spelling, want in NATIVE:
+        if mod.native(spelling, windows=True) != want:
+            fails.append("native(%r) = %r, wanted %r" % (spelling, mod.native(spelling, windows=True), want))
+        if mod.native(spelling, windows=False) != spelling:
+            fails.append("native(%r, windows=False) changed it" % spelling)
+    for word, want in PROG:
+        if mod.prog(word, windows=True) != want:
+            fails.append("prog(%r) = %r, wanted %r" % (word, mod.prog(word, windows=True), want))
+    if mod.prog("GIT.exe", windows=False) != "GIT.exe" or mod.prog("/usr/bin/cp", windows=False) != "cp":
+        fails.append("prog(windows=False) is not the basename")
+    return fails
+
+
+# Each mutant: (name, the text in the hook, what replaces it, probe cases that must then fail; none: the tables kill it). The
+# probes are Windows-only (they spell Windows paths), so on other systems a mutant is judged by the tables and the others are
+# NOT RUN. A mutant that nothing kills is a failure of this suite.
+def _mutants():
+    spell = dict(PATH_SPELLINGS)
+    toy = ("--project", "toy")
+    why, placement = "outside this worktree", PLACEMENT
+    wt_file = J(WT, "apps", "x.ts")
+    return [
+        ("canon keeps case", 'p = path.lower().replace("\\\\", "/")', 'p = path.replace("\\\\", "/")', []),
+        ("canon keeps the device prefix", 'm = re.match(r"^//[?.]/(unc/)?", p)', 'm = None', []),
+        ("canon does not read /c/", 'r"^/{1,2}([a-z])(?=/|$)"', 'r"^(?!)"', []),
+        ("canon keeps streams", 'names[-1] = names[-1].split(":", 1)[0] or names[-1]', 'pass', []),
+        ("canon keeps trailing dots and spaces", 'n.rstrip(" .") or n', 'n', []),
+        ("native keeps the device prefix", '    m = _DEVICE.match(p)\n    if m:\n        return', '    m = None\n    if m:\n        return', []),
+        ("native does not read /c/", '    m = _MSYS_DRIVE.match(p)\n    if m:\n        return', '    m = None\n    if m:\n        return', []),
+        ("prog keeps case", 'word.replace("\\\\", "/").rstrip("/").rsplit("/", 1)[-1].lower())', 'word.replace("\\\\", "/").rstrip("/").rsplit("/", 1)[-1])', []),
+        ("prog keeps .exe", 're.sub(r"\\.(?:exe|cmd|bat)$", "",', 're.sub(r"^$", "",', []),
+        ("cmp compares as spelled", "return canon(path) if WINDOWS else path", "return path", [
+            ("block", "Write", {"file_path": spell["upper"](J(WT, ".git"))}, WT, "git metadata", None, toy),
+            ("allow", "Write", {"file_path": spell["upper"](wt_file), "content": "x"}, WT, None, None, toy)]),
+        # The path normaliser is applied at the entry of main() and again inside checkout_of(), resolve() and where a directory
+        # is joined: a mutant that drops one is covered by the other, so each is dropped together with its twin.
+        ("the cwd is read as spelled", ("d = os.path.realpath(native(start))", "cwd = native(raw_cwd)"),
+         ("d = os.path.realpath(start)", "cwd = raw_cwd"), [
+            ("block", "Write", {"file_path": J(MAIN, "AGENTS.md"), "content": "x"}, spell["device"](WT), why, None, toy),
+            ("block", "Write", {"file_path": J(MAIN, "AGENTS.md"), "content": "x"}, spell["msys"](WT), why, None, toy),
+            ("block", "Bash", {"command": "git worktree add /opt/x -b p"}, spell["device"](MAIN), placement, None, toy)]),
+        ("resolve reads a path as spelled", "os.path.join(native(base), native(tilde(p)))", "os.path.join(base, tilde(p))", [
+            ("allow", "Write", {"file_path": spell["msys"](wt_file), "content": "x"}, WT, None, None, toy),
+            ("allow", "Write", {"file_path": spell["device"](wt_file), "content": "x"}, WT, None, None, toy)]),
+        ("git -C is read as spelled", ("where = os.path.join(where, native(args[i + 1]))", "os.path.join(base, native(where_x))",
+                                       "d = os.path.realpath(native(start))"),
+         ("where = os.path.join(where, args[i + 1])", "os.path.join(base, where_x)", "d = os.path.realpath(start)"), [
+            ("block", "Bash", {"command": "git -C '%s' worktree add '%s' -b w2" % (spell["device"](MAIN), J(BASE, "wt2"))}, MAIN, placement, None, toy),
+            ("block", "Bash", {"command": "git -C '%s' worktree add '%s' -b w2" % (spell["msys"](MAIN), J(BASE, "wt2"))}, WT, placement, None, toy)]),
+        ("cd is read as spelled", ("base = os.path.join(base, native(d))", "os.path.join(native(base), native(tilde(p)))"),
+         ("base = os.path.join(base, d)", "os.path.join(base, native(tilde(p)))"), [
+            ("block", "Bash", {"command": "cd '%s' && echo x > f" % spell["device"](MAIN)}, WT, why, None, toy),
+            ("block", "Bash", {"command": "cd '%s' && echo x > f" % spell["msys"](MAIN)}, WT, why, None, toy),
+            ("allow", "Bash", {"command": "cd '%s' && echo x > f" % spell["msys"](WT)}, WT, None, None, toy)]),
+        ("wrappers named as spelled", "name = prog(w)", "name = os.path.basename(w)", [
+            ("block", "Bash", {"command": "timeout.exe 5 cp a %s/x" % MAIN}, WT, why, None, toy)]),
+        ("the written command named as spelled", "cmd, args = prog(words[0]),", "cmd, args = os.path.basename(words[0]),", [
+            ("block", "Bash", {"command": "cp.exe a %s/x" % MAIN}, WT, why, None, toy),
+            ("block", "Bash", {"command": "CP a %s/x" % MAIN}, WT, why, None, toy)]),
+        ("git named as spelled", 'if not words or prog(words[0]) != "git":', 'if not words or os.path.basename(words[0]) != "git":', [
+            ("block", "Bash", {"command": "git.exe worktree add /opt/x -b p"}, WT, placement, None, toy),
+            ("block", "Bash", {"command": "GIT worktree add /opt/x -b p"}, MAIN, placement, None, toy)]),
+        ("mktemp named as spelled", 'prog(words[0]) != "mktemp"', 'os.path.basename(words[0]) != "mktemp"', [
+            ("block", "Bash", {"command": "wt=$(mktemp.exe -d /opt/wt-XXXXXX) && git worktree add \"$wt\""}, MAIN, "worktree at " + OPT + "/wt-XXXXXX", None, toy)]),
+        ("nested shells named as spelled", "if words and prog(words[0]) in NESTING_SHELLS:", "if words and os.path.basename(words[0]) in NESTING_SHELLS:", [
+            ("block", "Bash", {"command": "bash.exe -c 'echo x > %s/f'" % MAIN}, WT, why, None, toy)]),
+        ("interpreters named as spelled", 'r"[\\d.]*$", prog(words[0])):', 'r"[\\d.]*$", os.path.basename(words[0])):', [
+            ("block", "Bash", {"command": "python.exe -c \"open('%s/x','w')\"" % MAIN}, WT, why, None, toy)]),
+        ("interpreter code reads a device path", r"[\\/]{2,4}[?.][\\/]{1,2})", r"[\\/]{9}[?.][\\/]{1,2})", [
+            ("block", "Bash", {"command": "python3 -c \"open('%s','w')\"" % device(J(MAIN, "x"))}, WT, why, None, toy)]),
+        ("interpreter code reads a doubled-backslash path", 'path = path.replace("\\\\\\\\", "\\\\")', 'pass', [
+            ("block", "Bash", {"command": "python3 -c \"open('%s','w')\"" % device(J(MAIN, "x")).replace(BS, BS * 2)}, WT, why, None, toy),
+            ("allow", "Bash", {"command": "python3 -c \"open('%s','w')\"" % device(wt_file).replace(BS, BS * 2)}, WT, None, None, toy)]),
+        ("WindowsPath is not a wrapper", '"WindowsPath", "PureWindowsPath", "expanduser"', '"expanduser"', [
+            ("block", "Bash", {"command": "python3 -c \"WindowsPath('%s/x').write_text('y')\"" % MAIN}, WT, why, None, toy)]),
+    ]
+
+
+def mutant_checks(source):
+    """Failure strings: each mutant of the hook must fail a table or a probe."""
+    fails, survived, probed = [], [], 0
+    for name, old, new, probes in _mutants():
+        olds, news = (old, new) if isinstance(old, tuple) else ((old,), (new,))
+        bad = [o for o in olds if source.count(o) != 1]
+        if bad:
+            fails.append("mutant %r: its anchor %r is in the hook %d times, wanted 1" % (name, bad[0], source.count(bad[0])))
+            continue
+        text = source
+        for o, n in zip(olds, news):
+            text = text.replace(o, n)
+        killed = bool(normaliser_checks(load_hook(text)))
+        if not killed and WIN and probes:
+            with open(TOY_HOOK, "w", encoding="utf-8", newline="") as fh:
+                fh.write(text)
+            killed = any(check(p) for p in probes)
+            probed += 1
+        if not killed:
+            survived.append(name + ("" if WIN or probes == [] else " (its probes are Windows-only: NOT RUN, NOT ARMED)"))
+    with open(TOY_HOOK, "w", encoding="utf-8", newline="") as fh:
+        fh.write(source)
+    unarmed = [n for n in survived if "NOT ARMED" in n and not WIN]
+    print("normaliser mutants: %d, %d killed by a probe run, %d survived, %d of them NOT RUN, NOT ARMED (Windows-only probes)"
+          % (len(_mutants()), probed, len(survived), len(unarmed)))
+    return fails + ["mutant survived: %s" % n for n in survived if n not in unarmed]
+
+
 def main():
     try:
         build_fixture()
@@ -855,10 +1107,17 @@ def main():
             i = sys.argv.index("--latency")
             latency(int(sys.argv[i + 1]) if len(sys.argv) > i + 1 else 200)
             return 0
+        if "--mutants" in sys.argv:
+            with open(TOY_HOOK, encoding="utf-8") as fh:
+                fails = mutant_checks(fh.read())
+            print("\n".join(fails) if fails else "all mutants killed")
+            return 1 if fails else 0
         all_cases = cases()
         with ThreadPoolExecutor(max_workers=8) as pool:
             fails = [f for f in pool.map(check, all_cases) if f]
         fails += scaling_checks()
+        with open(TOY_HOOK, encoding="utf-8") as fh:
+            fails += normaliser_checks(load_hook(fh.read()))
         n_block = sum(1 for c in all_cases if c[0] == "block")
         n_allow = sum(1 for c in all_cases if c[0] == "allow")
         n_mal = sum(1 for c in all_cases if c[0] == "malformed")
