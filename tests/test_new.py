@@ -86,7 +86,7 @@ def is_root():
 BASE = "2ffe5bf"  # master before this unit: the registration side is compared with its forge/cli.py
 HEAD_182 = "68576e8"  # the head of pull request 182: its forge/new.py holds the generic .gitignore text this unit moved into a file
 failures, notrun, n_checks = [], [], [0]
-off_os = []  # cases this system cannot arm (WINDOWS_CANNOT): NOT RUN lines that, unlike notrun, leave the exit code alone
+off_os = []  # cases this system cannot arm (OFF_OS_CANNOT): NOT RUN lines that, unlike notrun, leave the exit code alone
 
 
 def check(label, ok, detail=""):
@@ -108,7 +108,7 @@ def read_json(path):
 
 
 def write_json(path, doc):
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:  # forge writes LF; Windows text mode would write CRLF
         json.dump(doc, fh, indent=2)
         fh.write("\n")
 
@@ -1527,7 +1527,9 @@ CONTROLS = [
 # What a Windows process cannot make: a `git` that is a shell script (CreateProcess runs only a .exe), a folder that refuses a write
 # to its owner (a mode 555 is no lock there).
 # What Windows cannot arm: printed NOT RUN with why, without making the file exit 77 (the rest of the file runs there).
-WINDOWS_CANNOT = {a_signals: "SIGTERM and SIGINT reach no handler of a Windows child (send_signal there is TerminateProcess)"}
+OFF_OS_CANNOT = {a_signals: "SIGTERM and SIGINT reach no handler of a Windows child (send_signal there is TerminateProcess)"} if WINDOWS else {}
+if sys.platform != "linux":  # the memory row is a SKIP off Linux (memory stays Linux-only by decision), so it cannot fail there
+    OFF_OS_CANNOT[a_other_memory_fail] = "the memory row is a SKIP off Linux (Hindsight and memory are Linux-only), so no failure of it is seen"
 
 
 def main():
@@ -1577,8 +1579,8 @@ def main():
              ("--worktree-guard", a_worktree_guard, {}), ("--no-baseline", a_no_baseline, {}), ("--no-baseline, a row exists", a_no_baseline_existing_row, {}), ("--no-git", a_no_git, {}),
              ("the flags of making", a_parity_flags_by_mode, {})]
     for label, fn, kw in plain:
-        if WINDOWS and fn in WINDOWS_CANNOT:
-            off_os.append("%s: %s" % (label, WINDOWS_CANNOT[fn]))
+        if fn in OFF_OS_CANNOT:
+            off_os.append("%s: %s" % (label, OFF_OS_CANNOT[fn]))
             continue
         w = World("a", **kw)
         try:
@@ -1614,8 +1616,8 @@ def main():
         print("control %-45s -> %s" % ("one more key in the project file", (got[0] if got else "NOT SEEN FAILING")[:110]))
         cw.close()
     for label, fn, mutate, needle in CONTROLS:
-        if WINDOWS and fn in WINDOWS_CANNOT:
-            off_os.append("control '%s': %s" % (label, WINDOWS_CANNOT[fn]))
+        if fn in OFF_OS_CANNOT:
+            off_os.append("control '%s': %s" % (label, OFF_OS_CANNOT[fn]))
             continue
         if fn is a_forge_json_fails and is_root():
             notrun.append("control '%s': a read-only folder does not stop root" % label)
