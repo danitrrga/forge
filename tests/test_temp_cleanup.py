@@ -91,22 +91,25 @@ with tempfile.TemporaryDirectory(prefix="temp-cleanup-") as top:
         want("%s: left in TMPDIR (stderr %r)" % (name, r.stderr.strip()[-120:]), left(tmp), [])
 
     # SIGTERM: a timeout's kill must not leave the world behind. The suite says it is up, then sleeps.
-    tmp = os.path.join(top, "tmp-term")
-    os.makedirs(tmp)
-    ready = os.path.join(top, "ready")
-    with open(os.path.join(scripts, "term.py"), "w") as fh:
-        fh.write(TOY.replace("import os, sys", "import os, sys, time") + SLEEPER)
-    p = subprocess.Popen([sys.executable, os.path.join(scripts, "term.py"), ready], env=child_env(tmp),
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    deadline = time.time() + 30
-    while not os.path.exists(ready) and time.time() < deadline:
-        time.sleep(0.05)
-    want("term: the suite got as far as making its dir", len(left(tmp)), 1)
-    p.send_signal(signal.SIGTERM)
-    p.communicate(timeout=30)
-    n += 1
-    want("term: exit code is 128+SIGTERM", p.returncode, 128 + signal.SIGTERM)
-    want("term: left in TMPDIR", left(tmp), [])
+    if os.name != "nt":
+        tmp = os.path.join(top, "tmp-term")
+        os.makedirs(tmp)
+        ready = os.path.join(top, "ready")
+        with open(os.path.join(scripts, "term.py"), "w") as fh:
+            fh.write(TOY.replace("import os, sys", "import os, sys, time") + SLEEPER)
+        p = subprocess.Popen([sys.executable, os.path.join(scripts, "term.py"), ready], env=child_env(tmp),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 30
+        while not os.path.exists(ready) and time.time() < deadline:
+            time.sleep(0.05)
+        want("term: the suite got as far as making its dir", len(left(tmp)), 1)
+        p.send_signal(signal.SIGTERM)
+        p.communicate(timeout=30)
+        n += 1
+        want("term: exit code is 128+SIGTERM", p.returncode, 128 + signal.SIGTERM)
+        want("term: left in TMPDIR", left(tmp), [])
+    else:
+        print('NOT RUN, NOT ARMED: the SIGTERM case: a Windows child gets no SIGTERM (send_signal there is TerminateProcess, no handler runs)')
 
     # Control: the opt-in switch keeps, so a left-over is something this check can see.
     tmp = os.path.join(top, "tmp-keep")
@@ -189,13 +192,16 @@ with tempfile.TemporaryDirectory(prefix="temp-cleanup-") as top:
     nums = [int(x) for x in r.stdout.split() if x.isdigit()]
     want("bench verdict: every result has checks in it (stderr %r)" % r.stderr.strip()[-120:], (len(nums), all(nums)), (len(temp_tasks), True))
     want("bench verdict: left in TMPDIR", left(tmp), [])
-    tmp = os.path.join(top, "tmp-bench-project")
-    os.makedirs(tmp)
-    r = subprocess.run([sys.executable, os.path.join(HERE, "test_skill_bench_project.py")], env=child_env(tmp),
-                       capture_output=True, text=True, timeout=300)
-    n += 1
-    want("test_skill_bench_project: it passed (else this looked at a failing run)", (r.returncode, r.stdout.strip().splitlines()[-1:]), (0, ["0 failure(s)"]))
-    want("test_skill_bench_project: left in TMPDIR", left(tmp), [])
+    if sys.platform == "linux":
+        tmp = os.path.join(top, "tmp-bench-project")
+        os.makedirs(tmp)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "test_skill_bench_project.py")], env=child_env(tmp),
+                           capture_output=True, text=True, timeout=300)
+        n += 1
+        want("test_skill_bench_project: it passed (else this looked at a failing run)", (r.returncode, r.stdout.strip().splitlines()[-1:]), (0, ["0 failure(s)"]))
+        want("test_skill_bench_project: left in TMPDIR", left(tmp), [])
+    else:
+        print('NOT RUN, NOT ARMED: the test_skill_bench_project case: skill-bench is Linux-only until phase 11 (it exits 77 here)')
 
     # The real suite that kept its worlds: a run that FAILS (its dump holds a file the run cannot reproduce).
     ok, why = sandbox.unshare_ok()

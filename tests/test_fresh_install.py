@@ -392,7 +392,8 @@ def main_world():
     outside = [p for p in logged if not os.path.realpath(p).startswith(w.top + os.sep)]
     check("every path forge logged lies under the world (%d logged)" % len(logged), len(logged) > 0 and not outside,
           "logged %d, outside: %s" % (len(logged), outside[:3]))
-    named = ("config/forge.json", "config/projects/forge.claude.json", "config/mcp-registry.json", "credentials/secrets.json", "config/AGENT-SYSTEM.md")
+    named = tuple(os.path.normpath(s) for s in ("config/forge.json", "config/projects/forge.claude.json", "config/mcp-registry.json",
+                                               "credentials/secrets.json", "config/AGENT-SYSTEM.md"))  # printed with the system's separator
     check("the init output names what it wrote", all(s in out for s in named), "missing %s in: %s" % ([s for s in named if s not in out], tail(out, 30)))
 
     fj = read_json(w.path("config", "forge.json")) or {}
@@ -407,7 +408,8 @@ def main_world():
          {"project": "forge", "project_path": w.root, "servers": [], "writes_tracked_files": False})
     want("the registry is empty", (read_json(w.path("config", "mcp-registry.json")) or {}).get("servers"), {})
     sec = w.path("credentials", "secrets.json")
-    want("credentials/secrets.json is `{}`, mode 600", (read_json(sec), oct(os.stat(sec).st_mode & 0o777) if os.path.exists(sec) else None), ({}, "0o600"))
+    want("credentials/secrets.json is `{}`, the user's alone (0600; a user-only ACL on Windows)",
+         (read_json(sec), os.path.exists(sec) and sysutil.is_private(sec)), ({}, True))
     # Every reader opens credentials/secrets.json (mcp.secrets_file), so init makes no config/secrets.json: a file symlink needs
     # Developer Mode on Windows. Red on master: "FAIL init makes no config/secrets.json -- True, want False" (it linked one).
     want("init makes no config/secrets.json", os.path.lexists(w.path("config", "secrets.json")), False)
@@ -478,11 +480,11 @@ def main_world():
     sl = read_json(os.path.join(w.demo, ".claude", "settings.local.json")) or {}
     deny = (sl.get("permissions") or {}).get("deny") or []
     want("the demo's settings.local.json holds only permissions.deny, of Edit rules under the toy forge",
-         (sorted(sl), sorted(sl.get("permissions") or {}), bool(deny) and all(r.startswith("Edit(//") and w.root in r for r in deny)),
+         (sorted(sl), sorted(sl.get("permissions") or {}), bool(deny) and all(r.startswith("Edit(//") and sysutil.rule_path(w.root) in r for r in deny)),
          (["permissions"], ["deny"], True))
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
-    check("forge new put the project's key in the world's ~/.claude.json", w.demo in keys, "keys: %s" % sorted(keys))
-    check("the add output names the project it wrote", "config/projects/demo.claude.json" in out, tail(out))
+    check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))
+    check("the add output names the project it wrote", os.path.normpath("config/projects/demo.claude.json") in out, tail(out))
 
     # Turning framework on for a project in a fresh install works out of the box without editing plugin_source.
     # Red on 7b560c1: "FAIL forge sync demo with framework: true succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config"
@@ -538,7 +540,7 @@ def controls(w, before):
     checked, missing = hook_check(w.home, demo_sl)
     target = os.path.join(w.home, HINDSIGHT_HOOK)
     print("control (a), hindsight on: %d hook command(s) checked, missing %s" % (checked, sorted({p for _, p in missing})))
-    check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(p == target for _, p in missing),
+    check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
           "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
     with open(fj_path, "w") as fh:
         fh.write(good_fj)
@@ -691,7 +693,7 @@ def kept_world():
     code, out = w.forge("init", "--yes", "--without", "codex")
     check("init over existing data exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
     for rel, text in mine.items():
-        check("init keeps %s" % rel, open(w.path(rel)).read() == text and "kept   %s" % rel in out, "now %r; %s" % (open(w.path(rel)).read(), tail(out, 20)))
+        check("init keeps %s" % rel, open(w.path(rel)).read() == text and "kept   %s" % os.path.normpath(rel) in out, "now %r; %s" % (open(w.path(rel)).read(), tail(out, 20)))
     want("init writes no config/AGENT-SYSTEM.md over a docs/AGENT-SYSTEM.md", os.path.exists(w.path("config", "AGENT-SYSTEM.md")), False)
 
 

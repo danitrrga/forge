@@ -323,7 +323,7 @@ def main():
     tmps.append(tmp)
     root = os.path.join(tmp, "forge")
     os.makedirs(os.path.join(root, "memories"))
-    mem = os.path.join(tmp, "home", ".claude", "projects", root.replace("/", "-"), "memory")
+    mem = os.path.join(tmp, "home", ".claude", "projects", re.sub(r"[\\/:]", "-", root), "memory")  # Claude Code's key of the folder
     os.makedirs(os.path.dirname(mem))
     sandbox.link(os.path.join(root, "memories"), mem)
     rc, out = run(tmp, "--apply")

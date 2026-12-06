@@ -755,7 +755,7 @@ def symlink_cases(tmp):
     os.makedirs(os.path.join(real_dir, "kept"))
     got = raised(lib.replace_symlink, "x", real_dir)
     want("replace_symlink over a real directory", (got[:2], os.path.isdir(os.path.join(real_dir, "kept")), leftovers()),
-         (("raised", "IsADirectoryError"), True, []))
+         (("raised", "PermissionError" if WINDOWS else "IsADirectoryError"), True, []))
     return failures, want.count()
 
 
@@ -819,8 +819,11 @@ def record_cases(tmp):
         # UTF-8 = (('raised', 'UnicodeEncodeError', "'utf-8' codec can't encode character '\\udce9'
         # in position 39: surrogates not allowed"), []), want (None, ['wrote D/caf\\\\udce9.txt'])" -- the file
         # written, and the call raised anyway.
-        want("write_text to a file name that is not UTF-8", logged(lib.write_text, os.path.join(d, "caf\udce9.txt"), "x"),
-             (None, [slashed("wrote D/caf\\udce9.txt")]))
+        if sys.platform == "darwin":  # APFS refuses the name itself: "[Errno 92] Illegal byte sequence", so no write to log
+            NOT_RUN.append("write_text to a file name that is not UTF-8: macOS's file system refuses such a name")
+        else:
+            want("write_text to a file name that is not UTF-8", logged(lib.write_text, os.path.join(d, "caf\udce9.txt"), "x"),
+                 (None, [slashed("wrote D/caf\\udce9.txt")]))
         os.environ.pop("FORGE_WRITE_LOG")
         want("write_text with no log", logged(lib.write_text, p, "e"), (None, []))
     finally:
@@ -971,7 +974,7 @@ def cli_test_cases(tmp):
         # detector 0.3 s -> 50+ s while forge test ran). Under a parent already at nice 19 this proves nothing.
         # `>= 19`: a parent already niced makes `nice -n 19` add past 19, and macOS caps at 20 where Linux caps at 19.
         lib.ROOT = toy("prio", ["test_nice.py", "test_ionice.py"])
-        for name, code in (("test_nice.py", "import os, sys\nsys.exit(0 if os.nice(0) >= 19 else 1)\n"),
+        for name, code in (("test_nice.py", "import os, sys\nsys.exit(0 if os.getpriority(os.PRIO_PROCESS, 0) >= 19 else 1)\n"),
                            ("test_ionice.py", "import os, shutil, subprocess, sys\n"
                             "w = shutil.which('ionice')\n"
                             "sys.exit(0 if not w or 'idle' in subprocess.run([w, '-p', str(os.getpid())], "
