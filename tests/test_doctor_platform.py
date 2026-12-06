@@ -84,7 +84,42 @@ def main():
     for name in EXPECT:
         want("on Linux, row %s runs (control)" % name, levels.get(name, ("missing",))[0], "FAIL")
     want("this host's sysutil.LINUX", sysutil.LINUX, sys.platform.startswith("linux"))
+    hindsight_rows()
     long_paths()
+
+
+def hindsight_rows():
+    """Hindsight stays Linux-only: off Linux its integrations line and a doctor_extra row named after it (the owner's) are SKIPs saying
+    so, and the row's command never runs. Red before (Sonnet's review of 10.4): the integrations line read PASS and the doctor_extra
+    row FAIL, its command run."""
+    marker = os.path.join(TOY, "extra-ran")
+    doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, hindsight=True),
+           "doctor_extra": [["hindsight", ["-c", "open(%r, 'w').close(); raise SystemExit(1)" % marker], "fix it"]]}
+    with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    lib.settings.cache_clear()
+    saved = sysutil.LINUX
+    try:
+        for linux in (False, True):
+            sysutil.LINUX = linux
+            if os.path.exists(marker):
+                os.remove(marker)
+            lines = [r for r in cli.integrations_row() if "hindsight" in r.detail.split(" ", 6)[:6] or r.detail.startswith(cli.NOT_ARMED + "hindsight")]
+            extra = cli.doctor_extra_row()
+            if not linux:
+                want("off Linux, the hindsight integrations line", [(r.level, "Linux-only" in r.detail and r.detail.startswith(cli.NOT_ARMED))
+                                                                      for r in lines], [("SKIP", True)])
+                want("off Linux, the doctor_extra row named hindsight", [(r.level, r.name, "Linux-only" in r.detail) for r in extra],
+                     [("SKIP", "hindsight", True)])
+                want("off Linux, the doctor_extra command never ran", os.path.exists(marker), False)
+            else:
+                want("on Linux, the doctor_extra row named hindsight runs (control)", ([r.level for r in extra], os.path.exists(marker)),
+                     (["FAIL"], True))
+    finally:
+        sysutil.LINUX = saved
+        with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
+            json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
+        lib.settings.cache_clear()
 
 
 def long_paths():

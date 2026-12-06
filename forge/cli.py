@@ -638,6 +638,9 @@ def integrations_row():
         if not on:
             out.append(lib.Result("SKIP", "integrations", "%s%s is off in config/forge.json" % (NOT_ARMED, name)))
             continue
+        if name in LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:
+            out.append(lib.Result("SKIP", "integrations", "%s%s is Linux-only for now, not looked at on %s" % (NOT_ARMED, name, sys.platform)))
+            continue
         need, why = INTEGRATION_NEEDS[name]
         why = why() if callable(why) else why
         problem = need() if need else None
@@ -972,6 +975,9 @@ def doctor_extra_row():
             out.append(lib.Result("FAIL", "doctor_extra", "row %d is not [name, [argv...], fix] -- fix config/forge.json" % i))
             continue
         name, argv, fix = row
+        if name.lower() in LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:  # the user's own check of a Linux-only integration
+            out.append(lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (name, sys.platform)))
+            continue
         r = lib.run(argv, capture=True)
         last = ((r.stdout or r.stderr).strip().splitlines() or [""])[-1].strip()
         out.append(lib.Result("PASS", name, last) if r.returncode == 0 else lib.Result("FAIL", name, "%s -- %s" % (last, fix)))
@@ -1441,6 +1447,11 @@ def cmd_session_start(a):
 # Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
 LINUX_ONLY = {"memory": "Hindsight memory", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
               "profiles": "profiles"}
+
+
+# Integrations the decisions keep on Linux for now: off Linux their integrations line, and a doctor_extra row named after one, are
+# SKIPs saying so (the owner's hindsight row read FAIL on Windows).
+LINUX_ONLY_INTEGRATIONS = ("hindsight", "consent")
 
 
 def linux_only(name):
