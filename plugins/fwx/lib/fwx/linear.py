@@ -11,10 +11,14 @@ never an error and never an edit.
 
 What it will do, and what it refuses (LinearError with a code):
   - touch only issues of its own project (`forbidden`), reading included; a project that has no issue is `not_found`;
-  - add only the labels of data/linear/labels.tsv, `factory` included, and remove only those that table marks
-    removable: never `factory`, `review` or a label that is not ours, because the owner or a rule of the owner sets those;
+  - add only the labels of data/linear/labels.tsv, `factory` included, the tags of the catalogue it was given (`tags`) and
+    one severity (`sev:low` .. `sev:critical`), and remove only those labels.tsv marks removable: never `factory`, `review`,
+    a catalogue tag, a severity or a label that is not ours, because the owner, a rule of the owner or a merged PR set those;
+  - keep one severity per issue, and only raise it: a higher `sev:` replaces the lower one in one update (Linear refuses a
+    second label of the Severity group; seen live, 12.3 T1), a lower or equal one is kept out, never put in its place;
   - only create comments, never edit or delete one; create an issue only with a non-empty Context and Expected;
-  - never create a label: a missing one is `missing_label`, naming it and the table;
+  - create a label only in sync_labels (the Severity group, then its `sev:` children, then plain tags, in the project's
+    team), never edit or delete one; anywhere else a missing label is `missing_label`, naming it;
   - send the key only to api.linear.app, or to 127.0.0.1 (a fake server in a test), and never follow a redirect.
 Label names in and out are the neutral ones of this repository; `cfg` (config.load) maps them to the user's Linear
 through config.label_to_linear and label_from_linear.
@@ -35,6 +39,7 @@ import urllib.parse
 import urllib.request
 
 from fwx import config
+from fwx.core import tags as catalogue
 
 ENDPOINT = "https://api.linear.app/graphql"
 TIMEOUT = 15
@@ -45,6 +50,8 @@ MARK = "<!-- fwx:"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 DATA = os.path.join(ROOT, "data", "linear")
 WAITING = ("needs-owner", "factory-review", "factory-failed")
+GROUP = "Severity"  # the one Linear label group: its children are the `sev:` labels
+SEV = "sev:"
 FIELDS = ("context", "reproduce", "expected", "out_of_scope", "evidence", "origin")
 REQUIRED = ("context", "expected")
 IDENT = re.compile(r"[A-Za-z][A-Za-z0-9]*-[0-9]+\Z")
@@ -57,18 +64,19 @@ ISSUE_FIELDS = ("identifier title description updatedAt state { name type } labe
                 "project { name } assignee { name email } url")
 Q_PROJECT = ("query($name: String!) { projects(filter: { name: { eq: $name } }) "
              "{ nodes { id name teams { nodes { id key } } } } }")
-Q_REF = "query($id: String!) { issue(id: $id) { id identifier project { name } } }"
+Q_REF = "query($id: String!) { issue(id: $id) { id identifier project { name } labels { nodes { name } } } }"
 Q_LIST = ("query($project: String!, $labels: [String!]) { issues(first: %d, filter: { "
           "project: { name: { eq: $project } }, labels: { some: { name: { in: $labels } } } }) { "
           "nodes { %s } pageInfo { hasNextPage } } }" % (PAGE, ISSUE_FIELDS))
 Q_ISSUE = ("query($id: String!) { issue(id: $id) { %s comments(first: %d) { nodes { body createdAt user { name } } "
            "pageInfo { hasNextPage } } } }" % (ISSUE_FIELDS, PAGE))
 Q_LABEL = ("query($name: String!) { issueLabels(first: 50, filter: { name: { eqIgnoreCase: $name } }) "
-           "{ nodes { id name team { id } } } }")
+           "{ nodes { id name isGroup parent { id } team { id } } } }")
 Q_BY_ID = "query($id: String!) { issue(id: $id) { identifier url } }"
 M_COMMENT = "mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }"
 M_UPDATE = "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }"
 M_CREATE = "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id identifier url } } }"
+M_LABEL = "mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { issueLabel { id } } }"
 
 
 class LinearError(Exception):
@@ -102,6 +110,13 @@ def label_table():
     if not table:
         raise LinearError("%s has no labels" % path, "usage")
     return table
+
+
+def severity(name):
+    """The rank of a `sev:` label (0 low .. 3 critical), or None for any other name."""
+    if name.startswith(SEV) and name[len(SEV):] in catalogue.SEVERITIES:
+        return catalogue.rank(name[len(SEV):])
+    return None
 
 
 def _template(name):
@@ -146,7 +161,7 @@ class Client:
     """One Linear project, one configuration. `sleep` and `warn` are injectable for tests; `endpoint` other than
     Linear's must be on 127.0.0.1."""
 
-    def __init__(self, api_key, project, cfg=None, endpoint=ENDPOINT, timeout=TIMEOUT, sleep=time.sleep, warn=None):
+    def __init__(self, api_key, project, cfg=None, endpoint=ENDPOINT, timeout=TIMEOUT, sleep=time.sleep, warn=None, tags=()):
         if not api_key or not project:
             raise LinearError("a Linear client needs an API key and a project name", "usage")
         u = urllib.parse.urlparse(endpoint)
@@ -161,6 +176,7 @@ class Client:
         self._opener = urllib.request.build_opener(proxy, _NoRedirect)
         self._project = None
         self._labels = {}
+        self.tags = frozenset(tags)
 
     # -- transport
     def _post(self, body):
@@ -241,19 +257,28 @@ class Client:
         self._mine(node)
         return node
 
+    def _find_label(self, linear_name):
+        """The label node of that Linear name in this project's team, else the workspace's; None when there is none."""
+        nodes = _dig(self._gql(Q_LABEL, {"name": linear_name}), "issueLabels", "nodes")
+        team = self.project()["team"]["id"]
+        mine = [n for n in nodes if (n.get("team") or {}).get("id") == team] or [n for n in nodes if not n.get("team")]
+        return mine[0] if mine else None
+
     def _label_id(self, name):
         if name not in self._labels:
             linear_name = config.label_to_linear(self.cfg, name)
-            nodes = _dig(self._gql(Q_LABEL, {"name": linear_name}), "issueLabels", "nodes")
-            team = self.project()["team"]["id"]
-            mine = [n for n in nodes if (n.get("team") or {}).get("id") == team] or [n for n in nodes if not n.get("team")]
-            if not mine:
-                raise LinearError("Linear has no label %r%s in this team; create it there (this client never creates "
-                                  "labels). The labels it may use are listed in data/linear/labels.tsv"
+            node = self._find_label(linear_name)
+            if node is None:
+                raise LinearError("Linear has no label %r%s in this team; `fwx tags sync --apply` creates a catalogue tag or "
+                                  "a severity, the owner the others (the labels this client may use: data/linear/labels.tsv, "
+                                  "the catalogue's tags and the severities)"
                                   % (linear_name, "" if linear_name == name else " (the neutral name %r)" % name),
                                   "missing_label")
-            self._labels[name] = mine[0]["id"]
+            self._labels[name] = node["id"]
         return self._labels[name]
+
+    def _ours(self, name, table):
+        return name in table or name in self.tags or severity(name) is not None
 
     # -- reading
     def _shape(self, node):
@@ -321,30 +346,80 @@ class Client:
         return {"id": cid, "created": True}
 
     def label(self, ident, add, remove):
-        """Add and remove neutral labels on an issue of this project. Adds only the labels of the table (`factory`
-        included), removes only those it marks removable; the rest is refused before any request."""
+        """Add and remove neutral labels on an issue of this project. Adds the labels of the table (`factory` included),
+        the catalogue's tags and one severity; removes only those the table marks removable; the rest is refused before
+        any request. A severity at or below the issue's is kept out (`kept` names the one the issue keeps); a higher one
+        takes the lower one's place in the same update."""
         table = label_table()
         for n in add:
-            if n not in table:
-                raise LinearError("label %r is not one of ours (data/linear/labels.tsv): not added" % n, "forbidden")
+            if not self._ours(n, table):
+                raise LinearError("label %r is not one of ours (data/linear/labels.tsv, the catalogue's tags, sev:low.."
+                                  "sev:critical): not added" % n, "forbidden")
         for n in remove:
             if n not in table:
-                raise LinearError("label %r is not one of ours (data/linear/labels.tsv): not removed" % n, "forbidden")
+                why = "a severity only goes up" if severity(n) is not None else (
+                    "a catalogue tag stays on its issue" if n in self.tags else "it is not one of ours (data/linear/labels.tsv)")
+                raise LinearError("label %r: %s; not removed" % (n, why), "forbidden")
             if not table[n]["removable"]:
                 raise LinearError("label %r is set by the owner or a rule of the owner; this client never removes it" % n,
                                   "forbidden")
+        sevs = [n for n in add if severity(n) is not None]
+        if len(sevs) > 1:
+            raise LinearError("one severity per issue, not %s" % sevs, "usage")
         if set(add) & set(remove):
             raise LinearError("label(s) %s both added and removed" % sorted(set(add) & set(remove)), "usage")
         if not add and not remove:
-            return {"added": [], "removed": []}
+            return {"added": [], "removed": [], "kept": []}
         ref = self._ref(ident)
+        add, remove, kept = list(add), list(remove), []
+        if sevs:
+            have = [n for n in (config.label_from_linear(self.cfg, l["name"]) for l in _dig(ref, "labels", "nodes"))
+                    if severity(n) is not None]
+            if any(severity(h) >= severity(sevs[0]) for h in have):
+                add.remove(sevs[0])
+                kept = [max(have, key=severity)]
+            else:
+                remove += have
+        if not add and not remove:
+            return {"added": [], "removed": [], "kept": kept}
         change = {}
         if add:
             change["addedLabelIds"] = [self._label_id(n) for n in add]
         if remove:
             change["removedLabelIds"] = [self._label_id(n) for n in remove]
         self._gql(M_UPDATE, {"id": ref["id"], "input": change})
-        return {"added": list(add), "removed": list(remove)}
+        return {"added": add, "removed": remove, "kept": kept}
+
+    def sync_labels(self, names, apply=False):
+        """Which of the neutral `names` (catalogue tags and `sev:` labels) Linear lacks in this project's team or the
+        workspace, and with `apply` create them: the Severity group first when a `sev:` label is asked for, its children
+        under it, the rest as plain labels of the team. Never edits or deletes one; a replay converges (a create carries
+        an id derived from team and name). {looked, missing, created}, the group listed as `Severity`."""
+        for n in names:
+            if severity(n) is None and not catalogue.NAME.match(n):
+                raise LinearError("%r is neither a catalogue tag (area:.., surface:..) nor a severity (sev:low..sev:critical)"
+                                  % (n,), "usage")
+        team = self.project()["team"]["id"]
+        sevs = sorted((n for n in names if severity(n) is not None), key=severity)
+        want = ([GROUP] if sevs else []) + [n for n in names if severity(n) is None] + sevs
+        found = {n: self._find_label(n if n == GROUP else config.label_to_linear(self.cfg, n)) for n in want}
+        missing = [n for n in want if found[n] is None]
+        created = []
+        for n in missing if apply else ():
+            linear_name = n if n == GROUP else config.label_to_linear(self.cfg, n)
+            data = {"id": comment_id("label", team, linear_name), "name": linear_name, "teamId": team}
+            if n == GROUP:
+                data["isGroup"] = True
+            elif severity(n) is not None:
+                data["parentId"] = found[GROUP]["id"]
+            try:
+                found[n] = _dig(self._gql(M_LABEL, {"input": data}), "issueLabelCreate", "issueLabel")
+            except LinearError as e:
+                if e.code != "conflict":
+                    raise LinearError("%s (created before this: %s)" % (e, ", ".join(created) or "none"), e.code)
+                found[n] = {"id": data["id"]}
+            created.append(n)
+        return {"looked": len(want), "missing": missing, "created": created}
 
     def _render(self, tpl, item):
         if not isinstance(item, dict):
