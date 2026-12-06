@@ -70,8 +70,14 @@ import sandbox  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from forge import sysutil  # noqa: E402
+import privmode  # noqa: E402
 
 WINDOWS = os.name == "nt"
+
+
+def claude_key(path):
+    """A project's key in ~/.claude.json: its real path with forward slashes, the form Claude Code writes (forge/mcp.py project_key)."""
+    return os.path.realpath(path).replace("\\", "/")
 
 
 def is_root():
@@ -312,7 +318,7 @@ def forge_umask_022(w, *args):
 def a_generic_created(w):
     bad = []
     fj_path = w.path("config", "forge.json")
-    os.chmod(fj_path, 0o600)  # written with mode="keep": a write at the umask default turned it 0644
+    privmode.narrow(fj_path)  # written with mode="keep": a write at the umask default turned it 0644
     before = w.snapshot()
     code, out = forge_umask_022(w, "new", "demo", "--stack", "generic", "--apply")
     target = w.project("demo")
@@ -360,8 +366,8 @@ def a_generic_created(w):
     want = {"project": "demo", "project_path": os.path.realpath(target), "writes_tracked_files": False, "servers": []}
     if got != want or "framework" in pf:
         bad.append("project file %s, want %s with no framework key" % (got, want))
-    if stat.S_IMODE(os.stat(fj_path).st_mode) != 0o600:
-        bad.append("config/forge.json is %o after forge new, was 600" % stat.S_IMODE(os.stat(fj_path).st_mode))
+    if not privmode.is_private(fj_path):
+        bad.append("config/forge.json is %s after forge new, was private" % privmode.desc(fj_path))
     fj = read_json(fj_path) or {}
     if (fj.get("skill_keep") or {}).get("extras", {}).get("demo.claude.json") != []:
         bad.append("no skill_keep.extras row for demo.claude.json in forge.json")
@@ -371,7 +377,7 @@ def a_generic_created(w):
     if fj != orig:
         bad.append("forge.json changed beyond the extras row")
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
-    if os.path.realpath(target) not in keys:
+    if claude_key(target) not in keys:
         bad.append("forge sync --apply demo did not run: no key for the project in the world's ~/.claude.json")
     return bad
 
@@ -800,7 +806,7 @@ def a_account_server(w):
     pf = read_json(w.path("config", "projects", "demo.claude.json")) or {}
     if pf.get("servers") != list(want):
         bad.append("the project's servers are %s, want %s" % (pf.get("servers"), list(want)))
-    held = ((read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {}).get(os.path.realpath(w.project("demo"))) or {}).get("mcpServers", {})
+    held = ((read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {}).get(claude_key(w.project("demo"))) or {}).get("mcpServers", {})
     if set(held) != set(want):
         bad.append("forge sync did not give the project its servers: ~/.claude.json holds %s" % sorted(held))
     return bad
@@ -832,7 +838,7 @@ def a_account_server_rollback(w):
     """The registry is written before the project file; when a later step fails (the world's forge.json write is made to) the registry,
     the project file, the folder and forge.json are as they were, the registry's mode included. Exit 1.
     Control: with the restore at the umask default this was `left behind: .../config/mcp-registry.json` (0600 came back 0644)."""
-    os.chmod(w.path("config", "mcp-registry.json"), 0o600)  # not the umask default under umask 022, so a restore that drops the mode shows
+    privmode.narrow(w.path("config", "mcp-registry.json"))  # not the umask default under umask 022, so a restore that drops the mode shows
     before = w.snapshot()
     code, out = forge_umask_022(w, "new", "demo", "--stack", "generic", "--account-server", "notion", "--apply")
     bad = []
@@ -840,6 +846,8 @@ def a_account_server_rollback(w):
         bad.append("the injected failure did not stop the run: exit %d: %s" % (code, tail(out)))
     if w.snapshot() != before or os.path.lexists(w.project("demo")):
         bad.append("left behind: %s" % ", ".join(os.path.join(w.top, p) for p in left_behind(before, w.snapshot())[:6]))
+    if not privmode.is_private(w.path("config", "mcp-registry.json")):  # Windows' snapshot holds no mode: the ACL is asked
+        bad.append("config/mcp-registry.json put back %s, was private" % privmode.desc(w.path("config", "mcp-registry.json")))
     return bad
 
 
@@ -1509,7 +1517,7 @@ CONTROLS = [
      [FAIL_AFTER_REGISTRY, (NEW, 'lib.write_text(path, rest[0], mode="keep")', "lib.write_text(path, rest[0])")], "mcp-registry.json"),
     ("forge.json written at the umask default", a_generic_created,
      [(NEW, 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n", mode="keep")', 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n")')],
-     "config/forge.json is 644 after forge new"),
+     "after forge new, was private"),
     ("the registry not put back", a_account_server_rollback, [FAIL_AFTER_REGISTRY, (NEW, 'undo.append(("restore", REGISTRY, account.text, saved))', "pass")], "left behind: "),
     ("a registry entry with another URL replaced", a_account_server_existing, [(ACCOUNTS, 'if current is not None and current.get("url") != row["url"]:', "if False:")],
      "a registry entry with another url"),
