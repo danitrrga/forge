@@ -422,6 +422,10 @@ SDDL = [
     ("D:P(A;;FA;;;%s)" % U, False),
     ("O:%sD:" % U, False),
     ("O:%sD:NO_ACCESS_CONTROL" % U, False),
+    # Not protected: the folder's ACEs flow in later, so the file is not the user's alone (Neon's review of 10.4). Red before:
+    # "_sddl_private('O:...D:(A;;FA;;;...)'): got True, want False" and the same for D:AI(...ID...).
+    ("O:%sD:(A;;FA;;;%s)" % (U, U), False),
+    ("O:%sD:AI(A;ID;FA;;;%s)" % (U, U), False),
 ]
 
 

@@ -490,6 +490,10 @@ def _sddl_private(sddl, user, sid=lambda t: t):
     i = sddl.find("D:")
     if not owner or sid(owner.group(1)) != user or i < 0:
         return False
+    # The DACL's flags come before its first ACE; without P (protected) the parent's ACEs are inherited later.
+    flags = re.match(r"[A-Z_]*", sddl[i + 2:]).group(0)
+    if "P" not in flags.replace("NO_ACCESS_CONTROL", ""):
+        return False
     aces = [a.split(";") for a in _sddl_aces(sddl[i + 2:])]
     allows = [a for a in aces if a[0] not in ("D", "OD", "XD")]
     return bool(allows) and all(len(a) > 5 and sid(a[5]) == user for a in allows)
