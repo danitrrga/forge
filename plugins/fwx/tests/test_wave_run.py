@@ -1814,8 +1814,6 @@ MUTANTS = [
 
 
 if __name__ == "__main__":
-    if not os.path.isdir("/proc"):
-        s.not_run("no /proc: cleanup cannot tell a live agent from a stale lock")
     try:
         # Unmutated cases run sequentially first (case_alive patches os.kill and case_settings_mode sets os.umask);
         # mutant controls use isolated temp trees and worlds, so they run in a bounded thread pool and report in MUTANTS order.

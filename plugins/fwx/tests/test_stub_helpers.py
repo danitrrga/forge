@@ -36,8 +36,9 @@ os.environ["PATH"] = path
 try:
     try:
         prog = sysutil.program("orca") if hasattr(sysutil, "program") else "orca"
-        r = subprocess.run([prog, "a b", "c"], capture_output=True, text=True, env=env)
-        s.eq("fwx's way of starting orca runs the stub, arguments whole: (exit, stdout)", (r.returncode, r.stdout.strip()), (3, "stub orca a b c"))
+        r = subprocess.run([prog, "a b", "c&d"], capture_output=True, text=True, env=env)
+        s.eq("fwx's way of starting orca runs the stub, arguments whole (a space, an &): (exit, stdout)", (r.returncode, r.stdout.strip()),
+             (3, "stub orca a b c&d"))
     except OSError as e:
         s.ok("fwx's way of starting orca runs the stub: %s" % e, False)
 finally:
@@ -55,6 +56,21 @@ if hasattr(helpers, "link_tool"):
     s.eq("link_tool of a tool that is not installed: None", helpers.link_tool(t, "no-such-tool-xyz"), None)
 else:
     s.ok("helpers.link_tool exists", False)
+
+# sysutil.program never names a .bat or .cmd: cmd.exe would parse the arguments (an `&` in a branch name runs a command). Seen red on
+# Windows 11 with program() returning shutil.which's answer:
+#   FAIL: sysutil.program does not resolve a .cmd shim: got '...\\fwx-cmd-...\\tool.CMD', want 'tool'
+if sysutil.WINDOWS:
+    c = helpers.mkdtemp("fwx-cmd-")
+    helpers.write(c, "tool.cmd", "@echo off\r\necho %*\r\n")
+    old = os.environ["PATH"]
+    os.environ["PATH"] = c + os.pathsep + old
+    try:
+        s.eq("sysutil.program does not resolve a .cmd shim", sysutil.program("tool"), "tool")
+    finally:
+        os.environ["PATH"] = old
+else:
+    helpers.not_run_case("sysutil.program and a .cmd shim", "POSIX runs a program by name, no cmd.exe between")
 
 helpers.cleanup()
 s.done()

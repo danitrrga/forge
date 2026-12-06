@@ -44,9 +44,7 @@ import helpers  # noqa: E402
 ROOT = helpers.ROOT
 PY = sys.executable
 
-s = helpers.Suite()
-if not os.path.isdir("/proc"):
-    s.not_run("no /proc: cleanup cannot check process liveness")
+s = helpers.Suite()  # no /proc gate: cleanup reads a pid's liveness through fwx.sysutil without it (10.6 T3)
 
 
 def make_stub_orca():
