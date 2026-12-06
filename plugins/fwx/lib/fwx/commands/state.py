@@ -44,7 +44,7 @@ def _unresolved(r):
 
 
 def _bound_to(r, bound):
-    return bool(bound and bound["phase_dir"]) and os.path.join(os.path.dirname(r["plan_root"]), bound["phase_dir"]) == r["phase_dir"]
+    return bool(bound and bound["phase_dir"]) and os.path.normpath(os.path.join(os.path.dirname(r["plan_root"]), bound["phase_dir"])) == r["phase_dir"]
 
 
 def part_repos(r):

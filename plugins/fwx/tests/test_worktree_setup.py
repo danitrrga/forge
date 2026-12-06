@@ -455,6 +455,8 @@ def case_interrupted(R, S):
       FAIL: interrupted by SIGTERM: no process is left (pid N)
     """
     import signal
+    if os.name == "nt":
+        return helpers.not_run_case("a setup cut by SIGTERM or SIGHUP", "Windows has no SIGHUP and its SIGTERM runs no handler")
     for sig in (signal.SIGTERM, signal.SIGHUP):
         name = signal.Signals(sig).name
         pidfile = os.path.join(helpers.mkdtemp("fwx-pids-"), "s.pid")

@@ -93,7 +93,7 @@ WAIVER = re.compile(r"^[-*\s]*none:\s*[^:\s][^:]*:\s*\S", re.I)  # `none: <scree
 
 def _absolute(m, folder):
     """A relative path joined to the folder; a URL (`http://`, `file://`) or an absolute path as it is."""
-    return m.group(0) if "://" in m.group(0) or os.path.isabs(m.group(0)) else os.path.join(folder, m.group(0))
+    return m.group(0) if "://" in m.group(0) or os.path.isabs(m.group(0)) else os.path.normpath(os.path.join(folder, m.group(0)))
 
 
 def approved_ui(context):

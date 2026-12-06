@@ -156,7 +156,7 @@ def mk(*parts):
 
 
 def rel(p, base):
-    return os.path.relpath(str(p), base)
+    return os.path.relpath(str(p), base).replace(os.sep, "/")  # the session file stores it with / on every OS
 
 
 # ---- plan_root: against the main checkout -------------------------------------------------------------------------

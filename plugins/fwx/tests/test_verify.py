@@ -528,47 +528,50 @@ def _pid_dead(pid):
         return True
 
 
-gpid = None
-sig_child = subprocess.Popen([sys.executable, "-c", sig_runner], env=helpers.clean_env(),
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-try:
-    deadline = time.monotonic() + 10.0 * helpers.time_scale()
-    while time.monotonic() < deadline and not os.path.exists(pid_file) and sig_child.poll() is None:
-        time.sleep(0.05)
-    if os.path.exists(pid_file):
-        text = open(pid_file, encoding="utf-8").read().strip()
-        if text.isdigit():
-            gpid = int(text)
-    s.ok("interrupted run_check: grandchild pid recorded", gpid is not None and not _pid_dead(gpid),
-         "gpid=%r poll=%r" % (gpid, sig_child.poll()))
-    sig_child.send_signal(signal.SIGINT)
+if os.name == "nt":  # SIGINT to a child and a grandchild's pid from Git's bash ($! is an MSYS pid) are POSIX's
+    helpers.not_run_case("interrupted run_check", "Windows sends no SIGINT to a child process (spawn_group's job ends the tree: test_spawn_cleanup)")
+else:
+    gpid = None
+    sig_child = subprocess.Popen([sys.executable, "-c", sig_runner], env=helpers.clean_env(),
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        sig_child.wait(timeout=5.0 * helpers.time_scale())
-    except subprocess.TimeoutExpired:
-        helpers.deliberate_kill("test_verify sigint child timeout")
-        sig_child.kill()
-        sig_child.wait()
-    dead = False
-    if gpid is not None:
-        end = time.monotonic() + 2.0 * helpers.time_scale()
-        while time.monotonic() < end:
-            if _pid_dead(gpid):
-                dead = True
-                break
+        deadline = time.monotonic() + 10.0 * helpers.time_scale()
+        while time.monotonic() < deadline and not os.path.exists(pid_file) and sig_child.poll() is None:
             time.sleep(0.05)
-    s.ok("interrupted run_check: grandchild dies with the process group within 2 s", dead,
-         "grandchild pid %r still alive after SIGINT" % (gpid,))
-finally:
-    if gpid is not None and not _pid_dead(gpid):
+        if os.path.exists(pid_file):
+            text = open(pid_file, encoding="utf-8").read().strip()
+            if text.isdigit():
+                gpid = int(text)
+        s.ok("interrupted run_check: grandchild pid recorded", gpid is not None and not _pid_dead(gpid),
+             "gpid=%r poll=%r" % (gpid, sig_child.poll()))
+        sig_child.send_signal(signal.SIGINT)
         try:
-            helpers.deliberate_kill("test_verify sigint grandchild cleanup")
-            os.kill(gpid, signal.SIGKILL)
-        except OSError:
-            pass
-    if sig_child.poll() is None:
-        helpers.deliberate_kill("test_verify sigint child cleanup")
-        sig_child.kill()
-        sig_child.wait()
+            sig_child.wait(timeout=5.0 * helpers.time_scale())
+        except subprocess.TimeoutExpired:
+            helpers.deliberate_kill("test_verify sigint child timeout")
+            sig_child.kill()
+            sig_child.wait()
+        dead = False
+        if gpid is not None:
+            end = time.monotonic() + 2.0 * helpers.time_scale()
+            while time.monotonic() < end:
+                if _pid_dead(gpid):
+                    dead = True
+                    break
+                time.sleep(0.05)
+        s.ok("interrupted run_check: grandchild dies with the process group within 2 s", dead,
+             "grandchild pid %r still alive after SIGINT" % (gpid,))
+    finally:
+        if gpid is not None and not _pid_dead(gpid):
+            try:
+                helpers.deliberate_kill("test_verify sigint grandchild cleanup")
+                os.kill(gpid, signal.SIGKILL)
+            except OSError:
+                pass
+        if sig_child.poll() is None:
+            helpers.deliberate_kill("test_verify sigint child cleanup")
+            sig_child.kill()
+            sig_child.wait()
 
 # ---- the comment on the PR, through a fake gh ------------------------------------------------------------------------
 

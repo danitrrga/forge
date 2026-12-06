@@ -148,8 +148,8 @@ def mkdtemp_nogit(prefix="fwx-nogit-"):
     temp root is inside a work tree the dir is made under /tmp, and GIT_CEILING_DIRECTORIES names the dir itself, in this
     process and in clean_env(), so git cannot climb into a repository even if one is above /tmp."""
     base = tempfile.gettempdir()
-    if _in_work_tree(base):
-        base = "/tmp"
+    if _in_work_tree(base):  # Windows has no /tmp: the account's own temp folder, which TMPDIR does not name
+        base = "/tmp" if not WINDOWS else os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Temp")
     d = os.path.realpath(tempfile.mkdtemp(prefix=prefix, dir=base))
     with _made_lock:
         _made.append(d)
