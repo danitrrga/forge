@@ -80,6 +80,7 @@ def is_root():
 BASE = "2ffe5bf"  # master before this unit: the registration side is compared with its forge/cli.py
 HEAD_182 = "68576e8"  # the head of pull request 182: its forge/new.py holds the generic .gitignore text this unit moved into a file
 failures, notrun, n_checks = [], [], [0]
+off_os = []  # cases this system cannot arm (WINDOWS_CANNOT): NOT RUN lines that, unlike notrun, leave the exit code alone
 
 
 def check(label, ok, detail=""):
@@ -195,6 +196,16 @@ class World:
 
     def slow_env(self, secs):
         """The environment with a `git` in front that sleeps `secs` seconds on `init` and otherwise is the real git."""
+        if WINDOWS:  # CreateProcess finds only git.exe on PATH, never a stand-in script: the world's git_init sleeps instead
+            new = self.path("forge", "new.py")
+            with open(new, encoding="utf-8") as fh:
+                text = fh.read()
+            anchor = "def git_init(folder):\n"
+            if anchor not in text:
+                raise AssertionError("slow_env: %r not in the world's forge/new.py" % anchor)
+            with open(new, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text.replace(anchor, anchor + "    time.sleep(%s)\n" % secs, 1))
+            return self.env
         d = os.path.join(self.top, "slowbin")
         os.makedirs(d, exist_ok=True)
         real = shutil.which("git")
@@ -239,9 +250,12 @@ def changed(before, after):
 
 
 def fake_git(top):
-    """A PATH of only a `git` that fails, and python3 (order 10 of ORDERS.md: no system dirs behind it)."""
+    """A PATH of only a `git` that fails, and python3 (order 10 of ORDERS.md: no system dirs behind it). Windows runs no stand-in
+    script as `git` (CreateProcess finds only git.exe), so there the PATH holds no git at all: `git init` fails the same way."""
     d = os.path.join(top, "fakebin")
     os.makedirs(d)
+    if WINDOWS:
+        return d
     with open(os.path.join(d, "git"), "w") as fh:
         fh.write("#!/bin/sh\necho 'fake git: refused' >&2\nexit 1\n")
     os.chmod(os.path.join(d, "git"), 0o755)
@@ -518,12 +532,16 @@ def a_forge_json_fails(w):
         fh.write("n\n")
     before = w.snapshot()
     cfg = w.path("config")
-    held = stat.S_IMODE(os.stat(cfg).st_mode)  # put back as it was: a hardcoded 0o755 failed under umask 077, where the folder is 0700
-    os.chmod(cfg, 0o555)
-    try:
-        code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
-    finally:
-        os.chmod(cfg, held)
+    if WINDOWS:  # a read-only folder does not stop its owner there; a rename onto a file another process holds open is refused
+        with open(os.path.join(cfg, "forge.json"), "rb"):
+            code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
+    else:
+        held = stat.S_IMODE(os.stat(cfg).st_mode)  # put back as it was: a hardcoded 0o755 failed under umask 077, where the folder is 0700
+        os.chmod(cfg, 0o555)
+        try:
+            code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
+        finally:
+            os.chmod(cfg, held)
     if code != 1 or "forge.json" not in out:
         bad.append("forge.json not writable: exit %d, want 1 naming forge.json: %s" % (code, tail(out)))
     after = w.snapshot()
@@ -1500,11 +1518,8 @@ CONTROLS = [
 
 # What a Windows process cannot make: a `git` that is a shell script (CreateProcess runs only a .exe), a folder that refuses a write
 # to its owner (a mode 555 is no lock there).
-NEEDS_SH = {a_git_fails: "needs a stand-in `git` that is a shell script, which Windows cannot run as a program",
-            a_two_same_name: "needs a `git init` slowed by a shell script, which Windows cannot run as a program",
-            a_two_names: "needs a `git init` slowed by a shell script, which Windows cannot run as a program",
-            a_signals: "needs a `git init` slowed by a shell script, which Windows cannot run as a program",
-            a_forge_json_fails: "a read-only folder (mode 555) does not stop its owner on Windows"}
+# What Windows cannot arm: printed NOT RUN with why, without making the file exit 77 (the rest of the file runs there).
+WINDOWS_CANNOT = {a_signals: "SIGTERM and SIGINT reach no handler of a Windows child (send_signal there is TerminateProcess)"}
 
 
 def main():
@@ -1554,8 +1569,8 @@ def main():
              ("--worktree-guard", a_worktree_guard, {}), ("--no-baseline", a_no_baseline, {}), ("--no-baseline, a row exists", a_no_baseline_existing_row, {}), ("--no-git", a_no_git, {}),
              ("the flags of making", a_parity_flags_by_mode, {})]
     for label, fn, kw in plain:
-        if WINDOWS and fn in NEEDS_SH:
-            notrun.append("%s: %s" % (label, NEEDS_SH[fn]))
+        if WINDOWS and fn in WINDOWS_CANNOT:
+            off_os.append("%s: %s" % (label, WINDOWS_CANNOT[fn]))
             continue
         w = World("a", **kw)
         try:
@@ -1591,8 +1606,8 @@ def main():
         print("control %-45s -> %s" % ("one more key in the project file", (got[0] if got else "NOT SEEN FAILING")[:110]))
         cw.close()
     for label, fn, mutate, needle in CONTROLS:
-        if WINDOWS and fn in NEEDS_SH:
-            notrun.append("control '%s': %s" % (label, NEEDS_SH[fn]))
+        if WINDOWS and fn in WINDOWS_CANNOT:
+            off_os.append("control '%s': %s" % (label, WINDOWS_CANNOT[fn]))
             continue
         if fn is a_forge_json_fails and is_root():
             notrun.append("control '%s': a read-only folder does not stop root" % label)
@@ -1604,6 +1619,8 @@ def main():
         print("control %-45s -> %s" % (label, (shown[0] if shown else "NOT SEEN FAILING")[:110]))
         cw.close()
     sandbox.cleanup()
+    for n in off_os:
+        print("NOT RUN on this system: %s" % n)
     if failures:
         for n in notrun:
             print("NOT RUN: %s" % n)

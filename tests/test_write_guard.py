@@ -85,13 +85,15 @@ import subprocess
 import sys
 import tempfile
 
-if sys.platform != "linux":
-    print("NOT RUN, NOT ARMED: this suite runs every case under `unshare -rmn` (Linux network and mount namespaces), which this OS has not got; it did not run")
-    sys.exit(77)
-
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 from sandbox import FORGE, git, tail  # noqa: E402
+
+# Linux runs every case in a namespace (`unshare`). Elsewhere the cases that need tmpfs mounts over real trees print NOT RUN with why,
+# and the others run as plain processes, the tripwire on the real checkouts still after them.
+NAMESPACES = sys.platform == "linux"
+not_run = []
+sandbox.need_symlinks()  # the HOME's skill mirror is links
 
 NAME = "guard-probe"
 # `forge new` makes the probe project: it needs only the engine files and the fixtures (its stacks are examples/stacks).
@@ -191,7 +193,7 @@ def main():
             f.write("# %s\n" % name)
     os.makedirs(os.path.join(home, ".claude", "skills"))
     for d in sorted(glob.glob(os.path.join(copy, "skills", "*", ""))):  # the mirror relink_skills.py keeps
-        os.symlink(d.rstrip("/"), os.path.join(home, ".claude", "skills", os.path.basename(d.rstrip("/"))))
+        sandbox.link(d.rstrip(os.sep), os.path.join(home, ".claude", "skills", os.path.basename(d.rstrip(os.sep))))
     sandbox.make_skill(os.path.join(home, ".claude", "skills"), "omarchy")  # standalone there, not in forge
     os.makedirs(os.path.join(other, "bin"))
     open(os.path.join(other, "bin", "forge"), "w").close()
@@ -200,7 +202,7 @@ def main():
     env = sandbox.bare_env(home, tmp, stub)  # no bytecode written into the copy either
 
     def run(script, *args):
-        r = subprocess.run(["unshare", "-rn", sys.executable, os.path.join(copy, script)] + list(args),
+        r = subprocess.run((["unshare", "-rn"] if NAMESPACES else []) + [sys.executable, os.path.join(copy, script)] + list(args),
                            cwd=copy, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
         return r.returncode, r.stdout
 
@@ -244,94 +246,97 @@ def main():
                 label, rc, code, "said why" if msg in out else "no refusal message", moved[:8],
                 tail(out)))
 
-    ok, detail = sandbox.unshare_ok()
+    ok, detail = sandbox.unshare_ok() if NAMESPACES else (True, "")
     if not ok:
         print("FAIL no empty network namespace (unshare -rn): %s" % detail)
         sandbox.cleanup(True)
         sys.exit(1)
 
-    # The incident itself: a copy whose projects name the real projects, run with HOME set to a
-    # scratch dir that names no installed checkout. The real project trees are covered by tmpfs
-    # mounts inside the namespace, so even with the guard gone nothing reaches the disk.
-    real = []
-    for p in sorted(glob.glob(os.path.join(incident, "config", "projects", "*.claude.json"))):
-        with open(p, encoding="utf-8") as f:
-            pp = json.load(f).get("project_path")
-        if pp:
-            real.append(os.path.realpath(pp))
-    tops = sorted(t for t in set(real) if not any(t.startswith(o + os.sep) for o in real))
-    unsafe = [t for t in tops if t == "/" or not os.path.isabs(t)
-              or any(k == t or k.startswith(t + os.sep) for k in keep)]
-    ihome = os.path.join(tmp, "incident", "home")
-    os.makedirs(ihome)
-
-    def covered(real_home):
-        return namespace({"tops": tops, "projects": real, "real_home": real_home, "cwd": incident,
-                          "env": dict(env, HOME=ihome), "cmd": [sys.executable, os.path.join(incident, "scripts", "sync",
-                                                                                             "sync_system_doc.py"), "--apply"]})
-
-    if unsafe or not tops:
-        failures.append("the incident case cannot cover the real project trees safely: tops %s, unsafe %s" % (tops, unsafe))
+    if not NAMESPACES:
+        not_run.append("the incident copy, the toy-HOME sibling copy, its separate-world control and a corrupt real settings.json: each needs tmpfs mounts over real trees in a namespace (unshare -rmn)")
     else:
-        got = covered(False)
-        msg = "forge: HOME is a sandbox (%s) but projects point outside it (" % ihome
-        if got["moved"] != [] or msg not in got["out"] or "-- nothing written" not in got["out"]:
-            failures.append("the incident (a copy with the real projects, HOME a scratch dir): exit %s, wrote %s: %s"
-                            % (got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
-        got = covered(True)  # the namespace's own home, empty: a fresh machine, which may write
-        if not got["moved"]:
-            failures.append("control: the incident copy with a real, empty HOME wrote nothing: %s"
-                            % tail(got["out"]))
+        # The incident itself: a copy whose projects name the real projects, run with HOME set to a
+        # scratch dir that names no installed checkout. The real project trees are covered by tmpfs
+        # mounts inside the namespace, so even with the guard gone nothing reaches the disk.
+        real = []
+        for p in sorted(glob.glob(os.path.join(incident, "config", "projects", "*.claude.json"))):
+            with open(p, encoding="utf-8") as f:
+                pp = json.load(f).get("project_path")
+            if pp:
+                real.append(os.path.realpath(pp))
+        tops = sorted(t for t in set(real) if not any(t.startswith(o + os.sep) for o in real))
+        unsafe = [t for t in tops if t == "/" or not os.path.isabs(t)
+                  or any(k == t or k.startswith(t + os.sep) for k in keep)]
+        ihome = os.path.join(tmp, "incident", "home")
+        os.makedirs(ihome)
 
-    # Toy-HOME sandbox escape: a copy sitting beside the real installed checkout (so its world
-    # contains both the real installed checkout and the real projects) with HOME set to an empty
-    # scratch dir. Every project in the copy lies inside its world, so the projects-outside check
-    # does not fire; may_write() must also read the uid's real home and refuse a world that holds
-    # the installed checkout. A separate temp dir holds the fake real world so `copy` under `tmp`
-    # does not contain `h6_installed` and stays a clean positive control.
-    h6_real = sandbox.mkdtemp("forge-h6-real-")
-    h6_installed = os.path.join(h6_real, "forge")
-    h6_copy = os.path.join(h6_real, "forge-copy")
-    h6_app = os.path.join(h6_real, "app")
-    h6_home = os.path.join(tmp, "h6-home")
-    os.makedirs(os.path.join(h6_installed, "bin"))
-    open(os.path.join(h6_installed, "bin", "forge"), "w").close()
-    os.makedirs(h6_app)
-    os.makedirs(h6_home)
-    shutil.copytree(copy, h6_copy, symlinks=True)
-    for p in sorted(glob.glob(os.path.join(h6_copy, "config", "projects", "*.claude.json"))):
-        name = os.path.basename(p)[:-len(".claude.json")]
-        with open(p, encoding="utf-8") as f:
-            prof = json.load(f)
-        prof["project_path"] = h6_app if name == "app" else os.path.join(h6_real, "missing-" + name)
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump(prof, f, indent=2)
-    h6_env = sandbox.bare_env(h6_home, tmp, stub)
-    got = namespace({"tops": [h6_app], "projects": [h6_app], "real_home": False,
-                     "real_installed": h6_installed, "cwd": h6_copy, "env": h6_env,
-                     "cmd": [sys.executable, os.path.join(h6_copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
-    h6_msg = ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine runs (%s) "
-              "-- nothing written" % (h6_home, h6_real, h6_installed))
-    if got["moved"] != [] or h6_msg not in got["out"]:
-        failures.append("toy-HOME sibling copy beside real installed checkout: exit %s, %s, wrote %s: %s"
-                        % (got["rc"], "said why" if h6_msg in got["out"] else "no refusal message",
-                           (got["moved"] or [])[:6], tail(got["out"])))
-    # Positive control: a separate toy world whose world_dir does not contain h6_installed still writes.
-    got = namespace({"tops": [projects], "projects": [os.path.join(projects, "forge")], "real_home": False,
-                     "real_installed": h6_installed, "cwd": copy, "env": h6_env,
-                     "cmd": [sys.executable, os.path.join(copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
-    want_doc = os.path.join(projects, "forge", ".claude", "AGENT-SYSTEM.md")
-    if not got["moved"] or want_doc not in got["moved"]:
-        failures.append("control: separate toy world with real installed checkout elsewhere did not write %s: exit %s, wrote %s: %s"
-                        % (want_doc, got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
-    # Corrupt real_home/.claude/settings.json fails closed even for a separate toy world.
-    got = namespace({"tops": [projects], "projects": [os.path.join(projects, "forge")], "real_home": False,
-                     "real_settings_text": "{not json", "cwd": copy, "env": h6_env,
-                     "cmd": [sys.executable, os.path.join(copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
-    if (got["moved"] != [] or "cannot tell which checkout" not in got["out"]
-            or "-- nothing written" not in got["out"]):
-        failures.append("toy-HOME with corrupt real settings.json: exit %s, wrote %s: %s"
-                        % (got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
+        def covered(real_home):
+            return namespace({"tops": tops, "projects": real, "real_home": real_home, "cwd": incident,
+                              "env": dict(env, HOME=ihome), "cmd": [sys.executable, os.path.join(incident, "scripts", "sync",
+                                                                                                 "sync_system_doc.py"), "--apply"]})
+
+        if unsafe or not tops:
+            failures.append("the incident case cannot cover the real project trees safely: tops %s, unsafe %s" % (tops, unsafe))
+        else:
+            got = covered(False)
+            msg = "forge: HOME is a sandbox (%s) but projects point outside it (" % ihome
+            if got["moved"] != [] or msg not in got["out"] or "-- nothing written" not in got["out"]:
+                failures.append("the incident (a copy with the real projects, HOME a scratch dir): exit %s, wrote %s: %s"
+                                % (got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
+            got = covered(True)  # the namespace's own home, empty: a fresh machine, which may write
+            if not got["moved"]:
+                failures.append("control: the incident copy with a real, empty HOME wrote nothing: %s"
+                                % tail(got["out"]))
+
+        # Toy-HOME sandbox escape: a copy sitting beside the real installed checkout (so its world
+        # contains both the real installed checkout and the real projects) with HOME set to an empty
+        # scratch dir. Every project in the copy lies inside its world, so the projects-outside check
+        # does not fire; may_write() must also read the uid's real home and refuse a world that holds
+        # the installed checkout. A separate temp dir holds the fake real world so `copy` under `tmp`
+        # does not contain `h6_installed` and stays a clean positive control.
+        h6_real = sandbox.mkdtemp("forge-h6-real-")
+        h6_installed = os.path.join(h6_real, "forge")
+        h6_copy = os.path.join(h6_real, "forge-copy")
+        h6_app = os.path.join(h6_real, "app")
+        h6_home = os.path.join(tmp, "h6-home")
+        os.makedirs(os.path.join(h6_installed, "bin"))
+        open(os.path.join(h6_installed, "bin", "forge"), "w").close()
+        os.makedirs(h6_app)
+        os.makedirs(h6_home)
+        shutil.copytree(copy, h6_copy, symlinks=True)
+        for p in sorted(glob.glob(os.path.join(h6_copy, "config", "projects", "*.claude.json"))):
+            name = os.path.basename(p)[:-len(".claude.json")]
+            with open(p, encoding="utf-8") as f:
+                prof = json.load(f)
+            prof["project_path"] = h6_app if name == "app" else os.path.join(h6_real, "missing-" + name)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(prof, f, indent=2)
+        h6_env = sandbox.bare_env(h6_home, tmp, stub)
+        got = namespace({"tops": [h6_app], "projects": [h6_app], "real_home": False,
+                         "real_installed": h6_installed, "cwd": h6_copy, "env": h6_env,
+                         "cmd": [sys.executable, os.path.join(h6_copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
+        h6_msg = ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine runs (%s) "
+                  "-- nothing written" % (h6_home, h6_real, h6_installed))
+        if got["moved"] != [] or h6_msg not in got["out"]:
+            failures.append("toy-HOME sibling copy beside real installed checkout: exit %s, %s, wrote %s: %s"
+                            % (got["rc"], "said why" if h6_msg in got["out"] else "no refusal message",
+                               (got["moved"] or [])[:6], tail(got["out"])))
+        # Positive control: a separate toy world whose world_dir does not contain h6_installed still writes.
+        got = namespace({"tops": [projects], "projects": [os.path.join(projects, "forge")], "real_home": False,
+                         "real_installed": h6_installed, "cwd": copy, "env": h6_env,
+                         "cmd": [sys.executable, os.path.join(copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
+        want_doc = os.path.join(projects, "forge", ".claude", "AGENT-SYSTEM.md")
+        if not got["moved"] or want_doc not in got["moved"]:
+            failures.append("control: separate toy world with real installed checkout elsewhere did not write %s: exit %s, wrote %s: %s"
+                            % (want_doc, got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
+        # Corrupt real_home/.claude/settings.json fails closed even for a separate toy world.
+        got = namespace({"tops": [projects], "projects": [os.path.join(projects, "forge")], "real_home": False,
+                         "real_settings_text": "{not json", "cwd": copy, "env": h6_env,
+                         "cmd": [sys.executable, os.path.join(copy, "scripts", "sync", "sync_system_doc.py"), "--apply"]})
+        if (got["moved"] != [] or "cannot tell which checkout" not in got["out"]
+                or "-- nothing written" not in got["out"]):
+            failures.append("toy-HOME with corrupt real settings.json: exit %s, wrote %s: %s"
+                            % (got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
 
     doc = os.path.join(projects, "forge", ".claude", "AGENT-SYSTEM.md")
     install(other)
@@ -345,32 +350,35 @@ def main():
         failures.append("control: sync_system_doc.py --apply with the copy installed did not write %s: %s"
                         % (doc, tail(out)))
 
-    # forge new puts the project in <--path>/NAME, and lib.may_write() guards its --apply (exit 1 with the refusal). All of its
-    # runs have the real checkouts under tmpfs (run_covered): a root that pointed at one would write there, unseen, and `moved`
-    # says so. The dry-run must exit 0 and move nothing, or no write case runs.
-    new_args = ("new", NAME, "--stack", "generic", "--path", projects, "--no-git")
-    want = os.path.join(copy, "config", "projects", NAME + ".claude.json")
-    if unsafe_real or not rtops:
-        failures.append("the forge new cases cannot cover the real checkouts safely: tops %s, unsafe %s" % (rtops, unsafe_real))
+    if not NAMESPACES:
+        not_run.append("forge new from a copy, dry-run and --apply: each runs with the real checkouts under a tmpfs (unshare -rmn), the net if the guard broke")
     else:
-        install(other)
-        before = sandbox.manifest(tmp, skip={log})
-        rc, out, real_moved = run_covered(NEW, *new_args)
-        after = sandbox.manifest(tmp, skip={log})
-        moved = ["REAL " + k for k in (real_moved or [])] + sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
-        if rc or moved or real_moved is None:
-            failures.append("forge new dry-run from a copy: exit %d (want 0), wrote %s: %s -- no write case run, it would write there"
-                            % (rc, moved[:8], tail(out)))
+        # forge new puts the project in <--path>/NAME, and lib.may_write() guards its --apply (exit 1 with the refusal). All of its
+        # runs have the real checkouts under tmpfs (run_covered): a root that pointed at one would write there, unseen, and `moved`
+        # says so. The dry-run must exit 0 and move nothing, or no write case runs.
+        new_args = ("new", NAME, "--stack", "generic", "--path", projects, "--no-git")
+        want = os.path.join(copy, "config", "projects", NAME + ".claude.json")
+        if unsafe_real or not rtops:
+            failures.append("the forge new cases cannot cover the real checkouts safely: tops %s, unsafe %s" % (rtops, unsafe_real))
         else:
-            refused("forge new --apply from a copy", NEW, *new_args, "--apply", code=1, cover=True)
-            install(copy)
-            rc, out, real_moved = run_covered(NEW, *new_args, "--apply")
-            # The extras table is config/forge.json skill_keep.extras (T3 of docs/portable-design.md).
-            with open(os.path.join(copy, "config", "forge.json"), encoding="utf-8") as f:
-                extras = '"%s.claude.json"' % NAME in f.read()
-            if real_moved or not (os.path.exists(want) and extras and os.path.isdir(os.path.join(projects, NAME))):
-                failures.append("control: forge new --apply with the copy installed wrote project %s, EXTRAS row %s, real checkout %s: "
-                                "exit %d, %s" % (os.path.exists(want), extras, (real_moved or [])[:4], rc, tail(out)))
+            install(other)
+            before = sandbox.manifest(tmp, skip={log})
+            rc, out, real_moved = run_covered(NEW, *new_args)
+            after = sandbox.manifest(tmp, skip={log})
+            moved = ["REAL " + k for k in (real_moved or [])] + sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+            if rc or moved or real_moved is None:
+                failures.append("forge new dry-run from a copy: exit %d (want 0), wrote %s: %s -- no write case run, it would write there"
+                                % (rc, moved[:8], tail(out)))
+            else:
+                refused("forge new --apply from a copy", NEW, *new_args, "--apply", code=1, cover=True)
+                install(copy)
+                rc, out, real_moved = run_covered(NEW, *new_args, "--apply")
+                # The extras table is config/forge.json skill_keep.extras (T3 of docs/portable-design.md).
+                with open(os.path.join(copy, "config", "forge.json"), encoding="utf-8") as f:
+                    extras = '"%s.claude.json"' % NAME in f.read()
+                if real_moved or not (os.path.exists(want) and extras and os.path.isdir(os.path.join(projects, NAME))):
+                    failures.append("control: forge new --apply with the copy installed wrote project %s, EXTRAS row %s, real checkout %s: "
+                                    "exit %d, %s" % (os.path.exists(want), extras, (real_moved or [])[:4], rc, tail(out)))
 
     # sync_skill_keep.py had no guard at all; app's project was seeded without its gsd-* skills.
     install(other)
@@ -395,7 +403,9 @@ def main():
 
     for msg in failures:
         print("FAIL", msg)
-    print("%d failure(s) over 13 cases" % len(failures))
+    for why in not_run:
+        print("NOT RUN, NOT ARMED on this system:", why)
+    print("%d failure(s) over %s cases" % (len(failures), "the 6 plain-process" if not_run else "13"))
     sandbox.cleanup(failures)
     sys.exit(1 if failures else 0)
 

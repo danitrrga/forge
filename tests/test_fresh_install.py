@@ -47,17 +47,14 @@ import shutil
 import subprocess
 import sys
 
-if os.name == "nt":  # before `pwd`, which Windows has not got
-    print("NOT RUN, NOT ARMED: npm, pnpm, codex and systemctl are shell-script stand-ins here, and Windows runs only a .exe as a program; "
-          "the fresh install walk did not run")
-    sys.exit(77)
-import pwd  # noqa: E402
-
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
+sandbox.need_symlinks()  # forge init stops with a FAIL where links are refused (Windows without Developer Mode, by decision)
+
 sys.path.insert(0, sandbox.FORGE)
-from forge import cli, lib, toolchain  # noqa: E402  (pure functions and two path constants only: nothing here writes through them)
+from forge import cli, lib, sysutil, toolchain  # noqa: E402  (pure functions and two path constants only: nothing here writes through them)
 
 failures, notrun, n_checks = [], [], [0]
 # XDG_CONFIG_HOME an empty directory: git reads $XDG_CONFIG_HOME/git/ignore whatever GIT_CONFIG_GLOBAL says, and a developer's own global
@@ -73,7 +70,7 @@ INTEGRATIONS = ("codex", "hindsight", "consent")
 # 3.6 U2c: the one exception is .claude/settings.local.json, which holds only the `permissions.deny` rules that keep a project's agents
 # out of forge (every project but forge's own gets them, a fresh install's demo project included); the test below pins its keys.
 DEMO_UNTRACKED = {".claude/settings.local.json"}
-REAL_HOME = pwd.getpwuid(os.getuid()).pw_dir
+REAL_HOME = sysutil.real_home()
 ASK_CODEX = "Codex found: manage its config too? [Y/n]"
 ASK_GSD = "pnpm found: install GSD (planning skills, unpatched from its package with pnpm dlx @opengsd/gsd-core)? [Y/n]"
 
@@ -95,12 +92,10 @@ def tail(text, n=6):
 # ---------------------------------------------------------------- the world
 
 def stub(bin_dir, log_dir, name, extra=""):
-    """An executable `name` that appends its argv to log_dir/name.log, then runs `extra` (shell)."""
-    os.makedirs(bin_dir, exist_ok=True)
-    p = os.path.join(bin_dir, name)
-    with open(p, "w") as fh:
-        fh.write('#!/bin/sh\necho "$@" >> %s\n%s\n' % (os.path.join(log_dir, name + ".log"), extra))
-    os.chmod(p, 0o755)
+    """An executable `name` (tests/fakebin.py: a .cmd on Windows) that appends its argv to log_dir/name.log, then runs `extra`
+    (Python, with sys imported)."""
+    fakebin.script(bin_dir, name, "import sys\nwith open(%r, 'a') as fh:\n    fh.write(' '.join(sys.argv[1:]) + '\\n')\n%s\n"
+                   % (os.path.join(log_dir, name + ".log"), extra))
 
 
 class World:
@@ -133,7 +128,7 @@ class World:
         os.makedirs(npm_root)
         for name in ("npm", "pnpm", "codex", "systemctl"):
             # `npm root -g` names an empty directory: nothing is installed, and an install does nothing.
-            stub(bin_dir, self.logs, name, 'test "$1 $2" = "root -g" && echo %s' % npm_root if name == "npm" else "")
+            stub(bin_dir, self.logs, name, "if sys.argv[1:3] == ['root', '-g']:\n    print(%r)" % npm_root if name == "npm" else "")
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir=bin_dir,
                                     FORGE_WRITE_LOG=os.path.join(self.logs, "writes.log"),
                                     GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
@@ -214,25 +209,34 @@ def hook_check(home, also=()):
     command is the world's HOME."""
     checked, missing = 0, []
     for command in hook_commands(home, also):
+        if os.name == "nt":  # a Windows path's backslashes are escapes to shlex; C:/x is the same path to Windows
+            command = command.replace("\\", "/")
         try:
             words = shlex.split(command)
         except ValueError:
             words = command.split()
-        paths = [os.path.join(home, w[2:]) if w.startswith("~/") else w for w in words[1:] if w.startswith(("/", "~/"))]
+        paths = [os.path.join(home, w[2:]) if w.startswith("~/") else w for w in words[1:]
+                 if w.startswith(("/", "~/")) or (os.name == "nt" and w[1:3] == ":/")]
         checked += bool(paths)
         missing += [(command, p) for p in paths if not os.path.exists(p)]
     return checked, missing
 
 
 def real_home_in(world, files):
-    """The files of `files` (paths relative to the world) whose text holds the real HOME."""
-    needle, out = REAL_HOME.encode(), []
+    """The files of `files` (paths relative to the world) whose text holds the real HOME. The world's own paths are taken out
+    first: on Windows the temp folder, so the world, lies under the real profile. Each path is looked for as written, JSON-escaped
+    and with forward slashes (one spelling on POSIX)."""
+    spell = lambda p: {s.encode() for s in (p, p.replace("\\", "\\\\"), p.replace("\\", "/"))}
+    out = []
     for rel in files:
         p = os.path.join(world.top, rel)
         if os.path.isfile(p) and not os.path.islink(p):
             with open(p, "rb") as fh:
-                if needle in fh.read():
-                    out.append(rel)
+                text = fh.read()
+            for own in sorted(spell(world.top), key=len, reverse=True):
+                text = text.replace(own, b"")
+            if any(needle in text for needle in spell(REAL_HOME)):
+                out.append(rel)
     return out
 
 
@@ -425,8 +429,8 @@ def main_world():
           "no command holds %s" % session)
     skills_dir = os.path.join(w.home, ".claude", "skills")
     want("zero skills are linked", os.listdir(skills_dir) if os.path.isdir(skills_dir) else [], [])
-    if w.top.startswith(REAL_HOME + os.sep):
-        notrun.append("no file holds the real HOME: the world lies under it, so the assertion cannot be shown")
+    if REAL_HOME is None:
+        notrun.append("no file holds the real HOME: this account has no home on record")
     else:
         leaks = real_home_in(w, changed)
         check("no file init changed or created holds the real HOME (%d scanned)" % len(changed), len(changed) > 0 and not leaks, "leaks: %s" % leaks)
@@ -546,8 +550,8 @@ def controls(w, before):
           "sync exit %d, missing %s" % (code, missing[:2]))
 
     # (b) the real HOME in a project's env: the no-real-HOME assertion must see it.
-    if w.top.startswith(REAL_HOME + os.sep):
-        notrun.append("control (b): the world lies under the real HOME, so the assertion cannot be shown")
+    if REAL_HOME is None:
+        notrun.append("control (b): this account has no home on record")
     else:
         pp = w.path("config", "projects", "forge.claude.json")
         good, pre_b = open(pp).read(), w.snapshot()
@@ -666,7 +670,7 @@ def pnpm_world():
     want("forge skills touched neither npm nor pnpm", (w.stub_calls()["npm"], w.stub_calls()["pnpm"]), ([], []))
 
     broken = World("pnpm-broken")
-    stub(os.path.join(broken.top, "stubs"), broken.logs, "pnpm", "exit 3")
+    stub(os.path.join(broken.top, "stubs"), broken.logs, "pnpm", "sys.exit(3)")
     code, out = broken.forge("init", "--yes", "--without", "codex")
     check("a pnpm that exits 3 is never run: init exits 0 and names no failed step",
           code == 0 and "! forge init" not in out and broken.stub_calls()["pnpm"] == [], "exit %d: %s" % (code, tail(out, 6)))
