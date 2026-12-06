@@ -119,13 +119,19 @@ def own_terminal():
 
 
 def terminal_alive(handle):
-    """Whether Orca still has the terminal: a closed handle is not an error, `show` answers ok with `terminal.orphaned: true` (Orca 1.4.273)."""
+    """Whether Orca still has the terminal live: `show` answers ok even for a closed handle, with `connected: false` / `exitCause`
+    (Orca 1.4.285) or `orphaned: true` without `connected` (Orca 1.4.273); a background handle not adopted by a UI pane can report
+    `orphaned: true` while its PTY is still live (`connected: true`, no `exitCause`)."""
     try:
         got = result("terminal", "show", "--terminal", handle)
     except OrcaError:
         return False
     term = got.get("terminal")
-    return isinstance(term, dict) and term.get("orphaned") is not True
+    if not isinstance(term, dict) or term.get("exitCause"):
+        return False
+    if "connected" in term:
+        return term.get("connected") is True
+    return term.get("orphaned") is not True
 
 
 def terminal_close(handle):
