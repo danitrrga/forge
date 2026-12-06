@@ -53,7 +53,6 @@ and nowhere else, `forge new --help` lists every flag.
 Seen failing first (this file, before forge/new.py existed): `forge new demo --stack generic --apply` died with
 `forge new: ... is not a directory` exit 1 (the old command), every creation assertion failed, and every control
 said `control anchor not found in forge/new.py`."""
-import fcntl
 import hashlib
 import json
 import os
@@ -68,6 +67,15 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from forge import sysutil  # noqa: E402
+
+WINDOWS = os.name == "nt"
+
+
+def is_root():
+    return hasattr(os, "geteuid") and os.geteuid() == 0
 
 BASE = "2ffe5bf"  # master before this unit: the registration side is compared with its forge/cli.py
 HEAD_182 = "68576e8"  # the head of pull request 182: its forge/new.py holds the generic .gitignore text this unit moved into a file
@@ -435,7 +443,11 @@ def a_target_exists(w):
     # A link, even to an empty directory outside, is not a folder this run may write into.
     outside = os.path.join(w.top, "outside")
     os.makedirs(outside)
-    os.symlink(outside, w.project("linked"))
+    try:
+        sysutil.symlink(outside, w.project("linked"))
+    except sysutil.SymlinkError as e:  # Windows without Developer Mode
+        notrun.append("a link to an empty folder is refused: this process may not make a symbolic link (%s)" % e)
+        return bad
     before = w.snapshot()
     code, out = w.forge("new", "linked", "--stack", "generic", "--apply")
     if code != 1 or os.listdir(outside) or w.snapshot() != before:
@@ -497,7 +509,7 @@ def a_record_fails_after_mkdir(w):
 def a_forge_json_fails(w):
     """The project file is written, then forge.json cannot be (its folder is read-only): the project file, the
     README, .gitignore, .git and the folder this run made go; a pre-existing empty folder stays, empty; a neighbour stays."""
-    if os.geteuid() == 0:
+    if is_root():
         notrun.append("forge.json failing after the project file: a read-only folder does not stop root")
         return []
     bad = []
@@ -1231,8 +1243,7 @@ def a_lock(w):
     held, bad = [], []
 
     def hold():
-        with open(os.path.join(state, "new.lock"), "a") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        with sysutil.lock(os.path.join(state, "new.lock")):
             held.append(1)
             time.sleep(2.5)
 
@@ -1487,6 +1498,15 @@ CONTROLS = [
 ]
 
 
+# What a Windows process cannot make: a `git` that is a shell script (CreateProcess runs only a .exe), a folder that refuses a write
+# to its owner (a mode 555 is no lock there).
+NEEDS_SH = {a_git_fails: "needs a stand-in `git` that is a shell script, which Windows cannot run as a program",
+            a_two_same_name: "needs a `git init` slowed by a shell script, which Windows cannot run as a program",
+            a_two_names: "needs a `git init` slowed by a shell script, which Windows cannot run as a program",
+            a_signals: "needs a `git init` slowed by a shell script, which Windows cannot run as a program",
+            a_forge_json_fails: "a read-only folder (mode 555) does not stop its owner on Windows"}
+
+
 def main():
     master_cli = None
     r = subprocess.run(["git", "-C", sandbox.FORGE, "show", "%s:forge/cli.py" % BASE], capture_output=True, text=True)
@@ -1534,6 +1554,9 @@ def main():
              ("--worktree-guard", a_worktree_guard, {}), ("--no-baseline", a_no_baseline, {}), ("--no-baseline, a row exists", a_no_baseline_existing_row, {}), ("--no-git", a_no_git, {}),
              ("the flags of making", a_parity_flags_by_mode, {})]
     for label, fn, kw in plain:
+        if WINDOWS and fn in NEEDS_SH:
+            notrun.append("%s: %s" % (label, NEEDS_SH[fn]))
+            continue
         w = World("a", **kw)
         try:
             failures.extend("%s -- %s" % (label, why) for why in w.anchors_missing)  # a mutated world whose mutation did not apply tests nothing
@@ -1568,7 +1591,10 @@ def main():
         print("control %-45s -> %s" % ("one more key in the project file", (got[0] if got else "NOT SEEN FAILING")[:110]))
         cw.close()
     for label, fn, mutate, needle in CONTROLS:
-        if fn is a_forge_json_fails and os.geteuid() == 0:
+        if WINDOWS and fn in NEEDS_SH:
+            notrun.append("control '%s': %s" % (label, NEEDS_SH[fn]))
+            continue
+        if fn is a_forge_json_fails and is_root():
             notrun.append("control '%s': a read-only folder does not stop root" % label)
             continue
         cw = World("c", mutate=mutate, framework=fn in (a_framework_made, a_framework_checks, a_framework_fields, a_doctor_fail, a_late_plugin, a_memory_lite_framework, a_other_memory_fail))
