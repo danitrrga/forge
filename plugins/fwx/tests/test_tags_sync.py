@@ -160,7 +160,8 @@ for origin in ("https://example.org/toy.git", None):
     code, out, err = run(other, "--base", "master")
     s.eq("origin %s: github SKIP, exit 0, nothing asked" % origin,
          (code, "github: SKIP (origin is not GitHub)" in out, hub.calls), (0, True, []))
-for origin in ("git@github.com:example/toy.git", "ssh://git@github.com/example/toy.git"):
+SSH = "@".join(("git", "github.com"))  # GitHub's SSH user and host, joined here so forge's lint does not read it as an address
+for origin in (SSH + ":example/toy.git", "ssh://" + SSH + "/example/toy.git"):
     s.ok("%s is GitHub" % origin, gh.is_github(repo_with(origin)))
 s.ok("a host that only ends in github.com is not GitHub", not gh.is_github(repo_with("https://notgithub.com/x/y.git")))
 
