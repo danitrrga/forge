@@ -21,6 +21,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "CODEX_THREAD_ID")
 _made = []
 _made_lock = threading.Lock()
 _nogit = []  # the dirs mkdtemp_nogit made: git must not climb out of them
@@ -28,9 +29,9 @@ _nogit = []  # the dirs mkdtemp_nogit made: git must not climb out of them
 
 def clean_env(**extra):
     """This process's environment without GIT_* (a hook or a test run inside a repo exports GIT_DIR
-    and GIT_INDEX_FILE, which would send a toy repo's commit into that repo) plus the two variables
-    that turn off the user's and the system's git configuration. `extra` goes on top."""
-    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    and GIT_INDEX_FILE, which would send a toy repo's commit into that repo) or harness session ID
+    variables, plus the two variables that turn off the user's and the system's git configuration. `extra` goes on top."""
+    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in SESSION_VARS}
     e.update(GIT_ENV)
     if _nogit:
         e["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_nogit)
@@ -89,7 +90,7 @@ def free_port():
     below the ephemeral range and claimed under a name in the abstract Unix socket namespace (kernel-wide, no file, released when
     this process ends), so two test files running at once never receive the same one; the claim is held for the life of the
     process, the port itself is closed again for the caller to bind. Without abstract sockets (not Linux) it is `bind(0)`."""
-    for _ in range(500 if hasattr(socket, "AF_UNIX") else 0):  # Windows' Python has no AF_UNIX: bind(0) below
+    for _ in range(500 if sys.platform.startswith("linux") and hasattr(socket, "AF_UNIX") else 0):  # abstract Unix sockets are Linux-only: bind(0) elsewhere
         port = random.randint(PORT_LOW, PORT_HIGH)
         claim = socket.socket(socket.AF_UNIX)
         try:

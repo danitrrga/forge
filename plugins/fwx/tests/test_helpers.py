@@ -65,6 +65,17 @@ s.eq("toy_repo is on master", query(toy, "rev-parse", "--abbrev-ref", "HEAD"), "
 env = helpers.clean_env(EXTRA="1")
 s.ok("clean_env drops GIT_* and keeps the rest", not any(k.startswith("GIT_") and k not in helpers.GIT_ENV for k in env)
      and env.get("EXTRA") == "1" and env.get("PATH") == os.environ.get("PATH"))
+saved_sess = {k: os.environ.get(k) for k in ("CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "CODEX_THREAD_ID")}
+os.environ.update({"CLAUDE_CODE_SESSION_ID": "cc", "ANTIGRAVITY_CONVERSATION_ID": "agy", "CODEX_THREAD_ID": "cx"})
+try:
+    senv = helpers.clean_env()
+    s.eq("clean_env strips all session ID env vars", [k for k in saved_sess if k in senv], [])
+finally:
+    for k, v in saved_sess.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
 try:
     wt = helpers.add_worktree(toy, "side")
@@ -132,7 +143,7 @@ s.eq("free_port: 300 calls, 300 different ports", len(set(mine)), 300)
 if sys.platform.startswith("linux"):  # the claim is an abstract Unix socket: Linux only
     s.ok("free_port: below the ephemeral range, where the kernel gives nobody a port", max(mine) < 32768, "got %d, want below 32768" % max(mine))
 else:
-    helpers.not_run_case("free_port: below the ephemeral range", "no AF_UNIX to claim a port by name (Windows): bind(0)")
+    helpers.not_run_case("free_port: below the ephemeral range", "abstract AF_UNIX sockets are Linux-only (bind(0) fallback on %s)" % sys.platform)
 child = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import helpers; print(' '.join(str(helpers.free_port()) for _ in range(300)))"
                         % os.path.dirname(os.path.realpath(__file__))], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                        env=helpers.clean_env(), timeout=120)

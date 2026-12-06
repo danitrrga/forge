@@ -43,6 +43,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
+for _k in helpers.SESSION_VARS:
+    os.environ.pop(_k, None)
 s = helpers.Suite()
 try:
     from fwx import config, linear, state  # noqa: E402

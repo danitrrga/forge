@@ -73,6 +73,10 @@ refused("an antigravity role with a Claude alias", {"schema": 1, "agents": {"exe
 refused("a claude role with an agy model", {"schema": 1, "models": {"executor": sizes("gemini-4-neon-high")}}, "'gemini-4-neon-high'")
 refused("a codex role with an agy model", {"schema": 1, "agents": {"executor": "codex"}, "models": {"executor": sizes("gemini-4-neon-high")}}, "codex")
 refused("an unknown agent", {"schema": 1, "agents": {"executor": "kimi"}}, "'kimi'")
+for label, bad_agent in (("list", ["claude"]), ("dict", {"a": 1}), ("int", 123)):
+    refused("a non-string agent (%s)" % label, {"schema": 1, "agents": {"executor": bad_agent}}, "agents.executor")
+for bad_codex in ("gpt-", "codex-", "gpt-.", "codex-."):
+    refused("a malformed Codex model %r" % bad_codex, {"schema": 1, "agents": {"reviewer": "codex"}, "models": {"reviewer": sizes(bad_codex)}}, bad_codex)
 refused("an agent for an unknown role", {"schema": 1, "agents": {"boss": "claude"}}, "'boss'")
 refused("an antigravity role whose default model stays a Claude alias", {"schema": 1, "agents": {"planner": "antigravity"}}, "planner")
 

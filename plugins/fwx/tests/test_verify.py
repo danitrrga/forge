@@ -89,7 +89,8 @@ import helpers  # noqa: E402
 
 ROOT = helpers.ROOT
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+for _k in helpers.SESSION_VARS:
+    os.environ.pop(_k, None)
 s = helpers.Suite()
 try:
     from fwx import state  # noqa: E402
@@ -170,7 +171,7 @@ def writes(st):
 
 
 gh_reset()
-ENV = {"PATH": PATHS[NO_GH], "CLAUDE_CODE_SESSION_ID": "", "FAKE_GH_STATE": GH_STATE}
+ENV = dict({k: "" for k in helpers.SESSION_VARS}, PATH=PATHS[NO_GH], FAKE_GH_STATE=GH_STATE)
 GH_ENV = dict(ENV, PATH=PATHS[WITH_GH])
 
 
@@ -473,31 +474,39 @@ s.eq("a command that cannot start did not time out either", core_verify.run_chec
 #   FAIL: TMPDIR inside a checkout: the check's temp dir is outside any work tree: got (1, False), want (0, True)
 #   FAIL: TMPDIR inside a checkout: the private folder is under /tmp and gone after the check: <the checkout's own scratch-tmp folder>
 # Control: `_child_env` yielding the environment unchanged gives the two FAILs above and keeps "outside" passing.
-if os.path.isdir("/tmp"):
-    tmp_toy = helpers.toy_repo()
-    tmp_inside = os.path.join(tmp_toy, "scratch-tmp")
-    os.makedirs(tmp_inside)
-    tmp_probe = ("%s -c 'import os, subprocess, tempfile; d = tempfile.gettempdir(); print(os.environ[\"TMPDIR\"]); "
-                 "raise SystemExit(subprocess.run([\"git\", \"-C\", d, \"rev-parse\", \"--is-inside-work-tree\"], "
-                 "capture_output=True).returncode == 0)'" % sys.executable)
-    saved_tmp = os.environ.get("TMPDIR")
+tmp_toy = helpers.toy_repo()
+tmp_inside = os.path.join(tmp_toy, "scratch-tmp")
+os.makedirs(tmp_inside)
+tmp_probe = ("'%s' -c 'import os, subprocess, tempfile; d = tempfile.gettempdir(); print(os.environ[\"TMPDIR\"]); "
+             "raise SystemExit(subprocess.run([\"git\", \"-C\", d, \"rev-parse\", \"--is-inside-work-tree\"], "
+             "capture_output=True).returncode == 0)'" % sys.executable.replace("\\", "/"))
+saved_tmp = os.environ.get("TMPDIR")
+saved_tempdir = tempfile.tempdir
+try:
+    os.environ["TMPDIR"] = tmp_inside
+    tempfile.tempdir = None  # mimic a fresh child process whose tempfile.gettempdir() reads TMPDIR
+    res = core_verify.run_check(tmp_probe, tmp_toy)
+    private = res["output"].strip().splitlines()[0] if res["output"].strip() else ""
+    s.eq("TMPDIR inside a checkout: the check's temp dir is outside any work tree", (res["rc"], private != tmp_inside), (0, True))
+    s.ok("TMPDIR inside a checkout: the private folder is outside the repo and gone after the check",
+         bool(private) and os.path.basename(private).startswith("fwx-check-")
+         and (not os.path.isdir("/tmp") or private.startswith("/tmp/")) and not os.path.exists(private), private)
+finally:
+    tempfile.tempdir = saved_tempdir
+    if saved_tmp is None:
+        os.environ.pop("TMPDIR", None)
+    else:
+        os.environ["TMPDIR"] = saved_tmp
+with tempfile.TemporaryDirectory(dir="/tmp" if os.path.isdir("/tmp") else None, prefix="fwx-verify-out-") as tmp_outside:
     try:
-        os.environ["TMPDIR"] = tmp_inside
+        os.environ["TMPDIR"] = tmp_outside
         res = core_verify.run_check(tmp_probe, tmp_toy)
-        private = res["output"].strip().splitlines()[0] if res["output"].strip() else ""
-        s.eq("TMPDIR inside a checkout: the check's temp dir is outside any work tree", (res["rc"], private != tmp_inside), (0, True))
-        s.ok("TMPDIR inside a checkout: the private folder is under /tmp and gone after the check", private.startswith("/tmp/") and not os.path.exists(private), private)
-        with tempfile.TemporaryDirectory(dir="/tmp", prefix="fwx-verify-out-") as tmp_outside:
-            os.environ["TMPDIR"] = tmp_outside
-            res = core_verify.run_check(tmp_probe, tmp_toy)
-            s.eq("TMPDIR outside a checkout: left as it was", (res["rc"], res["output"].strip()), (0, tmp_outside))
+        s.eq("TMPDIR outside a checkout: left as it was", (res["rc"], res["output"].strip()), (0, tmp_outside))
     finally:
         if saved_tmp is None:
             os.environ.pop("TMPDIR", None)
         else:
             os.environ["TMPDIR"] = saved_tmp
-else:
-    helpers.not_run_case("TMPDIR inside a checkout", "no /tmp to move a check's temp dir to (Windows)")
 s.eq("the line for a report names a missing exit", core_verify.evidence_line("a" * 40, [{"cmd": "x", "rc": None}]),
      "evidence %s x=none" % ("a" * 40))
 

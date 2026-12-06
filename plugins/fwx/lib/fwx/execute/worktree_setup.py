@@ -49,9 +49,11 @@ a job (`fwx wave report` reads it, report.py `SETUP_RECORD`).
 
 Imports only the standard library, fwx.sysutil and execute.base.
 """
+import errno
 import hashlib
 import json
 import os
+import select
 import signal
 import subprocess
 import threading
@@ -230,16 +232,68 @@ def _kill_tree(proc):
             pass
 
 
+def _wait_exit(proc, timeout):
+    """Wait up to `timeout` seconds for `proc` to exit. On POSIX, leaves `proc` unreaped when waitid/kqueue is available so
+    `_kill_tree(proc)` in `finally` can end same-group children while `proc`'s PID/PGID cannot yet be reused."""
+    if sysutil.WINDOWS:
+        proc.wait(timeout=timeout)
+        return
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        delay = 0.0005
+        while True:
+            info = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            if info is not None and info.si_pid:
+                return
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(proc.args, timeout)
+                delay = min(delay * 2, remaining, 0.05)
+            else:
+                delay = min(delay * 2, 0.05)
+            time.sleep(delay)
+    if hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_PROC"):
+        kq = select.kqueue()
+        try:
+            kev = select.kevent(proc.pid, filter=select.KQ_FILTER_PROC,
+                                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)
+            try:
+                kq.control([kev], 0, 0)
+            except OSError as e:
+                if e.errno == errno.ESRCH:
+                    return
+                raise
+            if not kq.control(None, 1, timeout):
+                raise subprocess.TimeoutExpired(proc.args, timeout)
+            return
+        finally:
+            kq.close()
+    proc.wait(timeout=timeout)
+
+
 class _Pump(threading.Thread):
     """Copies the command's output from the pipe into the log, at most `cap` bytes of it, and says when there was more (it kills
-    the command then). A child that kept the pipe open past the end of the command is let go of: `stop` ends the writing."""
+    the command then). A child that kept the pipe open past the end of the command is let go of: `stop` ends the writing, and the
+    pipe is closed only once this thread is no longer reading from it."""
 
-    def __init__(self, src, log, cap, written, proc):
+    def __init__(self, stream, log, cap, written, proc, kill_lock=None):
         super().__init__(daemon=True)
-        self.src, self.log, self.cap, self.written, self.proc = src, log, cap, written, proc
+        self.stream, self.src, self.log, self.cap, self.written, self.proc = stream, stream.fileno(), log, cap, written, proc
+        self.kill_lock = kill_lock or threading.Lock()
         self.over = False
         self.lock = threading.Lock()
         self.stopped = False
+        self.done = False
+        self._closed = False
+
+    def _close_locked(self):
+        if not self._closed:
+            self._closed = True
+            try:
+                self.stream.close()
+            except OSError:
+                pass
 
     def run(self):
         try:
@@ -253,24 +307,33 @@ class _Pump(threading.Thread):
                     room = self.cap - self.written
                     if len(chunk) > room and not self.over:
                         self.over = True
-                        _kill_tree(self.proc)
+                        with self.kill_lock:
+                            if sysutil.WINDOWS or self.proc.returncode is None:
+                                _kill_tree(self.proc)
                     if room > 0:
                         self.log.write(chunk[:room])
                         self.log.flush()
                         self.written += min(len(chunk), room)
         except (OSError, ValueError):
             return
+        finally:
+            with self.lock:
+                self.done = True
+                if self.stopped:
+                    self._close_locked()
 
     def stop(self):
         with self.lock:
             self.stopped = True
+            if self.done:
+                self._close_locked()
 
 
 def _run_one(command, cwd, log, timeout, cap, written):
     """Run `command` with the shell in `cwd`, its output appended to the open file `log` (the log holds `written` bytes so far and
     never more than `cap`). Returns (why it failed or None when it exited 0, the bytes of the log). The command and everything it
-    started live in one process group, which is killed at a limit and, as a last step, after a normal exit too; at a limit the
-    descendants outside the group are killed too (`_kill_tree`)."""
+    started live in one process group, which is killed at a limit and, on POSIX before reaping `proc` (or via its job on Windows),
+    after a normal exit too; at a limit the descendants outside the group are killed too (`_kill_tree`)."""
     log.write(("$ %s\n" % command).encode("utf-8"))
     log.flush()
     try:
@@ -278,22 +341,25 @@ def _run_one(command, cwd, log, timeout, cap, written):
                                    stderr=subprocess.STDOUT, env=sysutil.shell_env(dict(os.environ)))
     except OSError as e:
         return "could not start: %s" % e, written
-    pump, why = None, None
+    pump, why, kill_lock = None, None, threading.Lock()
     try:  # from here on an interrupt too (`_interruptible`) kills the group: nothing the command started runs on
-        pump = _Pump(proc.stdout.fileno(), log, cap, written + len(("$ %s\n" % command).encode("utf-8")), proc)
+        pump = _Pump(proc.stdout, log, cap, written + len(("$ %s\n" % command).encode("utf-8")), proc, kill_lock)
         pump.start()
-        rc = proc.wait(timeout=timeout)
-        if rc:
-            why = "exit %d" % rc
+        _wait_exit(proc, timeout)
     except subprocess.TimeoutExpired:
         why = "timed out after %d s" % timeout
     finally:
-        _kill_tree(proc)
-        proc.wait()
+        with kill_lock:
+            if sysutil.WINDOWS or proc.returncode is None:
+                _kill_tree(proc)
+            rc = proc.wait()
+        if why is None and rc:
+            why = "exit %d" % rc
         if pump is not None and pump.ident is not None:  # started
             pump.join(2)  # the pipe closes with the last process that holds it; a child that outlives the group is let go of
             pump.stop()
-        proc.stdout.close()
+        else:
+            proc.stdout.close()
     if pump.over:
         why = "output past %d bytes" % cap
     return why, pump.written

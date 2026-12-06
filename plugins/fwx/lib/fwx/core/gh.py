@@ -38,8 +38,8 @@ _NO_LOGIN = "To get started with GitHub CLI"
 
 def api(path, method="GET", body=None, cwd=None):
     """The JSON `gh api` answers for `path` (None for an empty answer). `body` (a dict) is sent as the JSON request."""
-    cmd = [sysutil.program("gh"), "api", "--method", method, path] + (["--input", "-"] if body is not None else [])
     try:
+        cmd = [sysutil.program("gh"), "api", "--method", method, path] + (["--input", "-"] if body is not None else [])
         r = subprocess.run(cmd, cwd=cwd, input=None if body is None else json.dumps(body), capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
     except FileNotFoundError:

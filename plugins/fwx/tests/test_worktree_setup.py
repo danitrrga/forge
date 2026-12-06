@@ -227,10 +227,11 @@ def case_timeout(R, S):
 
 def check_after(R, sc, sha):
     """What an executor does: `check-base`, then its checks. Returns (check-base result, whether the check ran, its exit)."""
+    from fwx import sysutil
     r = R(sc.wt, "base", sha, env=sc.env)
     if r.returncode != 0:
         return r, False, None
-    c = subprocess.run(["sh", "-c", "test -f deps/installed"], cwd=sc.wt)
+    c = subprocess.run([sysutil.posix_shell(), "-c", "test -f deps/installed"], cwd=sc.wt)
     return r, True, c.returncode
 
 
@@ -692,11 +693,25 @@ def case_marker_after_failure(R, S):
 
 
 def case_symlink_root(R, S):
-    """A `.fwx-agent` that is a symbolic link (a tracked one merged from an agent's branch) is refused in one line; nothing is written
+    """A `.fwx-agent` that is a symbolic link or Windows NTFS directory junction is refused in one line; nothing is written
     through it.
 
     Red before the fix: FAIL: .fwx-agent a symlink: setup refused: got (0, ...), want (2, ...) and the target got worktree-setup.log
     """
+    if helpers.WINDOWS:
+        sc = Scene()
+        target = helpers.mkdtemp("fwx-junc-target-")
+        link = os.path.join(sc.wt, ".fwx-agent")
+        subprocess.run(["cmd", "/c", "mklink", "/J", link, target], check=True, capture_output=True)
+        try:
+            r = R(sc.wt, "wave", "setup", env=sc.env)
+            S.ok("`.fwx-agent` a Windows junction: setup refused with one line and exit 2: got %d %r" % (r.returncode, r.stderr[-160:]),
+                 r.returncode == 2 and "Traceback" not in r.stderr and len(r.stderr.strip().splitlines()) == 1, r.stderr)
+            S.eq("`.fwx-agent` a Windows junction: nothing written in its target, the command did not run", (os.listdir(target), sc.has("deps/installed")), ([], False))
+            r = R(sc.wt, "scratch", "new", "run1", "unit1", env=sc.env)
+            S.ok("`.fwx-agent` a Windows junction: scratch refuses it too (exit 2, nothing in the target)", r.returncode == 2 and os.listdir(target) == [], "%d %s %s" % (r.returncode, r.stderr, os.listdir(target)))
+        finally:
+            subprocess.run(["cmd", "/c", "rmdir", link], capture_output=True)
     if not helpers.can_symlink():
         return helpers.not_run_case("`.fwx-agent` a symlink", helpers.NO_LINK)
     sc = Scene()
@@ -708,6 +723,133 @@ def case_symlink_root(R, S):
     S.eq("`.fwx-agent` a symlink: nothing written in its target, the command did not run", (os.listdir(target), sc.has("deps/installed")), ([], False))
     r = R(sc.wt, "scratch", "new", "run1", "unit1", env=sc.env)
     S.ok("`.fwx-agent` a symlink: scratch refuses it too (exit 2, nothing in the target)", r.returncode == 2 and os.listdir(target) == [], "%d %s %s" % (r.returncode, r.stderr, os.listdir(target)))
+
+
+def case_run_one_safety(R, S):
+    """B3: on POSIX, `_run_one` never calls `_kill_tree(proc)` after `proc` has been reaped (`proc.returncode is not None`),
+    and never closes `proc.stdout` while `_Pump` is still alive."""
+    ws = _load_ws(R, S)
+    if ws is None:
+        return
+    import threading
+    real_spawn, real_kill, real_win = ws.sysutil.spawn_group, ws._kill_tree, ws.sysutil.WINDOWS
+    real_pump = ws._Pump
+
+    # 1. Simulated POSIX: proc is reaped before finally -> _kill_tree must NOT be called after reap.
+    r_fd, w_fd = os.pipe()
+    os.close(w_fd)
+    killed_after_reap = []
+
+    class FakeProc:
+        pid = 12345
+        args = ["sh", "-c", "true"]
+        returncode = None
+
+        def __init__(self):
+            self.stdout = os.fdopen(r_fd, "rb")
+
+        def wait(self, timeout=None):
+            self.returncode = 0
+            return 0
+
+        def poll(self):
+            return self.returncode
+
+    def spy_kill(proc):
+        killed_after_reap.append(proc.returncode)
+
+    ws.sysutil.WINDOWS = False
+    ws.sysutil.spawn_group = lambda *a, **kw: FakeProc()
+    ws._kill_tree = spy_kill
+    log_path = os.path.join(helpers.mkdtemp("fwx-b3-"), "b3.log")
+    real_wait_exit = getattr(ws, "_wait_exit", None)
+    if real_wait_exit is not None:
+        ws._wait_exit = lambda proc, timeout: proc.wait(timeout=timeout)
+    try:
+        with open(log_path, "wb") as log:
+            ws._run_one("true", os.path.dirname(log_path), log, 5, 1024, 0)
+    finally:
+        ws.sysutil.WINDOWS = real_win
+        ws.sysutil.spawn_group = real_spawn
+        ws._kill_tree = real_kill
+        if real_wait_exit is not None:
+            ws._wait_exit = real_wait_exit
+    S.eq("B3 POSIX: _kill_tree is never called after proc is reaped", killed_after_reap, [])
+
+    # 2. If pump is still alive after join() returns, proc.stdout must NOT be closed while pump is alive.
+    r_fd2, w_fd2 = os.pipe()
+    release_pipe = threading.Event()
+    closed_while_alive = []
+
+    class TrackingStream:
+        def __init__(self, f):
+            self._f = f
+
+        def fileno(self):
+            return self._f.fileno()
+
+        def close(self):
+            closed_while_alive.append(live_pump[0].is_alive())
+            self._f.close()
+
+    live_pump = [None]
+
+    class SlowPump(real_pump):
+        def join(self, timeout=None):
+            return  # simulate join(2) timing out while thread is still blocked in os.read
+
+    class FakeProc2:
+        pid = 12346
+        args = ["sh", "-c", "true"]
+        returncode = 0
+
+        def __init__(self):
+            self.stdout = TrackingStream(os.fdopen(r_fd2, "rb"))
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    def make_slow_pump(*a, **kw):
+        p = SlowPump(*a, **kw)
+        live_pump[0] = p
+        return p
+
+    ws.sysutil.spawn_group = lambda *a, **kw: FakeProc2()
+    ws._kill_tree = lambda proc: None
+    ws._Pump = make_slow_pump
+    if real_wait_exit is not None:
+        ws._wait_exit = lambda proc, timeout: None
+    w_closed = [False]
+
+    def close_w():
+        if not w_closed[0]:
+            w_closed[0] = True
+            try:
+                os.close(w_fd2)
+            except OSError:
+                pass
+
+    watchdog = threading.Timer(1.5, close_w)
+    watchdog.start()
+    try:
+        with open(log_path, "wb") as log:
+            ws._run_one("true", os.path.dirname(log_path), log, 5, 1024, 0)
+        still_alive = live_pump[0].is_alive()
+        S.ok("B3 pump: proc.stdout is not closed while pump.is_alive() is True",
+             not any(closed_while_alive), "closed_while_alive=%r still_alive=%r" % (closed_while_alive, still_alive))
+    finally:
+        watchdog.cancel()
+        close_w()
+        if live_pump[0] is not None:
+            threading.Thread.join(live_pump[0], 2)
+        ws.sysutil.spawn_group = real_spawn
+        ws._kill_tree = real_kill
+        ws._Pump = real_pump
+        if real_wait_exit is not None:
+            ws._wait_exit = real_wait_exit
 
 
 def case_walk_cycle(R, S):
@@ -853,7 +995,7 @@ def case_gaps(R, S):
 
 CASES = [case_run, case_none, case_second_call, case_failing, case_dirty, case_main_checkout, case_config, case_timeout, case_check_base,
          case_prepare, case_unrelated_config, case_integrate_setup, case_io_errors, case_detached_child, case_interrupted, case_log_cap, case_marker_validity, case_toolchain_files, case_revert_setup,
-         case_integrate_trusted, case_failure_record, case_marker_after_failure, case_symlink_root, case_walk_cycle, case_gaps]
+         case_integrate_trusted, case_failure_record, case_marker_after_failure, case_symlink_root, case_run_one_safety, case_walk_cycle, case_gaps]
 
 # ---------------------------------------------------------------------------------------------------- the controls
 # (name, case, file, old text, new text, the FAIL text it must produce); each `old` is in the file exactly once.
@@ -861,7 +1003,9 @@ W, C, P = "lib/fwx/execute/worktree_setup.py", "lib/fwx/commands/wave.py", "lib/
 MUTANTS = [
     ("the main checkout is allowed", case_main_checkout, W, "    if not linked(top):", "    if False:", "main checkout: refused with exit 2"),
     ("a timeout kills nothing outside the group", case_detached_child, W, "    below = [] if sysutil.WINDOWS else _descendants(proc.pid)\n", "    below = []\n", "detached child: no process is left"),
-    ("a symlink root is written through", case_symlink_root, "lib/fwx/execute/base.py", "    if os.path.islink(root):", "    if False:", "`.fwx-agent` a symlink: setup refused"),
+    ("a symlink root is written through", case_symlink_root, "lib/fwx/execute/base.py",
+     '    if os.path.islink(root) or getattr(os.path, "isjunction", lambda _: False)(root) or os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):',
+     "    if False:", "`.fwx-agent` a Windows junction: setup refused" if helpers.WINDOWS else "`.fwx-agent` a symlink: setup refused"),
 ]
 
 if __name__ == "__main__":
@@ -870,7 +1014,7 @@ if __name__ == "__main__":
     for case in CASES:
         case(real, s)
     for name, case, path, old, new, needle in MUTANTS:
-        if case is case_detached_child and not os.path.isdir("/proc") or case is case_symlink_root and not helpers.can_symlink():
+        if case is case_detached_child and not os.path.isdir("/proc") or case is case_symlink_root and not (helpers.WINDOWS or helpers.can_symlink()):
             continue  # the case did not run here (NOT RUN above), so its control has nothing to show
         m = helpers.FirstFail(lambda f, needle=needle: needle in f)  # the control reads one FAIL: the case stops at it
         try:

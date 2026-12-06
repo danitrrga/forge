@@ -311,8 +311,8 @@ jobs:
         # Linux-only feature or a tool the system lacks. Empty: every file runs. From dispatched runs 47594464028 and 47595896089:
         # consent, memory, profiles and switching (launch, messages, run, shim, doctor_profiles, profiles_walk), the termios screens
         # (selector, configure, configure_screen), shell completion (discover), skill-bench, the auto-mode bench and its login
-        # (measure_login), toolchain and update (skillpins, toy_home_env), the prune timer; tools the system lacks: unshare (sync_fixture), fish (macOS), /bin/sh (Windows,
-        # framework_ignore_block's fwx find).
+        # (measure_login), toolchain and update (skillpins, toy_home_env), the prune timer; tools/features the system lacks: unshare
+        # (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows, test_framework_ignore_block.py exits 77).
         # fwx_expect, from dispatched run 47653343535 (fwx group: windows 46 passed, macOS 49): test_linear_live needs the
         # Linear secret (every system); test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running `fwx wave run`
         # (Windows has no POSIX signals).

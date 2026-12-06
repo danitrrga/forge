@@ -163,7 +163,7 @@ def case_stale_active_reused_pid():
     _, wt, head, part, run_id, run_dir = make_scene()
     stub_bin = make_stub_orca()
     env = {"PATH": stub_bin + os.pathsep + os.environ.get("PATH", "")}
-    proc = subprocess.Popen(["sleep", "60"])
+    proc = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
     try:
         write_active_state(run_dir, run_id, "phase", part, wt, head, proc.pid)
         scratch = os.path.join(wt, ".fwx-agent", run_id, "r1")
@@ -248,7 +248,7 @@ def case_live_lock_holder():
 def case_missing_branch_fails_closed():
     """Fail-closed guard: active state.json without `branch` and with a live PID still refuses `wave remove`."""
     _, wt, head, part, run_id, run_dir = make_scene()
-    proc = subprocess.Popen(["sleep", "60"])
+    proc = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
     try:
         write_active_state(run_dir, run_id, "phase", part, wt, head, proc.pid, include_branch=False)
         rem = helpers.fwx(wt, "wave", "remove", "--run", run_id)

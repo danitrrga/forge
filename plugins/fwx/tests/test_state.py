@@ -94,7 +94,8 @@ from fwx import config, state  # noqa: E402
 
 for k in [k for k in os.environ if k.startswith("GIT_")]:  # a hook run exports GIT_DIR: not for these toy repos
     del os.environ[k]
-os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+for k in helpers.SESSION_VARS:
+    os.environ.pop(k, None)
 
 s = helpers.Suite()
 
@@ -741,5 +742,35 @@ helpers.write(rec, "1-integrate.json", json.dumps({"step": "integrate", "exit": 
 s.ok("cleanup.recorded_of takes the fwx folder and reads that run's files",
      "task-branch" in cleanup.recorded_of(config.fwx_dir(na_wt), "r1")[0], repr(cleanup.recorded_of(config.fwx_dir(na_wt), "r1")))
 s.ok("nothing of fwx is left in the nested repo: %s" % os.path.join(na, ".git", "fwx"), not os.path.exists(os.path.join(na, ".git", "fwx")))
+
+# ---- SF2: _check_phase_dir / cancel_phase refuse NTFS directory junctions on Windows (and symlinks on POSIX) ----------
+jrepo = helpers.toy_repo()
+jphases = mk(jrepo, ".fwx", "milestones", "v1", "phases")
+jtarget = helpers.mkdtemp("fwx-phase-junc-target-")
+helpers.write(jtarget, "precious.txt", "keep\n")
+jpath = os.path.join(jphases, "09-linked")
+made_link = False
+if helpers.WINDOWS:
+    subprocess.run(["cmd", "/c", "mklink", "/J", jpath, jtarget], check=True, capture_output=True)
+    made_link = True
+elif helpers.can_symlink():
+    os.symlink(jtarget, jpath)
+    made_link = True
+if made_link:
+    try:
+        try:
+            state._check_phase_dir(jpath, "cancel")
+            s.ok("_check_phase_dir refuses a junction/symlink phase folder", False, "_check_phase_dir did not raise")
+        except state.StateError:
+            s.ok("_check_phase_dir refuses a junction/symlink phase folder", True)
+        try:
+            state.cancel_phase(jpath)
+            s.ok("cancel_phase refuses a junction/symlink phase folder", False, "cancel_phase did not raise")
+        except state.StateError:
+            s.ok("cancel_phase refuses a junction/symlink phase folder", True)
+        s.ok("cancel_phase leaves junction/symlink target untouched", os.path.isfile(os.path.join(jtarget, "precious.txt")))
+    finally:
+        if helpers.WINDOWS and os.path.lexists(jpath):
+            subprocess.run(["cmd", "/c", "rmdir", jpath], capture_output=True)
 
 s.done()

@@ -106,12 +106,14 @@ def _move(top, sha):
 
 def agent_root(top):
     """`<worktree>/.fwx-agent`, made, with its `.gitignore` of `*` (written once, never rewritten): what an agent or the worktree's
-    setup keeps in the worktree, and git sees none of it, the `.gitignore` included. OSError when it cannot be made, or when it is a link."""
+    setup keeps in the worktree, and git sees none of it, the `.gitignore` included. OSError when it cannot be made, or when it is a link or junction."""
     root = os.path.join(os.path.realpath(top), AGENT_DIR)
-    if os.path.islink(root):  # a tracked link merged from a branch: nothing is written through it
-        raise OSError("%s is a symbolic link" % root)
+    if os.path.islink(root) or getattr(os.path, "isjunction", lambda _: False)(root) or os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):
+        raise OSError("%s is a symbolic link or junction" % root)
     os.makedirs(root, exist_ok=True)
     ignore = os.path.join(root, ".gitignore")
+    if os.path.islink(ignore) or (os.path.lexists(ignore) and os.path.normcase(os.path.realpath(ignore)) != os.path.normcase(ignore)):
+        raise OSError("%s is a symbolic link" % ignore)
     if not os.path.exists(ignore):
         with open(ignore, "w", encoding="utf-8", newline="\n") as f:
             f.write("*\n")

@@ -17,8 +17,8 @@ import errno
 import os
 import re
 import secrets
-import shutil
 import subprocess
+import threading
 import time
 import weakref
 
@@ -158,6 +158,7 @@ def spawn_group(argv, **popen):
     flags = popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004  # CREATE_SUSPENDED
     proc = subprocess.Popen(argv, creationflags=flags, **popen)
     k32, ntdll = _kernel32(), ctypes.WinDLL("ntdll")
+    ntdll.NtResumeProcess.restype = wintypes.LONG
     ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
     # the suspended process cannot end, so its pid cannot be reused before this handle is open
     h = k32.OpenProcess(0x0001 | 0x0100 | 0x0800, False, proc.pid)  # TERMINATE | SET_QUOTA | SUSPEND_RESUME
@@ -172,9 +173,15 @@ def spawn_group(argv, **popen):
                 k32.CloseHandle(job)
             k32.TerminateProcess(h, 1)
             raise ctypes.WinError(err)
-        proc.sysutil_job = [job]
+        status = ntdll.NtResumeProcess(h)
+        if status != 0:
+            try:
+                k32.TerminateJobObject(job, 1)
+            finally:
+                k32.CloseHandle(job)
+            raise OSError("NtResumeProcess failed: NTSTATUS 0x%08x" % (status & 0xFFFFFFFF))
+        proc.sysutil_job = [job, threading.Lock()]
         weakref.finalize(proc, _close_job, proc.sysutil_job)  # a group never killed still frees its job once the Popen is gone
-        ntdll.NtResumeProcess(h)
     finally:
         k32.CloseHandle(h)
     return proc
@@ -194,52 +201,91 @@ def kill_group(proc):
             pass
         return
     job = getattr(proc, "sysutil_job", None)
-    if job and job[0]:
-        _kernel32().TerminateJobObject(job[0], 1)
-        _close_job(job)
+    if job is not None:
+        with job[1]:
+            h = job[0]
+            job[0] = None
+        if h:
+            k32 = _kernel32()
+            try:
+                k32.TerminateJobObject(h, 1)
+            finally:
+                k32.CloseHandle(h)
     else:
         proc.kill()
 
 
 def _close_job(job):
-    """Closes the job handle held in the one-item list `job`, once."""
-    if job[0]:
-        _kernel32().CloseHandle(job[0])
+    """Closes the job handle held in `job` ([handle, lock]), at most once."""
+    with job[1]:
+        h = job[0]
         job[0] = None
+    if h:
+        _kernel32().CloseHandle(h)
 
 
-def program(name):
-    """What to put first in an argv to run the tool `name` from PATH: `name` on POSIX; on Windows the full path of the first
-    `<name>.exe` or `<name>.com` on PATH, else `name`. Never a .bat or .cmd: Windows runs one through cmd.exe, which parses the
-    arguments again, so an `&` in a branch name or a path would run a command (Orca ships orca.exe beside its orca.cmd)."""
-    if not WINDOWS:
-        return name
-    for d in os.environ.get("PATH", "").split(os.pathsep):
-        for ext in (".exe", ".com"):
-            p = os.path.join(d, name + ext)
-            if d and os.path.isfile(p):
+def _path_dirs(path=None):
+    """Absolute directories from PATH (or `path`), stripping quotes on Windows and skipping empty/relative entries."""
+    raw = os.environ.get("PATH", "") if path is None else path
+    out = []
+    for entry in raw.split(os.pathsep):
+        d = entry.strip().strip('"') if WINDOWS else entry
+        if not d:
+            continue
+        if WINDOWS:
+            drive, rest = os.path.splitdrive(d)
+            if not drive or not (rest.startswith("\\") or rest.startswith("/")):
+                continue
+        elif not os.path.isabs(d):
+            continue
+        out.append(d)
+    return out
+
+
+def find_program(name, path=None):
+    """Full path of `name` in absolute PATH directories, or None. On Windows only `<name>.exe` or `<name>.com` (never .bat/.cmd,
+    and never CWD); on POSIX an executable regular file."""
+    for d in _path_dirs(path):
+        if WINDOWS:
+            for ext in (".exe", ".com"):
+                p = os.path.join(d, name + ext)
+                if os.path.isfile(p):
+                    return p
+        else:
+            p = os.path.join(d, name)
+            if os.path.isfile(p) and os.access(p, os.X_OK):
                 return p
-    return name
+    return None
+
+
+def program(name, path=None):
+    """Full path of tool `name` in absolute PATH directories; FileNotFoundError when missing (never a bare name that Windows
+    CreateProcess would resolve against CWD, and never a .bat/.cmd that cmd.exe would re-parse)."""
+    found = find_program(name, path=path)
+    if found is None:
+        raise FileNotFoundError(errno.ENOENT, "program not found on PATH", name)
+    return found
 
 
 def posix_shell():
     """The bash a project's command runs in (`[posix_shell(), "-c", command]`). On Windows it is Git's, found from git.exe, since Git
     for Windows puts only its cmd folder on PATH outside Git Bash; a bash.exe under System32 or WindowsApps is the WSL launcher and
-    never taken. "bash" when none is found, so the start fails naming it."""
+    never taken. FileNotFoundError when none is found on Windows, so a planted bash.exe in CWD is never run."""
     if not WINDOWS:
-        return shutil.which("bash") or "/bin/sh"
-    git = shutil.which("git")
+        return find_program("bash") or "/bin/sh"
+    git = find_program("git")
     if git:
         d = os.path.dirname(os.path.abspath(git))  # <Git>\cmd, <Git>\bin, <Git>\mingw64\bin or <Git>\ucrt64\bin
         for up in (d, os.path.dirname(d), os.path.dirname(os.path.dirname(d))):
             for rel in (("bin", "bash.exe"), ("usr", "bin", "bash.exe")):
-                if os.path.isfile(os.path.join(up, *rel)):
-                    return os.path.join(up, *rel)
-    for d in os.environ.get("PATH", "").split(os.pathsep):
+                p = os.path.join(up, *rel)
+                if os.path.isfile(p):
+                    return p
+    for d in _path_dirs():
         p = os.path.join(d, "bash.exe")
-        if d and os.path.isfile(p) and not re.search(r"\\(system32|windowsapps)\\", "\\%s\\" % os.path.normcase(os.path.abspath(d))):
+        if os.path.isfile(p) and not re.search(r"\\(system32|windowsapps)\\", "\\%s\\" % os.path.normcase(os.path.abspath(d))):
             return p
-    return "bash"
+    raise FileNotFoundError(errno.ENOENT, "bash.exe not found on PATH", "bash")
 
 
 def shell_env(env):

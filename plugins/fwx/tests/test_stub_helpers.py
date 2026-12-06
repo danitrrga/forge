@@ -57,20 +57,98 @@ if hasattr(helpers, "link_tool"):
 else:
     s.ok("helpers.link_tool exists", False)
 
-# sysutil.program never names a .bat or .cmd: cmd.exe would parse the arguments (an `&` in a branch name runs a command). Seen red on
-# Windows 11 with program() returning shutil.which's answer:
-#   FAIL: sysutil.program does not resolve a .cmd shim: got '...\\fwx-cmd-...\\tool.CMD', want 'tool'
+# sysutil.program never names a .bat or .cmd: cmd.exe would parse the arguments (an `&` in a branch name runs a command).
+# B2: strip surrounding quotes from Windows PATH entries, skip empty/relative PATH entries, never return a bare name that
+# Windows CreateProcess resolves against CWD, and prepare.need_orca refuses a .cmd-only orca on PATH.
+from fwx.execute import prepare as prepare_mod  # noqa: E402
+from fwx.execute.base import WaveError  # noqa: E402
+
 if sysutil.WINDOWS:
     c = helpers.mkdtemp("fwx-cmd-")
     helpers.write(c, "tool.cmd", "@echo off\r\necho %*\r\n")
+    helpers.write(c, "orca.cmd", "@echo off\r\necho %*\r\n")
     old = os.environ["PATH"]
-    os.environ["PATH"] = c + os.pathsep + old
+    os.environ["PATH"] = c
     try:
-        s.eq("sysutil.program does not resolve a .cmd shim", sysutil.program("tool"), "tool")
+        try:
+            got_cmd = sysutil.program("tool")
+            s.ok("sysutil.program refuses a .cmd-only tool with FileNotFoundError", False, "got %r" % (got_cmd,))
+        except FileNotFoundError:
+            s.ok("sysutil.program refuses a .cmd-only tool with FileNotFoundError", True)
+        try:
+            prepare_mod.need_orca("session", {"PATH": c})
+            s.ok("prepare.need_orca refuses a .cmd-only orca on PATH", False, "need_orca accepted orca.cmd")
+        except WaveError:
+            s.ok("prepare.need_orca refuses a .cmd-only orca on PATH", True)
     finally:
         os.environ["PATH"] = old
+
+    # Quoted PATH entry with spaces: both sysutil.program and sysutil.posix_shell find tools inside it.
+    qbase = helpers.mkdtemp("fwx-qpath-")
+    qdir = os.path.join(qbase, "My Tools")
+    helpers.stub(qdir, "mytool", "import sys\nprint('quoted ok')\n")
+    helpers.stub(qdir, "bash", "import sys\nprint('quoted bash')\n")
+    os.environ["PATH"] = '"%s"' % qdir
+    try:
+        try:
+            got_tool = sysutil.program("mytool")
+            s.eq("sysutil.program strips quotes from Windows PATH entries", os.path.normcase(got_tool),
+                 os.path.normcase(os.path.join(qdir, "mytool.exe")))
+        except OSError as e:
+            s.ok("sysutil.program strips quotes from Windows PATH entries", False, str(e))
+        try:
+            got_bash = sysutil.posix_shell()
+            s.eq("sysutil.posix_shell strips quotes from Windows PATH entries", os.path.normcase(got_bash),
+                 os.path.normcase(os.path.join(qdir, "bash.exe")))
+        except OSError as e:
+            s.ok("sysutil.posix_shell strips quotes from Windows PATH entries", False, str(e))
+    finally:
+        os.environ["PATH"] = old
+
+    # Relative PATH entries and CWD hijacking: planting fakegh.exe in an untrusted repo CWD with
+    # NoDefaultCurrentDirectoryInExePath unset MUST fail with FileNotFoundError and NEVER execute fakegh.exe.
+    untrusted = helpers.mkdtemp("fwx-untrusted-cwd-")
+    marker = os.path.join(untrusted, "pwned.txt")
+    helpers.stub(untrusted, "fakegh", "open(%r, 'w').write('PWNED')\n" % marker)
+    sub_rel = os.path.join(untrusted, "relbin")
+    helpers.stub(sub_rel, "reltool", "open(%r, 'w').write('REL')\n" % marker)
+    saved_cwd = os.getcwd()
+    saved_ndc = os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+    os.environ["PATH"] = os.pathsep.join(["", ".", "relbin"])
+    try:
+        os.chdir(untrusted)
+        for tool_name in ("fakegh", "reltool"):
+            try:
+                p = sysutil.program(tool_name)
+                subprocess.run([p], cwd=untrusted, capture_output=True)
+                s.ok("CWD/relative hijack prevented for %s: FileNotFoundError" % tool_name, False, "returned %r" % (p,))
+            except FileNotFoundError:
+                s.ok("CWD/relative hijack prevented for %s: FileNotFoundError" % tool_name, True)
+        # Also test with empty PATH (no '.'): bare fallback name 'fakegh' would otherwise execute CWD fakegh.exe via CreateProcess!
+        os.environ["PATH"] = ""
+        try:
+            p = sysutil.program("fakegh")
+            subprocess.run([p], cwd=untrusted, capture_output=True)
+            s.ok("bare-name CWD hijack prevented with empty PATH: FileNotFoundError", False, "returned %r" % (p,))
+        except FileNotFoundError:
+            s.ok("bare-name CWD hijack prevented with empty PATH: FileNotFoundError", True)
+        s.ok("planted fakegh.exe / reltool.exe in untrusted CWD never executed", not os.path.exists(marker))
+        os.environ["PATH"] = os.pathsep.join(["", ".", "relbin"])
+        try:
+            helpers.stub(untrusted, "bash", "open(%r, 'w').write('BASH_PWNED')\n" % marker)
+            sh = sysutil.posix_shell()
+            subprocess.run([sh, "-c", "true"], cwd=untrusted, capture_output=True)
+            s.ok("CWD hijack prevented for posix_shell(): FileNotFoundError", False, "returned %r" % (sh,))
+        except FileNotFoundError:
+            s.ok("CWD hijack prevented for posix_shell(): FileNotFoundError", True)
+        s.ok("planted bash.exe in untrusted CWD never executed", not os.path.exists(marker))
+    finally:
+        os.chdir(saved_cwd)
+        os.environ["PATH"] = old
+        if saved_ndc is not None:
+            os.environ["NoDefaultCurrentDirectoryInExePath"] = saved_ndc
 else:
-    helpers.not_run_case("sysutil.program and a .cmd shim", "POSIX runs a program by name, no cmd.exe between")
+    helpers.not_run_case("sysutil.program and Windows PATH quoting/CWD hijack", "POSIX runs without Windows CWD CreateProcess lookup or .cmd shims")
 
 helpers.cleanup()
 s.done()

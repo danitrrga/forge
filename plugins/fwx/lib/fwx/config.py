@@ -35,7 +35,7 @@ AGENTS = {"claude": ("an alias (%s)" % ", ".join(ALIASES), lambda n: n in ALIASE
           "antigravity": ("an agy model id (gemini-... or claude-..., as `agy models` lists)",
                           lambda n: bool(re.match(r"(gemini|claude)-[a-z0-9][a-z0-9.-]*\Z", n))),
           "codex": ("a Codex model id (gpt-..., o<N>... or codex-...)",
-                    lambda n: bool(re.match(r"(gpt-|o[0-9]|codex-)[a-z0-9.-]*\Z", n)))}
+                    lambda n: bool(re.match(r"(?:(?:gpt-|codex-)[a-z0-9]|o[0-9])[a-z0-9.-]*\Z", n)))}
 REPO_KEYS = ("checks", "checks_quick", "worktree_setup", "protected_paths", "default_branch")  # what a `repos` entry replaces
 MAX_CHECK_TIMEOUT_S = 7 * 24 * 3600  # the most project.check_timeout_s may be; a bigger number overflows the wait on the child
 
@@ -253,7 +253,7 @@ def _validate(cfg, path):
     for role, agent in agents.items():
         if role not in ROLES:
             raise _bad(path, "unknown role %r in agents (roles: %s)" % (role, ", ".join(ROLES)))
-        if agent not in AGENTS:
+        if not isinstance(agent, str) or agent not in AGENTS:
             raise _bad(path, "agents.%s is %r, not an agent (%s)" % (role, agent, ", ".join(AGENTS)))
 
 

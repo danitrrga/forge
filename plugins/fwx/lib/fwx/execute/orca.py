@@ -287,7 +287,7 @@ def make_worktree(main, path, sha, branch=None):
 
 def prepare_worker(main, worktree, role, run, unit):
     """The settings copy, the marker and the exclude line a worker's worktree holds before its session starts."""
-    src = os.path.join(main, SETTINGS)
+    src = os.path.join(main, *SETTINGS.split("/"))
     try:
         with open(src, encoding="utf-8") as f:
             settings = json.load(f)
@@ -316,7 +316,11 @@ def prepare_worker(main, worktree, role, run, unit):
             json.dump({"role": role, "run": run, "unit": unit}, f)
         exclude = os.path.join(common, "info", "exclude")
         os.makedirs(os.path.dirname(exclude), exist_ok=True)
-        have = open(exclude, encoding="utf-8").read() if os.path.exists(exclude) else ""
+        if os.path.exists(exclude):
+            with open(exclude, encoding="utf-8", errors="replace") as f:
+                have = f.read()
+        else:
+            have = ""
         if SETTINGS not in have.splitlines():
             with open(exclude, "a", encoding="utf-8", newline="\n") as f:
                 f.write(("" if not have or have.endswith("\n") else "\n") + SETTINGS + "\n")

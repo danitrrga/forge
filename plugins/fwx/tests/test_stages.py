@@ -305,7 +305,7 @@ s.eq("closed -> planning stays refused (negative control)", r.returncode, 1)
 # line. Seen red while the refresh existed (the same sequence left the file behind):
 #   FAIL: new phase and a stage change leave no context-base folder: got ['fwx__milestones__v1__phases__01-alpha.md'], want []
 none_repo = helpers.toy_repo()
-none_env = {"CLAUDE_CODE_SESSION_ID": "sess-none"}
+none_env = dict({k: "" for k in helpers.SESSION_VARS}, CLAUDE_CODE_SESSION_ID="sess-none")
 none_phase = helpers.fwx(none_repo, "phase", "new", "alpha", env=none_env).stdout.strip()
 r = helpers.fwx(none_repo, "stage", none_phase, "premortem", "--why", "first pass", env=none_env)
 s.eq("stage premortem: exit 0, nothing on stderr, the line says what it did", (r.returncode, r.stderr, r.stdout.strip()), (0, "", "discuss -> premortem"))

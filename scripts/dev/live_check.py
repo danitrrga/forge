@@ -25,9 +25,11 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -130,8 +132,9 @@ def _foreign_pids():
 def _rmtree(path):
     def writable(func, p, exc):
         try:
-            os.chmod(os.path.dirname(p), 0o700)
-            os.chmod(p, 0o700)
+            mode = (stat.S_IWRITE | stat.S_IREAD) if sysutil.WINDOWS else stat.S_IRWXU
+            os.chmod(os.path.dirname(p), mode)
+            os.chmod(p, mode)
             func(p)
         except OSError:
             pass
@@ -297,21 +300,37 @@ def _run_fwx_wave(cwd, *args, timeout=900):
     else:
         cmd = [sys.executable, os.path.join(FWX_BIN, "fwx")] + list(args)
     print("== running: %s (cwd=%s)" % (" ".join(cmd), cwd), flush=True)
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    p = sysutil.spawn_group(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     lines = []
-    deadline = time.monotonic() + timeout
+
+    def drain():
+        try:
+            for line in p.stdout:
+                lines.append(line)
+                print("  | " + line.rstrip("\n"), flush=True)
+        except (OSError, ValueError):
+            pass
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
     try:
-        for line in p.stdout:
-            lines.append(line)
-            print("  | " + line.rstrip("\n"), flush=True)
-            if time.monotonic() > deadline:
-                p.kill()
-                raise TimeoutError("fwx wave run timed out after %d s" % timeout)
-        p.wait(timeout=max(1, int(deadline - time.monotonic())))
-    finally:
-        if p.poll() is None:
-            p.kill()
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            sysutil.kill_group(p)
             p.wait()
+            raise TimeoutError("fwx wave run timed out after %d s" % timeout)
+    finally:
+        if sysutil.WINDOWS or p.poll() is None:
+            try:
+                sysutil.kill_group(p)
+            except OSError:
+                pass
+        if p.poll() is None:
+            p.wait()
+        reader.join(5)
+        if not reader.is_alive() and p.stdout is not None:
+            p.stdout.close()
     return p.returncode, "".join(lines)
 
 
@@ -319,7 +338,8 @@ def _check_audit_lf(audit_path, label, failures):
     if not os.path.isfile(audit_path):
         failures.append("%s: audit.tsv missing at %s" % (label, audit_path))
         return
-    raw = open(audit_path, "rb").read()
+    with open(audit_path, "rb") as f:
+        raw = f.read()
     if b"\r" in raw:
         failures.append("%s: audit.tsv contains CR (\\r) bytes" % label)
     header = AUDIT_HEADER.encode("utf-8")
@@ -332,7 +352,8 @@ def _check_teardown(repo, wt, branch, run_id, label, failures):
     if not os.path.isfile(state_path):
         failures.append("%s: state.json missing for run %s" % (label, run_id))
         return None
-    st = json.load(open(state_path, encoding="utf-8"))
+    with open(state_path, encoding="utf-8", errors="replace") as f:
+        st = json.load(f)
     pid = st.get("pid")
     if isinstance(pid, int) and sysutil.pid_alive(pid):
         failures.append("%s: run pid %d is still alive after exit" % (label, pid))
@@ -397,7 +418,7 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
         # Verify T1's edit landed and check passes on the merged phase branch.
         chk = subprocess.run(
             [sys.executable, "-c", "import hello; assert hello.shout('ok') == 'OK!'; assert hello.greet('world') == 'hi, world'"],
-            cwd=wt_pass, env=_clean_env(), capture_output=True, text=True,
+            cwd=wt_pass, env=_clean_env(), capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         if chk.returncode != 0:
             failures.append("pass case: T1 edit verification failed: %s" % (chk.stderr or chk.stdout).strip())
@@ -435,11 +456,16 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
     finally:
         if repo_id or repo:
             sel = ("id:" + repo_id) if repo_id else ("path:" + repo)
-            rc_h, body_h, out_h, err_h = _orca("repo", "hide", "--repo", sel)
-            hidden_ok = rc_h == 0 and isinstance(body_h, dict) and body_h.get("ok") is True
-            print("Orca repo hide (%s): ok=%s" % (sel, hidden_ok), flush=True)
-            if not hidden_ok:
-                failures.append("orca repo hide (%s) failed (exit %d): %s %s" % (sel, rc_h, out_h.strip(), err_h.strip()))
+            try:
+                rc_h, body_h, out_h, err_h = _orca("repo", "hide", "--repo", sel)
+            except Exception as e:
+                print("Orca repo hide (%s) raised: %s" % (sel, e), flush=True)
+                failures.append("orca repo hide (%s) failed: %s" % (sel, e))
+            else:
+                hidden_ok = rc_h == 0 and isinstance(body_h, dict) and body_h.get("ok") is True
+                print("Orca repo hide (%s): ok=%s" % (sel, hidden_ok), flush=True)
+                if not hidden_ok:
+                    failures.append("orca repo hide (%s) failed (exit %d): %s %s" % (sel, rc_h, out_h.strip(), err_h.strip()))
         if keep:
             print("Kept temp dir: %s" % top, flush=True)
         else:

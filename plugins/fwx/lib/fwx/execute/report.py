@@ -146,11 +146,40 @@ def match_reply(pattern, path_group, top, line, run, unit):
     if not ("/" + path).endswith(tail) or ".." in path.split("/"):
         return None, None
     # Read where the run records no worktree for the unit: never on another machine (a UNC path; on Windows opening one makes an SMB
-    # connection that hands out the account's NTLM hash) nor, on Windows, on another drive than the checkout.
-    drive = os.path.splitdrive(raw)[0]
-    if path.startswith("//") or drive and os.path.normcase(drive) != os.path.normcase(os.path.splitdrive(os.path.abspath(top))[0]):
+    # connection that hands out the account's NTLM hash), never root-relative (\..., or /... without drive on Windows), never
+    # drive-relative (C:foo), nor, on Windows, on another drive than the checkout.
+    drive, rest = os.path.splitdrive(raw)
+    if path.startswith("//") or raw.startswith("\\"):
         return None, None
+    if re.match(r"^[A-Za-z]:(?![/\\])", raw):
+        return None, None
+    if os.name == "nt":
+        if not drive and raw.startswith("/"):
+            return None, None
+        if drive and not (rest.startswith("\\") or rest.startswith("/")):
+            return None, None
+        if drive and os.path.normcase(drive) != os.path.normcase(os.path.splitdrive(os.path.abspath(top))[0]):
+            return None, None
     return m, recorded_file(top, run, unit, raw)
+
+
+def read_report_json(file, worktree=None):
+    """Read `file` as JSON only when its resolved real path stays inside its worktree with no symlink or Windows NTFS
+    directory junction along the report path; returns None on escape or unreadable JSON."""
+    abs_file = os.path.abspath(file)
+    wt = os.path.abspath(worktree) if worktree is not None else os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(abs_file))))
+    wt_real = os.path.realpath(wt)
+    file_real = os.path.realpath(abs_file)
+    try:
+        rel = os.path.relpath(abs_file, wt)
+        if rel.startswith("..") or os.path.normcase(os.path.commonpath([wt_real, file_real])) != os.path.normcase(wt_real):
+            return None
+        if os.path.normcase(file_real) != os.path.normcase(os.path.normpath(os.path.join(wt_real, rel))):
+            return None
+        with open(file_real, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def _read(top, line, run, unit, linear):
@@ -159,10 +188,8 @@ def _read(top, line, run, unit, linear):
     m, file = match_reply(EXEC_LINE, 2, top, line, run, unit)
     if not m:
         return None, None, None
-    try:
-        with open(file, encoding="utf-8") as f:
-            rep = json.load(f)
-    except (OSError, ValueError):
+    rep = read_report_json(file)
+    if rep is None:
         return None, None, None
     if not isinstance(rep, dict) or rep.get("status") != m.group(1):
         return None, None, None
@@ -210,9 +237,15 @@ def _miss(steps, unit, rejection):
 def _setup_line(worktree, rep):
     """The line of a failed worktree setup, or None. The first source is the record `fwx base` leaves in the worktree (a fact the code wrote);
     the start of the reason is only the second net."""
+    rec = None
     try:
-        with open(os.path.join(worktree, SETUP_RECORD), encoding="utf-8") as f:
-            rec = json.load(f)
+        wt_real = os.path.realpath(worktree)
+        path = os.path.join(worktree, SETUP_RECORD)
+        real = os.path.realpath(path)
+        expected = os.path.join(wt_real, SETUP_RECORD)
+        if os.path.normcase(real) == os.path.normcase(expected):
+            with open(real, encoding="utf-8") as f:
+                rec = json.load(f)
     except (OSError, ValueError):
         rec = None
     if isinstance(rec, dict) and nonblank(rec.get("setup_failed")):

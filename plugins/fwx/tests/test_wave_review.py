@@ -790,13 +790,49 @@ def case_echoed_path(R, S):
     other = ("D:" if here[:1].upper() != "D" else "E:") + "\\x\\.fwx-agent\\" + tail.replace("/", "\\")
     cases = [("UNC with backslashes", "\\\\server\\share\\.fwx-agent\\" + tail.replace("/", "\\"), False),
              ("UNC with slashes", "//server/share/.fwx-agent/" + tail, False),
+             ("root-relative with backslash", "\\evil\\.fwx-agent\\" + tail.replace("/", "\\"), False),
+             ("drive-relative", "C:foo\\.fwx-agent\\" + tail.replace("/", "\\"), False),
              ("a path in the checkout", os.path.join(here, ".fwx-agent", run, unit, "report.json"), True)]
     if os.name == "nt":
         cases.append(("another drive", other, False))
+        cases.append(("root-relative with slash (Windows)", "/evil/.fwx-agent/" + tail, False))
     for label, path, ok in cases:
         line = "reviewed %s looked_at=1 findings=0 criteria_no=0 criteria_unproven=0" % path
         m, _ = report_mod.match_reply(review_mod.REVIEW_LINE, 1, W.S.cwd, line, run, unit)
         S.eq("echoed path %s: %s" % ("read" if ok else "refused", label), "ACCEPTED" if m else "refused", "ACCEPTED" if ok else "refused")
+
+    # SF3: .fwx-agent junction (Windows) or symlink (POSIX) pointing outside the worktree must never be read.
+    import subprocess
+    outside = helpers.mkdtemp("fwx-rep-outside-")
+    wt_junc = helpers.mkdtemp("fwx-rep-wt-")
+    esc_exec = helpers.write(os.path.join(outside, run, "T1"), "report.json",
+                             json.dumps({"status": "done", "branch": "worktree-agent-T1", "worktree": wt_junc, "head": "abc", "commits": 1, "outside": []}))
+    helpers.write(os.path.join(outside, run, "r1"), "report.json",
+                  json.dumps({"looked_at": ["src/a.py"], "findings": [], "criteria": criteria(), "outside": []}))
+    helpers.write(os.path.join(outside, run, "r1-verifier"), "report.json",
+                  json.dumps({"verdicts": [{"id": "r1-F1", "verdict": "fix", "severity": "medium", "reason": "ok"}]}))
+    link = os.path.join(wt_junc, ".fwx-agent")
+    made = False
+    if helpers.WINDOWS:
+        subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], check=True, capture_output=True)
+        made = True
+    elif helpers.can_symlink():
+        os.symlink(outside, link)
+        made = True
+    if made:
+        try:
+            exec_p = os.path.join(wt_junc, ".fwx-agent", run, "T1", "report.json")
+            rep, _, _ = report_mod._read(W.S.cwd, "done %s commits=1" % exec_p, run, "T1", False)
+            S.eq("SF3 junction/symlink escape refused in report._read", rep, None)
+            rev_p = os.path.join(wt_junc, ".fwx-agent", run, "r1", "report.json")
+            got_rev = review_mod._read_review(W.S.cwd, "reviewed %s looked_at=1 findings=0 criteria_no=0 criteria_unproven=0" % rev_p, run, "r1", ())
+            S.ok("SF3 junction/symlink escape refused in review._read_review", got_rev is None or got_rev[0] is None, repr(got_rev))
+            ver_p = os.path.join(wt_junc, ".fwx-agent", run, "r1-verifier", "report.json")
+            got_ver, _ = review_mod._read_verdicts(W.S.cwd, "verdicts %s" % ver_p, run, "r1-verifier", [{"id": "r1-F1"}])
+            S.eq("SF3 junction/symlink escape refused in review._read_verdicts", got_ver, None)
+        finally:
+            if helpers.WINDOWS and os.path.lexists(link):
+                subprocess.run(["cmd", "/c", "rmdir", link], capture_output=True)
 
 
 CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui]

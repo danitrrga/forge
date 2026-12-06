@@ -72,24 +72,52 @@ def tail(output, environ=None):
     return "\n".join(text.split("\n")[-TAIL_LINES:])[-TAIL_CHARS:]
 
 
+def _in_work_tree(path, probe):
+    try:
+        r = subprocess.run(["git", "-C", path, "rev-parse", "--is-inside-work-tree"], env=probe, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return r.returncode == 0 and r.stdout.strip() == "true"
+    except OSError:
+        return False
+
+
+def _outside_temp_parent(probe):
+    """A temp parent directory outside any git work tree (for `_child_env` when TMPDIR/TEMP points into a worktree)."""
+    if not sysutil.WINDOWS:
+        candidates = ["/tmp", "/var/tmp", os.path.expanduser("~")]
+    else:
+        candidates = []
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            candidates.append(os.path.join(local, "Temp"))
+        for base in (os.environ.get("USERPROFILE"), os.path.expanduser("~")):
+            if base:
+                candidates.append(os.path.join(base, "AppData", "Local", "Temp"))
+        sysroot = os.environ.get("SystemRoot")
+        if sysroot:
+            candidates.append(os.path.join(sysroot, "Temp"))
+        candidates.append(os.path.expanduser("~"))
+    for d in candidates:
+        if d and os.path.isdir(d) and not _in_work_tree(d, probe):
+            return d
+    return None
+
+
 @contextlib.contextmanager
 def _child_env():
-    """The environment a check runs in. When its temp dir (TMPDIR, else the default) is inside a git work tree, TMPDIR is a fresh folder
-    under /tmp for the length of the block and removed after: a test that expects its temp dir outside any repository fails falsely
-    otherwise (13 to 17 of forge's did). A TMPDIR outside a checkout is left as it is."""
+    """The environment a check runs in. When its temp dir (TMPDIR, else the default) is inside a git work tree, TMPDIR (and TEMP/TMP
+    on Windows) is a fresh folder outside any work tree for the length of the block and removed after: a test that expects its temp dir
+    outside any repository fails falsely otherwise (13 to 17 of forge's did). A TMPDIR outside a checkout is left as it is."""
     env = dict(os.environ)
     here = env.get("TMPDIR") or tempfile.gettempdir()
     probe = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # a hook's GIT_DIR would make every folder look inside
-    try:
-        inside = subprocess.run(["git", "-C", here, "rev-parse", "--is-inside-work-tree"], env=probe, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        inside = inside.returncode == 0 and inside.stdout.strip() == "true"
-    except OSError:
-        inside = False
-    if not inside:
+    if not _in_work_tree(here, probe):
         yield env
         return
-    made = tempfile.mkdtemp(prefix="fwx-check-", dir="/tmp" if os.path.isdir("/tmp") else None)
+    made = tempfile.mkdtemp(prefix="fwx-check-", dir=_outside_temp_parent(probe))
     env["TMPDIR"] = made
+    if sysutil.WINDOWS:
+        env["TEMP"] = made
+        env["TMP"] = made
     try:
         yield env
     finally:

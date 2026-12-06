@@ -504,7 +504,10 @@ def _check_phase_dir(phase_dir, what):
     p = os.path.abspath(str(phase_dir))
     if not _PHASE_PATH.search(p.replace(os.sep, "/")):
         raise StateError("%s is not a phase folder (.fwx/milestones/vN/phases/NN-slug): %s refused" % (phase_dir, what))
-    if os.path.islink(p) or not os.path.isdir(p):
+    if os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p) or not os.path.isdir(p):
+        raise StateError("%s is not an existing phase folder: %s refused" % (phase_dir, what))
+    expected = os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
+    if os.path.normcase(os.path.realpath(p)) != os.path.normcase(expected):
         raise StateError("%s is not an existing phase folder: %s refused" % (phase_dir, what))
     return Path(p)
 
