@@ -378,6 +378,16 @@ def append_row(path, columns, values):
         os.close(fd)
 
 
+def audit_rows(dir, kind=None, last=0):
+    """The rows of `<dir>/audit.tsv` (only those of `kind` when given; the last `last` when above 0), oldest first; StateError when the
+    folder has none."""
+    path = os.path.join(str(dir), "audit.tsv")
+    if not os.path.isfile(path):
+        raise StateError("%s does not exist" % path)
+    rows = [r for r in read_rows(path) if kind is None or r.get("kind") == kind]
+    return rows[-last:] if last > 0 else rows
+
+
 def read_rows(path):
     """The rows of a TSV as dicts by header column; [] when the file is missing or empty. Cells are returned as written."""
     try:

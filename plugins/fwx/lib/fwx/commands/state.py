@@ -167,11 +167,7 @@ def cmd_cancel(a):
 
 
 def cmd_audit(a):
-    path = os.path.join(a.dir, "audit.tsv")
-    if not os.path.isfile(path):
-        raise state.StateError("%s does not exist" % path)
-    rows = [r for r in state.read_rows(path) if a.kind is None or r.get("kind") == a.kind]
-    rows = rows[-a.last:] if a.last > 0 else rows
+    rows = state.audit_rows(a.dir, a.kind, a.last)
     out = ["\t".join(state.AUDIT_COLUMNS)] + ["\t".join(r.get(c, "") for c in state.AUDIT_COLUMNS) for r in rows]
     sys.stdout.write("\n".join(out) + "\n")
     return 0
@@ -239,7 +235,7 @@ def parser():
     sp.add_argument("--subproject")
     sp = add("cancel", cmd_cancel, "delete a phase whose discuss was cancelled, and nothing else")
     sp.add_argument("phase_dir")
-    sp = add("audit", cmd_audit, "the rows of a folder's audit.tsv, as TSV under its header")
+    sp = add("audit", cmd_audit, "the rows of a folder's audit log, as TSV under its header")
     sp.add_argument("dir")
     sp.add_argument("--kind", choices=state.AUDIT_KINDS)
     sp.add_argument("--last", type=int, default=0, metavar="N", help="only the last N rows (0: all)")

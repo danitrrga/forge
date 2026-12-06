@@ -583,10 +583,12 @@ def main():
     # Rule 4: the documents are committed in the main checkout, only the documents: `.md` and `.tsv` files and the `demo/` pages, so a
     # session file, logs and screenshots stay untracked. The command line is run here as written, in a toy repo. A
     # `:(glob)` pathspec per pattern was tried first: `git add` fails outright when one pattern matches nothing, so the list comes from `find`.
+    # 10.6 T2: the line is `fwx docs commit`, which does the same with git alone, so it runs from cmd.exe and PowerShell too (Codex, agy).
     rule4 = next((ln for ln in skill.splitlines() if ln.startswith("- **Commits of `.fwx/`**")), "")
-    lines = re.findall(r"`(cd <main_checkout> && find [^`]*)`", rule4)
-    check("the Commits of `.fwx/` rule has one commit line built on `find`", len(lines) == 1, "found %d" % len(lines))
+    lines = re.findall(r'`(fwx docs commit -m "<message>")`', rule4)
+    check("the Commits of `.fwx/` rule has one commit line, `fwx docs commit`", len(lines) == 1, "found %d" % len(lines))
     if len(lines) == 1:
+        lines = ['"%s" "%s" docs commit -m "<message>"' % (sys.executable, os.path.join(ROOT, "bin", "fwx"))]
         rc, tracked, untracked, _, _ = commit_effect(lines[0])
         phase = ".fwx/milestones/v1/phases/01-a"
         check("the `.fwx/` commit line adds the documents and the demo pages", rc == 0 and all(f in tracked for f in (
@@ -603,8 +605,9 @@ def main():
         rc, tracked, _, last, _ = commit_effect(lines[0], demo=False)
         check("the `.fwx/` commit line works in a phase with no demo page", rc == 0 and ".fwx/milestones/v1/phases/01-a/context.md" in last and not [f for f in tracked if "/demo/" in f],
               "rc %s, the commit holds %s" % (rc, last))
-        rc, _, _, _, again = commit_effect(lines[0], twice=True)
-        check("the `.fwx/` commit line run again with nothing new exits 1 (git: nothing to commit) and makes no empty commit", rc == 0 and again == 1, "rc %s, second rc %s" % (rc, again))
+        rc, _, _, last, again = commit_effect(lines[0], twice=True)
+        check("the `.fwx/` commit line run again with nothing new exits 0 and makes no empty commit", rc == 0 and again == 0 and bool(last),
+              "rc %s, second rc %s, the last commit holds %s" % (rc, again, last))
     old = commit_effect("git -C <main_checkout> add .fwx && git -C <main_checkout> commit -m \"<message>\" -- .fwx")
     check("control: the old line `git add .fwx` tracks the session file", any(f.endswith("session-state.json") for f in old[1]), "tracked %s" % old[1])
     check("control: `commit -- .fwx` after the find-built add commits a previously tracked session file", any(f.endswith("session-state.json") for f in commit_effect(
