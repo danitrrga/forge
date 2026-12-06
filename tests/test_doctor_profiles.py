@@ -61,6 +61,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+if sys.platform != "linux":
+    sandbox.not_run("profiles are Linux-only for now: the doctor's profiles row is a SKIP elsewhere")
 import test_profiles as tp  # noqa: E402
 
 failures = []

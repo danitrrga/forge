@@ -61,7 +61,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
-from forge import lib, profiles, suggest  # noqa: E402
+from forge import lib, profiles, suggest, sysutil  # noqa: E402
 
 failures = []
 SKILLS = ("toy-common", "toy-a", "toy-b", "toy-c")
@@ -162,7 +162,14 @@ class World:
         r = subprocess.run([sys.executable, os.path.join(self.forge, "bin", "forge")] + list(args), cwd=cwd or self.forge,
                            env=sandbox.bare_env(self.home, self.root), capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=120)
-        return r.returncode, r.stdout.replace(self.root, "@S@"), r.stderr.replace(self.root, "@S@")
+        return r.returncode, self.mask(r.stdout), self.mask(r.stderr)
+
+    def mask(self, text):
+        """`text` with this world's root named @S@ in every spelling forge gives it: native, slashes, JSON-escaped, and the rule form of
+        a deny rule (`//c/...` on Windows)."""
+        for spelling in (json.dumps(self.root)[1:-1], self.root, self.root.replace(os.sep, "/"), sysutil.rule_path(self.root)):
+            text = text.replace(spelling, "@S@")
+        return text
 
     def files(self, sub):
         out = {}
@@ -171,7 +178,7 @@ class World:
                 p = os.path.join(d, n)
                 if os.path.isfile(p) and not os.path.islink(p) and os.sep + ".git" + os.sep not in p:
                     with open(p, "rb") as fh:
-                        out[os.path.relpath(p, self.root)] = fh.read().replace(self.root.encode(), b"@S@")
+                        out[os.path.relpath(p, self.root).replace(os.sep, "/")] = self.mask(fh.read().decode("utf-8")).encode("utf-8")
         return out
 
 
@@ -219,8 +226,14 @@ def case_a():
     want = "PASS" if shutil.which("claude") else "FAIL"
     check("a: the profiles row is the SKIP, NOT RUN, NOT ARMED where no project declares profiles",
           len(rows["plain"]) == 1 and rows["plain"][0].startswith("SKIP") and "NOT RUN, NOT ARMED" in rows["plain"][0], rows["plain"])
-    check("a: the profiles row looks at the two projects' profiles where they declare them",
-          len(rows["profiles"]) == 1 and rows["profiles"][0].startswith(want) and "2 project(s)" in rows["profiles"][0], rows["profiles"])
+    # Profiles are Linux-only for now (the doctor row SKIPs with NOT RUN, NOT ARMED on Windows and macOS: forge/cli.py LINUX_ONLY).
+    if sys.platform.startswith("linux"):
+        check("a: the profiles row looks at the two projects' profiles where they declare them",
+              len(rows["profiles"]) == 1 and rows["profiles"][0].startswith(want) and "2 project(s)" in rows["profiles"][0], rows["profiles"])
+    else:
+        check("a: off Linux the profiles row is a SKIP saying profiles are Linux-only",
+              len(rows["profiles"]) == 1 and rows["profiles"][0].startswith("SKIP") and "NOT RUN, NOT ARMED" in rows["profiles"][0]
+              and "Linux-only" in rows["profiles"][0], rows["profiles"])
     check("a: the world generated a settings.local.json to compare", "projects/app/.claude/settings.local.json" in out["plain"],
           sorted(out["plain"]))
     # The control: a loader that adds a key when the field is there must turn the comparison red.
@@ -243,12 +256,16 @@ def main():
 
     # b: the expected lists.
     code, got, err = lists_of(w, "toy-b")
-    mcporter = os.path.join(w.home, ".config", "mcporter", "mcporter.json").replace(w.root, "@S@")
+    mcporter = os.path.join(w.home, ".config", "mcporter", "mcporter.json").replace(w.root, "@S@").replace("\\", "/")
+
+    def masked(v):  # a JSON-escaped path (backslashes doubled on Windows) is not found by replacing the plain one
+        v = json.loads(json.dumps(v).replace(json.dumps(w.root)[1:-1], "@S@"))
+        return json.loads(json.dumps(v).replace("\\\\", "/"))
     want = {"skills_keep": ["toy-a", "toy-b", "toy-c", "toy-common"], "plugins_keep": ["p-def@m", "toy-plugin@x"],
             "servers": ["toy-echo"], "permissions": {"allow": ["Read"]},
             "env": {"TOY_B": "1", "TOY_ENV": "from-def", "MCPORTER_CONFIG": mcporter}}
     check("b: toy-b resolves to the expected lists", code == 0 and all(
-        json.loads(json.dumps(got.get(k)).replace(w.root, "@S@")) == v for k, v in want.items()), "got %r (%s), want %r" % (got, err, want))
+        masked(got.get(k)) == v for k, v in want.items()), "got %r (%s), want %r" % (got, err, want))
     check("b: the card says who it is", got and (got["project"], got["profile"], got["description"], got["color"]) == ("multi", "toy-b", "toy B", "red"), got)
     # The profile does not inherit from the default: `p-only-default@m` is a plugin only the default has. Mutant (resolve() unions
     # prof["plugins_keep"] into the profile's plugins), run once and restored: "FAIL b: the plugin only the default has is not in
@@ -256,7 +273,7 @@ def main():
     check("b: the plugin only the default has is not in the profile",
           got and "p-only-default@m" not in got["plugins_keep"], got and got["plugins_keep"])
     # The definition's env wins over the common layer's (TOY_ENV is in both). Red on 720a93d: the want of case b above, "TOY_ENV": "1".
-    check("b: the difference with the default", got and got["differs_from_default"] == {
+    check("b: the difference with the default", got and masked(got["differs_from_default"]) == {
         "skills_keep": {"added": ["toy-b", "toy-c"], "removed": []}, "plugins_keep": {"added": ["toy-plugin@x"], "removed": ["p-only-default@m"]},
         "servers": {"added": ["toy-echo"], "removed": []}, "permissions": {"added": ["allow:Read"], "removed": []},
         "env": {"added": ["MCPORTER_CONFIG=" + mcporter, "TOY_B=1", "TOY_ENV=from-def"], "removed": ["TOY=1"]}}, got and got["differs_from_default"])
@@ -275,7 +292,7 @@ def main():
                            ("err-registry", "server 'no-such-server' (kind 'analytics') is not in config/mcp-registry.json")):
         code, out, err = w.forge_cmd(["list", "@" + profile], cwd=w.pp("errs"))
         check("c: %s is exit 2" % profile, code == 2, "exit %d, stderr %r" % (code, err))
-        check("c: %s names the profile and the cause" % profile, ("profile '%s' of project 'errs'" % profile) in err and cause in err,
+        check("c: %s names the profile and the cause" % profile, ("profile '%s' of project 'errs'" % profile) in err and cause in err.replace("\\", "/"),
               "stderr %r, want it to name the profile and %r" % (err, cause))
 
     ex = DEFS["from-example"]

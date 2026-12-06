@@ -47,6 +47,8 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+if sys.platform == "win32":
+    sandbox.not_run("the suite's fake claude is a script with a shebang and python3 a link to the interpreter; Windows starts a bare `claude` only as claude.exe")
 
 TOY = sandbox.mkdtemp("localplug-test-")
 HOME = os.path.join(TOY, "home")

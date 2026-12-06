@@ -20,6 +20,7 @@ The constants the script and forge/uninstall.py share (banner, canonical doc, ma
 forge/system_doc.py, so uninstall imports them instead of running the script. Seen failing on 813e597, where
 the module does not exist: "FileNotFoundError: [Errno 2] No such file or directory: '.../forge/system_doc.py'"
 from this file's own read of the markers."""
+import json
 import os
 import re
 import shutil
@@ -68,7 +69,7 @@ def main():
                               ("frozen-ui-twin", ui_app, ', "frozen": true' + ui)):
         os.makedirs(path, exist_ok=True)
         with open(os.path.join(projects, name + ".claude.json"), "w") as f:
-            f.write('{"project_path": "%s"%s}\n' % (path, extra))
+            f.write('{"project_path": %s%s}\n' % (json.dumps(path), extra))
     sandbox.installed_settings(home, root)
     env = sandbox.bare_env(home, tmp)
     failures = []
@@ -85,7 +86,7 @@ def main():
     plain = subprocess.run(
         [sys.executable, "-c", "import sys; sys.argv = ['x']; sys.path.insert(0, %r); "
          "import sync_system_doc as s; sys.stdout.write(s.POINTER)" % os.path.dirname(os.path.join(root, SCRIPT))],
-        cwd=tmp, env=env, capture_output=True, text=True, timeout=60).stdout
+        cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
     check("the toy checkout's POINTER can be read", plain.endswith(END), plain)
 
     # forge/system_doc.py holds what the script and uninstall share; the script re-exports it, same objects.
@@ -101,7 +102,7 @@ def main():
     # The canonical doc is the owner's own setup, so it lives in config/, not in docs/ (engine documents only).
     # Seen failing on 4c4b33c: "FAIL the canonical doc is config/AGENT-SYSTEM.md and the banner names it: got ('docs/AGENT-SYSTEM.md', False)".
     probe = ("import sys, os; sys.path.insert(0, %r); from forge import system_doc as m; "
-             "sys.stdout.write(repr((os.path.relpath(m.CANON, %r), '/config/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, root))
+             "sys.stdout.write(repr((os.path.relpath(m.CANON, %r).replace(os.sep, '/'), '/config/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, root))
     r = subprocess.run([sys.executable, "-c", probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
     check("the canonical doc is config/AGENT-SYSTEM.md and the banner names it",
           r.stdout == repr(("config/AGENT-SYSTEM.md", True)), "got " + r.stdout + r.stderr)
@@ -114,7 +115,7 @@ def main():
     check("dev's CLAUDE.md names its frozen project frozen-app and its project",
           got is not None and got.startswith(plain[:-len(END)]) and got.endswith(END + "\n")
           and "frozen" in note and "frozen-app" in note
-          and os.path.join(projects, "frozen-app.claude.json") in note, got)
+          and os.path.join(projects, "frozen-app.claude.json").replace(os.sep, "/") in note, got)
     got = read(os.path.join(app, "CLAUDE.md"))
     check("app's CLAUDE.md is the plain pointer, byte for byte", got == plain + "\n", got)
     # A project without `profiles` gets no word of them: `plain` is read from the script's own POINTER, so a sentence put into
@@ -165,7 +166,7 @@ def main():
           r.stdout == repr(("config/AGENT-SYSTEM.md", True)), "got " + r.stdout + r.stderr)
     os.replace(os.path.join(root, "config", "AGENT-SYSTEM.md"), os.path.join(root, "docs", "AGENT-SYSTEM.md"))
     probe = ("import sys, os; sys.path.insert(0, %r); from forge import system_doc as m; "
-             "sys.stdout.write(repr((os.path.relpath(m.CANON, %r), '/docs/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, root))
+             "sys.stdout.write(repr((os.path.relpath(m.CANON, %r).replace(os.sep, '/'), '/docs/AGENT-SYSTEM.md by ' in m.GEN_BANNER)))" % (root, root))
     r = subprocess.run([sys.executable, "-c", probe], cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
     check("with only docs/AGENT-SYSTEM.md, the canonical doc is that one and the banner names it",
           r.stdout == repr(("docs/AGENT-SYSTEM.md", True)), "got " + r.stdout + r.stderr)
