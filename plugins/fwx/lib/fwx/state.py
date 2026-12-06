@@ -155,7 +155,11 @@ def _doc(folder, stem):
     """`folder/<stem>.md`, or `folder/<STEM>.md` when only the upper-case file is there (a project not yet renamed); else
     the lowercase path, where a writer puts it."""
     low, up = Path(folder) / (stem + ".md"), Path(folder) / (stem.upper() + ".md")
-    return up if not low.exists() and up.exists() else low
+    try:
+        names = set(os.listdir(str(folder)))  # by name, not exists(): Windows and macOS find PROJECT.md as project.md too
+    except OSError:
+        names = set()
+    return up if low.name not in names and up.name in names else low
 
 
 def project_file(root):
@@ -239,7 +243,7 @@ def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None):
         full = os.path.normpath(os.path.join(str(root.parent), str(phase_dir)))
         if not full.startswith(str(root) + os.sep):
             raise StateError("%s is not inside %s" % (phase_dir, root))
-        stored = os.path.relpath(full, str(root.parent))
+        stored = os.path.relpath(full, str(root.parent)).replace(os.sep, "/")  # the session file reads the same on every OS
     _put_session(sessions_dir(cwd), sid, subproject, stored)
 
 
@@ -271,7 +275,7 @@ def resolve(cwd=None, session=None):
     candidates = [str(p) for p in open_phases(scope)]
     phase, milestone = None, current_milestone(scope)
     if bound and bound["phase_dir"]:
-        p = os.path.join(str(root.parent), bound["phase_dir"])
+        p = os.path.normpath(os.path.join(str(root.parent), bound["phase_dir"]))
         if os.path.isdir(p):
             phase, milestone = p, os.path.basename(os.path.dirname(os.path.dirname(p)))
     if phase is None and len(candidates) == 1:
@@ -588,7 +592,7 @@ def cancel_phase(phase_dir):
         if (phase / f).exists():
             raise StateError("%s holds %s: the discuss already closed, so the phase is kept, not cancelled" % (phase, f))
     base = os.path.dirname(str(phase).replace(os.sep, "/").split("/" + PLAN_DIR + "/")[0] + "/" + PLAN_DIR)
-    stored = os.path.relpath(str(phase), base or os.sep)
+    stored = os.path.relpath(str(phase), base or os.sep).replace(os.sep, "/")
     sessions = sessions_dir(str(phase))
     shutil.rmtree(str(phase))
     try:

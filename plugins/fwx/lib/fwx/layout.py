@@ -107,11 +107,11 @@ def check(root, paths):
     root = Path(root)
     lines, looked = [], 0
     for p in paths:
-        rel = os.path.relpath(os.path.join(str(root), str(p)), str(root))
-        if rel == ".." or rel.startswith(".." + os.sep):
+        rel = os.path.relpath(os.path.join(str(root), str(p)), str(root)).replace(os.sep, "/")  # reported with / on every OS
+        if rel == ".." or rel.startswith("../"):
             raise ValueError("%s is outside %s" % (p, root))
         looked += 1
-        parts = rel.split(os.sep)
+        parts = rel.split("/")
         fixed = _lowered(parts)
         found = _scope(root, Path(), fixed)
         if fixed != parts:
