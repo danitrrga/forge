@@ -32,7 +32,8 @@ TOY = sandbox.mkdtemp("hook-identity-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
+            "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
