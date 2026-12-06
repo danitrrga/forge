@@ -40,7 +40,7 @@ import sys
 import zlib
 
 if os.name == "nt":
-    print("NOT RUN, NOT ARMED: this suite links `git` and `python3` into a PATH of its own, runs `sh -c` and sets 0600 modes, none of which Windows does; it did not run on Windows")
+    print("NOT RUN, NOT ARMED: the measurement benches (auto_mode.py, skill_bench.py) whose login this checks are deferred off Linux like skill-bench; the suite also links its tools and runs `sh -c`, which Windows does not")
     sys.exit(77)
 
 HERE = os.path.dirname(os.path.realpath(__file__))
