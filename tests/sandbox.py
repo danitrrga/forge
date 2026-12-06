@@ -492,3 +492,47 @@ def not_run(reason):
     to Linux (or to POSIX), or a tool it drives has no form here."""
     print("NOT RUN, NOT ARMED: " + reason)
     sys.exit(77)
+
+
+def fake_tool(bin_dir, name, body="#!/bin/sh\n"):
+    """An executable `name` in `bin_dir` that shutil.which finds: `body` (a shell script) with mode 755 on POSIX, `name`.cmd (which
+    PATHEXT finds; its body is a no-op) on Windows. Returns its path."""
+    os.makedirs(bin_dir, exist_ok=True)
+    if sys.platform == "win32":
+        path = os.path.join(bin_dir, name + ".cmd")
+        text = "@exit /b 0\r\n"
+    else:
+        path = os.path.join(bin_dir, name)
+        text = body
+    with open(path, "w", newline="") as fh:
+        fh.write(text)
+    os.chmod(path, 0o755)
+    return path
+
+
+def _sysutil():
+    if FORGE not in sys.path:
+        sys.path.insert(0, FORGE)
+    from forge import sysutil
+    return sysutil
+
+
+def need_symlinks():
+    """A suite that makes symbolic links exits 77 where the system refuses them (Windows without Developer Mode); with them on, a
+    refusal later is a failure, not a skip."""
+    if not _sysutil().can_symlink():
+        not_run("this system refuses symbolic links (Windows: turn on Developer Mode in Settings > System > For developers)")
+
+
+def link_tool(bin_dir, name, target):
+    """`name` in `bin_dir` is a symbolic link to the program `target`, which a PATH search finds (`name`.exe on Windows). Returns the
+    link's path."""
+    os.makedirs(bin_dir, exist_ok=True)
+    path = os.path.join(bin_dir, name + (".exe" if sys.platform == "win32" else ""))
+    _sysutil().symlink(target, path)
+    return path
+
+
+def link(target, path):
+    """A symbolic link `path` to `target`, through sysutil.symlink (the one place that says how to turn Developer Mode on)."""
+    _sysutil().symlink(target, path)
