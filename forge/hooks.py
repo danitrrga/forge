@@ -405,8 +405,8 @@ def strip_if(hooks, event, groups, ours):
 
 
 def _strip(hooks, event, groups, ours):
-    """strip_if for an `ours` that judges the command alone."""
-    return strip_if(hooks, event, groups, lambda g, h: ours(h.get("command", "")))
+    """strip_if for an `ours` that judges the entry's identity alone (lib.hook_line: the command, and an exec form's args)."""
+    return strip_if(hooks, event, groups, lambda g, h: ours(lib.hook_line(h) or ""))
 
 
 def reconcile(doc, agent):
@@ -493,9 +493,10 @@ def reconcile(doc, agent):
         keep, drop = None, 0
         for g in groups:
             for h in list(g["hooks"]):
-                if marker not in h.get("command", ""):
+                line = lib.hook_line(h) or ""
+                if marker not in line:
                     continue
-                if (keep is None and h["command"] == cmd and h.get("timeout") == timeout
+                if (keep is None and line == cmd and h.get("timeout") == timeout
                         and g.get("matcher") == matcher
                         and (marker not in ROW_ON_FAILURE or h.get("onFailure") == ROW_ON_FAILURE[marker])):
                     keep = h
@@ -506,7 +507,7 @@ def reconcile(doc, agent):
 
         label = "%s %s%s" % (event, marker, " [%s]" % matcher if matcher else "")
         if keep is None:
-            entry = {"type": "command", "command": cmd, "timeout": timeout}
+            entry = dict({"type": "command"}, **lib.hook_fields(cmd), timeout=timeout)
             if marker in ROW_ON_FAILURE:
                 entry["onFailure"] = ROW_ON_FAILURE[marker]
             grupo = {"hooks": [entry]}
@@ -545,7 +546,7 @@ def reconcile_owned(doc, agent, file):
         if not owned.hooks_with(doc, event, cmd, matcher):
             continue
         removed = strip_if(hooks, event, hooks[event], lambda g, h: g.get("matcher") == matcher
-                           and h.get("command") == cmd and owned.removable(c, h))
+                           and lib.hook_line(h) == cmd and owned.removable(c, h))
         if removed:
             notes.append("dropped %d %s (%s: its row is gone)" % (removed, cmd, event))
         if owned.hooks_with(doc, event, cmd, matcher):

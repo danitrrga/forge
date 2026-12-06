@@ -145,15 +145,15 @@ ANY = object()
 
 
 def hooks_with(doc, event, command, matcher):
-    """The well-formed entries of doc["hooks"][event] whose command is `command`, in a group whose matcher is
-    `matcher` (any group when `matcher` is ANY)."""
+    """The well-formed entries of doc["hooks"][event] whose identity (lib.hook_line: the command, and an exec form's args) is
+    `command`, in a group whose matcher is `matcher` (any group when `matcher` is ANY)."""
     hooks = doc.get("hooks")
     groups = hooks.get(event) if isinstance(hooks, dict) and isinstance(event, str) else None
     if not isinstance(groups, list):
         return []
     return [h for g in groups if isinstance(g, dict) and isinstance(g.get("hooks"), list)
             and (matcher is ANY or g.get("matcher") == matcher)
-            for h in g["hooks"] if isinstance(h, dict) and h.get("command") == command]
+            for h in g["hooks"] if lib.hook_line(h) == command]
 
 
 def hook_site(at):

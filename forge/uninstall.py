@@ -47,10 +47,13 @@ def _inside(p, d):
     return sysutil.is_inside(p, d)
 
 
-def _session_start(cmd):
-    """Whether hook command `cmd` runs this checkout's `forge session-start`, with whatever else it says
-    (lib.session_start_roots, the rule lib.installed_root reads too)."""
-    return isinstance(cmd, str) and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(cmd))
+def _session_start(entry):
+    """Whether hook entry `entry` (or a claim's identity, a string) runs this checkout's `forge session-start`, with whatever else
+    it says, as a shell line or an exec form (lib.session_start_roots, the rule lib.installed_root reads too)."""
+    if isinstance(entry, str):
+        entry = {"command": entry}
+    return (lib.hook_line(entry) is not None
+            and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(entry["command"], entry.get("args"))))
 
 
 def _session_row():
@@ -275,7 +278,7 @@ def _take_out(run, file, c):
     elif kind == "hook":
         doc = run.json(file)
         event, matcher, cmd = owned.hook_site(at)
-        _drop_entries(doc, event, lambda g, h: h.get("command") == cmd and (matcher is owned.ANY or g.get("matcher") == matcher)
+        _drop_entries(doc, event, lambda g, h: lib.hook_line(h) == cmd and (matcher is owned.ANY or g.get("matcher") == matcher)
                       and owned.removable(c, h))
     else:
         doc = run.json(file)
@@ -358,7 +361,7 @@ def _project_files(run, pp):
         doc = None
     if doc is not None:
         scripts = [row[0] for row in skills.GUARDS]
-        k = _drop_hooks(doc, lambda g, h: any(skills._runs_forge_guard(h.get("command"), s) for s in scripts))
+        k = _drop_hooks(doc, lambda g, h: any(skills._runs_forge_guard(lib.hook_line(h), s) for s in scripts))
         if k:
             run.say("   %s -> %s %d guard entry(ies)" % (lib.short(slp), run.verb("remove"), k))
         n += k
@@ -431,10 +434,10 @@ def _last(run, scope, deferred):
             run.fail("%s could not be read (%s): forge's SessionStart row is left in place" % (lib.short(USER_SETTINGS), e.reason))
         return 0
     row = _session_row()
-    k = 0 if deferred or doc is None or row is None else _drop_hooks(doc, lambda g, h: h.get("command") == row)
+    k = 0 if deferred or doc is None or row is None else _drop_hooks(doc, lambda g, h: lib.hook_line(h) == row)
     if k:
         run.say("   %s -> %s forge's SessionStart row" % (lib.short(USER_SETTINGS), run.verb("remove")))
-    if doc is not None and any(_session_start(h.get("command")) for *_, h in lib.hook_entries(doc)[0]):
+    if doc is not None and any(_session_start(h) for *_, h in lib.hook_entries(doc)[0]):
         run.say("  ! %s: a SessionStart row that runs forge's session-start was edited, left in place" % lib.short(USER_SETTINGS))
     run.commit()
     return 1 if k else 0

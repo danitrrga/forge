@@ -351,7 +351,7 @@ def guard_hook_entries(hooks, script):
     runs `script`, with its group's matcher: [(matcher, entry)]."""
     groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
     return [(g.get("matcher"), h) for g in groups or [] if isinstance(g, dict) for h in g.get("hooks") or []
-            if isinstance(h, dict) and isinstance(h.get("command"), str) and script in h["command"]]
+            if script in (lib.hook_line(h) or "")]
 
 
 def settings_guard_entries(prof, script):
@@ -385,7 +385,7 @@ def guard_problem(name, prof):
     if found != [skills.canonical_hook(command)]:
         return "%s holds %d guard entr%s %s, want exactly one: %s%s" % (
             slp, len(found), "y" if len(found) == 1 else "ies", found or "", skills.canonical_hook(command),
-            NOT_CANONICAL if [h.get("command") for h in found] == [command] else "")
+            NOT_CANONICAL if [lib.hook_line(h) for h in found] == [command] else "")
     if entries[0][0] not in GUARD_ALL_TOOLS:
         return "%s runs the guard behind matcher %s, want none (every tool): %s" % (slp, entries[0][0], command)
     bad = guard_config_error(name)
@@ -395,7 +395,8 @@ def guard_problem(name, prof):
     for text, code in ((GUARD_CANARY, 2), (GUARD_BENIGN, 0)):
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": text}})
         try:
-            r = subprocess.run(command, shell=True, input=payload, env=env, text=True,
+            argv, shell = lib.hook_argv(command)
+            r = subprocess.run(argv, shell=shell, input=payload, env=env, text=True,
                                capture_output=True, timeout=skills.GUARD_TIMEOUT)
         except subprocess.TimeoutExpired:
             return "`%s` did not answer in %d s" % (text, skills.GUARD_TIMEOUT)
@@ -479,7 +480,7 @@ def worktree_guard_problem(name, prof):
     if found != [(WT_MATCHER, skills.canonical_hook(command))]:
         return "%s holds %d worktree guard entr%s %s, want exactly one, behind matcher %s: %s%s" % (
             slp, len(found), "y" if len(found) == 1 else "ies", found or "", WT_MATCHER, skills.canonical_hook(command),
-            NOT_CANONICAL if [(m, h.get("command")) for m, h in found] == [(WT_MATCHER, command)] else "")
+            NOT_CANONICAL if [(m, lib.hook_line(h)) for m, h in found] == [(WT_MATCHER, command)] else "")
     return worktree_probe(command)
 
 
@@ -523,8 +524,8 @@ PONYTAIL_EVENTS = (("SubagentStart", "UserPromptSubmit"), ("SessionStart", "Suba
 
 def ponytail_entries(prof):
     """[(event, command)] of the project's own hooks that run forge's hooks/ponytail_subagent.py."""
-    return [(e, h["command"]) for e, groups in (prof.get("hooks") or {}).items() if skills._groups_ok(groups)
-            for g in groups for h in g.get("hooks", []) if skills._runs_forge_guard(h.get("command"), PONYTAIL_SCRIPT)]
+    return [(e, lib.hook_line(h)) for e, groups in (prof.get("hooks") or {}).items() if skills._groups_ok(groups)
+            for g in groups for h in g.get("hooks", []) if skills._runs_forge_guard(lib.hook_line(h), PONYTAIL_SCRIPT)]
 
 
 def ponytail_problem(prof, entries):
@@ -846,7 +847,7 @@ def codex_hooks_row():
         return lib.Result("FAIL", "codex hooks", "%s has %d entr%s of the wrong shape, so what it holds was not checked"
                           % (where, bad, "y" if bad == 1 else "ies"))
     ours = hooks.codex_commands()
-    found = ["%s %s" % (event, hook.get("command")) for event, _, _, hook in entries if hook.get("command") in ours]
+    found = ["%s %s" % (event, lib.hook_line(hook)) for event, _, _, hook in entries if lib.hook_line(hook) in ours]
     if found:
         return lib.Result("FAIL", "codex hooks", "%s still holds %d hook(s) forge wrote: %s" % (where, len(found), "; ".join(found)))
     return lib.Result("PASS", "codex hooks", "%d entr%s in %s, none is forge's" % (len(entries), "y" if len(entries) == 1 else "ies", where))

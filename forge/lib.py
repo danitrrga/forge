@@ -952,6 +952,54 @@ def resolve_project(path):
     return best[0]
 
 
+# A hook forge writes is one command line, its identity (hook_line): the shell line itself on Linux and macOS, and on Windows the
+# exec form's program and arguments joined by spaces, whose parts hook_fields writes as `command` and `args`. Claude Code runs an
+# exec form without a shell, so a path with a space needs no quote, and an unquoted shell line it cannot start lets the call through
+# (docs/harness-facts.md). Every place that finds forge's own hooks (installed_root, uninstall, owned.hooks_with, hooks.reconcile,
+# the project guards, doctor's guard rows) compares hook_line(entry) with that identity.
+_EXEC = {}
+
+
+def hook_command(program, *args, shell_tail="", windows=None):
+    """The identity of the hook that runs `program` with `args`. Not on Windows: the shell line `program args... shell_tail`, as
+    forge always wrote it. On Windows (`windows` None is this host) the exec form: `python3` is the interpreter running forge
+    (sysutil.interpreter), any other program the one PATH finds, every part with forward slashes, `shell_tail` (a shell's
+    fallback) dropped; the parts are kept for hook_fields."""
+    windows = sysutil.WINDOWS if windows is None else windows
+    if not windows:
+        return " ".join((program,) + tuple("%s" % a for a in args)) + (" " + shell_tail if shell_tail else "")
+    prog = sysutil.interpreter() if program == "python3" else (shutil.which(program) or program)
+    parts = [("%s" % a).replace("\\", "/") for a in (prog,) + args]
+    line = " ".join(parts)
+    _EXEC[line] = parts
+    return line
+
+
+def hook_fields(command):
+    """The fields of a hook entry for the identity `command`: `command` and `args` for an exec form hook_command made, else
+    `command` alone."""
+    parts = _EXEC.get(command)
+    return {"command": parts[0], "args": parts[1:]} if parts else {"command": command}
+
+
+def hook_argv(command):
+    """How to start the hook `command` from Python: (the exec form's parts, False) for one hook_command made, else (the line, True),
+    run by a shell."""
+    parts = _EXEC.get(command)
+    return (parts, False) if parts else (command, True)
+
+
+def hook_line(entry):
+    """A hook entry's identity: its `command`, followed by each of its `args` (an exec form's list of strings) after a space.
+    None for an entry that is not an object with a string command."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+        return None
+    args = entry.get("args")
+    if isinstance(args, list) and args and all(isinstance(a, str) for a in args):
+        return " ".join([entry["command"]] + args)
+    return entry["command"]
+
+
 # The word of a hook command that is some checkout's bin/forge, in either separator.
 _FORGE_BIN = re.compile(r"[/\\]bin[/\\]forge$")
 
