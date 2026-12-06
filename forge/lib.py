@@ -531,6 +531,18 @@ def _create(path, mode):
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666 if mode is None else mode)
 
 
+def _replace(src, dst, retries=5, backoff=0.05):
+    """os.replace. On Windows a rename onto a file another process has open (a racing writer reading it) is refused with
+    PermissionError for that moment, so it is tried again after a growing pause, as sysutil.write_atomic does."""
+    for n in range(retries if sysutil.WINDOWS else 1):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if not sysutil.WINDOWS or n == retries - 1:
+                raise
+            time.sleep(backoff * (2 ** n))
+
+
 def _put(tmp, text, mode, fsync, check):
     """`text` into a new `tmp` with `mode`, synced to disk when `fsync`, then shown to `check`."""
     with open(_create(tmp, mode), "w", encoding="utf-8", newline="") as fh:  # newline="": LF stays LF on Windows
@@ -635,7 +647,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     try:
         _put(temps[0], text, mode, fsync, check)
         try:
-            os.replace(temps[0], path)
+            _replace(temps[0], path)
         except OSError:
             # WR-06: os.replace failed (e.g. cross-device / Windows sharing). NEVER re-open the live
             # file with "w" -- a crash mid-write truncates it and silently unwires whatever it
@@ -646,7 +658,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
                 temps.append("%s.tmp%d.%d" % (path, n, os.getpid()))
                 try:
                     _put(temps[-1], text, mode, fsync, None)
-                    os.replace(temps[-1], path)  # atomic
+                    _replace(temps[-1], path)  # atomic
                     break
                 except OSError as e:
                     last_err = e
@@ -657,7 +669,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     finally:
         for t in temps:  # the one renamed into place is already gone; the others are ours (pid)
             _remove(t)
-    if fsync:
+    if fsync and not sysutil.WINDOWS:  # Windows opens no directory for fsync (PermissionError); NTFS journals the rename itself
         dfd = os.open(os.path.dirname(path), os.O_RDONLY)
         try:
             os.fsync(dfd)
