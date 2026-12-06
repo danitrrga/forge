@@ -58,7 +58,7 @@ def _env():
 
 def call(*args, timeout=120):
     try:
-        return subprocess.run(["orca"] + list(args), capture_output=True, text=True, env=_env(), timeout=timeout)
+        return subprocess.run([sysutil.program("orca")] + list(args), capture_output=True, text=True, env=_env(), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise OrcaError("orca %s: %s" % (" ".join(args[:2]), e))
 
@@ -306,13 +306,13 @@ def prepare_worker(main, worktree, role, run, unit):
         # the destination, so a link planted there after the realpath check above is replaced, never written through; a same-UID
         # process replacing a parent directory between the two is out of scope (it can read the source already).
         sysutil.write_private(dest, json.dumps(settings, indent=1) + "\n")
-        with open(os.path.join(gitdir, MARKER), "w", encoding="utf-8") as f:
+        with open(os.path.join(gitdir, MARKER), "w", encoding="utf-8", newline="\n") as f:
             json.dump({"role": role, "run": run, "unit": unit}, f)
         exclude = os.path.join(common, "info", "exclude")
         os.makedirs(os.path.dirname(exclude), exist_ok=True)
         have = open(exclude, encoding="utf-8").read() if os.path.exists(exclude) else ""
         if SETTINGS not in have.splitlines():
-            with open(exclude, "a", encoding="utf-8") as f:
+            with open(exclude, "a", encoding="utf-8", newline="\n") as f:
                 f.write(("" if not have or have.endswith("\n") else "\n") + SETTINGS + "\n")
     except OSError as e:
         raise WaveError("cannot prepare the worktree %s: %s" % (worktree, e))

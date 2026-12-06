@@ -20,7 +20,6 @@ check with neither consumes; `send --type escalation` from a run's terminal is r
 (`behave["status_fail"]` refuses it); mode `ask` (`{mode: ask, question}`) posts a `question` and parks the worker (ready, idle, not waiting on a person), and a `send` to its `dispatch:<id>`
 wakes it: it works (running, activity working, for one `worker-show`), commits, posts its `worker_done` and settles. `merge: <unit>` makes a resolver merge that unit's branch. `reply_delay: S` keeps a `succeeded` worker's reply line out of `worker-read` for `S` seconds after its first `succeeded` `worker-show` (and drops it if `worker-release` runs early). The worker reads its role, run and unit from the marker `fwx-worker.json` in its git dir, as the real one does.
 """
-import fcntl
 import json
 import os
 import subprocess
@@ -28,6 +27,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+from fwx import sysutil  # noqa: E402
 DIR = os.environ["FAKE_ORCA_DIR"]
 CREATION = ("--name", "--repo", "--base-branch", "--display-name", "--comment", "--setup")
 SESSION_VARS = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_STRUCTURED_SESSION")
@@ -192,8 +193,8 @@ def shown(m):
 
 def main(argv):
     global BEFORE
-    with open(os.path.join(DIR, "state.lock"), "a+", encoding="utf-8") as lock_f:
-        fcntl.flock(lock_f, fcntl.LOCK_EX)
+    with open(os.path.join(DIR, "state.lock"), "a+b") as lock_f:
+        sysutil.wait_lock(lock_f)
         _dispatch(argv)
 
 

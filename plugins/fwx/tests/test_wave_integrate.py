@@ -144,13 +144,13 @@ class Scene:
 
     def live(self):
         """(pid, start) of a process that is running."""
-        p = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.procs.append(p)
         return p.pid, start_of(p.pid)
 
     def dead(self):
         """(pid, start) of a process that has finished (its start time is the one it had)."""
-        p = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         start = start_of(p.pid)
         helpers.deliberate_kill("test_wave_integrate")
         p.kill()
@@ -201,6 +201,8 @@ class Scene:
 
 
 def start_of(pid):
+    if not os.path.isdir("/proc"):
+        return "1"  # cleanup reads no start time without /proc: any number stands
     with open("/proc/%d/stat" % pid) as f:
         return f.read().rsplit(")", 1)[1].split()[19]
 
@@ -611,7 +613,7 @@ def case_integrate_package_recipe(R, S):
       FAIL: project.checks npm test, a dependency added: nothing trusted: got ["The pull request edits package.json, and its scripts
             couldn't be compared with the base branch's."], want []"""
     stub = helpers.mkdtemp("fwx-npm-stub-")
-    helpers.write(stub, "npm", "#!/bin/sh\nexit 0\n", 0o755)
+    helpers.stub(stub, "npm", "import sys\nsys.exit(0)\n")
     env = dict(IDENT, PATH=stub + os.pathsep + os.environ.get("PATH", ""))
     pkg = lambda test, deps=None: json.dumps({"name": "toy", "scripts": {"test": test}, "dependencies": deps or {}}, indent=1) + "\n"
     sc = Scene(checks=())

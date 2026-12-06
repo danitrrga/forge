@@ -52,7 +52,7 @@ if not os.path.isdir("/proc"):
 def make_stub_orca():
     """A PATH directory with a stub `orca` that exits 1 immediately so `wave run --resume` passes `need_orca` and fails fast in `drive`."""
     bin_dir = helpers.mkdtemp("fwx-stub-orca-")
-    helpers.write(bin_dir, "orca", "#!/bin/sh\necho 'stub orca: not running' >&2\nexit 1\n", mode=0o755)
+    helpers.stub(bin_dir, "orca", "import sys\nsys.stderr.write('stub orca: not running\\n')\nsys.exit(1)\n")
     return bin_dir
 
 

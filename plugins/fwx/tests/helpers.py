@@ -89,7 +89,7 @@ def free_port():
     below the ephemeral range and claimed under a name in the abstract Unix socket namespace (kernel-wide, no file, released when
     this process ends), so two test files running at once never receive the same one; the claim is held for the life of the
     process, the port itself is closed again for the caller to bind. Without abstract sockets (not Linux) it is `bind(0)`."""
-    for _ in range(500):
+    for _ in range(500 if hasattr(socket, "AF_UNIX") else 0):  # Windows' Python has no AF_UNIX: bind(0) below
         port = random.randint(PORT_LOW, PORT_HIGH)
         claim = socket.socket(socket.AF_UNIX)
         try:
@@ -211,10 +211,78 @@ if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
     signal.signal(signal.SIGTERM, _on_sigterm)
 
 
+WINDOWS = os.name == "nt"
+
+
+def stub(d, name, code):
+    """A fake tool `name` in the folder `d` that the OS runs from PATH: `code` is Python, run by this interpreter with the tool's
+    arguments in sys.argv[1:]. POSIX: an extensionless executable whose first line names this interpreter. Windows: `<name>.cmd`
+    starting this interpreter by its full path on `<name>.py` beside it (Windows finds a .cmd through PATHEXT and never runs an
+    extensionless file), and the extensionless file too, which Git's bash runs by its first line (a check's command runs there). The
+    path of what Python's shutil.which finds."""
+    os.makedirs(d, exist_ok=True)
+    if not WINDOWS:
+        return write(d, name, "#!%s\n%s" % (sys.executable, code), 0o755)
+    py = write(d, name + ".py", code).replace("\\", "/")
+    # not a `#!python` line: bash would hand python the script as /c/..., which a check's MSYS_NO_PATHCONV=1 leaves unconverted
+    write(d, name, '#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable.replace("\\", "/"), py))
+    with open(os.path.join(d, name + ".cmd"), "w", encoding="ascii", newline="\r\n") as f:
+        f.write('@"%s" "%%~dp0%s.py" %%*\n@exit /b %%errorlevel%%\n' % (sys.executable, name))
+    return os.path.join(d, name + ".cmd")
+
+
+def link_tool(d, name, target=None):
+    """The real tool `name` (or `target`) put in the folder `d`, for a test whose PATH holds only its own folders: a symlink on POSIX,
+    a forwarding stub on Windows (where a symlink needs Developer Mode). None when the tool is not installed."""
+    target = target or shutil.which(name)
+    if not target:
+        return None
+    if not WINDOWS:
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, name)
+        os.symlink(target, p)
+        return p
+    return stub(d, name, "import subprocess, sys\nsys.exit(subprocess.call([%r] + sys.argv[1:]))\n" % target)
+
+
+def can_symlink():
+    """Whether this account can make a symbolic link (not on Windows without Developer Mode)."""
+    probe = os.path.join(tempfile.mkdtemp(prefix="fwx-link-probe-"), "l")
+    try:
+        os.symlink(".", probe)
+        return True
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(os.path.dirname(probe), ignore_errors=True)
+
+
+def not_run_case(what, why):
+    """One case that cannot run here, said on stdout; the file's other cases still run (Suite.not_run would end the file with 77)."""
+    print("NOT RUN, NOT ARMED: %s: %s" % (what, why), flush=True)
+
+
+NO_LINK = "this account cannot make a symbolic link (Windows without Developer Mode)"
+NO_FAKE_GIT = "a fake git on PATH: fwx starts git by name, and Windows runs a program by name only as an .exe"
+
+
+def git_tools(d):
+    """git, bash and sh reachable from a PATH that holds only the test's own folder `d`: the PATH value to use. POSIX: they are linked
+    into `d`, which is the value. Windows: `d` and Git's own bin folder, which holds those three programs and nothing else (fwx starts
+    git by name, and Windows runs a program by name only as an .exe)."""
+    if not WINDOWS:
+        for tool in ("git", "bash", "sh"):
+            if shutil.which(tool):
+                link_tool(d, tool)
+        return d
+    from fwx import sysutil  # the tests put lib/ on sys.path before calling this
+    return d + os.pathsep + os.path.dirname(sysutil.posix_shell())
+
+
 def write(root, rel, text, mode=None):
-    p = os.path.join(root, rel)
+    p = os.path.join(root, *rel.split("/"))  # `rel` with /, the path in the system's form
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     if mode:
         os.chmod(p, mode)
@@ -241,8 +309,11 @@ def add_worktree(repo, name):
 
 def fwx(cwd, *args, input=None, env=None):
     """This repo's bin/fwx run in cwd with clean_env(**env). The CompletedProcess, whatever its exit."""
-    return subprocess.run([sys.executable, os.path.join(ROOT, "bin", "fwx")] + list(args), cwd=cwd,
-                          env=clean_env(**(env or {})), input=input, capture_output=True, text=True)
+    # bytes in, so Windows' text-mode pipe does not turn the input's \n into \r\n; out, the text with universal newlines as before
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "fwx")] + list(args), cwd=cwd,
+                       env=clean_env(**(env or {})), input=None if input is None else input.encode("utf-8"), capture_output=True)
+    text = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
+    return subprocess.CompletedProcess(r.args, r.returncode, text(r.stdout), text(r.stderr))
 
 
 class Found(BaseException):

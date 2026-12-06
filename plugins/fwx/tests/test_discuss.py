@@ -251,7 +251,8 @@ r = helpers.fwx(on, "discuss", "--json")
 took = time.time() - t0
 j = json.loads(r.stdout) if r.returncode == 0 else {}
 s.eq("--json: exit 0 and the waiting block says NOT RUN", (r.returncode, j.get("waiting", {}).get("status")), (0, "NOT RUN"))
-s.ok("--json: under 1 s", took < 1, "took %.2f s" % took)
+# a network call would take seconds anywhere; Windows starts a process (python, each git) several times slower than Linux
+s.ok("--json: under 1 s (5 s on Windows)", took < (5 if helpers.WINDOWS else 1), "took %.2f s" % took)
 s.eq("--json: framework true, no phase bound", (j.get("framework"), j.get("bound", {}).get("phase_dir")), (True, None))
 r = helpers.fwx(on, "discuss")
 s.ok("without --json: lines to read", r.returncode == 0 and r.stdout.startswith("project: ") and "NOT RUN" in r.stdout, r.stdout[:200])

@@ -208,6 +208,12 @@ def _close_job(job):
         job[0] = None
 
 
+def program(name):
+    """What to put first in an argv to run the tool `name` from PATH: `name` on POSIX; on Windows its full path as shutil.which finds
+    it through PATHEXT (CreateProcess appends only .exe, so an `orca.cmd` or `gh.cmd` shim is never found by name), else `name`."""
+    return (shutil.which(name) or name) if WINDOWS else name
+
+
 def posix_shell():
     """The bash a project's command runs in (`[posix_shell(), "-c", command]`). On Windows it is Git's, found from git.exe, since Git
     for Windows puts only its cmd folder on PATH outside Git Bash; a bash.exe under System32 or WindowsApps is the WSL launcher and

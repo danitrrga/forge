@@ -17,7 +17,7 @@ inside `fwx wave run`, where no session step can come between the final merge an
 
 `base_green(top, base, say, cfg)` is D22's check of a base that came from the default branch: a green push run of `CI_WORKFLOW` on `base`.
 
-Imports the standard library, core.evidence and core.gh.
+Imports the standard library, fwx.sysutil, core.evidence and core.gh.
 """
 import os
 import re
@@ -25,6 +25,7 @@ import subprocess
 import time
 from urllib.parse import quote
 
+from fwx import sysutil
 from fwx.core import evidence, gh
 from fwx.util import env_seconds
 
@@ -79,7 +80,7 @@ def base_green(top, base, say, cfg):
         return no(why)
     api = "repos/%s/%s/actions/runs?head_sha=%s&event=push&branch=%s&per_page=100" % (found[0], found[1], base, quote(branch, safe=""))
     try:
-        r = subprocess.run(["gh", "api", api, "--jq", '.workflow_runs[] | [.path, .status, (.conclusion // "")] | @tsv'], cwd=top,
+        r = subprocess.run([sysutil.program("gh"), "api", api, "--jq", '.workflow_runs[] | [.path, .status, (.conclusion // "")] | @tsv'], cwd=top,
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return no("gh did not answer in %d s" % CI_TIMEOUT_S)

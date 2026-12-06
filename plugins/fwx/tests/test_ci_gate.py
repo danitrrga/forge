@@ -146,18 +146,15 @@ class World:
             helpers.git(sc.repo, "remote", "add", "origin", origin)
             helpers.git(sc.repo, "config", "remote.origin.pushurl", self.bare)
         self.tools = helpers.mkdtemp("fwx-tools-")
-        for tool in ("git", "bash", "sh"):
-            found = shutil.which(tool)
-            if found:
-                os.symlink(found, os.path.join(self.tools, tool))
+        self.path = helpers.git_tools(self.tools)
         if gh:
-            helpers.write(self.tools, "gh", FAKE_GH.replace("__PY__", sys.executable), 0o755)
+            helpers.stub(self.tools, "gh", FAKE_GH.split("\n", 1)[1])
         self.scenario = {"sha": sc.head() if sha == "head" else sha, "polls": polls, "mergeable": mergeable, "jobs": jobs or {}, "down": down}
         helpers.write(self.tools, "scenario.json", json.dumps(self.scenario))
         self.extra_env = env or {}
 
     def env(self):
-        return dict(IDENT, PATH=self.tools, FWX_CI_POLL_S="0.05", FWX_CI_NO_RUN_S="0.4", GIT_TERMINAL_PROMPT="0", **self.extra_env)
+        return dict(IDENT, PATH=self.path, FWX_CI_POLL_S="0.05", FWX_CI_NO_RUN_S="0.4", GIT_TERMINAL_PROMPT="0", **self.extra_env)
 
     def final(self, R, *branches):
         sc = self.sc

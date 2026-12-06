@@ -638,8 +638,11 @@ refuses("cancel_phase: a milestone folder", lambda: state.cancel_phase(os.path.j
 refuses("cancel_phase: a subphase folder", lambda: state.cancel_phase(str(state.new_subphase(c2, "z"))))
 refuses("cancel_phase: a folder that does not exist", lambda: state.cancel_phase(os.path.join(cm, ".fwx", "milestones", "v1", "phases", "09-no")))
 link = os.path.join(cm, ".fwx", "milestones", "v1", "phases", "20-link")
-os.symlink(helpers.mkdtemp("fwx-target-"), link)
-refuses("cancel_phase: a symlink is not followed", lambda: state.cancel_phase(link))
+if helpers.can_symlink():
+    os.symlink(helpers.mkdtemp("fwx-target-"), link)
+    refuses("cancel_phase: a symlink is not followed", lambda: state.cancel_phase(link))
+else:
+    helpers.not_run_case("cancel_phase: a symlink is not followed", helpers.NO_LINK)
 cs = state.new_phase("w", subproject="web", cwd=cm)
 state.cancel_phase(cs)
 s.ok("cancel_phase works inside a subproject", not os.path.exists(str(cs)) and os.path.isdir(os.path.join(cm, ".fwx", "subprojects", "web")))

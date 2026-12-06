@@ -381,6 +381,8 @@ def case_io_errors(R, S):
     r = R(sc.wt, "base", sc.head(), env=sc.env)
     S.ok("log is a directory: check-base: exit 43, the reason on one line, no traceback: got %d %r" % (r.returncode, r.stderr[-200:]),
          r.returncode == 43 and "Traceback" not in r.stderr and r.stderr.startswith("worktree setup failed:"), r.stderr)
+    if os.name == "nt":
+        return helpers.not_run_case("the unwritable-marker case", "chmod a-w makes no folder unwritable on Windows")
     if os.geteuid() == 0:
         print("NOT RUN, NOT ARMED: the unwritable-marker case, because root writes anywhere")
         return
@@ -688,6 +690,8 @@ def case_symlink_root(R, S):
 
     Red before the fix: FAIL: .fwx-agent a symlink: setup refused: got (0, ...), want (2, ...) and the target got worktree-setup.log
     """
+    if not helpers.can_symlink():
+        return helpers.not_run_case("`.fwx-agent` a symlink", helpers.NO_LINK)
     sc = Scene()
     target = helpers.mkdtemp("fwx-target-")
     os.symlink(target, os.path.join(sc.wt, ".fwx-agent"))
@@ -733,6 +737,8 @@ def case_gaps(R, S):
     Each is run against one mutant in MUTANTS below (the row names it) and was seen failing there.
     """
     # a failing git, through a PATH that holds only a stub: it fails when its arguments hold the pattern, else runs the real git
+    if helpers.WINDOWS:
+        return helpers.not_run_case("a git that fails", helpers.NO_FAKE_GIT)
     fake = helpers.mkdtemp("fwx-stubgit-")
     for prog in ("python3", "bash", "sh", "mkdir", "touch", "cat", "env", "sleep", "head", "tr"):
         src = shutil.which(prog)
