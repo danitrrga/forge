@@ -659,7 +659,7 @@ def instruction_cases(tmp):
     want("3 next's block in the root CLAUDE.md", inst(world({"CLAUDE.md": OWN + NEXT}))[0],
          ("WARN", "p:CLAUDE.md:4 BEGIN:nextjs-agent-rules: " + nfix))
     want("4 next's block in apps/web/AGENTS.md", inst(world({"CLAUDE.md": OWN, "apps/web/AGENTS.md": NEXT}))[0],
-         ("WARN", "p:apps/web/AGENTS.md:1 BEGIN:nextjs-agent-rules: " + nfix))
+         ("WARN", "p:%s:1 BEGIN:nextjs-agent-rules: " % os.path.join("apps", "web", "AGENTS.md") + nfix))
     want("5 an unknown BEGIN: marker", inst(world({"CLAUDE.md": "<!-- BEGIN:other-tool -->\nx\n"}))[0],
          ("WARN", "p:CLAUDE.md:1 BEGIN:other-tool: a tool wrote this block; remove it and switch that tool's setting off"))
     want("6 forge's own two markers", inst(world({"CLAUDE.md": FORGE_OWN})),
@@ -1817,6 +1817,14 @@ def test_cases(tmp):
 
 def main():
     tmp = sandbox.mkdtemp("doctor-test-")
+    if os.name == "nt":
+        # The guard, worktree-guard and ponytail rows run the hook command forge renders, `python3 <script>`; Windows has no
+        # python3 (the Store alias runs nothing) until part 5 renders Windows commands, so the run's own interpreter stands in.
+        shim = os.path.join(tmp, "shim")
+        os.makedirs(shim)
+        with open(os.path.join(shim, "python3.cmd"), "w", newline="\r\n") as fh:
+            fh.write('@"%s" %%*\n' % sys.executable)
+        os.environ["PATH"] = shim + os.pathsep + os.environ["PATH"]
     keep_cases(tmp)
     row_cases()
     toy_cases(tmp)

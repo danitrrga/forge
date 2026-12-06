@@ -839,7 +839,10 @@ for label, args, name in (("forge test fwx", ("fwx", "--jobs", "2"), "tests/test
     log = open(calls).read().splitlines() if os.path.exists(calls) else []
     under = [f for f in files if any(l.startswith("nice -n 19 ") and l.endswith(" " + f) for l in log)
              and any(l.startswith("ionice -c3 ") and l.endswith(" " + f) for l in log)]
-    eq("%s: every test file runs under ionice and nice 19: files under both" % label, sorted(under), sorted(files))
+    if POSIX:
+        eq("%s: every test file runs under ionice and nice 19: files under both" % label, sorted(under), sorted(files))
+    else:
+        NOT_RUN.append("%s: every test file runs under ionice and nice 19: Windows lowers no priority (testgroup.low_argv)" % label)
     eq("%s: the shims did not change the result: exit code" % label, r.returncode, 0)
 
 # A failing file's output keeps the order it was printed in: stdout is block-buffered into a pipe, so without `python -u` the traceback
