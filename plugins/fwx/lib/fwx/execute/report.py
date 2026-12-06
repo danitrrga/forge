@@ -145,6 +145,11 @@ def match_reply(pattern, path_group, top, line, run, unit):
     tail = report_tail(run, unit)
     if not ("/" + path).endswith(tail) or ".." in path.split("/"):
         return None, None
+    # Read where the run records no worktree for the unit: never on another machine (a UNC path; on Windows opening one makes an SMB
+    # connection that hands out the account's NTLM hash) nor, on Windows, on another drive than the checkout.
+    drive = os.path.splitdrive(raw)[0]
+    if path.startswith("//") or drive and os.path.normcase(drive) != os.path.normcase(os.path.splitdrive(os.path.abspath(top))[0]):
+        return None, None
     return m, recorded_file(top, run, unit, raw)
 
 

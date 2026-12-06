@@ -451,7 +451,9 @@ def case_misses(R, S):
 
     def climbing(W, good):
         os.makedirs(os.path.join(W.dirs["r1"], "sub"))
-        return good.replace(W.dirs["r1"] + "/.fwx-agent", W.dirs["r1"] + "/sub/../.fwx-agent")
+        climbed = good.replace(os.path.join(W.dirs["r1"], ".fwx-agent"), os.path.join(W.dirs["r1"], "sub", "..", ".fwx-agent"))
+        S.ok("the climbing line differs from the good one", climbed != good)  # it did not on Windows when built with /
+        return climbed
     not_read("the report of another unit", lambda W, good: W.reply("r9", [finding("F1")]))
     not_read("the report of another run", lambda W, good: W.reply("r1", [finding("F1")], run="02-other-1"))
     not_read("a path that climbs out of the folder", climbing)
@@ -772,7 +774,32 @@ def case_goal_and_ui(R, S):
         S.ok("%s: the security reviewer's brief has neither" % label, "Ship the one-home rule" not in sec and "APPROVED UI" not in sec, sec[:400])
 
 
-CASES = [case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui]
+def case_echoed_path(R, S):
+    """A path an agent echoes is read only where the run records no worktree for the unit (report.recorded_file): one on a network share
+    (UNC, `\\\\server\\share` or `//server/share`) or, on Windows, on another drive than the checkout is refused, since opening it would
+    reach for another machine (an SMB connection hands out the account's NTLM hash) or outside the project. Seen red on Windows 11:
+      FAIL: echoed path refused: UNC with backslashes: got ACCEPTED, want refused
+      FAIL: echoed path refused: UNC with slashes: got ACCEPTED, want refused
+      FAIL: echoed path refused: another drive: got ACCEPTED, want refused"""
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx.execute import report as report_mod, review as review_mod
+    W = World()
+    run, unit = RUN, "r1"
+    tail = "%s/%s/report.json" % (run, unit)
+    here = os.path.abspath(W.S.cwd)
+    other = ("D:" if here[:1].upper() != "D" else "E:") + "\\x\\.fwx-agent\\" + tail.replace("/", "\\")
+    cases = [("UNC with backslashes", "\\\\server\\share\\.fwx-agent\\" + tail.replace("/", "\\"), False),
+             ("UNC with slashes", "//server/share/.fwx-agent/" + tail, False),
+             ("a path in the checkout", os.path.join(here, ".fwx-agent", run, unit, "report.json"), True)]
+    if os.name == "nt":
+        cases.append(("another drive", other, False))
+    for label, path, ok in cases:
+        line = "reviewed %s looked_at=1 findings=0 criteria_no=0 criteria_unproven=0" % path
+        m, _ = report_mod.match_reply(review_mod.REVIEW_LINE, 1, W.S.cwd, line, run, unit)
+        S.eq("echoed path %s: %s" % ("read" if ok else "refused", label), "ACCEPTED" if m else "refused", "ACCEPTED" if ok else "refused")
+
+
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui]
 V_ = "lib/fwx/execute/review.py"
 R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"
