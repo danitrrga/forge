@@ -54,15 +54,56 @@ import subprocess
 import sys
 import types
 
-if os.name == "nt":  # before any case: they check POSIX modes (0o600, mode 000), symbolic links and flock directly
-    print("NOT RUN, NOT ARMED: these cases check POSIX modes, symbolic links and flock directly (os.geteuid, os.symlink, fcntl); it did not run on Windows")
-    sys.exit(77)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import cli, lib  # noqa: E402
 import sandbox  # noqa: E402
 from sandbox import git  # noqa: E402
+import privmode  # noqa: E402
+WINDOWS = os.name == "nt"
+NOT_RUN = []  # cases this system cannot arm, each with why; printed at the end, neither a pass nor a fail
+EISDIR = "[Errno 13] Permission denied" if WINDOWS else "[Errno 21] Is a directory"  # what opening a directory raises
+
+
+class Loose(int):
+    """What a Windows file not private to the user reads as: Windows keeps no POSIX mode, only whether the ACL is the user's
+    alone (tests/privmode.py), so it equals every mode but 0600."""
+    def __eq__(self, other):
+        return isinstance(other, int) and other != 0o600
+
+    def __ne__(self, other):
+        return not self == other
+
+    __hash__ = int.__hash__
+
+    def __repr__(self):
+        return "loose"
+
+
+def mode_of(p):
+    """st_mode & 0o777 on POSIX; on Windows 0o600 for a private file, else Loose."""
+    if WINDOWS:
+        return 0o600 if privmode.is_private(p) else Loose(0o644)
+    return os.stat(p).st_mode & 0o777
+
+
+def set_mode(p, mode):
+    """os.chmod on POSIX; on Windows 0600 is privmode.narrow and any other mode privmode.loosen."""
+    if not WINDOWS:
+        os.chmod(p, mode)
+    elif mode == 0o600:
+        privmode.narrow(p)
+    else:
+        privmode.loosen(p)
+
+
+def can_link(case):
+    """Whether this system makes symbolic links; when it refuses them, `case` is recorded NOT RUN."""
+    if lib.sysutil.can_symlink():
+        return True
+    NOT_RUN.append("%s: this system refuses symbolic links (Windows without Developer Mode)" % case)
+    return False
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # lib.ROOT is a toy by the time a late part runs
 FIXTURES = os.path.join(REPO, "tests", "fixtures", "config")
 
@@ -130,7 +171,7 @@ def read_cases(tmp):
         f.write('{"k": [1]}')
     want("read_owned of an object", lib.read_owned(obj), {"k": [1]})
     for label, p, reason in (("bad JSON", bad, parse_err), ("a list", lst, "top level is list, not an object"),
-                             ("a directory", d, "[Errno 21] Is a directory: '%s'" % d)):
+                             ("a directory", d, "%s: %r" % (EISDIR, d))):
         try:
             got = lib.read_owned(p)
         except lib.Unreadable as e:
@@ -141,7 +182,7 @@ def read_cases(tmp):
     # Checked once against the old write_atomic, extracted with ast from sync_agent_config.py at
     # 9bccdb7: b'{\n  "b": [\n    1,\n    {\n      "\xc3\xbc": "\xc3\xb1"\n    }\n  ],\n  "a": null,\n  "e": {}\n}'
     want("dumps(sample)", lib.dumps(sample), '{\n  "b": [\n    1,\n    {\n      "ü": "ñ"\n    }\n  ],\n  "a": null,\n  "e": {}\n}')
-    want("short(HOME/x)", lib.short(os.path.join(lib.HOME, "x")), "~/x")
+    want("short(HOME/x)", lib.short(os.path.join(lib.HOME, "x")), "~" + os.sep + "x")
     want("short(elsewhere)", lib.short("/elsewhere/x"), "/elsewhere/x")
     return failures, want.count()
 
@@ -362,14 +403,13 @@ def write_cases(tmp):
     d = os.path.join(tmp, "write")
     os.makedirs(d)
     mask = os.umask(0o022)
-    mode_of = lambda p: os.stat(p).st_mode & 0o777
     leftovers = lambda: sorted(n for n in os.listdir(d) if ".tmp" in n)
 
     def put(p, text, mode=None):
         with open(p, "w", encoding="utf-8") as f:
             f.write(text)
         if mode is not None:
-            os.chmod(p, mode)
+            set_mode(p, mode)
 
     def body(p):
         with open(p, encoding="utf-8") as f:
@@ -412,8 +452,11 @@ def write_cases(tmp):
     os.utime(crlf, ns=(10 ** 18, 10 ** 18))
     lib.write_text(crlf, "a\r\nb")
     want("CRLF text over the same CRLF bytes keeps the mtime", (raw(crlf), os.stat(crlf).st_mtime_ns), (b"a\r\nb", 10 ** 18))
-    lib.write_text(p, "a", mode=0o640)
-    want("unchanged content, another mode: the mode is applied", mode_of(p), 0o640)
+    if WINDOWS:
+        NOT_RUN.append("unchanged content, another mode: Windows keeps no mode but 0600 (lib.mode_is)")
+    else:
+        lib.write_text(p, "a", mode=0o640)
+        want("unchanged content, another mode: the mode is applied", mode_of(p), 0o640)
 
     # A secret over a loose file: the file and its once-ever .bak are 0600 (~/.claude.json.bak was
     # 644 once). Red with the .bak created at the umask default and never chmodded: "mode
@@ -427,18 +470,19 @@ def write_cases(tmp):
     want("mode 0600 over 0644: the .bak holds the old text", body(p + ".bak"), "old")
     lib.write_text(p, "newer", mode=0o600, backup=True)
     want("the .bak is once-ever", body(p + ".bak"), "old")
-    os.chmod(p + ".bak", 0o644)
+    set_mode(p + ".bak", 0o644)
     lib.write_text(p, "newer", mode=0o600, backup=True)
     want("a loose .bak beside current content", mode_of(p + ".bak"), 0o600)
     # A .bak that is a link is someone else's file: never copied to or chmodded through. Red with
     # the islink test dropped: "a linked .bak's target = ('theirs', 384), want ('theirs', 420)".
-    other = os.path.join(d, "someone-elses")
-    put(other, "theirs", 0o644)
-    p = os.path.join(d, "linked-bak.json")
-    put(p, "old", 0o644)
-    os.symlink(other, p + ".bak")
-    lib.write_text(p, "new", mode=0o600, backup=True)
-    want("a linked .bak's target", (body(other), mode_of(other)), ("theirs", 0o644))
+    if can_link("a linked .bak's target"):
+        other = os.path.join(d, "someone-elses")
+        put(other, "theirs", 0o644)
+        p = os.path.join(d, "linked-bak.json")
+        put(p, "old", 0o644)
+        os.symlink(other, p + ".bak")
+        lib.write_text(p, "new", mode=0o600, backup=True)
+        want("a linked .bak's target", (body(other), mode_of(other)), ("theirs", 0o644))
 
     # backup=False, the default, makes no .bak. Red with `backup` ignored (the old always-on copy):
     # "backup=False makes no .bak = True, want False".
@@ -449,12 +493,13 @@ def write_cases(tmp):
 
     # A symlinked path: its target is written and the link kept. Red without the realpath: "a
     # symlinked path: link kept, target written = (False, 'old'), want (True, 'new')".
-    target = os.path.join(d, "real.txt")
-    put(target, "old")
-    p = os.path.join(d, "link.txt")
-    os.symlink("real.txt", p)
-    lib.write_text(p, "new")
-    want("a symlinked path: link kept, target written", (os.path.islink(p), body(target)), (True, "new"))
+    if can_link("a symlinked path"):
+        target = os.path.join(d, "real.txt")
+        put(target, "old")
+        p = os.path.join(d, "link.txt")
+        os.symlink("real.txt", p)
+        lib.write_text(p, "new")
+        want("a symlinked path: link kept, target written", (os.path.islink(p), body(target)), (True, "new"))
 
     # A replace that fails once lands through the first retry name. Red with the retries removed:
     # "a replace failing once = (('raised', 'OSError', 'write_text: could not atomically replace
@@ -525,7 +570,9 @@ def write_cases(tmp):
     os.fsync = spy
     try:
         lib.write_text(os.path.join(d, "synced.txt"), "x", fsync=True)
-        want("fsync=True syncs", synced, ["file", "dir"])
+        # Windows: the file alone. Red there before lib skipped the directory: "PermissionError: [Errno 13] Permission denied:
+        # '...\\write'" from os.open of the directory.
+        want("fsync=True syncs", synced, ["file"] if WINDOWS else ["file", "dir"])
         del synced[:]
         lib.write_text(os.path.join(d, "unsynced.txt"), "x")
         want("fsync=False syncs", synced, [])
@@ -622,10 +669,11 @@ def git_cases(tmp):
     want("gitignore_has(no .gitignore)", lib.gitignore_has(plain, ".codex/"), False)
     # A .gitignore that is a symlink proves nothing: git does not read one. Red with the islink
     # test dropped: "gitignore_has(a symlinked .gitignore) = True, want False".
-    linked = os.path.join(tmp, "linked-gi")
-    os.makedirs(linked)
-    os.symlink(os.path.join(repo, ".gitignore"), os.path.join(linked, ".gitignore"))
-    want("gitignore_has(a symlinked .gitignore)", lib.gitignore_has(linked, ".codex/"), False)
+    if can_link("gitignore_has(a symlinked .gitignore)"):
+        linked = os.path.join(tmp, "linked-gi")
+        os.makedirs(linked)
+        os.symlink(os.path.join(repo, ".gitignore"), os.path.join(linked, ".gitignore"))
+        want("gitignore_has(a symlinked .gitignore)", lib.gitignore_has(linked, ".codex/"), False)
     # One that cannot be read raises Unreadable, so whether the entry is ignored is unknown and the
     # caller writes nothing. Red with only OSError caught: "gitignore_has(a .gitignore not UTF-8) =
     # ('raised', 'UnicodeDecodeError', ...), want ('Unreadable', .../.gitignore)".
@@ -659,6 +707,8 @@ def symlink_cases(tmp):
     link, or the case proves nothing. Seen failing on a mutated copy, replace_symlink
     written as that pair: "replace_symlink with symlink() failing: the link = None, want 'new'"."""
     want, failures = checker()
+    if not can_link("replace_symlink, every case"):
+        return failures, want.count()
     d = os.path.join(tmp, "links")
     os.makedirs(d)
     link = os.path.join(d, "skill")
@@ -729,19 +779,21 @@ def record_cases(tmp):
         open(log, "w").close()
         got = raised(fn, *a, **k)
         with open(log, encoding="utf-8") as f:
-            return got, [l.replace(d, "D") for l in f.read().splitlines()]
+            return got, [slashed(l.replace(d, "D")) for l in f.read().splitlines()]
+    # The log spells a path the system's way; the cases spell it with "/" (a no-op on POSIX).
+    slashed = lambda l: l if os.sep == "/" else l.replace(os.sep, "/")
     os.environ["FORGE_WRITE_LOG"] = log
     try:
         p = os.path.join(d, "f.txt")
         want("write_text, a new file", logged(lib.write_text, p, "a", mode=0o600), (None, ["wrote D/f.txt"]))
         want("write_text, the same text", logged(lib.write_text, p, "a", mode=0o600), (None, []))
-        os.chmod(p, 0o644)
+        set_mode(p, 0o644)
         want("write_text, the same text with a loose mode", logged(lib.write_text, p, "a", mode=0o600),
              (None, ["wrote D/f.txt"]))
         want("write_text with a backup", logged(lib.write_text, p, "b", mode=0o600, backup=True),
-             (None, ["wrote D/f.txt.bak", "wrote " + os.path.join(lib.STATE, "owned.json"), "wrote D/f.txt"]))
+             (None, ["wrote D/f.txt.bak", slashed("wrote " + os.path.join(lib.STATE, "owned.json")), "wrote D/f.txt"]))
         # the new .bak is claimed in forge's ownership record (forge/owned.py claim_backup), hence the middle line
-        os.chmod(p + ".bak", 0o644)
+        set_mode(p + ".bak", 0o644)
         want("write_text, the same text beside a loose .bak", logged(lib.write_text, p, "b", mode=0o600, backup=True),
              (None, ["chmod D/f.txt.bak"]))
 
@@ -750,9 +802,10 @@ def record_cases(tmp):
         got, lines = logged(lib.write_text, p, "c", check=refuse)
         want("write_text refused by check()", (got[:2], lines), (("raised", "ValueError"), []))
         link = os.path.join(d, "l")
-        want("symlink", logged(lib.symlink, "x", link), (None, ["link D/l"]))
-        want("replace_symlink", logged(lib.replace_symlink, "y", link), (None, ["link D/l"]))
-        want("unlink", logged(lib.unlink, link), (None, ["unlink D/l"]))
+        if can_link("record: symlink, replace_symlink, unlink"):
+            want("symlink", logged(lib.symlink, "x", link), (None, ["link D/l"]))
+            want("replace_symlink", logged(lib.replace_symlink, "y", link), (None, ["link D/l"]))
+            want("unlink", logged(lib.unlink, link), (None, ["unlink D/l"]))
         want("chmod", logged(lib.chmod, p, 0o600), (None, ["chmod D/f.txt"]))
         want("makedirs, a new directory", logged(lib.makedirs, os.path.join(d, "a", "b")), (None, ["mkdir D/a/b"]))
         want("makedirs, one already there", logged(lib.makedirs, os.path.join(d, "a", "b")), (None, []))
@@ -767,7 +820,7 @@ def record_cases(tmp):
         # in position 39: surrogates not allowed"), []), want (None, ['wrote D/caf\\\\udce9.txt'])" -- the file
         # written, and the call raised anyway.
         want("write_text to a file name that is not UTF-8", logged(lib.write_text, os.path.join(d, "caf\udce9.txt"), "x"),
-             (None, ["wrote D/caf\\udce9.txt"]))
+             (None, [slashed("wrote D/caf\\udce9.txt")]))
         os.environ.pop("FORGE_WRITE_LOG")
         want("write_text with no log", logged(lib.write_text, p, "e"), (None, []))
     finally:
@@ -925,9 +978,12 @@ def cli_test_cases(tmp):
                             "capture_output=True, text=True).stdout else 1)\n")):
             with open(os.path.join(lib.ROOT, name), "w") as f:
                 f.write(code)
-        rc, out = forge_test()
-        want("a child of forge test runs at nice 19 and in the idle I/O class",
-             (rc, "PASS  test_nice.py" in out, "PASS  test_ionice.py" in out), (0, True, True))
+        if WINDOWS:
+            NOT_RUN.append("a child of forge test runs at nice 19: the runner lowers no priority on Windows (testgroup.low_argv)")
+        else:
+            rc, out = forge_test()
+            want("a child of forge test runs at nice 19 and in the idle I/O class",
+                 (rc, "PASS  test_nice.py" in out, "PASS  test_ionice.py" in out), (0, True, True))
         # preexec_fn runs Python between fork and exec, which Python's docs say can deadlock the child when other threads exist: with
         # --jobs N the children are started from pool threads, so no child of forge test gets one, with or without --jobs.
         lib.ROOT = toy("nopreexec", ["test_p%d.py" % i for i in range(4)])
@@ -1151,7 +1207,9 @@ def may_write_real_home_cases(tmp):
         # Traversable real_home (0700) with unreadable .claude (0000) fails closed with
         # "permission denied"; untraversable real_home itself (0000, as host /root under
         # `unshare -rn`) treats real_installed as None and allows a separate toy world.
-        if os.geteuid() != 0:  # root (CAP_DAC_OVERRIDE) bypasses mode-000 directories
+        if WINDOWS:
+            NOT_RUN.append("may_write with a mode-000 real home or .claude: chmod cannot take a Windows directory's rights")
+        elif os.geteuid() != 0:  # root (CAP_DAC_OVERRIDE) bypasses mode-000 directories
             fake_real_home = os.path.join(base, "fake-real-home")
             claude_dir = os.path.join(fake_real_home, ".claude")
             os.makedirs(claude_dir)
@@ -1215,7 +1273,7 @@ def main():
     for name, rel in (("dev", ""), ("app", "app"), ("vault", "app/vault")):
         os.makedirs(os.path.join(dev, rel, "src"), exist_ok=True)
         with open(os.path.join(prof_dir, name + ".claude.json"), "w") as f:
-            f.write('{"project_path": "%s"}' % os.path.join(dev, rel).rstrip("/"))
+            json.dump({"project_path": os.path.join(dev, rel).rstrip(os.sep)}, f)
     git(os.path.join(dev, "app"), "init", "-q")
     git(os.path.join(dev, "app"), "commit", "-q", "--allow-empty", "-m", "x")
     git(os.path.join(dev, "app"), "worktree", "add", "-q", os.path.join(dev, "app-wt"))
@@ -1223,7 +1281,7 @@ def main():
     # worktree check refuses it -- the nested-repo check sees the worktree root above the project.
     os.makedirs(os.path.join(dev, "app-wt", "src"))
     with open(os.path.join(prof_dir, "wtsrc.claude.json"), "w") as f:
-        f.write('{"project_path": "%s"}' % os.path.join(dev, "app-wt", "src"))
+        json.dump({"project_path": os.path.join(dev, "app-wt", "src")}, f)
     os.makedirs(os.path.join(dev, "newrepo", "sub"))
     git(os.path.join(dev, "newrepo"), "init", "-q")
     lib.PROJECTS = prof_dir
@@ -1310,7 +1368,9 @@ def main():
 
     # A projects directory that cannot be listed is an error, not "no projects": glob swallowed
     # the PermissionError, and every caller then saw a machine with no projects.
-    if os.geteuid() != 0:  # root reads a mode-000 directory anyway
+    if WINDOWS:
+        NOT_RUN.append("projects() on an unreadable directory: chmod cannot take a Windows directory's read right")
+    elif os.geteuid() != 0:  # root reads a mode-000 directory anyway
         locked = os.path.join(tmp, "locked-projects")
         os.makedirs(locked)
         open(os.path.join(locked, "a.claude.json"), "w").write("{}")
@@ -1467,7 +1527,7 @@ def main():
             ("a list", b"[1]", "%s is not a JSON object" % settings),
             ("not UTF-8", b"\xff", "%s is not valid JSON ('utf-8' codec can't decode byte 0xff in position 0: "
                                    "invalid start byte)" % settings),
-            ("a directory", None, "[Errno 21] Is a directory: '%s'" % settings)):
+            ("a directory", None, "%s: %r" % (EISDIR, settings))):
         if os.path.isfile(settings):
             os.remove(settings)
         if body is None:
@@ -1488,7 +1548,10 @@ def main():
                                                               "point outside it (outside) -- nothing written" % lib.HOME))
     saved_real_home = lib.sysutil.real_home
     lib.sysutil.real_home = lambda: lib.HOME
-    guard["the real HOME with no forge entry, projects anywhere (a fresh machine)"] = (lib.may_write(), (True, ""))
+    # Windows refuses the account's own profile until part 5 renders its hook rows (lib.may_write, tests/test_write_refusal.py).
+    guard["the real HOME with no forge entry, projects anywhere (a fresh machine)"] = (lib.may_write(), (False, (
+        "forge: on Windows forge does not write this account's own profile (%s) yet: its hook rows are not rendered for Windows"
+        " -- nothing written" % lib.HOME)) if WINDOWS else (True, ""))
 
     # A uid with no passwd entry (a container, `unshare` with no mapping; sysutil.real_home() is None
     # then) cannot say whether HOME is a sandbox: it refuses, in the house style cli.CHANGED shows at
@@ -1522,7 +1585,9 @@ def main():
             failures.append("forge sync app --all exited %r, want 2" % e.code)
 
     lib.STATE, lib.LOCK = tmp, os.path.join(tmp, "sync.lock")
-    held = subprocess.Popen([sys.executable, "-c", "import fcntl,time; f=open(%r,'a'); fcntl.flock(f, fcntl.LOCK_EX); print(1, flush=True); time.sleep(5)" % lib.LOCK],
+    take = ("import msvcrt,time; f=open(%r,'a+b'); f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)" if WINDOWS else
+            "import fcntl,time; f=open(%r,'a'); fcntl.flock(f, fcntl.LOCK_EX)")
+    held = subprocess.Popen([sys.executable, "-c", (take + "; print(1, flush=True); time.sleep(5)") % lib.LOCK],
                             stdout=subprocess.PIPE)
     held.stdout.readline()
     try:
@@ -1590,7 +1655,7 @@ def main():
     forge_dir, forge_prof = os.path.join(dev, "forge"), os.path.join(prof_dir, "forge.claude.json")
     os.makedirs(forge_dir)
     with open(forge_prof, "w") as f:
-        f.write('{"project_path": "%s"}' % forge_dir)
+        json.dump({"project_path": forge_dir}, f)
     del ran[:], checks[:]
     os.environ["CLAUDE_PROJECT_DIR"] = forge_dir
     with contextlib.redirect_stdout(io.StringIO()):
@@ -1627,6 +1692,8 @@ def main():
 
     for msg in failures:
         print("FAIL", msg)
+    for why in NOT_RUN:
+        print("NOT RUN:", why)
     print("%d failure(s) over %d cases" % (len(failures), len(cases) + len(sessions) + len(scopes) + len(bad) + len(wt) + len(guard) + 8 + more))
     sandbox.cleanup(failures)
     sys.exit(1 if failures else 0)
