@@ -201,6 +201,19 @@ class World:
                                  cwd=self.cwd, env=job.get("env") or self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  text=True, stdin=subprocess.DEVNULL) for job in jobs]
 
+    def patient_sync_lock(self, secs=600):
+        """The world's forge sync waits `secs` for the sync lock instead of 60: two runs at once each end with a sync, and on a loaded
+        Windows runner the second waited past 60 s (run 47595896089: "TimeoutError: another forge sync still holds ... sync.lock").
+        The test's world only; the product keeps its 60."""
+        lib_py = self.path("forge", "lib.py")
+        with open(lib_py, encoding="utf-8") as fh:
+            text = fh.read()
+        anchor = "def lock(timeout=60):\n"
+        if anchor not in text:
+            raise AssertionError("patient_sync_lock: %r not in the world's forge/lib.py" % anchor)
+        with open(lib_py, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace(anchor, "def lock(timeout=%d):\n" % secs, 1))
+
     def slow_env(self, secs):
         """The environment with a `git` in front that sleeps `secs` seconds on `init` and otherwise is the real git."""
         if WINDOWS:  # CreateProcess finds only git.exe on PATH, never a stand-in script: the world's git_init sleeps instead
@@ -1293,6 +1306,7 @@ def a_two_same_name(w):
     """Two runs at once for the same name, the folder already there and empty: one makes it, the other exits in one line
     and removes nothing the winner made. Control (no lock, no second check): `two runs for one name: exits [0, 0]`."""
     os.makedirs(w.project("same"))
+    w.patient_sync_lock()
     env = w.slow_env(2)
     procs = w.start_together([{"args": ["new", "same", "--stack", "generic", "--apply"], "env": env}] * 2)
     res = sorted((p.communicate(timeout=120)[0], p.returncode) for p in procs)
@@ -1313,6 +1327,7 @@ def a_two_same_name(w):
 def a_two_names(w):
     """Two runs at once for different names: forge.json keeps both skill_keep.extras rows.
     Control (no lock, no re-read): `lost a skill_keep.extras row`."""
+    w.patient_sync_lock()
     env = w.slow_env(2)
     procs = w.start_together([{"args": ["new", n, "--stack", "generic", "--apply"], "env": env} for n in ("aa", "bb")])
     outs = [(p.communicate(timeout=120)[0], p.returncode) for p in procs]
