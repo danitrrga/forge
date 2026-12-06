@@ -26,6 +26,9 @@ Seen red with the row `tags audit` (12.1 T4) in this table and not in lib/fwx/ro
 Seen red with the row `tags sync` (12.3 T3) in this table and not in lib/fwx/routes.py:
   FAIL: tags sync: routes to tags ['sync', 'A', 'B']: got ['fwx tags: unknown verb: sync (audit|check|list|record)'], want 'STUB tags ["sync", "A", "B"]'
 
+Seen red with the row `tags label` (12.3 T4) in this table and not in lib/fwx/routes.py:
+  FAIL: tags label: routes to tags ['label', 'A', 'B']: got ['fwx tags: unknown verb: label (audit|check|list|record|sync)'], want 'STUB tags ["label", "A", "B"]'
+
 Seen red with the rows `wave review` and `wave findings` (09.5 T53) in this table and not in lib/fwx/routes.py:
   FAIL: wave findings: routes to wave ['findings', 'A', 'B']: got 'STUB wave ["summary", "findings", "A", "B"]', want 'STUB wave ["findings", "A", "B"]'
   FAIL: --help lists `fwx wave review`: got False, want True
@@ -74,6 +77,7 @@ DECIDED = [
     ("linear label", None, "linear", ["label"]),
     ("tags list", None, "tags", ["list"]), ("tags check", None, "tags", ["check"]), ("tags record", None, "tags", ["record"]),
     ("tags audit", None, "tags", ["audit"]), ("tags sync", None, "tags", ["sync"]),
+    ("tags label", None, "tags", ["label"]),
     ("wave new", "wave prepare", "wave", ["prepare"]), ("base", "wave check-base", "wave", ["check-base"]),
     ("scratch new", "wave scratch", "wave", ["scratch"]), ("wave merge", "wave integrate", "wave", ["integrate"]),
     ("wave report", None, "wave", ["report"]), ("wave review", None, "wave", ["review"]), ("wave findings", None, "wave", ["findings"]), ("wave fix", "wave fix-round", "wave", ["fix-round"]), ("wave revert", None, "wave", ["revert"]),

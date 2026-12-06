@@ -30,7 +30,9 @@ CAT = {"schema": 1, "unmatched": "medium",
                 "area:core": {"floor": "high", "paths": ["lib/**"]},
                 "surface:ui": {"floor": "medium", "paths": []}}}
 SEVS = ["sev:low", "sev:medium", "sev:high", "sev:critical"]
-WANT = ["area:core", "area:docs", "surface:ui"] + SEVS
+BUILTIN = ["area:gate", "area:hooks", "area:protected", "area:secrets"]  # fwx's own tags, which a parcel can carry
+TAGS = sorted(["area:core", "area:docs", "surface:ui"] + BUILTIN)
+WANT = TAGS + SEVS
 
 
 class GitHub:
@@ -120,14 +122,16 @@ s.ok("dry run: the missing GitHub labels, a label already there in other case no
      and "missing area:docs" not in out and "missing sev:low" not in out, out)
 s.eq("dry run: no write to GitHub", hub.writes(), [])
 s.ok("dry run: Linear with no key and no project is NOT RUN, NOT ARMED", "linear: NOT RUN, NOT ARMED" in out, out)
-s.ok("dry run: the closing line says how many labels it looked at", last(out).startswith("labels: looked at 7 "),
+s.ok("dry run: the closing line says how many labels it looked at", last(out).startswith("labels: looked at 11 "),
      last(out))
 code, out, err = run(repo, "--base", "master", "--apply")
 made = hub.creates()
 s.eq("--apply: exit 0", code, 0)
 s.eq("--apply: one create for each missing label, nothing else written", ([c[2]["name"] for c in made], len(hub.writes())),
-     (["area:core", "surface:ui", "sev:medium", "sev:high", "sev:critical"], 5))
+     (["area:core"] + BUILTIN + ["surface:ui", "sev:medium", "sev:high", "sev:critical"], 9))
 s.ok("--apply: each create carries a color", all(c[2].get("color") for c in made), str(made))
+s.eq("--apply: fwx's own tag says so", [c[2].get("description") for c in made if c[2]["name"] == "area:protected"],
+     ["critical: fwx's own tag"])
 s.eq("--apply: a catalogue tag's description goes with it", [c[2].get("description") for c in made if c[2]["name"] == "area:core"],
      ["high: area:core"])
 s.ok("--apply: says what it added", "github: added sev:critical" in out, out)
@@ -166,11 +170,11 @@ Linear.have = {"area:docs"}
 code, out, err = run(lin, "--base", "master", key="key-123")
 s.eq("linear dry run: exit 0, nothing made", (code, Linear.made), (0, []))
 s.eq("linear: the client is the project's, given the catalogue's tags", Linear.seen[-1],
-     {"project": "toy-project", "tags": ["area:core", "area:docs", "surface:ui"]})
+     {"project": "toy-project", "tags": TAGS})
 s.ok("linear dry run: lists the group and the missing labels",
      "linear: missing Severity" in out and "linear: missing sev:critical" in out and "missing area:docs" not in out, out)
-s.ok("linear dry run: the closing line counts Linear's labels (7 and the group)",
-     last(out).startswith("labels: looked at 8 "), last(out))
+s.ok("linear dry run: the closing line counts Linear's labels (11 and the group)",
+     last(out).startswith("labels: looked at 12 "), last(out))
 code, out, err = run(lin, "--base", "master", "--apply", key="key-123")
 s.eq("linear --apply: the missing ones made", (code, sorted(Linear.made)), (0, sorted(["Severity"] + [n for n in WANT if n != "area:docs"])))
 del Linear.made[:]
