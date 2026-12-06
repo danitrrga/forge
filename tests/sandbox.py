@@ -245,11 +245,8 @@ def stub_claude(bin_dir, log):
     HOME's known_marketplaces.json as the real one does: the framework step of the generator runs that command
     while the registry lacks the marketplace, and the real claude would act on this machine. Any other
     subcommand exits 2. Not on PATH ahead of the real one, a test would run the real claude."""
-    os.makedirs(bin_dir, exist_ok=True)
-    p = os.path.join(bin_dir, "claude")
-    with open(p, "w") as f:
-        f.write(CLAUDE_STUB % (sys.executable, log))
-    os.chmod(p, 0o755)
+    import fakebin  # beside this file; a .py and a .cmd on Windows, which runs no shebang script (the real claude.exe was found)
+    fakebin.script(bin_dir, "claude", CLAUDE_STUB % (sys.executable, log))
     return bin_dir
 
 
