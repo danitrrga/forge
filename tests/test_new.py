@@ -1314,6 +1314,7 @@ def run_together(procs, timeout=120):
             results[i] = (p.communicate(timeout=timeout)[0], p.returncode)
         except BaseException as e:
             errors.append(e)
+            sandbox.deliberate_kill("run_together timeout cleanup")
             p.kill()
             p.communicate()
 
