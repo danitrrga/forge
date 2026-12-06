@@ -9,12 +9,15 @@ own message; a list that is still full after MAX_PAGES pages is `GhError` too, b
 `upsert_comment(pr, marker, body)` edits in place the comment of the PR that carries `marker`, or creates one: it returns
 `"created"`, `"updated"` or `"unchanged"` (the body already is the one asked for). The comments are read page by page.
 
+`is_github(cwd)` says whether the checkout's origin is on github.com, so a caller can SKIP GitHub for another host.
+
 A missing `gh` or a missing login is `GhNotArmed` (a `GhError`): the caller says NOT RUN, NOT ARMED instead of answering with an
 empty list.
 
 Imports only the standard library.
 """
 import json
+import re
 import subprocess
 
 PER_PAGE = 100
@@ -72,6 +75,15 @@ def pages(path, key=None, cwd=None):
         if len(batch) < PER_PAGE:
             return items
     raise GhError("gh api %s still had a full page after %d pages: the list is truncated" % (path, MAX_PAGES))
+
+
+_GITHUB = re.compile(r"(https://(?:[^@/]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)", re.IGNORECASE)
+
+
+def is_github(cwd):
+    """True when the checkout's `origin` is on github.com (https, ssh or scp form); False with no origin or any other host."""
+    r = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True)
+    return r.returncode == 0 and bool(_GITHUB.match(r.stdout.strip()))
 
 
 def _pr_number(pr):

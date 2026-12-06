@@ -5,6 +5,7 @@
     fwx tags record --check FILE [--head SHA] [--base REF] [--phase DIR] [--labels a,b]
     fwx tags record --post --pr N FILE [--head SHA] [--base REF] [--phase DIR] [--labels a,b]
     fwx tags audit  [--base REF]
+    fwx tags sync   [--base REF] [--apply]
 
 The catalogue is the one `REF` holds (core.tags.load), `REF` being `--base` or the project's `default_branch`. `check` prints the
 parcel of REF...HEAD as `<severity> [<tags>]: <why>`, with the `tags` and `ui` of the phase's tasks (its plan.md and its
@@ -16,9 +17,15 @@ worktree included, never the main checkout. `audit` warns, one `WARN` line per f
 (core.reach: 10 or more non-test importers, high; named by a hook command of the committed .claude/settings.json, critical) is
 above the file's floor in the catalogue REF holds (HEAD when no --base and no default_branch); it changes nothing, ends with what
 it looked at (zero hook entries is NOT RUN, NOT ARMED: no hook was looked at), exits 1 when the committed settings are malformed,
-and 77 (NOT RUN, NOT ARMED) in a repository with no tracked Python file.
+and 77 (NOT RUN, NOT ARMED) in a repository with no tracked Python file. `sync` lists, for every tag of that catalogue and every
+severity (`sev:low`..`sev:critical`), the labels the repository on GitHub (core.gh, case ignored as GitHub does) and the project's
+Linear team (fwx.linear's sync_labels: the Severity group and its children, then the tags) lack; `--apply` adds those and nothing
+else, never editing or deleting a label. GitHub is SKIP when origin is not on github.com and NOT RUN, NOT ARMED without gh or
+its login; Linear is NOT RUN, NOT ARMED without LINEAR_API_KEY or project.linear_project; neither changes the exit code. Its
+last line says how many labels it looked at.
 
-Exit 0 done (a valid record), 1 the catalogue, the parcel or the record is wrong, 2 a bad option, git cannot say, or gh failed.
+Exit 0 done (a valid record), 1 the catalogue, the parcel or the record is wrong, or Linear refused, 2 a bad option, git cannot
+say, or gh failed.
 """
 import glob
 import json
@@ -26,13 +33,14 @@ import os
 import subprocess
 import sys
 
-from fwx import config, plan
+from fwx import config, linear, plan
 from fwx.core import gh, reach, record, tags, trusted
 
 USAGE = ("usage: fwx tags list [--base REF] [--json]\n"
          "       fwx tags check [--base REF] [--phase DIR] [--labels a,b] [--json]\n"
          "       fwx tags record (--check FILE | --post --pr N FILE) [--head SHA] [--base REF] [--phase DIR] [--labels a,b]\n"
-         "       fwx tags audit [--base REF]\n")
+         "       fwx tags audit [--base REF]\n"
+         "       fwx tags sync [--base REF] [--apply]\n")
 VALUED = ("--base", "--phase", "--labels", "--check", "--pr", "--head")
 
 
@@ -48,7 +56,7 @@ def _parse(argv):
             if not args:
                 raise Usage("%s needs a value" % a)
             opts[a] = args.pop(0)
-        elif a in ("--json", "--post"):
+        elif a in ("--json", "--post", "--apply"):
             opts[a] = True
         elif a.startswith("-"):
             raise Usage("unknown option %r" % a)
@@ -231,6 +239,70 @@ def _audit(opts):
     return 0
 
 
+COLORS = {"sev:low": "0e8a16", "sev:medium": "fbca04", "sev:high": "d93f0b", "sev:critical": "b60205"}
+TAG_COLOR = "c5def5"
+
+
+def _github_sync(repo, names, catalogue, apply):
+    """(looked, missing, added) on GitHub, or None when it was not asked (SKIP or NOT RUN, said here)."""
+    if not gh.is_github(repo):
+        print("github: SKIP (origin is not GitHub)")
+        return None
+    try:
+        have = {(l.get("name") or "").lower() for l in gh.pages("repos/{owner}/{repo}/labels", cwd=repo)}
+    except gh.GhNotArmed as e:
+        print("github: NOT RUN, NOT ARMED (%s)" % e)
+        return None
+    missing, added = [n for n in names if n.lower() not in have], []
+    for n in missing:
+        if not apply:
+            print("github: missing %s" % n)
+            continue
+        t = catalogue["tags"].get(n)
+        about = "%s: %s" % (t["floor"], t.get("description") or n) if t else "severity %s" % n[len(linear.SEV):]
+        gh.api("repos/{owner}/{repo}/labels", "POST", {"name": n, "color": COLORS.get(n, TAG_COLOR), "description": about[:100]},
+               repo)
+        added.append(n)
+        print("github: added %s" % n)
+    return len(names), missing, added
+
+
+def _linear_sync(cfg, names, catalogue, apply):
+    """(looked, missing, added) in Linear, or None when it is not armed (said here)."""
+    key, project = os.environ.get("LINEAR_API_KEY"), cfg["project"].get("linear_project")
+    if not key or not project:
+        print("linear: NOT RUN, NOT ARMED (%s not set)" % " and ".join(
+            n for n, v in (("LINEAR_API_KEY", key), ("project.linear_project", project)) if not v))
+        return None
+    r = linear.Client(key, project, cfg, tags=catalogue["tags"]).sync_labels(names, apply=apply)
+    for n in r["missing"]:
+        print("linear: %s %s" % ("added" if n in r["created"] else "missing", n))
+    return r["looked"], r["missing"], r["created"]
+
+
+def _sync(opts):
+    cfg, repo = _cfg(), _here()
+    catalogue, source = tags.load(repo, opts.get("--base") or cfg["project"].get("default_branch") or "HEAD")
+    names = sorted(catalogue["tags"]) + [linear.SEV + x for x in tags.SEVERITIES]
+    apply = bool(opts.get("--apply"))
+    try:
+        hub = _github_sync(repo, names, catalogue, apply)
+    except gh.GhError as e:
+        sys.stderr.write("fwx tags sync: %s\n" % e)
+        return 2
+    try:
+        lin = _linear_sync(cfg, names, catalogue, apply)
+    except linear.LinearError as e:
+        sys.stderr.write("fwx tags sync: linear: %s\n" % e)
+        return 1
+    done = [x for x in (hub, lin) if x]
+    print("catalogue: %s" % source)
+    print("labels: looked at %d (github %s, linear %s), missing %d, added %d"
+          % (sum(x[0] for x in done), hub[0] if hub else "not asked", lin[0] if lin else "not asked",
+             sum(len(x[1]) for x in done), sum(len(x[2]) for x in done)))
+    return 0
+
+
 def main(argv):
     verb, argv = (argv[0], argv[1:]) if argv else (None, [])
     try:
@@ -243,6 +315,8 @@ def main(argv):
             return _record(opts, rest)
         if verb == "audit" and not rest:
             return _audit(opts)
+        if verb == "sync" and not rest:
+            return _sync(opts)
         raise Usage("unknown verb or argument")
     except Usage as e:
         sys.stderr.write("fwx tags: %s\n%s" % (e, USAGE))
