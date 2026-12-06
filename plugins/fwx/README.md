@@ -13,6 +13,8 @@ python3 bin/fwx model executor normal    # the model for a role and size
 python3 bin/fwx phase new <slug>    # the next phase folder, the session bound to it; `phase list` shows them, `phase remove <dir>` deletes one whose discuss was cancelled; `session attach <phase dir>` binds the session to one
 python3 bin/fwx subphase new <phase dir> <slug>    # the next subphase folder of a phase
 python3 bin/fwx milestone new [vN]    # the next milestone of a scope
+python3 bin/fwx audit <dir> [--kind stage] [--last N]    # the rows of a folder's audit.tsv, as TSV under its header
+python3 bin/fwx docs commit -m "<message>"    # commits the .md and .tsv files and demo/ pages of .fwx/ in the main checkout, nothing else
 python3 bin/fwx session    # the session's phase; `fwx --help` lists every command, grouped by object
 python3 bin/fwx stage <dir> <stage> [--why T | --why-file F]    # changes a phase's or a job's stage, if data/stages.json allows it
 python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>" (or `--use-file F`) spends one, --reset "<why>" (or `--reset-file F`) restarts the count

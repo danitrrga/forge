@@ -7,13 +7,17 @@ it carries its own copy of the few calls forge's forge/sysutil.py also has.
 - pid_alive: whether a live process has a pid, without signalling it (os.kill(pid, 0) on Windows terminates the process).
 - spawn_group / kill_group: a process started in a group of its own (a new session on POSIX, a job object on Windows), and the
   kill of everything in it, a grandchild whose parent already ended included, through the handle the caller holds.
+- posix_shell / shell_env: the bash a project's command runs in (Git's on Windows, never the WSL launcher) and its environment
+  (MSYS_NO_PATHCONV=1 on Windows).
 - write_private: a file the user alone may read, from before it is in place (0600 on POSIX; on Windows a protected ACL whose one
   entry is the user's SID: os.fchmod does not exist there and os.chmod only sets the read-only bit).
 """
 import contextlib
 import errno
 import os
+import re
 import secrets
+import shutil
 import subprocess
 import time
 import weakref
@@ -202,6 +206,36 @@ def _close_job(job):
     if job[0]:
         _kernel32().CloseHandle(job[0])
         job[0] = None
+
+
+def posix_shell():
+    """The bash a project's command runs in (`[posix_shell(), "-c", command]`). On Windows it is Git's, found from git.exe, since Git
+    for Windows puts only its cmd folder on PATH outside Git Bash; a bash.exe under System32 or WindowsApps is the WSL launcher and
+    never taken. "bash" when none is found, so the start fails naming it."""
+    if not WINDOWS:
+        return shutil.which("bash") or "/bin/sh"
+    git = shutil.which("git")
+    if git:
+        d = os.path.dirname(os.path.abspath(git))  # <Git>\cmd, <Git>\bin, <Git>\mingw64\bin or <Git>\ucrt64\bin
+        for up in (d, os.path.dirname(d), os.path.dirname(os.path.dirname(d))):
+            for rel in (("bin", "bash.exe"), ("usr", "bin", "bash.exe")):
+                if os.path.isfile(os.path.join(up, *rel)):
+                    return os.path.join(up, *rel)
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        p = os.path.join(d, "bash.exe")
+        if d and os.path.isfile(p) and not re.search(r"\\(system32|windowsapps)\\", "\\%s\\" % os.path.normcase(os.path.abspath(d))):
+            return p
+    return "bash"
+
+
+def shell_env(env):
+    """`env` for a command run by posix_shell: on Windows with MSYS_NO_PATHCONV=1, so Git's bash passes an argument such as `/c/x`
+    or `/tmp` to a native program as written instead of turning it into a Windows path. A copy; the same dict elsewhere."""
+    if not WINDOWS:
+        return env
+    env = dict(env)
+    env["MSYS_NO_PATHCONV"] = "1"
+    return env
 
 
 def write_private(path, text, retries=5, backoff=0.05):

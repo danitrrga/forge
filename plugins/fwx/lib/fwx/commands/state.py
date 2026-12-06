@@ -1,13 +1,15 @@
 """Make, find, bind, record in and check the project's `.fwx/` state: fwx session|phase|subphase|milestone <verb> [args] (`fwx --help` lists them).
 
 A thin layer over lib/fwx/state.py, which holds every rule: this file parses the arguments, calls it, and prints. The
-commands are `session` and `session attach`, `phase list|new|remove`, `subphase new`, and `milestone new`. Exit 0 when it is done, 1 when the state layer refuses or the phase cannot be resolved (one line on stderr, `resolve` also lists the open
+commands are `session` and `session attach`, `phase list|new|remove`, `subphase new`, `milestone new`, `audit` (a folder's audit rows)
+and `docs commit` (the documents of `.fwx/`, committed with git alone, so a skill needs no POSIX pipeline). Exit 0 when it is done, 1 when the state layer refuses or the phase cannot be resolved (one line on stderr, `resolve` also lists the open
 phases), 2 when it cannot run: outside a git repository, a usage error, an unusable configuration. Never a traceback.
 """
 import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 from fwx import config, plan_form, routes, state
@@ -164,6 +166,45 @@ def cmd_cancel(a):
     return 0
 
 
+def cmd_audit(a):
+    path = os.path.join(a.dir, "audit.tsv")
+    if not os.path.isfile(path):
+        raise state.StateError("%s does not exist" % path)
+    rows = [r for r in state.read_rows(path) if a.kind is None or r.get("kind") == a.kind]
+    rows = rows[-a.last:] if a.last > 0 else rows
+    out = ["\t".join(state.AUDIT_COLUMNS)] + ["\t".join(r.get(c, "") for c in state.AUDIT_COLUMNS) for r in rows]
+    sys.stdout.write("\n".join(out) + "\n")
+    return 0
+
+
+DOCS = re.compile(r"(.*/)?[^/]*\.(md|tsv)\Z|(.*/)?demo/.*\.html\Z")  # a path under .fwx/, with /
+
+
+def cmd_commit_docs(a):
+    """The documents of `.fwx/` (its .md and .tsv files and demo/ pages, no file whose name starts with a dot) committed in the main
+    checkout with git alone, so it runs from any shell: a log, a capture or any other file stays out, a tracked one included."""
+    main = config.main_checkout()
+    if state._git(main, "check-ignore", "-q", state.PLAN_DIR + "/project.md").returncode == 0:
+        raise state.StateError("%s/ is ignored in %s (its history lives on the data side): commit it the way the project's "
+                               "instructions say" % (state.PLAN_DIR, main))
+    root = os.path.join(main, state.PLAN_DIR)
+    files = sorted(os.path.relpath(os.path.join(d, n), main).replace(os.sep, "/") for d, _, names in os.walk(root) for n in names
+                   if not n.startswith(".") and DOCS.match(os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")))
+    if files:
+        r = subprocess.run(["git", "-C", main, "add", "--pathspec-from-file=-", "--pathspec-file-nul"], input="\0".join(files),
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise state.StateError("git add failed: %s" % r.stderr.strip())
+    if state._git(main, "diff", "--cached", "--quiet").returncode == 0:
+        print("nothing to commit in %s" % root)
+        return 0
+    r = state._git(main, "commit", "-q", "-m", a.message)
+    if r.returncode:
+        raise state.StateError("git commit failed: %s" % (r.stderr.strip() or r.stdout.strip()))
+    print("committed %s" % state._git(main, "rev-parse", "--short", "HEAD").stdout.strip())
+    return 0
+
+
 def parser():
     p = _Parser(prog=PROG, description=__doc__.strip().splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True, metavar="subcommand")
@@ -198,6 +239,12 @@ def parser():
     sp.add_argument("--subproject")
     sp = add("cancel", cmd_cancel, "delete a phase whose discuss was cancelled, and nothing else")
     sp.add_argument("phase_dir")
+    sp = add("audit", cmd_audit, "the rows of a folder's audit.tsv, as TSV under its header")
+    sp.add_argument("dir")
+    sp.add_argument("--kind", choices=state.AUDIT_KINDS)
+    sp.add_argument("--last", type=int, default=0, metavar="N", help="only the last N rows (0: all)")
+    sp = add("commit-docs", cmd_commit_docs, "commit the .md and .tsv files and the demo/ pages of .fwx/ in the main checkout")
+    sp.add_argument("-m", dest="message", required=True, metavar="MESSAGE")
     return p
 
 

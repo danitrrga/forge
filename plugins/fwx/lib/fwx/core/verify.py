@@ -72,10 +72,6 @@ def tail(output, environ=None):
     return "\n".join(text.split("\n")[-TAIL_LINES:])[-TAIL_CHARS:]
 
 
-def _shell():
-    return shutil.which("bash") or "/bin/sh"
-
-
 @contextlib.contextmanager
 def _child_env():
     """The environment a check runs in. When its temp dir (TMPDIR, else the default) is inside a git work tree, TMPDIR is a fresh folder
@@ -109,8 +105,8 @@ def run_check(command, cwd, timeout=CHECK_TIMEOUT_S):
     with tempfile.TemporaryFile() as out, _child_env() as env:
         rc, note, timed_out = None, "", False
         try:
-            proc = sysutil.spawn_group([_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
-                                       stderr=subprocess.STDOUT, env=env)
+            proc = sysutil.spawn_group([sysutil.posix_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                                       stderr=subprocess.STDOUT, env=sysutil.shell_env(env))
         except OSError as e:
             proc, note = None, "\ncould not start: %s" % e
         if proc:

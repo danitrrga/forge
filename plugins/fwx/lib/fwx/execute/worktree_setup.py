@@ -46,17 +46,17 @@ and `revert` after the branch changed under it, before their checks, and `fwx wa
 When `fwx base` ends 43 it also leaves the line in `.fwx-agent/worktree-setup-failed.json` (`record_failure`), the fact that ends
 a job (`fwx wave report` reads it, report.py `SETUP_RECORD`).
 
-Imports only the standard library and execute.base.
+Imports only the standard library, fwx.sysutil and execute.base.
 """
 import hashlib
 import json
 import os
-import shutil
 import signal
 import subprocess
 import threading
 import time
 
+from fwx import sysutil
 from fwx.execute.base import AGENT_DIR, WaveError, agent_root, git, linked, require_top, toplevel
 
 TIMEOUT_S = 15 * 60
@@ -269,8 +269,8 @@ def _run_one(command, cwd, log, timeout, cap, written):
     log.write(("$ %s\n" % command).encode("utf-8"))
     log.flush()
     try:
-        proc = subprocess.Popen([shutil.which("bash") or "/bin/sh", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen([sysutil.posix_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, start_new_session=True, env=sysutil.shell_env(dict(os.environ)))
     except OSError as e:
         return "could not start: %s" % e, written
     pump, why = None, None
