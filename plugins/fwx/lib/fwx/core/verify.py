@@ -189,7 +189,7 @@ def toplevel(cwd):
     r = _git(cwd, "rev-parse", "--show-toplevel")
     if r.returncode or not r.stdout.strip():
         raise state.StateError("not inside a git repository: %s" % cwd)
-    return r.stdout.strip()
+    return os.path.normpath(r.stdout.strip())  # git on Windows answers C:/x
 
 
 def default_names(root, cfg):

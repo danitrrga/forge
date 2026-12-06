@@ -76,12 +76,12 @@ Controls, each seen red on a copy of the repo with one thing changed (first FAIL
 import json
 import os
 import shlex
-import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -459,7 +459,7 @@ s.eq("redact: ordinary text is left", core_verify.redact("3 passed in 0.1s", {})
 
 # ---- the limit of a check ---------------------------------------------------------------------------------------------
 
-res = core_verify.run_check("%s -c 'import time; time.sleep(30)'" % sys.executable, ROOT, timeout=1)
+res = core_verify.run_check("'%s' -c 'import time; time.sleep(30)'" % sys.executable.replace("\\", "/"), ROOT, timeout=1)
 s.eq("a check past its limit has no exit status", res["rc"], None)
 s.ok("it is killed at the limit, not waited for", res["seconds"] < 10, str(res["seconds"]))
 s.ok("and says it timed out", "timed out" in res["output"], res["output"])
@@ -691,16 +691,19 @@ for _ in range(300):  # start the second only once the first is inside its check
         break
     time.sleep(0.1)
 second = subprocess.Popen(FWX, cwd=other, env=helpers.clean_env(**ENV), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-seen = b""
+# its stderr is read by a thread: select() takes no pipe on Windows
+chunks = []
+reader = threading.Thread(target=lambda: chunks.extend(iter(lambda: os.read(second.stderr.fileno(), 4096), b"")), daemon=True)
+reader.start()
 for _ in range(150):  # up to 30 s for the second to say it waits; without a lock it never does and its check waits for `release` too
-    if select.select([second.stderr], [], [], 0.2)[0]:
-        seen += os.read(second.stderr.fileno(), 4096)
-    if b"waiting for another gate" in seen or second.poll() is not None:
+    if b"waiting for another gate" in b"".join(chunks) or second.poll() is not None:
         break
+    time.sleep(0.2)
 open(release, "w").close()
 out1, err1 = first.communicate(timeout=120)
-out2, err2 = second.communicate(timeout=120)
-err2 = seen.decode("utf-8", "replace") + err2.decode("utf-8", "replace")
+second.wait(timeout=120)
+reader.join(10)
+err2 = b"".join(chunks).decode("utf-8", "replace")
 s.eq("both gates of the one repo are green", (first.returncode, second.returncode), (0, 0))
 times = sorted(json.load(open(os.path.join(stamps, f))) for f in os.listdir(stamps) if f.endswith(".json"))
 s.eq("both gates ran their check", len(times), 2)
@@ -708,7 +711,7 @@ if len(times) == 2:
     s.ok("two gates of one repo ran one after the other: second started %.1f, first ended %.1f" % (times[1][0], times[0][1]),
          times[1][0] >= times[0][1])
 common = helpers.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-lock = os.path.join(common, "fwx", "gate.lock")
+lock = os.path.join(os.path.normpath(common), "fwx", "gate.lock")  # git answers C:/x on Windows
 waited = [e for e in (err1, err2) if "fwx: waiting for another gate of this repo to finish (lock %s)" % lock in e]
 s.eq("exactly one of them said it was waiting, naming the lock", len(waited), 1)
 

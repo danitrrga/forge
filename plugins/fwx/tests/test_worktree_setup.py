@@ -195,7 +195,7 @@ def case_timeout(R, S):
     sc = Scene()
     pids = helpers.mkdtemp("fwx-pids-")
     pidfile = os.path.join(pids, "sleeper.pid")
-    command = "sh -c 'sleep 300 & echo $! > %s; wait'" % pidfile
+    command = "sh -c 'sleep 300 & echo $! > %s; wait'" % pidfile.replace("\\", "/")  # sh would eat a Windows path's backslashes
     started = time.monotonic()
     try:
         ws.run(sc.wt, [command, "touch deps/after"], timeout=1)
@@ -207,7 +207,10 @@ def case_timeout(R, S):
     pid = int(open(pidfile).read().strip()) if os.path.exists(pidfile) else None
     S.ok("timeout: the process the command started was written", pid is not None)
     alive = True
-    for _ in range(40):
+    if helpers.WINDOWS:  # $! in Git's sh is an MSYS pid, not a Windows one: the job that ends the tree is test_spawn_cleanup's
+        helpers.not_run_case("timeout: no process is left", "the pid Git's sh gives is not a Windows pid")
+        pid, alive = None, False
+    for _ in range(40 if pid else 0):
         try:
             os.kill(pid, 0)
         except (ProcessLookupError, TypeError):
@@ -712,23 +715,16 @@ def case_walk_cycle(R, S):
 
     Red before the fix (no visited set): FAIL: the walk of a cycle ends: it did not end in 3 s
     """
-    import signal as _signal
+    import threading
     ws = _load_ws(R, S)
     if ws is None:
         return
     done = {}
-
-    def boom(*_a):
-        raise TimeoutError("it did not end in 3 s")
-    old = _signal.signal(_signal.SIGALRM, boom)
-    _signal.alarm(3)
-    try:
-        done["found"] = ws._walk({10: [11], 11: [10, 12], 12: []}, 10)
-    except TimeoutError as e:
-        done["error"] = str(e)
-    finally:
-        _signal.alarm(0)
-        _signal.signal(_signal.SIGALRM, old)
+    walker = threading.Thread(target=lambda: done.update(found=ws._walk({10: [11], 11: [10, 12], 12: []}, 10)), daemon=True)
+    walker.start()
+    walker.join(3)  # a thread, not SIGALRM: Windows has no alarm signal
+    if walker.is_alive():
+        done["error"] = "it did not end in 3 s"
     S.ok("the walk of a cycle ends: %s" % done.get("error", ""), "found" in done, done.get("error", ""))
     S.eq("the walk lists each pid below once", sorted(done.get("found", [])), [11, 12])
     S.eq("the walk of a plain tree", sorted(ws._walk({1: [2, 3], 2: [4]}, 1)), [2, 3, 4])
@@ -874,7 +870,7 @@ if __name__ == "__main__":
     for case in CASES:
         case(real, s)
     for name, case, path, old, new, needle in MUTANTS:
-        if case is case_detached_child and not os.path.isdir("/proc"):
+        if case is case_detached_child and not os.path.isdir("/proc") or case is case_symlink_root and not helpers.can_symlink():
             continue  # the case did not run here (NOT RUN above), so its control has nothing to show
         m = helpers.FirstFail(lambda f, needle=needle: needle in f)  # the control reads one FAIL: the case stops at it
         try:

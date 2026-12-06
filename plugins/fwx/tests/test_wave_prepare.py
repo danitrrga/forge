@@ -528,7 +528,7 @@ def case_from_gate(R, S):
     alld.commit("one.txt", "feat: one\n\nFwx-Task: %s/T1\nFwx-Run: %s-%s-1" % (PHASE, PHASE, alld.head()[:7]))
     r = alld.prepare(R)
     S.ok("all done without --from: prepare still exits 0 and says on stderr what goes on (the orchestrator loads no playbook): exit %d, stderr %r" % (r.returncode, r.stderr[:200]),
-         r.returncode == 0 and "wave new --part-dir %s --plane session --branch phase --from gate" % alld.part in r.stderr)
+         r.returncode == 0 and "wave new --part-dir %s --plane session --branch phase --from gate" % shlex.quote(alld.part) in r.stderr)
     nrun = Scene(tasks=[task("T1", 1, ["src/a.py"])])
     nrun.commit("one.txt", "feat: one\n\nFwx-Task: %s/T1" % PHASE)
     refused(S, "from gate, no Fwx-Run on the branch", nrun, nrun.prepare(R, "--from", "gate"), "Fwx-Run")

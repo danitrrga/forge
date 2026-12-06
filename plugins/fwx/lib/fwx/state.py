@@ -82,7 +82,7 @@ def _protected_worktree(main, cwd):
     """The worktree holding the live `.fwx/` when the default branch is protected and `.fwx/` is tracked there, else
     None. The cheap tests come first: the common case (no worktree, or nothing tracked) reads no configuration."""
     r = _git(os.getcwd() if cwd is None else cwd, "rev-parse", "--show-toplevel")
-    top = r.stdout.strip()
+    top = os.path.normpath(r.stdout.strip()) if r.stdout.strip() else ""
     if r.returncode or not top or os.path.realpath(top) == os.path.realpath(main):
         return None
     if not _git(top, "ls-files", "--", PLAN_DIR).stdout.strip():

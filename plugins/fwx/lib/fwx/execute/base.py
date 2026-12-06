@@ -43,8 +43,9 @@ def out(cwd, *args):
 
 
 def toplevel(cwd):
-    """The working tree `cwd` is in, or None outside a repository."""
-    return out(cwd, "rev-parse", "--show-toplevel")
+    """The working tree `cwd` is in, or None outside a repository; in the system's path form (git on Windows answers C:/x)."""
+    top = out(cwd, "rev-parse", "--show-toplevel")
+    return os.path.normpath(top) if top else top
 
 
 def require_top(cwd):

@@ -413,9 +413,9 @@ state.write_session(cwd=swsub, session="s1", subproject="web", phase_dir=phase)
 fpath = os.path.join(sm, ".git", "fwx", "sessions", "s1.json")
 s.ok("a session written from a worktree lands in the main checkout's git dir", os.path.isfile(fpath), fpath)
 s.eq("the file holds exactly {subproject, phase_dir}", jread(fpath),
-     {"subproject": "web", "phase_dir": os.path.join(".fwx", "milestones", "v1", "phases", "01-a")})
+     {"subproject": "web", "phase_dir": ".fwx/milestones/v1/phases/01-a"})
 s.eq("the session read from the main checkout", state.read_session(cwd=sm, session="s1"),
-     {"subproject": "web", "phase_dir": os.path.join(".fwx", "milestones", "v1", "phases", "01-a")})
+     {"subproject": "web", "phase_dir": ".fwx/milestones/v1/phases/01-a"})
 s.eq("the session read from another worktree folder", state.read_session(cwd=swsub, session="s1")["subproject"], "web")
 s.ok("nothing .fwx or fwx-state is written in the worktree", not os.path.exists(os.path.join(sw, ".fwx")))
 s.eq("no temp file is left next to the session", sorted(os.listdir(os.path.dirname(fpath))) if os.path.isdir(os.path.dirname(fpath)) else None, ["s1.json"])
@@ -497,7 +497,7 @@ for f, head in HEADERS.items():
 s.eq("new_phase: no decisions.tsv", os.path.exists(os.path.join(str(p1), "decisions.tsv")), False)
 s.ok("new_phase writes nothing in the worktree it was run from", not os.path.exists(os.path.join(nw, ".fwx")))
 s.eq("new_phase binds the session (from the environment)", state.read_session(cwd=nm, session="np1"),
-     {"subproject": None, "phase_dir": os.path.join(".fwx", "milestones", "v1", "phases", "01-a")})
+     {"subproject": None, "phase_dir": ".fwx/milestones/v1/phases/01-a"})
 s.eq("new_phase: the second one is 02-b", os.path.basename(str(state.new_phase("b", cwd=nm))), "02-b")
 s.eq("new_phase without a session id binds nothing and is no error", state.read_session(cwd=nm, session="nobody"), None)
 s.eq("new_phase: the folder name of context.md is filled in", [l for l in read(os.path.join(str(p1), "context.md")).decode().splitlines() if l.startswith("# ")],
@@ -634,7 +634,7 @@ s.eq("cancel_phase unbinds the session that pointed to it, keeping its subprojec
      (state.read_session(cwd=cm, session="c1"), state.read_session(cwd=cm, session="c2")),
      ({"subproject": None, "phase_dir": None}, {"subproject": "web", "phase_dir": None}))
 s.eq("cancel_phase leaves a session on another phase alone", state.read_session(cwd=cm, session="c3")["phase_dir"],
-     os.path.join(".fwx", "milestones", "v1", "phases", "02-b"))
+     ".fwx/milestones/v1/phases/02-b")
 for doc in ("premortem.md", "plan.md"):
     d3 = state.new_phase("p" + doc[:2], cwd=cm)
     helpers.write(str(d3), doc, "x\n")
