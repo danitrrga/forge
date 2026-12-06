@@ -129,7 +129,7 @@ import subprocess
 import socket
 mine = [helpers.free_port() for _ in range(300)]
 s.eq("free_port: 300 calls, 300 different ports", len(set(mine)), 300)
-if hasattr(socket, "AF_UNIX"):
+if sys.platform.startswith("linux"):  # the claim is an abstract Unix socket: Linux only
     s.ok("free_port: below the ephemeral range, where the kernel gives nobody a port", max(mine) < 32768, "got %d, want below 32768" % max(mine))
 else:
     helpers.not_run_case("free_port: below the ephemeral range", "no AF_UNIX to claim a port by name (Windows): bind(0)")

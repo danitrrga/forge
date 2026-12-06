@@ -528,8 +528,8 @@ def _pid_dead(pid):
         return True
 
 
-if os.name == "nt":  # SIGINT to a child and a grandchild's pid from Git's bash ($! is an MSYS pid) are POSIX's
-    helpers.not_run_case("interrupted run_check", "Windows sends no SIGINT to a child process (spawn_group's job ends the tree: test_spawn_cleanup)")
+if not os.path.isdir("/proc"):  # SIGINT to a child (Windows has none) and the grandchild read in /proc (macOS has none)
+    helpers.not_run_case("interrupted run_check", "no /proc to read the grandchild in, and Windows sends no SIGINT to a child (test_spawn_cleanup covers the tree kill)")
 else:
     gpid = None
     sig_child = subprocess.Popen([sys.executable, "-c", sig_runner], env=helpers.clean_env(),

@@ -425,6 +425,8 @@ def case_detached_child(R, S):
     Red before the fix (killpg alone):
       FAIL: detached child: no process is left (pid N)
     """
+    if not os.path.isdir("/proc"):
+        return helpers.not_run_case("detached child", "no /proc to find a child that left the group (macOS); Windows: test_spawn_cleanup")
     ws = _load_ws(R, S)
     if ws is None:
         return
@@ -872,6 +874,8 @@ if __name__ == "__main__":
     for case in CASES:
         case(real, s)
     for name, case, path, old, new, needle in MUTANTS:
+        if case is case_detached_child and not os.path.isdir("/proc"):
+            continue  # the case did not run here (NOT RUN above), so its control has nothing to show
         m = helpers.FirstFail(lambda f, needle=needle: needle in f)  # the control reads one FAIL: the case stops at it
         try:
             tree = mutant_tree(path, old, new)
