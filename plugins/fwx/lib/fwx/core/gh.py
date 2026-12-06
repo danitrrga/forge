@@ -19,6 +19,7 @@ Imports only the standard library.
 import json
 import re
 import subprocess
+import urllib.parse
 
 PER_PAGE = 100
 MAX_PAGES = 30
@@ -77,13 +78,22 @@ def pages(path, key=None, cwd=None):
     raise GhError("gh api %s still had a full page after %d pages: the list is truncated" % (path, MAX_PAGES))
 
 
-_GITHUB = re.compile(r"(https://(?:[^@/]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)", re.IGNORECASE)
+_SCP = re.compile(r"[^@/:]+@github\.com:", re.IGNORECASE)  # git's scp-like form, user@host:path, which has no scheme
 
 
 def is_github(cwd):
     """True when the checkout's `origin` is on github.com (https, ssh or scp form); False with no origin or any other host."""
     r = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True)
-    return r.returncode == 0 and bool(_GITHUB.match(r.stdout.strip()))
+    url = r.stdout.strip()
+    if r.returncode or not url:
+        return False
+    if "://" not in url:
+        return bool(_SCP.match(url))
+    try:
+        u = urllib.parse.urlsplit(url)
+        return u.scheme.lower() in ("https", "ssh") and (u.hostname or "") == "github.com"
+    except ValueError:
+        return False
 
 
 def _pr_number(pr):

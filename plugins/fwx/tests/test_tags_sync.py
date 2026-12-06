@@ -164,6 +164,10 @@ SSH = "@".join(("git", "github.com"))  # GitHub's SSH user and host, joined here
 for origin in (SSH + ":example/toy.git", "ssh://" + SSH + "/example/toy.git"):
     s.ok("%s is GitHub" % origin, gh.is_github(repo_with(origin)))
 s.ok("a host that only ends in github.com is not GitHub", not gh.is_github(repo_with("https://notgithub.com/x/y.git")))
+# council of PR 367: the host is the URL's, not text after an `@` in its query or user part
+for origin in ("https://example.org?@github.com/a/b", "https://example.org#@github.com/a/b", "https://github.com.example.org/a/b"):
+    s.ok("%s is not GitHub" % origin, not gh.is_github(repo_with(origin)))
+s.ok("https://GitHub.com/a/b is GitHub", gh.is_github(repo_with("https://GitHub.com/a/b")))
 
 # Linear armed: the project of .claude/fwx.json, the client given the catalogue, a dry run then --apply then nothing
 lin = repo_with("https://example.org/toy.git", {"schema": 1, "project": {"linear_project": "toy-project"}})
