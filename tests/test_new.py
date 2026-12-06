@@ -57,6 +57,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -860,7 +861,7 @@ def a_registry_copy_kept(w):
     if not m:
         return ["no `cp COPY REGISTRY` hint after the failed restore (exit %d): %s" % (code, tail(out, 4))]
     try:
-        held = open(m.group(1), encoding="utf-8").read()
+        held = open(shlex.split(m.group(1))[0], encoding="utf-8").read()  # quoted where the path needs it (a Windows path)
     except OSError:
         return ["the recovery copy %s named by the hint is gone" % m.group(1)]
     return [] if held == original else ["the recovery copy does not hold the registry as it was"]
@@ -1595,6 +1596,9 @@ def main():
                           ("a plugin enabled while asking", a_late_plugin, {"mutate": [LATE]}),
                           ("--memory lite with --framework", a_memory_lite_framework, {}),
                           ("another memory failure", a_other_memory_fail, {"mutate": [OTHER_MEMORY]})):
+        if fn in OFF_OS_CANNOT:
+            off_os.append("%s: %s" % (label, OFF_OS_CANNOT[fn]))
+            continue
         w = World("fw", framework=True, **kw)
         try:
             for why in fn(w):
