@@ -42,6 +42,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+if sys.platform == "win32":
+    sandbox.not_run("the shim is a bash, zsh or fish function and the suite drives them with shell-script fakes on PATH")
 from test_profiles import World  # noqa: E402
 
 SHELLS = ("fish", "zsh", "bash")

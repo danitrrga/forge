@@ -485,3 +485,10 @@ def kill_mid_write(prefix=None):
 
 def tail(out, n=3):
     return " | ".join(out.strip().splitlines()[-n:])
+
+
+def not_run(reason):
+    """A suite that cannot run on this system says so and exits 77 (neither a pass nor a fail): the feature it tests is kept
+    to Linux (or to POSIX), or a tool it drives has no form here."""
+    print("NOT RUN, NOT ARMED: " + reason)
+    sys.exit(77)

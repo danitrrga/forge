@@ -54,6 +54,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+if sys.platform != "linux":
+    sandbox.not_run("the worktree prune timer is Linux-only: a user systemd timer, and the suite fakes /proc")
 
 ROOT = sandbox.FORGE
 SCRIPT = os.environ.get("PRUNE_WORKTREES_SCRIPT") or os.path.join(ROOT, "scripts", "maintenance", "prune_worktrees.py")
