@@ -964,7 +964,7 @@ def scaling_checks():
 # canon() (every comparison of two paths), native() (every path before it is resolved) and prog() (every command name) are pure
 # functions, read here on every system with the Windows rules asked for by name (`windows=True`).
 CANON = [   # (spelling, what canon() makes of it)
-    ("C:\\Users\\X\\Repo", "c:/users/x/repo"), ("c:/users/x/repo/", "c:/users/x/repo"), ("C:/A/../B/./C", "c:/b/c"),
+    ("C:\\Work\\X\\Repo", "c:/work/x/repo"), ("c:/work/x/repo/", "c:/work/x/repo"), ("C:/A/../B/./C", "c:/b/c"),
     ("\\\\?\\C:\\A\\B", "c:/a/b"), ("\\\\.\\C:\\A\\B", "c:/a/b"), ("//?/C:/A/B", "c:/a/b"), ("\\\\?\\UNC\\srv\\share\\f", "//srv/share/f"),
     ("/c/A/B", "c:/a/b"), ("//c/A/B", "c:/a/b"), ("/c", "c:"), ("C:/A/B.", "c:/a/b"), ("C:/A/B ", "c:/a/b"), ("C:/A. ./B", "c:/a/b"),
     ("C:/A/B::$DATA", "c:/a/b"), ("C:/A/B:stream", "c:/a/b"), ("C:/A/B:s:$DATA", "c:/a/b"), ("C:\\A\\.git. ", "c:/a/.git"),

@@ -1555,15 +1555,15 @@ def main():
     names(text=json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3",
                                                                   "args": [os.path.join(spaced, "bin", "forge"), "session-start"]}]}]}}))
     guard["installed_root, the exec form (command and args)"] = (raised(lib.installed_root), os.path.realpath(spaced))
-    alice = "C:\\Users\\Alice Smith\\forge"
+    root_sp = "C:\\work\\some project\\forge"
     roots = lambda *a, **k: raised(lambda: [r for r in lib.session_start_roots(*a, **k)])  # noqa: E731
     guard["session_start_roots, a Windows path with a space"] = (
-        alice in (roots("python3 %s/bin/forge session-start" % alice, windows=True) or []), True)
+        root_sp in (roots("python3 %s/bin/forge session-start" % root_sp, windows=True) or []), True)
     guard["session_start_roots, a quoted Windows path"] = (
-        alice in (roots('python "%s\\bin\\forge" session-start' % alice, windows=True) or []), True)
+        root_sp in (roots('python "%s\\bin\\forge" session-start' % root_sp, windows=True) or []), True)
     guard["session_start_roots, the exec form on Windows"] = (
-        alice in (roots("python", [alice + "\\bin\\forge", "session-start"], windows=True) or []), True)
-    guard["session_start_roots, another command"] = (roots("python3 %s/bin/forge session-start-audit" % alice, windows=True), [])
+        root_sp in (roots("python", [root_sp + "\\bin\\forge", "session-start"], windows=True) or []), True)
+    guard["session_start_roots, another command"] = (roots("python3 %s/bin/forge session-start-audit" % root_sp, windows=True), [])
     names(gone)
     guard["names a checkout no longer on disk (forge relocated)"] = (lib.may_write(), (True, ""))
     names(other)
