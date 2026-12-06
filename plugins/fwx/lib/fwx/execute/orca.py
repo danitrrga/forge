@@ -21,7 +21,7 @@ This is the one module that starts a worker, the seam 01-factory adds `claude -p
 `env.FORCE_PROMPT_CACHING_5M` `1` merged in (a worker is a top-level session and writes its cache at one hour without it; `worker-start`
 takes no `--env`, and the settings' `env` was seen to work), its `fwx-worker.json` marker (role, run, unit) in its git dir, and the settings
 file in `<git-common-dir>/info/exclude` (git reads a linked worktree's excludes from the common dir only), so that `git status` there stays
-clean. Imports the standard library and execute.base.
+clean. Imports the standard library, fwx.sysutil and execute.base.
 """
 import json
 import os
@@ -29,13 +29,14 @@ import re
 import subprocess
 import time
 
+from fwx import sysutil
 from fwx.execute.base import WaveError, git, out
 from fwx.util import env_seconds
 
 PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 SESSION_VARS = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_STRUCTURED_SESSION")
 SETTLED = ("succeeded", "failed", "stopped")
-SETTINGS = os.path.join(".claude", "settings.local.json")
+SETTINGS = ".claude/settings.local.json"  # with / on every OS: a path below the worktree, and the line git's info/exclude matches
 MARKER = "fwx-worker.json"
 REPLY_LINE = re.compile(
     r"(?:(?:done|wrong-base|question|failed) (?:\S+/)?\.fwx-agent/\S+/report\.json commits=\d+"
@@ -170,10 +171,10 @@ def terminal_create(path, title):
     return handle
 
 
-def start(run, spec_file, model, worktree, sender, title=None):
+def start(run, spec_file, model, worktree, sender, title=None, agent="claude"):
     """`worker-start` in `worktree`, once Orca knows it: Orca discovers a worktree made with git only after a while (`selector_not_found` until then),
     so ask `worktree show` and retry a `selector_not_found` of `worker-start` for DISCOVER_S; past that, OrcaError naming the worktree."""
-    args = ("orchestration", "worker-start", "--spec-file", spec_file, "--run", run, "--agent", "claude", "--model", model,
+    args = ("orchestration", "worker-start", "--spec-file", spec_file, "--run", run, "--agent", agent, "--model", model,
             "--worktree", "path:" + worktree, "--from", sender) + (("--task-title", title) if title else ())
 
     def attempt():
@@ -292,23 +293,19 @@ def prepare_worker(main, worktree, role, run, unit):
         raise WaveError("%s: `env` is not an object, so the 5-minute cache switch cannot be merged into it" % src)
     env = settings.setdefault("env", {})
     env["FORCE_PROMPT_CACHING_5M"] = "1"
-    dest = os.path.join(worktree, SETTINGS)
+    dest = os.path.join(worktree, *SETTINGS.split("/"))
     where = os.path.realpath(dest)
-    if where != os.path.join(os.path.realpath(worktree), SETTINGS):
+    if where != os.path.join(os.path.realpath(worktree), *SETTINGS.split("/")):
         raise WaveError("%s NOT written: it resolves to %s" % (dest, where))
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     gitdir, common = (out(worktree, "rev-parse", "--path-format=absolute", x) for x in ("--absolute-git-dir", "--git-common-dir"))
     if not gitdir or not common:
         raise WaveError("%s is not a worktree" % worktree)
     try:
-        # 0600: the copy holds the project's `env`, and a file made with the default mode would be readable by other users.
-        # O_NOFOLLOW refuses a link at the final component only: the realpath check above refuses a planted link, and a
-        # same-UID process replacing a parent directory between the two is out of scope (it can read the source already).
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        with open(os.open(dest, flags, 0o600), "w", encoding="utf-8") as f:
-            os.fchmod(f.fileno(), 0o600)
-            json.dump(settings, f, indent=1)
-            f.write("\n")
+        # Private from its creation (0600; a user-only ACL on Windows): the copy holds the project's `env`. The temp file is renamed onto
+        # the destination, so a link planted there after the realpath check above is replaced, never written through; a same-UID
+        # process replacing a parent directory between the two is out of scope (it can read the source already).
+        sysutil.write_private(dest, json.dumps(settings, indent=1) + "\n")
         with open(os.path.join(gitdir, MARKER), "w", encoding="utf-8") as f:
             json.dump({"role": role, "run": run, "unit": unit}, f)
         exclude = os.path.join(common, "info", "exclude")

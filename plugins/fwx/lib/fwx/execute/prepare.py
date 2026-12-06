@@ -503,6 +503,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
                    "fixer": _model(cfg, "executor", size), "reviewer": _model(cfg, "reviewer", size),
                    "review_verifier": _model(cfg, "review-verifier", "small"),
                    "security_reviewer": _model(cfg, "security-reviewer", size)},
+        "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "review-verifier", "security-reviewer")},
         "waves": waves, "done": _done(top, branch, name, tasks), "plan_failures": [
             {"wave": c["wave"], "tasks": c["tasks"], "files": [c["file"]]} for c in clashes],
         "security": {"needed": bool(why), "why": " and ".join(why) or "not asked for"},

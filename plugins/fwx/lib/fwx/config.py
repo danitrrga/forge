@@ -18,6 +18,7 @@ Imports only the standard library.
 import copy
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -26,7 +27,15 @@ FILE = os.path.join(".claude", "fwx.json")
 ROLES = ("orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem",
          "executor", "reviewer", "review-verifier", "security-reviewer", "skill-proposer", "runner")
 SIZES = ("small", "normal", "big")
-ALIASES = ("sonnet", "opus", "haiku", "fable")  # a model is one of these, never a full id
+ALIASES = ("sonnet", "opus", "haiku", "fable")  # a Claude Code model is one of these, never a full id
+# The agent `orca worker-start --agent` launches for a role (`agents`, default claude), and the names a model of each may have: Claude
+# Code takes an alias; agy a model id of `agy models` (gemini-... or claude-...); Codex an OpenAI id (gpt-..., o<N>..., codex-...). A
+# model of another agent is refused by name: an alias handed to agy, or a gemini id to Codex, would start a worker that cannot run.
+AGENTS = {"claude": ("an alias (%s)" % ", ".join(ALIASES), lambda n: n in ALIASES),
+          "antigravity": ("an agy model id (gemini-... or claude-..., as `agy models` lists)",
+                          lambda n: bool(re.match(r"(gemini|claude)-[a-z0-9][a-z0-9.-]*\Z", n))),
+          "codex": ("a Codex model id (gpt-..., o<N>... or codex-...)",
+                    lambda n: bool(re.match(r"(gpt-|o[0-9]|codex-)[a-z0-9.-]*\Z", n)))}
 REPO_KEYS = ("checks", "checks_quick", "worktree_setup", "protected_paths", "default_branch")  # what a `repos` entry replaces
 MAX_CHECK_TIMEOUT_S = 7 * 24 * 3600  # the most project.check_timeout_s may be; a bigger number overflows the wait on the child
 
@@ -49,6 +58,7 @@ DEFAULTS = {
                 "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}},
     "factory": {"ui_bugs": False},
     "models": _seed(),
+    "agents": {},
     "limits": {"per_project": {}, "default_cap": {"supervised": 3, "unattended": 4}},
     "rounds": 3,
     "critique_rounds_unattended": 2,
@@ -234,11 +244,28 @@ def _validate(cfg, path):
                        "edit this file by hand only if you wrote it yourself)")
         if not isinstance(sizes, dict):
             raise _bad(path, "models.%s is not a table of sizes (%s)" % (role, ", ".join(SIZES)))
-        for size, name in sizes.items():
+        for size in sizes:
             if size not in SIZES:
                 raise _bad(path, "unknown size %r for role %s (sizes: %s)" % (size, role, ", ".join(SIZES)))
-            if name not in ALIASES:
-                raise _bad(path, "models.%s.%s is %r, not a model alias (%s)" % (role, size, name, ", ".join(ALIASES)))
+    agents = cfg.get("agents", {})
+    if not isinstance(agents, dict):
+        raise _bad(path, "agents is not a table of role to agent (%s)" % ", ".join(AGENTS))
+    for role, agent in agents.items():
+        if role not in ROLES:
+            raise _bad(path, "unknown role %r in agents (roles: %s)" % (role, ", ".join(ROLES)))
+        if agent not in AGENTS:
+            raise _bad(path, "agents.%s is %r, not an agent (%s)" % (role, agent, ", ".join(AGENTS)))
+
+
+def _check_models(cfg, path):
+    """Every model of the merged configuration is a name its role's agent takes: a role switched to another agent with the seed's
+    Claude aliases still in place is refused too, naming the role."""
+    for role, sizes in cfg["models"].items():
+        agent = cfg["agents"].get(role, "claude")
+        what, ok = AGENTS[agent]
+        for size, name in sizes.items():
+            if not isinstance(name, str) or not ok(name):
+                raise _bad(path, "models.%s.%s is %r, not %s, the model of agent %s" % (role, size, name, what, agent))
 
 
 def _setup_list(project, path):
@@ -300,6 +327,7 @@ def load(cwd=None, quiet=False):
         _merge(cfg, data)
         source = path
     _validate(cfg, source)
+    _check_models(cfg, source)
     _check_setup(cfg, source)
     _declared(main, cfg["project"], source)
     if entry is not None:  # in a nested repository its own entry replaces these, and a key the entry leaves out is the default
@@ -310,6 +338,13 @@ def load(cwd=None, quiet=False):
         cfg["project"]["repos"] = {}
     cfg["_source"] = source
     return cfg
+
+
+def agent(cfg, role):
+    """The agent `orca worker-start --agent` launches for `role`: `agents.<role>`, else claude."""
+    if role not in ROLES:
+        raise ConfigError("unknown role %r (roles: %s)" % (role, ", ".join(ROLES)))
+    return cfg.get("agents", {}).get(role, "claude")
 
 
 def model(cfg, role, size):

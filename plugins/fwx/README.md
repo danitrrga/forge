@@ -96,8 +96,10 @@ Before the first `fwx wave run`, `worktree.baseRef` must be `"head"` in `.claude
 agent's worktree starts from the default branch and not from the phase branch, and `fwx wave new` refuses and says so.
 
 Keys you leave out keep the defaults in `DEFAULTS` (`config.py`), so a file may hold only what you change; a `models`
-entry may name one role and one size. `schema` must be 1. A model is an alias (`sonnet`, `opus`, `haiku`, `fable`),
-never a full model id, and the roles and sizes are the `ROLES` and `SIZES` of `config.py`. A bad file is an error that names the
+entry may name one role and one size. `schema` must be 1. `agents` names the agent a role's Orca worker runs (`claude`,
+`antigravity` or `codex`; a role with no entry is `claude`), and each model is a name that agent takes: for Claude Code an alias
+(`sonnet`, `opus`, `haiku`, `fable`), never a full model id; for agy a model id of `agy models` (`gemini-...`, `claude-...`); for Codex an
+OpenAI id (`gpt-...`). A role switched to another agent needs its `models` entry too. The roles and sizes are the `ROLES` and `SIZES` of `config.py`. A bad file is an error that names the
 fix. With no file, the defaults apply and one line on stderr says so. The planner defaults to `opus`: a plan with no Opus sets `models.planner` to
 another alias (`"planner": { "small": "sonnet", "normal": "sonnet", "big": "sonnet" }`).
 

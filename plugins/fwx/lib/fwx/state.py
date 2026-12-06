@@ -186,9 +186,15 @@ def open_phases(scope):
 
 # ---- sessions -----------------------------------------------------------------------------------------------------
 
+# The variable each harness sets to the id of its conversation, innermost first: agy's shell also inherits CLAUDE_CODE_SESSION_ID
+# when agy runs in a Claude Code terminal (seen live, agy 1.5). agy's was probed live; Codex's is from its documentation, unproven live.
+SESSION_VARS = (("agy", "ANTIGRAVITY_CONVERSATION_ID"), ("Codex", "CODEX_THREAD_ID"), ("Claude Code", "CLAUDE_CODE_SESSION_ID"))
+
+
 def session_id(explicit=None):
-    """`explicit`, else $CLAUDE_CODE_SESSION_ID, else None. It becomes a file name, so a path-like id is refused."""
-    sid = explicit if explicit is not None else os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    """`explicit`, else the first harness variable of SESSION_VARS that is set, else None. It becomes a file name, so a path-like id
+    is refused."""
+    sid = explicit if explicit is not None else next((os.environ[v] for _, v in SESSION_VARS if os.environ.get(v)), None)
     if sid is not None and not _SESSION.match(sid):
         raise StateError("bad session id %r: letters, digits, . _ - only" % (sid,))
     return sid
@@ -224,7 +230,7 @@ def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None):
     relative to the checkout that holds `.fwx/` and must be inside it. Written to a temp file and renamed into place."""
     sid = session_id(session)
     if sid is None:
-        raise StateError("no session id: pass one or run inside Claude Code (CLAUDE_CODE_SESSION_ID)")
+        raise StateError("no session id: pass one or run inside %s" % ", ".join("%s (%s)" % hv for hv in reversed(SESSION_VARS)))
     if subproject is not None:
         scope_root("x", subproject)
     stored = None

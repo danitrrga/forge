@@ -453,7 +453,8 @@ class Run:
                "line": None, "started": time.time(), "idle_since": None}
         title = "%s %s (%s%s)" % (os.path.basename(self.part), job.unit, job.role, ", #%d" % k if k > 1 else "")
         try:
-            rec["dispatch"] = orca.start(self.orca_run, spec, job.model, worktree, self.st["terminal"], title=title)
+            rec["dispatch"] = orca.start(self.orca_run, spec, job.model, worktree, self.st["terminal"], title=title,
+                                         agent=self.args.get("agents", {}).get(job.role, "claude"))  # a run from before `agents`: claude
         except orca.OrcaError:
             self._check_sender()
             raise
