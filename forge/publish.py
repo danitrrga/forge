@@ -496,10 +496,11 @@ def cmd_commit(a):
         return 2
     paths = []
     for p in a.paths:
-        if not sysutil.is_inside(os.path.abspath(p), lib.ROOT):
+        # As written, not resolved: a tracked link inside the checkout is the checkout's, wherever it points.
+        if not sysutil.is_inside(os.path.abspath(p), os.path.abspath(lib.ROOT), pathmod=os.path):
             print("forge commit: %s is outside the checkout (%s)" % (p, lib.ROOT), file=sys.stderr)
             return 2
-        paths.append(rel)
+        paths.append(os.path.relpath(os.path.abspath(p), lib.ROOT))
     two = os.path.isdir(os.path.join(lib.ROOT, DATA_GIT))
     # A path on disk, in an index or in a HEAD is a real one (a clean tracked path is "nothing to commit"); a typo is not.
     for rel in paths:
