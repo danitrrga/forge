@@ -35,6 +35,7 @@ say, or gh failed.
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -325,8 +326,10 @@ def _sync(opts):
 
 
 def _github_label(repo, pr, want):
-    """Put the labels `want` (tags and one severity) on PR `pr`: a lower `sev:` label of the PR is removed, an equal or higher one
-    keeps the computed severity off; nothing else is removed."""
+    """Put the labels `want` (tags and one severity) on PR `pr`, names compared ignoring case as GitHub does. The PR ends with one
+    severity, the highest of its own and the computed one: an equal or higher `sev:` label of the PR keeps the computed one off,
+    and every other `sev:` label of the PR is removed after the POST, so a failed POST never leaves the PR without a severity.
+    Nothing else is removed."""
     if not gh.is_github(repo):
         print("github: SKIP (origin is not GitHub)")
         return
@@ -338,22 +341,23 @@ def _github_label(repo, pr, want):
         return
     sev = [n for n in want if linear.severity(n) is not None][0]
     on = [n for n in have if linear.severity(n) is not None]
-    add, remove = [n for n in want if n not in have], []
-    if any(linear.severity(n) >= linear.severity(sev) for n in on):
-        add = [n for n in add if n != sev]
-        print("github: #%d keeps %s (the parcel is %s)" % (pr, max(on, key=linear.severity), sev))
-    else:
-        remove = on
-    for n in remove:
-        gh.api("%s/%s" % (path, urllib.parse.quote(n, safe="")), "DELETE", None, repo)
+    top = max(on, key=linear.severity) if on else None
+    keep = top if top and linear.severity(top) >= linear.severity(sev) else sev
+    if keep != sev:
+        print("github: #%d keeps %s (the parcel is %s)" % (pr, keep, sev))
+    lower = {n.lower() for n in have}
+    add = [n for n in want if n.lower() not in lower and (n != sev or keep == sev)]
+    remove = [n for n in on if n != keep]
     if add:
         gh.api(path, "POST", {"labels": add}, repo)
+    for n in remove:
+        gh.api("%s/%s" % (path, urllib.parse.quote(n, safe="")), "DELETE", None, repo)
     print("github: #%d added %s, removed %s" % (pr, ", ".join(add) or "none", ", ".join(remove) or "none"))
 
 
 def _label(opts):
-    if not opts.get("--pr", "").isdigit():
-        raise Usage("label needs --pr N")
+    if not re.fullmatch(r"[1-9][0-9]*", opts.get("--pr", ""), re.ASCII):
+        raise Usage("label needs --pr N, a positive number")
     cfg, repo = _cfg(), _here()
     p = _parcel(dict(opts, **{"--labels": ""}), cfg, repo, "HEAD")
     want = p["tags"] + [linear.SEV + p["severity"]]

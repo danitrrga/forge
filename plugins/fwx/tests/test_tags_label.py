@@ -14,6 +14,7 @@ import io
 import json
 import os
 import sys
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -33,8 +34,8 @@ BASE = "repos/{owner}/{repo}/issues/7/labels"
 class PR:
     """The labels of PR 7: `pages` lists them, POST adds, DELETE of one removes it; every call is recorded."""
 
-    def __init__(self, names=()):
-        self.names, self.calls = list(names), []
+    def __init__(self, names=(), fail_post=False):
+        self.names, self.calls, self.fail_post = list(names), [], fail_post
 
     def pages(self, path, key=None, cwd=None):
         self.calls.append(("pages", path))
@@ -43,10 +44,13 @@ class PR:
     def api(self, path, method="GET", body=None, cwd=None):
         self.calls.append((method, path, body))
         if method == "POST" and path == BASE:
-            self.names += [n for n in body["labels"] if n not in self.names]
+            if self.fail_post:
+                raise gh.GhError("gh api %s failed (1): HTTP 502" % path)
+            # GitHub's label names ignore case: a label already there in another case is not added again
+            self.names += [n for n in body["labels"] if n.lower() not in [x.lower() for x in self.names]]
         elif method == "DELETE" and path.startswith(BASE + "/"):
-            gone = path[len(BASE) + 1:].replace("%3A", ":")
-            self.names = [n for n in self.names if n != gone]
+            gone = urllib.parse.unquote(path[len(BASE) + 1:])
+            self.names = [n for n in self.names if n.lower() != gone.lower()]
         return {}
 
     def writes(self):
@@ -128,8 +132,31 @@ for person in ("sev:critical", "sev:medium"):
 
 pr = PR()
 use(pr)
-code, out, err = run(repo, "--pr", "x7", "--base", "master")
-s.eq("--pr must be a number: exit 2, nothing written", (code, pr.writes()), (2, []))
+for bad in ("x7", "0", "007x", "٧", "²"):  # ٧ an Arabic-Indic seven, ² a superscript two: str.isdigit says yes
+    pr.calls.clear()
+    code, out, err = run(repo, "--pr", bad, "--base", "master")
+    s.eq("--pr %r must be a positive number: exit 2, nothing written" % bad, (code, pr.writes()), (2, []))
+
+# council of PR 367: the higher label goes on before the lower one comes off, so a failed POST never leaves the PR without a
+# severity, and a PR ends with one severity, whatever the case of its labels
+pr = PR(["sev:low"], fail_post=True)
+use(pr)
+code, out, err = run(repo, "--pr", "7", "--base", "master")
+s.eq("a POST that fails: exit 2 and the PR keeps its severity", (code, pr.names), (2, ["sev:low"]))
+pr = PR(["sev:low"])
+use(pr)
+run(repo, "--pr", "7", "--base", "master")
+s.eq("the higher severity is added before the lower one is removed", [c[0] for c in pr.writes()], ["POST", "DELETE"])
+pr = PR(["sev:low", "sev:high"])
+use(pr)
+code, out, err = run(repo, "--pr", "7", "--base", "master")
+s.eq("two severities on the PR: the higher stays, the lower goes", (code, sorted(pr.names)), (0, ["area:app", "sev:high"]))
+for case in ("SEV:CRITICAL", "Sev:Low"):
+    pr = PR([case])
+    use(pr)
+    code, out, err = run(repo, "--pr", "7", "--base", "master")
+    want = sorted(["area:app", case] if case == "SEV:CRITICAL" else ["area:app", "sev:medium"])
+    s.eq("a PR labelled %s ends with one severity" % case, (code, sorted(pr.names)), (0, want))
 
 
 def not_armed(path, key=None, cwd=None):
