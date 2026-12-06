@@ -48,6 +48,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+sandbox.need_symlinks()  # the sync that builds each world links skills (Windows: Developer Mode)
 
 TOP = sandbox.mkdtemp("uninstall-test-")
 sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
@@ -138,7 +139,7 @@ class World:
         write(self.settings + ".bak", "{}")
         os.makedirs(os.path.join(self.top, FOREIGN))
         os.makedirs(os.path.join(self.home, ".claude", "skills"))
-        os.symlink(os.path.join(self.top, FOREIGN), os.path.join(self.home, ".claude", "skills", FOREIGN))
+        sandbox.link(os.path.join(self.top, FOREIGN), os.path.join(self.home, ".claude", "skills", FOREIGN))
         write(os.path.join(self.home, ".hindsight", "coding-agents", "dist", "claude-hook.js"), "// stub runtime; knows autoInject\n")
         bin_dir = sandbox.stub_systemctl(os.path.join(self.top, "bin"), os.path.join(self.top, "systemctl.log"))
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir)
@@ -410,7 +411,7 @@ dots = os.path.join(w.top, "dotfiles")
 os.makedirs(dots)
 for src, name in ((w.codex_hooks, "hooks.json"), (w.slp, "settings.local.json")):
     shutil.move(src, os.path.join(dots, name))
-    os.symlink(os.path.join(dots, name), src)
+    sandbox.link(os.path.join(dots, name), src)
 code, out = w.forge("uninstall", "--apply")
 check("linked json: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 0, out)
 check("linked json: both links are still links -- %s" % [os.path.islink(p) for p in (w.codex_hooks, w.slp)],
@@ -529,7 +530,7 @@ elsewhere = os.path.join(w.top, "elsewhere")
 os.makedirs(elsewhere)
 for d, n in ((cache, "cache"), (state, "state")):
     shutil.move(d, os.path.join(elsewhere, n))
-    os.symlink(os.path.join(elsewhere, n), d)
+    sandbox.link(os.path.join(elsewhere, n), d)
 code, out = w.forge("uninstall", "--apply")
 check("symlinked cache and state dirs: no traceback, exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), "Traceback" not in out and code == 0, out)
 check("symlinked cache and state dirs: the links are gone -- %s" % [os.path.lexists(d) for d in (cache, state)],

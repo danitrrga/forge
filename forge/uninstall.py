@@ -31,7 +31,7 @@ import json
 import os
 import shutil
 
-from forge import gitblock, hooks, lib, mcp, owned, skills, system_doc
+from forge import gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
 
 USER_SETTINGS = os.path.join(lib.HOME, ".claude", "settings.json")
 CLAUDE_JSON = os.path.join(lib.HOME, ".claude.json")
@@ -98,6 +98,7 @@ class Run:
 
     def __init__(self, apply):
         self.apply, self.files, self.failed, self.changes = apply, {}, False, []
+        self.state_after_lock = False  # Windows: the state folder and its lock go once the lock is let go
 
     def say(self, line):
         print(line, flush=True)
@@ -482,7 +483,16 @@ def main(a):
         if stop:
             print("\n".join(stop))
             return 1
-        return _uninstall(run, scope, claims, had_state)
+        rc = _uninstall(run, scope, claims, had_state)
+    if run.state_after_lock:
+        try:
+            os.remove(lib.LOCK)
+            os.rmdir(lib.STATE)
+        except OSError as e:
+            print("  ! %s could not be removed (%s)" % (lib.short(lib.STATE), e), flush=True)
+            return 1
+        lib.record("rmtree", lib.STATE)
+    return rc
 
 
 def _uninstall(run, scope, claims, had_state):
@@ -510,7 +520,16 @@ def _uninstall(run, scope, claims, had_state):
         run.say("== last ==")
         items += _last(run, scope, deferred) + had_state
     if scope.whole and not run.failed and os.path.isdir(lib.STATE):
-        run.delete(lib.STATE, tree=True)
+        if sysutil.WINDOWS and run.apply:
+            # Windows deletes no file a process holds open, and this run holds the lock in the folder: everything else goes
+            # now, the lock and the folder once the lock is let go (main).
+            for name in os.listdir(lib.STATE):
+                child = os.path.join(lib.STATE, name)
+                if child != lib.LOCK:
+                    run.delete(child, tree=os.path.isdir(child) and not os.path.islink(child))
+            run.state_after_lock = True
+        else:
+            run.delete(lib.STATE, tree=True)
         if had_state:  # else the run's own lock made it
             run.say("   %s -> %s" % (lib.short(lib.STATE), run.verb("remove")))
         run.commit()
