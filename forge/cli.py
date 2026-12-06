@@ -632,13 +632,14 @@ def integrations_row():
     nothing is a FAIL, never a pass (non-negotiable 7), unless nothing at all is configured (every
     integration off, no user_hooks row): a SKIP. The hook rows come through forge.hooks, so the
     command read is the one the generator writes: `<ROOT>` expanded, an `"on": false` row left out."""
-    out, checked, unread = [], 0, False
+    out, checked, unread, elsewhere = [], 0, False, []
     for name in lib.INTEGRATIONS:
         on = lib.on(name)
         if not on:
             out.append(lib.Result("SKIP", "integrations", "%s%s is off in config/forge.json" % (NOT_ARMED, name)))
             continue
         if name in LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:
+            elsewhere.append(name)
             out.append(lib.Result("SKIP", "integrations", "%s%s is Linux-only for now, not looked at on %s" % (NOT_ARMED, name, sys.platform)))
             continue
         need, why = INTEGRATION_NEEDS[name]
@@ -679,14 +680,15 @@ def integrations_row():
             else:
                 out.append(lib.Result("FAIL", "integrations", 'user_hooks row %s (%s): %s does not exist, so the hook cannot start'
                                       ' -- restore it, or set "on": false on the row' % (marker, event, script)))
+    none_on = ("every integration on in config/forge.json is Linux-only (%s), not looked at on %s" % (", ".join(elsewhere), sys.platform)
+               if elsewhere else "every integration is off in config/forge.json")
     if not checked and not rows and not unread:
-        # Nothing is configured: every integration off and no user_hooks row at all. A stranger's legitimate zero.
-        out.append(lib.Result("SKIP", "integrations", NOT_ARMED + (
-            "every integration is off in config/forge.json")
-            + " and no user_hooks row is configured, so there is nothing to check"))
+        # Nothing to check here: every integration off (or Linux-only off Linux) and no user_hooks row. A legitimate zero.
+        out.append(lib.Result("SKIP", "integrations", NOT_ARMED + none_on
+                              + " and no user_hooks row is configured, so there is nothing to check"))
     elif not checked:
         out.append(lib.Result("FAIL", "integrations", "checked 0: %s and no "
-                              "user_hooks row names a script, so this row proved nothing" % "every integration is off in config/forge.json"))
+                              "user_hooks row names a script, so this row proved nothing" % none_on))
     else:
         out.append(lib.Result("PASS", "integrations", "checked %d: %d integration(s) on, %d user_hooks script(s)"
                               % (checked, integrations, checked - integrations)))
