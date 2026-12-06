@@ -62,13 +62,23 @@ FIXTURE_JSON = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge
 NS = ("unshare", "-n", "--map-user=%d" % os.getuid(), "--map-group=%d" % os.getgid()) if sys.platform == "linux" else ()
 
 
+def _write_forge_json(root, common=SKILLS):
+    """Copy FIXTURE_JSON into root/config/forge.json with `common` in skill_keep.common_skills so
+    the Codex mirror (trimmed to common_skills) exercises the test's skills alongside Claude."""
+    with open(FIXTURE_JSON, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc.setdefault("skill_keep", {})["common_skills"] = list(common)
+    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(doc, fh)
+
+
 def bare_root():
     """forge/ with the four skills and an empty toy HOME: no ~/.claude, no ~/.codex."""
     tmp = sandbox.mkdtemp("relink-test-")
     root = os.path.join(tmp, "forge")
     os.makedirs(os.path.join(root, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
-    shutil.copy(FIXTURE_JSON, os.path.join(root, "config", "forge.json"))  # relink reads integrations.codex
+    _write_forge_json(root)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
         os.makedirs(os.path.join(root, "skills", n))
     os.makedirs(os.path.join(tmp, "home"))
@@ -80,7 +90,7 @@ def make_root(read_only, codex=True):
     root = os.path.join(tmp, "forge")
     os.makedirs(os.path.join(root, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
-    shutil.copy(FIXTURE_JSON, os.path.join(root, "config", "forge.json"))  # relink reads integrations.codex
+    _write_forge_json(root)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
         os.makedirs(os.path.join(root, "skills", n))
         with open(os.path.join(root, "skills", n, "SKILL.md"), "w") as f:
@@ -256,6 +266,7 @@ def main():
         with open(cfg) as f:
             doc = json.load(f)
         doc["integrations"]["gsd"] = gsd_on
+        doc["skill_keep"]["common_skills"] = list(SKILLS) + ["gsd-a", "gsd-b", "gsd-toy"]
         with open(cfg, "w") as f:
             json.dump(doc, f)
         return t
@@ -308,6 +319,7 @@ def main():
     with open(cfg) as f:
         doc = json.load(f)
     doc["relink_skip"] = ["skipped-skill"]
+    doc["skill_keep"]["common_skills"] = list(SKILLS) + ["skipped-skill", "test-driven-development"]
     with open(cfg, "w") as f:
         json.dump(doc, f)
     run(tmp, "--apply")
