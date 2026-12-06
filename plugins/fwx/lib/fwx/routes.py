@@ -28,6 +28,8 @@ ROWS = [
     ("phase remove", "state cancel", "state", ["cancel"], "delete a phase whose discuss was cancelled, and nothing else"),
     ("subphase new", "state new-subphase", "state", ["new-subphase"], "make the next subphase folder of a phase"),
     ("milestone new", "state new-milestone", "state", ["new-milestone"], "make the next milestone (or vN) of a scope"),
+    ("audit", None, "state", ["audit"], "the rows of a folder's audit log, as TSV under its header: <dir> [--kind K] [--last N]"),
+    ("docs commit", None, "state", ["commit-docs"], "commit the .md and .tsv files and the demo/ pages of .fwx/ in the main checkout: -m MESSAGE"),
     # the plan
     ("plan lint", "plan check", "plan", ["check"], "lint the plan files of a phase: <dir> [--json]"),
     ("plan brief", None, "plan", ["brief"], "the brief the agent of a step runs: <dir> <premortem|plan|postmortem> [--unattended] [--diff BASE..BRANCH] [--head]"),

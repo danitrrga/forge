@@ -57,6 +57,7 @@ DECIDED = [
     ("phase list", "state list", "state", ["list"]), ("phase new", "state new-phase", "state", ["new-phase"]),
     ("subphase new", "state new-subphase", "state", ["new-subphase"]), ("milestone new", "state new-milestone", "state", ["new-milestone"]),
     ("phase remove", "state cancel", "state", ["cancel"]),
+    ("audit", None, "state", ["audit"]), ("docs commit", None, "state", ["commit-docs"]),
     ("plan lint", "plan check", "plan", ["check"]), ("plan brief", None, "plan", ["brief"]), ("plan status", None, "plan", ["status"]),
     ("discuss", "discuss start", "discuss", ["start"]),
     ("linear list", None, "linear", ["list"]), ("linear list --waiting", "linear waiting", "linear", ["waiting"]),

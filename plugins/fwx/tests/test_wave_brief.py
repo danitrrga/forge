@@ -163,9 +163,11 @@ def case_briefs(R, S):
     # the decisions are a section of context.md, so no decisions.tsv here
     # Seen red on master: FAIL: briefs: CONTEXT names no decisions.tsv
     S.ok("briefs: CONTEXT names no decisions.tsv", "decisions.tsv" not in ctx, ctx)
+    norm_ctx = ctx.replace(os.sep, "/")
+    ctx_paths = [l.split(": ", 1)[1].strip() for l in norm_ctx.splitlines() if ": " in l] + re.findall(r"(?:[A-Za-z]:)?/\S+", norm_ctx)
     for name in ("context.md", "plan.md"):
         S.ok("briefs: CONTEXT has the absolute path of %s" % name,
-             any(os.path.isabs(w) and w.endswith("/" + name) and os.path.exists(w) for w in re.findall(r"/\S+", ctx)), ctx)
+             any(os.path.isabs(w) and w.endswith("/" + name) and os.path.exists(w) for w in ctx_paths), ctx)
     S.ok("briefs: ACCEPTANCE is the measures line", "- m\n" in f1.get("ACCEPTANCE", "") + "\n", f1.get("ACCEPTANCE", ""))
     S.ok("briefs: VERIFY has the command and its red", "python3 t.py" in f1.get("VERIFY", "") and "r" in f1.get("VERIFY", ""), f1.get("VERIFY", ""))
     for tid, minutes in (("T1", 20), ("T3", 40), ("T2", 60)):
@@ -465,7 +467,7 @@ def case_agents(R, S):
         S.ok("%s: REPORT is the scratch order: `fwx scratch new <run> <unit>`, report.json, TMPDIR, one line" % name,
              "fwx scratch new %s %s" % (run, unit) in fields["REPORT"] and "report.json" in fields["REPORT"] and "TMPDIR" in fields["REPORT"] and "one line" in fields["REPORT"],
              fields["REPORT"])
-        S.ok("%s: STANDING names the agent definition" % name, "agents/executor.md" in fields["STANDING"], fields["STANDING"])
+        S.ok("%s: STANDING names the agent definition" % name, "agents/executor.md" in fields["STANDING"].replace(os.sep, "/"), fields["STANDING"])
         S.ok("%s: REPORT says the file-write tool is enough, naming no harness tool (08-steering's wording)" % name,
              "file-write tool" in fields["REPORT"] and "Write tool" not in fields["REPORT"], fields["REPORT"])
     r = sections(texts["resolve"])[0]

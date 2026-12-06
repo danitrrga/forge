@@ -18,11 +18,12 @@ A command that fails, runs past either limit or leaves files behind raises Setup
 `worktree setup failed: <command> (exit N, log PATH)`. The commands after a failing one do not run, and no marker is written, so
 the next call runs everything again. Another failure (the log or the marker cannot be written) is a WaveError, one line too.
 
-At a limit the command's process group is killed, and so is every descendant found through the process table (`/proc`, Linux only):
-a child that left the group with `setsid` while its parent, the shell, was still running is covered. What stays uncovered, because
-nothing links it to the command any more: a descendant that detached and whose parent had already exited (init's now), anything a
-command that exited by itself left running (a daemonising tool such as a build server is the project's own business), and, off
-Linux, every child outside the process group.
+At a limit the command's process group is killed (on Windows its job, `sysutil.spawn_group`), and so is every descendant found
+through the process table (`/proc`, Linux only): a child that left the group with `setsid` while its parent, the shell, was still
+running is covered. On Windows the job holds every descendant, a detached one whose parent already exited included, and nothing
+leaves it. What stays uncovered on POSIX, because nothing links it to the command any more: a descendant that detached and whose
+parent had already exited (init's now), anything a command that exited by itself left running (a daemonising tool such as a build
+server is the project's own business), and, on macOS, every child outside the process group. Nothing is ever killed by name.
 
 The output of every command goes to `<worktree>/.fwx-agent/worktree-setup.log` (rewritten by each run; `base.agent_root` makes
 the folder and its `.gitignore`, which hides the log and the marker from git), through a pipe this module drains, so that the log
@@ -46,17 +47,19 @@ and `revert` after the branch changed under it, before their checks, and `fwx wa
 When `fwx base` ends 43 it also leaves the line in `.fwx-agent/worktree-setup-failed.json` (`record_failure`), the fact that ends
 a job (`fwx wave report` reads it, report.py `SETUP_RECORD`).
 
-Imports only the standard library and execute.base.
+Imports only the standard library, fwx.sysutil and execute.base.
 """
+import errno
 import hashlib
 import json
 import os
-import shutil
+import select
 import signal
 import subprocess
 import threading
 import time
 
+from fwx import sysutil
 from fwx.execute.base import AGENT_DIR, WaveError, agent_root, git, linked, require_top, toplevel
 
 TIMEOUT_S = 15 * 60
@@ -153,7 +156,7 @@ def _remember(path, kept, before, top):
     there before. Best effort: a file that cannot be written leaves the old list."""
     try:
         after = {e for e in _ignored(top) if _present(top, e)}  # an empty folder is not something to vouch for: it would never be "there"
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(sorted((after - before) | (set(kept) & after)), f)
             f.write("\n")
     except (OSError, WaveError):
@@ -167,7 +170,7 @@ def record_failure(cwd, line):
     if top is None:
         return
     try:
-        with open(os.path.join(agent_root(top), FAILED), "w", encoding="utf-8") as f:
+        with open(os.path.join(agent_root(top), FAILED), "w", encoding="utf-8", newline="\n") as f:
             json.dump({"setup_failed": line.strip()}, f)
             f.write("\n")
     except OSError:
@@ -214,27 +217,83 @@ def _walk(kids, pid):
     return found
 
 
-def _kill_tree(pid):
-    """SIGKILL to the process group of the command and to every descendant the process table links to it, a child that left the
-    group included (the descendants are listed before anything dies, while the links are there)."""
-    below = _descendants(pid)
-    for kill, target in [(os.killpg, pid)] + [(os.kill, p) for p in below]:
+def _kill_tree(proc):
+    """Ends the group of the command (`proc`, from sysutil.spawn_group: its job on Windows) and, on POSIX, every descendant the
+    process table links to it, a child that left the group included (listed before anything dies, while the links are there)."""
+    below = [] if sysutil.WINDOWS else _descendants(proc.pid)
+    try:
+        sysutil.kill_group(proc)
+    except OSError:
+        pass
+    for p in below:
         try:
-            kill(target, signal.SIGKILL)
+            os.kill(p, signal.SIGKILL)
         except OSError:
             pass
 
 
+def _wait_exit(proc, timeout):
+    """Wait up to `timeout` seconds for `proc` to exit. On POSIX, leaves `proc` unreaped when waitid/kqueue is available so
+    `_kill_tree(proc)` in `finally` can end same-group children while `proc`'s PID/PGID cannot yet be reused."""
+    if sysutil.WINDOWS:
+        proc.wait(timeout=timeout)
+        return
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        delay = 0.0005
+        while True:
+            info = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            if info is not None and info.si_pid:
+                return
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(proc.args, timeout)
+                delay = min(delay * 2, remaining, 0.05)
+            else:
+                delay = min(delay * 2, 0.05)
+            time.sleep(delay)
+    if hasattr(select, "kqueue") and hasattr(select, "KQ_FILTER_PROC"):
+        kq = select.kqueue()
+        try:
+            kev = select.kevent(proc.pid, filter=select.KQ_FILTER_PROC,
+                                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)
+            try:
+                kq.control([kev], 0, 0)
+            except OSError as e:
+                if e.errno == errno.ESRCH:
+                    return
+                raise
+            if not kq.control(None, 1, timeout):
+                raise subprocess.TimeoutExpired(proc.args, timeout)
+            return
+        finally:
+            kq.close()
+    proc.wait(timeout=timeout)
+
+
 class _Pump(threading.Thread):
     """Copies the command's output from the pipe into the log, at most `cap` bytes of it, and says when there was more (it kills
-    the command then). A child that kept the pipe open past the end of the command is let go of: `stop` ends the writing."""
+    the command then). A child that kept the pipe open past the end of the command is let go of: `stop` ends the writing, and the
+    pipe is closed only once this thread is no longer reading from it."""
 
-    def __init__(self, src, log, cap, written, proc):
+    def __init__(self, stream, log, cap, written, proc, kill_lock=None):
         super().__init__(daemon=True)
-        self.src, self.log, self.cap, self.written, self.proc = src, log, cap, written, proc
+        self.stream, self.src, self.log, self.cap, self.written, self.proc = stream, stream.fileno(), log, cap, written, proc
+        self.kill_lock = kill_lock or threading.Lock()
         self.over = False
         self.lock = threading.Lock()
         self.stopped = False
+        self.done = False
+        self._closed = False
+
+    def _close_locked(self):
+        if not self._closed:
+            self._closed = True
+            try:
+                self.stream.close()
+            except OSError:
+                pass
 
     def run(self):
         try:
@@ -248,47 +307,59 @@ class _Pump(threading.Thread):
                     room = self.cap - self.written
                     if len(chunk) > room and not self.over:
                         self.over = True
-                        _kill_tree(self.proc.pid)
+                        with self.kill_lock:
+                            if sysutil.WINDOWS or self.proc.returncode is None:
+                                _kill_tree(self.proc)
                     if room > 0:
                         self.log.write(chunk[:room])
                         self.log.flush()
                         self.written += min(len(chunk), room)
         except (OSError, ValueError):
             return
+        finally:
+            with self.lock:
+                self.done = True
+                if self.stopped:
+                    self._close_locked()
 
     def stop(self):
         with self.lock:
             self.stopped = True
+            if self.done:
+                self._close_locked()
 
 
 def _run_one(command, cwd, log, timeout, cap, written):
     """Run `command` with the shell in `cwd`, its output appended to the open file `log` (the log holds `written` bytes so far and
     never more than `cap`). Returns (why it failed or None when it exited 0, the bytes of the log). The command and everything it
-    started live in one process group, which is killed at a limit and, as a last step, after a normal exit too; at a limit the
-    descendants outside the group are killed too (`_kill_tree`)."""
+    started live in one process group, which is killed at a limit and, on POSIX before reaping `proc` (or via its job on Windows),
+    after a normal exit too; at a limit the descendants outside the group are killed too (`_kill_tree`)."""
     log.write(("$ %s\n" % command).encode("utf-8"))
     log.flush()
     try:
-        proc = subprocess.Popen([shutil.which("bash") or "/bin/sh", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+        proc = sysutil.spawn_group([sysutil.posix_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=sysutil.shell_env(dict(os.environ)))
     except OSError as e:
         return "could not start: %s" % e, written
-    pump, why = None, None
+    pump, why, kill_lock = None, None, threading.Lock()
     try:  # from here on an interrupt too (`_interruptible`) kills the group: nothing the command started runs on
-        pump = _Pump(proc.stdout.fileno(), log, cap, written + len(("$ %s\n" % command).encode("utf-8")), proc)
+        pump = _Pump(proc.stdout, log, cap, written + len(("$ %s\n" % command).encode("utf-8")), proc, kill_lock)
         pump.start()
-        rc = proc.wait(timeout=timeout)
-        if rc:
-            why = "exit %d" % rc
+        _wait_exit(proc, timeout)
     except subprocess.TimeoutExpired:
         why = "timed out after %d s" % timeout
     finally:
-        _kill_tree(proc.pid)
-        proc.wait()
+        with kill_lock:
+            if sysutil.WINDOWS or proc.returncode is None:
+                _kill_tree(proc)
+            rc = proc.wait()
+        if why is None and rc:
+            why = "exit %d" % rc
         if pump is not None and pump.ident is not None:  # started
             pump.join(2)  # the pipe closes with the last process that holds it; a child that outlives the group is let go of
             pump.stop()
-        proc.stdout.close()
+        else:
+            proc.stdout.close()
     if pump.over:
         why = "output past %d bytes" % cap
     return why, pump.written
@@ -353,7 +424,7 @@ def run(cwd, commands, force=False, timeout=TIMEOUT_S, log_cap=LOG_CAP):
                           "refuse; what they create must be in the project's .gitignore (log %s):\n%s"
                           % (log_path, "\n".join("  " + line for line in left)))
     try:
-        with open(marker_path, "w", encoding="utf-8") as f:
+        with open(marker_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(fingerprint, f)
             f.write("\n")
     except OSError as e:

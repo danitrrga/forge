@@ -44,15 +44,13 @@ import helpers  # noqa: E402
 ROOT = helpers.ROOT
 PY = sys.executable
 
-s = helpers.Suite()
-if not os.path.isdir("/proc"):
-    s.not_run("no /proc: cleanup cannot check process liveness")
+s = helpers.Suite()  # no /proc gate: cleanup reads a pid's liveness through fwx.sysutil without it (10.6 T3)
 
 
 def make_stub_orca():
     """A PATH directory with a stub `orca` that exits 1 immediately so `wave run --resume` passes `need_orca` and fails fast in `drive`."""
     bin_dir = helpers.mkdtemp("fwx-stub-orca-")
-    helpers.write(bin_dir, "orca", "#!/bin/sh\necho 'stub orca: not running' >&2\nexit 1\n", mode=0o755)
+    helpers.stub(bin_dir, "orca", "import sys\nsys.stderr.write('stub orca: not running\\n')\nsys.exit(1)\n")
     return bin_dir
 
 
@@ -165,7 +163,7 @@ def case_stale_active_reused_pid():
     _, wt, head, part, run_id, run_dir = make_scene()
     stub_bin = make_stub_orca()
     env = {"PATH": stub_bin + os.pathsep + os.environ.get("PATH", "")}
-    proc = subprocess.Popen(["sleep", "60"])
+    proc = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
     try:
         write_active_state(run_dir, run_id, "phase", part, wt, head, proc.pid)
         scratch = os.path.join(wt, ".fwx-agent", run_id, "r1")
@@ -250,7 +248,7 @@ def case_live_lock_holder():
 def case_missing_branch_fails_closed():
     """Fail-closed guard: active state.json without `branch` and with a live PID still refuses `wave remove`."""
     _, wt, head, part, run_id, run_dir = make_scene()
-    proc = subprocess.Popen(["sleep", "60"])
+    proc = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
     try:
         write_active_state(run_dir, run_id, "phase", part, wt, head, proc.pid, include_branch=False)
         rem = helpers.fwx(wt, "wave", "remove", "--run", run_id)

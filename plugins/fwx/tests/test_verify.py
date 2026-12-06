@@ -76,12 +76,12 @@ Controls, each seen red on a copy of the repo with one thing changed (first FAIL
 import json
 import os
 import shlex
-import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -89,7 +89,8 @@ import helpers  # noqa: E402
 
 ROOT = helpers.ROOT
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+for _k in helpers.SESSION_VARS:
+    os.environ.pop(_k, None)
 s = helpers.Suite()
 try:
     from fwx import state  # noqa: E402
@@ -103,11 +104,11 @@ except ImportError as e:
 
 NO_GH = helpers.mkdtemp("fwx-bin-")
 WITH_GH = helpers.mkdtemp("fwx-bin-gh-")
+PATHS = {}
 for d in (NO_GH, WITH_GH):
-    for prog, target in (("python3", sys.executable), ("git", shutil.which("git")), ("bash", shutil.which("bash"))):
-        if target:
-            os.symlink(target, os.path.join(d, prog))
-    helpers.write(d, "npm", "#!/bin/sh\nexit 0\n", 0o755)
+    helpers.link_tool(d, "python3", sys.executable)
+    PATHS[d] = helpers.git_tools(d)
+    helpers.stub(d, "npm", "import sys\nsys.exit(0)\n")
 GH_STATE = os.path.join(helpers.mkdtemp("fwx-ghstate-"), "state.json")
 FAKE_GH = r'''#!%s
 import json, os, re, sys
@@ -151,7 +152,7 @@ if target in st["routes"]:
     finish(0, json.dumps(st["routes"][target]))
 finish(1, err="fake gh: no route for " + target)
 ''' % sys.executable
-helpers.write(WITH_GH, "gh", FAKE_GH, 0o755)
+helpers.stub(WITH_GH, "gh", FAKE_GH.split("\n", 1)[1])
 
 
 def gh_reset(**fields):
@@ -170,8 +171,8 @@ def writes(st):
 
 
 gh_reset()
-ENV = {"PATH": NO_GH, "CLAUDE_CODE_SESSION_ID": "", "FAKE_GH_STATE": GH_STATE}
-GH_ENV = dict(ENV, PATH=WITH_GH)
+ENV = dict({k: "" for k in helpers.SESSION_VARS}, PATH=PATHS[NO_GH], FAKE_GH_STATE=GH_STATE)
+GH_ENV = dict(ENV, PATH=PATHS[WITH_GH])
 
 
 def make(recipe, files=None, project=None):
@@ -459,7 +460,7 @@ s.eq("redact: ordinary text is left", core_verify.redact("3 passed in 0.1s", {})
 
 # ---- the limit of a check ---------------------------------------------------------------------------------------------
 
-res = core_verify.run_check("%s -c 'import time; time.sleep(30)'" % sys.executable, ROOT, timeout=1)
+res = core_verify.run_check("'%s' -c 'import time; time.sleep(30)'" % sys.executable.replace("\\", "/"), ROOT, timeout=1)
 s.eq("a check past its limit has no exit status", res["rc"], None)
 s.ok("it is killed at the limit, not waited for", res["seconds"] < 10, str(res["seconds"]))
 s.ok("and says it timed out", "timed out" in res["output"], res["output"])
@@ -476,25 +477,36 @@ s.eq("a command that cannot start did not time out either", core_verify.run_chec
 tmp_toy = helpers.toy_repo()
 tmp_inside = os.path.join(tmp_toy, "scratch-tmp")
 os.makedirs(tmp_inside)
-tmp_probe = ("%s -c 'import os, subprocess, tempfile; d = tempfile.gettempdir(); print(os.environ[\"TMPDIR\"]); "
+tmp_probe = ("'%s' -c 'import os, subprocess, tempfile; d = tempfile.gettempdir(); print(os.environ[\"TMPDIR\"]); "
              "raise SystemExit(subprocess.run([\"git\", \"-C\", d, \"rev-parse\", \"--is-inside-work-tree\"], "
-             "capture_output=True).returncode == 0)'" % sys.executable)
+             "capture_output=True).returncode == 0)'" % sys.executable.replace("\\", "/"))
 saved_tmp = os.environ.get("TMPDIR")
+saved_tempdir = tempfile.tempdir
 try:
     os.environ["TMPDIR"] = tmp_inside
+    tempfile.tempdir = None  # mimic a fresh child process whose tempfile.gettempdir() reads TMPDIR
     res = core_verify.run_check(tmp_probe, tmp_toy)
     private = res["output"].strip().splitlines()[0] if res["output"].strip() else ""
     s.eq("TMPDIR inside a checkout: the check's temp dir is outside any work tree", (res["rc"], private != tmp_inside), (0, True))
-    s.ok("TMPDIR inside a checkout: the private folder is under /tmp and gone after the check", private.startswith("/tmp/") and not os.path.exists(private), private)
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="fwx-verify-out-") as tmp_outside:
-        os.environ["TMPDIR"] = tmp_outside
-        res = core_verify.run_check(tmp_probe, tmp_toy)
-        s.eq("TMPDIR outside a checkout: left as it was", (res["rc"], res["output"].strip()), (0, tmp_outside))
+    s.ok("TMPDIR inside a checkout: the private folder is outside the repo and gone after the check",
+         bool(private) and os.path.basename(private).startswith("fwx-check-")
+         and (not os.path.isdir("/tmp") or private.startswith("/tmp/")) and not os.path.exists(private), private)
 finally:
+    tempfile.tempdir = saved_tempdir
     if saved_tmp is None:
         os.environ.pop("TMPDIR", None)
     else:
         os.environ["TMPDIR"] = saved_tmp
+with tempfile.TemporaryDirectory(dir="/tmp" if os.path.isdir("/tmp") else None, prefix="fwx-verify-out-") as tmp_outside:
+    try:
+        os.environ["TMPDIR"] = tmp_outside
+        res = core_verify.run_check(tmp_probe, tmp_toy)
+        s.eq("TMPDIR outside a checkout: left as it was", (res["rc"], res["output"].strip()), (0, tmp_outside))
+    finally:
+        if saved_tmp is None:
+            os.environ.pop("TMPDIR", None)
+        else:
+            os.environ["TMPDIR"] = saved_tmp
 s.eq("the line for a report names a missing exit", core_verify.evidence_line("a" * 40, [{"cmd": "x", "rc": None}]),
      "evidence %s x=none" % ("a" * 40))
 
@@ -525,47 +537,50 @@ def _pid_dead(pid):
         return True
 
 
-gpid = None
-sig_child = subprocess.Popen([sys.executable, "-c", sig_runner], env=helpers.clean_env(),
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-try:
-    deadline = time.monotonic() + 10.0 * helpers.time_scale()
-    while time.monotonic() < deadline and not os.path.exists(pid_file) and sig_child.poll() is None:
-        time.sleep(0.05)
-    if os.path.exists(pid_file):
-        text = open(pid_file, encoding="utf-8").read().strip()
-        if text.isdigit():
-            gpid = int(text)
-    s.ok("interrupted run_check: grandchild pid recorded", gpid is not None and not _pid_dead(gpid),
-         "gpid=%r poll=%r" % (gpid, sig_child.poll()))
-    sig_child.send_signal(signal.SIGINT)
+if not os.path.isdir("/proc"):  # SIGINT to a child (Windows has none) and the grandchild read in /proc (macOS has none)
+    helpers.not_run_case("interrupted run_check", "no /proc to read the grandchild in, and Windows sends no SIGINT to a child (test_spawn_cleanup covers the tree kill)")
+else:
+    gpid = None
+    sig_child = subprocess.Popen([sys.executable, "-c", sig_runner], env=helpers.clean_env(),
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        sig_child.wait(timeout=5.0 * helpers.time_scale())
-    except subprocess.TimeoutExpired:
-        helpers.deliberate_kill("test_verify sigint child timeout")
-        sig_child.kill()
-        sig_child.wait()
-    dead = False
-    if gpid is not None:
-        end = time.monotonic() + 2.0 * helpers.time_scale()
-        while time.monotonic() < end:
-            if _pid_dead(gpid):
-                dead = True
-                break
+        deadline = time.monotonic() + 10.0 * helpers.time_scale()
+        while time.monotonic() < deadline and not os.path.exists(pid_file) and sig_child.poll() is None:
             time.sleep(0.05)
-    s.ok("interrupted run_check: grandchild dies with the process group within 2 s", dead,
-         "grandchild pid %r still alive after SIGINT" % (gpid,))
-finally:
-    if gpid is not None and not _pid_dead(gpid):
+        if os.path.exists(pid_file):
+            text = open(pid_file, encoding="utf-8").read().strip()
+            if text.isdigit():
+                gpid = int(text)
+        s.ok("interrupted run_check: grandchild pid recorded", gpid is not None and not _pid_dead(gpid),
+             "gpid=%r poll=%r" % (gpid, sig_child.poll()))
+        sig_child.send_signal(signal.SIGINT)
         try:
-            helpers.deliberate_kill("test_verify sigint grandchild cleanup")
-            os.kill(gpid, signal.SIGKILL)
-        except OSError:
-            pass
-    if sig_child.poll() is None:
-        helpers.deliberate_kill("test_verify sigint child cleanup")
-        sig_child.kill()
-        sig_child.wait()
+            sig_child.wait(timeout=5.0 * helpers.time_scale())
+        except subprocess.TimeoutExpired:
+            helpers.deliberate_kill("test_verify sigint child timeout")
+            sig_child.kill()
+            sig_child.wait()
+        dead = False
+        if gpid is not None:
+            end = time.monotonic() + 2.0 * helpers.time_scale()
+            while time.monotonic() < end:
+                if _pid_dead(gpid):
+                    dead = True
+                    break
+                time.sleep(0.05)
+        s.ok("interrupted run_check: grandchild dies with the process group within 2 s", dead,
+             "grandchild pid %r still alive after SIGINT" % (gpid,))
+    finally:
+        if gpid is not None and not _pid_dead(gpid):
+            try:
+                helpers.deliberate_kill("test_verify sigint grandchild cleanup")
+                os.kill(gpid, signal.SIGKILL)
+            except OSError:
+                pass
+        if sig_child.poll() is None:
+            helpers.deliberate_kill("test_verify sigint child cleanup")
+            sig_child.kill()
+            sig_child.wait()
 
 # ---- the comment on the PR, through a fake gh ------------------------------------------------------------------------
 
@@ -620,7 +635,7 @@ gh_reset()
 # ---- the adapter itself: pages, marker, errors ------------------------------------------------------------------------
 
 saved = {k: os.environ.get(k) for k in ("PATH", "FAKE_GH_STATE")}
-os.environ["PATH"], os.environ["FAKE_GH_STATE"] = WITH_GH, GH_STATE
+os.environ["PATH"], os.environ["FAKE_GH_STATE"] = PATHS[WITH_GH], GH_STATE
 try:
     marker = "<!-- fwx:evidence -->"
     fillers = [{"id": n, "pr": 9, "body": "chatter %d" % n} for n in range(1, 101)]
@@ -685,16 +700,19 @@ for _ in range(300):  # start the second only once the first is inside its check
         break
     time.sleep(0.1)
 second = subprocess.Popen(FWX, cwd=other, env=helpers.clean_env(**ENV), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-seen = b""
+# its stderr is read by a thread: select() takes no pipe on Windows
+chunks = []
+reader = threading.Thread(target=lambda: chunks.extend(iter(lambda: os.read(second.stderr.fileno(), 4096), b"")), daemon=True)
+reader.start()
 for _ in range(150):  # up to 30 s for the second to say it waits; without a lock it never does and its check waits for `release` too
-    if select.select([second.stderr], [], [], 0.2)[0]:
-        seen += os.read(second.stderr.fileno(), 4096)
-    if b"waiting for another gate" in seen or second.poll() is not None:
+    if b"waiting for another gate" in b"".join(chunks) or second.poll() is not None:
         break
+    time.sleep(0.2)
 open(release, "w").close()
 out1, err1 = first.communicate(timeout=120)
-out2, err2 = second.communicate(timeout=120)
-err2 = seen.decode("utf-8", "replace") + err2.decode("utf-8", "replace")
+second.wait(timeout=120)
+reader.join(10)
+err2 = b"".join(chunks).decode("utf-8", "replace")
 s.eq("both gates of the one repo are green", (first.returncode, second.returncode), (0, 0))
 times = sorted(json.load(open(os.path.join(stamps, f))) for f in os.listdir(stamps) if f.endswith(".json"))
 s.eq("both gates ran their check", len(times), 2)
@@ -702,7 +720,7 @@ if len(times) == 2:
     s.ok("two gates of one repo ran one after the other: second started %.1f, first ended %.1f" % (times[1][0], times[0][1]),
          times[1][0] >= times[0][1])
 common = helpers.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-lock = os.path.join(common, "fwx", "gate.lock")
+lock = os.path.join(os.path.normpath(common), "fwx", "gate.lock")  # git answers C:/x on Windows
 waited = [e for e in (err1, err2) if "fwx: waiting for another gate of this repo to finish (lock %s)" % lock in e]
 s.eq("exactly one of them said it was waiting, naming the lock", len(waited), 1)
 

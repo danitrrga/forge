@@ -160,6 +160,79 @@ def t_group():
     if os.name == "nt":
         grew = handle_growth()
         s.ok("spawn_group then wait, 25 times, leaks no job handle", grew < 5, "the process gained %d handles" % grew)
+        # B3: concurrent kill_group calls must terminate and close the job handle at most once.
+        import threading
+        proc = sysutil.spawn_group([sys.executable, "-c", "import time; time.sleep(30)"])
+        real_k32 = sysutil._kernel32
+        k32 = real_k32()
+        counts = {"term": 0, "close": 0}
+        barrier = threading.Barrier(2)
+
+        class SpyK32:
+            def TerminateJobObject(self, h, code):
+                counts["term"] += 1
+                time.sleep(0.1)
+                return k32.TerminateJobObject(h, code)
+
+            def CloseHandle(self, h):
+                counts["close"] += 1
+                return k32.CloseHandle(h)
+
+        spy = SpyK32()
+        sysutil._kernel32 = lambda: spy
+        errors = []
+
+        def killer():
+            try:
+                barrier.wait(timeout=2)
+                sysutil.kill_group(proc)
+            except Exception as e:
+                errors.append(e)
+
+        try:
+            t1 = threading.Thread(target=killer)
+            t2 = threading.Thread(target=killer)
+            t1.start()
+            t2.start()
+            t1.join(5)
+            t2.join(5)
+        finally:
+            sysutil._kernel32 = real_k32
+            proc.wait(10)
+        s.eq("concurrent kill_group: TerminateJobObject and CloseHandle each run once", (counts["term"], counts["close"], errors), (1, 1, []))
+
+        # N3: non-zero NtResumeProcess status raises OSError and terminates/cleans up the suspended process.
+        import ctypes
+        real_windll = ctypes.WinDLL
+
+        class FakeNtdll:
+            class _Fn:
+                argtypes = None
+                restype = None
+
+                def __call__(self, h):
+                    return -1073741823  # STATUS_UNSUCCESSFUL (0xC0000001)
+
+            NtResumeProcess = _Fn()
+
+        def patched_windll(name, *a, **kw):
+            if name == "ntdll":
+                return FakeNtdll()
+            return real_windll(name, *a, **kw)
+
+        ctypes.WinDLL = patched_windll
+        res_err = None
+        leaked_proc = None
+        try:
+            leaked_proc = sysutil.spawn_group([sys.executable, "-c", "import time; time.sleep(30)"])
+        except OSError as e:
+            res_err = e
+        finally:
+            ctypes.WinDLL = real_windll
+            if leaked_proc is not None:
+                sysutil.kill_group(leaked_proc)
+                leaked_proc.wait(10)
+        s.ok("NtResumeProcess non-zero status raises OSError", res_err is not None, "spawn_group returned without error")
 
 
 def acl_entries(path):
@@ -184,6 +257,13 @@ def t_private():
              "got %d entries" % len(entries))
     else:
         s.eq("write_private: mode 0600", os.stat(path).st_mode & 0o777, 0o600)
+    s.eq("is_private: true on a write_private file", sysutil.is_private(path), True)
+    plain = os.path.join(tmp, "plain.txt")
+    with open(plain, "w", encoding="utf-8") as f:
+        f.write("open\n")
+    if os.name != "nt":
+        os.chmod(plain, 0o644)
+    s.eq("is_private: false on a default-permissions file", sysutil.is_private(plain), False)
     sysutil.write_private(path, "two\n")
     with open(path, "rb") as f:
         s.eq("write_private replaces an existing file", f.read(), b"two\n")

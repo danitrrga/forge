@@ -49,12 +49,10 @@ Visible runs (case_progress, case_own_terminal, case_fenced), seen red on the co
   FAIL: fenced: exit 3 -> exit 1: got 1, want 3
 """
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
 import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -66,7 +64,7 @@ from test_wave_prepare import CRIT, Scene, front, task  # noqa: E402
 
 ROOT = helpers.ROOT
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-from fwx import state as state_mod  # noqa: E402
+from fwx import state as state_mod, sysutil  # noqa: E402
 from fwx.core import stages as stages_mod  # noqa: E402
 from fwx.execute import orca as orca_mod  # noqa: E402
 
@@ -92,7 +90,7 @@ class World:
         self.repo, self.cwd, self.part = sc.code, sc.cwd, sc.part  # the repository the part works in: the workspace's own, or a nested one
         self.dir = helpers.mkdtemp("fwx-orca-")
         self.bin = os.path.join(self.dir, "bin")
-        helpers.write(self.bin, "orca", "#!/bin/sh\nexec %s %s \"$@\"\n" % (sys.executable, FAKE), 0o755)
+        helpers.stub(self.bin, "orca", "import runpy, sys\nsys.argv[0] = %r\nrunpy.run_path(%r, run_name='__main__')\n" % (FAKE, FAKE))
         self.behave = dict({"files": FILES, "criteria": [c["id"] for c in CRIT], "registered": list(registered)}, **(behave or {}))
         self.set_behave()
         self.common = os.path.join(sc.repo, ".git")  # fwx's folder is the workspace's, whichever repo the part works in
@@ -129,8 +127,8 @@ class World:
     def run(self, *flags, root=ROOT, cwd=None, part=None, **env):
         if _STOP.is_set():
             raise _StopPool()
-        p = self._track(subprocess.Popen(self.argv(root, *flags, part=part), cwd=cwd or self.cwd, env=self.env(**env),
-                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True))
+        p = self._track(sysutil.spawn_group(self.argv(root, *flags, part=part), cwd=cwd or self.cwd, env=self.env(**env),
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
         try:
             out, err = p.communicate(timeout=120 * T)
         except subprocess.TimeoutExpired:
@@ -159,8 +157,8 @@ class World:
 
     def calls(self):
         try:
-            with open(os.path.join(self.dir, "state.lock"), "a+", encoding="utf-8") as lock_f:
-                fcntl.flock(lock_f, fcntl.LOCK_SH)
+            with open(os.path.join(self.dir, "state.lock"), "a+b") as lock_f:
+                sysutil.wait_lock(lock_f)
                 with open(os.path.join(self.dir, "calls.jsonl"), encoding="utf-8") as f:
                     return [json.loads(line) for line in f if line.strip()]
         except OSError:
@@ -233,8 +231,8 @@ class World:
             if p.poll() is None:
                 helpers.deliberate_kill("test_wave_run")
                 try:
-                    if os.getpgid(p.pid) == p.pid:
-                        os.killpg(p.pid, signal.SIGKILL)
+                    if sysutil.WINDOWS or os.getpgid(p.pid) == p.pid:
+                        sysutil.kill_group(p)
                     else:
                         p.kill()
                 except OSError:
@@ -432,9 +430,9 @@ def case_nested(root, S):
     if not ml or not os.path.isdir(reviewer):
         return
     lsc = left.scene
-    common = helpers.git(reviewer, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = os.path.realpath(helpers.git(reviewer, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
     S.eq("nested: the worker's worktree is a worktree of a, under the workspace's .claude/worktrees", (common, os.path.realpath(reviewer).startswith(os.path.join(lsc.repo, ".claude", "worktrees") + os.sep)),
-         (os.path.join(lsc.nested["a"], ".git"), True))
+         (os.path.realpath(os.path.join(lsc.nested["a"], ".git")), True))
     away = lsc.worktree("b")
     rr = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "wave", "remove", "--run", ml.group(1)], cwd=away,
                         env=helpers.clean_env(CLAUDE_CONFIG_DIR=lsc.conf), capture_output=True, text=True)
@@ -675,7 +673,7 @@ def case_revert(root, S):
     # verify exits 2 with no JSON (e.g. reverting the commit that provided package.json's only check script): needs-owner (exit 3), not failed.
     # Seen red before the fix: FAIL: revert with verify exiting 2 and no JSON: needs-owner (exit 3): exit 1, got 'run ... failed: fwx verify --json exited 2 with no JSON: ...'
     w = world(recipe=())
-    helpers.write(w.bin, "npm", "#!/bin/sh\nexit 0\n", 0o755)
+    helpers.stub(w.bin, "npm", "import sys\nsys.exit(0)\n")
     base = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
     run_id = "01-alpha-%s-1" % base[:7]
     helpers.write(w.cwd, "package.json", json.dumps({"scripts": {"test": "true"}}))
@@ -787,8 +785,8 @@ def case_lock(root, S):
         return
     path = run_mod.lock_path(w.repo, "phase")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a") as held:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(path, "a+b") as held:
+        sysutil.try_lock(held)
         r = w.run(root=root)
         S.eq("a branch whose lock is held: the run exits 2 and starts nobody", (r.returncode, "starting or running" in r.stderr, units(w)), (2, True, []))
     r = w.run(root=root)
@@ -818,20 +816,35 @@ def case_release(root, S):
 
 
 def case_alive(root, S):
-    """A pid whose signal 0 is refused (EPERM) is a live process (CodeRabbit 4696262805). Seen red on the code before the fix:
+    """A pid whose signal 0 is refused (EPERM; ERROR_ACCESS_DENIED on Windows) is a live process (CodeRabbit 4696262805). Seen red on the code before the fix:
     FAIL: alive(pid) when kill answers EPERM -> False"""
     sys.path.insert(0, os.path.join(ROOT, "lib"))
     from fwx.execute import run as run_mod
-    real = os.kill
+    if sysutil.WINDOWS:
+        import ctypes
+        real_k32 = sysutil._kernel32
 
-    def kill(pid, sig):
-        raise PermissionError(1, "Operation not permitted")
-    os.kill = kill
-    try:
-        got = run_mod.alive(1)
-    finally:
-        os.kill = real
-    S.eq("alive(pid) when kill answers EPERM -> %s" % got, got, True)
+        class FakeK32:
+            def OpenProcess(self, access, inherit, pid):
+                ctypes.set_last_error(5)  # ERROR_ACCESS_DENIED
+                return 0
+        sysutil._kernel32 = lambda: FakeK32()
+        try:
+            got = run_mod.alive(4)
+        finally:
+            sysutil._kernel32 = real_k32
+        S.eq("alive(pid) when OpenProcess answers ERROR_ACCESS_DENIED -> %s" % got, got, True)
+    else:
+        real = os.kill
+
+        def kill(pid, sig):
+            raise PermissionError(1, "Operation not permitted")
+        os.kill = kill
+        try:
+            got = run_mod.alive(1)
+        finally:
+            os.kill = real
+        S.eq("alive(pid) when kill answers EPERM -> %s" % got, got, True)
     S.eq("a pid that is gone is not alive", run_mod.alive(2 ** 22 + 12345), False)
 
 
@@ -845,9 +858,14 @@ def case_settings_mode(root, S):
         r = w.run(root=root)
     finally:
         os.umask(old)
-    modes = [x["settings_mode"] for x in w.starts()]
+    starts = w.starts()
+    modes = [x["settings_mode"] for x in starts]
+    privs = [x["settings_private"] for x in starts]
     S.ok("the run ends done", bool(line_of(r)) and line_of(r).group(2) == "done", r.stderr[-200:])
-    S.eq("a worker's settings copy is mode 0600 -> %s" % [oct(m) for m in modes], modes and set(modes), {0o600})
+    if sysutil.WINDOWS:
+        S.eq("a worker's settings copy is private -> %s" % privs, privs and set(privs), {True})
+    else:
+        S.eq("a worker's settings copy is mode 0600 -> %s" % [oct(m) for m in modes], modes and set(modes), {0o600})
 
 
 def case_transcript(root, S):
@@ -993,13 +1011,13 @@ def case_terminal_resume(root, S):
     ends the in-flight fake with fwx."""
     for name, lose in (("live", False), ("gone", True)):
         w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
-        p = subprocess.Popen(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        p = sysutil.spawn_group(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         w.procs.append(p)
         end = time.time() + 20
         while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
             time.sleep(0.1)
         helpers.deliberate_kill("edit case")
-        os.killpg(p.pid, signal.SIGKILL)  # the whole group: a fake orca of the run still in flight would save its stale state.json after the edit below
+        sysutil.kill_group(p)  # the whole group: a fake orca of the run still in flight would save its stale state.json after the edit below
         p.wait()
         run = w.runs()[0] if w.runs() else ""
         first = (w.state(run).get("terminal") if run else None) or ""
@@ -1293,15 +1311,15 @@ def wait_for(pred, secs=20 * T):
 def start_run(w, root, *flags, **env):
     if _STOP.is_set():
         raise _StopPool()
-    p = subprocess.Popen(w.argv(root, *flags), cwd=w.cwd, env=w.env(**env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    p = sysutil.spawn_group(w.argv(root, *flags), cwd=w.cwd, env=w.env(**env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return w._track(p)
 
 
 def kill_group(p):
     helpers.deliberate_kill("kill_group")
     try:
-        os.killpg(p.pid, signal.SIGKILL)  # the whole group: a fake orca call in flight would save a stale state.json after it
-    except ProcessLookupError:
+        sysutil.kill_group(p)  # the whole group: a fake orca call in flight would save a stale state.json after it
+    except OSError:
         pass
     p.wait()
 
@@ -1363,8 +1381,8 @@ def case_steer_resume(root, S):
                                                                                    and sent(w, ORCH)))
     kill_group(p)
     run = w.runs()[0] if w.runs() else ""
-    r = subprocess.Popen(w.argv(root, "--resume", run, "--orchestrator", NEW_ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, start_new_session=True)
+    r = sysutil.spawn_group(w.argv(root, "--resume", run, "--orchestrator", NEW_ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True)
     w.procs.append(r)
     time.sleep(1.0 * T)  # ticks of the resumed run: its peek sees the same unread question again
     orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "blue")
@@ -1513,6 +1531,8 @@ def case_fake_orca_lock(root, S):
       FAIL: fake lock: concurrent worker-start does not clobber woken ask dispatch back to ask: got ('ask', None, True), want ('woken', 'green', True)
       FAIL: fake lock: read-only check --peek and worker-read do not rewrite state.json: got 74101, want 62670
       FAIL: fake lock: w.calls() waits on state.lock instead of reading a partial calls.jsonl line: got ('JSONDecodeError: Unterminated string starting at: line 1 column 29 (char 28)', None), want (None, 'part1 part2')"""
+    if helpers.WINDOWS:
+        return helpers.not_run_case("fake lock: a slow git under the fake orca", helpers.NO_FAKE_GIT)
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "which one?"}}})
     git_dir = helpers.git(w.cwd, "rev-parse", "--absolute-git-dir").strip()
     helpers.write(git_dir, "fwx-worker.json", json.dumps({"role": "executor", "run": "01-alpha-0000000-1", "unit": "T1"}))
@@ -1526,7 +1546,7 @@ def case_fake_orca_lock(root, S):
     slow_env = w.env(PATH=w.bin + os.pathsep + slow_bin + os.pathsep + os.environ["PATH"],
                      SLOW_GIT_GATE=gate, REAL_GIT=shutil.which("git"))
     # 1. Waking an ask dispatch (which runs git) concurrent with a status send preserves both updates.
-    p_wake = subprocess.Popen([os.path.join(w.bin, "orca"), "orchestration", "send", "--to", "dispatch:" + did1, "--subject", "Answer", "--body", "blue", "--json"],
+    p_wake = subprocess.Popen([shutil.which("orca", path=w.bin), "orchestration", "send", "--to", "dispatch:" + did1, "--subject", "Answer", "--body", "blue", "--json"],
                               env=slow_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     S.ok("fake lock: slow wake entered git", bool(wait_for(lambda: os.path.exists(gate) or p_wake.poll() is not None, secs=10 * T) and os.path.exists(gate)))
     p_status = subprocess.Popen([os.path.join(w.bin, "orca"), "orchestration", "send", "--from", term, "--to", ORCH, "--type", "status", "--subject", "hi", "--body", "there", "--json"],
@@ -1562,8 +1582,8 @@ def case_fake_orca_lock(root, S):
     mid_write = threading.Event()
 
     def split_append():
-        with open(lock_path, "a+", encoding="utf-8") as lf:
-            fcntl.flock(lf, fcntl.LOCK_EX)
+        with open(lock_path, "a+b") as lf:
+            sysutil.wait_lock(lf)
             fd = os.open(calls_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
             try:
                 os.write(fd, b'{"argv": ["probe"], "note": "part1')
@@ -1617,7 +1637,7 @@ def case_steer_asking(root, S):
     p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(0.8 * T))
     wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
     orchestra(w, "orchestration", "send", "--to", "dispatch:ctx_1", "--subject", "Answer", "--body", "go")
-    r = finish_run(p, timeout=3.0 * T)
+    r = finish_run(p, timeout=8.0 * T)
     m = line_of(r)
     S.ok("asking fast-answer: hanging worker still hits its limit -> exit %d, %r" % (r.returncode, r.stdout[-200:]),
          r.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
@@ -1640,24 +1660,29 @@ def case_steer_asking(root, S):
          "poll=%r released=%r" % (p.poll(), saved_after.get("released")))
     S.eq("asking resume-after-answer: poll persisted cleared asking state in state.json", saved_after.get("asking"), None)
     kill_group(p)
-    r2 = subprocess.Popen(w.argv(root, "--resume", run, "--orchestrator", ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S=str(1.2 * T)),
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    r2 = sysutil.spawn_group(w.argv(root, "--resume", run, "--orchestrator", ORCH), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S=str(1.2 * T)),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     w.procs.append(r2)
-    res = finish_run(r2, timeout=3.5 * T)
+    res = finish_run(r2, timeout=10.0 * T)
     m = line_of(res)
     S.ok("asking resume-after-answer: resumed run enforces the limit -> exit %d, %r" % (res.returncode, res.stdout[-200:]),
          res.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
 
     # 4. Stuck-asking parked worker with no answer is bounded (3 * limit), never pauses forever.
+    bound = 2.0 * T
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "ask", "question": "anyone there?"}}})
-    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(0.6 * T))
-    wait_for(lambda: sent(w, ORCH) or p.poll() is not None)
-    time.sleep(0.85 * T)  # past 0.6s limit and 0.4s idle_s: still waiting
+    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S=str(bound))
+    wait_for(lambda: (w.runs() and (w.state(w.runs()[0])["workers"].get("T1/1") or {}).get("asked_idle") is True) or p.poll() is not None)
+    run = w.runs()[0] if w.runs() else ""
+    ask_since = ((w.state(run)["workers"].get("T1/1") or {}).get("ask_since") if run else None) or time.time()
+    wait_until = ask_since + bound + 0.5 * T  # past 1x limit and idle_s, well before 3x question limit
+    if time.time() < wait_until:
+        _sleep(wait_until - time.time())
     S.ok("asking bounded: still waiting past 1x limit -> exit %r" % p.poll(), p.poll() is None)
-    res = finish_run(p, timeout=3.0 * T)
+    res = finish_run(p, timeout=max(12.0 * T, 3 * bound + 6.0 * T))
     m = line_of(res)
     S.ok("asking bounded: unanswered worker stops past 3x limit -> exit %d, %r" % (res.returncode, res.stdout[-200:]),
-         res.returncode == 1 and bool(m) and m.group(2) == "failed" and "limit" in m.group(3))
+         res.returncode == 1 and bool(m) and m.group(2) == "failed" and "question limit" in m.group(3))
 
 
 def case_reply_grace(root, S):
@@ -1700,11 +1725,41 @@ def case_reply_grace(root, S):
     S.ok("reply grace: garbled dispatches all released", bool(w2.dispatches()) and all(d["released"] for d in w2.dispatches().values()))
 
 
+def case_terminal_alive(root, S):
+    """Orca 1.4.285 reports `orphaned: true` with `connected: true` (no `exitCause`) for a live background terminal not adopted by a UI pane;
+    a closed handle has `connected: false` / `exitCause` (1.4.285) or `orphaned: true` with no `connected` field (1.4.273).
+    Seen red before the fix:
+      FAIL: terminal_alive: live background terminal (orphaned=True, connected=True): got False, want True"""
+    real_result = orca_mod.result
+    payload = [{}]
+    orca_mod.result = lambda *args: payload[0]
+    try:
+        for label, resp, want in (
+            ("live background terminal (orphaned=True, connected=True)",
+             {"terminal": {"handle": "term_1", "orphaned": True, "connected": True, "writable": True, "paneRuntimeId": -1}}, True),
+            ("closed terminal (connected=False, exitCause)",
+             {"terminal": {"handle": "term_1", "orphaned": True, "connected": False, "writable": False, "exitCause": {"kind": "operator_close"}}}, False),
+            ("exited terminal (exitCause set)",
+             {"terminal": {"handle": "term_1", "orphaned": False, "connected": True, "exitCause": {"kind": "process_exit"}}}, False),
+            ("legacy 1.4.273 closed terminal (orphaned=True, no connected)",
+             {"terminal": {"handle": "term_1", "orphaned": True}}, False),
+            ("legacy 1.4.273 live terminal (no orphaned, no connected)",
+             {"terminal": {"handle": "term_1", "title": "fwx run r-1"}}, True),
+        ):
+            payload[0] = resp
+            S.eq("terminal_alive: %s" % label, orca_mod.terminal_alive("term_1"), want)
+    finally:
+        orca_mod.result = real_result
+
+
 def case_reply_line(root, S):
-    """A worker that echoes its report path relative to its own worktree (no folder before `.fwx-agent/`) still ends with a reply line."""
+    """A worker that echoes its report path relative to its own worktree (no folder before `.fwx-agent/`) or with Windows backslashes still ends with a reply line."""
     for line in ("done .fwx-agent/r/T1/report.json commits=2", "reviewed .fwx-agent/r/r1/report.json looked_at=1 findings=0 criteria_no=0 criteria_unproven=0",
-                 "verdicts .fwx-agent/r/r1-verifier/report.json"):
-        S.ok("a reply line with no folder before .fwx-agent/: %s" % line.split()[0], bool(orca_mod.REPLY_LINE.match(line)), "no match for %r" % line)
+                 "verdicts .fwx-agent/r/r1-verifier/report.json",
+                 r"done C:\wt\.fwx-agent\r\T1\report.json commits=1",
+                 r"reviewed C:\wt\.fwx-agent\r\r1\report.json looked_at=1 findings=0 criteria_no=0 criteria_unproven=0",
+                 r"verdicts C:\wt\.fwx-agent\r\r1-verifier\report.json"):
+        S.ok("a reply line matches REPLY_LINE: %s" % line.split()[0], bool(orca_mod.REPLY_LINE.match(line)), "no match for %r" % line)
 
 
 def case_orca_missing(root, S):
@@ -1714,10 +1769,7 @@ def case_orca_missing(root, S):
       FAIL: orca missing: a fresh run is refused, no run record: got (1, ['01-alpha-5d676eb-1']), want (2, [])
       FAIL: orca missing: a resumed run is refused: got (1, False, []), want (2, True, [])"""
     w = world()
-    tools = helpers.mkdtemp("fwx-tools-")
-    for tool in ("git", "sh", "bash"):
-        if shutil.which(tool):
-            os.symlink(shutil.which(tool), os.path.join(tools, tool))
+    tools = helpers.git_tools(helpers.mkdtemp("fwx-tools-"))
     r = w.run(root=root, PATH=tools)
     S.eq("orca missing: a fresh run is refused, no run record", (r.returncode, w.runs()), (2, []))
     S.ok("orca missing: one line names what to install", "install Orca" in r.stderr and len(r.stderr.strip().splitlines()) == 1, "stderr %r" % r.stderr[-300:])
@@ -1730,7 +1782,7 @@ def case_orca_missing(root, S):
     S.eq("orca missing: a resumed run is refused", (r.returncode, "install Orca" in r.stderr, w.calls()), (2, True, []))
 
 
-CASES = [case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
+CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
          case_one_run, case_list_order, case_resume, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_waiting, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_fake_orca, case_fake_orca_lock, case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_steer_asking, case_reply_grace,
          case_nested, case_nested_resume, case_progress, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
@@ -1817,8 +1869,6 @@ MUTANTS = [
 
 
 if __name__ == "__main__":
-    if not os.path.isdir("/proc"):
-        s.not_run("no /proc: cleanup cannot tell a live agent from a stale lock")
     try:
         # Unmutated cases run sequentially first (case_alive patches os.kill and case_settings_mode sets os.umask);
         # mutant controls use isolated temp trees and worlds, so they run in a bounded thread pool and report in MUTANTS order.

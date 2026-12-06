@@ -38,7 +38,7 @@ from fwx import config, plan, state
 from fwx.core import evidence
 from fwx.execute import brief, integrate, prepare
 from fwx.execute.base import WaveError, git, out, require_top
-from fwx.execute.report import match_reply, norm_path, outside_problem
+from fwx.execute.report import match_reply, norm_path, outside_problem, read_report_json
 from fwx.util import nonblank
 
 THRESHOLD = 3
@@ -128,10 +128,8 @@ def _read_review(top, line, run, unit, want=()):
         return None
     if int(m.group(2)) == 0:
         return None, None
-    try:
-        with open(file, encoding="utf-8") as f:
-            rep = json.load(f)
-    except (OSError, ValueError):
+    rep = read_report_json(file)
+    if rep is None:
         return None, None
     if not isinstance(rep, dict) or not isinstance(rep.get("looked_at"), list) or not rep["looked_at"]:
         return None, None
@@ -288,7 +286,7 @@ def _fixer(top, part_dir, run, fix):
     unit, path = brief.next_unit(ctx["folder"], "fix")
     source = os.path.join(ctx["folder"], "briefs", "_findings-%s.json" % unit)
     os.makedirs(os.path.dirname(source), exist_ok=True)
-    with open(source, "x", encoding="utf-8") as f:
+    with open(source, "x", encoding="utf-8", newline="\n") as f:
         json.dump(fix, f, indent=1)
         f.write("\n")
     try:
@@ -387,10 +385,8 @@ def _read_verdicts(top, line, run, unit, items):
     m, file = match_reply(VERDICT_LINE, 1, top, line, run, unit)
     if not m:
         return None, ""
-    try:
-        with open(file, encoding="utf-8") as f:
-            rep = json.load(f)
-    except (OSError, ValueError):
+    rep = read_report_json(file)
+    if rep is None:
         return None, ""
     if not isinstance(rep, dict) or not isinstance(rep.get("verdicts"), list):
         return None, "the report is `{verdicts: [...]}`"

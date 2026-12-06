@@ -35,8 +35,10 @@ sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 from fwx import state  # noqa: E402
 from fwx.core import stages  # noqa: E402
 
+for _k in helpers.SESSION_VARS:
+    os.environ.pop(_k, None)
 s = helpers.Suite()
-ENV = {"CLAUDE_CODE_SESSION_ID": "sess-sum"}
+ENV = dict({k: "" for k in helpers.SESSION_VARS}, CLAUDE_CODE_SESSION_ID="sess-sum")
 NEW = ("project", "stage", "part", "parts", "branch")
 OWN = NEW + ("progress", "part_stages", "part_repos")  # what state.summary and the command add to what state.resolve gives
 # Seen red on bb9754c with `part_repos` missing from OWN (the command added it, the test took it for an old key):

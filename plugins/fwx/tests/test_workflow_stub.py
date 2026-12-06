@@ -192,15 +192,15 @@ def check_edges(s):
 def check_no_node(s):
     """The test run with a PATH that holds no node: NOT RUN, NOT ARMED and 77; with node on it, the same run is armed."""
     fake = helpers.mkdtemp("fwx-fakepath-")
-    os.symlink(sys.executable, os.path.join(fake, "python3"))
+    helpers.link_tool(fake, "python3", sys.executable)
     me = os.path.realpath(__file__)
     env = helpers.clean_env(PATH=fake, FWX_STUB_NESTED="1")
-    r = subprocess.run([os.path.join(fake, "python3"), me], env=env, capture_output=True, text=True)
+    r = subprocess.run([shutil.which("python3", path=fake), me], env=env, capture_output=True, text=True)
     last = (r.stdout.strip().splitlines() or [""])[-1]
     s.eq("no node: exit 77", r.returncode, 77)
     s.ok("no node: last line", last.startswith("NOT RUN, NOT ARMED"), repr(last))
-    os.symlink(shutil.which("node"), os.path.join(fake, "node"))
-    r = subprocess.run([os.path.join(fake, "python3"), me], env=env, capture_output=True, text=True)
+    helpers.link_tool(fake, "node")
+    r = subprocess.run([shutil.which("python3", path=fake), me], env=env, capture_output=True, text=True)
     s.ok("control: with node on PATH the same run is armed, not 77", r.returncode != 77, "rc %s: %s" % (r.returncode, r.stdout[-200:]))
 
 

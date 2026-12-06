@@ -153,8 +153,19 @@ was not; in a 424-byte file the last codeword was seen (control). The cut falls 
 
 **A process left behind (seen, no control).** Every agy run, `agy mcp list` included, leaves an `agy.exe --bg-updater` process that
 does not exit by itself and holds a lock file in the home (`updater\update.lock`): removing a toy home fails with WinError 32 until it
-is stopped. Whether a setting turns the updater off was not probed. A test that starts agy stops the updaters it started, and only
-those.
+is stopped. A test that starts agy stops the updaters it started, and only those.
+
+**The updater switch (named, unproven).** The binary (agy 1.5) holds the string `AGY_CLI_DISABLE_AUTO_UPDATE`. Live, on the real
+home: the first `agy models` with `AGY_CLI_DISABLE_AUTO_UPDATE=1` set left one `--bg-updater`; every later call, with the variable
+(`1` or `true`) or without it, left none, after waiting for the earlier updater to end. The updater is rate-limited, so the control
+(a call without the variable that leaves one) does not fire on demand and the variable's effect is not shown either way. fwx does not
+start agy itself (Orca's terminals do), so an updater an agy worker leaves is in no process group or job of fwx's, and fwx kills
+nothing by name.
+
+**Session id (seen live).** A shell command run by agy sees `ANTIGRAVITY_CONVERSATION_ID` (beside `ANTIGRAVITY_TRAJECTORY_ID`,
+`ANTIGRAVITY_PROJECT_ID` and others). agy started from a Claude Code terminal also passes on `CLAUDE_CODE_SESSION_ID` of the
+parent session, so fwx reads agy's variable first (`plugins/fwx/lib/fwx/state.py`, SESSION_VARS: agy, then Codex's
+`CODEX_THREAD_ID` from its docs, unproven live, then Claude Code's).
 
 ## Not probed yet
 

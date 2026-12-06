@@ -95,22 +95,25 @@ with tempfile.TemporaryDirectory(prefix="temp-cleanup-") as top:
         want("%s: left in TMPDIR (stderr %r)" % (name, r.stderr.strip()[-120:]), left(tmp), [])
 
     # SIGTERM: a timeout's kill must not leave the world behind. The suite says it is up, then sleeps.
-    tmp = os.path.join(top, "tmp-term")
-    os.makedirs(tmp)
-    ready = os.path.join(top, "ready")
-    with open(os.path.join(scripts, "term.py"), "w") as fh:
-        fh.write(TOY + SLEEPER)
-    p = subprocess.Popen([sys.executable, os.path.join(scripts, "term.py"), ready], env=child_env(tmp),
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    deadline = time.time() + 30
-    while not os.path.exists(ready) and time.time() < deadline:
-        time.sleep(0.05)
-    want("term: the suite got as far as making its repo", len(left(tmp)), 1)
-    p.send_signal(signal.SIGTERM)
-    p.communicate(timeout=30)
-    n += 1
-    want("term: exit code is 128+SIGTERM", p.returncode, 128 + signal.SIGTERM)
-    want("term: left in TMPDIR", left(tmp), [])
+    if os.name == "nt":  # send_signal(SIGTERM) is TerminateProcess there: no handler runs
+        print("NOT RUN, NOT ARMED: term: a SIGTERM handler; Windows has no POSIX signals")
+    else:
+        tmp = os.path.join(top, "tmp-term")
+        os.makedirs(tmp)
+        ready = os.path.join(top, "ready")
+        with open(os.path.join(scripts, "term.py"), "w") as fh:
+            fh.write(TOY + SLEEPER)
+        p = subprocess.Popen([sys.executable, os.path.join(scripts, "term.py"), ready], env=child_env(tmp),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 30
+        while not os.path.exists(ready) and time.time() < deadline:
+            time.sleep(0.05)
+        want("term: the suite got as far as making its repo", len(left(tmp)), 1)
+        p.send_signal(signal.SIGTERM)
+        p.communicate(timeout=30)
+        n += 1
+        want("term: exit code is 128+SIGTERM", p.returncode, 128 + signal.SIGTERM)
+        want("term: left in TMPDIR", left(tmp), [])
 
     # Control: the opt-in switch keeps, so a left-over is something this check can see.
     tmp = os.path.join(top, "tmp-keep")

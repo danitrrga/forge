@@ -1,19 +1,24 @@
 """What fwx does differently on Linux, Windows and macOS, in one module. It imports nothing of forge (the plugin stands alone), so
 it carries its own copy of the few calls forge's forge/sysutil.py also has.
 
-- lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows).
+- lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows); try_lock, wait_lock
+  and unlock do the same on a file the caller keeps open (a lock held for the life of the process).
 - append_lf: one append of UTF-8 bytes in a single write, LF on every system (a text-mode append writes CRLF on Windows).
 - pid_alive: whether a live process has a pid, without signalling it (os.kill(pid, 0) on Windows terminates the process).
 - spawn_group / kill_group: a process started in a group of its own (a new session on POSIX, a job object on Windows), and the
   kill of everything in it, a grandchild whose parent already ended included, through the handle the caller holds.
-- write_private: a file the user alone may read, from before it is in place (0600 on POSIX; on Windows a protected ACL whose one
-  entry is the user's SID: os.fchmod does not exist there and os.chmod only sets the read-only bit).
+- posix_shell / shell_env: the bash a project's command runs in (Git's on Windows, never the WSL launcher) and its environment
+  (MSYS_NO_PATHCONV=1 on Windows).
+- write_private / is_private: a file the user alone may read, from before it is in place (0600 on POSIX; on Windows a protected
+  ACL whose one entry is the user's SID: os.fchmod does not exist there and os.chmod only sets the read-only bit).
 """
 import contextlib
 import errno
 import os
+import re
 import secrets
 import subprocess
+import threading
 import time
 import weakref
 
@@ -24,7 +29,6 @@ if WINDOWS:
     import msvcrt
     from ctypes import wintypes
 else:
-    import fcntl
     import signal
 
 
@@ -32,19 +36,44 @@ else:
 def lock(path, timeout=60):
     """`path` locked for this process for the block; TimeoutError after `timeout` seconds of another holder (None: no limit)."""
     with open(path, "a+b") as f:
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while True:
-            try:
-                _take(f)
-                break
-            except OSError:
-                if deadline is not None and time.monotonic() > deadline:
-                    raise TimeoutError("another process still holds %s after %ss" % (path, timeout))
-                time.sleep(0.1)
+        wait_lock(f, timeout, path)
         try:
             yield
         finally:
-            _give(f)
+            unlock(f)
+
+
+def try_lock(f):
+    """Locks the open binary file `f` exclusively now: True, or False when another holder has it; any other failure is raised.
+    The lock goes with the process however it ends."""
+    try:
+        _take(f)
+        return True
+    except OSError as e:
+        if not _held_elsewhere(e):
+            raise  # EBADF, ENOLCK and the like: no other holder to wait for
+        return False
+
+
+def wait_lock(f, timeout=None, name=None):
+    """Locks the open binary file `f`, waiting for another holder; TimeoutError after `timeout` seconds (None: no limit)."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while not try_lock(f):
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError("another process still holds %s after %ss" % (name or f.name, timeout))
+        time.sleep(0.1)
+
+
+def unlock(f):
+    _give(f)
+
+
+def _held_elsewhere(e):
+    """Whether a failed lock call means another process holds the lock: flock's EWOULDBLOCK (BlockingIOError) on POSIX;
+    msvcrt.locking's EACCES (PermissionError) or EDEADLOCK on Windows."""
+    if isinstance(e, BlockingIOError):
+        return True
+    return WINDOWS and (isinstance(e, PermissionError) or e.errno in (errno.EACCES, errno.EDEADLOCK))
 
 
 def _take(f):
@@ -52,6 +81,7 @@ def _take(f):
         f.seek(0)
         msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
     else:
+        import fcntl  # here, not at the top: every fwx module imports without fcntl, as on Windows (tests/test_state.py)
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
@@ -60,12 +90,31 @@ def _give(f):
         f.seek(0)
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
     else:
+        import fcntl
         fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def open_append(path):
+    """A binary file descriptor of `path` (made when missing) whose every os.write lands whole at the end of the file, however many
+    processes or threads append at once: O_APPEND on POSIX; on Windows a handle with append access alone (FILE_APPEND_DATA), since
+    the C runtime's O_APPEND seeks to the end and then writes, two steps another writer can come between."""
+    if not WINDOWS:
+        return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    k32 = _kernel32()
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.HANDLE)
+    # FILE_APPEND_DATA | SYNCHRONIZE | FILE_READ_ATTRIBUTES (fstat), share read, write and delete, OPEN_ALWAYS, NORMAL
+    h = k32.CreateFileW(os.path.abspath(path), 0x0004 | 0x00100000 | 0x0080, 0x7, None, 4, 0x80, None)
+    if h in (None, wintypes.HANDLE(-1).value):
+        err = ctypes.get_last_error()
+        raise OSError(errno.ENOENT if err in (2, 3) else errno.EACCES, ctypes.FormatError(err).strip(), path, err)
+    return msvcrt.open_osfhandle(h, os.O_APPEND)
 
 
 def append_lf(path, text):
     """`text` appended to `path` (made when missing) as UTF-8 bytes, in one write."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
+    fd = open_append(path)
     try:
         os.write(fd, text.encode("utf-8"))
     finally:
@@ -97,7 +146,7 @@ def _zombie(pid):
             return False  # gone between the two looks: not alive either way, and os.kill said it existed
     except OSError:
         pass
-    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)  # macOS has no /proc
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace")  # macOS has no /proc
     return r.stdout.strip().startswith("Z")
 
 
@@ -109,6 +158,7 @@ def spawn_group(argv, **popen):
     flags = popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004  # CREATE_SUSPENDED
     proc = subprocess.Popen(argv, creationflags=flags, **popen)
     k32, ntdll = _kernel32(), ctypes.WinDLL("ntdll")
+    ntdll.NtResumeProcess.restype = wintypes.LONG
     ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
     # the suspended process cannot end, so its pid cannot be reused before this handle is open
     h = k32.OpenProcess(0x0001 | 0x0100 | 0x0800, False, proc.pid)  # TERMINATE | SET_QUOTA | SUSPEND_RESUME
@@ -123,9 +173,15 @@ def spawn_group(argv, **popen):
                 k32.CloseHandle(job)
             k32.TerminateProcess(h, 1)
             raise ctypes.WinError(err)
-        proc.sysutil_job = [job]
+        status = ntdll.NtResumeProcess(h)
+        if status != 0:
+            try:
+                k32.TerminateJobObject(job, 1)
+            finally:
+                k32.CloseHandle(job)
+            raise OSError("NtResumeProcess failed: NTSTATUS 0x%08x" % (status & 0xFFFFFFFF))
+        proc.sysutil_job = [job, threading.Lock()]
         weakref.finalize(proc, _close_job, proc.sysutil_job)  # a group never killed still frees its job once the Popen is gone
-        ntdll.NtResumeProcess(h)
     finally:
         k32.CloseHandle(h)
     return proc
@@ -145,18 +201,124 @@ def kill_group(proc):
             pass
         return
     job = getattr(proc, "sysutil_job", None)
-    if job and job[0]:
-        _kernel32().TerminateJobObject(job[0], 1)
-        _close_job(job)
+    if job is not None:
+        with job[1]:
+            h = job[0]
+            job[0] = None
+        if h:
+            k32 = _kernel32()
+            try:
+                k32.TerminateJobObject(h, 1)
+            finally:
+                k32.CloseHandle(h)
     else:
         proc.kill()
 
 
 def _close_job(job):
-    """Closes the job handle held in the one-item list `job`, once."""
-    if job[0]:
-        _kernel32().CloseHandle(job[0])
+    """Closes the job handle held in `job` ([handle, lock]), at most once."""
+    with job[1]:
+        h = job[0]
         job[0] = None
+    if h:
+        _kernel32().CloseHandle(h)
+
+
+def _path_dirs(path=None):
+    """Absolute directories from PATH (or `path`), stripping quotes on Windows and skipping empty/relative entries."""
+    raw = os.environ.get("PATH", "") if path is None else path
+    out = []
+    for entry in raw.split(os.pathsep):
+        d = entry.strip().strip('"') if WINDOWS else entry
+        if not d:
+            continue
+        if WINDOWS:
+            drive, rest = os.path.splitdrive(d)
+            if not drive or not (rest.startswith("\\") or rest.startswith("/")):
+                continue
+        elif not os.path.isabs(d):
+            continue
+        out.append(d)
+    return out
+
+
+def find_program(name, path=None):
+    """Full path of `name` in absolute PATH directories, or None. On Windows only `<name>.exe` or `<name>.com` (never .bat/.cmd,
+    and never CWD); on POSIX an executable regular file."""
+    for d in _path_dirs(path):
+        if WINDOWS:
+            for ext in (".exe", ".com"):
+                p = os.path.join(d, name + ext)
+                if os.path.isfile(p):
+                    return p
+        else:
+            p = os.path.join(d, name)
+            if os.path.isfile(p) and os.access(p, os.X_OK):
+                return p
+    return None
+
+
+def program(name, path=None):
+    """Full path of tool `name` in absolute PATH directories; FileNotFoundError when missing (never a bare name that Windows
+    CreateProcess would resolve against CWD, and never a .bat/.cmd that cmd.exe would re-parse)."""
+    found = find_program(name, path=path)
+    if found is None:
+        raise FileNotFoundError(errno.ENOENT, "program not found on PATH", name)
+    return found
+
+
+def posix_shell():
+    """The bash a project's command runs in (`[posix_shell(), "-c", command]`). On Windows it is Git's, found from git.exe, since Git
+    for Windows puts only its cmd folder on PATH outside Git Bash; a bash.exe under System32 or WindowsApps is the WSL launcher and
+    never taken. FileNotFoundError when none is found on Windows, so a planted bash.exe in CWD is never run."""
+    if not WINDOWS:
+        return find_program("bash") or "/bin/sh"
+    git = find_program("git")
+    if git:
+        d = os.path.dirname(os.path.abspath(git))  # <Git>\cmd, <Git>\bin, <Git>\mingw64\bin or <Git>\ucrt64\bin
+        for up in (d, os.path.dirname(d), os.path.dirname(os.path.dirname(d))):
+            for rel in (("bin", "bash.exe"), ("usr", "bin", "bash.exe")):
+                p = os.path.join(up, *rel)
+                if os.path.isfile(p):
+                    return p
+    for d in _path_dirs():
+        p = os.path.join(d, "bash.exe")
+        if os.path.isfile(p) and not re.search(r"\\(system32|windowsapps)\\", "\\%s\\" % os.path.normcase(os.path.abspath(d))):
+            return p
+    raise FileNotFoundError(errno.ENOENT, "bash.exe not found on PATH", "bash")
+
+
+def shell_env(env):
+    """`env` for a command run by posix_shell: on Windows with MSYS_NO_PATHCONV=1, so Git's bash passes an argument such as `/c/x`
+    or `/tmp` to a native program as written instead of turning it into a Windows path. A copy; the same dict elsewhere."""
+    if not WINDOWS:
+        return env
+    env = dict(env)
+    env["MSYS_NO_PATHCONV"] = "1"
+    return env
+
+
+def is_private(path):
+    """Whether only the user can read `path`: not a symbolic link, owned by the user, and no access for anyone else (mode bits on
+    POSIX; on Windows every allowing ACE, the callback and object kinds included)."""
+    if os.path.islink(path):
+        return False
+    if WINDOWS:
+        return _win_only_user(path)
+    st = os.lstat(path)
+    return st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0
+
+
+def replace(src, dst, retries=5, backoff=0.05):
+    """`os.replace(src, dst)`, retried with a growing pause on PermissionError (Windows: another process holds `dst` open for reading)."""
+    for n in range(retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if n == retries - 1:
+                raise
+            time.sleep(backoff * (2 ** n))
 
 
 def write_private(path, text, retries=5, backoff=0.05):
@@ -168,14 +330,7 @@ def write_private(path, text, retries=5, backoff=0.05):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
-        for n in range(retries):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if n == retries - 1:
-                    raise
-                time.sleep(backoff * (2 ** n))
+        replace(tmp, path, retries=retries, backoff=backoff)
     finally:
         if os.path.lexists(tmp):
             os.remove(tmp)
@@ -277,3 +432,86 @@ def _create_private(path):
             raise FileExistsError(errno.EEXIST, "exists", path)
         raise ctypes.WinError(err)
     return msvcrt.open_osfhandle(h, 0)
+
+
+def _win_dacl_sddl(path):
+    """The owner and DACL of `path` as SDDL text (O:S-1-...D:P(A;;FA;;;S-1-...)...)."""
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), _kernel32()
+    adv.GetNamedSecurityInfoW.argtypes = (wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_wchar_p), ctypes.c_void_p)
+    sd = ctypes.c_void_p()
+    rc = adv.GetNamedSecurityInfoW(path, 1, 5, None, None, None, None, ctypes.byref(sd))  # SE_FILE_OBJECT, OWNER | DACL
+    if rc:
+        raise ctypes.WinError(rc)
+    try:
+        s = ctypes.c_wchar_p()
+        if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 5, ctypes.byref(s), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return s.value
+        finally:
+            k32.LocalFree(s)
+    finally:
+        k32.LocalFree(sd)
+
+
+def _win_only_user(path):
+    return _sddl_private(_win_dacl_sddl(path), _user_sid(), _win_sid_text)
+
+
+def _sddl_private(sddl, user, sid=lambda t: t):
+    """Whether a security descriptor in SDDL (owner and DACL) leaves `path` to `user` alone: the owner is `user`, and every ACE that
+    is not a deny (A, and the object and callback kinds OA, XA, ZA) is for `user`'s SID, at least one of them. `sid` turns a trustee
+    as SDDL writes it into the S-1-... form: Windows writes some accounts as a two-letter alias (the built-in Administrator, RID 500,
+    is `LA`, which a GitHub Windows runner runs as)."""
+    owner = re.match(r"O:(S-[0-9-]+|[A-Z]{2})", sddl)
+    i = sddl.find("D:")
+    if not owner or sid(owner.group(1)) != user or i < 0:
+        return False
+    # The DACL's flags come before its first ACE; without P (protected) the parent's ACEs are inherited later.
+    flags = re.match(r"[A-Z_]*", sddl[i + 2:]).group(0)
+    if "P" not in flags.replace("NO_ACCESS_CONTROL", ""):
+        return False
+    aces = [a.split(";") for a in _sddl_aces(sddl[i + 2:])]
+    allows = [a for a in aces if a[0] not in ("D", "OD", "XD")]
+    return bool(allows) and all(len(a) > 5 and sid(a[5]) == user for a in allows)
+
+
+def _win_sid_text(trustee):
+    """A trustee of an SDDL string (`S-1-...` or an alias such as `LA`, `BA`, `SY`) as `S-1-...`; the text itself when Windows
+    cannot read it, which then matches no user."""
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), _kernel32()
+    adv.ConvertStringSidToSidW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+    adv.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p))
+    p = ctypes.c_void_p()
+    if not adv.ConvertStringSidToSidW(trustee, ctypes.byref(p)):
+        return trustee
+    try:
+        s = ctypes.c_wchar_p()
+        if not adv.ConvertSidToStringSidW(p, ctypes.byref(s)):
+            return trustee
+        try:
+            return s.value
+        finally:
+            k32.LocalFree(s)
+    finally:
+        k32.LocalFree(p)
+
+
+def _sddl_aces(dacl):
+    """The ACE strings of an SDDL DACL (`P(A;;FA;;;S-1-...)(...)`), a callback ACE's own parentheses kept inside its string."""
+    out, depth, start = [], 0, 0
+    for i, c in enumerate(dacl):
+        if c == "(":
+            if depth == 0:
+                start = i + 1
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                out.append(dacl[start:i])
+        elif depth == 0 and c == ":":
+            break  # the next part (S: a SACL) begins
+    return out

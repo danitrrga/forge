@@ -46,17 +46,9 @@ SIGNALS = [s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None), signal.S
 
 
 def _pid_dead(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
-    try:
-        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except OSError:
-        return True
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx import sysutil
+    return not sysutil.pid_alive(pid)
 
 
 def _stop_child(p):
@@ -305,7 +297,7 @@ def case_all_signals(root, S):
 
 if __name__ == "__main__":
     s = helpers.Suite()
-    if not os.path.isdir("/proc"):
-        s.not_run("no /proc: cleanup cannot tell a live agent from a stale lock")
+    if os.name == "nt":  # every case sends SIGTERM, SIGHUP or SIGINT to a running `fwx wave run`
+        s.not_run("POSIX signals: Windows has no SIGHUP, and its SIGTERM and SIGINT to a child run no handler")
     case_all_signals(ROOT, s)
     s.done()
