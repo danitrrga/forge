@@ -169,7 +169,9 @@ def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
     if deny_error:
         return deny_error + "\n"
     return Inputs(with_forge_deny(with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp),
-                                                                        sel, registry), denied), tool_deny()),
+                                                                        sel, registry), denied),
+                                  # a project folder that is not there gets nothing, as in forge_deny
+                                  tool_deny() if os.path.isdir(prof.get("project_path") or "") else []),
                   hooks.project_hooks(prof), fw if fw.on else None, fw, fp, denied)
 
 
@@ -332,7 +334,7 @@ def _run(argv, rule):
         # fail) ends it there: no later harness writes for it, and its own lines close the section.
         p = adapters.base.Project(ctx, name, pf, prof, sel, registry, secrets, errors)
         for a in adapters.registry():
-            lines = a.sync_project(p)
+            lines = a.sync_project(p) if not a.OPTIONAL or lib.on(a.NAME) else a.off_project(p)
             for line in lines:
                 print(line)
             if isinstance(lines, adapters.base.Stopped):
@@ -346,9 +348,9 @@ def _run(argv, rule):
 
     if ctx.globals:
         print("== user-scope hooks and defaults ==")
-        for a in adapters.registry():  # an optional one that is off says so itself
+        for a in adapters.registry():  # an optional one that is off says so (off_user)
             try:
-                for line in a.sync_user(ctx):
+                for line in (a.sync_user(ctx) if not a.OPTIONAL or lib.on(a.NAME) else a.off_user(ctx)):
                     print(line)
             except lib.Unreadable as e:
                 print(_unreadable(e))

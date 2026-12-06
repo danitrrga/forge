@@ -377,6 +377,8 @@ def rule_path(path, windows=None):
     than none."""
     if windows is None:
         windows = WINDOWS
+    if ")" in path:  # it would end the rule (`Read(<path>/...)`) early
+        raise ValueError("%r holds ')', which ends a permission rule early, so there is no deny-rule form for it" % path)
     if not windows:
         if not path.startswith("/"):
             raise ValueError("%r is not an absolute path, so there is no deny-rule form for it" % path)

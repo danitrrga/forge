@@ -7,9 +7,11 @@ TITLE = "Codex"
 OPTIONAL = True
 TOOL = "codex"
 ORDER = 10
-CAPABILITIES = {"skills": "every global skill: forge does not trim Codex's per project yet", "mcp": True, "hooks": True,
-                "deny": "no native deny rules rendered by forge yet",
-                "instructions": "reads AGENTS.md only: no AGENTS.local.md"}
+CAPABILITIES = {"skills": "no: every global skill, forge does not trim Codex's per project yet",
+                "mcp": "only with codex_harness true in config/forge.json (.codex/config.toml)",
+                "hooks": "only with codex_harness true in config/forge.json (~/.codex/hooks.json)",
+                "deny": "no: forge renders no native deny rules for Codex yet",
+                "instructions": "no: AGENTS.md only, no AGENTS.local.md"}
 
 
 def detect():
@@ -26,10 +28,7 @@ def skill_dir():
 
 def sync_project(p):
     """Codex's lines for one project: nothing while ~/.claude.json's step reported an error for it."""
-    from forge import hooks, lib, mcp, skills, sync
-    if not p.errors and not lib.on("codex"):
-        # Codex off (config/forge.json integrations.codex): no .codex/, no .agents/ links and no ignore line for either.
-        return [hooks._not_run("codex mcp, project skills", "codex")]
+    from forge import lib, mcp, skills, sync
     if p.errors:
         return []
     out = []
@@ -48,6 +47,17 @@ def sync_project(p):
         out.append(ms)
     out += ["   ! " + e for e in p.errors]
     return out
+
+
+def off_project(p):
+    """Codex off (config/forge.json integrations.codex): no .codex/, no .agents/ links and no ignore line for either."""
+    from forge import hooks
+    return [] if p.errors else [hooks._not_run("codex mcp, project skills", "codex")]
+
+
+def off_user(ctx):
+    from forge import hooks
+    return [hooks.write_codex_hooks(ctx)]  # says NOT RUN itself, and reads nothing, while codex is off
 
 
 def sync_user(ctx):

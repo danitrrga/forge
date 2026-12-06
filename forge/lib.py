@@ -952,52 +952,67 @@ def resolve_project(path):
     return best[0]
 
 
-# A hook forge writes is one command line, its identity (hook_line): the shell line itself on Linux and macOS, and on Windows the
-# exec form's program and arguments joined by spaces, whose parts hook_fields writes as `command` and `args`. Claude Code runs an
-# exec form without a shell, so a path with a space needs no quote, and an unquoted shell line it cannot start lets the call through
-# (docs/harness-facts.md). Every place that finds forge's own hooks (installed_root, uninstall, owned.hooks_with, hooks.reconcile,
-# the project guards, doctor's guard rows) compares hook_line(entry) with that identity.
-_EXEC = {}
+# A hook forge writes has one identity (hook_line), a string: the shell line itself on Linux and macOS, and on Windows the exec
+# form's program and arguments as a JSON list (`["C:/.../python.exe", "C:/my forge/bin/forge", "session-start"]`), whose parts
+# hook_fields writes as `command` and `args`. A JSON list keeps each argument's bounds, so `["a b", "c"]` and `["a", "b c"]` are two
+# hooks, and an exec form is never the shell line that names the same words. Claude Code runs an exec form without a shell, so a
+# path with a space needs no quote, and an unquoted shell line it cannot start lets the call through (docs/harness-facts.md). Every
+# place that finds forge's own hooks (installed_root, uninstall, owned.hooks_with, hooks.reconcile, the project guards, doctor's
+# guard rows) compares hook_line(entry) with that identity; a marker is searched in hook_text(entry).
 
 
 def hook_command(program, *args, shell_tail="", windows=None):
-    """The identity of the hook that runs `program` with `args`. Not on Windows: the shell line `program args... shell_tail`, as
-    forge always wrote it. On Windows (`windows` None is this host) the exec form: `python3` is the interpreter running forge
-    (sysutil.interpreter), any other program the one PATH finds, every part with forward slashes, `shell_tail` (a shell's
-    fallback) dropped; the parts are kept for hook_fields."""
+    """The identity of the hook that runs `program` with `args`. Not on Windows: the shell line `program args... shell_tail`, each
+    word quoted for the shell where it needs it (shlex.quote: a path with a space or a quote), as forge always wrote it otherwise. On
+    Windows (`windows` None is this host) the exec form: `python3` is the interpreter running forge (sysutil.interpreter), any other
+    program the one PATH finds, every part with forward slashes, `shell_tail` (a shell's fallback) dropped."""
     windows = sysutil.WINDOWS if windows is None else windows
     if not windows:
-        return " ".join((program,) + tuple("%s" % a for a in args)) + (" " + shell_tail if shell_tail else "")
+        return " ".join(shlex.quote("%s" % a) for a in (program,) + args) + (" " + shell_tail if shell_tail else "")
     prog = sysutil.interpreter() if program == "python3" else (shutil.which(program) or program)
-    parts = [("%s" % a).replace("\\", "/") for a in (prog,) + args]
-    line = " ".join(parts)
-    _EXEC[line] = parts
-    return line
+    return json.dumps([("%s" % a).replace("\\", "/") for a in (prog,) + args], ensure_ascii=False)
+
+
+def hook_parts(command):
+    """The exec form's parts of the identity `command` ([program, args...]), or None for a shell line."""
+    if not (isinstance(command, str) and command.startswith('["')):
+        return None
+    try:
+        parts = json.loads(command)
+    except ValueError:
+        return None
+    return parts if isinstance(parts, list) and parts and all(isinstance(p, str) for p in parts) else None
 
 
 def hook_fields(command):
-    """The fields of a hook entry for the identity `command`: `command` and `args` for an exec form hook_command made, else
-    `command` alone."""
-    parts = _EXEC.get(command)
+    """The fields of a hook entry for the identity `command`: `command` and `args` for an exec form, else `command` alone."""
+    parts = hook_parts(command)
     return {"command": parts[0], "args": parts[1:]} if parts else {"command": command}
 
 
 def hook_argv(command):
-    """How to start the hook `command` from Python: (the exec form's parts, False) for one hook_command made, else (the line, True),
-    run by a shell."""
-    parts = _EXEC.get(command)
+    """How to start the hook `command` from Python: (the exec form's parts, False), or (the shell line, True)."""
+    parts = hook_parts(command)
     return (parts, False) if parts else (command, True)
 
 
 def hook_line(entry):
-    """A hook entry's identity: its `command`, followed by each of its `args` (an exec form's list of strings) after a space.
-    None for an entry that is not an object with a string command."""
+    """A hook entry's identity: its `command` alone when it has no `args`, else [command, *args] as JSON (a non-list `args` as one
+    element, so a malformed entry is never taken for another). None for an entry that is not an object with a string command."""
     if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
         return None
     args = entry.get("args")
-    if isinstance(args, list) and args and all(isinstance(a, str) for a in args):
-        return " ".join([entry["command"]] + args)
-    return entry["command"]
+    if args is None or args == []:
+        return entry["command"]
+    return json.dumps([entry["command"]] + (args if isinstance(args, list) else [args]), ensure_ascii=False, default=str)
+
+
+def hook_text(entry):
+    """An entry's words, joined by spaces, to search a marker in (never to compare): its command and its string args."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+        return ""
+    args = entry.get("args")
+    return " ".join([entry["command"]] + [a for a in (args if isinstance(args, list) else []) if isinstance(a, str)])
 
 
 # The word of a hook command that is some checkout's bin/forge, in either separator.

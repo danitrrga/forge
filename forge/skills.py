@@ -9,6 +9,7 @@ import copy
 import functools
 import os
 import re
+import shlex
 import sys
 
 from forge import lib, mcp, owned, sysutil
@@ -110,10 +111,17 @@ def _runs_forge_guard(command, script=GUARD_SCRIPT):
     want = os.path.realpath(os.path.join(lib.ROOT, "hooks", script))
     if not isinstance(command, str):
         return False
-    if any(os.path.isabs(t) and sysutil.same(t, want) for t in command.split()):
+    words = lib.hook_parts(command)  # an exec form's identity (lib.hook_line)
+    if words is None:  # a shell line, its words split as its system quotes them, and split on spaces
+        try:
+            words = shlex.split(command, posix=not sysutil.WINDOWS)
+        except ValueError:
+            words = []
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words] + command.split()
+    if any(os.path.isabs(t) and sysutil.same(t, want) for t in words):
         return True
-    # A checkout whose path holds a space, in an exec form's identity (lib.hook_line): the script's whole path, in either slash,
-    # between the line's ends or spaces.
+    # An unquoted shell line whose checkout path holds a space: the script's whole path, in either slash, between the line's ends
+    # or spaces (forge's, and not canonical: _own_hook replaces it).
     line = command.replace("\\", "/")
     flags = re.IGNORECASE if sysutil.WINDOWS or sys.platform == "darwin" else 0
     return any(re.search(r"(^|\s)%s(\s|$)" % re.escape(w.replace("\\", "/")), line, flags)

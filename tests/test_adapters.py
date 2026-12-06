@@ -153,14 +153,50 @@ def main():
     # Negative controls: an adapter that breaks the contract is refused by name, before anything is written.
     for label, text, named in (
             ("without doctor_rows", toy.replace("def doctor_rows():", "def _no_doctor_rows():"), "doctor_rows"),
-            ("without a hooks capability", toy.replace('"hooks": "the toy harness runs no hooks", ', ""), "CAPABILITIES"),
-            ("with an empty gap", toy.replace('"the toy harness has no deny rules"', '""'), "deny")):
+            ("without a hooks capability", toy.replace('"hooks": "no: the toy harness runs no hooks", ', ""), "CAPABILITIES"),
+            ("with an empty gap", toy.replace('"no: the toy harness has no deny rules"', '""'), "deny")):
         check("the broken toy (%s) differs from the toy" % label, text != toy)
         engine2, env2, _ = world(os.path.join(top, "w-" + named), text)
         code, out = forge(engine2, env2, "sync", "--apply", "--all")
         check("an adapter %s is refused, naming it" % label, code == 1 and "adapter toy" in out and named in out, (code, out))
         check("an adapter %s writes nothing" % label, not os.path.exists(os.path.join(env2["HOME"], ".toy")), out)
+    registry_cases(top, toy)
     sandbox.cleanup(failed=bool(failures))
+
+
+def put(engine, name, text):
+    with open(os.path.join(engine, "forge", "adapters", name), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def registry_cases(top, toy):
+    """What the registry refuses before it runs a file, and what an adapter that names nothing gets (10.5 council, security review
+    item 2). Red before: "a file without the contract never runs = False" (the marker written), "an adapter named claude is refused =
+    (0, ...)", "a file name that is no identifier is refused cleanly = (1, ... Traceback ... ModuleNotFoundError)", "an optional
+    adapter that is off writes nothing = False" (OPTIONAL defaulted to False, so the toy wrote its files with toy off)."""
+    marker = os.path.join(top, "evil-ran")
+    cases = (
+        ("a file without the contract", "evil.py", "open(%r, 'w').close()\n" % marker, "adapter evil"),
+        ("an adapter named claude", "shadow.py", toy + '\nNAME = "claude"\nORDER = -1\n', "'claude'"),
+        ("an adapter named after an integration", "memo.py", toy + '\nNAME = "hindsight"\n', "'hindsight'"),
+        ("a file name that is no identifier", "foo.bar.py", toy, "foo.bar.py is not an adapter's file name"))
+    for label, fname, text, named in cases:
+        eng, env, _ = world(os.path.join(top, "r-" + fname.replace(".", "-")), None, edit=lambda e, f=fname, t=text: put(e, f, t))
+        code, out = forge(eng, env, "--help")
+        check("%s is refused cleanly, naming it" % label, code == 1 and named in out and "Traceback" not in out, (code, out[-800:]))
+    check("a file without the contract never runs", not os.path.exists(marker))
+
+    def toy_off(e):
+        cfg = os.path.join(e, "config", "forge.json")
+        with open(cfg, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["integrations"]["toy"] = False
+        with open(cfg, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+    eng, env, _ = world(os.path.join(top, "r-off"), toy, edit=toy_off)
+    code, out = forge(eng, env, "sync", "--apply", "--all")
+    check("an optional adapter that is off writes nothing (OPTIONAL defaults to True)",
+          not os.path.exists(os.path.join(env["HOME"], ".toy")) and "toy settings" not in out, out[-800:])
 
 
 if __name__ == "__main__":

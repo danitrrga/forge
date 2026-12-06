@@ -8,6 +8,7 @@ a reviewer, not an orchestrator): write_codex_hooks only takes out the entries f
 files are shared by every session on the machine, so only a run whose scope includes the user files
 writes them (lib.context's `globals`)."""
 import os
+import shlex
 import shutil
 import sys
 
@@ -171,6 +172,21 @@ def _row_on(marker):
     return (not names or any(lib.on(n) for n in names)) and not missing_tool(marker)
 
 
+def _expand(command):
+    """A `user_hooks` command with `<ROOT>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
+    the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. A command
+    that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as everywhere else."""
+    if not sysutil.WINDOWS or "<ROOT>" not in command:
+        return command.replace("<ROOT>", ROOT)
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = None
+    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
+        return command.replace("<ROOT>", ROOT)
+    return lib.hook_command(*[w.replace("<ROOT>", ROOT) for w in words])
+
+
 def _config_rows(scopes=None):
     """config/forge.json's `user_hooks` as (table row, on) pairs, `<ROOT>` expanded; `on` is False
     only for "on": false. A row that is not an object with the five keys is an exit 1 with a "!"
@@ -204,7 +220,7 @@ def _config_rows(scopes=None):
                 bad = 'has a scope and agents other than ["%s"]: codex has no per-project hooks' % CLAUDE
         if bad:
             sys.exit("! config/forge.json user_hooks[%d] %s" % (i, bad))
-        rows.append(((r["event"], r["command"].replace("<ROOT>", ROOT), r["timeout"], r["marker"],
+        rows.append(((r["event"], _expand(r["command"]), r["timeout"], r["marker"],
                       r["matcher"], tuple(r["agents"])), r.get("on") is not False))
         if scopes is not None:
             scopes.append(r.get("scope"))
@@ -442,7 +458,7 @@ def reconcile(doc, agent):
                 continue
             # A malformed entry carries no mark: not ours, so left here (the pass below drops it
             # from the events we own).
-            removed = _strip(hooks, event, groups, lambda c, mark=mark: mark in c)
+            removed = strip_if(hooks, event, groups, lambda g, h, mark=mark: mark in lib.hook_text(h))
             if removed:
                 notes.append("warded off %d %s (%s)" % (removed, mark, event))
 
@@ -473,7 +489,7 @@ def reconcile(doc, agent):
         for marker, events in own.items():
             if event in events:
                 continue
-            removed = _strip(hooks, event, groups, lambda c, marker=marker: marker in c)
+            removed = strip_if(hooks, event, groups, lambda g, h, marker=marker: marker in lib.hook_text(h))
             if removed:
                 notes.append("dropped %d %s (%s: no row on this event)" % (removed, marker, event))
 
@@ -497,8 +513,8 @@ def reconcile(doc, agent):
         keep, drop = None, 0
         for g in groups:
             for h in list(g["hooks"]):
-                line = lib.hook_line(h) or ""
-                if marker not in line:
+                line = lib.hook_line(h)
+                if marker not in lib.hook_text(h):
                     continue
                 if (keep is None and line == cmd and h.get("timeout") == timeout
                         and g.get("matcher") == matcher

@@ -51,7 +51,7 @@ def _session_start(entry):
     """Whether hook entry `entry` (or a claim's identity, a string) runs this checkout's `forge session-start`, with whatever else
     it says, as a shell line or an exec form (lib.session_start_roots, the rule lib.installed_root reads too)."""
     if isinstance(entry, str):
-        entry = {"command": entry}
+        entry = lib.hook_fields(entry)
     return (lib.hook_line(entry) is not None
             and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(entry["command"], entry.get("args"))))
 

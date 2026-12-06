@@ -351,7 +351,7 @@ def guard_hook_entries(hooks, script):
     runs `script`, with its group's matcher: [(matcher, entry)]."""
     groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
     return [(g.get("matcher"), h) for g in groups or [] if isinstance(g, dict) for h in g.get("hooks") or []
-            if script in (lib.hook_line(h) or "")]
+            if script in lib.hook_text(h)]
 
 
 def settings_guard_entries(prof, script):
@@ -455,7 +455,8 @@ def worktree_probe(command):
             payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": target, "content": "x"}, "cwd": wt})
             where = "into the main checkout" if code else "inside the worktree"
             try:
-                r = subprocess.run(command, shell=True, input=payload, env=dict(env, WORKTREE_GUARD_SCRATCH=""),
+                argv, shell = lib.hook_argv(command)
+                r = subprocess.run(argv, shell=shell, input=payload, env=dict(env, WORKTREE_GUARD_SCRATCH=""),
                                    text=True, capture_output=True, timeout=skills.GUARD_TIMEOUT)
             except subprocess.TimeoutExpired:
                 return "a Write %s did not get an answer in %d s" % (where, skills.GUARD_TIMEOUT)
@@ -614,10 +615,14 @@ def hook_scripts(command):
     # Windows: POSIX splitting reads a path's backslashes as escapes (C:\x\y.py became C:xy.py), so split as Windows quotes and
     # take the quotes off; a path there may hold either slash.
     posix = os.name != "nt"
-    try:
-        words = shlex.split(command, posix=posix)
-    except ValueError:
-        return []
+    words = lib.hook_parts(command)  # an exec form's identity (lib.hook_line)
+    if words is not None:
+        posix = True
+    else:
+        try:
+            words = shlex.split(command, posix=posix)
+        except ValueError:
+            return []
     if not posix:
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
     is_path = lambda w: "/" in w or os.sep in w  # noqa: E731
@@ -782,7 +787,7 @@ def consent_row():
         doc = lib.read_owned(hooks.USER_SETTINGS, None)
     except lib.Unreadable as e:
         return fail("%s is unreadable, so the --consent entry was not looked for: %s" % (where, e))
-    entries = [e for e in lib.hook_entries(doc)[0] if CONSENT_MARKER in str(e[3].get("command"))] if doc is not None else []
+    entries = [e for e in lib.hook_entries(doc)[0] if CONSENT_MARKER in lib.hook_text(e[3])] if doc is not None else []
     if not entries:
         return fail("%s holds no `%s` entry, so the window is not wired -- forge sync --apply --all" % (where, CONSENT_MARKER))
     for event, _, _, hook in entries:
@@ -1212,6 +1217,7 @@ def project_checks(name, prof, why):
         ("profiles", lambda: profiles.doctor_row(name), fix["profiles"]),
         ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
+        ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
         ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
          "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
     ]

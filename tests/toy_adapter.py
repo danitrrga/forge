@@ -1,11 +1,11 @@
 """A toy harness for tests/test_adapters.py, copied as toy.py into the forge/adapters/ of a world's copy of the engine, never into
 this checkout. It keeps forge/adapters/base.py's contract and writes one file per project and one at user scope, each named by
-`files()`. The name does not match `*test_*.py`, so `forge test` never runs it."""
+`files()`. It leaves OPTIONAL to its default (True): sync calls it only while config/forge.json switches `toy` on. The name
+does not match `*test_*.py`, so `forge test` never runs it."""
 import os
 
-OPTIONAL = True
 TOOL = "toy-harness-cli"
-CAPABILITIES = {"skills": True, "mcp": True, "hooks": "the toy harness runs no hooks", "deny": "the toy harness has no deny rules",
+CAPABILITIES = {"skills": True, "mcp": True, "hooks": "no: the toy harness runs no hooks", "deny": "no: the toy harness has no deny rules",
                 "instructions": True}
 
 
@@ -38,16 +38,10 @@ def _write(ctx, path, doc, what):
 
 
 def sync_project(p):
-    from forge import lib
-    if not lib.on("toy"):
-        return []
     return [_write(p.ctx, project_file(p.prof["project_path"]), {"servers": p.sel}, "toy servers")]
 
 
 def sync_user(ctx):
-    from forge import lib
-    if not lib.on("toy"):
-        return []
     return [_write(ctx, user_file(), {"toy": True}, "toy settings")]
 
 

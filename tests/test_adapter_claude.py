@@ -97,6 +97,11 @@ def rendering():
     check("sync.tool_deny on Windows", tool_deny is not None and tool_deny(windows=True) == ["PowerShell"],
           "no sync.tool_deny" if tool_deny is None else tool_deny(windows=True))
     check("sync.tool_deny elsewhere is empty (control)", tool_deny is not None and tool_deny(windows=False) == [], tool_deny)
+    try:
+        bad = sysutil.rule_path("C:\\src\\forge(1)", True)
+    except ValueError:
+        bad = None
+    check("a path holding ')' has no rule form (it would end the rule early)", bad is None, bad)
 
 
 def hindsight_off(engine):
@@ -124,6 +129,41 @@ def add_secret_server(engine):
     doc["servers"] = ["toy-secret"]
     with open(app, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
+
+
+def council_cases(engine, env, app):
+    """The part-5 security review's deny findings. Red before (c2512ab, native Windows):
+      FAIL doctor FAILs a managed project whose settings.local.json lost the PowerShell deny, naming the fix -- (0, ...)
+      FAIL a project whose folder is not there gets no folder and no settings -- True"""
+    slp = os.path.join(app, ".claude", "settings.local.json")
+    if sysutil.WINDOWS:
+        doc = json.loads(read(slp))
+        doc["permissions"]["deny"] = [r for r in doc["permissions"]["deny"] if r != "PowerShell"]
+        with open(slp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        for args in (("doctor",), ("doctor", "app")):
+            code, out = test_adapters.forge(engine, env, *args)
+            row = [l for l in out.splitlines() if l.split()[:2] == ["FAIL", "powershell"]]
+            check("doctor FAILs a managed project whose settings.local.json lost the PowerShell deny, naming the fix (%s)" % " ".join(args),
+                  code == 1 and len(row) == 1 and "forge sync --apply app" in row[0], (code, out[-1200:]))
+        test_adapters.forge(engine, env, "sync", "--apply", "--all")
+        code, out = test_adapters.forge(engine, env, "doctor", "app")
+        check("after a sync the PowerShell deny row passes (control)", any(l.split()[:2] == ["PASS", "powershell"] for l in out.splitlines()),
+              out[-1200:])
+    else:
+        code, out = test_adapters.forge(engine, env, "doctor")
+        check("elsewhere the PowerShell deny row is a SKIP (control)", any(l.split()[:2] == ["SKIP", "powershell"] for l in out.splitlines()),
+              out[-1200:])
+
+    ghost = os.path.join(TOY, "w-ghost", "projects", "ghost")  # inside the toy world, or nothing is written at all
+
+    def add_ghost(e):
+        hindsight_off(e)
+        with open(os.path.join(e, "config", "projects", "ghost.claude.json"), "w", encoding="utf-8") as fh:
+            json.dump({"project": "ghost", "project_path": ghost}, fh)
+    eng, env3, _ = test_adapters.world(os.path.join(TOY, "w-ghost"), None, edit=add_ghost)
+    test_adapters.forge(eng, env3, "sync", "--apply", "--all")
+    check("a project whose folder is not there gets no folder and no settings", not os.path.exists(ghost), os.path.exists(ghost))
 
 
 def read(path):
@@ -161,6 +201,8 @@ def world():
         check("skills are linked with a symbolic link, never a junction", os.path.islink(link) and not isjunction(link), out[-800:])
     else:
         print("NOT RUN, NOT ARMED: the skill-link case (this system refuses symbolic links: turn on Developer Mode)")
+
+    council_cases(engine, env, app)
 
     top2 = os.path.join(TOY, "w-secret")
     engine2, env2, _ = test_adapters.world(top2, None, edit=add_secret_server)

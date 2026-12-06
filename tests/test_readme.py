@@ -178,6 +178,10 @@ def support_table_cases():
     want("docs/harness-support.md equals what support_table.py generates", have == st.table(), True)
     want("control: a hand edit of the table is not what it generates", (have or "").replace("| yes |", "| no |", 1) != st.table(), True)
     want("the table has one column per adapter", st.table().count("Claude Code") >= 1 and "| Feature |" in st.table(), True)
+    # Red before (Sonnet's review of part 5): Codex's MCP and Hooks cells read "yes" though both need codex_harness true.
+    rows = {l.split("|")[1].strip(): l for l in st.table().splitlines() if l.startswith("| ") and "---" not in l}
+    want("Codex's MCP and Hooks cells name codex_harness", ["codex_harness" in rows.get(k, "") for k in ("MCP servers", "Hooks")],
+         [True, True])
 
 
 # The Security section's claims: the guard's blind spots and the control that does not depend on it.
