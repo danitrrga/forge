@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""lib.may_write() on every system: on Windows it refuses, with one line, a write into the account's own profile (sysutil.real_home(),
-read from the system, which a toy world's USERPROFILE does not change), and a toy world whose home is a temporary folder still
-writes; Linux and macOS never refuse for that. The toy-world containment works with spaces in the paths, a project spelled in
+"""lib.may_write() on every system: the account's own profile (sysutil.real_home(), read from the system, which a toy world's
+USERPROFILE does not change) is written on Windows as on Linux and macOS, since part 5 renders Claude Code's setup in a form
+Windows runs (exec-form hooks, //c/ deny rules); a toy world whose home is a temporary folder writes too. The toy-world containment works with spaces in the paths, a project spelled in
 another case on Windows, and a variable pointing at another drive. tests/test_write_guard.py holds the rest of may_write() and
 needs `unshare -rn`, so it cannot run on Windows or macOS; this file can.
 
@@ -11,6 +11,9 @@ not this test's business); nothing is written.
 Red before (native Windows, forge/lib.py with no refusal and os.path.commonpath across drives):
   FAIL the account's own profile as HOME = (True, ''), want refused on Windows
   FAIL a WRITE_ENV variable on another drive = raised ValueError: Paths don't have the same drive
+Red before part 5 T7 lifted the refusal (native Windows):
+  FAIL the account's own profile as HOME = (False, "forge: on Windows forge does not write this account's own profile (...) yet:
+  its hook rows are not rendered for Windows -- nothing written"), want (True, '')
 """
 import os
 import sys
@@ -62,16 +65,10 @@ def main():
 
     # 1. the account's own profile as HOME
     lib.HOME = real
-    got = verdict()
+    want("the account's own profile as HOME", verdict(), (True, ""))
     if sysutil.WINDOWS:
-        ok = isinstance(got, tuple) and got[0] is False and "own profile" in got[1] and got[1].endswith("-- nothing written")
-        want("the account's own profile as HOME = %r, refused on Windows" % (got,), ok, True)
-        want("the refusal is one line", isinstance(got, tuple) and "\n" not in got[1], True)
         lib.HOME = real.upper()
-        got = verdict()
-        want("the own profile spelled in another case is refused too", isinstance(got, tuple) and got[0] is False, True)
-    else:
-        want("the account's own profile as HOME off Windows", got, (True, ""))
+        want("the own profile spelled in another case", verdict(), (True, ""))
 
     # 2. the toy world (control): its home is a temporary folder, so it writes, on every system
     lib.HOME = HOME

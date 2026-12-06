@@ -1657,10 +1657,7 @@ def main():
                                                               "point outside it (outside) -- nothing written" % lib.HOME))
     saved_real_home = lib.sysutil.real_home
     lib.sysutil.real_home = lambda: lib.HOME
-    # Windows refuses the account's own profile until part 5 renders its hook rows (lib.may_write, tests/test_write_refusal.py).
-    guard["the real HOME with no forge entry, projects anywhere (a fresh machine)"] = (lib.may_write(), (False, (
-        "forge: on Windows forge does not write this account's own profile (%s) yet: its hook rows are not rendered for Windows"
-        " -- nothing written" % lib.HOME)) if WINDOWS else (True, ""))
+    guard["the real HOME with no forge entry, projects anywhere (a fresh machine)"] = (lib.may_write(), (True, ""))
 
     # A uid with no passwd entry (a container, `unshare` with no mapping; sysutil.real_home() is None
     # then) cannot say whether HOME is a sandbox: it refuses, in the house style cli.CHANGED shows at

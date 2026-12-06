@@ -65,7 +65,8 @@ def main(app):
     failed = []
     code, _ = forge("init", "--yes")
     if code:
-        failed.append("forge init --yes exited %d" % code)
+        print("FAIL newcomer: forge init --yes exited %d, so nothing else can run" % code)
+        return 1
     edit_json(os.path.join(ROOT, "config", "mcp-registry.json"), lambda d: d["servers"].update(
         {SERVER: {"type": "stdio", "command": "echo", "args": ["newcomer"], "env": {}}}))
     os.makedirs(app, exist_ok=True)

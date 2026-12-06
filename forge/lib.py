@@ -1110,14 +1110,9 @@ def may_write():
     if real_home is None:
         return False, ("forge: this account has no home on record, so whether HOME (%s) is a sandbox is unknown "
                        "-- nothing written" % HOME)
-    if sysutil.canonical(os.path.realpath(HOME)) == sysutil.canonical(os.path.realpath(real_home)):
-        if sysutil.WINDOWS:
-            # The account's own profile gets nothing on Windows yet: the hook rows and settings forge renders today are
-            # not in a form Windows runs (a `python3` command line, a POSIX path). A toy world, whose USERPROFILE is a
-            # temporary home, still writes: real_home() reads the profile from the system, never from USERPROFILE.
-            return False, ("forge: on Windows forge does not write this account's own profile (%s) yet: its hook rows "
-                           "are not rendered for Windows -- nothing written" % real_home)
-    else:
+    # The account's own profile (real_home() reads it from the system, never from USERPROFILE) is written on Windows as elsewhere:
+    # the Claude adapter renders it in a form Windows runs (exec-form hooks, //c/ deny rules, docs/harness-facts.md).
+    if sysutil.canonical(os.path.realpath(HOME)) != sysutil.canonical(os.path.realpath(real_home)):
         world_dir = os.path.dirname(os.path.realpath(ROOT))
         try:
             real_installed = installed_root(real_home)
@@ -1140,8 +1135,8 @@ def may_write():
             return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds this account's home (%s) -- nothing written"
                            % (HOME, world_dir, real_home))
         if sysutil.WINDOWS and not sysutil.is_inside(HOME, world_dir):
-            # While Windows' own profile is refused (above), a toy HOME must lie in its world: a toy USERPROFILE elsewhere could
-            # name folders of the real profile.
+            # A toy HOME on Windows lies in its world: a toy USERPROFILE elsewhere could name folders of the real profile
+            # (C:\\Users\\<account>\\AppData\\...), which a toy run must never write.
             return False, ("forge: HOME is a sandbox (%s) outside its world (%s) -- nothing written on Windows"
                            % (HOME, world_dir))
         # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
