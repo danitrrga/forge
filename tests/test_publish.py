@@ -22,6 +22,7 @@ notrun = []
 FORGE = sandbox.FORGE
 sys.path.insert(0, FORGE)
 from forge import publish as forge_publish  # noqa: E402
+from forge import sysutil as forge_sysutil  # noqa: E402
 
 # The two private files exist wherever the data does; a stranger's checkout has neither, and then
 # the cases that need them print NOT RUN instead of failing. config/projects/ alone is not the
@@ -926,7 +927,9 @@ def hook_cases():
     want("hooks: seed = exit", code, 0)
     git_out(root, "config", "core.hooksPath", "githooks")
     if os.path.isdir(os.path.join(root, "githooks")):
-        modes = git_out(root, "ls-files", "-s", "githooks")
+        # A Windows copy cannot carry the executable bit (git records 100644 for every file added there), so what is asserted
+        # there is what this checkout's repository records, which a POSIX clone of it gets as executable files.
+        modes = git_out(FORGE if forge_sysutil.WINDOWS else root, "ls-files", "-s", "githooks")
         want("hooks: modes in the index", sorted(l.split()[0] for l in modes.splitlines()), ["100755"] * len(os.listdir(os.path.join(root, "githooks"))))
     # pre-commit: a clean engine commit passes through the hook ...
     write(root, "forge/extra.py", "X = 1\n")
@@ -1364,14 +1367,19 @@ def layout_cases():
     want("layout: a good path = exit", code, 0)
     want("layout: a good path: files", files_of(root, data=True), [".fwx/tree.excalidraw"])
     # A rename to lowercase and a deletion each commit: the old side is gone from disk and is not checked.
-    write(root, ".fwx/PROJECT.md", "p\n")
-    git_out(root, "add", "-f", ".fwx/PROJECT.md", data=True)
-    git_out(root, "commit", "-q", "-m", "legacy", data=True)
-    os.remove(os.path.join(root, ".fwx", "PROJECT.md"))
-    write(root, ".fwx/project.md", "renamed\n")
-    code, out = forge(root, "commit", "-m", "rename", ".fwx/PROJECT.md", ".fwx/project.md")
-    want("layout: a rename to lowercase = exit", code, 0)
-    want("layout: a rename: files", files_of(root, data=True), [".fwx/PROJECT.md", ".fwx/project.md"])
+    if os.path.exists(os.path.join(root, ".fwx", "PROJECT.md")):
+        # project.md is there from the seed and this name finds it: the filesystem ignores case (macOS, Windows), so a legacy
+        # .fwx/PROJECT.md cannot be tracked beside it and the rename has nothing to rename.
+        notrun.append("layout: a rename to lowercase (a case-insensitive filesystem cannot hold .fwx/PROJECT.md beside project.md)")
+    else:
+        write(root, ".fwx/PROJECT.md", "p\n")
+        git_out(root, "add", "-f", ".fwx/PROJECT.md", data=True)
+        git_out(root, "commit", "-q", "-m", "legacy", data=True)
+        os.remove(os.path.join(root, ".fwx", "PROJECT.md"))
+        write(root, ".fwx/project.md", "renamed\n")
+        code, out = forge(root, "commit", "-m", "rename", ".fwx/PROJECT.md", ".fwx/project.md")
+        want("layout: a rename to lowercase = exit", code, 0)
+        want("layout: a rename: files", files_of(root, data=True), [".fwx/PROJECT.md", ".fwx/project.md"])
     os.remove(os.path.join(root, ".fwx", "tree.excalidraw"))
     code, out = forge(root, "commit", "-m", "delete", ".fwx/tree.excalidraw")
     want("layout: a deletion = exit", code, 0)
