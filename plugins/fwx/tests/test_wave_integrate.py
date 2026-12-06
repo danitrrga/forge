@@ -58,7 +58,6 @@ The first FAIL line of each mutant, seen red:
   fix-round writes a stage row:             FAIL: fix-round: stage rows written: 1: got 1, want 0
   cleanup deletes by prefix:                FAIL: cleanup: removed a worktree of another run: got True, want False
   cleanup keeps a stale-locked worktree:    FAIL: cleanup: kept a stale-locked worktree: True: got (False, True), want (True, False)
-  cleanup without /proc runs on:            FAIL: cleanup, no /proc: exit 1: got 1, want 77
   summary ignores the exit of the evidence: FAIL: summary, red evidence: gate: got 'pass': got 'pass', want 'fail'
   summary ignores the sha of the evidence:  FAIL: summary, evidence of another sha: gate: got 'pass': got 'pass', want 'fail'
   summary never finds the part:             FAIL: summary, from the run files: gate: got 'none': got ('none', 2), want ('pass', 0)
@@ -885,12 +884,15 @@ def case_cleanup_scratch(R, S):
 
 
 def case_cleanup_no_proc(R, S):
-    """Without /proc cleanup says NOT RUN, NOT ARMED and exits 77: through the tree's own lib, with PROC pointed nowhere."""
+    """Without /proc (Windows, macOS) cleanup runs: through the tree's own lib, with PROC pointed nowhere. The liveness it then
+    reads through sysutil.pid_alive is tests/test_spawn_cleanup.py's. Before 10.6 T3 it exited 77 with NOT RUN, NOT ARMED."""
     sc = Scene()
     r = run_no_proc(R, sc)
-    S.eq("cleanup, no /proc: exit %s" % r.returncode, r.returncode, 77)
-    S.ok("cleanup, no /proc: says NOT RUN, NOT ARMED: no /proc", "NOT RUN, NOT ARMED: no /proc" in r.stderr, r.stderr[:200])
-    S.eq("cleanup, no /proc: nothing printed on stdout", r.stdout, "")
+    S.eq("cleanup, no /proc: exit %s (stderr %r)" % (r.returncode, r.stderr[-200:]), r.returncode, 0)
+    try:
+        S.eq("cleanup, no /proc: lists no leftover process", json.loads(r.stdout).get("leftover"), [])
+    except ValueError:
+        S.ok("cleanup, no /proc: prints JSON", False, r.stdout[:200])
     sc.stop()
 
 
@@ -1331,7 +1333,6 @@ MUTANTS = [
      "default merge: master's CI and protected edits are not the part's"),
     ("cleanup deletes by prefix", case_cleanup, C, "return bool(owned) or branch in recorded", 'return branch.startswith("worktree-")',
      "removed a worktree of another run"),
-    ("cleanup without /proc runs on", case_cleanup_no_proc, C, "if not os.path.isdir(PROC):", "if False:", "cleanup, no /proc: exit"),
     ("cleanup takes a live run's worktrees", case_cleanup_live_run, C, 'if st.get("state") == "active" and', 'if False and', "live run: exit"),
     ("cleanup refuses its own driver", case_cleanup_live_run, C, "and pid != os.getpid()", "and True", "driver: its own end-of-run cleanup still removes"),
     ("summary ignores the exit of the evidence", case_summary, I, 'gate = "pass" if rc == "0" and sha == head and not why else "fail"', 'gate = "pass" if sha == head and not why else "fail"',

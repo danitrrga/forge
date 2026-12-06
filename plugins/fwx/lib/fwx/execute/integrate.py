@@ -313,7 +313,7 @@ def integrate(cwd, part_dir, run, branches, findings=(), final=False, say=lambda
 def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda line: None):
     """(exit code, result). The result is C.2's: {ok, head, merged, conflict, remaining (the branches after the one that conflicted,
     not merged yet: the caller merges them after the resolver), locked, findings_check, quick, verify, trusted,
-    protected}, and `setup` (the line `worktree setup failed: ...`) only when the setup after the merges failed. Raises WaveError for what stops it before it merges anything and cleanup.NoProc without /proc."""
+    protected}, and `setup` (the line `worktree setup failed: ...`) only when the setup after the merges failed. Raises WaveError for what stops it before it merges anything."""
     top = _top(cwd)
     phase = _branch(top)
     if not os.path.isdir(part_dir):

@@ -154,7 +154,9 @@ The fixed core is code and text, changed by a change to this plugin and never by
 
 ### Platform
 
-fwx runs on Linux only: its cleanup and `worktree_setup` read `/proc`. No key changes that.
+fwx runs on Linux, Windows and macOS. On Windows `bin/fwx.cmd` starts it from cmd.exe and PowerShell, a project's checks and
+worktree setup run in Git's bash (MSYS_NO_PATHCONV=1), and what a run starts lives in a job object that ends with it. Without
+`/proc` (Windows, macOS) cleanup reads a worktree lock's pid without its start time and lists no leftover processes.
 
 ## Install
 

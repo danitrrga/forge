@@ -854,7 +854,7 @@ CASES = [case_run, case_none, case_second_call, case_failing, case_dirty, case_m
 W, C, P = "lib/fwx/execute/worktree_setup.py", "lib/fwx/commands/wave.py", "lib/fwx/execute/prepare.py"
 MUTANTS = [
     ("the main checkout is allowed", case_main_checkout, W, "    if not linked(top):", "    if False:", "main checkout: refused with exit 2"),
-    ("a timeout kills nothing outside the group", case_detached_child, W, "    below = _descendants(pid)\n", "    below = []\n", "detached child: no process is left"),
+    ("a timeout kills nothing outside the group", case_detached_child, W, "    below = [] if sysutil.WINDOWS else _descendants(proc.pid)\n", "    below = []\n", "detached child: no process is left"),
     ("a symlink root is written through", case_symlink_root, "lib/fwx/execute/base.py", "    if os.path.islink(root):", "    if False:", "`.fwx-agent` a symlink: setup refused"),
 ]
 

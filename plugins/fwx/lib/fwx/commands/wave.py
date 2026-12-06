@@ -48,12 +48,12 @@ something that must stop it before it starts, exit 2 with a reason on stderr):
   wave merge --part-dir D --run R (--branches B... | --final) [--findings IDS] [--final]
       with no branch (only with --final) nothing is merged and the gate runs on the head as it is;
       exit 0 merged and green, 1 a conflict or a red check, 2 refused (a live agent holds a branch, the commits are not one per
-      finding, the checkout is dirty, a usage error), 77 NOT RUN, NOT ARMED: no /proc (a lock cannot be read)
+      finding, the checkout is dirty, a usage error)
   wave fix --part-dir D --why TEXT [--run R]     (a file in the run only with --run; the factory's job has none)
       exit 0 the failure may be fixed (a round spent, or the evidence already counted), 1 the
       rounds are spent and nothing was spent now, 2 usage
   wave revert --part-dir D --run R --findings IDS     exit 0, 1 a revert conflicted (aborted), 2 an id with no single commit
-  wave remove --run R     exit 0; 77 without /proc. It reads the branches `wave merge` named and the worktrees `wave run` made from the run's files,
+  wave remove --run R     exit 0. It reads the branches `wave merge` named and the worktrees `wave run` made from the run's files,
       and works in the checkout the run's `state.json` names (`args.checkout`: a nested repo's phase worktree), else the current folder
   wave report --part-dir D --run R --unit U --line "<last line of the reply>" --plane session|factory
       exit 0 with `next` merge|relaunch|retry|owner|stop (execute/report.py says what each means and what it reads); a miss is
@@ -444,9 +444,6 @@ def do_step(step, argv):
                 say("no --part-dir and no call of run %s names one: gate none" % run)
         if run:
             _record(top, run, step, args, result, code)
-    except cleanup.NoProc as e:
-        sys.stderr.write("%s\n" % e)
-        return 77
     except (base.WaveError, config.ConfigError, state.StateError) as e:
         sys.stderr.write("fwx %s: %s\n" % (routes.shown("wave", [step]), e))
         return 2

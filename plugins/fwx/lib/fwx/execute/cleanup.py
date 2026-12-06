@@ -4,7 +4,8 @@ Liveness is not `locked`. Claude Code locks the worktree of an agent with the re
 `P` is the `claude` process and `T` is field 22 of `/proc/P/stat`; `kill -9` leaves the lock behind (research/execute-measures.md,
 measured), and a pid can be reused. So `lock_state` is `live` only when `/proc/P/stat` exists and its start time is `T`; `stale`
 when the pid is gone or has another start time; `unknown` for a lock whose reason is not that form (it is never taken for
-stale: it cannot be shown dead); `none` for an unlocked worktree. Without `/proc` nothing can be said: NoProc.
+stale: it cannot be shown dead); `none` for an unlocked worktree. Without `/proc` (Windows, macOS) the start time cannot be read:
+a live pid (`sysutil.pid_alive`) is `live`, so a reused pid keeps a worktree rather than losing one, and a gone pid is `stale`.
 
 A worktree belongs to run `R` when a commit on its branch that the base does not have carries `Fwx-Run: R`, when an
 `integrate` call of the run named its branch (`recorded`), or when `fwx wave run` made it for the run (`owned`: the paths in the run's
@@ -14,7 +15,8 @@ A worktree belongs to run `R` when a commit on its branch that the base does not
 into the checkout's branch goes (`git worktree remove`, never `--force`, then `git branch -d`); a live one, a dirty one, one with
 commits that are not merged (a detached one whose HEAD is not on the checkout's branch included) and one whose lock could not be cleared stay, in `kept` with the reason. A stale lock is cleared
 (`git worktree unlock`) and then the worktree is treated like any other. `leftover` lists the processes whose current directory
-is inside a worktree of the run (a runaway shell of an agent was the largest thing left running); none is killed. The phase
+is inside a worktree of the run (a runaway shell of an agent was the largest thing left running; Linux only, empty without
+`/proc`); none is killed. The phase
 branch, the main checkout and a worktree of another run are never candidates.
 
 The folder `fwx scratch new <run> <unit>` makes in the checkout (`<top>/.fwx-agent/<run>/`, where the reviewers, which have no
@@ -40,10 +42,6 @@ from fwx.execute.base import AGENT_DIR, WaveError, git, out, require_top
 PROC = "/proc"
 _LOCK = re.compile(r"\(pid (\d+) start (\d+)\)\s*\Z")
 _RUN = re.compile(r"-([0-9a-f]{7,40})-\d+\Z")
-
-
-class NoProc(WaveError):
-    """No /proc: liveness cannot be told. The command prints NOT RUN, NOT ARMED and exits 77."""
 
 
 def base_of(top, run):
@@ -77,14 +75,10 @@ def worktrees(top):
     return found
 
 
-def _need_proc():
-    if not os.path.isdir(PROC):
-        raise NoProc("NOT RUN, NOT ARMED: no /proc")
-
-
 def alive(pid, start):
-    """Whether process `pid` runs with the start time `start` (field 22 of its stat)."""
-    _need_proc()
+    """Whether process `pid` runs with the start time `start` (field 22 of its stat); without /proc, whether `pid` runs."""
+    if not os.path.isdir(PROC):
+        return sysutil.pid_alive(pid)
     try:
         with open(os.path.join(PROC, str(pid), "stat"), encoding="utf-8", errors="replace") as f:
             text = f.read()
@@ -152,8 +146,9 @@ def remove(top, wt):
 
 
 def leftover(paths):
-    """The processes whose current directory is inside one of `paths`: [{pid, cwd, worktree, cmd}]."""
-    _need_proc()
+    """The processes whose current directory is inside one of `paths`: [{pid, cwd, worktree, cmd}]; [] without /proc."""
+    if not os.path.isdir(PROC):
+        return []
     found = []
     for name in sorted(os.listdir(PROC), key=lambda n: (not n.isdigit(), int(n) if n.isdigit() else 0)):
         if not name.isdigit() or int(name) == os.getpid():
@@ -254,7 +249,7 @@ def _refuse_live(top, run):
     if not isinstance(st, dict):
         return
     pid = st.get("pid")
-    if st.get("state") == "active" and isinstance(pid, int) and not isinstance(pid, bool) and pid != os.getpid() and os.path.isdir(os.path.join(PROC, str(pid))):
+    if st.get("state") == "active" and isinstance(pid, int) and not isinstance(pid, bool) and pid != os.getpid() and sysutil.pid_alive(pid):
         branch = st.get("branch")
         if isinstance(branch, str) and branch.strip() and not branch_locked(top, branch):
             return
@@ -264,7 +259,6 @@ def _refuse_live(top, run):
 def cleanup(cwd, run, recorded=(), owned=(), hold=None):
     """`{removed, kept, leftover, scratch}` for the run's worktrees, from the checkout `cwd` is in (on the phase branch). `hold` is {path: why}:
     a worktree there is kept with that reason whatever its state (a worker whose release is unconfirmed may still use it)."""
-    _need_proc()
     top = os.path.realpath(require_top(cwd))
     phase = out(top, "symbolic-ref", "--short", "-q", "HEAD")
     if phase is None:

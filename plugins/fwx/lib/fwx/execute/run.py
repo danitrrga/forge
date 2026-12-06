@@ -910,6 +910,6 @@ def finish(r, st, folder, status, why):
         hold = {os.path.realpath(w["worktree"]): "its worker could not be released, so it may still be using it"
                 for w in st["workers"].values() if w.get("dispatch") and not w["released"]}
         got = cleanup.cleanup(r.top, st["run"], branches, paths, hold)
-    except (WaveError, cleanup.NoProc, config.ConfigError, OSError) as e:
+    except (WaveError, config.ConfigError, OSError) as e:
         return {"removed": [], "kept": [{"worktree": w["path"], "branch": w.get("branch"), "why": "cleanup could not run: %s" % e} for w in st["worktrees"]], "leftover": []}
     return got

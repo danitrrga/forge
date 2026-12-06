@@ -18,11 +18,12 @@ A command that fails, runs past either limit or leaves files behind raises Setup
 `worktree setup failed: <command> (exit N, log PATH)`. The commands after a failing one do not run, and no marker is written, so
 the next call runs everything again. Another failure (the log or the marker cannot be written) is a WaveError, one line too.
 
-At a limit the command's process group is killed, and so is every descendant found through the process table (`/proc`, Linux only):
-a child that left the group with `setsid` while its parent, the shell, was still running is covered. What stays uncovered, because
-nothing links it to the command any more: a descendant that detached and whose parent had already exited (init's now), anything a
-command that exited by itself left running (a daemonising tool such as a build server is the project's own business), and, off
-Linux, every child outside the process group.
+At a limit the command's process group is killed (on Windows its job, `sysutil.spawn_group`), and so is every descendant found
+through the process table (`/proc`, Linux only): a child that left the group with `setsid` while its parent, the shell, was still
+running is covered. On Windows the job holds every descendant, a detached one whose parent already exited included, and nothing
+leaves it. What stays uncovered on POSIX, because nothing links it to the command any more: a descendant that detached and whose
+parent had already exited (init's now), anything a command that exited by itself left running (a daemonising tool such as a build
+server is the project's own business), and, on macOS, every child outside the process group. Nothing is ever killed by name.
 
 The output of every command goes to `<worktree>/.fwx-agent/worktree-setup.log` (rewritten by each run; `base.agent_root` makes
 the folder and its `.gitignore`, which hides the log and the marker from git), through a pipe this module drains, so that the log
@@ -214,13 +215,17 @@ def _walk(kids, pid):
     return found
 
 
-def _kill_tree(pid):
-    """SIGKILL to the process group of the command and to every descendant the process table links to it, a child that left the
-    group included (the descendants are listed before anything dies, while the links are there)."""
-    below = _descendants(pid)
-    for kill, target in [(os.killpg, pid)] + [(os.kill, p) for p in below]:
+def _kill_tree(proc):
+    """Ends the group of the command (`proc`, from sysutil.spawn_group: its job on Windows) and, on POSIX, every descendant the
+    process table links to it, a child that left the group included (listed before anything dies, while the links are there)."""
+    below = [] if sysutil.WINDOWS else _descendants(proc.pid)
+    try:
+        sysutil.kill_group(proc)
+    except OSError:
+        pass
+    for p in below:
         try:
-            kill(target, signal.SIGKILL)
+            os.kill(p, signal.SIGKILL)
         except OSError:
             pass
 
@@ -248,7 +253,7 @@ class _Pump(threading.Thread):
                     room = self.cap - self.written
                     if len(chunk) > room and not self.over:
                         self.over = True
-                        _kill_tree(self.proc.pid)
+                        _kill_tree(self.proc)
                     if room > 0:
                         self.log.write(chunk[:room])
                         self.log.flush()
@@ -269,8 +274,8 @@ def _run_one(command, cwd, log, timeout, cap, written):
     log.write(("$ %s\n" % command).encode("utf-8"))
     log.flush()
     try:
-        proc = subprocess.Popen([sysutil.posix_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, start_new_session=True, env=sysutil.shell_env(dict(os.environ)))
+        proc = sysutil.spawn_group([sysutil.posix_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=sysutil.shell_env(dict(os.environ)))
     except OSError as e:
         return "could not start: %s" % e, written
     pump, why = None, None
@@ -283,7 +288,7 @@ def _run_one(command, cwd, log, timeout, cap, written):
     except subprocess.TimeoutExpired:
         why = "timed out after %d s" % timeout
     finally:
-        _kill_tree(proc.pid)
+        _kill_tree(proc)
         proc.wait()
         if pump is not None and pump.ident is not None:  # started
             pump.join(2)  # the pipe closes with the last process that holds it; a child that outlives the group is let go of
