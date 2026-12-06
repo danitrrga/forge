@@ -156,8 +156,12 @@ def raw_pty():
 
 
 def attr_diff(before, after):
-    """The termios attributes (index, before, after) that differ: [] when the terminal is as it was."""
-    return [(i, b, a) for i, (b, a) in enumerate(zip(before, after)) if b != a]
+    """The termios attributes (index, before, after) that differ: [] when the terminal is as it was. PENDIN in the local flags is
+    left out: macOS's kernel sets it itself when input was pending at a tcsetattr (seen on macos-latest: lflag 1483 before,
+    536872395 = 1483 | PENDIN after); no program sets it, so it says nothing about a restore."""
+    pendin = getattr(termios, "PENDIN", 0)
+    norm = lambda attrs: [x & ~pendin if i == 3 else x for i, x in enumerate(attrs)]  # noqa: E731
+    return [(i, b, a) for i, (b, a) in enumerate(zip(norm(before), norm(after))) if b != a]
 
 
 def drain(master):

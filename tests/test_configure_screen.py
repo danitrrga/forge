@@ -113,7 +113,11 @@ def run_screen(w, args, keys=b"", answer=None, wait_after_keys=0.0):
         except subprocess.TimeoutExpired:
             p.kill()
             code = p.wait()
-        after = termios.tcgetattr(slave)
+        # PENDIN in the local flags is left out: macOS's kernel sets it itself when input was pending at a tcsetattr (macos-latest:
+        # lflag 1483 before, 536872395 = 1483 | PENDIN after); no program sets it, so it says nothing about a restore.
+        pendin = getattr(termios, "PENDIN", 0)
+        before[3], after = before[3] & ~pendin, termios.tcgetattr(slave)
+        after[3] &= ~pendin
         if after != before:  # which attributes, for a failure seen only on one system
             print("termios after %s differs (index, before, after): %r" % (
                 args, [(i, b, a) for i, (b, a) in enumerate(zip(before, after)) if b != a]))
