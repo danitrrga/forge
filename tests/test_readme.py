@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The claims of README.md and CLAUDE.md that a machine can check, checked against the engine itself:
+"""The claims of README.md and AGENTS.md that a machine can check, checked against the engine itself:
 
 - the Commands block of README.md names every `forge` subcommand (less the hook-only `session-start`) and no other;
 - every skill-bench subcommand README.md shows exists in scripts/bench/skill_bench.py;
@@ -341,7 +341,7 @@ def branch_controls():
 
 
 def main():
-    readme, claude_md = read("README.md"), read("CLAUDE.md")
+    readme, agents_md = read("README.md"), read("AGENTS.md")
     subs, bench, src = subcommands(), bench_subcommands(), engine_python()
     want("read the CLI's subcommands", len(subs) > 5, True)
     want("read skill_bench.py's subcommands", "validate" in bench, True)
@@ -349,8 +349,8 @@ def main():
     def exists(rel):
         return os.path.exists(os.path.join(FORGE, rel))
 
-    check(readme, claude_md, subs, bench, exists, src)
-    control_cases(readme, claude_md, subs, bench, exists, src)
+    check(readme, agents_md, subs, bench, exists, src)
+    control_cases(readme, agents_md, subs, bench, exists, src)
     newcomer_cases(readme)
     saved = failures[:]
     got = newcomer_cases(readme.replace("### Windows 11", "### Elsewhere"), "control: ")
@@ -364,8 +364,8 @@ def main():
     for f in failures:
         print("FAIL " + f)
     print("%d subcommand(s), %d path(s), %d constant(s) read; %d failure(s)"
-          % (len(subs), len(named_paths(readme) | named_paths(claude_md)),
-             len(named_constants(readme) | named_constants(claude_md)), len(failures)))
+          % (len(subs), len(named_paths(readme) | named_paths(agents_md)),
+             len(named_constants(readme) | named_constants(agents_md)), len(failures)))
     print("%d branch claim(s) read in README.md" % branch_claims_read)
     if failures:
         sys.exit(1)

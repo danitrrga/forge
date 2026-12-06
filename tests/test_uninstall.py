@@ -130,7 +130,7 @@ class World:
         sandbox.git(self.root, "commit", "-q", "-m", "world")
         write(os.path.join(self.app, ".claude", "skills", "x", "SKILL.md"), "---\nname: x\ndescription: stub\n---\n")
         write(os.path.join(self.app, ".gitignore"), "node_modules/\n")
-        write(os.path.join(self.app, "CLAUDE.md"), "# app\n")
+        write(os.path.join(self.app, "AGENTS.md"), "# app\n")
         sandbox.git(self.app, "init", "-q")
         # Things forge did not write and that must survive: ~/.claude.json's own keys, a settings.json.bak from
         # before the record, a skill link into another tree.
@@ -319,12 +319,11 @@ check("apply: ~/.claude.json keys forge never claimed are byte-identical",
       and sorted(cj) == sorted(cj_before), cj)
 check("apply: the .gitignore keeps the line that predates forge, alone", read(os.path.join(w.app, ".gitignore")) == "node_modules/\n",
       read(os.path.join(w.app, ".gitignore")))
-check("apply: CLAUDE.md is what it was before the pointer", read(os.path.join(w.app, "CLAUDE.md")) == "# app\n",
-      read(os.path.join(w.app, "CLAUDE.md")))
+check("apply: AGENTS.md is what it was before the pointer", read(os.path.join(w.app, "AGENTS.md")) == "# app\n",
+      read(os.path.join(w.app, "AGENTS.md")))
 gone = {"~/.claude/skills/toy-common": os.path.join(w.home, ".claude", "skills", "toy-common"),
         "~/.codex/skills/toy-common": os.path.join(w.home, ".codex", "skills", "toy-common"),
         "app/.agents/skills/x": os.path.join(w.app, ".agents", "skills", "x"),
-        "app/AGENTS.md": os.path.join(w.app, "AGENTS.md"),
         "app/.claude/AGENT-SYSTEM.md": os.path.join(w.app, ".claude", "AGENT-SYSTEM.md"),
         "app/.codex/config.toml": os.path.join(w.app, ".codex", "config.toml"),
         "~/.hindsight/coding-agent.json": os.path.join(w.home, ".hindsight", "coding-agent.json"),
@@ -360,7 +359,7 @@ def bang_lines(out, *words):
 # and `app --apply` deleted sub's settings.local.json and .codex/config.toml.
 w = World("nested")
 sub = os.path.join(w.app, "sub")
-write(os.path.join(sub, "CLAUDE.md"), "# sub\n")
+write(os.path.join(sub, "AGENTS.md"), "# sub\n")
 sandbox.git(sub, "init", "-q")
 write_json(os.path.join(w.root, "config", "projects", "sub.claude.json"), {
     "project": "sub", "project_path": sub, "servers": ["toy-echo"], "env": {"SUB_FLAG": "1"},
@@ -450,29 +449,37 @@ check("user hook that only starts like forge's row, no record: stays -- %s" % ro
 check("control: forge's own row goes with no record -- %s" % rows,
       not any(r != audit and "bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in rows), rows)
 
-# F6 and F8: the pointer block is forge's pair only when CLAUDE.md holds exactly one BEGIN and one END, BEGIN first;
+# F6 and F8: the pointer block is forge's pair only when AGENTS.md holds exactly one BEGIN and one END, BEGIN first;
 # otherwise the file is left and named. Red on 34c191b: A: 'IMPORTANT USER NOTE' deleted and the sentence cut;
 # B: the first pair removed, the second pair left unnamed.
 w = World("markers")
-md = os.path.join(w.app, "CLAUDE.md")
+md = os.path.join(w.app, "AGENTS.md")
 synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
-check("control: the synced CLAUDE.md holds forge's block", block.startswith(BEGIN_MARK) and block.endswith(END_MARK))
+check("control: the synced AGENTS.md holds forge's block", block.startswith(BEGIN_MARK) and block.endswith(END_MARK))
 quoted = "# app\n\nforge puts its block between %s markers.\n\nIMPORTANT USER NOTE: never commit the staging database.\n\n%s\n" % (BEGIN_MARK, block)
 write(md, quoted)
 code, out = w.forge("uninstall", "--apply")
-check("a stray BEGIN before forge's block: CLAUDE.md untouched and named -- %r" % read(md)[:120],
-      read(md) == quoted and bang_lines(out, "CLAUDE.md"), out)
+check("a stray BEGIN before forge's block: AGENTS.md untouched and named -- %r" % read(md)[:120],
+      read(md) == quoted and bang_lines(out, "AGENTS.md"), out)
 twice = "%s\n\nMY NOTES\n\n%s\n" % (block, block)
 write(md, twice)
 code, out = w.forge("uninstall", "--apply")
-check("a block pasted twice: CLAUDE.md untouched and named -- %r" % read(md)[:120], read(md) == twice and bang_lines(out, "CLAUDE.md"), out)
+check("a block pasted twice: AGENTS.md untouched and named -- %r" % read(md)[:120], read(md) == twice and bang_lines(out, "AGENTS.md"), out)
+
+# Unmigrated CLAUDE.md still holding forge's pointer block: uninstall removes it too and leaves the user's text.
+w = World("unmigrated-claude-md")
+cmd = os.path.join(w.app, "CLAUDE.md")
+write(cmd, "# unmigrated app\n\n%s\n" % block)
+code, out = w.forge("uninstall", "--apply")
+check("unmigrated CLAUDE.md: pointer block goes, user text stays -- %r" % read(cmd)[:120],
+      code == 0 and read(cmd) == "# unmigrated app\n", out)
 
 # A pointer block fenced by the old LIFEOS-SYSTEM-POINTER pair (written before the rename to FORGE-SYSTEM-POINTER) is
 # removed like the new one, the user's text kept; an old and a new block in one file is left and named.
-# Red before uninstall knew the old pair: the old block stayed in CLAUDE.md.
+# Red before uninstall knew the old pair: the old block stayed in the file.
 w = World("oldmarkers")
-md = os.path.join(w.app, "CLAUDE.md")
+md = os.path.join(w.app, "AGENTS.md")
 synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
 OLD_BEGIN, OLD_END = system_doc.OLD_BEGIN, system_doc.OLD_END
@@ -483,13 +490,13 @@ code, out = w.forge("uninstall", "--apply")
 check("old markers: the block goes, the user's text stays -- %r" % read(md)[:120],
       read(md) == "# app\n\nMY NOTES\n", out)
 w = World("oldmarkers-mixed")
-md = os.path.join(w.app, "CLAUDE.md")
+md = os.path.join(w.app, "AGENTS.md")
 synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
 mixed = "%s\n\nMY NOTES\n\n%s\n" % (block.replace(BEGIN_MARK, OLD_BEGIN).replace(END_MARK, OLD_END), block)
 write(md, mixed)
 code, out = w.forge("uninstall", "--apply")
-check("one old and one new block: CLAUDE.md untouched and named -- %r" % read(md)[:120], read(md) == mixed and bang_lines(out, "CLAUDE.md"), out)
+check("one old and one new block: AGENTS.md untouched and named -- %r" % read(md)[:120], read(md) == mixed and bang_lines(out, "AGENTS.md"), out)
 
 # F9: the canonical config/AGENT-SYSTEM.md is missing. Red on 34c191b: 'Traceback ... FileNotFoundError' in both runs.
 w = World("nodoc")

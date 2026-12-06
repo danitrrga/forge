@@ -98,7 +98,7 @@ def world(case):
         write(os.path.join(root, "config", "projects", "toy.claude.json"), json.dumps(prof))
         if case not in ("ui-no-design", "verdict-no-design"):   # the tool the generic paragraph names exists in this checkout; a stranger's has none
             write(os.path.join(root, "scripts", "design", "design.py"), "")
-    write(os.path.join(projects, "portal", "CLAUDE.md"), "# portal, owned by its repo\n")
+    write(os.path.join(projects, "portal", "AGENTS.md"), "# portal, owned by its repo\n")
     # Its own .gitignore covers the doc, so unfrozen it WOULD get a copy: the freeze check can fail.
     write(os.path.join(projects, "portal", ".gitignore"), ".claude/AGENT-SYSTEM.md\n")
     if case == "gitignore-symlink":
@@ -107,14 +107,14 @@ def world(case):
     elif case == "malformed":
         for name, text in BAD.items():
             write(os.path.join(root, "config", "projects", name), text)
-    elif case == "claude-symlink":
-        write(os.path.join(projects, "toy", "AGENTS.md"), "# my rules\n")
-        os.symlink("AGENTS.md", os.path.join(projects, "toy", "CLAUDE.md"))
-    elif case == "claude-hardlink":
-        write(os.path.join(projects, "toy", "AGENTS.md"), "# my rules\n")
-        os.link(os.path.join(projects, "toy", "AGENTS.md"), os.path.join(projects, "toy", "CLAUDE.md"))
+    elif case == "agents-symlink":
+        write(os.path.join(projects, "toy", "CLAUDE.md"), "# my rules\n")
+        os.symlink("CLAUDE.md", os.path.join(projects, "toy", "AGENTS.md"))
+    elif case == "agents-hardlink":
+        write(os.path.join(projects, "toy", "CLAUDE.md"), "# my rules\n")
+        os.link(os.path.join(projects, "toy", "CLAUDE.md"), os.path.join(projects, "toy", "AGENTS.md"))
     elif case in STRAY:
-        write(os.path.join(projects, "toy", "CLAUDE.md"), STRAY[case])
+        write(os.path.join(projects, "toy", "AGENTS.md"), STRAY[case])
     elif case == "refused":
         write(os.path.join(t, "other", "bin", "forge"), "")
         sandbox.installed_settings(home, os.path.join(t, "other"))
@@ -189,7 +189,8 @@ def main():
     toy = os.path.join(projects(t), "toy")
     gi = open(os.path.join(toy, ".gitignore")).read() if os.path.exists(os.path.join(toy, ".gitignore")) else ""
     if rc or not os.path.isfile(os.path.join(toy, DOC)) or ".claude/AGENT-SYSTEM.md" not in gi.splitlines() \
-            or not os.path.isfile(os.path.join(toy, "CLAUDE.md")):
+            or not os.path.isfile(os.path.join(toy, "AGENTS.md")) or os.path.islink(os.path.join(toy, "AGENTS.md")) \
+            or os.path.lexists(os.path.join(toy, "CLAUDE.md")):
         failures.append("plain project: exit %d, doc %s, .gitignore %r: %s"
                         % (rc, os.path.isfile(os.path.join(toy, DOC)), gi, tail(out)))
     if snapshot(os.path.join(projects(t), "portal")) != before:
@@ -225,52 +226,47 @@ def main():
         failures.append("malformed projects: exit %d and %d, %d '! could not read' line(s), good output unchanged %s, "
                         "doc %s: %s" % (rc, rc_apply, len(named), same, doc, tail(out + out_apply)))
 
-    # CLAUDE.md -> AGENTS.md: nothing is written through the link, and the dry-run says what the
-    # apply does. The doc copy and the .gitignore line do not depend on CLAUDE.md and still happen.
-    t = world("claude-symlink")
+    # AGENTS.md -> CLAUDE.md: nothing is written through the link, and the dry-run says what the
+    # apply does. The doc copy and the .gitignore line do not depend on AGENTS.md and still happen.
+    t = world("agents-symlink")
     toy = os.path.join(projects(t), "toy")
     _, dry = run(t)
     rc, out = run(t, "--apply")
     agents, claude = os.path.join(toy, "AGENTS.md"), os.path.join(toy, "CLAUDE.md")
-    link = os.readlink(claude) if os.path.islink(claude) else None
-    ok = (not rc and not os.path.islink(agents) and text(agents) == "# my rules\n" and link == "AGENTS.md"
+    link = os.readlink(agents) if os.path.islink(agents) else None
+    ok = (not rc and not os.path.islink(claude) and text(claude) == "# my rules\n" and link == "CLAUDE.md"
           and toy_line(t, dry) == toy_line(t, out) and os.path.isfile(os.path.join(toy, DOC))
-          and any("SKIP-claude-md(a symlink" in l for l in toy_line(t, out)))
+          and any("SKIP-agents-md(a symlink" in l for l in toy_line(t, out)))
     if not ok:
-        failures.append("CLAUDE.md -> AGENTS.md: AGENTS.md a link %s, text %r, CLAUDE.md -> %r, dry %r, apply %r"
-                        % (os.path.islink(agents), text(agents), link, " ".join(toy_line(t, dry)),
+        failures.append("AGENTS.md -> CLAUDE.md: CLAUDE.md a link %s, text %r, AGENTS.md -> %r, dry %r, apply %r"
+                        % (os.path.islink(claude), text(claude), link, " ".join(toy_line(t, dry)),
                            " ".join(toy_line(t, out))))
 
-    # Windows without Developer Mode (the toy's forge/sysutil.py made to refuse every link, as stock Windows 11 does with
-    # WinError 1314): the AGENTS.md link is not made, the project's line says so and names Developer Mode, the rest of the
-    # project is written and the run exits 0 (the dry-run of a fresh project has no CLAUDE.md to link to yet). Red before
-    # (lib.replace_symlink unguarded; the whole project was skipped): "no symlink privilege: exit 1, AGENTS.md False, ...
-    # apply '  ! toy  ERROR: Windows refused to make a symbolic link: forge needs Developer Mode. ... -- skipped, other
-    # projects unaffected |  | 0 change(s) applied.'".
+    # Windows without Developer Mode: AGENTS.md is now a real file (no symlink), so the project gets its
+    # real AGENTS.md and exits 0 even when can_symlink() is False.
     t = world("plain")
     with open(os.path.join(t, "forge", "forge", "sysutil.py"), "a", encoding="utf-8") as fh:
         fh.write("\n\ndef can_symlink():\n    return False\n\n\ndef symlink(target, link):\n    raise SymlinkError(DEV_MODE)\n")
     toy = os.path.join(projects(t), "toy")
     _, dry = run(t)
     rc, out = run(t, "--apply")
-    want_item = "SKIP-agents-md(not linked: turn on Developer Mode in Settings > System > For developers)"
-    if rc or os.path.lexists(os.path.join(toy, "AGENTS.md")) or not os.path.isfile(os.path.join(toy, "CLAUDE.md")) \
-            or not any(want_item in l for l in toy_line(t, out)):
+    if rc or not os.path.isfile(os.path.join(toy, "AGENTS.md")) or os.path.islink(os.path.join(toy, "AGENTS.md")) \
+            or os.path.lexists(os.path.join(toy, "CLAUDE.md")):
         failures.append("no symlink privilege: exit %d, AGENTS.md %s, dry %r, apply %r"
-                        % (rc, os.path.lexists(os.path.join(toy, "AGENTS.md")), " ".join(toy_line(t, dry)), tail(out)))
+                        % (rc, os.path.isfile(os.path.join(toy, "AGENTS.md")), " ".join(toy_line(t, dry)), tail(out)))
 
-    # The same file under two names without a symlink: a hard link. Writing CLAUDE.md through a
+    # The same file under two names without a symlink: a hard link. Writing AGENTS.md through a
     # temp file and a rename splits the pair; the SKIP keeps them one file.
-    t = world("claude-hardlink")
+    t = world("agents-hardlink")
     toy = os.path.join(projects(t), "toy")
     _, dry = run(t)
     rc, out = run(t, "--apply")
     agents, claude = os.path.join(toy, "AGENTS.md"), os.path.join(toy, "CLAUDE.md")
     one = os.path.samefile(agents, claude)
-    if rc or not one or text(agents) != "# my rules\n" or toy_line(t, dry) != toy_line(t, out) \
-            or not any("SKIP-claude-md(the same file as AGENTS.md)" in l for l in toy_line(t, out)):
-        failures.append("hard-linked CLAUDE.md: text %r, one inode %s, dry %r, apply %r"
-                        % (text(agents), one, " ".join(toy_line(t, dry)), " ".join(toy_line(t, out))))
+    if rc or not one or text(claude) != "# my rules\n" or toy_line(t, dry) != toy_line(t, out) \
+            or not any("SKIP-agents-md(the same file as CLAUDE.md)" in l for l in toy_line(t, out)):
+        failures.append("hard-linked AGENTS.md: text %r, one inode %s, dry %r, apply %r"
+                        % (text(claude), one, " ".join(toy_line(t, dry)), " ".join(toy_line(t, out))))
 
     # A doc copy that differs from the wanted text only in its bytes is rewritten: CRLF line ends
     # (read in text mode they compared equal), and a stray non-UTF-8 byte (the read raised).
@@ -309,18 +305,18 @@ def main():
     # The control: one complete pair around the user's text is still replaced in place, the text outside kept.
     for case in sorted(STRAY):
         t = world(case)
-        toy = os.path.join(projects(t), "toy", "CLAUDE.md")
+        toy = os.path.join(projects(t), "toy", "AGENTS.md")
         _, dry = run(t)
         run(t, "--apply")
         rc, out = run(t, "--apply")
         got = text(toy)
-        named = [l for l in out.splitlines() if l.startswith("  !") and "CLAUDE.md" in l]
-        dry_says = any(l.startswith("  !") and "CLAUDE.md" in l for l in dry.splitlines())
+        named = [l for l in out.splitlines() if l.startswith("  !") and "AGENTS.md" in l]
+        dry_says = any(l.startswith("  !") and "AGENTS.md" in l for l in dry.splitlines())
         if got != STRAY[case] or not named or not rc or not dry_says:
-            failures.append("%s: file unchanged after 2 --apply %s, '  ! ' line naming CLAUDE.md %s, exit %d, "
+            failures.append("%s: file unchanged after 2 --apply %s, '  ! ' line naming AGENTS.md %s, exit %d, "
                             "dry-run says it %s, got %r" % (case, got == STRAY[case], bool(named), rc, dry_says, got))
     t = world("plain")
-    toy = os.path.join(projects(t), "toy", "CLAUDE.md")
+    toy = os.path.join(projects(t), "toy", "AGENTS.md")
     run(t, "--apply")
     block = text(toy)
     write(toy, "# mine\n\n" + block.replace("Shared agent-config system", "Old title") + "\n" + NOTE)
@@ -337,7 +333,7 @@ def main():
     _src = open(os.path.join(sandbox.FORGE, "forge", "system_doc.py"), encoding="utf-8").read()
     OLD_B, OLD_E = (re.search(r'^%s = "(.*)"$' % n, _src, re.M).group(1) for n in ("OLD_BEGIN", "OLD_END"))
     t = world("plain")
-    toy = os.path.join(projects(t), "toy", "CLAUDE.md")
+    toy = os.path.join(projects(t), "toy", "AGENTS.md")
     run(t, "--apply")
     block = text(toy)
     old_block = block.replace(BEGIN, OLD_B).replace(END_LINE, OLD_E).replace("Shared agent-config system", "Old title")
@@ -354,17 +350,10 @@ def main():
     mixed = "# mine\n\n" + old_block + "\n" + NOTE + "\n" + block
     write(toy, mixed)
     rc, out = run(t, "--apply")
-    named = [l for l in out.splitlines() if l.startswith("  !") and "CLAUDE.md" in l]
+    named = [l for l in out.splitlines() if l.startswith("  !") and "AGENTS.md" in l]
     if text(toy) != mixed or not named or not rc:
-        failures.append("one old and one new block: file unchanged %s, '  ! ' line naming CLAUDE.md %s, exit %d"
+        failures.append("one old and one new block: file unchanged %s, '  ! ' line naming AGENTS.md %s, exit %d"
                         % (text(toy) == mixed, bool(named), rc))
-    t = world("plain")
-    toy = os.path.join(projects(t), "toy", "AGENTS.md")
-    write(toy, "%s\nold copy\n%s\n" % (OLD_B, OLD_E))
-    write(os.path.join(projects(t), "toy", "CLAUDE.md"), "# mine\n")
-    rc, out = run(t, "--apply")
-    if rc or not os.path.islink(toy):
-        failures.append("an AGENTS.md holding the old pair is forge-owned and becomes the link: exit %d, link %s" % (rc, os.path.islink(toy)))
 
     # A UI project's pointer also says where a visual choice goes: on a verdict page, never in chat. Only when the
     # checkout has the tool (scripts/design/design.py); a plain project and a UI project without the tool get no paragraph.
@@ -372,16 +361,13 @@ def main():
     for case, want_para in (("ui", True), ("ui-no-design", False), ("no-ui-with-design", False), ("plain", False)):
         t = world(case)
         rc, out = run(t, "--apply")
-        got = text(os.path.join(projects(t), "toy", "CLAUDE.md")) or ""
+        got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
         has = "verdict page" in got and ("%s/forge/scripts/design/design.py verdict" % t).replace("\\", "/") in got
         if rc or has != want_para or (want_para and not got.count("verdict page") == 1):
             failures.append("%s project: verdict-page paragraph present %s (want %s), exit %d, block %r"
                             % (case, has, want_para, rc, got[-300:]))
         if want_para and (any(w in got for w in ("--serve", "verdict wait", "verdict reply")) or "`Copy answers`" not in got):
             failures.append("ui project: the paragraph names a live-server verb or not the pasted answers: %r" % got[-500:])
-        agents = os.path.join(projects(t), "toy", "AGENTS.md")
-        if want_para and text(agents) != got:
-            failures.append("ui project: AGENTS.md does not read the same paragraph as CLAUDE.md")
 
     # A project's own `verdict_command` replaces the generic paragraph, and needs nothing from this checkout.
     # Red on the unchanged code (messages in the PR): the "verdict" cases wrote the generic paragraph naming design.py and not the
@@ -399,33 +385,31 @@ def main():
            "use it, not forge's `design.py verdict`; this file describes how it is used. End your message with the `xdg-open` line it prints.\n")
     t = world("ui")   # no verdict_command: the old paragraph, byte for byte
     run(t, "--apply")
-    got = text(os.path.join(projects(t), "toy", "CLAUDE.md")) or ""
+    got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
     old = (generic % {"t": t}).replace("\\", "/")
     if not got.endswith(old + END_LINE + "\n"):
         failures.append("ui, no verdict_command: the paragraph is not the old one byte for byte: %r" % got[-700:])
     for case in ("verdict", "verdict-no-design"):
         t = world(case)
         rc, out = run(t, "--apply")
-        got = text(os.path.join(projects(t), "toy", "CLAUDE.md")) or ""
+        got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
         if rc or not got.endswith(own + END_LINE + "\n") or got.count("verdict page") != 1:
             failures.append("%s: ui + verdict_command: exit %d, the block does not end with the project's own paragraph: %r"
                             % (case, rc, got[-700:]))
         if "scripts/design" in got or "forge/" in got.split("## Shared agent-config system")[-1].split("**A UI change")[-1]:
             failures.append("%s: the project's own paragraph names a forge path: %r" % (case, got[-700:]))
-        if text(os.path.join(projects(t), "toy", "AGENTS.md")) != got:
-            failures.append("%s: AGENTS.md does not read the same block as CLAUDE.md" % case)
         rc, out = run(t, "--apply")
         if rc or "0 change(s) applied." not in out:
             failures.append("%s: a second --apply is not a no-op: exit %d, %s" % (case, rc, tail(out)))
     t = world("no-ui-verdict")   # the paragraph is for ui projects only
     rc, out = run(t, "--apply")
-    got = text(os.path.join(projects(t), "toy", "CLAUDE.md")) or ""
+    got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
     if rc or "A UI change" in got:
         failures.append("verdict_command without ui: exit %d, a paragraph was written: %r" % (rc, got[-500:]))
     # A block holding the generic paragraph is replaced in place once the project gains the field, then stable.
     t = world("ui")
     run(t, "--apply")
-    toy_md = os.path.join(projects(t), "toy", "CLAUDE.md")
+    toy_md = os.path.join(projects(t), "toy", "AGENTS.md")
     write(toy_md, "# mine\n\n" + (text(toy_md) or "") + "\n" + NOTE)
     generic_block = text(toy_md)
     old = (generic % {"t": t}).replace("\\", "/")
@@ -443,9 +427,9 @@ def main():
                       ("verdict-bad-empty", "verdict_command is empty"), ("verdict-bad-blank", "verdict_command is empty")):
         t = world(case)
         rc, out = run(t, "--apply")
-        got = text(os.path.join(projects(t), "toy", "CLAUDE.md"))
+        got = text(os.path.join(projects(t), "toy", "AGENTS.md"))
         if why not in out or "Traceback" in out or not rc or got is not None:
-            failures.append("%s: want '%s', exit 1, no traceback, no CLAUDE.md for that project: exit %d, CLAUDE.md %r, %s"
+            failures.append("%s: want '%s', exit 1, no traceback, no AGENTS.md for that project: exit %d, AGENTS.md %r, %s"
                             % (case, why, rc, got and got[-200:], tail(out)))
 
     failures += RULE

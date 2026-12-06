@@ -396,22 +396,23 @@ def _project_files(run, pp):
                 run.say("   %s -> %s" % (lib.short(copy), run.verb("remove")))
             else:
                 run.say("  ! %s is not the copy forge writes, left in place" % lib.short(copy))
-    md = os.path.join(pp, "CLAUDE.md")
-    try:
-        text = None if os.path.islink(md) else run.text(md)
-    except lib.Unreadable:
-        text = None
-    if text is not None and system_doc.has_marker(text):
-        n += 1
-        if system_doc.marker_error(text):  # forge writes exactly one pair
-            run.say("  ! %s: the markers are not one BEGIN then one END, left in place" % lib.short(md))
-        else:
-            b, e = system_doc.block_span(text)[:2]
-            head, tail = text[:b].rstrip("\n"), text[e:].lstrip("\n")
-            new = head + ("\n\n" if head and tail else "\n" if head else "") + tail
-            run.set_text(md, new)
-            run.say("   %s -> %s the pointer block%s" % (lib.short(md), run.verb("remove"),
-                                                       "; the file is left empty and goes" if not new.strip() else ""))
+    for fname in ("AGENTS.md", "CLAUDE.md"):
+        md = os.path.join(pp, fname)
+        try:
+            text = None if os.path.islink(md) else run.text(md)
+        except lib.Unreadable:
+            text = None
+        if text is not None and system_doc.has_marker(text):
+            n += 1
+            if system_doc.marker_error(text):  # forge writes exactly one pair
+                run.say("  ! %s: the markers are not one BEGIN then one END, left in place" % lib.short(md))
+            else:
+                b, e = system_doc.block_span(text)[:2]
+                head, tail = text[:b].rstrip("\n"), text[e:].lstrip("\n")
+                new = head + ("\n\n" if head and tail else "\n" if head else "") + tail
+                run.set_text(md, new)
+                run.say("   %s -> %s the pointer block%s" % (lib.short(md), run.verb("remove"),
+                                                           "; the file is left empty and goes" if not new.strip() else ""))
     return n
 
 
