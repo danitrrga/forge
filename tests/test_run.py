@@ -71,6 +71,10 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
+    print("NOT RUN, NOT ARMED: forge run (profiles) is Linux-only until phase 11: its fakes are POSIX scripts and it needs prctl")
+    sys.exit(77)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))

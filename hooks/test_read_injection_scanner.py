@@ -75,7 +75,7 @@ CASES = [
 
 def run(resp):
     payload = json.dumps({"tool_name": "Read", "tool_input": {"file_path": FILE}, "tool_response": resp})
-    r = subprocess.run(["node", HOOK], input=payload, capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", HOOK], input=payload, capture_output=True, text=True, encoding="utf-8", timeout=30)
     return r.returncode, r.stdout
 
 
@@ -94,7 +94,7 @@ def main():
             fails.append(f"{name}: hook exited {rc}, it is advisory and must always exit 0")
 
     # The companion JS suite against this hook: prints "N FAILED:" and exits 1 when any case fails.
-    r = subprocess.run(["node", JS_SUITE], capture_output=True, text=True, timeout=120,
+    r = subprocess.run(["node", JS_SUITE], capture_output=True, text=True, encoding="utf-8", timeout=120,
                        env={**os.environ, "SCANNER_UNDER_TEST": HOOK})
     if r.returncode != 0 or "all pass" not in r.stdout:
         tail = (r.stdout + r.stderr).splitlines()[-30:]

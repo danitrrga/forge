@@ -15,6 +15,10 @@ import os
 import subprocess
 import sys
 
+if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
+    print("NOT RUN, NOT ARMED: skill-bench is Linux-only until phase 11 (its fakes are POSIX scripts and it runs under a Linux sandbox)")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 

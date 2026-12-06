@@ -51,6 +51,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
 TOY = sandbox.mkdtemp("fwdeny-test-")
@@ -58,10 +59,8 @@ HOME = os.path.join(TOY, "home")
 BIN = os.path.join(TOY, "bin")
 os.makedirs(HOME)
 os.makedirs(BIN)
-for tool in ("python3", "git"):  # order 10: only the fake directory on PATH
-    os.symlink(shutil.which(tool), os.path.join(BIN, tool))
 sandbox.set_home(HOME)
-os.environ["PATH"] = BIN
+os.environ["PATH"] = fakebin.path_with(BIN)  # order 10: only the fake directory on PATH
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -135,6 +134,12 @@ def toy_root(entries=("hooks/guard.py", "skills/x/SKILL.md", "plugins/toy/probe.
     return root
 
 
+def posix_form(path):
+    """`path` as the rule form spells it, by hand: itself on POSIX, `/c/rest` for `C:\rest` on Windows (docs/harness-facts.md)."""
+    path = path.replace("\\", "/")
+    return "/%s%s" % (path[0].lower(), path[2:]) if os.name == "nt" else path
+
+
 def rules_for(root, skip=("plugins", "design")):
     """The rules the unit means for `root`, written out by hand (never by the code under test): per tracked top-level entry but the skipped
     ones, an Edit rule (it covers Write too), `//` and the absolute path; a directory ends in `/**`."""
@@ -143,13 +148,14 @@ def rules_for(root, skip=("plugins", "design")):
         if e in skip:
             continue
         tail = "/**" if TRACKED[root][e] else ""
-        out += ["%s(/%s/%s%s)" % (t, root, e, tail) for t in ("Edit",)]
+        out += ["%s(/%s/%s%s)" % (t, posix_form(root), e, tail) for t in ("Edit",)]
     return out
 
 
 def denied(rule_list, path):
     """The rules of `rule_list` that deny writing `path`: the measured semantics of `Tool(//abs/dir/**)` and `Tool(//abs/file)`."""
     hit = []
+    path = posix_form(path)
     for r in rule_list:
         if not r.startswith(("Edit(//", "Write(//")):
             continue
@@ -283,7 +289,7 @@ forge_json()
 ROOT1 = toy_root()
 WANT1 = rules_for(ROOT1)
 check("fixture: the hand-written expectation is 8 rules (5 tracked entries but plugins and design, plus the untracked .git, credentials and data, Edit only) -- %d" % len(WANT1),
-      len(WANT1) == 8 and "Edit(/%s/credentials/**)" % ROOT1 in WANT1 and not any(r.startswith("Write(") for r in WANT1), WANT1)
+      len(WANT1) == 8 and "Edit(/%s/credentials/**)" % posix_form(ROOT1) in WANT1 and not any(r.startswith("Write(") for r in WANT1), WANT1)
 check("fixture: logs/ is on disk, untracked", os.path.isdir(os.path.join(ROOT1, "logs")) and "logs" not in TRACKED[ROOT1], TRACKED[ROOT1])
 pp = project()
 w = World()
@@ -319,7 +325,7 @@ os.makedirs(os.path.join(ROOT1, ".playwright-mcp"))
 before = raw(slp(pp))
 code, out = w.run(root=ROOT1)
 check("always-denied: credentials/ and .git/ have rules, untracked as they are -- %s" % [r for r in deny_of(pp) or [] if "credentials" in r or "/.git/" in r],
-      all(r in (deny_of(pp) or []) for r in ("Edit(/%s/credentials/**)" % ROOT1, "Edit(/%s/.git/**)" % ROOT1)), deny_of(pp))
+      all(r in (deny_of(pp) or []) for r in ("Edit(/%s/credentials/**)" % posix_form(ROOT1), "Edit(/%s/.git/**)" % posix_form(ROOT1))), deny_of(pp))
 check("no Write rule is generated: Claude Code 2.1.308 warns `Write(...) never matches` on each, Edit covers Write -- %s" % [r for r in deny_of(pp) or [] if r.startswith("Write(")][:2],
       not any(r.startswith("Write(") for r in deny_of(pp) or []), deny_of(pp))
 check("always-denied: a file under credentials/ and under .git/ is denied", bool(denied(deny_of(pp) or [], os.path.join(ROOT1, "credentials/secrets.json")))
@@ -328,7 +334,7 @@ check("untracked entry: no rule for logs/ or .playwright-mcp/ -- %s" % [r for r 
       not any("/logs" in r or "playwright" in r for r in deny_of(pp) or []) and raw(slp(pp)) == before and not plus_deny(out), (deny_of(pp), out))
 check("control: the matcher sees a file outside the checkout as not denied", not denied(deny_of(pp) or [], os.path.join(pp, "src", "a.py")), deny_of(pp))
 check("control: the matcher denies a file the whole-checkout rule covers (it can fail)",
-      bool(denied(["Edit(/%s/**)" % ROOT1], os.path.join(ROOT1, "plugins/toy/probe.txt"))), "")
+      bool(denied(["Edit(/%s/**)" % posix_form(ROOT1)], os.path.join(ROOT1, "plugins/toy/probe.txt"))), "")
 
 # the rule is not a fixed path: another root, other rules, none naming the first; and never this checkout's own path.
 ROOT2 = toy_root(("docs/a.md", "plugins/p/q.txt", "Makefile"), data=("config/c.json", "docs/b.md"), untracked=("data/mem.db", "logs/x"))
@@ -342,9 +348,9 @@ finally:
     os.chdir(here)
 WANT2 = rules_for(ROOT2)
 check("data history: its top-level entries are covered too (config/, and docs/ once) -- %s" % WANT2,
-      "Edit(/%s/config/**)" % ROOT2 in WANT2 and sum(r.startswith("Edit(") and "/docs/" in r for r in WANT2) == 1, WANT2)
+      "Edit(/%s/config/**)" % posix_form(ROOT2) in WANT2 and sum(r.startswith("Edit(") and "/docs/" in r for r in WANT2) == 1, WANT2)
 check("always-denied: data/ and .forge-data.git/ have rules, logs/ none -- %s" % WANT2,
-      all("Edit(/%s/%s/**)" % (ROOT2, n) in WANT2 for n in ("data", ".forge-data.git", ".git")) and not any("/logs" in r for r in WANT2), WANT2)
+      all("Edit(/%s/%s/**)" % (posix_form(ROOT2), n) in WANT2 for n in ("data", ".forge-data.git", ".git")) and not any("/logs" in r for r in WANT2), WANT2)
 check("forge path hard-coded -- %s" % deny_of(pp), deny_of(pp) == WANT2 and not any(ROOT1 in r for r in deny_of(pp) or []), deny_of(pp))
 check("forge path hard-coded: no rule names the real checkout -- %s" % [r for r in deny_of(pp) or [] if REAL_ROOT in r],
       not any(REAL_ROOT in r for r in deny_of(pp) or []), deny_of(pp))
@@ -423,8 +429,8 @@ check("no history: the file is left as it was -- %s" % deny_of(ppm), set(WANT1) 
 # only exempt entries tracked: the always-denied `.git` is all there is to deny
 ROOTP = toy_root(("plugins/a/b.txt", "design/x.md"), untracked=())
 code, out = wm.run(root=ROOTP)
-check("only exempt entries tracked: just the rules of .git and data -- %s" % [r for r in deny_of(ppm) or [] if ROOTP in r],
-      [r for r in deny_of(ppm) or [] if ROOTP in r] == rules_for(ROOTP) == ["Edit(/%s/.git/**)" % ROOTP, "Edit(/%s/data/**)" % ROOTP], (deny_of(ppm), out))
+check("only exempt entries tracked: just the rules of .git and data -- %s" % [r for r in deny_of(ppm) or [] if posix_form(ROOTP) in r],
+      [r for r in deny_of(ppm) or [] if posix_form(ROOTP) in r] == rules_for(ROOTP) == ["Edit(/%s/.git/**)" % posix_form(ROOTP), "Edit(/%s/data/**)" % posix_form(ROOTP)], (deny_of(ppm), out))
 
 # ------------------------------------------------------------------------------------------ 4. beside the framework step
 sandbox_cfg = World()
@@ -444,9 +450,7 @@ with open(fwpath, "w") as f:
     json.dump(fwdoc, f)
 lib.SETTINGS = fwpath
 lib.settings.cache_clear()
-with open(os.path.join(BIN, "claude"), "w") as f:
-    f.write("#!%s\nimport sys\nsys.exit(0)\n" % sys.executable)
-os.chmod(os.path.join(BIN, "claude"), 0o755)
+fakebin.script(BIN, "claude", "import sys\nsys.exit(0)\n")
 with open(os.path.join(sandbox_cfg.cfg, "framework-permissions.json"), "w") as f:
     json.dump({"schema": 1, "allow": [{"rule": "Bash(fwx linear comment:*)", "roles": ["orchestrator"], "why": "t", "measured": "t"}]}, f)
 sandbox_cfg.put(project_file(ppf2, "fwapp", framework=True, checks=["make test"], permissions={"additionalDirectories": ["/design/one"]}))
@@ -485,7 +489,7 @@ finally:
 check("idempotent: the first apply made data/ in the checkout (the control: this is what moved the rules) -- %s" % os.listdir(ROOT5),
       os.path.isdir(os.path.join(ROOT5, "data", "memory-lite", "memapp5")), os.listdir(ROOT5))
 check("idempotent: data/ is denied from the first apply -- %s" % first_deny,
-      "Edit(/%s/data/**)" % ROOT5 in (first_deny or []), first_deny)
+      "Edit(/%s/data/**)" % posix_form(ROOT5) in (first_deny or []), first_deny)
 check("second apply: byte-identical and no `+ deny` -- %s" % plus_deny(out2),
       code == 0 and code2 == 0 and raw(slp(pp5a)) == first and not plus_deny(out2) and claims_of(pp5a) == first_owned, (out, out2))
 

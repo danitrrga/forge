@@ -37,6 +37,10 @@ import subprocess
 import sys
 import time
 
+if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
+    print("NOT RUN, NOT ARMED: the consent window is a Linux-only tool: its launcher and gum fakes are POSIX scripts")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
