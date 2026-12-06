@@ -54,6 +54,10 @@ import subprocess
 import sys
 import types
 
+if os.name == "nt":  # before any case: they check POSIX modes (0o600, mode 000), symbolic links and flock directly
+    print("NOT RUN, NOT ARMED: these cases check POSIX modes, symbolic links and flock directly (os.geteuid, os.symlink, fcntl); it did not run on Windows")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import cli, lib  # noqa: E402
@@ -912,8 +916,9 @@ def cli_test_cases(tmp):
         # A child of forge test runs at the lowest CPU priority and, where ionice exists, in the idle I/O
         # class, so a dictation tool on the same machine keeps its cores (measured: voxtype's voice
         # detector 0.3 s -> 50+ s while forge test ran). Under a parent already at nice 19 this proves nothing.
+        # `>= 19`: a parent already niced makes `nice -n 19` add past 19, and macOS caps at 20 where Linux caps at 19.
         lib.ROOT = toy("prio", ["test_nice.py", "test_ionice.py"])
-        for name, code in (("test_nice.py", "import os, sys\nsys.exit(0 if os.nice(0) == 19 else 1)\n"),
+        for name, code in (("test_nice.py", "import os, sys\nsys.exit(0 if os.nice(0) >= 19 else 1)\n"),
                            ("test_ionice.py", "import os, shutil, subprocess, sys\n"
                             "w = shutil.which('ionice')\n"
                             "sys.exit(0 if not w or 'idle' in subprocess.run([w, '-p', str(os.getpid())], "
