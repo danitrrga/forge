@@ -813,7 +813,8 @@ def exclude_site(ppath, entry):
     prefix = _git_out(ppath, "rev-parse", "--show-prefix")
     if not common or prefix is None:
         return None
-    return os.path.join(common, "info", "exclude"), "/" + prefix + entry
+    # normpath: git prints a Windows path with `/`, and the file is claimed (owned.json) under the one spelling the OS uses
+    return os.path.normpath(os.path.join(common, "info", "exclude")), "/" + prefix + entry
 
 
 def _exclude_entry(apply, ppath, entry):

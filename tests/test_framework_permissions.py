@@ -45,6 +45,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
 TOY = sandbox.mkdtemp("fwperm-test-")
@@ -52,10 +53,8 @@ HOME = os.path.join(TOY, "home")
 BIN = os.path.join(TOY, "bin")
 os.makedirs(HOME)
 os.makedirs(BIN)
-for tool in ("python3", "git"):  # order 10: only the fake directory on PATH
-    os.symlink(shutil.which(tool), os.path.join(BIN, tool))
 sandbox.set_home(HOME)
-os.environ["PATH"] = BIN
+os.environ["PATH"] = fakebin.path_with(BIN)  # order 10: only the fake directory on PATH
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -228,9 +227,7 @@ LIST = {"_doc": "toy", "schema": 1,
 
 # A fake `claude` that does nothing and exits 0: the marketplace registration the framework step runs on --apply (the
 # real one is unreachable, PATH being this directory alone), so no `!` line comes from it.
-with open(os.path.join(BIN, "claude"), "w") as f:
-    f.write("#!%s\nimport sys\nsys.exit(0)\n" % sys.executable)
-os.chmod(os.path.join(BIN, "claude"), 0o755)
+fakebin.script(BIN, "claude", "import sys\nsys.exit(0)\n")
 forge_json()
 plugin_dir()
 

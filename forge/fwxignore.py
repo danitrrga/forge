@@ -67,6 +67,7 @@ same project path and the same `project` are one project to the ownership record
 import collections
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -87,6 +88,16 @@ Layout = collections.namedtuple("Layout", "at chain exclude below glob gpath")
 # file, the generated file, something inside a worktree.
 SAMPLES = ((".fwx/x/y.md", False), (".fwx/audit.tsv", False), (".claude/%s.json", True), (".claude/worktrees/x", True))
 BELOW = (".fwx/.gitignore", ".claude/.gitignore", ".claude/worktrees/.gitignore")  # the project's .gitignore files the samples walk through
+_RULE = re.compile(r"^(.*?):(\d+):(.*)$", re.S)
+
+
+def _rule_parts(rule):
+    """(source, line, pattern) of a `source:line:pattern` rule, or None. The first `:digits:` ends the source, so the colon after a
+    Windows drive letter does not."""
+    m = _RULE.match(rule)
+    return m.groups() if m else None
+
+
 GLOBAL = "global ignore "  # a rule from the global ignore file starts so (_outcome rewrites its source)
 _SCRATCH_VARS = dict(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
@@ -107,7 +118,7 @@ def _probe(cwd, plugin, env, cfg=()):
             return None
         rule = r.stdout.split("\t")[0].strip() if r.stdout.strip() else "no rule"
         # With -v, a path matched by a negation (`!pattern`) exits 0 too, but it is not ignored.
-        got = r.returncode == 0 and not rule.split(":", 2)[-1].startswith("!")
+        got = r.returncode == 0 and not (_rule_parts(rule) or ("", "", rule))[2].startswith("!")
         if got != want:
             wrong.append(Wrong(rel, want, rule))
     return wrong
@@ -245,7 +256,8 @@ def _outcome(lay, plugin):
             _put(os.path.join(top, ".git", "info", "exclude"), lay.exclude)
             for rel, body in lay.below.items():
                 _put(os.path.join(proj, rel), body)
-            gscratch = os.path.join(top, ".git", "forge-global-ignore")
+            # forward slashes: git prints a backslash path C-quoted and doubled (check-ignore -v), which would not match the rule prefix below
+            gscratch = os.path.join(top, ".git", "forge-global-ignore").replace(os.sep, "/")
             _put(gscratch, lay.glob if lay.glob is not None else b"")
             wrong = _probe(proj, plugin, env, ["-c", "core.excludesFile=" + gscratch])
             if wrong:
@@ -309,7 +321,7 @@ def advice(wrong, repo_owned):
         out.append(_fix(repo_owned) + OWN_WAY_OUT)
     if theirs:
         out.append("%s is this machine's own setting (a global ignore file): no block in the project changes it, and another "
-                   "clone has its own" % theirs[0].rule.split(":", 1)[0][len(GLOBAL):])
+                   "clone has its own" % (_rule_parts(theirs[0].rule) or (theirs[0].rule,))[0][len(GLOBAL):])
     return "; and ".join(out)
 
 
