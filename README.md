@@ -149,6 +149,8 @@ python3 bin/forge test fwx                      # fwx's own suite, a group of fo
 
 ## Quickstart
 
+### Linux and macOS
+
 ```sh
 git clone https://github.com/danitrrga/forge ~/forge
 cd ~/forge
@@ -161,6 +163,50 @@ python3 bin/forge sync --apply --all    # write it
 ```
 
 To type `forge` instead, link it onto your PATH: `ln -s ~/forge/bin/forge ~/.local/bin/forge`.
+
+### Windows 11
+
+1. Turn on Developer Mode first: Settings > System > For developers > Developer Mode. forge links skills with symbolic links,
+   which Windows refuses without it; `forge init` and `forge doctor` fail and say so until it is on. Nothing else needs an admin.
+2. Install Python 3.11 or newer from python.org, Git for Windows (its Bash is what Claude Code runs commands in) and Claude Code.
+3. In a terminal (cmd or PowerShell), `bin\forge.cmd` runs forge through `python` or the `py` launcher:
+
+```bat
+git clone https://github.com/danitrrga/forge %USERPROFILE%\forge
+cd %USERPROFILE%\forge
+bin\forge.cmd init
+bin\forge.cmd new %USERPROFILE%\code\myproject
+bin\forge.cmd doctor
+```
+
+On Windows forge writes Claude Code's hooks in exec form (the Python that runs forge, no shell), renders its deny rules in the form
+Windows' Claude Code honours, denies Claude Code's PowerShell tool in every project it manages (Claude uses Git Bash, whose commands
+the guard reads) and keeps secret files private to your account. Hindsight memory, profiles, the consent window and the toolchain
+stay Linux-only for now, and `forge doctor` says so. What each harness gets is in `docs/harness-support.md`.
+
+### Your first skill and server
+
+A skill is a folder in the checkout's `skills/` with a `SKILL.md`; forge links it where Claude Code finds it:
+
+```sh
+mkdir -p skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > skills/hello/SKILL.md
+python3 bin/forge skills --apply        # links skills/hello into ~/.claude/skills (Windows: bin\forge.cmd skills --apply)
+```
+
+A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
+`servers` of a project's file `config/projects/NAME.claude.json`; then `python3 bin/forge sync --apply NAME` writes it for that
+project, and `forge doctor NAME` checks it.
+
+### Updating forge
+
+```sh
+cd ~/forge && git pull                  # Windows: cd %USERPROFILE%\forge && git pull
+python3 bin/forge skills --apply        # Windows: bin\forge.cmd skills --apply
+python3 bin/forge sync --apply --all    # Windows: bin\forge.cmd sync --apply --all
+python3 bin/forge doctor
+```
+
+Your data (`config/`, `skills/`, `credentials/`) is ignored by the engine's git, so a pull never touches it.
 
 `forge init` checks python, git, `claude`, `pnpm` and `codex`, one line each. It asks at most one question,
 and only for a tool it found: manage Codex's config too. `--yes` takes every detected default,
@@ -387,7 +433,7 @@ ignore goes to the engine history, every other path to your data history when yo
 
 ## Requirements
 
-- Linux.
+- Linux, macOS, or Windows 11 with Developer Mode on.
 - Python 3.11 or newer, git, and Claude Code (`claude`).
 - Optional: `codex` for the Codex integration, `node` for the Hindsight hooks.
 

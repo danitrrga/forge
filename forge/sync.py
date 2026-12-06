@@ -42,7 +42,7 @@ import os
 import subprocess
 import sys
 
-from forge import framework, hooks, lib, marketplace, mcp, memory, skills, sysutil
+from forge import adapters, framework, hooks, lib, marketplace, mcp, memory, skills, sysutil
 
 CFG = os.path.join(lib.ROOT, "config")
 
@@ -129,6 +129,17 @@ def with_forge_deny(prof, rules):
     return dict(prof, permissions=cur)
 
 
+# Tools denied natively in every managed project on Windows: Claude Code's PowerShell tool, so Claude uses Bash from Git for Windows,
+# whose commands the guard reads (the owner's decision in phase 10: PowerShell is not parsed form by form). Measured on native
+# Windows with Claude Code 2.1.335 (docs/harness-facts.md): with `PowerShell` in permissions.deny the session has no PowerShell tool.
+WINDOWS_TOOL_DENY = ("PowerShell",)
+
+
+def tool_deny(windows=None):
+    """The tool rules settings_inputs adds to a project's deny list: WINDOWS_TOOL_DENY on Windows (`windows` None is this host)."""
+    return list(WINDOWS_TOOL_DENY) if (sysutil.WINDOWS if windows is None else windows) else []
+
+
 # What skills.write_settings_local is handed for one project (its `prof`, `project_hooks` and `framework` arguments),
 # with the framework's plan and permissions step and the `deny` rules on forge, whose lines the generator prints after the file.
 Inputs = collections.namedtuple("Inputs", "prof hooks framework fw fp denied")
@@ -157,8 +168,10 @@ def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
     denied, deny_error = forge_deny(name, prof)
     if deny_error:
         return deny_error + "\n"
-    return Inputs(with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp), sel, registry),
-                                  denied),
+    return Inputs(with_forge_deny(with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp),
+                                                                        sel, registry), denied),
+                                  # a project folder that is not there gets nothing, as in forge_deny
+                                  tool_deny() if os.path.isdir(prof.get("project_path") or "") else []),
                   hooks.project_hooks(prof), fw if fw.on else None, fw, fp, denied)
 
 
@@ -273,17 +286,18 @@ def _run(argv, rule):
     print("registry servers: %d | secrets: %d | projects: %d\n" % (len(registry), len(secrets), len(projects)))
     hindsight_errors = []
 
-    # The run's inputs, in the order their lines print: ~/.claude.json (its chmod line), the
-    # relocations, every project, then the relocations applied (their skipped and moved lines).
-    cj = mcp.ClaudeJson.open(ctx)
-    # Relocated repositories need an explicit migration because unrelated Claude project keys
-    # are intentionally preserved. This is canonical/configured here rather than hand-editing
-    # the generated ~/.claude.json.
-    relocations = load_relocations(CFG)
-    # Each project is read once, here, for the relocation scope and for the loop below. Keyed and
-    # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`.
-    loaded = {pf: lib.read_json(pf) for pf in sorted(projects)}
-    cj.relocate(ctx, loaded, relocations)
+    # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below. Keyed and
+    # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks,
+    # so the lines of an unreadable project file print where they always did (after Claude's relocations file).
+    read = []
+
+    def load():
+        if not read:
+            read.append({pf: lib.read_json(pf) for pf in sorted(projects)})
+        return read[0]
+    for a in adapters.registry():
+        a.start(ctx, load)
+    loaded = load()
 
     for pf, prof in loaded.items():
         name = os.path.basename(pf)[:-len(".claude.json")]
@@ -316,71 +330,28 @@ def _run(argv, rule):
             print("   ! no project_path -- nothing written for this project\n")
             continue
 
-        inputs = settings_inputs(ctx, name, prof, pf, sel, registry, secrets)
-        if isinstance(inputs, str):
-            print(inputs)
-            continue
-        fw, fp, denied = inputs.fw, inputs.fp, inputs.denied
-        deny_lines = _deny_lines(prof, denied)
-
-        cj.project(prof, sel, registry, secrets, errors)
-        for e in errors:
-            print("   ! " + e)
-
-        env_errors = []
-        # settings.local.json carries part of what the framework wants (the plugin's enabledPlugins entry, its
-        # marketplace, LINEAR_API_KEY, its permissions); the framework's own lines come after.
-        settings_ok = True
-        try:
-            ov = skills.write_settings_local(ctx, inputs.prof, secrets, env_errors, inputs.hooks, inputs.framework)
-        except lib.Unreadable as e:
-            ov, settings_ok = _unreadable(e), False
-        if ov:
-            print(ov)
-        for e in env_errors:
-            print("   ! " + e)
-        if settings_ok:
-            for line in (*fp.lines, *deny_lines):
+        # Each harness of the registry (forge/adapters/), in its order. One that stops the project (Claude's, when its inputs
+        # fail) ends it there: no later harness writes for it, and its own lines close the section.
+        p = adapters.base.Project(ctx, name, pf, prof, sel, registry, secrets, errors)
+        for a in adapters.registry():
+            lines = a.sync_project(p) if not a.OPTIONAL or lib.on(a.NAME) else a.off_project(p)
+            for line in lines:
                 print(line)
-            for line in framework.write(ctx, prof, fw, name, secrets):
-                print(line)
+            if isinstance(lines, adapters.base.Stopped):
+                break
+        else:
+            print()
 
-        if not errors and not lib.on("codex"):
-            # Codex off (config/forge.json integrations.codex): no .codex/, no .agents/ links and
-            # no ignore line for either, in any project.
-            print(hooks._not_run("codex mcp, project skills", "codex"))
-        elif not errors:
-            try:
-                if lib.codex_harness():
-                    cx = mcp.write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors)
-                else:
-                    # `codex_harness` off: no MCP server for Codex, and forge's own are taken out.
-                    cx = mcp.drop_codex_project_mcp(ctx, prof, registry, errors)
-                if cx:
-                    print(cx)
-                ms = skills.mirror_for_codex(ctx, prof)
-            except lib.Unreadable as e:  # the project's .gitignore, which both consult
-                ms = _unreadable(e, "nothing written under .codex/ or .agents/")
-            if ms:
-                print(ms)
-            for e in errors:
-                print("   ! " + e)
-
-        print()
-
-
-    print("== ~/.claude.json (MCP servers, every project) ==")
-    try:
-        print(cj.commit(ctx))
-    except lib.Unreadable as e:
-        print(_unreadable(e))
-    print()
+    for a in adapters.registry():
+        for line in a.finish(ctx):
+            print(line)
 
     if ctx.globals:
         print("== user-scope hooks and defaults ==")
-        for step in (lambda: hooks.write_user_settings(ctx), lambda: hooks.write_codex_hooks(ctx)):
+        for a in adapters.registry():  # an optional one that is off says so (off_user)
             try:
-                print(step())
+                for line in (a.sync_user(ctx) if not a.OPTIONAL or lib.on(a.NAME) else a.off_user(ctx)):
+                    print(line)
             except lib.Unreadable as e:
                 print(_unreadable(e))
         print()

@@ -31,14 +31,15 @@ import json
 import os
 import shutil
 
-from forge import gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
+from forge import adapters, gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
 
 USER_SETTINGS = os.path.join(lib.HOME, ".claude", "settings.json")
 CLAUDE_JSON = os.path.join(lib.HOME, ".claude.json")
 CODEX_HOOKS = os.path.join(lib.CODEX_HOME, "hooks.json")
 HINDSIGHT = os.path.join(lib.HOME, ".hindsight", "coding-agent.json")
 CACHE = os.path.join(lib.HOME, ".cache", "forge")
-SKILL_DIRS = {"claude": os.path.join(lib.HOME, ".claude", "skills"), "codex": os.path.join(lib.CODEX_HOME, "skills")}
+# Each harness's user-scope skill folder (forge/adapters/), off or on: an uninstall takes forge's links out of every one.
+SKILL_DIRS = adapters.skill_dirs(only_active=False)
 SLP = os.path.join(".claude", "settings.local.json")
 
 
@@ -46,10 +47,13 @@ def _inside(p, d):
     return sysutil.is_inside(p, d)
 
 
-def _session_start(cmd):
-    """Whether hook command `cmd` runs this checkout's `forge session-start`, with whatever else it says
-    (lib.session_start_roots, the rule lib.installed_root reads too)."""
-    return isinstance(cmd, str) and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(cmd))
+def _session_start(entry):
+    """Whether hook entry `entry` (or a claim's identity, a string) runs this checkout's `forge session-start`, with whatever else
+    it says, as a shell line or an exec form (lib.session_start_roots, the rule lib.installed_root reads too)."""
+    if isinstance(entry, str):
+        entry = lib.hook_fields(entry)
+    return (lib.hook_line(entry) is not None
+            and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(entry["command"], entry.get("args"))))
 
 
 def _session_row():
@@ -274,7 +278,7 @@ def _take_out(run, file, c):
     elif kind == "hook":
         doc = run.json(file)
         event, matcher, cmd = owned.hook_site(at)
-        _drop_entries(doc, event, lambda g, h: h.get("command") == cmd and (matcher is owned.ANY or g.get("matcher") == matcher)
+        _drop_entries(doc, event, lambda g, h: lib.hook_line(h) == cmd and (matcher is owned.ANY or g.get("matcher") == matcher)
                       and owned.removable(c, h))
     else:
         doc = run.json(file)
@@ -328,16 +332,9 @@ def _by_construction(run, scope):
         if links:
             run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
         n += len(links)
+    for a in adapters.registry():  # each harness's own by-construction items (a project's .agents/skills links are Codex's)
+        n += a.uninstall(run, scope)
     for pp in scope.ppaths:
-        if scope.has("whole", "codex", "project"):
-            d = os.path.join(pp, ".agents", "skills")
-            links = [x for x in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
-                     if os.path.islink(os.path.join(d, x)) and os.readlink(os.path.join(d, x)) == skills._agents_link(x)]
-            for x in links:
-                run.delete(os.path.join(d, x))
-            if links:
-                run.say("   %s -> %s %d link(s)" % (lib.short(d), run.verb("remove"), len(links)))
-            n += len(links)
         if not scope.has("whole", "project"):
             continue
         n += _project_files(run, pp)
@@ -364,7 +361,7 @@ def _project_files(run, pp):
         doc = None
     if doc is not None:
         scripts = [row[0] for row in skills.GUARDS]
-        k = _drop_hooks(doc, lambda g, h: any(skills._runs_forge_guard(h.get("command"), s) for s in scripts))
+        k = _drop_hooks(doc, lambda g, h: any(skills._runs_forge_guard(lib.hook_line(h), s) for s in scripts))
         if k:
             run.say("   %s -> %s %d guard entry(ies)" % (lib.short(slp), run.verb("remove"), k))
         n += k
@@ -437,10 +434,10 @@ def _last(run, scope, deferred):
             run.fail("%s could not be read (%s): forge's SessionStart row is left in place" % (lib.short(USER_SETTINGS), e.reason))
         return 0
     row = _session_row()
-    k = 0 if deferred or doc is None or row is None else _drop_hooks(doc, lambda g, h: h.get("command") == row)
+    k = 0 if deferred or doc is None or row is None else _drop_hooks(doc, lambda g, h: lib.hook_line(h) == row)
     if k:
         run.say("   %s -> %s forge's SessionStart row" % (lib.short(USER_SETTINGS), run.verb("remove")))
-    if doc is not None and any(_session_start(h.get("command")) for *_, h in lib.hook_entries(doc)[0]):
+    if doc is not None and any(_session_start(h) for *_, h in lib.hook_entries(doc)[0]):
         run.say("  ! %s: a SessionStart row that runs forge's session-start was edited, left in place" % lib.short(USER_SETTINGS))
     run.commit()
     return 1 if k else 0

@@ -8,6 +8,9 @@ import collections
 import copy
 import functools
 import os
+import re
+import shlex
+import sys
 
 from forge import lib, mcp, owned, sysutil
 
@@ -92,29 +95,44 @@ GUARDS = (
 def guard_command(name, script=GUARD_SCRIPT):
     """The one command a forge guard runs as, for the project `name`: the command guard reads
     config/guard/<name>.json itself, the worktree guard config/projects/<name>.claude.json."""
-    return "python3 %s --project %s" % (os.path.join(lib.ROOT, "hooks", script), name)
+    return lib.hook_command("python3", os.path.join(lib.ROOT, "hooks", script), "--project", name)
 
 
 # What a guard's entry is when it can stop a call. The one definition: _own_guard writes it and the
 # doctor's rows (cli.guard_problem, cli.worktree_guard_problem) compare against it. A row written per
 # project (forge.hooks.project_hooks) is the same shape with its own timeout.
 def canonical_hook(command, timeout=GUARD_TIMEOUT):
-    return {"type": "command", "command": command, "timeout": timeout}
+    return dict({"type": "command"}, **lib.hook_fields(command), timeout=timeout)
 
 
 def _runs_forge_guard(command, script=GUARD_SCRIPT):
     """Whether `command` runs forge's own hooks/<script>, whatever its arguments. Another
     project's copy (a frozen project keeps one under .claude/hooks) and a relative path are not forge's."""
     want = os.path.realpath(os.path.join(lib.ROOT, "hooks", script))
-    return isinstance(command, str) and any(
-        os.path.isabs(t) and sysutil.same(t, want) for t in command.split())
+    if not isinstance(command, str):
+        return False
+    words = lib.hook_parts(command)  # an exec form's identity (lib.hook_line)
+    if words is None:  # a shell line, its words split as its system quotes them, and split on spaces
+        try:
+            words = shlex.split(command, posix=not sysutil.WINDOWS)
+        except ValueError:
+            words = []
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words] + command.split()
+    if any(os.path.isabs(t) and sysutil.same(t, want) for t in words):
+        return True
+    # An unquoted shell line whose checkout path holds a space: the script's whole path, in either slash, between the line's ends
+    # or spaces (forge's, and not canonical: _own_hook replaces it).
+    line = command.replace("\\", "/")
+    flags = re.IGNORECASE if sysutil.WINDOWS or sys.platform == "darwin" else 0
+    return any(re.search(r"(^|\s)%s(\s|$)" % re.escape(w.replace("\\", "/")), line, flags)
+               for w in {want, os.path.join(lib.ROOT, "hooks", script)})
 
 
 def _holds(sl, ours):
     """Whether the file's hooks hold an entry whose command `ours` accepts."""
     hooks = sl.get("hooks")
     return isinstance(hooks, dict) and any(
-        _groups_ok(have) and any(ours(h.get("command")) for g in have for h in g.get("hooks", []))
+        _groups_ok(have) and any(ours(lib.hook_line(h)) for g in have for h in g.get("hooks", []))
         for have in hooks.values())
 
 
@@ -144,8 +162,8 @@ def _own_hook(sl, prof, ours, want_event, entry, matcher, on, label, short):
     if hooks is not None and not isinstance(hooks, dict):
         return ", %s not merged (the file's hooks is not an object)" % short if on else ""
     hooks = hooks if hooks is not None else {}
-    canon = entry["command"]
-    declared = {h.get("command") for groups in (prof.get("hooks") or {}).values()
+    canon = lib.hook_line(entry)
+    declared = {lib.hook_line(h) for groups in (prof.get("hooks") or {}).values()
                 for g in groups for h in g.get("hooks", [])}
     removed, seen = 0, False
     for event in list(hooks):
@@ -156,7 +174,7 @@ def _own_hook(sl, prof, ours, want_event, entry, matcher, on, label, short):
         for g in have:
             kept = []
             for h in g.get("hooks", []):
-                cmd = h.get("command")
+                cmd = lib.hook_line(h)
                 if ours(cmd):
                     # On, only the first canonical entry of the wanted event, in a group with the
                     # row's matcher, stays; off, what the project declares.
@@ -220,8 +238,8 @@ def _claims(prof, written=()):
     for event, groups in (hooks.items() if isinstance(hooks, dict) else ()):
         for g in groups if isinstance(groups, list) else ():
             for h in g.get("hooks", []) if isinstance(g, dict) and isinstance(g.get("hooks", []), list) else ():
-                if isinstance(h, dict) and isinstance(h.get("command"), str):
-                    add("hook", ["hooks", event, h["command"]], h)
+                if lib.hook_line(h) is not None:
+                    add("hook", ["hooks", event, lib.hook_line(h)], h)
     for kind, at, value, who in written:
         add(kind, at, value, who)
     return list(now.values())
@@ -254,7 +272,7 @@ def _prune_hook(sl, c, slp_short):
         return 0
     for g in have:
         for h in g.get("hooks", []):
-            if h.get("command") != command:
+            if lib.hook_line(h) != command:
                 continue
             if not owned.removable(c, h):
                 print("  ! %s: hook %s (%s) was edited by hand, left in place" % (slp_short, command, event))
@@ -559,12 +577,12 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
                 if not _groups_ok(have):
                     skipped.append(event)
                     continue
-                present = {h.get("command") for g in have for h in g.get("hooks", [])}
+                present = {lib.hook_line(h) for g in have for h in g.get("hooks", [])}
                 for g in groups:
-                    new = [h for h in g.get("hooks", []) if h.get("command") not in present]
+                    new = [h for h in g.get("hooks", []) if lib.hook_line(h) not in present]
                     if new:
                         have.append(dict(g, hooks=new))
-                        present.update(h.get("command") for h in new)
+                        present.update(lib.hook_line(h) for h in new)
                 cur[event] = have
                 merged += sum(len(g.get("hooks", [])) for g in groups)
             hooks_summary = ", hooks %d" % merged + "".join(

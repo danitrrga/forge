@@ -58,6 +58,7 @@
 # scripts/dev/: the public tools one by one; gate.py, the merge gate, is the checkout owner's.
 /scripts/dev/*
 !/scripts/dev/review_clone.py
+!/scripts/dev/newcomer.py
 !/scripts/dev/dryrun_cmp.py
 !/scripts/dev/posix_calls.py
 !/scripts/dev/posix_baseline.txt

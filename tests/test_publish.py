@@ -782,7 +782,9 @@ def commit_cases():
     code, out = forge(root, "commit", "--all", "-m", "seed")
     want("seed = exit", code, 0)
     git_out(root, "config", "core.hooksPath", "githooks")
-    engine = [".gitignore", "bin/forge"] + ["forge/" + f for f in os.listdir(os.path.join(FORGE, "forge")) if f.endswith(".py")]
+    # forge/ and its packages (forge/adapters/): every .py file under it.
+    engine = [".gitignore", "bin/forge"] + sorted(os.path.relpath(os.path.join(d, f), FORGE).replace(os.sep, "/")
+                                                  for d, _, fs in os.walk(os.path.join(FORGE, "forge")) for f in fs if f.endswith(".py"))
     if os.path.isdir(os.path.join(root, "githooks")):
         engine += ["githooks/" + f for f in os.listdir(os.path.join(root, "githooks"))]
     want("seed: engine files", files_of(root), sorted(engine))

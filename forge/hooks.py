@@ -8,6 +8,7 @@ a reviewer, not an orchestrator): write_codex_hooks only takes out the entries f
 files are shared by every session on the machine, so only a run whose scope includes the user files
 writes them (lib.context's `globals`)."""
 import os
+import shlex
 import shutil
 import sys
 
@@ -38,7 +39,9 @@ BOTH = (CLAUDE, CODEX)
 # repo that lacks it. Emitting them from the generator makes the wiring reproducible on
 # a fresh machine and survive SessionStart regeneration. Every command is an ABSOLUTE
 # interpreter + path (relative paths break when cwd differs). Scripts that only matter in one
-# project self-gate inside the script.
+# project self-gate inside the script. forge's own rows go through lib.hook_command: on Windows each is an exec form (the
+# interpreter running forge, the script and its arguments, forward slashes), which Claude Code starts without a shell; an
+# unquoted shell line with a space in a path it cannot start, and lets the call through (docs/harness-facts.md).
 #
 # WHY ~/.codex/hooks.json GETS NONE BY DEFAULT: a Codex used as a reviewer, not as an orchestrator, should
 # not be configured like Claude Code. `codex_harness` (config/forge.json, only read with the codex
@@ -53,7 +56,7 @@ _CODE_ROWS = [
     # error): a guard that can deadlock the workflow gets disabled on a false positive, and then guards
     # nothing. The marker carries "hooks/" so it does not match GSD's own gsd-read-injection-scanner.js
     # entry, which GSD's installer may have written into ~/.claude/settings.json (reconcile matches by marker).
-    ("PostToolUse", "node %s/read-injection-scanner.js" % HOOK_DIR, 10,
+    ("PostToolUse", lib.hook_command("node", HOOK_DIR + "/read-injection-scanner.js"), 10,
      "hooks/read-injection-scanner.js", "Read", BOTH),
 
     # The consent window (hooks/guard_tool_use.py --consent): a push to a production branch, a command or an MCP
@@ -66,7 +69,7 @@ _CODE_ROWS = [
     # hook lets the call through). Written only with integrations.consent true (ROW_INTEGRATION); with it off
     # reconcile() takes the entry out by exact command, and forge sync never reads gateway.json, so a broken
     # gateway.json cannot stop that rollback.
-    ("PreToolUse", "python3 %s/guard_tool_use.py --consent" % HOOK_DIR, 300,
+    ("PreToolUse", lib.hook_command("python3", HOOK_DIR + "/guard_tool_use.py", "--consent"), 300,
      "guard_tool_use.py --consent", "Bash|mcp__.*", (CLAUDE,)),
 
     # Session sync. A session brings its OWN project's generated config up to date and nothing
@@ -74,8 +77,10 @@ _CODE_ROWS = [
     # sync to the current project avoids running parallel generators that rewrite unrelated
     # projects and hot-reload other running sessions. Silent unless it wrote something, never
     # fails the session.
-    ("SessionStart", "python3 %s/bin/forge session-start || printf '%%s\\n' "
-     "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'" % ROOT, lib.SESSION_START_TIMEOUT,
+    # On Windows the row is exec form (lib.hook_command): no shell, so no fallback line, and the interpreter is the one running forge.
+    ("SessionStart", lib.hook_command("python3", ROOT + "/bin/forge", "session-start", shell_tail="|| printf '%s\\n' "
+                                      "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'"),
+     lib.SESSION_START_TIMEOUT,
      "forge session-start", "startup", (CLAUDE,)),
 
     # Memory health gate. Sweeps configured projects quickly on SessionStart so a broken memory
@@ -83,7 +88,7 @@ _CODE_ROWS = [
     # healthy, always exits 0 so a broken store never blocks a session, and keeps the known
     # backlog (config/memory-known-empty.json) quiet so recurring warnings do not become noise.
     # Marker without the flag, so a changed flag is repaired.
-    ("SessionStart", "python3 %s/memory_doctor.py --hook" % SYNC_DIR, 15,
+    ("SessionStart", lib.hook_command("python3", SYNC_DIR + "/memory_doctor.py", "--hook"), 15,
      "memory_doctor.py", None, (CLAUDE,)),
 
     # Hindsight coding-agents: exactly two hooks, never the package's SessionStart one (see
@@ -167,6 +172,21 @@ def _row_on(marker):
     return (not names or any(lib.on(n) for n in names)) and not missing_tool(marker)
 
 
+def _expand(command):
+    """A `user_hooks` command with `<ROOT>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
+    the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. A command
+    that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as everywhere else."""
+    if not sysutil.WINDOWS or "<ROOT>" not in command:
+        return command.replace("<ROOT>", ROOT)
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = None
+    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
+        return command.replace("<ROOT>", ROOT)
+    return lib.hook_command(*[w.replace("<ROOT>", ROOT) for w in words])
+
+
 def _config_rows(scopes=None):
     """config/forge.json's `user_hooks` as (table row, on) pairs, `<ROOT>` expanded; `on` is False
     only for "on": false. A row that is not an object with the five keys is an exit 1 with a "!"
@@ -200,7 +220,7 @@ def _config_rows(scopes=None):
                 bad = 'has a scope and agents other than ["%s"]: codex has no per-project hooks' % CLAUDE
         if bad:
             sys.exit("! config/forge.json user_hooks[%d] %s" % (i, bad))
-        rows.append(((r["event"], r["command"].replace("<ROOT>", ROOT), r["timeout"], r["marker"],
+        rows.append(((r["event"], _expand(r["command"]), r["timeout"], r["marker"],
                       r["matcher"], tuple(r["agents"])), r.get("on") is not False))
         if scopes is not None:
             scopes.append(r.get("scope"))
@@ -405,8 +425,8 @@ def strip_if(hooks, event, groups, ours):
 
 
 def _strip(hooks, event, groups, ours):
-    """strip_if for an `ours` that judges the command alone."""
-    return strip_if(hooks, event, groups, lambda g, h: ours(h.get("command", "")))
+    """strip_if for an `ours` that judges the entry's identity alone (lib.hook_line: the command, and an exec form's args)."""
+    return strip_if(hooks, event, groups, lambda g, h: ours(lib.hook_line(h) or ""))
 
 
 def reconcile(doc, agent):
@@ -438,7 +458,7 @@ def reconcile(doc, agent):
                 continue
             # A malformed entry carries no mark: not ours, so left here (the pass below drops it
             # from the events we own).
-            removed = _strip(hooks, event, groups, lambda c, mark=mark: mark in c)
+            removed = strip_if(hooks, event, groups, lambda g, h, mark=mark: mark in lib.hook_text(h))
             if removed:
                 notes.append("warded off %d %s (%s)" % (removed, mark, event))
 
@@ -469,7 +489,7 @@ def reconcile(doc, agent):
         for marker, events in own.items():
             if event in events:
                 continue
-            removed = _strip(hooks, event, groups, lambda c, marker=marker: marker in c)
+            removed = strip_if(hooks, event, groups, lambda g, h, marker=marker: marker in lib.hook_text(h))
             if removed:
                 notes.append("dropped %d %s (%s: no row on this event)" % (removed, marker, event))
 
@@ -493,9 +513,10 @@ def reconcile(doc, agent):
         keep, drop = None, 0
         for g in groups:
             for h in list(g["hooks"]):
-                if marker not in h.get("command", ""):
+                line = lib.hook_line(h)
+                if marker not in lib.hook_text(h):
                     continue
-                if (keep is None and h["command"] == cmd and h.get("timeout") == timeout
+                if (keep is None and line == cmd and h.get("timeout") == timeout
                         and g.get("matcher") == matcher
                         and (marker not in ROW_ON_FAILURE or h.get("onFailure") == ROW_ON_FAILURE[marker])):
                     keep = h
@@ -506,7 +527,7 @@ def reconcile(doc, agent):
 
         label = "%s %s%s" % (event, marker, " [%s]" % matcher if matcher else "")
         if keep is None:
-            entry = {"type": "command", "command": cmd, "timeout": timeout}
+            entry = dict({"type": "command"}, **lib.hook_fields(cmd), timeout=timeout)
             if marker in ROW_ON_FAILURE:
                 entry["onFailure"] = ROW_ON_FAILURE[marker]
             grupo = {"hooks": [entry]}
@@ -545,7 +566,7 @@ def reconcile_owned(doc, agent, file):
         if not owned.hooks_with(doc, event, cmd, matcher):
             continue
         removed = strip_if(hooks, event, hooks[event], lambda g, h: g.get("matcher") == matcher
-                           and h.get("command") == cmd and owned.removable(c, h))
+                           and lib.hook_line(h) == cmd and owned.removable(c, h))
         if removed:
             notes.append("dropped %d %s (%s: its row is gone)" % (removed, cmd, event))
         if owned.hooks_with(doc, event, cmd, matcher):

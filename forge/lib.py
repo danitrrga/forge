@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from . import sysutil
+from . import adapters, sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
@@ -25,10 +25,14 @@ PROJECTS = os.path.join(ROOT, "config", "projects")
 # wrote ~/.codex/hooks.json regardless, so the two could read and write different files.
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 SETTINGS = os.path.join(ROOT, "config", "forge.json")
-# The names `on()` accepts: what a stranger's forge may switch off (docs/portable-design.md section 5).
-# `consent` is the consent window (hooks/guard_tool_use.py --consent): absent counts as off, so adding it
-# leaves the generated output unchanged until config/forge.json turns it on.
-INTEGRATIONS = ("codex", "hindsight", "consent")
+# The names `on()` accepts: what a stranger's forge may switch off (docs/portable-design.md section 5): the optional harnesses of
+# the adapter registry (forge/adapters/), then the two that are not harnesses. `consent` is the consent window
+# (hooks/guard_tool_use.py --consent): absent counts as off, so adding it leaves the generated output unchanged until
+# config/forge.json turns it on.
+try:
+    INTEGRATIONS = adapters.integrations() + ("hindsight", "consent")
+except adapters.base.Refused as _e:
+    sys.exit("! %s -- fix or remove the adapter file" % _e)
 
 
 @functools.lru_cache(maxsize=None)
@@ -948,6 +952,69 @@ def resolve_project(path):
     return best[0]
 
 
+# A hook forge writes has one identity (hook_line), a string: the shell line itself on Linux and macOS, and on Windows the exec
+# form's program and arguments as a JSON list (`["C:/.../python.exe", "C:/my forge/bin/forge", "session-start"]`), whose parts
+# hook_fields writes as `command` and `args`. A JSON list keeps each argument's bounds, so `["a b", "c"]` and `["a", "b c"]` are two
+# hooks, and an exec form is never the shell line that names the same words. Claude Code runs an exec form without a shell, so a
+# path with a space needs no quote, and an unquoted shell line it cannot start lets the call through (docs/harness-facts.md). Every
+# place that finds forge's own hooks (installed_root, uninstall, owned.hooks_with, hooks.reconcile, the project guards, doctor's
+# guard rows) compares hook_line(entry) with that identity; a marker is searched in hook_text(entry).
+
+
+def hook_command(program, *args, shell_tail="", windows=None):
+    """The identity of the hook that runs `program` with `args`. Not on Windows: the shell line `program args... shell_tail`, each
+    word quoted for the shell where it needs it (shlex.quote: a path with a space or a quote), as forge always wrote it otherwise. On
+    Windows (`windows` None is this host) the exec form: `python3` is the interpreter running forge (sysutil.interpreter), any other
+    program the one PATH finds, every part with forward slashes, `shell_tail` (a shell's fallback) dropped."""
+    windows = sysutil.WINDOWS if windows is None else windows
+    if not windows:
+        return " ".join(shlex.quote("%s" % a) for a in (program,) + args) + (" " + shell_tail if shell_tail else "")
+    prog = sysutil.interpreter() if program == "python3" else (shutil.which(program) or program)
+    return json.dumps([("%s" % a).replace("\\", "/") for a in (prog,) + args], ensure_ascii=False)
+
+
+def hook_parts(command):
+    """The exec form's parts of the identity `command` ([program, args...]), or None for a shell line."""
+    if not (isinstance(command, str) and command.startswith('["')):
+        return None
+    try:
+        parts = json.loads(command)
+    except ValueError:
+        return None
+    return parts if isinstance(parts, list) and parts and all(isinstance(p, str) for p in parts) else None
+
+
+def hook_fields(command):
+    """The fields of a hook entry for the identity `command`: `command` and `args` for an exec form, else `command` alone."""
+    parts = hook_parts(command)
+    return {"command": parts[0], "args": parts[1:]} if parts else {"command": command}
+
+
+def hook_argv(command):
+    """How to start the hook `command` from Python: (the exec form's parts, False), or (the shell line, True)."""
+    parts = hook_parts(command)
+    return (parts, False) if parts else (command, True)
+
+
+def hook_line(entry):
+    """A hook entry's identity: its `command` alone when it has no `args`, else [command, *args] as JSON (a non-list `args` as one
+    element, so a malformed entry is never taken for another). None for an entry that is not an object with a string command."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+        return None
+    args = entry.get("args")
+    if args is None or args == []:
+        return entry["command"]
+    return json.dumps([entry["command"]] + (args if isinstance(args, list) else [args]), ensure_ascii=False, default=str)
+
+
+def hook_text(entry):
+    """An entry's words, joined by spaces, to search a marker in (never to compare): its command and its string args."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+        return ""
+    args = entry.get("args")
+    return " ".join([entry["command"]] + [a for a in (args if isinstance(args, list) else []) if isinstance(a, str)])
+
+
 # The word of a hook command that is some checkout's bin/forge, in either separator.
 _FORGE_BIN = re.compile(r"[/\\]bin[/\\]forge$")
 
@@ -1058,14 +1125,9 @@ def may_write():
     if real_home is None:
         return False, ("forge: this account has no home on record, so whether HOME (%s) is a sandbox is unknown "
                        "-- nothing written" % HOME)
-    if sysutil.canonical(os.path.realpath(HOME)) == sysutil.canonical(os.path.realpath(real_home)):
-        if sysutil.WINDOWS:
-            # The account's own profile gets nothing on Windows yet: the hook rows and settings forge renders today are
-            # not in a form Windows runs (a `python3` command line, a POSIX path). A toy world, whose USERPROFILE is a
-            # temporary home, still writes: real_home() reads the profile from the system, never from USERPROFILE.
-            return False, ("forge: on Windows forge does not write this account's own profile (%s) yet: its hook rows "
-                           "are not rendered for Windows -- nothing written" % real_home)
-    else:
+    # The account's own profile (real_home() reads it from the system, never from USERPROFILE) is written on Windows as elsewhere:
+    # the Claude adapter renders it in a form Windows runs (exec-form hooks, //c/ deny rules, docs/harness-facts.md).
+    if sysutil.canonical(os.path.realpath(HOME)) != sysutil.canonical(os.path.realpath(real_home)):
         world_dir = os.path.dirname(os.path.realpath(ROOT))
         try:
             real_installed = installed_root(real_home)
@@ -1088,8 +1150,8 @@ def may_write():
             return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds this account's home (%s) -- nothing written"
                            % (HOME, world_dir, real_home))
         if sysutil.WINDOWS and not sysutil.is_inside(HOME, world_dir):
-            # While Windows' own profile is refused (above), a toy HOME must lie in its world: a toy USERPROFILE elsewhere could
-            # name folders of the real profile.
+            # A toy HOME on Windows lies in its world: a toy USERPROFILE elsewhere could name folders of the real profile
+            # (C:\\Users\\<account>\\AppData\\...), which a toy run must never write.
             return False, ("forge: HOME is a sandbox (%s) outside its world (%s) -- nothing written on Windows"
                            % (HOME, world_dir))
         # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.

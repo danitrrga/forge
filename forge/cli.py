@@ -45,7 +45,7 @@ import sys
 import tempfile
 import time
 
-from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from forge import accounts, adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
@@ -351,7 +351,7 @@ def guard_hook_entries(hooks, script):
     runs `script`, with its group's matcher: [(matcher, entry)]."""
     groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
     return [(g.get("matcher"), h) for g in groups or [] if isinstance(g, dict) for h in g.get("hooks") or []
-            if isinstance(h, dict) and isinstance(h.get("command"), str) and script in h["command"]]
+            if script in lib.hook_text(h)]
 
 
 def settings_guard_entries(prof, script):
@@ -385,7 +385,7 @@ def guard_problem(name, prof):
     if found != [skills.canonical_hook(command)]:
         return "%s holds %d guard entr%s %s, want exactly one: %s%s" % (
             slp, len(found), "y" if len(found) == 1 else "ies", found or "", skills.canonical_hook(command),
-            NOT_CANONICAL if [h.get("command") for h in found] == [command] else "")
+            NOT_CANONICAL if [lib.hook_line(h) for h in found] == [command] else "")
     if entries[0][0] not in GUARD_ALL_TOOLS:
         return "%s runs the guard behind matcher %s, want none (every tool): %s" % (slp, entries[0][0], command)
     bad = guard_config_error(name)
@@ -395,7 +395,8 @@ def guard_problem(name, prof):
     for text, code in ((GUARD_CANARY, 2), (GUARD_BENIGN, 0)):
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": text}})
         try:
-            r = subprocess.run(command, shell=True, input=payload, env=env, text=True,
+            argv, shell = lib.hook_argv(command)
+            r = subprocess.run(argv, shell=shell, input=payload, env=env, text=True,
                                capture_output=True, timeout=skills.GUARD_TIMEOUT)
         except subprocess.TimeoutExpired:
             return "`%s` did not answer in %d s" % (text, skills.GUARD_TIMEOUT)
@@ -454,7 +455,8 @@ def worktree_probe(command):
             payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": target, "content": "x"}, "cwd": wt})
             where = "into the main checkout" if code else "inside the worktree"
             try:
-                r = subprocess.run(command, shell=True, input=payload, env=dict(env, WORKTREE_GUARD_SCRATCH=""),
+                argv, shell = lib.hook_argv(command)
+                r = subprocess.run(argv, shell=shell, input=payload, env=dict(env, WORKTREE_GUARD_SCRATCH=""),
                                    text=True, capture_output=True, timeout=skills.GUARD_TIMEOUT)
             except subprocess.TimeoutExpired:
                 return "a Write %s did not get an answer in %d s" % (where, skills.GUARD_TIMEOUT)
@@ -479,7 +481,7 @@ def worktree_guard_problem(name, prof):
     if found != [(WT_MATCHER, skills.canonical_hook(command))]:
         return "%s holds %d worktree guard entr%s %s, want exactly one, behind matcher %s: %s%s" % (
             slp, len(found), "y" if len(found) == 1 else "ies", found or "", WT_MATCHER, skills.canonical_hook(command),
-            NOT_CANONICAL if [(m, h.get("command")) for m, h in found] == [(WT_MATCHER, command)] else "")
+            NOT_CANONICAL if [(m, lib.hook_line(h)) for m, h in found] == [(WT_MATCHER, command)] else "")
     return worktree_probe(command)
 
 
@@ -523,8 +525,8 @@ PONYTAIL_EVENTS = (("SubagentStart", "UserPromptSubmit"), ("SessionStart", "Suba
 
 def ponytail_entries(prof):
     """[(event, command)] of the project's own hooks that run forge's hooks/ponytail_subagent.py."""
-    return [(e, h["command"]) for e, groups in (prof.get("hooks") or {}).items() if skills._groups_ok(groups)
-            for g in groups for h in g.get("hooks", []) if skills._runs_forge_guard(h.get("command"), PONYTAIL_SCRIPT)]
+    return [(e, lib.hook_line(h)) for e, groups in (prof.get("hooks") or {}).items() if skills._groups_ok(groups)
+            for g in groups for h in g.get("hooks", []) if skills._runs_forge_guard(lib.hook_line(h), PONYTAIL_SCRIPT)]
 
 
 def ponytail_problem(prof, entries):
@@ -594,14 +596,16 @@ def ponytail_row(only=None):
 NOT_ARMED = lib.NOT_ARMED
 
 
-def _codex_missing():
-    return None if shutil.which("codex") else (
-        "codex is on in config/forge.json but not on PATH -- install it or set integrations.codex false")
+def _tool_missing(a):
+    """The check of an optional harness (forge/adapters/): its program on PATH."""
+    return lambda: None if not a.TOOL or shutil.which(a.TOOL) else (
+        "%s is on in config/forge.json but not on PATH -- install it or set integrations.%s false" % (a.TOOL, a.NAME))
 
 
-INTEGRATION_NEEDS = {"codex": (_codex_missing, "codex found on PATH"),
-                     "hindsight": (None, "no dependency checked here"),
-                     "consent": (None, "its own row, `consent`, looks at the adapter, the projects and the hook")}
+INTEGRATION_NEEDS = dict({a.NAME: (_tool_missing(a), "%s found on PATH" % a.TOOL if a.TOOL else "no dependency checked here")
+                          for a in adapters.registry() if a.OPTIONAL},
+                         hindsight=(None, "no dependency checked here"),
+                         consent=(None, "its own row, `consent`, looks at the adapter, the projects and the hook"))
 
 
 def hook_scripts(command):
@@ -611,10 +615,14 @@ def hook_scripts(command):
     # Windows: POSIX splitting reads a path's backslashes as escapes (C:\x\y.py became C:xy.py), so split as Windows quotes and
     # take the quotes off; a path there may hold either slash.
     posix = os.name != "nt"
-    try:
-        words = shlex.split(command, posix=posix)
-    except ValueError:
-        return []
+    words = lib.hook_parts(command)  # an exec form's identity (lib.hook_line)
+    if words is not None:
+        posix = True
+    else:
+        try:
+            words = shlex.split(command, posix=posix)
+        except ValueError:
+            return []
     if not posix:
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
     is_path = lambda w: "/" in w or os.sep in w  # noqa: E731
@@ -779,7 +787,7 @@ def consent_row():
         doc = lib.read_owned(hooks.USER_SETTINGS, None)
     except lib.Unreadable as e:
         return fail("%s is unreadable, so the --consent entry was not looked for: %s" % (where, e))
-    entries = [e for e in lib.hook_entries(doc)[0] if CONSENT_MARKER in str(e[3].get("command"))] if doc is not None else []
+    entries = [e for e in lib.hook_entries(doc)[0] if CONSENT_MARKER in lib.hook_text(e[3])] if doc is not None else []
     if not entries:
         return fail("%s holds no `%s` entry, so the window is not wired -- forge sync --apply --all" % (where, CONSENT_MARKER))
     for event, _, _, hook in entries:
@@ -844,7 +852,7 @@ def codex_hooks_row():
         return lib.Result("FAIL", "codex hooks", "%s has %d entr%s of the wrong shape, so what it holds was not checked"
                           % (where, bad, "y" if bad == 1 else "ies"))
     ours = hooks.codex_commands()
-    found = ["%s %s" % (event, hook.get("command")) for event, _, _, hook in entries if hook.get("command") in ours]
+    found = ["%s %s" % (event, lib.hook_line(hook)) for event, _, _, hook in entries if lib.hook_line(hook) in ours]
     if found:
         return lib.Result("FAIL", "codex hooks", "%s still holds %d hook(s) forge wrote: %s" % (where, len(found), "; ".join(found)))
     return lib.Result("PASS", "codex hooks", "%d entr%s in %s, none is forge's" % (len(entries), "y" if len(entries) == 1 else "ies", where))
@@ -1119,7 +1127,8 @@ CHECKS = [
     ("integrations", integrations_row, ""),
     # Its failures carry their own fix, so the row's is empty.
     ("consent", consent_row, ""),
-    ("codex hooks", codex_hooks_row, "forge sync --apply --all brings ~/.codex/hooks.json in line with codex_harness (forge's rows in with it true, out with it false); a file that does not parse is Codex's own to repair"),
+    # Each harness's own rows (forge/adapters/), in registry order.
+    *adapters.doctor_rows(),
     # Its failures carry their own fix (forge sync --apply --all), so the row's is empty.
     ("secret deny", secret_deny_row, ""),
     # Its failures and its warning carry their own fix, so the row's is empty.
@@ -1208,6 +1217,7 @@ def project_checks(name, prof, why):
         ("profiles", lambda: profiles.doctor_row(name), fix["profiles"]),
         ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
+        ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
         ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
          "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
     ]
@@ -1853,7 +1863,7 @@ def cmd_metrics(a):
 EXAMPLES = os.path.join(lib.ROOT, "examples")
 KEBAB = new_cmd.KEBAB
 # What init asks about, and what it asks. The others are switched on by hand with --with.
-QUESTIONS = {"codex": "Codex found: manage its config too? [Y/n]"}
+QUESTIONS = {a.NAME: "%s found: manage its config too? [Y/n]" % a.TITLE for a in adapters.registry() if a.OPTIONAL}
 # Local, never shared: the data history must not take a secret or a file the generators rewrite.
 DATA_EXCLUDE = ("credentials/", "config/secrets.json", "config/secrets.*.json", ".claude/settings.local.json", ".claude/AGENT-SYSTEM.md", ".codex/", ".mcp.json", "*.bak")
 
@@ -1875,15 +1885,16 @@ def init_choices(yes, with_names, without_names, have, ask):
     """({integration: bool} for every name in lib.INTEGRATIONS, None), or (None, why not). Codex defaults
     to on when `have` says codex was found, and is asked about (`ask`, True for yes) unless --yes, --with or
     --without already decided it; --with switches on any other offered integration, but not what the machine
-    lacks: codex needs codex on PATH. Pure: no I/O but `ask`."""
+    lacks: an optional harness needs its program on PATH. Pure: no I/O but `ask`."""
     for n in with_names + without_names:
         if n not in lib.INTEGRATIONS:
             return None, "unknown integration %r (one of %s)" % (n, ", ".join(lib.INTEGRATIONS))
     both = sorted(set(with_names) & set(without_names))
     if both:
         return None, "%s is in both --with and --without" % ", ".join(both)
-    found = {"codex": have["codex"]}
-    needs = {"codex": "codex"}
+    harnesses = [a for a in adapters.registry() if a.OPTIONAL]
+    found = {a.NAME: have[a.NAME] for a in harnesses}
+    needs = {a.NAME: a.TOOL for a in harnesses}
     for n in with_names:
         if n in found and not found[n]:
             return None, "--with %s needs %s on PATH, and it is not" % (n, needs[n])
@@ -1895,21 +1906,22 @@ def init_choices(yes, with_names, without_names, have, ask):
 
 
 def init_preflight():
-    """Prints one line per tool (python and git must be there, claude is a WARN, pnpm, codex, node and agy are
-    optional) and returns ({"codex": bool, "pnpm": bool}, whether a required tool is missing)."""
+    """Prints one line per tool (python and git must be there, then each harness's detect() of forge/adapters/: claude is a
+    WARN, an optional one a SKIP; pnpm, node and agy are optional) and returns ({harness or "pnpm": found}, whether a required
+    tool is missing)."""
     py = sys.version_info
     new_enough = py >= (3, 11)
     rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed")),
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
-            ("PASS" if shutil.which("claude") else "WARN", "claude", shutil.which("claude") or "not on PATH: install Claude Code to use what forge writes"),
+            *[tuple(a.detect()) for a in adapters.registry()],
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
-            ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off"),
             ("PASS" if shutil.which("node") else "SKIP", "node", shutil.which("node") or "not on PATH: the read scanner hook row is not written"),
             ("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional"),
             tuple(devmode_row())]
     for level, name, detail in rows:
         print("%-4s  %-8s %s" % (level, name, detail))
-    return {"codex": bool(shutil.which("codex")), "pnpm": bool(shutil.which("pnpm"))}, any(r[0] == "FAIL" for r in rows)
+    found = {a.NAME: a.detect().level == "PASS" for a in adapters.registry()}
+    return dict(found, pnpm=bool(shutil.which("pnpm"))), any(r[0] == "FAIL" for r in rows)
 
 
 def example_text(name):

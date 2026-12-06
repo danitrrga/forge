@@ -692,7 +692,7 @@ WINDOWS_CASES = [
     ("Read", {"file_path": WIN_FORGE + "\\credentials\\x:hidden"}, REPO, 2, "protected file"),
     ("Grep", {"pattern": "token", "path": APPDATA + "\\GitHub CLI"}, REPO, 2, "protected file"),
     ("Grep", {"pattern": "token", "path": APPDATA + "\\com.vercel.cli"}, REPO, 2, "protected file"),
-    # A: Claude Code's PowerShell tool is refused outright, whatever it runs (owner, 2026-12-05): Bash is the shell.
+    # A: Claude Code's PowerShell tool is refused outright, whatever it runs (the owner's decision in phase 10): Bash is the shell.
     # Red before: "PowerShell git status in <repo>: wanted rc=2 'Bash tool', got rc=0".
     ("PowerShell", {"command": "Get-Content credentials\\x"}, GF(), 2, "Bash tool"),
     ("PowerShell", {"command": "git status"}, REPO, 2, "Bash tool"),
