@@ -1895,13 +1895,15 @@ def init_choices(yes, with_names, without_names, have, ask):
     harnesses = [a for a in adapters.registry() if a.OPTIONAL]
     found = {a.NAME: have[a.NAME] for a in harnesses}
     needs = {a.NAME: a.TOOL for a in harnesses}
+    titles = {a.NAME: a.TITLE for a in harnesses}
     for n in with_names:
         if n in found and not found[n]:
             return None, "--with %s needs %s on PATH, and it is not" % (n, needs[n])
     out = {n: n in with_names for n in lib.INTEGRATIONS}
     for n in found:
         if n not in with_names and n not in without_names and found[n]:
-            out[n] = True if yes else bool(ask(QUESTIONS[n]))
+            q = QUESTIONS.get(n, "%s found: manage its config too? [Y/n]" % titles[n])
+            out[n] = True if yes else bool(ask(q))
     return out, None
 
 
@@ -1911,16 +1913,17 @@ def init_preflight():
     tool is missing)."""
     py = sys.version_info
     new_enough = py >= (3, 11)
+    detected = [(a, a.detect()) for a in adapters.registry()]
+    found = {a.NAME: res.level == "PASS" for a, res in detected}
     rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed")),
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
-            *[tuple(a.detect()) for a in adapters.registry()],
+            *[tuple(res) for _, res in detected],
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
             ("PASS" if shutil.which("node") else "SKIP", "node", shutil.which("node") or "not on PATH: the read scanner hook row is not written"),
-            ("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional"),
+            *([] if "agy" in found else [("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional")]),
             tuple(devmode_row())]
     for level, name, detail in rows:
         print("%-4s  %-8s %s" % (level, name, detail))
-    found = {a.NAME: a.detect().level == "PASS" for a in adapters.registry()}
     return dict(found, pnpm=bool(shutil.which("pnpm"))), any(r[0] == "FAIL" for r in rows)
 
 
@@ -1943,7 +1946,11 @@ def init_write(integrations, track):
         lib.write_text(path, text, mode=mode)
         print("wrote  %s" % rel(path))
     forge_json = json.loads(example_text("forge.json"))
-    forge_json["integrations"].update(integrations)
+    detected = {a.NAME: a.detect().level == "PASS" for a in adapters.registry() if a.OPTIONAL}
+    merged = dict(detected)
+    merged.update(integrations or {})
+    forge_json["integrations"].update(merged)
+    forge_json["codex_harness"] = bool(forge_json["integrations"].get("codex"))
     bundled_fwx = os.path.join(lib.ROOT, "plugins", "fwx")
     if os.path.isdir(bundled_fwx):
         forge_json.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": bundled_fwx}

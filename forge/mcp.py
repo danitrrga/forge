@@ -6,6 +6,8 @@ the only place a real token lives; this module is where one becomes the other. ~
 one document every project writes into and every open Claude Code session writes too, so it is
 opened once, changed in memory project by project, and committed once at the end."""
 import copy
+import datetime
+import math
 import os
 import re
 import tomllib
@@ -137,6 +139,52 @@ def diff_keys(old, new):
 
 
 _TOML_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+_FORGE_SERVER_KEYS = frozenset(("url", "command", "args", "disabled_tools", "env"))
+
+
+def _toml_key(k):
+    """A TOML key: bare when plain ASCII identifier/hyphen, else quoted."""
+    return k if _BARE_KEY.match(k) else toml_str(k)
+
+
+def _toml_val(v):
+    """Any TOML value returned by tomllib.loads serialised as valid single-line TOML."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        if math.isnan(v):
+            return "nan"
+        if math.isinf(v):
+            return "-inf" if v < 0 else "inf"
+        return repr(v)
+    if isinstance(v, str):
+        return toml_str(v)
+    if isinstance(v, (datetime.datetime, datetime.date, datetime.time)):
+        return v.isoformat()
+    if isinstance(v, list):
+        return "[%s]" % ", ".join(_toml_val(x) for x in v)
+    if isinstance(v, dict):
+        return "{ %s }" % ", ".join("%s = %s" % (_toml_key(k), _toml_val(val)) for k, val in v.items())
+    return toml_str(v)
+
+
+def _read_existing_toml(path):
+    """(LF-normalised text, parsed dict) of an existing TOML file, or ('', {}) when missing,
+    not UTF-8, or not valid TOML (so a corrupt file is repaired cleanly on rewrite)."""
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            raw = fh.read()
+    except (OSError, UnicodeDecodeError):
+        return "", {}
+    norm = raw.replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        doc = tomllib.loads(norm)
+    except tomllib.TOMLDecodeError:
+        return "", {}
+    return norm, doc if isinstance(doc, dict) else {}
 
 
 def toml_str(v):
@@ -204,9 +252,10 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
     with an unexpressable `headers` block is skipped with a loud warning rather than silently
     dropped or wrongly emitted.
 
-    Whole-file rewrite (not a merge): every existing .codex/config.toml on this machine
-    contains ONLY the two sections written here, so there is nothing else to preserve --
-    same "fully generated, never hand-edited" contract as settings.local.json.
+    Merge by table/key: any foreign top-level key, comment, or table (such as `[profiles.*]` or
+    a foreign `[mcp_servers.other]`) and any non-forge key inside a forge-managed `[mcp_servers.<name>]`
+    table (such as Orca's `enabled = false`) are preserved across syncs. Registry servers no longer
+    in `sel` are dropped while foreign servers stay.
 
     Only called while config/forge.json's `codex_harness` is true (Codex configured like Claude Code,
     lib.codex_harness); with it false forge writes no MCP server for Codex and drop_codex_project_mcp
@@ -231,7 +280,29 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         # It carries resolved secrets: never written where git would pick it up.
         return "   ! codex mcp -> %s NOT written%s" % (short, gi_line)
 
-    lines = ["[shell_environment_policy]", 'inherit = "core"', ""]
+    existing_text, existing_doc = _read_existing_toml(path)
+    managed_servers = set(registry) | set(sel)
+    preserved = ""
+    if existing_text:
+        kept = _drop_blocks(
+            existing_text,
+            lambda p: p[0] == POLICY or (len(p) >= 2 and p[0] == "mcp_servers" and p[1] in managed_servers),
+        ).strip("\n")
+        if kept:
+            try:
+                parsed_kept = tomllib.loads(kept)
+            except tomllib.TOMLDecodeError:
+                parsed_kept = None
+            if isinstance(parsed_kept, dict) and POLICY not in parsed_kept:
+                kept_ms = parsed_kept.get("mcp_servers")
+                if not (isinstance(kept_ms, dict) and any(n in managed_servers for n in kept_ms)):
+                    preserved = kept
+
+    old_pol = existing_doc.get(POLICY) if isinstance(existing_doc.get(POLICY), dict) else {}
+    lines = ["[shell_environment_policy]", 'inherit = "core"']
+    for k in sorted(k for k in old_pol if k not in ("inherit", "set") and not isinstance(old_pol[k], dict)):
+        lines.append("%s = %s" % (_toml_key(k), _toml_val(old_pol[k])))
+    lines.append("")
     env_set = dict(prof.get("env") or {})
     # A ${NAME} value is the secret, as in settings.local.json (skills.write_settings_local, which also
     # says when it is missing); this file is 0600 and git-ignored like it, so never the literal text.
@@ -252,6 +323,7 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
             lines.append("%s = %s" % (toml_str(k), toml_str(v)))
         lines.append("")
 
+    old_servers = existing_doc.get("mcp_servers") if isinstance(existing_doc.get("mcp_servers"), dict) else {}
     skipped = []
     seen = set()
     for name in sel:
@@ -271,6 +343,7 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         if d.get("headers"):
             skipped.append(name)
             continue
+        old_srv = old_servers.get(name) if isinstance(old_servers.get(name), dict) else {}
         lines.append("[mcp_servers.%s]" % toml_str(name))
         if "url" in d:
             lines.append("url = %s" % toml_str(d["url"]))
@@ -282,6 +355,8 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         denied = regdef.get("deny_tools") or []
         if denied:
             lines.append("disabled_tools = [%s]" % ", ".join(toml_str(t) for t in denied))
+        for k in sorted(k for k in old_srv if k not in _FORGE_SERVER_KEYS and not isinstance(old_srv[k], dict)):
+            lines.append("%s = %s" % (_toml_key(k), _toml_val(old_srv[k])))
         lines.append("")
         env = d.get("env") or {}
         if env:
@@ -289,8 +364,14 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
             for k, v in sorted(env.items()):
                 lines.append("%s = %s" % (toml_str(k), toml_str(v)))
             lines.append("")
+        for k in sorted(k for k in old_srv if k not in _FORGE_SERVER_KEYS and isinstance(old_srv[k], dict)):
+            lines.append("[mcp_servers.%s.%s]" % (toml_str(name), _toml_key(k)))
+            for sk, sv in sorted(old_srv[k].items()):
+                lines.append("%s = %s" % (_toml_key(sk), _toml_val(sv)))
+            lines.append("")
 
-    content = "\n".join(lines).rstrip() + "\n"
+    forge_text = "\n".join(lines).rstrip() + "\n"
+    content = (preserved + "\n\n" + forge_text) if preserved else forge_text
 
     # Validate the TOML we just built BEFORE it ever touches disk -- same principle as
     # lib.write_json's json.loads() round-trip check. Every escaping fix above should make
