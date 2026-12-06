@@ -174,3 +174,75 @@ parent session, so fwx reads agy's variable first (`plugins/fwx/lib/fwx/state.py
 - Claude Code's AGENTS.md size behaviour; `MAX_PATH` and `core.longpaths`.
 - agy and real symbolic links (with Developer Mode on).
 - Codex on Windows: hooks, MCP, AGENTS.md, `.rules` deny rules.
+
+## Antigravity CLI (`agy`)
+
+### PreToolUse hook exit-code contract (`agy 1.5.25` vs `1.5.23`) — PROVEN LIVE
+- In `agy 1.5.25`, non-zero exit codes, missing binaries, timeouts, invalid JSON, and empty stdout in user/workspace `hooks.json` **fail open** (unlike `1.5.23`, which failed closed).
+- A `PreToolUse` hook MUST exit `0` and print `{"decision": "deny", "reason": "..."}` on stdout to block a tool call, and exit `0` with `{"decision": "allow"}` to allow it. A hook exiting `2` even after printing `{"decision": "deny"}` was observed live to fail open and allow the tool call.
+- `forge/adapters/agy.py --guard-hook` wraps `hooks/guard_tool_use.py` to translate its exit-2 deny and empty allow into `agy 1.5.25`'s exit-0 JSON contract, and `forge doctor`'s `agy hooks` row smoke-tests the rendered command with a benign allow payload.
+
+### Native permissions (`permissions.deny`) — PROVEN LIVE
+- **Config file:** `~/.gemini/antigravity-cli/settings.json` (global only) and per-session `--settings <json-or-path>`. Workspace `.agents/settings.json` and `~/.gemini/config/settings.json` are ignored for CLI permissions.
+- **Schema:** `{"permissions": {"allow": [...], "ask": [...], "deny": [...]}}` with `action(target)` strings (`read_file`, `write_file`, `read_url`, `execute_url`, `command`, `mcp`). Precedence is `Deny > Ask > Allow`.
+- **Enforcement:** `read_file(<path>)` deny blocks `read_file` AND implicitly blocks `write_file` on that path, even under `--dangerously-skip-permissions`. It does **not** block `run_command` (shell commands reading the file still succeed unless gated by a `PreToolUse` hook).
+- **Path rules (Windows & cross-platform):**
+  - Directory paths match recursively with **no glob suffix**: `read_file(C:/path/to/credentials)`, `read_file(C:\path\to\credentials)`, lowercase `read_file(c:/path/to/credentials)`, and workspace-relative `read_file(credentials)` all deny.
+  - Trailing `/**` globs (`read_file(C:/path/to/credentials/**)`) are **silently void** (fail open).
+  - Drive-letter-stripped Windows paths (`read_file(/Users/.../credentials)`) are **silently void** (fail open), despite online docs claiming drive letters are stripped.
+- **Normalization caveat:** `agy` rewrites `~/.gemini/antigravity-cli/settings.json` at startup (drops default-valued keys, keeps unknown keys, saves at `0600`). Generators must merge owned entries without clobbering user settings.
+- **Windows `command(...)` rules:** on Windows shells (`PowerShell`, `pwsh`, `cmd`), `command(...)` requires a full-line exact match unless prefixed with `regex:`.
+
+### Plugins & custom agents — PROVEN LIVE
+- **Manifest:** `<plugin-root>/.antigravity-plugin/plugin.json` (preferred in multi-tool repos beside `.claude-plugin/plugin.json`; takes precedence over root `plugin.json`) or `<plugin-root>/plugin.json`. Schema (`https://antigravity.google/schemas/v1/plugin.json`) has `additionalProperties: false`, `required: ["name"]`, optional `skills` (extra skill folders), and **no** `agents` path override.
+- **Components at `<plugin-root>`:** `skills/<name>/SKILL.md`, `agents/<name>.md` (or `agents/<name>/agent.md`), `rules/`, `hooks.json` (must be at plugin root for native plugins, not `hooks/hooks.json`), `mcp_config.json`.
+- **Discovery & registration:**
+  - Global `~/.gemini/config/plugins.json` (`{"entries": [{"path": "<dir>", "include_only": ["<name>"]}]}`) can point to external directories outside any workspace and loads both skills and agents (listed by `agy agents`; `agy plugin list --json` lists only directories installed under `~/.gemini/config/plugins/`).
+  - Workspace `<workspace>/.agents/plugins.json` **cannot** reference paths outside the workspace (silently ignored, matching workspace `skills.json`).
+  - Workspace `<workspace>/.agents/plugins/<name>/` loads skills and agents in sessions (not listed by `agy agents`).
+  - `agy plugin install <dir>` copies the plugin into `~/.gemini/config/plugins/<name>/`.
+- **Skill invocation:** plugin skills invoke as both `/<skill>` and `/<plugin>:<skill>`.
+- **Custom agents / subagents:** valid `agy` agents (`tools` omitted or a YAML `[]string` of `agy` tool names such as `read_file`, `edit_file`, `write_file`, `run_command`, `search_web`, `send_message`) run both via `agy --agent <name>` and via `invoke_subagent`.
+- **Claude Code agent incompatibility:**
+  - `tools: Read, Grep, ...` (comma-separated string) fails YAML unmarshaling (`cannot unmarshal !!str ... into []string`) and causes `agy` to silently skip the agent, even after `agy plugin install`.
+  - A YAML list containing Claude Code tool names (`tools: [Read, Bash]`) passes `agy plugin validate` but fails at runtime (`unknown component: tool "Read" not found in registry`).
+  - `agy` has no `Grep`, `Glob`, `WebFetch`, or `Skill` tool names in its agent tool allowlist; shared agent definitions must either be translated to `agy` tool names / omitted `tools` or declared as harness gaps.
+
+### Symlinks in `.agents/skills/` — UNPROVEN LIVE on Windows without Developer Mode
+- `agy` ignores Windows directory junctions (`mklink /J`) in both `<workspace>/.agents/skills/` and `~/.gemini/config/skills/` (PROVEN).
+- Neither bundled nor online `agy` docs mention symlink or junction handling.
+- Real symbolic links (`os.symlink`) are **UNPROVEN** on Windows hosts without Developer Mode (`WinError 1314`) and must be verified on Linux or Developer-Mode Windows before relying on them for `agy` skill delivery.
+
+### MCP (`mcp_config.json`) & `${VAR}` expansion — PROVEN LIVE
+- **Locations:** global `~/.gemini/config/mcp_config.json` (visible to `agy mcp list`), workspace `<workspace>/.agents/mcp_config.json` (active in sessions; invisible to `agy mcp list`), and plugin `<plugin-root>/mcp_config.json` (namespaced `<plugin>_<server>`).
+- **Schema:** root `mcpServers` map. Stdio: `command`, `args`, `env`, `cwd`. Streamable HTTP: `serverUrl` or `url`, `headers`, `authProviderType`, `oauth` (legacy SSE, `httpUrl`, and `sseUrl` are unsupported). Common: `disabled`, `enabledTools`, `disabledTools`, `tools.<name>.{eager,background}`, `timeoutSeconds` (default 180s tool / 300s connect).
+- **`${VAR}` behavior:** neither workspace nor global `mcp_config.json` expands host environment `${VAR}` placeholders in `args` or `env` (both set and unset variables arrive as literal `${VAR}` with no error). Only plugin `mcp_config.json` expands `${PLUGIN_ROOT}`, `${PLUGIN_DATA}`, and declared `variables`. Generators must resolve secrets fail-closed before writing `.agents/mcp_config.json` and enforce git-ignore, realpath, and user-only file permissions.
+- **Orca coexistence:** generators must preserve foreign server keys by exact-key ownership.
+
+---
+
+## Codex CLI (`codex`) — Documented & Source-Verified (Live Execution UNPROVEN)
+
+### Execution policy rules (`.codex/rules/*.rules`)
+- **Locations:** `~/.codex/rules/*.rules` (user) and `<repo>/.codex/rules/*.rules` (trusted project only).
+- **Starlark syntax:** `prefix_rule(pattern=[...], decision="forbidden"|"prompt"|"allow", justification="...", match=[...], not_match=[...])`. `pattern` elements are literal strings or union lists `["a", "b"]`. Strictest decision wins (`forbidden > prompt > allow`).
+- **Shell splitting:** linear chains of plain words under `bash -lc`/`sh -c`/`zsh -c` joined by `&&`/`||`/`;`/`|` are split and evaluated per subcommand; commands with redirections, `$VAR`, substitutions, wildcards, or control flow are evaluated as a single `["bash", "-lc", "<script>"]` invocation.
+- **Offline verification:** `codex execpolicy check --pretty --rules <file> -- <argv...>` validates syntax and prints matched rules and final `decision` without network access. Live agent enforcement is **UNPROVEN**.
+
+### Lifecycle hooks (`hooks.json`)
+- **Locations:** system (`/etc/codex/hooks.json`, Windows `%ProgramData%\OpenAI\Codex\hooks.json`), user (`$CODEX_HOME/hooks.json`, default `~/.codex/hooks.json`), trusted project (`.codex/hooks.json`), or inline `[hooks]` in `config.toml` (avoid both in one layer).
+- **Schema:** `{"hooks": {"<Event>": [{"matcher": "<regex>", "hooks": [{"type": "command", "command": "...", "commandWindows": "...", "timeout": 30, "statusMessage": "..."}]}]}}`.
+- **Events & matchers:** `SessionStart` (`startup|resume|clear|compact|fork`), `SessionEnd` (`other`, max 3s), `PreToolUse`, `PermissionRequest`, `PostToolUse` (shell & unified exec match `Bash`; `apply_patch` matches `apply_patch|Edit|Write`; MCP tools match `mcp__<server>__<tool>`; `spawn_agent` matches `Agent`; hosted tools such as `WebSearch` are not hooked), `PreCompact`/`PostCompact` (`manual|auto`), `UserPromptSubmit`, `SubagentStart`/`SubagentStop` (`agent_type`), `Stop`, `Interrupt`, `PreModelRequest`/`PostModelRequest`.
+- **Blocking contract (`PreToolUse`):** exit `0` + `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}` (or legacy `{"decision": "block", "reason": "..."}`), OR exit `2` + reason on `stderr`. Errors, timeouts, and unsupported fields fail open.
+- **Hook trust gate:** non-managed hooks are skipped until reviewed and trusted in `/hooks` (recorded by exact definition hash; `--dangerously-bypass-hook-trust` bypasses for automation).
+- **Windows hook shell (source-verified):** `commandWindows` overrides `command` on Windows. Codex defaults to **PowerShell** (`pwsh.exe`, else `powershell.exe -NoProfile -Command`), wrapping the command string with exit-code forwarding; only if no PowerShell exists does it fall back to `COMSPEC`/`cmd.exe /C`. A `commandWindows` string starting with a double-quoted executable path is a syntax error in PowerShell unless prefixed with `&`; an unquoted interpreter token (`python` or `py -3`) with a quoted script path works in both PowerShell and `cmd.exe`.
+
+### Configuration (`.codex/config.toml` & `~/.codex/config.toml`)
+- **Project trust gate (in `~/.codex/config.toml`):** `[projects."<abs-path>"]` with `trust_level = "trusted"` (or `"untrusted"`). Untrusted projects skip `.codex/config.toml`, `.codex/hooks.json`, `.codex/rules/`, and `.codex/skills`.
+- **MCP servers (`[mcp_servers.<name>]`):** stdio (`command`, `args`, `env`, `env_vars`, `cwd`), Streamable HTTP (`url`, `auth`, `bearer_token_env_var`, `http_headers`, `env_http_headers`, `http_headers_helper`, `oauth.*`, `scopes`), common (`enabled`, `required`, `startup_timeout_sec`, `tool_timeout_sec`, `enabled_tools`, `disabled_tools`, `default_tools_approval_mode`). Generators must merge tables rather than rewrite whole files so foreign tables and keys (such as an Orca-toggled `enabled = false`) survive sync.
+- **Shell environment policy (`[shell_environment_policy]`):** `inherit` (`all|core|none`), `ignore_default_excludes` (**defaults to `true`**; set `false` to strip `*KEY*`/`*SECRET*`/`*TOKEN*`), canonical `[shell_environment_policy.filters]` (`"PATTERN" = "include"|"exclude"`), `set = { ... }`. Do not combine `[shell_environment_policy.filters]` with legacy `exclude`/`include_only` arrays in the same layer (Codex rejects it).
+
+### Skills discovery
+- **Roots (source-verified):** `<dir>/.agents/skills` (CWD up to repo root), `<repo>/.codex/skills` (trusted project), `$HOME/.agents/skills` (canonical user scope), `$CODEX_HOME/skills` (deprecated user scope, still loaded for backward compatibility), `/etc/codex/skills` (admin).
+- **Symlinks:** documented as supported across skill roots (live verification **UNPROVEN**).
+- **Disabling skills:** documented `[[skills.config]]` (`path` or `name` + `enabled = false`) in `config.toml` and `[skills.bundled] enabled = false` in trusted `.codex/config.toml` (live cross-layer behavior **UNPROVEN**).
