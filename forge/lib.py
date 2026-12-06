@@ -698,7 +698,15 @@ def replace_symlink(target, link):
     _remove(tmp)
     sysutil.symlink(target, tmp)
     try:
-        os.replace(tmp, link)
+        try:
+            os.replace(tmp, link)
+        except PermissionError:
+            # Windows renames nothing onto an existing directory link ("Access is denied"): there the old link goes first, so
+            # it is absent for that moment. A real directory still refuses, as above.
+            if not (sysutil.WINDOWS and os.path.islink(link)):
+                raise
+            os.unlink(link)
+            os.replace(tmp, link)
     except BaseException:
         _remove(tmp)
         raise
