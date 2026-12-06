@@ -1303,6 +1303,30 @@ def a_lock(w):
     return bad
 
 
+def run_together(procs, timeout=120):
+    """Drain every process in `procs` in parallel: on Windows a 4 KB anonymous pipe fills while a later process holds sync.lock,
+    deadlocking a sequential `p.communicate()` on an earlier process waiting for that lock."""
+    results = [None] * len(procs)
+    errors = []
+
+    def one(i, p):
+        try:
+            results[i] = (p.communicate(timeout=timeout)[0], p.returncode)
+        except BaseException as e:
+            errors.append(e)
+            p.kill()
+            p.communicate()
+
+    threads = [threading.Thread(target=one, args=(i, p)) for i, p in enumerate(procs)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+    return results
+
+
 def a_two_same_name(w):
     """Two runs at once for the same name, the folder already there and empty: one makes it, the other exits in one line
     and removes nothing the winner made. Control (no lock, no second check): `two runs for one name: exits [0, 0]`."""
@@ -1310,7 +1334,7 @@ def a_two_same_name(w):
     w.patient_sync_lock()
     env = w.slow_env(2)
     procs = w.start_together([{"args": ["new", "same", "--stack", "generic", "--apply"], "env": env}] * 2)
-    res = sorted((p.communicate(timeout=120)[0], p.returncode) for p in procs)
+    res = sorted(run_together(procs))
     codes = sorted(c for _, c in res)
     bad = []
     # 2 when the loser lost the race under the lock, 1 when it came late enough to see the folder already in use: either way one line.
@@ -1331,7 +1355,7 @@ def a_two_names(w):
     w.patient_sync_lock()
     env = w.slow_env(2)
     procs = w.start_together([{"args": ["new", n, "--stack", "generic", "--apply"], "env": env} for n in ("aa", "bb")])
-    outs = [(p.communicate(timeout=120)[0], p.returncode) for p in procs]
+    outs = run_together(procs)
     bad = []
     if [c for _, c in outs] != [0, 0]:
         bad.append("two runs for two names: exits %s: %s" % ([c for _, c in outs], " || ".join(tail(o, 3) for o, _ in outs)))
