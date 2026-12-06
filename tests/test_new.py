@@ -1415,7 +1415,7 @@ def registration_run(w):
                  ["new", os.path.join(w.top, "projects", "nope")], ["new", w.home, "--name", "My_Project"],
                  ["new", d2, "--name", "@x"]):
         code, out = w.forge(*argv)
-        runs.append((" ".join(argv).replace(w.top, "@W@"), code, out.replace(w.top, "@W@")))
+        runs.append((sandbox.masked(" ".join(argv), w.top, "@W@"), code, sandbox.masked(out, w.top, "@W@")))
     man = {k: v[:3] for k, v in sandbox.manifest(w.top, mask=True).items() if k != "log" and not k.startswith("log" + os.sep)}
     return runs, man
 

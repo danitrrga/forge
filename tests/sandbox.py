@@ -397,7 +397,7 @@ def manifest(root, tops=("",), skip=(), mask=False):
     """{path under root: (type, mode, sha256 or link target, mtime_ns)} for each of `tops` (paths
     relative to root), .git and the paths in `skip` left out. With `mask` the root is written @S@
     in contents and link targets, so two sandboxes compare equal."""
-    out, rb = {}, root.encode()
+    out = {}
     for top in tops:
         for d, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = [x for x in dirs if x != ".git"]
@@ -410,15 +410,30 @@ def manifest(root, tops=("",), skip=(), mask=False):
                 mode = "%o" % (st.st_mode & 0o7777)
                 if stat.S_ISLNK(st.st_mode):
                     target = os.readlink(p)
-                    out[rel] = ("l", "", target.replace(root, "@S@") if mask else target, st.st_mtime_ns)
+                    out[rel] = ("l", "", masked(target, root, "@S@") if mask else target, st.st_mtime_ns)
                 elif stat.S_ISDIR(st.st_mode):
                     out[rel] = ("d", mode, "", st.st_mtime_ns)
                 else:
                     with open(p, "rb") as f:
                         body = f.read()
-                    out[rel] = ("f", mode, hashlib.sha256(body.replace(rb, b"@S@") if mask else body).hexdigest(),
+                    out[rel] = ("f", mode, hashlib.sha256(masked(body, root, "@S@") if mask else body).hexdigest(),
                                 st.st_mtime_ns)
     return out
+
+
+def masked(text, root, to):
+    """`text` (str or bytes) with `root` written `to` in every spelling a file or an output holds it in: as is, and on Windows
+    also with forward slashes (a ~/.claude.json key), JSON-escaped (doubled backslashes) and in a permission rule's form
+    (//c/..., sysutil.rule_path). One spelling on POSIX."""
+    forms = {root, root.replace("\\", "/"), root.replace("\\", "\\\\")}
+    if root[1:2] == ":":
+        forms.add("//" + root[0].lower() + root[2:].replace("\\", "/"))
+    forms = sorted(forms, key=len, reverse=True)
+    if isinstance(text, bytes):
+        forms, to = [f.encode() for f in forms], to.encode()
+    for f in forms:
+        text = text.replace(f, to)
+    return text
 
 
 def installed_settings(home, *roots, hooks=None, **top):
