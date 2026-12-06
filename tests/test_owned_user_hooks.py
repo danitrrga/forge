@@ -70,9 +70,9 @@ KEEP = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy/keep_row.py"
         "marker": "keep_row.py", "matcher": None, "agents": ["claude", "codex"]}
 GONE = {"event": "PreToolUse", "command": "python3 <ROOT>/hooks/retired_router.py", "timeout": 10,
        "marker": "retired_router.py", "matcher": "Write|Edit", "agents": ["claude", "codex"]}
-GONE_CMD = GONE["command"].replace("<ROOT>", lib.ROOT)
-GONE_JSON = json.dumps(GONE_CMD)[1:-1]  # as doctor prints it: a Windows path's backslashes doubled
-KEEP_CMD = KEEP["command"].replace("<ROOT>", lib.ROOT)
+GONE_CMD = lib.hook_command("python3", lib.ROOT + "/hooks/retired_router.py") if os.name == "nt" else GONE["command"].replace("<ROOT>", lib.ROOT)
+GONE_JSON = json.dumps(GONE_CMD, ensure_ascii=False)[1:-1]  # as doctor prints it: escapes quotes on Windows exec-form JSON, or backslashes
+KEEP_CMD = lib.hook_command("python3", lib.ROOT + "/toy/keep_row.py") if os.name == "nt" else KEEP["command"].replace("<ROOT>", lib.ROOT)
 _n = [0]
 
 
@@ -115,7 +115,7 @@ def load(p):
 
 def cmds(p):
     doc = load(p)
-    return [h.get("command") for groups in doc.get("hooks", {}).values() for g in groups for h in g.get("hooks", [])]
+    return [lib.hook_line(h) for groups in doc.get("hooks", {}).values() for g in groups for h in g.get("hooks", [])]
 
 
 def registry(p):
@@ -145,7 +145,7 @@ def edit(p, fn):
 
 def add_entry(p, event, cmd, matcher=None, timeout=None):
     doc = load(p)
-    g = {"hooks": [dict({"type": "command", "command": cmd}, **({"timeout": timeout} if timeout else {}))]}
+    g = {"hooks": [dict({"type": "command"}, **lib.hook_fields(cmd), **({"timeout": timeout} if timeout else {}))]}
     if matcher:
         g["matcher"] = matcher
     doc.setdefault("hooks", {}).setdefault(event, []).append(g)
@@ -213,7 +213,7 @@ for which, path in (("claude", SETTINGS), ("codex", CODEX)):
     check("%s: a hand-added entry stays" % tag, "python3 /opt/toy/own_hook.py" in cmds(path), cmds(path))
     check("%s: the row's command under another matcher stays, the claimed one (its matcher) goes" % tag,
           cmds(path).count(GONE_CMD) == 1 and not any(
-              g.get("matcher") == "Write|Edit" and h.get("command") == GONE_CMD
+              g.get("matcher") == "Write|Edit" and lib.hook_line(h) == GONE_CMD
               for g in load(path)["hooks"].get("PreToolUse", []) for h in g["hooks"]), load(path)["hooks"].get("PreToolUse"))
     check("%s: an entry of the row's script under another command stays (forge never claimed it)" % tag,
           "python3 /elsewhere/retired_router.py" in cmds(path), cmds(path))
@@ -221,7 +221,7 @@ for which, path in (("claude", SETTINGS), ("codex", CODEX)):
     # 5. an edited claimed entry stays, is named on one "!" line, and is not claimed after the run.
     h = world()
     run(h, which)
-    edit(path, lambda e: e.update(statusMessage="mine") if e.get("command") == GONE_CMD else None)
+    edit(path, lambda e: e.update(statusMessage="mine") if lib.hook_line(e) == GONE_CMD else None)
     delete_row(h)
     line = str(run(h, which))
     bang = [l for l in line.splitlines() if l.strip().startswith("!")]
@@ -303,7 +303,7 @@ check("doctor after an apply: PASS saying how many files and claims it looked at
 # <worktree path>/hooks/retired_router.py ..."; rc=1, 0 on a path without it). Now a value no path holds, looked
 # for in the detail with the one place the path appears (the claimed command) taken out first.
 EDITED = 424242
-edit(SETTINGS, lambda e: e.update(timeout=EDITED) if e.get("command") == GONE_CMD else None)
+edit(SETTINGS, lambda e: e.update(timeout=EDITED) if lib.hook_line(e) == GONE_CMD else None)
 r = doctor()
 check("doctor after a hand edit: WARN naming the file and `at`, no value -- %r" % (r,),
       r.level == "WARN" and "settings.json" in r.detail and GONE_JSON in r.detail

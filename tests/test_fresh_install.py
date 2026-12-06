@@ -185,14 +185,15 @@ def git_out(*argv):
 # ---------------------------------------------------------------- the assertions
 
 def hook_commands(home, also=()):
-    """Every hook command in home/.claude/settings.json, then in each settings file of `also` (a project's
+    """Every hook command identity (lib.hook_line) in home/.claude/settings.json, then in each settings file of `also` (a project's
     .claude/settings.local.json, where the hooks written per project land)."""
     out = []
 
     def walk(x):
         if isinstance(x, dict):
-            if isinstance(x.get("command"), str):
-                out.append(x["command"])
+            line = lib.hook_line(x)
+            if line is not None:
+                out.append(line)
             for v in x.values():
                 walk(v)
         elif isinstance(x, list):
@@ -209,12 +210,15 @@ def hook_check(home, also=()):
     command is the world's HOME."""
     checked, missing = 0, []
     for command in hook_commands(home, also):
-        if os.name == "nt":  # a Windows path's backslashes are escapes to shlex; C:/x is the same path to Windows
-            command = command.replace("\\", "/")
-        try:
-            words = shlex.split(command)
-        except ValueError:
-            words = command.split()
+        parts = lib.hook_parts(command)
+        if parts is not None:
+            words = parts
+        else:
+            line = command.replace("\\", "/") if os.name == "nt" else command  # a Windows path's backslashes are escapes to shlex
+            try:
+                words = shlex.split(line)
+            except ValueError:
+                words = line.split()
         paths = [os.path.join(home, w[2:]) if w.startswith("~/") else w for w in words[1:]
                  if w.startswith(("/", "~/")) or (os.name == "nt" and w[1:3] == ":/")]
         checked += bool(paths)
@@ -426,8 +430,9 @@ def main_world():
     print("%d hook command(s) checked" % checked)
     check("every hook command names a script that exists (%d checked)" % checked, checked > 0 and not missing,
           "%d checked, missing: %s" % (checked, missing[:3]))
-    session = "%s/bin/forge session-start" % w.root
-    check("~/.claude/settings.json has the SessionStart row that runs this checkout", any(session in c for c in hook_commands(w.home)),
+    session = "%s/bin/forge session-start" % (w.root.replace("\\", "/") if os.name == "nt" else w.root)
+    check("~/.claude/settings.json has the SessionStart row that runs this checkout",
+          any(session in lib.hook_text(lib.hook_fields(c)) for c in hook_commands(w.home)),
           "no command holds %s" % session)
     skills_dir = os.path.join(w.home, ".claude", "skills")
     want("zero skills are linked", os.listdir(skills_dir) if os.path.isdir(skills_dir) else [], [])
@@ -479,8 +484,11 @@ def main_world():
     want("the project's untracked files are the pinned set (%d)" % len(DEMO_UNTRACKED), fresh, DEMO_UNTRACKED)
     sl = read_json(os.path.join(w.demo, ".claude", "settings.local.json")) or {}
     deny = (sl.get("permissions") or {}).get("deny") or []
+    tool_deny = ["PowerShell"] if sysutil.WINDOWS else []
+    edit_rules = [r for r in deny if r not in tool_deny]
     want("the demo's settings.local.json holds only permissions.deny, of Edit rules under the toy forge",
-         (sorted(sl), sorted(sl.get("permissions") or {}), bool(deny) and all(r.startswith("Edit(//") and sysutil.rule_path(w.root) in r for r in deny)),
+         (sorted(sl), sorted(sl.get("permissions") or {}),
+          set(tool_deny) <= set(deny) and bool(edit_rules) and all(r.startswith("Edit(//") and sysutil.rule_path(w.root) in r for r in edit_rules)),
          (["permissions"], ["deny"], True))
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
     check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))

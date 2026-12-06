@@ -53,7 +53,7 @@ sandbox.need_symlinks()  # the sync that builds each world links skills (Windows
 TOP = sandbox.mkdtemp("uninstall-test-")
 sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
 sys.path.insert(0, sandbox.FORGE)
-from forge import owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
+from forge import lib, owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
 
 failures, n_checks = [], [0]
 USER_HOOK = "node /opt/toy/mine.js"
@@ -91,11 +91,11 @@ def write(p, text):
 
 
 def commands(doc):
-    """Every hook command in a settings document."""
+    """Every hook command identity (lib.hook_line) in a settings document."""
     out = []
     for groups in (doc.get("hooks") or {}).values():
         for g in groups:
-            out += [h.get("command") for h in g.get("hooks", [])]
+            out += [lib.hook_line(h) for h in g.get("hooks", [])]
     return out
 
 
@@ -265,7 +265,7 @@ def rows_under(path, markers):
     """The markers run under the event they belong to (HS_EVENT): before the uninstall, so a misplaced row is not a present one."""
     doc = load(path) if os.path.exists(path) else {}
     return [m for m in markers
-            if any(m in h.get("command", "") for g in (doc.get("hooks") or {}).get(HS_EVENT[m], []) for h in g.get("hooks", []))]
+            if any(m in lib.hook_text(h) for g in (doc.get("hooks") or {}).get(HS_EVENT[m], []) for h in g.get("hooks", []))]
 
 
 # Seen red with the doctor's row moved from SessionStart to Stop in forge/hooks.py (the old all-events search still found it):
@@ -293,7 +293,7 @@ w.set_integration("hindsight", True)
 reg = load(w.registry)["claims"]
 cj_before = load(w.cj)
 check("control: the SessionStart row and the claimed ~/.claude.json.bak are there",
-      any("bin/forge session-start" in c for c in commands(load(w.settings))) and os.path.exists(w.cj + ".bak"))
+      any("bin/forge session-start" in lib.hook_text(lib.hook_fields(c)) for c in commands(load(w.settings))) and os.path.exists(w.cj + ".bak"))
 code, out = w.forge("uninstall", "--apply")
 check("apply: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 6)), code == 0, out)
 left = claims_left(w, reg)
@@ -348,7 +348,7 @@ END_MARK = "<!-- END FORGE-SYSTEM-POINTER -->"
 
 
 def settings_rows(w, event="SessionStart"):
-    return [h.get("command") for g in (load(w.settings).get("hooks") or {}).get(event, []) for h in g.get("hooks", [])]
+    return [lib.hook_line(h) for g in (load(w.settings).get("hooks") or {}).get(event, []) for h in g.get("hooks", [])]
 
 
 def bang_lines(out, *words):
@@ -402,7 +402,7 @@ check("unreadable record, --apply: exit 1 -- exit %d: %s" % (code, sandbox.tail(
 check("unreadable record, --apply: the record and the state directory stay",
       os.path.exists(w.registry) and read(w.registry) == raw[:len(raw) // 2])
 check("unreadable record, --apply: the SessionStart row and claimed values stay",
-      any("bin/forge session-start" in r for r in settings_rows(w)) and os.path.exists(w.slp) and os.path.exists(w.codex_hooks))
+      any("bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in settings_rows(w)) and os.path.exists(w.slp) and os.path.exists(w.codex_hooks))
 
 # F3: a settings.local.json or hooks.json that is a link and is left empty keeps its link; the emptied document is
 # written through it. Red on 34c191b: both links gone (islink False) and forge's rows left in the targets.
@@ -424,9 +424,12 @@ check("linked json: the targets hold no forge row, and are {} -- %s" % [read(os.
 # second run; and 'session-start-audit' deleted with no record.
 w = World("edited")
 s = load(w.settings)
-row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/forge session-start" in h["command"])
-row["command"] += " ; echo mine-after-forge"
-mine = row["command"]
+row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/forge session-start" in lib.hook_text(h))
+if "args" in row:
+    row["args"] = row["args"] + ["--mine"]
+else:
+    row["command"] += " ; echo mine-after-forge"
+mine = lib.hook_line(row)
 write_json(w.settings, s)
 code, out = w.forge("uninstall", "--apply")
 check("edited SessionStart row: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 0, out)
@@ -444,7 +447,8 @@ write_json(w.settings, s)
 code, out = w.forge("uninstall", "--apply")
 rows = settings_rows(w)
 check("user hook that only starts like forge's row, no record: stays -- %s" % rows, audit in rows, out)
-check("control: forge's own row goes with no record -- %s" % rows, not any(r.startswith("python3 %s/bin/forge session-start ||" % w.root) for r in rows), rows)
+check("control: forge's own row goes with no record -- %s" % rows,
+      not any(r != audit and "bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in rows), rows)
 
 # F6 and F8: the pointer block is forge's pair only when CLAUDE.md holds exactly one BEGIN and one END, BEGIN first;
 # otherwise the file is left and named. Red on 34c191b: A: 'IMPORTANT USER NOTE' deleted and the sentence cut;

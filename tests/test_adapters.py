@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""A new harness is one adapter file: tests/toy_adapter.py, copied as forge/adapters/toy.py into a world's copy of this checkout, is
-seen by every place the core names a harness, through the one registry (forge/adapters/__init__.py):
+"""A new harness is one adapter file and one line in forge/adapters/__init__.py: tests/toy_adapter.py, copied as forge/adapters/toy.py
+into a world's copy of this checkout, with `toy` added to that file's ADAPTERS, is seen by every place the core names a harness,
+through the one registry:
 
   lib.INTEGRATIONS   holds `toy` (an optional harness is an integration of config/forge.json)
   forge sync         writes its project file and its user-scope file (--apply), says it would (dry-run)
@@ -53,6 +54,7 @@ def world(top, adapter_text, edit=None):
         os.makedirs(os.path.join(engine, "forge", "adapters"), exist_ok=True)  # absent before the registry: the file then changes nothing
         with open(os.path.join(engine, "forge", "adapters", "toy.py"), "w", encoding="utf-8") as fh:
             fh.write(adapter_text)
+        listed(engine, "toy")
     pdir = os.path.join(engine, "config", "projects")
     paths = []
     for name in sorted(os.listdir(pdir)):
@@ -120,6 +122,7 @@ def main():
 
     code, out = forge(engine, env, "sync", "--apply", "--all")
     check("forge sync --apply wrote the toy user file", os.path.isfile(user_file), out)
+    check("sync started the toy, which is on (control)", os.path.isfile(os.path.join(home, "toy-started")), out)
     check("forge sync --apply wrote the toy project file of each project", all(map(os.path.isfile, proj_files)),
           [p for p in proj_files if not os.path.isfile(p)])
 
@@ -164,27 +167,42 @@ def main():
     sandbox.cleanup(failed=bool(failures))
 
 
-def put(engine, name, text):
+def listed(engine, name):
+    """The one line of a new harness: `name` added to ADAPTERS in the world's forge/adapters/__init__.py."""
+    p = os.path.join(engine, "forge", "adapters", "__init__.py")
+    with open(p, encoding="utf-8") as fh:
+        text = fh.read()
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text.replace('ADAPTERS = ("claude", "codex")', 'ADAPTERS = ("claude", "codex", "%s")' % name))
+
+
+def put(engine, name, text, listed_too=False):
     with open(os.path.join(engine, "forge", "adapters", name), "w", encoding="utf-8") as fh:
         fh.write(text)
+    if listed_too:
+        listed(engine, name[:-3])
 
 
 def registry_cases(top, toy):
-    """What the registry refuses before it runs a file, and what an adapter that names nothing gets (10.5 council, security review
-    item 2). Red before: "a file without the contract never runs = False" (the marker written), "an adapter named claude is refused =
-    (0, ...)", "a file name that is no identifier is refused cleanly = (1, ... Traceback ... ModuleNotFoundError)", "an optional
-    adapter that is off writes nothing = False" (OPTIONAL defaulted to False, so the toy wrote its files with toy off)."""
-    marker = os.path.join(top, "evil-ran")
-    cases = (
-        ("a file without the contract", "evil.py", "open(%r, 'w').close()\n" % marker, "adapter evil"),
-        ("an adapter named claude", "shadow.py", toy + '\nNAME = "claude"\nORDER = -1\n', "'claude'"),
-        ("an adapter named after an integration", "memo.py", toy + '\nNAME = "hindsight"\n', "'hindsight'"),
-        ("a file name that is no identifier", "foo.bar.py", toy, "foo.bar.py is not an adapter's file name"))
-    for label, fname, text, named in cases:
-        eng, env, _ = world(os.path.join(top, "r-" + fname.replace(".", "-")), None, edit=lambda e, f=fname, t=text: put(e, f, t))
+    """The registry imports only the modules ADAPTERS lists (owner's decision), refuses a listed one whose NAME is another adapter's or
+    an integration's, and an optional adapter that is off gets nothing (10.5 council, security review item 2). Red before the list
+    (6dd0434, the AST pre-check): "a stray file in forge/adapters/ never runs = False": its value-less annotations
+    (`CAPABILITIES: dict`, ...) passed the pre-check and its top level wrote the marker; "an optional adapter that is off writes
+    nothing = False" before OPTIONAL defaulted to True."""
+    marker = os.path.join(top, "stray-ran")
+    stray = "open(%r, 'w').close()\n" % marker + "".join("%s: object\n" % n for n in
+                                                         ("CAPABILITIES", "detect", "sync_project", "sync_user", "doctor_rows", "uninstall"))
+    for label, fname in (("a stray file in forge/adapters/", "stray.py"), ("a stray file whose name is no identifier", "foo.bar.py")):
+        eng, env, _ = world(os.path.join(top, "r-" + fname.replace(".", "-")), None, edit=lambda e, f=fname: put(e, f, stray))
+        code, out = forge(eng, env, "--help")
+        check("%s is ignored: forge --help exits 0" % label, code == 0 and "Traceback" not in out, (code, out[-800:]))
+    check("a stray file in forge/adapters/ never runs", not os.path.exists(marker))
+    for label, fname, text, named in (
+            ("a listed adapter named claude", "shadow.py", toy + '\nNAME = "claude"\nORDER = -1\n', "'claude'"),
+            ("a listed adapter named after an integration", "memo.py", toy + '\nNAME = "hindsight"\n', "'hindsight'")):
+        eng, env, _ = world(os.path.join(top, "r-" + fname[:-3]), None, edit=lambda e, f=fname, t=text: put(e, f, t, True))
         code, out = forge(eng, env, "--help")
         check("%s is refused cleanly, naming it" % label, code == 1 and named in out and "Traceback" not in out, (code, out[-800:]))
-    check("a file without the contract never runs", not os.path.exists(marker))
 
     def toy_off(e):
         cfg = os.path.join(e, "config", "forge.json")
@@ -197,6 +215,8 @@ def registry_cases(top, toy):
     code, out = forge(eng, env, "sync", "--apply", "--all")
     check("an optional adapter that is off writes nothing (OPTIONAL defaults to True)",
           not os.path.exists(os.path.join(env["HOME"], ".toy")) and "toy settings" not in out, out[-800:])
+    # Red before (6dd0434): sync started every adapter of the registry, the off ones too.
+    check("an optional adapter that is off is never started", not os.path.exists(os.path.join(env["HOME"], "toy-started")))
 
 
 if __name__ == "__main__":

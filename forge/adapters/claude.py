@@ -103,6 +103,8 @@ def deny_row(only=None):
                 deny = ((json.load(fh).get("permissions") or {}).get("deny") or [])
         except (OSError, ValueError, AttributeError):
             deny = []
+        if not isinstance(deny, list):  # Claude Code reads a list; a string holding the word denies nothing
+            deny = []
         missing = [r for r in sync.tool_deny(windows=True) if r not in deny]
         if missing:
             out.append(lib.Result("FAIL", "powershell deny", "%s does not deny %s, so Claude Code's PowerShell tool runs commands the "

@@ -295,7 +295,7 @@ def _run(argv, rule):
         if not read:
             read.append({pf: lib.read_json(pf) for pf in sorted(projects)})
         return read[0]
-    for a in adapters.registry():
+    for a in adapters.active():
         a.start(ctx, load)
     loaded = load()
 
@@ -342,7 +342,7 @@ def _run(argv, rule):
         else:
             print()
 
-    for a in adapters.registry():
+    for a in adapters.active():
         for line in a.finish(ctx):
             print(line)
 

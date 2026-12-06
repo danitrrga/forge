@@ -1,6 +1,6 @@
 """The contract every harness adapter keeps, and the check that refuses one that does not.
 
-A harness (Claude Code, Codex, ...) is one module in forge/adapters/, found by the registry (forge/adapters/__init__.py). It
+A harness (Claude Code, Codex, ...) is one module in forge/adapters/, named in the registry's ADAPTERS (forge/adapters/__init__.py). It
 names six things, each read by one place of the core:
 
   CAPABILITIES    {feature: True, or a string saying what the harness does not get, or under which condition}, one key per

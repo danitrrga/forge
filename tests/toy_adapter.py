@@ -37,6 +37,13 @@ def _write(ctx, path, doc, what):
     return "   %s -> %s%s" % (what, lib.short(path), "" if ctx.apply else " (would write)")
 
 
+def start(ctx, load):
+    """Marks that sync started it (tests/test_adapters.py: an optional adapter that is off is never started)."""
+    from forge import lib
+    with open(os.path.join(lib.HOME, "toy-started"), "w", encoding="utf-8") as fh:
+        fh.write("started\n")
+
+
 def sync_project(p):
     return [_write(p.ctx, project_file(p.prof["project_path"]), {"servers": p.sel}, "toy servers")]
 

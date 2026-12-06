@@ -299,11 +299,12 @@ want_lines = ["  + deny %s  %s" % (r, WHY) for r in WANT1]
 check("dry-run: exit 0 and no `!` -- %s" % bang(out), code == 0 and not bang(out), out)
 check("dry-run: one `+ deny <rule>  %s` line per rule, in order -- %s" % (WHY, plus_deny(out)), plus_deny(out) == want_lines, out)
 check("dry-run: writes nothing", not os.path.exists(slp(pp)), os.listdir(pp))
+TOOL_DENY = sync.tool_deny()  # ["PowerShell"] on Windows, [] elsewhere
 code, out = w.run(root=ROOT1)
-check("deny rules missing after --apply -- %s" % deny_of(pp), deny_of(pp) == WANT1, deny_of(pp))
+check("deny rules missing after --apply -- %s" % deny_of(pp), deny_of(pp) == WANT1 + TOOL_DENY, deny_of(pp))
 check("apply: exit 0 and the same `+ deny` lines -- %s" % bang(out), code == 0 and plus_deny(out) == want_lines, out)
 check("claimed: every rule is an owned item claim -- %s" % [c["at"] for c in claims_of(pp)],
-      {c["at"][2] for c in claims_of(pp) if c["kind"] == "item" and c["at"][:2] == ["permissions", "deny"]} == set(WANT1), claims_of(pp))
+      {c["at"][2] for c in claims_of(pp) if c["kind"] == "item" and c["at"][:2] == ["permissions", "deny"]} == set(WANT1 + TOOL_DENY), claims_of(pp))
 before = raw(slp(pp))
 code, out = w.run(root=ROOT1)
 check("second apply: byte-identical and no `+ deny` -- %s" % plus_deny(out), raw(slp(pp)) == before and not plus_deny(out) and code == 0, out)
@@ -351,7 +352,9 @@ check("data history: its top-level entries are covered too (config/, and docs/ o
       "Edit(/%s/config/**)" % posix_form(ROOT2) in WANT2 and sum(r.startswith("Edit(") and "/docs/" in r for r in WANT2) == 1, WANT2)
 check("always-denied: data/ and .forge-data.git/ have rules, logs/ none -- %s" % WANT2,
       all("Edit(/%s/%s/**)" % (posix_form(ROOT2), n) in WANT2 for n in ("data", ".forge-data.git", ".git")) and not any("/logs" in r for r in WANT2), WANT2)
-check("forge path hard-coded -- %s" % deny_of(pp), deny_of(pp) == WANT2 and not any(ROOT1 in r for r in deny_of(pp) or []), deny_of(pp))
+check("forge path hard-coded -- %s" % deny_of(pp),
+      [r for r in deny_of(pp) or [] if r not in TOOL_DENY] == WANT2 and set(TOOL_DENY) <= set(deny_of(pp) or [])
+      and not any(ROOT1 in r for r in deny_of(pp) or []), deny_of(pp))
 check("forge path hard-coded: no rule names the real checkout -- %s" % [r for r in deny_of(pp) or [] if REAL_ROOT in r],
       not any(REAL_ROOT in r for r in deny_of(pp) or []), deny_of(pp))
 
@@ -360,18 +363,20 @@ ppf = project()
 wf = World()
 wf.put(project_file(ppf, "forge"))
 code, out = wf.run(root=ROOT1)
-check("deny written into the forge project -- %s" % deny_of(ppf), not deny_of(ppf) and "+ deny" not in out and code == 0, (deny_of(ppf), out))
+check("deny written into the forge project -- %s" % deny_of(ppf),
+      (deny_of(ppf) or []) == TOOL_DENY and "+ deny" not in out and code == 0, (deny_of(ppf), out))
 # the same rule by path: a project of another name whose project is the checkout is forge's own too (the toy root is inside the toy world)
 wo = World()
 wo.put(project_file(ROOT1, "mirror"))
 code, out = wo.run(root=ROOT1)
-check("deny written into the forge project: one whose project is the checkout -- %s" % deny_of(ROOT1), not deny_of(ROOT1) and "+ deny" not in out, (deny_of(ROOT1), out))
+check("deny written into the forge project: one whose project is the checkout -- %s" % deny_of(ROOT1),
+      (deny_of(ROOT1) or []) == TOOL_DENY and "+ deny" not in out, (deny_of(ROOT1), out))
 # and a project whose project is inside plugins/ (fwx) is a project like any other: it gets the rules, none of them on plugins/
 ppp = os.path.join(ROOT1, "plugins", "toy")
 wp = World()
 wp.put(project_file(ppp, "toyplugin"))
 code, out = wp.run(root=ROOT1)
-check("plugin project: gets the rules of the other entries -- %s" % deny_of(ppp), deny_of(ppp) == WANT1, (deny_of(ppp), out))
+check("plugin project: gets the rules of the other entries -- %s" % deny_of(ppp), deny_of(ppp) == WANT1 + TOOL_DENY, (deny_of(ppp), out))
 check("plugin project: its own folder is not denied -- %s" % denied(deny_of(ppp) or [], os.path.join(ppp, "probe.txt")),
       not denied(deny_of(ppp) or [], os.path.join(ppp, "probe.txt")), deny_of(ppp))
 
@@ -400,7 +405,8 @@ lib.write_json(slp(ppm), {"permissions": {"deny": [HAND], "allow": ["Bash(ls:*)"
 code, out = wm.run(root=ROOT1)
 d = deny_of(ppm) or []
 check("union: the hand-set rule, the project's own and the generated ones are all there -- %s" % d,
-      d[:1] == [HAND] and "Edit(//somewhere/else/**)" in d and set(WANT1) <= set(d) and len(d) == len(set(d)) == len(WANT1) + 2, d)
+      d[:1] == [HAND] and "Edit(//somewhere/else/**)" in d and set(WANT1 + TOOL_DENY) <= set(d)
+      and len(d) == len(set(d)) == len(WANT1) + len(TOOL_DENY) + 2, d)
 check("union: allow and additionalDirectories are not disturbed -- %s" % perms_of(ppm),
       (perms_of(ppm) or {}).get("allow") == ["Bash(ls:*)", "Bash(git status:*)"]
       and (perms_of(ppm) or {}).get("additionalDirectories") == ["/by/hand", "/design/one"], perms_of(ppm))
@@ -459,7 +465,7 @@ pf = perms_of(ppf2) or {}
 check("framework on: exit 0, no `!` -- %s" % bang(out), code == 0 and not bang(out), out)
 check("framework on: the framework's allow rule and the main checkout are written -- %s" % pf,
       pf.get("allow") == ["Bash(fwx linear comment:*)"] and pf.get("additionalDirectories") == ["/design/one", os.path.realpath(ppf2)], pf)
-check("framework on: the deny rules are written too -- %s" % pf.get("deny"), pf.get("deny") == rules_for(ROOT1), pf)
+check("framework on: the deny rules are written too -- %s" % pf.get("deny"), pf.get("deny") == rules_for(ROOT1) + TOOL_DENY, pf)
 before = raw(slp(ppf2))
 code, out = sandbox_cfg.run(root=ROOT1)
 check("framework on: a second apply is byte-identical -- %s" % [l for l in out.splitlines() if l.startswith("  + ")], raw(slp(ppf2)) == before, out)
@@ -505,7 +511,7 @@ finally:
 seeded = deny_of(ppo) or []
 code, out = wo.run(root=ROOT1)
 check("migration: seeded with Write rules (%d), the next apply leaves only the Edit ones -- %s" % (sum(r.startswith("Write(") for r in seeded), deny_of(ppo)),
-      any(r.startswith("Write(") for r in seeded) and code == 0 and deny_of(ppo) == WANT1, (seeded, deny_of(ppo), out))
+      any(r.startswith("Write(") for r in seeded) and code == 0 and deny_of(ppo) == WANT1 + TOOL_DENY, (seeded, deny_of(ppo), out))
 
 sandbox.cleanup(bool(failures))
 for f in failures:

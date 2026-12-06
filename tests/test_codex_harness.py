@@ -150,7 +150,7 @@ def reset_hooks_file():
 
 
 def group(cmd, timeout=None, matcher=None):
-    h = {"type": "command", "command": cmd}
+    h = dict({"type": "command"}, **lib.hook_fields(cmd))
     if timeout is not None:
         h["timeout"] = timeout
     return dict({"matcher": matcher} if matcher else {}, hooks=[h])
@@ -158,7 +158,7 @@ def group(cmd, timeout=None, matcher=None):
 
 def cmds(doc):
     """{event: [command, ...]} of a hooks.json document."""
-    return {ev: [h.get("command") for g in groups for h in g.get("hooks", [])] for ev, groups in doc.get("hooks", {}).items()}
+    return {ev: [lib.hook_line(h) for g in groups for h in g.get("hooks", [])] for ev, groups in doc.get("hooks", {}).items()}
 
 
 def run_hooks(h, apply=True):

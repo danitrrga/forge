@@ -471,7 +471,7 @@ def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
             with toy(root):
                 rules, _ = sync.forge_deny(proj, {"project_path": path})
             perms = dict(settings.get("permissions") or {})
-            perms["deny"] = (perms.get("deny") or []) + rules
+            perms["deny"] = (perms.get("deny") or []) + rules + sync.tool_deny()
             settings = dict(settings, permissions=perms)
         if settings is not None:
             with open(os.path.join(path, ".claude", "settings.local.json"), "w") as fh:
@@ -739,9 +739,9 @@ def guard_world(tmp, name, entry="canonical", config=None, guard=STUB_GUARD, hoo
         os.makedirs(os.path.join(root, "config", "guard"), exist_ok=True)
         with open(os.path.join(root, "config", "guard", name + ".json"), "w") as fh:
             fh.write(config)
-    canonical = "python3 %s --project %s" % (os.path.join(root, "hooks", "guard_tool_use.py"), name)
+    canonical = lib.hook_command("python3", os.path.join(root, "hooks", "guard_tool_use.py"), "--project", name)
     group = lambda c: dict({"matcher": matcher} if matcher else {},  # noqa: E731
-                           hooks=[dict({"type": "command", "command": c, "timeout": 10}, **(hook_extra or {}))])
+                           hooks=[dict({"type": "command", "timeout": 10}, **lib.hook_fields(c), **(hook_extra or {}))])
     pre = {"canonical": [group(canonical)], "none": [group("python3 /elsewhere/audit.py")],
            "twice": [group(canonical), group(canonical)]}.get(entry) or [group(entry)]
     if entry != "missing":
@@ -894,8 +894,8 @@ def wtguard_world(tmp, name, entry="canonical", guard=STUB_WT_GUARD, value=True,
     if frozen:
         prof["frozen"] = True
     put_project(root, name, prof)
-    canonical = "python3 %s --project %s" % (os.path.join(root, "hooks", "worktree_guard.py"), name)
-    hook = lambda c: dict({"type": "command", "command": c, "timeout": 10}, **(hook_extra or {}))  # noqa: E731
+    canonical = lib.hook_command("python3", os.path.join(root, "hooks", "worktree_guard.py"), "--project", name)
+    hook = lambda c: dict({"type": "command", "timeout": 10}, **lib.hook_fields(c), **(hook_extra or {}))  # noqa: E731
     group = lambda c, m=WT_MATCHER: dict({"matcher": m} if m else {}, hooks=[hook(c)])  # noqa: E731
     pre = {"canonical": [group(canonical)], "none": [group("python3 /elsewhere/audit.py")],
            "twice": [group(canonical), group(canonical)], "nomatcher": [group(canonical, None)],
@@ -1626,14 +1626,14 @@ def codex_hooks_cases(tmp):
     os.makedirs(os.path.dirname(target), exist_ok=True)
     real = hooks.CODEX_HOOKS
     hooks.CODEX_HOOKS = target
-    forge_cmd = "node %s/read-injection-scanner.js" % hooks.HOOK_DIR
+    forge_cmd = lib.hook_command("node", hooks.HOOK_DIR + "/read-injection-scanner.js")
 
     def put(doc):
         with open(target, "w", encoding="utf-8") as fh:
             fh.write(doc if isinstance(doc, str) else json.dumps(doc))
 
     def entry(cmd):
-        return {"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}
+        return {"hooks": [dict({"type": "command", "timeout": 5}, **lib.hook_fields(cmd))]}
     try:
         on = dict(OFF, codex=True)
         with toy_settings(settings_world(tmp, "codex-hooks-on", dict(integrations=on))):

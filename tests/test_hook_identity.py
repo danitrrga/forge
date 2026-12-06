@@ -32,7 +32,8 @@ TOY = sandbox.mkdtemp("hook-identity-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
 sandbox.set_home(HOME)
-for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME"):
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "MISE_CONFIG_DIR",
+            "MISE_PYTHON_DEFAULT_PACKAGES_FILE"):
     os.environ.pop(var, None)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
@@ -40,7 +41,7 @@ from forge import lib, sysutil  # noqa: E402
 lib.SETTINGS = os.path.join(TOY, "forge.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks, owned, skills, uninstall  # noqa: E402
+from forge import adapters, cli, hooks, owned, skills, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 failures, looked = [], [0]
@@ -164,7 +165,50 @@ def main():
     finally:
         sysutil.WINDOWS, lib.ROOT = saved_win, saved_root
     council_cases()
+    recheck_cases()
     sandbox.cleanup(failed=bool(failures))
+
+
+def recheck_cases():
+    """The security re-check of part 5's council round. Red before (6dd0434):
+      FAIL a token with an alternate data stream is not forge's guard, and nothing raises -- raised ValueError (native Windows)
+      FAIL a Windows consent row's claim belongs to consent -- ()
+      FAIL a Windows user_hooks <ROOT>\\ command keeps its backslashes as path separators -- [...'C:workmy forgehookscustom.py'...]
+      FAIL a deny that is a string, not a list, FAILs the powershell deny row -- PASS"""
+    try:
+        got = skills._runs_forge_guard("python C:\\a\\b.py:s:$DATA --project toy")
+    except Exception as e:
+        got = "raised %s" % type(e).__name__
+    check("a token with an alternate data stream is not forge's guard, and nothing raises", got is False, got)
+
+    consent = lib.hook_command("python3", CHECKOUT + "/hooks/guard_tool_use.py", "--consent", windows=True)
+    claim = {"kind": "hook", "at": ["PreToolUse", "Bash|mcp__.*", consent]}
+    check("a Windows consent row's claim belongs to consent", hooks.claim_integrations(claim) == ("consent",),
+          hooks.claim_integrations(claim))
+
+    saved_win, saved_root = sysutil.WINDOWS, hooks.ROOT
+    try:
+        sysutil.WINDOWS, hooks.ROOT = True, "C:\\work\\my forge"
+        got = hooks._expand("python3 <ROOT>\\hooks\\custom.py --flag")
+    finally:
+        sysutil.WINDOWS, hooks.ROOT = saved_win, saved_root
+    check("a Windows user_hooks <ROOT>\\ command keeps its backslashes as path separators",
+          lib.hook_fields(got).get("args") == ["C:/work/my forge/hooks/custom.py", "--flag"], got)
+
+    pp = os.path.join(TOY, "deny-proj")
+    os.makedirs(os.path.join(pp, ".claude"))
+    with open(os.path.join(pp, ".claude", "settings.local.json"), "w", encoding="utf-8") as fh:
+        json.dump({"permissions": {"deny": "PowerShell"}}, fh)
+    with open(os.path.join(lib.PROJECTS, "denyproj.claude.json"), "w", encoding="utf-8") as fh:
+        json.dump({"project": "denyproj", "project_path": pp}, fh)
+    saved_win = sysutil.WINDOWS
+    try:
+        sysutil.WINDOWS = True
+        res = adapters.get("claude").deny_row("denyproj")
+    finally:
+        sysutil.WINDOWS = saved_win
+    res = res if isinstance(res, list) else [res]
+    check("a deny that is a string, not a list, FAILs the powershell deny row", [r.level for r in res] == ["FAIL"], res)
 
 
 def council_cases():

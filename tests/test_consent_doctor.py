@@ -316,8 +316,13 @@ check("and with the smoke test back it is a FAIL", r.level == "FAIL", r)
 world(consent=True)
 try:
     out = cli.integrations_row()
-    got = [x for x in out if "consent is on" in x.detail]
-    check("integrations row with consent on: a PASS line for consent, no KeyError", len(got) == 1 and got[0].level == "PASS", out)
+    if sys.platform == "linux":
+        got = [x for x in out if "consent is on" in x.detail]
+        check("integrations row with consent on: a PASS line for consent, no KeyError", len(got) == 1 and got[0].level == "PASS", out)
+    else:
+        got = [x for x in out if "consent is Linux-only" in x.detail]
+        check("integrations row with consent on: Linux-only SKIP on %s, no KeyError" % sys.platform,
+              len(got) == 1 and got[0].level == "SKIP" and got[0].detail.startswith(cli.NOT_ARMED), out)
 except KeyError as e:
     check("integrations row with consent on: a PASS line for consent, no KeyError", False, "KeyError %s" % e)
 finally:

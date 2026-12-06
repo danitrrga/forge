@@ -118,7 +118,12 @@ def _runs_forge_guard(command, script=GUARD_SCRIPT):
         except ValueError:
             words = []
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words] + command.split()
-    if any(os.path.isabs(t) and sysutil.same(t, want) for t in words):
+    def same(t):
+        try:
+            return sysutil.same(t, want)
+        except ValueError:  # a path sysutil refuses (an alternate data stream, `x:y:$DATA`) is no guard of forge's
+            return False
+    if any(os.path.isabs(t) and same(t) for t in words):
         return True
     # An unquoted shell line whose checkout path holds a space: the script's whole path, in either slash, between the line's ends
     # or spaces (forge's, and not canonical: _own_hook replaces it).
