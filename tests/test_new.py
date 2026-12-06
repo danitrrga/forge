@@ -969,7 +969,8 @@ def a_worktree_guard(w):
     code, out = w.forge("new", "demo", "--stack", "generic", *PARITY_ANSWERS, "--memory", "none", "--worktree-guard", "--apply")
     if code != 0 or project_of(w).get("worktree_guard") is not True:
         return ["--worktree-guard: exit %d, worktree_guard %r, want True: %s" % (code, project_of(w).get("worktree_guard"), tail(out))]
-    wired = [h for g in (settings_local(w).get("hooks") or {}).get("PreToolUse", []) for h in g.get("hooks", []) if "worktree_guard.py" in h.get("command", "")]
+    wired = [h for g in (settings_local(w).get("hooks") or {}).get("PreToolUse", []) for h in g.get("hooks", [])
+             if "worktree_guard.py" in " ".join([h.get("command", "")] + [a for a in (h.get("args") or []) if isinstance(a, str)])]
     if len(wired) != 1:
         bad.append("sync did not wire hooks/worktree_guard.py as one PreToolUse entry: %s" % (settings_local(w).get("hooks"),))
     if "options     worktree_guard" not in out:

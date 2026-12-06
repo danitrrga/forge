@@ -124,7 +124,7 @@ def run(p, hooks=None, ctx=APPLY, **extra):
 
 
 def commands(doc, event):
-    return [h["command"] for g in (doc.get("hooks") or {}).get(event, []) for h in g["hooks"]]
+    return [lib.hook_line(h) for g in (doc.get("hooks") or {}).get(event, []) for h in g["hooks"]]
 
 
 # 1. A project that declares hooks, over a file with none: they arrive, and the line counts them.
@@ -277,7 +277,7 @@ p = project(today)
 hooked_project = {"project": "hooked-app", "project_path": p, "hooks": hooked.get("hooks"), "command_guard": hooked.get("command_guard")}
 skills.write_settings_local(APPLY, hooked_project)
 got = json.loads(read(p)).get("hooks") or {}
-want_guard = [{"hooks": [{"type": "command", "command": "python3 %s --project hooked-app" % live_guard, "timeout": 10}]}]
+want_guard = [{"hooks": [dict({"type": "command", "timeout": 10}, **lib.hook_fields(lib.hook_command("python3", live_guard, "--project", "hooked-app")))]}]
 check("fixture project over its pre-T4 file: the guard is the canonical entry only", got.get("PreToolUse") == want_guard,
       "PreToolUse was %r" % got.get("PreToolUse"))
 check("fixture project over its pre-T4 file: the rest is untouched", got.get("PostToolUse") == today["hooks"]["PostToolUse"],
@@ -295,7 +295,7 @@ GUARD_PY = os.path.join(lib.ROOT, "hooks", "guard_tool_use.py")
 
 
 def canon(name="toy"):
-    return {"type": "command", "command": "python3 %s --project %s" % (GUARD_PY, name), "timeout": 10}
+    return dict({"type": "command", "timeout": 10}, **lib.hook_fields(lib.hook_command("python3", GUARD_PY, "--project", name)))
 
 
 LEGACY = {"type": "command", "command": "python3 %s" % GUARD_PY, "timeout": 10}   # the hooked app's today: no argument
@@ -342,7 +342,7 @@ for label, extra in (("no line", {}), ("false", {"command_guard": False})):
 # The name in --project is the project's.
 p = project()
 run(p, command_guard=True, project="app")
-check("guard on: --project is the project's name", commands(json.loads(read(p)), "PreToolUse") == [canon("app")["command"]],
+check("guard on: --project is the project's name", commands(json.loads(read(p)), "PreToolUse") == [lib.hook_line(canon("app"))],
       "PreToolUse was %r" % commands(json.loads(read(p)), "PreToolUse"))
 
 # Hand-written hooks beside it, in the same and in other events, survive in place; ours is appended.
@@ -378,7 +378,7 @@ check("guard off, entry declared in the project's hooks: kept in place",
 p = project()
 run(p, DECLARED_LEGACY, command_guard=True)
 check("guard on and declared in hooks: exactly the canonical one",
-      commands(json.loads(read(p)), "PreToolUse") == [canon()["command"]],
+      commands(json.loads(read(p)), "PreToolUse") == [lib.hook_line(canon())],
       "PreToolUse was %r" % commands(json.loads(read(p)), "PreToolUse"))
 
 # A project that declares nothing at all still owns the guard entry in its file.
@@ -394,7 +394,7 @@ check("no declaration, no guard entry: nothing happens (None, file untouched)", 
 p = project()
 run(p, permissions=None, command_guard=True)
 check("only command_guard declared: written",
-      os.path.exists(slp(p)) and commands(json.loads(read(p)), "PreToolUse") == [canon()["command"]],
+      os.path.exists(slp(p)) and commands(json.loads(read(p)), "PreToolUse") == [lib.hook_line(canon())],
       "no file, or no guard in it")
 
 # Other copies of a guard are not forge's: a project's own under .claude/hooks, a relative path.
@@ -444,7 +444,7 @@ WT_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|Bash"
 
 def wt_canon(name="toy"):
     return {"matcher": WT_MATCHER,
-            "hooks": [{"type": "command", "command": "python3 %s --project %s" % (WT_PY, name), "timeout": 10}]}
+            "hooks": [dict({"type": "command", "timeout": 10}, **lib.hook_fields(lib.hook_command("python3", WT_PY, "--project", name)))]}
 
 
 WT_PARAMS = {"write_roots": [{"path": "~/notes", "why": "w"}], "worktree_dirs": [{"path": "/x", "why": "w"}]}

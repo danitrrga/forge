@@ -129,7 +129,7 @@ def write(path, doc):
 
 
 def entries(doc, event):
-    return [(h.get("command"), g.get("matcher"), h.get("timeout")) for g in ((doc or {}).get("hooks") or {}).get(event, [])
+    return [(lib.hook_line(h), g.get("matcher"), h.get("timeout")) for g in ((doc or {}).get("hooks") or {}).get(event, [])
             for h in g.get("hooks", [])]
 
 
@@ -150,7 +150,7 @@ def run(prof):
 
 
 def group(cmd, timeout):
-    return {"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]}
+    return {"hooks": [dict({"type": "command", "timeout": timeout}, **lib.hook_fields(cmd))]}
 
 
 UP = 'node "%s/claude-hook.js"' % os.path.join(HOME, ".hindsight", "coding-agents", "dist")
@@ -159,7 +159,7 @@ CODEX_UP = 'node "%s/codex-hook.js"' % os.path.join(HOME, ".hindsight", "coding-
 FOREIGN = "node /opt/herdr/notify.js"
 AUDIT = {"event": "SessionStart", "command": "python3 <ROOT>/scripts/toy_injection_audit.py", "timeout": 10,
          "marker": "toy_injection_audit.py", "matcher": None, "agents": ["claude"]}
-AUDIT_CMD = AUDIT["command"].replace("<ROOT>", lib.ROOT)
+AUDIT_CMD = lib.hook_command("python3", lib.ROOT + "/scripts/toy_injection_audit.py") if os.name == "nt" else AUDIT["command"].replace("<ROOT>", lib.ROOT)
 
 # 1. Integration on. A Hindsight project's file gains the two rows, a second run leaves it as it is,
 # a project without the server gets none, and one that declares nothing else is still written.
@@ -293,8 +293,9 @@ check("doctor: a scoped row with its integration off is a SKIP, not a FAIL",
       rows and all(r.level == "SKIP" for r in rows), "rows %r" % (rows,))
 toy_settings(12, user_hooks=[dict(AUDIT, scope="hindsight")])
 rows = [r for r in (attempt(cli.integrations_row) or []) if "toy_injection_audit.py" in getattr(r, "detail", str(r))]
+script_rows = [r for r in rows if "scripts/toy_injection_audit.py" in getattr(r, "detail", str(r))]
 check("doctor: a scoped row with its integration on and its script missing is a FAIL (control)",
-      rows and all(r.level == "FAIL" for r in rows), "rows %r" % (rows,))
+      script_rows and all(r.level == "FAIL" for r in script_rows), "rows %r" % (rows,))
 toy_settings(8, user_hooks=[dict(AUDIT, scope="hindsight")], integrations=dict(INTEGRATIONS, hindsight=False))
 run(hs)
 check("scope hindsight off: no project gets it, the earlier entry goes", AUDIT_CMD not in all_commands(read(slp(hs))),
