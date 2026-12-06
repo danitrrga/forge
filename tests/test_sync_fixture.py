@@ -647,6 +647,9 @@ def main(argv):
     check.xfail = lambda name, detail: results.append(("XFAIL", name, detail))
     opt = lambda flag: argv[argv.index(flag) + 1] if flag in argv[:-1] else None
 
+    if shutil.which(sandbox.UNSHARE[0]) is None:  # Windows and macOS: no network namespace to run the generators in
+        print("NOT RUN, NOT ARMED: no `unshare` on this platform, so the generators cannot be run with the network closed")
+        sys.exit(77)
     ok, detail = sandbox.unshare_ok()
     check("the generator runs with no network: a loopback listener on the host is unreachable", ok, detail)
     # Before any sandbox exists: an exit from inside one left every sandbox built so far in /tmp,

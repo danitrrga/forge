@@ -48,6 +48,7 @@ CASES = [
     ("forge/publish.py, whose lint the fwx suite runs on its own tree, selects both", "pull_request", ["forge/publish.py"], True, True),
     ("forge/testgroup.py, the fwx runner, selects both", "pull_request", ["forge/testgroup.py"], True, True),
     ("forge/tmpscope.py, imported by forge/testgroup.py, selects both", "pull_request", ["forge/tmpscope.py"], True, True),
+    ("forge/sysutil.py, the runner's system layer, selects both", "pull_request", ["forge/sysutil.py"], True, True),
     ("README.md alone selects neither", "pull_request", ["README.md"], False, False),
     ("CLAUDE.md alone selects neither", "pull_request", ["CLAUDE.md"], False, False),
     ("a README image selects neither", "pull_request", ["docs/assets/banner.png"], False, False),

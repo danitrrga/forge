@@ -241,6 +241,24 @@ def main():
                         % (os.path.islink(agents), text(agents), link, " ".join(toy_line(t, dry)),
                            " ".join(toy_line(t, out))))
 
+    # Windows without Developer Mode (the toy's forge/sysutil.py made to refuse every link, as stock Windows 11 does with
+    # WinError 1314): the AGENTS.md link is not made, the project's line says so and names Developer Mode, the rest of the
+    # project is written and the run exits 0 (the dry-run of a fresh project has no CLAUDE.md to link to yet). Red before
+    # (lib.replace_symlink unguarded; the whole project was skipped): "no symlink privilege: exit 1, AGENTS.md False, ...
+    # apply '  ! toy  ERROR: Windows refused to make a symbolic link: forge needs Developer Mode. ... -- skipped, other
+    # projects unaffected |  | 0 change(s) applied.'".
+    t = world("plain")
+    with open(os.path.join(t, "forge", "forge", "sysutil.py"), "a", encoding="utf-8") as fh:
+        fh.write("\n\ndef can_symlink():\n    return False\n\n\ndef symlink(target, link):\n    raise SymlinkError(DEV_MODE)\n")
+    toy = os.path.join(projects(t), "toy")
+    _, dry = run(t)
+    rc, out = run(t, "--apply")
+    want_item = "SKIP-agents-md(not linked: turn on Developer Mode in Settings > System > For developers)"
+    if rc or os.path.lexists(os.path.join(toy, "AGENTS.md")) or not os.path.isfile(os.path.join(toy, "CLAUDE.md")) \
+            or not any(want_item in l for l in toy_line(t, out)):
+        failures.append("no symlink privilege: exit %d, AGENTS.md %s, dry %r, apply %r"
+                        % (rc, os.path.lexists(os.path.join(toy, "AGENTS.md")), " ".join(toy_line(t, dry)), tail(out)))
+
     # The same file under two names without a symlink: a hard link. Writing CLAUDE.md through a
     # temp file and a rename splits the pair; the SKIP keeps them one file.
     t = world("claude-hardlink")

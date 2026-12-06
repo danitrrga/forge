@@ -38,12 +38,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+if sys.platform == "win32":
+    sandbox.not_run("the consent adapters and the stand-in tools are POSIX shell scripts (omarchy), which Windows does not run")
 
 REPO = sandbox.FORGE
 TOY = sandbox.mkdtemp("consent-doctor-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "FORGE_CONSENT"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)

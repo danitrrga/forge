@@ -244,6 +244,12 @@ session. A project marked `frozen` gets nothing.
 and the read scanner. A hook that belongs to one machine (a desktop notifier, a router for one project's files) is
 your own row: put it in `user_hooks` in `config/forge.json`, with its script under your own files.
 
+Next to Orca: forge takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
+rows and the servers it launches stay, and `forge doctor` does not flag them. The user-scope `mcpServers` of
+`~/.claude.json` is cleared on every run by design (a server there reaches every project), and each project's servers
+are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
+puts it back.
+
 ## Integrations
 
 Each one is a switch under `integrations` in `config/forge.json`. Set it to `true` and run
@@ -306,6 +312,34 @@ licences in `SOURCES.md`.
   font or image files, except an image pinned by path and sha256 in `PUBLIC_ASSETS` (`forge/publish.py`) after
   someone has looked at it. An optional `config/publish-deny.txt` adds your own patterns. The hooks in `githooks/`
   run it on every commit, commit message and push.
+
+## Security
+
+Secrets are kept from an agent by two layers:
+
+- **The harness's native deny rules are the primary control.** forge writes them for the file tools
+  (`SECRET_DENY` in `forge/hooks.py`); the harness itself refuses the read, whatever the agent typed.
+- **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
+  and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
+  bypass, a write to the harness's own files and a keyring dump. A call it cannot read, or a crash, is refused.
+
+The two layers overlap only for Claude Code's file tools. For a shell command (a read in Bash or PowerShell), for
+every Codex and agy call, and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
+`%APPDATA%`), the guard is the only layer.
+
+On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
+included (`powershell`, `pwsh`, `cmd`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the native
+deny rule for that tool is rendered by the Claude adapter (part 5 of phase 10), until then the guard is its one
+layer. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
+text: it is refused when it names a protected path or store anywhere, starts another shell (`cmd /c`, `powershell`,
+`pwsh`, `-EncodedCommand`) or carries a hook-bypass word (`--no-verify`, `core.hooksPath`, `HUSKY=0`).
+
+What the guard cannot stop, on purpose: it matches words, it does not run or fully parse a language. Arbitrary
+PowerShell or .NET (`[IO.File]::ReadAllText($p)` with a path built at run time), obfuscation (a path built from
+pieces, a glob, `-EncodedCommand`, base64), an interpreter one-liner that computes its path (`python -c`,
+`node -e`), and a script written in one call and run in the next all get past it. Its test suite lists the known
+cases (`KNOWN_GAPS` in `hooks/test_guard_tool_use.py`). On Linux a sandbox can hide the stores too; on Windows and
+macOS the deny rules and the guard are the protection, so keep the deny rules on.
 
 ## Commands
 

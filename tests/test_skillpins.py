@@ -24,6 +24,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import sandbox  # noqa: E402
 from forge import lib, lockfile, skillpins, toolchain  # noqa: E402
 
+if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
+    print("NOT RUN, NOT ARMED: skill pins are fetched by mise, and the toolchain (mise, forge update) is Linux-only until phase 11")
+    sys.exit(77)
+
 failures = []
 
 

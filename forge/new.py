@@ -36,10 +36,8 @@ kernel frees when its holder dies), so the folder is claimed by one run and forg
 TERM, INT and HUP during --apply roll back like a failure."""
 import contextlib
 import copy
-import fcntl
 import json
 import os
-import pwd
 import re
 import shlex
 import shutil
@@ -48,7 +46,7 @@ import subprocess
 import time
 import types
 
-from forge import accounts, ask, configure, framework, lib, memory, profiles, suggest
+from forge import accounts, ask, configure, framework, lib, memory, profiles, suggest, sysutil
 
 INTERRUPTED = "interrupted (Ctrl-C) -- nothing written"  # exit 130, the shell's code for it
 KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\Z")  # \Z, not $: `$` also matches before one trailing newline
@@ -324,26 +322,21 @@ def rollback(steps):
 def creation_lock(timeout=60):
     """One `forge new` at a time on this machine, from the checks to the last file. An flock on a file that stays: a run that
     dies frees it, so no stale lock is ever left to remove. Waiting past `timeout` is a TimeoutError."""
-    os.makedirs(lib.STATE, exist_ok=True)
-    with open(os.path.join(lib.STATE, "new.lock"), "a") as fh:
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise TimeoutError("another forge new still holds %s after %ds" % (fh.name, timeout))
-                time.sleep(0.1)
+    path = os.path.join(lib.STATE, "new.lock")
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(sysutil.lock(path, timeout))
+        except TimeoutError:
+            raise TimeoutError("another forge new still holds %s after %ds" % (path, timeout)) from None
         yield
 
 
 @contextlib.contextmanager
 def stopped_means_rollback():
-    """TERM, INT and HUP end the run as an exception, so what it made is taken out like after a failure."""
+    """TERM, INT and HUP (not on Windows) end the run as an exception, so what it made is taken out like after a failure."""
     def stop(signum, frame):
         raise SystemExit(128 + signum)
-    old = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    old = {sig: signal.signal(sig, stop) for sig in sysutil.STOP_SIGNALS}
     try:
         yield
     finally:
@@ -408,10 +401,9 @@ def target_error(target):
 def world_error(target):
     """In a toy HOME (one that is not the uid's own) a project is made inside its world only: may_write() looks at the projects
     that exist, and this one does not exist yet. Same rule as there, for the new folder."""
-    try:
-        real_home = pwd.getpwuid(os.getuid()).pw_dir
-    except KeyError:
-        return "uid %d has no passwd entry, so whether HOME is a sandbox is unknown" % os.getuid()
+    real_home = sysutil.real_home()
+    if real_home is None:
+        return "this account has no home on record, so whether HOME is a sandbox is unknown"
     if os.path.realpath(lib.HOME) == os.path.realpath(real_home):
         return None
     world = os.path.dirname(os.path.realpath(lib.ROOT)) + os.sep

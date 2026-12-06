@@ -53,6 +53,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import cli, lib, toolchain  # noqa: E402
 import sandbox  # noqa: E402
+if sys.platform != "linux":
+    sandbox.not_run("toolchain and update stay Linux-only: the suite drives a fake mise and a fake python3 as shell scripts on PATH")
 
 failures = []
 FIXTURE = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "toolchain.json")

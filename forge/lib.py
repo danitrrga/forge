@@ -3,17 +3,17 @@ helpers, a run's scope and the write guard, one lock, one result format."""
 import collections
 import contextlib
 import copy
-import fcntl
 import functools
 import importlib.util
 import json
 import os
-import pwd
 import re
 import shutil
 import subprocess
 import sys
 import time
+
+from . import sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
@@ -474,14 +474,34 @@ def record(what, path):
 
 
 def chmod(path, mode):
-    """os.chmod, recorded."""
-    os.chmod(path, mode)
+    """os.chmod, recorded. On Windows, where os.chmod sets only the read-only bit, 0600 is sysutil.make_private (a protected ACL for
+    the user alone)."""
+    if sysutil.WINDOWS and mode == 0o600:
+        sysutil.make_private(path)
+    else:
+        os.chmod(path, mode)
     record("chmod", path)
 
 
+def mode_is(path, mode):
+    """Whether `path` (followed) has `mode`. On Windows the one mode forge sets is 0600, read as sysutil.is_private; any other
+    mode is not one the system keeps, so it always holds."""
+    if sysutil.WINDOWS:
+        return mode != 0o600 or sysutil.is_private(os.path.realpath(path))
+    return (os.stat(path).st_mode & 0o777) == mode
+
+
+def readable_by_others(path):
+    """Whether someone other than the user can read the file `path`: group or others bits on POSIX, any ACE for another
+    account on Windows."""
+    if sysutil.WINDOWS:
+        return not sysutil.is_private(path)
+    return bool(os.stat(path).st_mode & 0o077)
+
+
 def symlink(target, link):
-    """os.symlink, recorded. A link that must never be briefly absent is replace_symlink's."""
-    os.symlink(target, link)
+    """sysutil.symlink, recorded. A link that must never be briefly absent is replace_symlink's."""
+    sysutil.symlink(target, link)
     record("link", os.path.abspath(link))
 
 
@@ -506,17 +526,19 @@ def _create(path, mode):
     left a secret-bearing temp file 644 in between. Any leftover at the name is removed first;
     O_EXCL never writes through a link planted there."""
     _remove(path)
-    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else mode)
+    if sysutil.WINDOWS and mode == 0o600:
+        return sysutil.create_private(path)
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666 if mode is None else mode)
 
 
 def _put(tmp, text, mode, fsync, check):
     """`text` into a new `tmp` with `mode`, synced to disk when `fsync`, then shown to `check`."""
-    with open(_create(tmp, mode), "w", encoding="utf-8") as fh:
+    with open(_create(tmp, mode), "w", encoding="utf-8", newline="") as fh:  # newline="": LF stays LF on Windows
         fh.write(text)
         if fsync:
             fh.flush()
             os.fsync(fh.fileno())
-    if mode is not None:
+    if mode is not None and not sysutil.WINDOWS:
         os.chmod(tmp, mode)
     if check is not None:
         check(tmp)
@@ -564,14 +586,15 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     path = os.path.realpath(path)
     if mode == "keep":
         try:
-            mode = os.stat(path).st_mode & 0o777
+            mode = (0o600 if sysutil.is_private(path) else None) if sysutil.WINDOWS else os.stat(path).st_mode & 0o777
         except FileNotFoundError:
             mode = 0o600
     bak = path + ".bak"
     # A .bak that is itself a link is never copied to, chmodded or written through: its target is
     # someone else's file, and os.chmod follows links.
     bak_ours = backup and not os.path.islink(bak)
-    if mode is not None and bak_ours and os.path.exists(bak) and os.stat(bak).st_mode & 0o777 & ~mode:
+    if mode is not None and bak_ours and os.path.exists(bak) and (
+            (mode == 0o600 and readable_by_others(bak)) if sysutil.WINDOWS else os.stat(bak).st_mode & 0o777 & ~mode):
         # A .bak made before its file was written with a mode (~/.hindsight/coding-agent.json.bak
         # was 644, holding the bearer). Checked before the unchanged-content return:
         # so was every project's .codex/config.toml.bak was 644 beside a current file.
@@ -585,7 +608,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     # rewritten to it, and CRLF text was rewritten on every run (attack round 3).
     if holds(path, text):
         try:
-            if mode is None or (os.stat(path).st_mode & 0o777) == mode:
+            if mode is None or mode_is(path, mode):
                 return
         except OSError:
             pass
@@ -596,7 +619,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
         try:
             with open(path, "rb") as src, open(_create(bak, mode), "wb") as dst:
                 shutil.copyfileobj(src, dst)
-            if mode is not None:
+            if mode is not None and not sysutil.WINDOWS:
                 os.chmod(bak, mode)
             record("wrote", bak)
             from forge import owned  # lazily: owned imports lib
@@ -661,7 +684,7 @@ def replace_symlink(target, link):
     never replaced: os.replace refuses it."""
     tmp = "%s.tmp.%d" % (link, os.getpid())
     _remove(tmp)
-    os.symlink(target, tmp)
+    sysutil.symlink(target, tmp)
     try:
         os.replace(tmp, link)
     except BaseException:
@@ -790,7 +813,8 @@ def exclude_site(ppath, entry):
     prefix = _git_out(ppath, "rev-parse", "--show-prefix")
     if not common or prefix is None:
         return None
-    return os.path.join(common, "info", "exclude"), "/" + prefix + entry
+    # normpath: git prints a Windows path with `/`, and the file is claimed (owned.json) under the one spelling the OS uses
+    return os.path.normpath(os.path.join(common, "info", "exclude")), "/" + prefix + entry
 
 
 def _exclude_entry(apply, ppath, entry):
@@ -976,12 +1000,18 @@ def may_write():
     # (Under `unshare -r` the uid is 0, so the real HOME counts as a toy one there too.)
     # A uid with no passwd entry (a container, an unmapped namespace) has no real HOME to compare
     # with, so whether HOME is a toy one is unknown: refused, never the KeyError it raised before.
-    try:
-        real_home = pwd.getpwuid(os.getuid()).pw_dir
-    except KeyError:
-        return False, ("forge: uid %d has no passwd entry, so whether HOME (%s) is a sandbox is unknown "
-                       "-- nothing written" % (os.getuid(), HOME))
-    if os.path.realpath(HOME) != os.path.realpath(real_home):
+    real_home = sysutil.real_home()
+    if real_home is None:
+        return False, ("forge: this account has no home on record, so whether HOME (%s) is a sandbox is unknown "
+                       "-- nothing written" % HOME)
+    if sysutil.canonical(os.path.realpath(HOME)) == sysutil.canonical(os.path.realpath(real_home)):
+        if sysutil.WINDOWS:
+            # The account's own profile gets nothing on Windows yet: the hook rows and settings forge renders today are
+            # not in a form Windows runs (a `python3` command line, a POSIX path). A toy world, whose USERPROFILE is a
+            # temporary home, still writes: real_home() reads the profile from the system, never from USERPROFILE.
+            return False, ("forge: on Windows forge does not write this account's own profile (%s) yet: its hook rows "
+                           "are not rendered for Windows -- nothing written" % real_home)
+    else:
         world_dir = os.path.dirname(os.path.realpath(ROOT))
         try:
             real_installed = installed_root(real_home)
@@ -1004,9 +1034,10 @@ def may_write():
             if common in (world_dir, real_installed):
                 return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
                                "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
-        world = world_dir + os.sep
+        # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
         out = [n for n, p in projects().items()
-               if p.get("project_path") and not os.path.realpath(p["project_path"]).startswith(world)]
+               if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world_dir)
+                                             or not sysutil.is_inside(p["project_path"], world_dir))]
         if out:
             return False, ("forge: HOME is a sandbox (%s) but projects point outside it (%s) -- nothing written"
                            % (HOME, ", ".join(out[:3])))
@@ -1016,7 +1047,7 @@ def may_write():
         inside = (os.path.realpath(HOME), world_dir)
         for var in WRITE_ENV:
             val = os.environ.get(var)
-            if val and not any(os.path.commonpath((os.path.realpath(val), d)) == d for d in inside):
+            if val and not any(sysutil.is_inside(val, d) for d in inside):
                 return False, ("forge: HOME is a sandbox (%s) but %s points outside it (%s) -- nothing written"
                                % (HOME, var, val))
     return True, ""
@@ -1134,33 +1165,18 @@ def lock(timeout=60):
     """One sync at a time on this machine, whichever checkout or session starts it. Claude Code
     runs a hook group's commands in parallel, which is how two generators came to race on the
     same files (the PID-suffixed temp files in write_text are the scar)."""
-    os.makedirs(STATE, exist_ok=True)
-    with open(LOCK, "a") as f:
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise TimeoutError("another forge sync still holds %s after %ds" % (LOCK, timeout))
-                time.sleep(0.2)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(sysutil.lock(LOCK, timeout))
+        except TimeoutError:
+            raise TimeoutError("another forge sync still holds %s after %ds" % (LOCK, timeout)) from None
         yield
 
 
-def low_argv(argv):
-    """`argv` behind `ionice -c3` and `nice -n 19` (each only where the program exists): the command line of a heavy child that must not
-    take the machine from a foreground tool (forge test; a voice detector once went from 0.3 s to 50+ s under it).
-    The priority is inherited by the child's own children. It is set by the `nice` and `ionice` programs, not by a
-    `preexec_fn`: `forge test --jobs N` starts these children from threads, and Python's docs say a preexec_fn can
-    deadlock the child when threads exist. (`nice -n 19` adds 19 to the parent's value, which the kernel caps at 19.)
-    Both programs exec the command, so the process that was started is the command: its pid, its process group and its exit code."""
-    ionice, nice = shutil.which("ionice"), shutil.which("nice")
-    return ([ionice, "-c3"] if ionice else []) + ([nice, "-n", "19"] if nice else []) + list(argv)
-
-
 def run_low(argv, **kw):
-    """subprocess.run(argv, **kw) at the lowest CPU priority (low_argv)."""
+    """subprocess.run(argv, **kw) at the lowest CPU priority (testgroup.low_argv, whose home is the runner; imported here, not at the
+    top, so a toy root holding lib.py and sysutil.py alone still imports)."""
+    from .testgroup import low_argv
     return subprocess.run(low_argv(argv), **kw)
 
 

@@ -72,6 +72,10 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+if os.name == "nt":
+    print("NOT RUN, NOT ARMED: the launcher's messages are profiles, which are Linux-only; the suite also stands up fake programs as shell scripts and symbolic links; it did not run on Windows")
+    sys.exit(77)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))

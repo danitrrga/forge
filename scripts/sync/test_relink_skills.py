@@ -44,6 +44,10 @@ import stat
 import subprocess
 import sys
 
+if sys.platform != "linux":
+    print("NOT RUN, NOT ARMED: this suite runs under `unshare -n` (a Linux network namespace as this uid), which this OS has not got; it did not run")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "tests"))
 import sandbox  # noqa: E402
 from sandbox import tail  # noqa: E402

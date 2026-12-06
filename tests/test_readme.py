@@ -125,7 +125,16 @@ def check(readme, claude_md, subs, bench, exists, python_src, label=""):
         want(label + "image %s has alt text of 40+ characters" % src, len(alt) >= 40, True)
     for src in re.findall(r'<source [^>]*srcset="([^"]+)"', readme):
         want(label + "dark-theme image %s exists" % src, exists(src), True)
+    # What the guard cannot stop is said where a user looks for it. Red before part 10.3 T2: "README Security section
+    # names what the guard cannot stop = ['## Security', ...], want []".
+    section = re.search(r"^## Security\n(.*?)(?=^## |\Z)", readme, re.M | re.S)
+    want(label + "README Security section names what the guard cannot stop",
+         [w for w in SECURITY_WORDS if not section or w not in section.group(1).lower()] if section else ["## Security"], [])
     return failures[before:]
+
+
+# The Security section's claims: the guard's blind spots and the control that does not depend on it.
+SECURITY_WORDS = ("powershell", ".net", "obfuscat", "one-liner", "deny rules", "primary")
 
 
 def control_cases(readme, claude_md, subs, bench, exists, python_src):
@@ -140,7 +149,10 @@ def control_cases(readme, claude_md, subs, bench, exists, python_src):
         ("a dark-theme image that is not there",
          readme + '\n<source media="(prefers-color-scheme: dark)" srcset="docs/assets/none-dark.png">\n', claude_md,
          "dark-theme image"),
-        ("zero paths and constants", "## Commands\n\n```\n```\n", "", "read at least one path"))
+        ("zero paths and constants", "## Commands\n\n```\n```\n", "", "read at least one path"),
+        ("no Security section", readme.replace("## Security\n", "## Safety notes\n"), claude_md, "Security section"),
+        ("a Security section that names no blind spot", re.sub(r"(?i)powershell", "a shell", readme), claude_md,
+         "Security section"))
     for name, r, c, needle in plants:
         got = check(r, c, subs, bench, exists, python_src, label="[control: %s] " % name)
         del failures[len(failures) - len(got):]

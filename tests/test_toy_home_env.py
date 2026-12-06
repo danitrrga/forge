@@ -27,7 +27,6 @@ import contextlib
 import io
 import os
 import sys
-import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -103,14 +102,14 @@ def refusal_cases(world, home, outside):
     with with_env(**dict(toy_env(home), XDG_CONFIG_HOME="")):
         want("may_write, XDG_CONFIG_HOME empty", lib.may_write(), (True, ""))
     # 4: with the real HOME nothing changes: a set variable pointing anywhere refuses nothing
-    real_pwd = getattr(lib, "pwd", None)
-    lib.pwd = types.SimpleNamespace(getpwuid=lambda uid: types.SimpleNamespace(pw_dir=lib.HOME))
+    saved_real_home = lib.sysutil.real_home
+    lib.sysutil.real_home = lambda: lib.HOME
     try:
         for var in VARS:
             with with_env(**dict(toy_env(home), **{var: value(var, outside)})):
                 want("the real HOME, %s outside: may_write" % var, lib.may_write(), (True, ""))
     finally:
-        lib.pwd = real_pwd
+        lib.sysutil.real_home = saved_real_home
 
 
 def toolchain_run(w, argv, xdg_config_home, home):

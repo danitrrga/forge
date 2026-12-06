@@ -6,8 +6,13 @@
 # A branch deletion is not checked.
 root=$(git rev-parse --show-toplevel) || exit 1
 forge="$root/bin/forge"
-if [ ! -x "$forge" ]; then
-    echo "pre-push: refused: $forge is missing, so the personal-data check cannot run" >&2
+# bin/forge through the first of python3 and python that runs: a stock Windows has no python3, or only the Store's stub.
+py=
+for c in python3 python; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1; then py=$c; break; fi
+done
+if [ ! -f "$forge" ] || [ -z "$py" ]; then
+    echo "pre-push: refused: $forge is missing or neither python3 nor python runs, so the personal-data check cannot run" >&2
     exit 1
 fi
 rc=0
@@ -15,7 +20,7 @@ while read -r local_ref local_sha remote_ref _remote_sha; do
     case "$local_sha" in *[!0]*) ;; *) continue ;; esac
     # "remote:URL..TIP": TIP's commits that the destination does not advertise. Tracking refs prove nothing
     # about it: another remote can write under the same name and a changed URL leaves the old ones behind.
-    "$forge" lint --range "remote:$2..$local_sha" || rc=1
+    "$py" "$forge" lint --range "remote:$2..$local_sha" || rc=1
 done
 if [ "$rc" -ne 0 ]; then
     echo "pre-push: refused: personal data in the commits being pushed, listed above" >&2

@@ -23,8 +23,8 @@ import sys
 
 # SKIP: files no test reads for their content except the ones DOC_READERS runs, and that run no code. Checked by
 # grepping every tests/, hooks/ and scripts/ file for each name, and by running both suites with the copy of the tree
-# the suite is allowed to see (see the PR body). AGENTS.md is a link to CLAUDE.md.
-SKIP = ("README.md", "CLAUDE.md", "AGENTS.md", "docs/assets/*")
+# the suite is allowed to see (see the PR body).
+SKIP = ("README.md", "CLAUDE.md", "docs/assets/*")
 
 # The tests that read those documents (README.md and CLAUDE.md by content, every tracked file for an old registry name).
 # checks.yml runs them in the job that always runs; tests/test_select_suites.py checks the two lists agree.
@@ -33,6 +33,7 @@ DOC_READERS = ("tests/test_readme.py", "tests/test_registry_names.py", "tests/te
 # ROWS: (pattern, fwx, suite, why). First match wins; `*` crosses `/` (fnmatch).
 # What the fwx suite reads outside plugins/fwx: nothing but the runner (a copy of plugins/fwx alone passes every file):
 #   bin/forge, forge/cli.py, forge/lib.py, forge/testgroup.py, forge/tmpscope.py   the runner (`forge test fwx`), its group runner and temp-dir scope
+#   forge/sysutil.py   the system layer forge/lib.py and forge/testgroup.py move onto (phase 10)
 # The forge/publish.py and publish/engine.gitignore rows are what the fwx suite read before it stopped running `bin/forge lint`
 # (the rows stay: one that over-selects costs CI minutes only).
 ROWS = (
@@ -43,6 +44,7 @@ ROWS = (
     ("forge/lib.py", True, True, "read by the fwx suite"),
     ("forge/testgroup.py", True, True, "read by the fwx suite"),
     ("forge/tmpscope.py", True, True, "read by the fwx suite"),
+    ("forge/sysutil.py", True, True, "read by the fwx suite"),
     ("forge/publish.py", True, True, "read by the fwx suite"),
     ("publish/engine.gitignore", True, True, "read by the fwx suite"),
     # The engine suite reads one folder of the plugin: README.md shows plugins/fwx/docs/workflow-tree.svg, which tests/test_publish.py pins by

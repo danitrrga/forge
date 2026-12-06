@@ -58,7 +58,7 @@ REPO = sandbox.FORGE
 TOY = sandbox.mkdtemp("integrations-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -374,7 +374,7 @@ check("hindsight off: memory_doctor.py --hook is not written", "memory_doctor.py
 
 # The full config (hindsight on) writes the core table, in the same order.
 h = toy_settings(25)
-got = [(r[0], r[3], r[2], r[4], r[5], r[1].replace(h.ROOT, "<R>")) for r in h.USER_HOOKS]
+got = [(r[0], r[3], r[2], r[4], r[5], r[1].replace(h.ROOT, "<R>").replace(chr(92), "/")) for r in h.USER_HOOKS]  # the row spells ROOT natively, then slashes
 BOTH_A = ("claude", "codex")
 want = [
     ("PostToolUse", SCAN_MARKER, 10, "Read", BOTH_A, "node <R>/hooks/read-injection-scanner.js"),
@@ -468,9 +468,7 @@ FAKE_BIN = os.path.join(TOY, "fake-bin")
 os.makedirs(FAKE_BIN)
 EMPTY_BIN = os.path.join(TOY, "empty-bin")  # order 10: the fake directory alone on PATH, never with the system dirs behind it
 os.makedirs(EMPTY_BIN)
-with open(os.path.join(FAKE_BIN, "codex"), "w") as fh:
-    fh.write("#!/bin/sh\n")
-os.chmod(os.path.join(FAKE_BIN, "codex"), 0o755)
+sandbox.fake_tool(FAKE_BIN, "codex")
 REAL_PATH = os.environ.get("PATH", "")
 
 

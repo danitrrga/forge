@@ -15,8 +15,8 @@
 !/NOTICE
 !/.gitleaksignore
 !/CLAUDE.md
-!/AGENTS.md
 !/.coderabbit.yaml
+!/.gitattributes
 
 # Whole directories.
 !/bin/
@@ -45,7 +45,7 @@
 !/hooks/test_read_injection_scanner.py
 !/hooks/test_read_injection_scanner.mjs
 
-# scripts/: the metrics, the maintenance scripts, the review clone, and the sync generators with their tests.
+# scripts/: the metrics, the maintenance scripts, the dev tools (the review clone among them), and the sync generators with their tests.
 !/scripts/
 /scripts/*
 !/scripts/metrics/
@@ -54,9 +54,15 @@
 !/scripts/consent/
 !/scripts/maintenance/
 !/scripts/dev/
+/scripts/sync/*
+# scripts/dev/: the public tools one by one; gate.py, the merge gate, is the checkout owner's.
 /scripts/dev/*
 !/scripts/dev/review_clone.py
-/scripts/sync/*
+!/scripts/dev/dryrun_cmp.py
+!/scripts/dev/posix_calls.py
+!/scripts/dev/posix_baseline.txt
+!/scripts/dev/support_table.py
+!/scripts/dev/live_check.py
 !/scripts/sync/relink_skills.py
 !/scripts/sync/materialise_skills.py
 !/scripts/sync/verify_skill_refs.py
@@ -69,10 +75,12 @@
 !/scripts/sync/test_sync_system_doc.py
 !/scripts/sync/test_memory_doctor.py
 
-# docs/: the README's images only; the rest of docs/ is the checkout owner's.
+# docs/: the README's images and the two harness documents; the rest of docs/ is the checkout owner's.
 !/docs/
 /docs/*
 !/docs/assets/
+!/docs/harness-facts.md
+!/docs/harness-support.md
 
 # config/: the lock only.
 !/config/

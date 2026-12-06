@@ -42,11 +42,16 @@ import contextlib
 import io
 import json
 import os
-import pwd
 import shlex
 import shutil
 import subprocess
 import sys
+
+if os.name == "nt":  # before `pwd`, which Windows has not got
+    print("NOT RUN, NOT ARMED: npm, pnpm, codex and systemctl are shell-script stand-ins here, and Windows runs only a .exe as a program; "
+          "the fresh install walk did not run")
+    sys.exit(77)
+import pwd  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402

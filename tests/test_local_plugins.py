@@ -47,6 +47,8 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+if sys.platform == "win32":
+    sandbox.not_run("the suite's fake claude is a script with a shebang and python3 a link to the interpreter; Windows starts a bare `claude` only as claude.exe")
 
 TOY = sandbox.mkdtemp("localplug-test-")
 HOME = os.path.join(TOY, "home")
@@ -57,7 +59,7 @@ for d in (HOME, BIN, TMP):
 tempfile.tempdir = TMP  # a folder the step makes and leaves behind is then in TMP, where the checks look
 for tool in ("python3", "git"):
     os.symlink(shutil.which(tool), os.path.join(BIN, tool))
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 os.environ["PATH"] = BIN
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
     os.environ.pop(var, None)

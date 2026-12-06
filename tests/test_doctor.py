@@ -538,7 +538,7 @@ def drift_cases(tmp):
     elsewhere = os.path.join(linked, "elsewhere.json")
     with open(elsewhere, "w") as fh:
         json.dump({"permissions": {"allow": ["Bash(rm:*)"]}}, fh)
-    os.symlink(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
+    sandbox.link(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
     res = drift(linked)
     want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
 
@@ -606,7 +606,7 @@ def inst_world(tmp, name, projects, frozen=()):
         for rel, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
             if isinstance(text, tuple):
-                os.symlink(text[1], os.path.join(base, rel))
+                sandbox.link(text[1], os.path.join(base, rel))
             else:
                 with open(os.path.join(base, rel), "w") as fh:
                     fh.write(text)
@@ -1451,7 +1451,7 @@ def secret_store_cases(tmp):
         elif old == "folder":
             os.makedirs(os.path.join(root, "config", "secrets.json"))
         elif old == "link":
-            os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
+            sandbox.link(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
         with toy(root):
             return call("secret_store_row")
 
@@ -1592,9 +1592,7 @@ def integrations_cases(tmp):
     fake_bin = os.path.join(tmp, "integ-bin")
     os.makedirs(fake_bin)
     for tool in ("codex", "npm", "pnpm"):
-        with open(os.path.join(fake_bin, tool), "w") as fh:
-            fh.write("#!/bin/sh\n")
-        os.chmod(os.path.join(fake_bin, tool), 0o755)
+        sandbox.fake_tool(fake_bin, tool)
     os.environ["PATH"] = fake_bin
     try:
         got = run("codex-here", dict(OFF, codex=True), [])

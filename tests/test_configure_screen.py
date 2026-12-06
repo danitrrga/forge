@@ -34,13 +34,17 @@ The cut ones, each seen failing on its one-line change when it was written:
 Left out of the file comparison: the toy HOME's state folder (time of each write; checksums of files that name the world's own root).
 """
 import os
-import pty
 import select
 import shutil
 import subprocess
 import sys
-import termios
 import time
+
+if os.name == "nt":  # before `pty` and `termios`, which Windows has not got
+    print("NOT RUN, NOT ARMED: the screen is driven through a pty and termios, which Windows has not got")
+    sys.exit(77)
+import pty  # noqa: E402
+import termios  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)

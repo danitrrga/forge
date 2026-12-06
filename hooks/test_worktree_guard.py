@@ -42,6 +42,10 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+if os.name == "nt":  # the fixtures are POSIX paths, `sh -c`, `nice` and `timeout` command lines, and links made without a privilege check
+    print("NOT RUN, NOT ARMED: this suite feeds the hook POSIX shell command lines and /-rooted paths and makes symbolic links; it did not run on Windows")
+    sys.exit(77)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tests"))
 import sandbox  # noqa: E402

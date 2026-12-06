@@ -26,6 +26,8 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import sandbox  # noqa: E402
+if sys.platform == "win32":
+    sandbox.not_run("the auto-mode bench drives a fake claude that is a script with a shebang, which Windows does not run")
 
 SCRIPT = os.path.join(sandbox.FORGE, "scripts", "bench", "auto_mode.py")
 sys.path.insert(0, os.path.dirname(SCRIPT))

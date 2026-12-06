@@ -45,7 +45,7 @@ import sys
 import tempfile
 import time
 
-from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, toolchain, update, usage
+from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
@@ -647,6 +647,11 @@ def integrations_row():
         out.append(lib.Result("FAIL", "integrations", "user_hooks not checked, forge.hooks could not read them: %s: %s"
                               % (type(e).__name__, e)))
         rows, scopes, unread = [], [], True
+    else:
+        for marker, tool in hooks.ROW_NEEDS.items():
+            if hooks.missing_tool(marker):
+                out.append(lib.Result("SKIP", "integrations", "%sthe %s hook row is not written: %s is not on PATH"
+                                      % (NOT_ARMED, marker, tool)))
     for ((event, command, _, marker, _, _), on), scope in zip(rows, scopes):
         scripts = hook_scripts(command)
         if not scripts:
@@ -1032,6 +1037,57 @@ def local_plugins_row():
 # which is how a check can be a WARN: a command's exit code is only ever PASS or FAIL
 # (hindsight_doctor exits with its failure count, argparse with 2). The fix is appended to the
 # detail of any result that is not a PASS.
+def devmode_row():
+    """The `developer mode` row: on Windows, FAIL when this process may not make a symbolic link (Developer Mode off and not an
+    administrator), naming how to turn it on: forge links each skill and the projects' AGENTS.md, and nothing stands in for a link.
+    PASS when it may, and on Linux and macOS, which always may."""
+    if not sysutil.WINDOWS:
+        return lib.Result("PASS", "developer mode", "%s makes symbolic links without it" % sys.platform)
+    if sysutil.can_symlink():
+        return lib.Result("PASS", "developer mode", "this process may make symbolic links")
+    return lib.Result("FAIL", "developer mode", sysutil.DEV_MODE)
+
+
+# Windows' path limit, and how much deeper than a repository a worktree of it sits (`<repo>/.claude/worktrees/<name>/`, a name of
+# up to 40 characters). Measured on Windows 11 with core.longpaths off: `git add -A` of a file past it exits 0 with "warning:
+# unable to access" and stages nothing, so the file is silently left out of the commit.
+MAX_PATH = 260
+WORKTREE_DEPTH = len("/.claude/worktrees/") + 40
+
+
+def long_path_roots():
+    """The repositories the `long paths` row looks at: this checkout and every project folder there is."""
+    return [lib.ROOT] + [p["project_path"] for p in lib.projects().values()
+                         if isinstance(p.get("project_path"), str) and os.path.isdir(p["project_path"])]
+
+
+def long_paths_row():
+    """The `long paths` row: on Windows, WARN naming each repository where a worktree would put a tracked file at MAX_PATH characters
+    or more while its core.longpaths is not true. Elsewhere a PASS: there is no such limit. A SKIP when no repository could be read."""
+    if not sysutil.WINDOWS:
+        return lib.Result("PASS", "long paths", "%s has no %d-character path limit" % (sys.platform, MAX_PATH))
+    looked, near = 0, []
+    for root in long_path_roots():
+        r = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True)
+        files = [f for f in r.stdout.split("\0") if f] if r.returncode == 0 else []
+        if not files:
+            continue
+        looked += 1
+        longest = len(os.path.abspath(root)) + WORKTREE_DEPTH + 1 + max(len(f) for f in files)
+        if longest < MAX_PATH:
+            continue
+        on = subprocess.run(["git", "-C", root, "config", "--bool", "--get", "core.longpaths"], capture_output=True, text=True)
+        if on.stdout.strip() != "true":
+            near.append("%s (%d characters in a worktree)" % (root, longest))
+    if not looked:
+        return lib.Result("SKIP", "long paths", NOT_ARMED + "no repository with tracked files could be listed")
+    if near:
+        return lib.Result("WARN", "long paths", "past Windows' %d-character limit with core.longpaths off, git leaves the file out of a "
+                          "commit with only a warning: %s -- git -C <repository> config core.longpaths true"
+                          % (MAX_PATH, "; ".join(near)))
+    return lib.Result("PASS", "long paths", "%d repositories stay under %d characters or have core.longpaths on" % (looked, MAX_PATH))
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1064,6 +1120,8 @@ CHECKS = [
     ("doctor_extra", doctor_extra_row, ""),
     # Its failures carry their own fix (python3 bin/forge sync --apply), so the row's is empty.
     ("local plugins", local_plugins_row, ""),
+    ("developer mode", devmode_row, ""),
+    ("long paths", long_paths_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one
@@ -1374,6 +1432,18 @@ def cmd_session_start(a):
     return 0
 
 
+# Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
+LINUX_ONLY = {"memory": "Hindsight memory", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
+              "profiles": "profiles"}
+
+
+def linux_only(name):
+    """The SKIP result of the doctor row `name` off Linux, or None when the row runs here."""
+    if sysutil.LINUX or name not in LINUX_ONLY:
+        return None
+    return lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (LINUX_ONLY[name], sys.platform))
+
+
 def cmd_doctor(a):
     rows, project = CHECKS, getattr(a, "project", None)
     if project is not None:
@@ -1386,6 +1456,9 @@ def cmd_doctor(a):
         rows = project_checks(project, known.get(project), unreadable.get(project))
     results = []
     for name, cmd, fix in rows:
+        if linux_only(name):
+            results.append(linux_only(name))
+            continue
         if callable(cmd):
             try:
                 res = cmd()
@@ -1460,16 +1533,19 @@ def failure_tail(output, code=None):
 def default_workers():
     """How many files the run with no group starts at once when --jobs is not given: min(4, CPUs this process may use), 1 where the count is
     unknown. Four is what CI runs (--jobs 4) and what test_run, test_switch and test_messages use inside for their mutants; every child is niced
-    (lib.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
+    (testgroup.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
     from forge import testgroup
     return testgroup.default_jobs(4)
 
 
 def cmd_test(a):
-    """forge test [GROUP [--expect-not-run PATH[,PATH...]]] [--jobs N] [--mutants]: every test but the ones of a group, or one group.
+    """forge test [GROUP] [--expect-not-run PATH[,PATH...]] [--jobs N] [--mutants]: every test but the ones of a group, or one group.
 
-    A group is a suite run on its own, with its own exit codes (forge/testgroup.py); `fwx` is the plugin's (plugins/fwx/tests). The
-    --expect-not-run belongs to a group, and --mutants to the run with no group; combined otherwise they exit 2, as does a group nobody has.
+    A group is a suite run on its own, with its own exit codes (forge/testgroup.py); `fwx` is the plugin's (plugins/fwx/tests). --mutants
+    belongs to the run with no group; with a group it exits 2, as does a group nobody has. --expect-not-run has the group's meaning in
+    both, so a CI job on another system can name the files that cannot run there: a listed file that exits 77 is a SKIP line, EXPECTED
+    NOT RUN; with a list, an unlisted 77 makes the run exit 77 (when nothing failed) and a listed path that is no test file exits 1.
+    With no list the run with no group keeps its WARN line and exit 0 for a 77.
     --jobs N runs up to N files at once, in a group (default: the CPUs, at most 8) and in the run with no group (default: min(4, CPUs); --jobs 1 runs them one after the other)."""
     group = getattr(a, "group", None)
     expect, jobs = getattr(a, "expect_not_run", None), getattr(a, "jobs", None)
@@ -1482,17 +1558,12 @@ def cmd_test(a):
             return 2
         from forge import testgroup  # not at the top: threads and signals that every other command (session-start) never needs
         return testgroup.main(os.path.join(lib.ROOT, GROUPS[group]), expect, jobs, GROUPS[group], getattr(a, "shard", None))
-    if expect:
-        print("forge test: --expect-not-run needs a group (groups: %s)" % ", ".join(GROUPS), file=sys.stderr)
-        return 2
-    workers = default_workers()  # --jobs N replaces it; --jobs 1 is one file after the other
-    if jobs:
-        from forge import testgroup
-        _, workers, error = testgroup.check(None, jobs)
-        if error:
-            print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
-            return 2
     from forge import testgroup
+    declared, given_jobs, error = testgroup.check(expect, jobs)
+    if error:
+        print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
+        return 2
+    workers = given_jobs or default_workers()  # --jobs 1 is one file after the other
     shard, error = testgroup.parse_shard(getattr(a, "shard", None))
     if error:
         print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
@@ -1526,6 +1597,9 @@ def cmd_test(a):
     files = [f for f in found if f not in fwx_owned]
     if not files:
         return lib.report([lib.Result("FAIL", "git ls-files", "no tests found in %s" % lib.ROOT)])
+    unknown = sorted(declared - set(files))
+    for rel in unknown:  # a typo would silently un-declare the file
+        print("forge test: --expect-not-run names %s, which is no test file of the run" % rel, file=sys.stderr)
     mutants = getattr(a, "mutants", False)
     results = []
     if fwx_owned and not mutants:  # said, never a PASS, and not counted in the summary
@@ -1549,6 +1623,7 @@ def cmd_test(a):
         todo = [f for f in todo if f in mine]
 
     failed_output = {}  # file -> its output, for the lines that end the run
+    undeclared = []  # files that exited 77 without being listed, when a list was given
 
     def handle(f, code, output, secs, first):
         """The line of one finished file (testgroup.execute calls this in the order of `todo`); `first` is what ended its first run when it
@@ -1558,6 +1633,11 @@ def cmd_test(a):
             # A test that lacks a tool or the network says so and exits 77: yellow, never a pass
             # (CLAUDE.md, rule 4). Its last line is why, after "NOT RUN: ".
             why = (output.strip().splitlines() or [f])[-1].removeprefix("NOT RUN: ")
+            if f in declared:
+                results.append(lib.Result("SKIP", name, "%s: %s" % (testgroup.EXPECTED, why)))
+                return
+            if expect:
+                undeclared.append(f)
             results.append(lib.Result("WARN", name, "NOT RUN, NOT ARMED: %s" % why))
         elif code == 0:
             if first:  # green only on the second run: a warning in the summary, never a quiet pass
@@ -1577,7 +1657,10 @@ def cmd_test(a):
     if stopped is not None:
         return stopped
     # The failed files named last (before the SUMMARY line): a reader that keeps only the tail of the output, as fwx's gate does, still sees them.
-    return lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
+    rc = lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
+    if rc or unknown:
+        return 1
+    return lib.NOT_RUN if undeclared else 0
 
 
 def transcript_key(project_path):
@@ -1739,7 +1822,8 @@ def cmd_metrics(a):
             ("since", a.since), ("until", a.until), ("events_until", a.events_until)) if v]
     r = subprocess.run([node, os.path.join(lib.ROOT, "scripts", "metrics", METRICS["baseline" if a.baseline else "metrics"]),
                         "--repo=" + path, "--transcript-key=" + key] + extra + (["--json"] if a.json else []),
-                       env=dict(os.environ, HOME=lib.HOME), text=True, capture_output=True)
+                       env=dict(os.environ, HOME=lib.HOME, USERPROFILE=lib.HOME),  # node reads its home from USERPROFILE on Windows
+                       text=True, encoding="utf-8", capture_output=True)
     print(r.stdout, end="")
     print(r.stderr, end="", file=sys.stderr)
     return r.returncode
@@ -1792,7 +1876,7 @@ def init_choices(yes, with_names, without_names, have, ask):
 
 
 def init_preflight():
-    """Prints one line per tool (python and git must be there, claude is a WARN, pnpm and codex are
+    """Prints one line per tool (python and git must be there, claude is a WARN, pnpm, codex, node and agy are
     optional) and returns ({"codex": bool, "pnpm": bool}, whether a required tool is missing)."""
     py = sys.version_info
     new_enough = py >= (3, 11)
@@ -1800,7 +1884,10 @@ def init_preflight():
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
             ("PASS" if shutil.which("claude") else "WARN", "claude", shutil.which("claude") or "not on PATH: install Claude Code to use what forge writes"),
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
-            ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off")]
+            ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off"),
+            ("PASS" if shutil.which("node") else "SKIP", "node", shutil.which("node") or "not on PATH: the read scanner hook row is not written"),
+            ("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional"),
+            tuple(devmode_row())]
     for level, name, detail in rows:
         print("%-4s  %-8s %s" % (level, name, detail))
     return {"codex": bool(shutil.which("codex")), "pnpm": bool(shutil.which("pnpm"))}, any(r[0] == "FAIL" for r in rows)
@@ -1874,7 +1961,7 @@ def init_step(label, argv):
 def cmd_init(a):
     have, broken = init_preflight()
     if broken:
-        print("! forge init: a required tool is missing -- nothing written")
+        print("! forge init: a required tool or setting is missing (its FAIL line says how) -- nothing written")
         return 1
     if os.path.exists(lib.SETTINGS):
         print("! forge init: already initialised -- run forge doctor")
@@ -2011,8 +2098,8 @@ def build_parser():
     t = sub.add_parser("test", help="run every test except the on-demand suites and the group fwx, or one group: forge test fwx")
     t.add_argument("group", nargs="?", help="a group: fwx (plugins/fwx/, which the run with no group leaves out)")
     t.add_argument("--expect-not-run", action="append", metavar="PATH[,PATH...]",
-                   help="with a group: tests that cannot run where this is called from, as the group lists them (repeatable); with it a test "
-                        "that exits 77 and is not declared makes the run exit 77, and a run in which nothing passed exits 1")
+                   help="tests that cannot run where this is called from, as the run lists them (repeatable); with it a test "
+                        "that exits 77 and is not declared makes the run exit 77; in a group a run in which nothing passed exits 1")
     t.add_argument("--jobs", action="append", metavar="N", help="how many test files run at once (default: min(4, CPUs) with none, the CPUs at most 8 with a group; 1 is one after the other)")
     t.add_argument("--shard", action="append", metavar="I/N", help="run only the I-th of N slices of the files (CI runs the slices on separate runners; "
                    "together they are every file, once); a slice with no file is a failure")

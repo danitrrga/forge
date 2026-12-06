@@ -221,7 +221,7 @@ class Scope:
             if owned.is_block(c):
                 # An ignore block: the owner's, in the project's own .gitignore or in the .git/info/exclude of the repository
                 # the project sits in (a file shared with its other projects, whose own blocks stay).
-                repo = os.path.dirname(os.path.dirname(os.path.dirname(file)))
+                repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))  # like self.real: git prints a Windows path with `/`
                 return c["owner"] in self.owners and (self.under(file) or (
                     os.path.basename(file) == "exclude" and any(_inside(p, repo) for p in self.real)))
             return self.under(file) or (file == CLAUDE_JSON and c.get("part") in self.keys)

@@ -155,6 +155,132 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
 
+  # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
+  # push to the default branch, `full_other_os` below). Each names its own red line in its docstring. A suite added to this list is
+  # one that runs on both systems.
+  #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
+  #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
+  #   tests/test_testgroup_portable.py: the runner imports without fcntl, ends a test's whole tree, exits 77 on an unlisted 77.
+  #   tests/test_launchers.py: the githooks and bin/forge.cmd start forge through `python` or `py` (the .cmd cases on Windows only).
+  #   forge itself (part 4): forge.lib imports and `bin/forge --help` runs; secret files private by ACL; deny rules in the form Claude
+  #   honours; no write into the account's own profile on Windows; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
+  #   rows kept; sysutil.
+  portable:
+    name: Portable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: line endings and links
+        run: python tests/test_gitattributes.py
+      - name: the toy world's home
+        if: ${{ !cancelled() }}
+        run: python tests/test_sandbox_env.py
+      - name: the test runner
+        if: ${{ !cancelled() }}
+        run: python tests/test_testgroup_portable.py
+      - name: the launchers
+        if: ${{ !cancelled() }}
+        run: python tests/test_launchers.py
+      - name: forge itself
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          rc=0
+          for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
+                   tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
+                   tests/test_orca_coexist.py tests/test_sysutil.py; do
+            echo "== $t"
+            python "$t" || rc=1
+          done
+          exit $rc
+
+  # Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of the pull request's base and of its merge,
+  # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.
+  # The self-test runs first: HEAD against itself is identical, a one-character change in a generated line is caught, and a body
+  # must quote every changed line. A part that changes Linux output on purpose is labelled and quotes them (below). `unshare -rn`
+  # keeps the dry-runs off the network.
+  dryrun_cmp:
+    name: Linux dry-run unchanged
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the base revision is archived from this clone
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: the comparison can fail
+        run: python3 scripts/dev/dryrun_cmp.py --self-test
+      # A change on purpose: the pull request carries the label `dryrun-change` and its body quotes each changed line as the
+      # log prints it (`<forge>/...`). The label and body are read from the event, so they must be there before the push
+      # that runs this job (a re-run sees the old ones; push again).
+      - name: base against head
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'dryrun-change') }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ "$LABELED" = "true" ]; then
+            printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.txt"
+            set -- --named-in "$RUNNER_TEMP/pr-body.txt"
+          fi
+          python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD "$@"
+
+  # A push to the default branch runs the whole engine suite and the fwx group on Windows and macOS too (the ubuntu ones are the
+  # `suite` and `fwx` jobs above); so does a manual run of this workflow, which is how each list below is built. A test file that
+  # cannot run on one of them is named in that system's `expect` value, the output of such a run, never a hand list: an unlisted
+  # one exits 77, red, and a listed one that fails exits 1.
+  full_other_os:
+    name: Full suites (${{ matrix.os }})
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        # Each system's --expect-not-run value: the files a run of the whole suite there showed cannot run (exit 77), each for a
+        # Linux-only feature or a tool the system lacks. Empty: every file runs.
+        include:
+          - os: windows-latest
+            expect: ""
+          - os: macos-latest
+            expect: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: engine suite
+        shell: bash
+        env:
+          EXPECT_NOT_RUN: ${{ matrix.expect }}
+        run: python bin/forge test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
+      - name: fwx suite
+        if: ${{ !cancelled() }}
+        run: python bin/forge test fwx --expect-not-run tests/test_linear_live.py
+
   # Verifies the documented Python floor (3.11; forge/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
   # the fresh-install suite, and importing every module under plugins/fwx/lib/fwx/.
   python_floor:

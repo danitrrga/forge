@@ -60,6 +60,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
 TOY = sandbox.mkdtemp("fwgi-test-")
@@ -67,10 +68,8 @@ HOME = os.path.join(TOY, "home")
 BIN = os.path.join(TOY, "bin")
 os.makedirs(HOME)
 os.makedirs(BIN)
-for tool in ("python3", "git"):
-    os.symlink(shutil.which(tool), os.path.join(BIN, tool))
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
-os.environ["PATH"] = BIN
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
+os.environ["PATH"] = fakebin.path_with(BIN)
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)
 XDG = os.path.join(TOY, "xdg")  # the global ignore file git reads by default lives under it: a toy, so no check reads the machine's
@@ -84,7 +83,19 @@ BASE_SETTINGS = os.path.join(TOY, "forge-base.json")
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 lib.SETTINGS = BASE_SETTINGS
-from forge import cli, fwxignore, owned, sync, uninstall  # noqa: E402
+from forge import cli, fwxignore, owned, sync, sysutil, uninstall  # noqa: E402
+
+NOTRUN = []  # cases this machine could not run: a link needs Developer Mode on Windows
+
+
+def link(target, path, what):
+    """Make the link, True; or note the case as NOT RUN and False when this machine may not make one."""
+    try:
+        sysutil.symlink(target, path)
+        return True
+    except sysutil.SymlinkError:
+        NOTRUN.append(what)
+        return False
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
@@ -142,9 +153,7 @@ if sys.argv[1:4] == ["plugin", "marketplace", "add"]:
     doc[os.path.basename(sys.argv[4])] = {"source": {"source": "directory", "path": sys.argv[4]}, "installLocation": sys.argv[4]}
     json.dump(doc, open(reg, "w"))
 '''
-with open(os.path.join(BIN, "claude"), "w") as f:
-    f.write(FAKE % (sys.executable, HOME))
-os.chmod(os.path.join(BIN, "claude"), 0o755)
+fakebin.script(BIN, "claude", FAKE % (sys.executable, HOME))
 
 _p = [0]
 
@@ -160,7 +169,7 @@ def project(gitignore=None, commit=False, sub=None):
     d = os.path.join(top, sub) if sub else top
     os.makedirs(d, exist_ok=True)
     if gitignore is not None:
-        with open(os.path.join(d, ".gitignore"), "w") as f:
+        with open(os.path.join(d, ".gitignore"), "w", newline="") as f:
             f.write(gitignore)
         if commit:
             sandbox.git(top, "add", "-A")
@@ -235,7 +244,7 @@ def text(f):
 
 def put(f, s):
     os.makedirs(os.path.dirname(f), exist_ok=True)
-    with open(f, "w") as fh:
+    with open(f, "w", newline="") as fh:
         fh.write(s)
 
 
@@ -960,7 +969,7 @@ def global_ignore(rules, via_config=True):
     if via_config:
         ign = os.path.join(d, "global-ignore")
         put(ign, rules)
-        put(os.path.join(d, "config"), "[core]\n\texcludesFile = %s\n" % ign)
+        put(os.path.join(d, "config"), "[core]\n\texcludesFile = %s\n" % ign.replace(os.sep, "/"))
         os.environ["GIT_CONFIG_GLOBAL"] = os.path.join(d, "config")
     else:
         ign = os.path.join(d, "xdg", "git", "ignore")
@@ -1025,7 +1034,7 @@ for how, kw in (("core.excludesFile", dict(via_config=True)), ("the default file
         make_docs(p)
         r = row()
         check("18.3: a global ignore (%s) that ignores .fwx/: exit 1, the `!` line names that file as the machine's own setting -- %s" % (how, bang(out)),
-              code == 1 and any("global ignore %s:1:.fwx/" % g in l and "this machine's own setting" in l for l in bang(out)), (code, out))
+              code == 1 and any("global ignore %s:1:.fwx/" % g.replace(os.sep, "/") in l.replace(os.sep, "/") and "this machine's own setting" in l for l in bang(out)), (code, out))
         check("18.3: (%s) git status agrees (the documents are hidden), and so does the doctor -- %s" % (how, r.level),
               ".fwx/audit.tsv" not in "\n".join(status(p)) and r.level == "FAIL" and "this machine's own setting" in r.detail, (status(p), r))
 with global_ignore("*.md\n") as g:
@@ -1039,7 +1048,7 @@ _n[0] += 1
 tpl = os.path.join(TOY, "tpl%d" % _n[0])
 put(os.path.join(tpl, "info", "exclude"), ".fwx/\n")
 tplcfg = os.path.join(TOY, "tplcfg%d" % _n[0])
-put(tplcfg, "[init]\n\ttemplateDir = %s\n" % tpl)
+put(tplcfg, "[init]\n\ttemplateDir = %s\n" % tpl.replace(os.sep, "/"))
 p, w = fresh(STAR)
 os.remove(os.path.join(p, ".git", "info", "exclude"))
 saved_cfg = os.environ["GIT_CONFIG_GLOBAL"]
@@ -1054,6 +1063,9 @@ check("18.3: a global config with init.templateDir is not read by the scratch re
 # 18.4 a project path with glob characters
 # Seen failing on 85c0c8b: "exit 1 ... git does not ignore .claude/toyfw.json (no rule) ... a rule of the repo's own .gitignore ranks above" (there is none).
 for dirname in ("a+b(c)[d]", "sp ace\\back", "st*r?"):
+    if os.name == "nt" and any(c in dirname for c in "\\*?"):  # a backslash is a separator, and * and ? are not allowed in a Windows name
+        NOTRUN.append("18.4 project `%s`: not a Windows file name" % dirname)
+        continue
     q = mono("node_modules/\n", dirname)
     pq = os.path.join(q, dirname)
     wq = only("glob", pq, writes_tracked_files=False)
@@ -1127,37 +1139,40 @@ try:
 finally:
     tempfile.tempdir = real_tempdir
 check("18.8: a success, a git that does not answer and an exception leave no forge-fwx-* folder -- %s" % left, left == [], left)
-fakebin = os.path.join(TOY, "fakegit")
-os.makedirs(fakebin)
-mark = os.path.join(TOY, "probe-started")
-with open(os.path.join(fakebin, "git"), "w") as fh:
-    fh.write('#!/bin/sh\ncase "$*" in *check-ignore*) : > "$FWX_MARK"; exec %s 30;; esac\nexec %s "$@"\n' % (shutil.which("sleep", path="/usr/bin:/bin"), shutil.which("git")))
-os.chmod(os.path.join(fakebin, "git"), 0o755)
-scr2 = os.path.join(TOY, "scratch-tmp2")
-os.makedirs(scr2)
-p, w = fresh(STAR)
-child = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom forge import fwxignore\n"
-                          "fwxignore.ensure(False, %r, 'toyfw', False, 'toyapp')" % (sandbox.FORGE, p)],
-                         env={"HOME": HOME, "PATH": fakebin, "TMPDIR": scr2, "FWX_MARK": mark, "PYTHONDONTWRITEBYTECODE": "1",
-                              "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-rc = None
-try:
-    for _ in range(300):
-        if os.path.exists(mark):
-            break
-        time.sleep(0.1)
-    started = os.path.exists(mark)
-    child.send_signal(signal.SIGTERM)
-    rc = child.wait(timeout=30)
-finally:
-    if child.poll() is None:
-        sandbox.deliberate_kill("test_framework_ignore_block")
-        child.kill()
-        child.wait()
-left = [x for x in os.listdir(scr2) if x.startswith("forge-fwx-")]
-check("18.8: a SIGTERM in the middle of the probe leaves no forge-fwx-* folder and ends the process as terminated -- started %s, rc %s, %s" % (started, rc, left),
-      started and left == [] and rc == 128 + signal.SIGTERM, (started, rc, left))
+if os.name == "nt":  # the fake git is a /bin/sh script, and a Windows process has no SIGTERM to catch
+    NOTRUN.append("18.8 a SIGTERM in the middle of the probe: a POSIX signal")
+else:
+    fakegit = os.path.join(TOY, "fakegit")
+    os.makedirs(fakegit)
+    mark = os.path.join(TOY, "probe-started")
+    with open(os.path.join(fakegit, "git"), "w") as fh:
+        fh.write('#!/bin/sh\ncase "$*" in *check-ignore*) : > "$FWX_MARK"; exec %s 30;; esac\nexec %s "$@"\n' % (shutil.which("sleep", path="/usr/bin:/bin"), shutil.which("git")))
+    os.chmod(os.path.join(fakegit, "git"), 0o755)
+    scr2 = os.path.join(TOY, "scratch-tmp2")
+    os.makedirs(scr2)
+    p, w = fresh(STAR)
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom forge import fwxignore\n"
+                              "fwxignore.ensure(False, %r, 'toyfw', False, 'toyapp')" % (sandbox.FORGE, p)],
+                             env={"HOME": HOME, "PATH": fakegit, "TMPDIR": scr2, "FWX_MARK": mark, "PYTHONDONTWRITEBYTECODE": "1",
+                                  "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    rc = None
+    try:
+        for _ in range(300):
+            if os.path.exists(mark):
+                break
+            time.sleep(0.1)
+        started = os.path.exists(mark)
+        child.send_signal(signal.SIGTERM)
+        rc = child.wait(timeout=30)
+    finally:
+        if child.poll() is None:
+            sandbox.deliberate_kill("test_framework_ignore_block")
+            child.kill()
+            child.wait()
+    left = [x for x in os.listdir(scr2) if x.startswith("forge-fwx-")]
+    check("18.8: a SIGTERM in the middle of the probe leaves no forge-fwx-* folder and ends the process as terminated -- started %s, rc %s, %s" % (started, rc, left),
+          started and left == [] and rc == 128 + signal.SIGTERM, (started, rc, left))
 
 # 18.9 a caller's GIT_DIR / GIT_WORK_TREE aims neither the scratch nor forge's questions at another repository
 # Seen failing on 85c0c8b: with a decoy repository's GIT_DIR and GIT_WORK_TREE, exit 1 and a `!` whose rule is the decoy's `*.md`.
@@ -1238,14 +1253,14 @@ check("18.11: the probe that follows the move gives no answer: exit 1, NOT RUN, 
 # a .gitignore that is a link, and git does not answer
 p, w = fresh(None)
 put(os.path.join(p, "real-ignore"), "node_modules/\n")
-os.symlink("real-ignore", gi(p))
-with git_stub(silent):
+if link("real-ignore", gi(p), "18.11 a .gitignore that is a link"):
+    with git_stub(silent):
+        code, out = w.run()
+    check("18.11: a .gitignore that is a link and git that does not answer: exit 1, NOT RUN, NOT ARMED -- %s" % bang(out)[:1],
+          code == 1 and any("NOT RUN, NOT ARMED" in l for l in bang(out)), (code, out))
     code, out = w.run()
-check("18.11: a .gitignore that is a link and git that does not answer: exit 1, NOT RUN, NOT ARMED -- %s" % bang(out)[:1],
-      code == 1 and any("NOT RUN, NOT ARMED" in l for l in bang(out)), (code, out))
-code, out = w.run()
-check("18.11: the same link with git answering: the generated file is not ignored, so a `!` line, exit 1, nothing written through the link",
-      code == 1 and os.path.islink(gi(p)) and text(os.path.join(p, "real-ignore")) == "node_modules/\n" and bool(bang(out)), (code, out))
+    check("18.11: the same link with git answering: the generated file is not ignored, so a `!` line, exit 1, nothing written through the link",
+          code == 1 and os.path.islink(gi(p)) and text(os.path.join(p, "real-ignore")) == "node_modules/\n" and bool(bang(out)), (code, out))
 # the doctor's row, when git does not answer
 p, w = fresh(STAR)
 w.run()
@@ -1266,10 +1281,10 @@ p, w = fresh("node_modules/\n", commit=True, writes_tracked_files=False)
 exq = os.path.join(p, ".git", "info", "exclude")
 os.remove(exq)
 put(os.path.join(TOY, "exclude-target"), "# the target\n")
-os.symlink(os.path.join(TOY, "exclude-target"), exq)
-code, out = w.run()
-check("18.11: an info/exclude that is a link: a `!` line, exit 1, the target is untouched -- %s" % bang(out)[:1],
-      code == 1 and bool(bang(out)) and text(os.path.join(TOY, "exclude-target")) == "# the target\n", (code, out))
+if link(os.path.join(TOY, "exclude-target"), exq, "18.11 an info/exclude that is a link"):
+    code, out = w.run()
+    check("18.11: an info/exclude that is a link: a `!` line, exit 1, the target is untouched -- %s" % bang(out)[:1],
+          code == 1 and bool(bang(out)) and text(os.path.join(TOY, "exclude-target")) == "# the target\n", (code, out))
 # a block that was there already and is not claimed stays unclaimed
 p, w = fresh(STAR + btext())
 code, out = w.run()
@@ -1286,6 +1301,19 @@ code, out = w.run()
 check("18.11: a claimed single line equal to one inside an intact block is folded, and the block is not called different -- %s" % blines(out),
       code == 0 and any("folded" in l for l in blines(out)) and not any("differed" in l for l in blines(out))
       and text(exq) == ex_template + btext(), (code, out, text(exq)))
+
+def finish():
+    print("%d check(s), %d failure(s)" % (n_checks[0], len(failures)))
+    for f in failures:
+        print("FAIL  " + f)
+    sandbox.cleanup(bool(failures))
+    if NOTRUN and not failures:  # exit 77, the last line the reason: `forge test` shows NOT RUN, NOT ARMED, never a PASS
+        for n in NOTRUN[:-1]:
+            print("NOT RUN: %s" % n)
+        print("NOT RUN, NOT ARMED: %s" % NOTRUN[-1])
+        sys.exit(77)
+    sys.exit(1 if failures else 0)
+
 
 # ------------------------------------------------------------ 9. a project with no framework is never touched
 forge_json()
@@ -1304,6 +1332,9 @@ check("9: framework false: .gitignore byte-identical, no block line", text(gi(p)
 #    '.fwx/milestones/v1/phases/01-x/demo/a.html', '.fwx/milestones/v1/phases/01-x/demo/settled/page.html'], shown beyond it: []"
 # and on a152e31 (research/**, durable/**, demo/** re-included whole folders):
 #   "19: a project's own rules still hide what fwx never commits -- shown: ['.fwx/durable/secret.key', '.fwx/research/.env', ...]"
+if not os.path.exists("/bin/sh"):  # the `find` runs under /bin/sh with the POSIX find
+    NOTRUN.append("19 fwx's `find` over the tree: no /bin/sh on this platform")
+    finish()
 SKILL = os.path.join(sandbox.FORGE, "plugins", "fwx", "skills", "execute", "SKILL.md")
 m = re.search(r"`cd <main_checkout> && (find \.fwx .*?) -print0 \|", text(SKILL) or "")
 check("19: execute/SKILL.md holds the `find` that chooses what fwx commits -- %s" % (m and m.group(1)), m is not None, SKILL)
@@ -1360,8 +1391,4 @@ put(os.path.join(p, PRIVATE), "x\n")
 shown = shown_under(p)
 check("19: the demo line does not re-expose a project's own private folder -- %s" % shown, PRIVATE not in shown, shown)
 
-print("%d check(s), %d failure(s)" % (n_checks[0], len(failures)))
-for f in failures:
-    print("FAIL  " + f)
-sandbox.cleanup(bool(failures))
-sys.exit(1 if failures else 0)
+finish()
