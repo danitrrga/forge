@@ -24,11 +24,7 @@ sys.path.insert(0, ROOT)
 from forge import lib  # noqa: E402
 HOME = lib.HOME
 SRC = os.path.join(ROOT, "skills")
-TARGETS = [
-    os.path.join(HOME, ".claude", "skills"),
-    os.path.join(lib.CODEX_HOME, "skills"),
-]
-CODEX_TARGET = TARGETS[1]  # only while integrations.codex is on in config/forge.json
+from forge import adapters  # noqa: E402
 
 def skill_names():
     return [
@@ -63,8 +59,9 @@ def main():
         failed.append("%s (%s)" % (p, e.strerror or e))
 
     skipped_targets = []
-    # $CODEX_HOME/skills only while Codex is on (config/forge.json): off, it is not made or pruned.
-    for t in TARGETS if lib.on("codex") else [x for x in TARGETS if x != CODEX_TARGET]:
+    # Each harness's skill folder (forge/adapters/), an optional one's only while it is on (config/forge.json): off, it is not made
+    # or pruned.
+    for t in adapters.skill_dirs().values():
         if os.path.islink(t):
             # t is supposed to be a real directory this script owns and fully controls the
             # contents of (create/repoint/prune symlinks freely). If it's ACTUALLY a symlink

@@ -31,14 +31,15 @@ import json
 import os
 import shutil
 
-from forge import gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
+from forge import adapters, gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
 
 USER_SETTINGS = os.path.join(lib.HOME, ".claude", "settings.json")
 CLAUDE_JSON = os.path.join(lib.HOME, ".claude.json")
 CODEX_HOOKS = os.path.join(lib.CODEX_HOME, "hooks.json")
 HINDSIGHT = os.path.join(lib.HOME, ".hindsight", "coding-agent.json")
 CACHE = os.path.join(lib.HOME, ".cache", "forge")
-SKILL_DIRS = {"claude": os.path.join(lib.HOME, ".claude", "skills"), "codex": os.path.join(lib.CODEX_HOME, "skills")}
+# Each harness's user-scope skill folder (forge/adapters/), off or on: an uninstall takes forge's links out of every one.
+SKILL_DIRS = adapters.skill_dirs(only_active=False)
 SLP = os.path.join(".claude", "settings.local.json")
 
 
@@ -328,16 +329,9 @@ def _by_construction(run, scope):
         if links:
             run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
         n += len(links)
+    for a in adapters.registry():  # each harness's own by-construction items (a project's .agents/skills links are Codex's)
+        n += a.uninstall(run, scope)
     for pp in scope.ppaths:
-        if scope.has("whole", "codex", "project"):
-            d = os.path.join(pp, ".agents", "skills")
-            links = [x for x in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
-                     if os.path.islink(os.path.join(d, x)) and os.readlink(os.path.join(d, x)) == skills._agents_link(x)]
-            for x in links:
-                run.delete(os.path.join(d, x))
-            if links:
-                run.say("   %s -> %s %d link(s)" % (lib.short(d), run.verb("remove"), len(links)))
-            n += len(links)
         if not scope.has("whole", "project"):
             continue
         n += _project_files(run, pp)

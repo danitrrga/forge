@@ -45,7 +45,7 @@ import sys
 import tempfile
 import time
 
-from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from forge import accounts, adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
@@ -594,14 +594,16 @@ def ponytail_row(only=None):
 NOT_ARMED = lib.NOT_ARMED
 
 
-def _codex_missing():
-    return None if shutil.which("codex") else (
-        "codex is on in config/forge.json but not on PATH -- install it or set integrations.codex false")
+def _tool_missing(a):
+    """The check of an optional harness (forge/adapters/): its program on PATH."""
+    return lambda: None if not a.TOOL or shutil.which(a.TOOL) else (
+        "%s is on in config/forge.json but not on PATH -- install it or set integrations.%s false" % (a.TOOL, a.NAME))
 
 
-INTEGRATION_NEEDS = {"codex": (_codex_missing, "codex found on PATH"),
-                     "hindsight": (None, "no dependency checked here"),
-                     "consent": (None, "its own row, `consent`, looks at the adapter, the projects and the hook")}
+INTEGRATION_NEEDS = dict({a.NAME: (_tool_missing(a), "%s found on PATH" % a.TOOL if a.TOOL else "no dependency checked here")
+                          for a in adapters.registry() if a.OPTIONAL},
+                         hindsight=(None, "no dependency checked here"),
+                         consent=(None, "its own row, `consent`, looks at the adapter, the projects and the hook"))
 
 
 def hook_scripts(command):
@@ -1119,7 +1121,8 @@ CHECKS = [
     ("integrations", integrations_row, ""),
     # Its failures carry their own fix, so the row's is empty.
     ("consent", consent_row, ""),
-    ("codex hooks", codex_hooks_row, "forge sync --apply --all brings ~/.codex/hooks.json in line with codex_harness (forge's rows in with it true, out with it false); a file that does not parse is Codex's own to repair"),
+    # Each harness's own rows (forge/adapters/), in registry order.
+    *adapters.doctor_rows(),
     # Its failures carry their own fix (forge sync --apply --all), so the row's is empty.
     ("secret deny", secret_deny_row, ""),
     # Its failures and its warning carry their own fix, so the row's is empty.
@@ -1853,7 +1856,7 @@ def cmd_metrics(a):
 EXAMPLES = os.path.join(lib.ROOT, "examples")
 KEBAB = new_cmd.KEBAB
 # What init asks about, and what it asks. The others are switched on by hand with --with.
-QUESTIONS = {"codex": "Codex found: manage its config too? [Y/n]"}
+QUESTIONS = {a.NAME: "%s found: manage its config too? [Y/n]" % a.TITLE for a in adapters.registry() if a.OPTIONAL}
 # Local, never shared: the data history must not take a secret or a file the generators rewrite.
 DATA_EXCLUDE = ("credentials/", "config/secrets.json", "config/secrets.*.json", ".claude/settings.local.json", ".claude/AGENT-SYSTEM.md", ".codex/", ".mcp.json", "*.bak")
 
@@ -1875,15 +1878,16 @@ def init_choices(yes, with_names, without_names, have, ask):
     """({integration: bool} for every name in lib.INTEGRATIONS, None), or (None, why not). Codex defaults
     to on when `have` says codex was found, and is asked about (`ask`, True for yes) unless --yes, --with or
     --without already decided it; --with switches on any other offered integration, but not what the machine
-    lacks: codex needs codex on PATH. Pure: no I/O but `ask`."""
+    lacks: an optional harness needs its program on PATH. Pure: no I/O but `ask`."""
     for n in with_names + without_names:
         if n not in lib.INTEGRATIONS:
             return None, "unknown integration %r (one of %s)" % (n, ", ".join(lib.INTEGRATIONS))
     both = sorted(set(with_names) & set(without_names))
     if both:
         return None, "%s is in both --with and --without" % ", ".join(both)
-    found = {"codex": have["codex"]}
-    needs = {"codex": "codex"}
+    harnesses = [a for a in adapters.registry() if a.OPTIONAL]
+    found = {a.NAME: have[a.NAME] for a in harnesses}
+    needs = {a.NAME: a.TOOL for a in harnesses}
     for n in with_names:
         if n in found and not found[n]:
             return None, "--with %s needs %s on PATH, and it is not" % (n, needs[n])
@@ -1895,21 +1899,22 @@ def init_choices(yes, with_names, without_names, have, ask):
 
 
 def init_preflight():
-    """Prints one line per tool (python and git must be there, claude is a WARN, pnpm, codex, node and agy are
-    optional) and returns ({"codex": bool, "pnpm": bool}, whether a required tool is missing)."""
+    """Prints one line per tool (python and git must be there, then each harness's detect() of forge/adapters/: claude is a
+    WARN, an optional one a SKIP; pnpm, node and agy are optional) and returns ({harness or "pnpm": found}, whether a required
+    tool is missing)."""
     py = sys.version_info
     new_enough = py >= (3, 11)
     rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed")),
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
-            ("PASS" if shutil.which("claude") else "WARN", "claude", shutil.which("claude") or "not on PATH: install Claude Code to use what forge writes"),
+            *[tuple(a.detect()) for a in adapters.registry()],
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
-            ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off"),
             ("PASS" if shutil.which("node") else "SKIP", "node", shutil.which("node") or "not on PATH: the read scanner hook row is not written"),
             ("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional"),
             tuple(devmode_row())]
     for level, name, detail in rows:
         print("%-4s  %-8s %s" % (level, name, detail))
-    return {"codex": bool(shutil.which("codex")), "pnpm": bool(shutil.which("pnpm"))}, any(r[0] == "FAIL" for r in rows)
+    found = {a.NAME: a.detect().level == "PASS" for a in adapters.registry()}
+    return dict(found, pnpm=bool(shutil.which("pnpm"))), any(r[0] == "FAIL" for r in rows)
 
 
 def example_text(name):

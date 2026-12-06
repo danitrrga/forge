@@ -267,9 +267,11 @@ def unshare_ok(ns=UNSHARE):
 def mini_root(root, *scripts):
     """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
     forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py
-    (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs) and each of `scripts`, a path
-    relative to this checkout, at the same path."""
-    for rel in [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
+    (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
+    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path."""
+    adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
+                if n.endswith(".py")]
+    for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
                 os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"),
                 os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)

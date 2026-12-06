@@ -42,7 +42,7 @@ import os
 import subprocess
 import sys
 
-from forge import framework, hooks, lib, marketplace, mcp, memory, skills, sysutil
+from forge import adapters, framework, hooks, lib, marketplace, mcp, memory, skills, sysutil
 
 CFG = os.path.join(lib.ROOT, "config")
 
@@ -345,26 +345,12 @@ def _run(argv, rule):
             for line in framework.write(ctx, prof, fw, name, secrets):
                 print(line)
 
-        if not errors and not lib.on("codex"):
-            # Codex off (config/forge.json integrations.codex): no .codex/, no .agents/ links and
-            # no ignore line for either, in any project.
-            print(hooks._not_run("codex mcp, project skills", "codex"))
-        elif not errors:
-            try:
-                if lib.codex_harness():
-                    cx = mcp.write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors)
-                else:
-                    # `codex_harness` off: no MCP server for Codex, and forge's own are taken out.
-                    cx = mcp.drop_codex_project_mcp(ctx, prof, registry, errors)
-                if cx:
-                    print(cx)
-                ms = skills.mirror_for_codex(ctx, prof)
-            except lib.Unreadable as e:  # the project's .gitignore, which both consult
-                ms = _unreadable(e, "nothing written under .codex/ or .agents/")
-            if ms:
-                print(ms)
-            for e in errors:
-                print("   ! " + e)
+        # Every other harness of the registry (forge/adapters/), in its order: Claude's lines are the ones above.
+        p = adapters.base.Project(ctx, name, pf, prof, sel, registry, secrets, errors)
+        for a in adapters.registry():
+            if a.NAME != "claude":  # an optional one that is off says so itself
+                for line in a.sync_project(p):
+                    print(line)
 
         print()
 
@@ -378,11 +364,17 @@ def _run(argv, rule):
 
     if ctx.globals:
         print("== user-scope hooks and defaults ==")
-        for step in (lambda: hooks.write_user_settings(ctx), lambda: hooks.write_codex_hooks(ctx)):
-            try:
-                print(step())
-            except lib.Unreadable as e:
-                print(_unreadable(e))
+        try:
+            print(hooks.write_user_settings(ctx))
+        except lib.Unreadable as e:
+            print(_unreadable(e))
+        for a in adapters.registry():
+            if a.NAME != "claude":  # an optional one that is off says so itself
+                try:
+                    for line in a.sync_user(ctx):
+                        print(line)
+                except lib.Unreadable as e:
+                    print(_unreadable(e))
         print()
 
         print("== Hindsight coding-agents (config + runtime) ==")

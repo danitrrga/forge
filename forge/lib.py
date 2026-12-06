@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from . import sysutil
+from . import adapters, sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
@@ -25,10 +25,14 @@ PROJECTS = os.path.join(ROOT, "config", "projects")
 # wrote ~/.codex/hooks.json regardless, so the two could read and write different files.
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 SETTINGS = os.path.join(ROOT, "config", "forge.json")
-# The names `on()` accepts: what a stranger's forge may switch off (docs/portable-design.md section 5).
-# `consent` is the consent window (hooks/guard_tool_use.py --consent): absent counts as off, so adding it
-# leaves the generated output unchanged until config/forge.json turns it on.
-INTEGRATIONS = ("codex", "hindsight", "consent")
+# The names `on()` accepts: what a stranger's forge may switch off (docs/portable-design.md section 5): the optional harnesses of
+# the adapter registry (forge/adapters/), then the two that are not harnesses. `consent` is the consent window
+# (hooks/guard_tool_use.py --consent): absent counts as off, so adding it leaves the generated output unchanged until
+# config/forge.json turns it on.
+try:
+    INTEGRATIONS = adapters.integrations() + ("hindsight", "consent")
+except adapters.base.Refused as _e:
+    sys.exit("! %s -- fix or remove the adapter file" % _e)
 
 
 @functools.lru_cache(maxsize=None)
