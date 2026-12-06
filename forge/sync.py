@@ -273,17 +273,18 @@ def _run(argv, rule):
     print("registry servers: %d | secrets: %d | projects: %d\n" % (len(registry), len(secrets), len(projects)))
     hindsight_errors = []
 
-    # The run's inputs, in the order their lines print: ~/.claude.json (its chmod line), the
-    # relocations, every project, then the relocations applied (their skipped and moved lines).
-    cj = mcp.ClaudeJson.open(ctx)
-    # Relocated repositories need an explicit migration because unrelated Claude project keys
-    # are intentionally preserved. This is canonical/configured here rather than hand-editing
-    # the generated ~/.claude.json.
-    relocations = load_relocations(CFG)
-    # Each project is read once, here, for the relocation scope and for the loop below. Keyed and
-    # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`.
-    loaded = {pf: lib.read_json(pf) for pf in sorted(projects)}
-    cj.relocate(ctx, loaded, relocations)
+    # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below. Keyed and
+    # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks,
+    # so the lines of an unreadable project file print where they always did (after Claude's relocations file).
+    read = []
+
+    def load():
+        if not read:
+            read.append({pf: lib.read_json(pf) for pf in sorted(projects)})
+        return read[0]
+    for a in adapters.registry():
+        a.start(ctx, load)
+    loaded = load()
 
     for pf, prof in loaded.items():
         name = os.path.basename(pf)[:-len(".claude.json")]
@@ -316,65 +317,30 @@ def _run(argv, rule):
             print("   ! no project_path -- nothing written for this project\n")
             continue
 
-        inputs = settings_inputs(ctx, name, prof, pf, sel, registry, secrets)
-        if isinstance(inputs, str):
-            print(inputs)
-            continue
-        fw, fp, denied = inputs.fw, inputs.fp, inputs.denied
-        deny_lines = _deny_lines(prof, denied)
-
-        cj.project(prof, sel, registry, secrets, errors)
-        for e in errors:
-            print("   ! " + e)
-
-        env_errors = []
-        # settings.local.json carries part of what the framework wants (the plugin's enabledPlugins entry, its
-        # marketplace, LINEAR_API_KEY, its permissions); the framework's own lines come after.
-        settings_ok = True
-        try:
-            ov = skills.write_settings_local(ctx, inputs.prof, secrets, env_errors, inputs.hooks, inputs.framework)
-        except lib.Unreadable as e:
-            ov, settings_ok = _unreadable(e), False
-        if ov:
-            print(ov)
-        for e in env_errors:
-            print("   ! " + e)
-        if settings_ok:
-            for line in (*fp.lines, *deny_lines):
-                print(line)
-            for line in framework.write(ctx, prof, fw, name, secrets):
-                print(line)
-
-        # Every other harness of the registry (forge/adapters/), in its order: Claude's lines are the ones above.
+        # Each harness of the registry (forge/adapters/), in its order. One that stops the project (Claude's, when its inputs
+        # fail) ends it there: no later harness writes for it, and its own lines close the section.
         p = adapters.base.Project(ctx, name, pf, prof, sel, registry, secrets, errors)
         for a in adapters.registry():
-            if a.NAME != "claude":  # an optional one that is off says so itself
-                for line in a.sync_project(p):
-                    print(line)
+            lines = a.sync_project(p)
+            for line in lines:
+                print(line)
+            if isinstance(lines, adapters.base.Stopped):
+                break
+        else:
+            print()
 
-        print()
-
-
-    print("== ~/.claude.json (MCP servers, every project) ==")
-    try:
-        print(cj.commit(ctx))
-    except lib.Unreadable as e:
-        print(_unreadable(e))
-    print()
+    for a in adapters.registry():
+        for line in a.finish(ctx):
+            print(line)
 
     if ctx.globals:
         print("== user-scope hooks and defaults ==")
-        try:
-            print(hooks.write_user_settings(ctx))
-        except lib.Unreadable as e:
-            print(_unreadable(e))
-        for a in adapters.registry():
-            if a.NAME != "claude":  # an optional one that is off says so itself
-                try:
-                    for line in a.sync_user(ctx):
-                        print(line)
-                except lib.Unreadable as e:
-                    print(_unreadable(e))
+        for a in adapters.registry():  # an optional one that is off says so itself
+            try:
+                for line in a.sync_user(ctx):
+                    print(line)
+            except lib.Unreadable as e:
+                print(_unreadable(e))
         print()
 
         print("== Hindsight coding-agents (config + runtime) ==")

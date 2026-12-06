@@ -15,7 +15,11 @@ names six things, each read by one place of the core:
 
 and may name, each with the default below: NAME (the module's name), TITLE (NAME capitalised), OPTIONAL (False: written always;
 True: an integration of config/forge.json, so a name of lib.INTEGRATIONS), TOOL (the program detect() looks for), ORDER (where its
-lines print among the harnesses, lowest first), skill_dir() (the user-scope folder relink_skills mirrors skills/ into, or None).
+lines print among the harnesses, lowest first), skill_dir() (the user-scope folder relink_skills mirrors skills/ into, or None),
+start(ctx, load) (called once before the projects; `load()` returns {project file: its contents}), finish(ctx) (the lines it prints
+once after every project).
+
+sync_project returns a Stopped list when nothing more is written for the project: no later harness runs for it.
 
 An adapter module imports nothing of forge at its top but this file: forge.lib builds lib.INTEGRATIONS from the registry while it is
 itself being imported, so every other import goes inside the functions."""
@@ -23,12 +27,17 @@ import collections
 
 REQUIRED = ("CAPABILITIES", "detect", "sync_project", "sync_user", "doctor_rows", "uninstall")
 FEATURES = ("skills", "mcp", "hooks", "deny", "instructions")
-DEFAULTS = {"OPTIONAL": False, "ORDER": 50, "TOOL": None, "skill_dir": lambda: None}
+DEFAULTS = {"OPTIONAL": False, "ORDER": 50, "TOOL": None, "skill_dir": lambda: None, "start": lambda ctx, load: None,
+            "finish": lambda ctx: []}
 
 # What sync hands an adapter for one project: the run's context, the project's name, its file's path and contents, the
 # registry servers it selects, the registry, the secrets, and `errors`, the list Claude's ~/.claude.json step appends to
 # (Codex writes nothing for a project with one).
 Project = collections.namedtuple("Project", "ctx name pf prof sel registry secrets errors")
+
+
+class Stopped(list):
+    """sync_project's lines when the project stops there (its inputs failed): nothing more is written for it."""
 
 
 class Refused(Exception):
