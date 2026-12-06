@@ -461,7 +461,7 @@ dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
 dry_bak = mode_of(elsewhere + ".bak")
 run_ctx = run_ctx._replace(apply=True)
 line = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-check(dry == "   would chmod 600 %s.bak (content current)" % elsewhere and dry_bak == 0o644
+check(dry == "   would chmod 600 %s.bak (content current)" % sl(elsewhere) and dry_bak == 0o644
       and line == "   config -> ~/.hindsight/coding-agent.json (content current, chmod 600 coding-agent.json.bak)"
       and mode_of(elsewhere + ".bak") == 0o600 and mode_of(elsewhere) == 0o600
       and os.path.islink(target) and read(elsewhere) == before,
@@ -972,7 +972,7 @@ with open(toml_a, "wb") as f:
     f.write(b"\xff")
 privmode.chmod(toml_a, 0o644)
 code, out, _ = case("codex-latin", {"a": {}, "b": {}})
-said = [l for l in out.splitlines() if "codex mcp -> " + lib.short(toml_a) in l]
+said = [l for l in out.splitlines() if "codex mcp -> " + sl(lib.short(toml_a)) in l]
 check(code == 0 and mode_of(toml_a) == 0o600 and len(said) == 1 and said[0].endswith("(updated)")
       and os.path.exists(toml_b) and read(toml_a) == read(toml_b),
       "a non-UTF-8 config.toml: exit %r, mode %o, a's lines %r, b's config.toml %s"
