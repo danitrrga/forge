@@ -216,19 +216,26 @@ WINDOWS = os.name == "nt"
 
 def stub(d, name, code):
     """A fake tool `name` in the folder `d` that the OS runs from PATH: `code` is Python, run by this interpreter with the tool's
-    arguments in sys.argv[1:]. POSIX: an extensionless executable whose first line names this interpreter. Windows: `<name>.cmd`
-    starting this interpreter by its full path on `<name>.py` beside it (Windows finds a .cmd through PATHEXT and never runs an
-    extensionless file), and the extensionless file too, which Git's bash runs by its first line (a check's command runs there). The
-    path of what Python's shutil.which finds."""
+    arguments in sys.argv[1:]. POSIX: an extensionless executable whose first line names this interpreter. Windows: `<name>.exe`,
+    the console-script launcher pip installs scripts with (distlib's t64.exe, then `#!"<python>"` and a zip holding the code as
+    __main__.py): CreateProcess, fwx's sysutil.program and Git's bash all find it by name, and its arguments reach the code whole (a
+    .cmd would hand them to cmd.exe, which cuts them at an `&`). The path of the tool."""
     os.makedirs(d, exist_ok=True)
     if not WINDOWS:
         return write(d, name, "#!%s\n%s" % (sys.executable, code), 0o755)
-    py = write(d, name + ".py", code).replace("\\", "/")
-    # not a `#!python` line: bash would hand python the script as /c/..., which a check's MSYS_NO_PATHCONV=1 leaves unconverted
-    write(d, name, '#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable.replace("\\", "/"), py))
-    with open(os.path.join(d, name + ".cmd"), "w", encoding="ascii", newline="\r\n") as f:
-        f.write('@"%s" "%%~dp0%s.py" %%*\n@exit /b %%errorlevel%%\n' % (sys.executable, name))
-    return os.path.join(d, name + ".cmd")
+    import io
+    import zipfile
+    import pip._vendor.distlib as distlib  # the launcher pip itself uses; pip ships with every Python the tests run under
+    with open(os.path.join(os.path.dirname(distlib.__file__), "t64.exe"), "rb") as f:
+        launcher = f.read()
+    py = write(d, name + ".py", code)  # run from beside the exe, so the code's __file__ is in `d` as on POSIX
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("__main__.py", "import runpy, sys\nsys.argv[0] = %r\nrunpy.run_path(%r, run_name='__main__')\n" % (py, py))
+    p = os.path.join(d, name + ".exe")
+    with open(p, "wb") as f:
+        f.write(launcher + b'#!"' + sys.executable.encode("utf-8") + b'"\n' + z.getvalue())
+    return p
 
 
 def link_tool(d, name, target=None):

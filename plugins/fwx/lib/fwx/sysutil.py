@@ -209,9 +209,17 @@ def _close_job(job):
 
 
 def program(name):
-    """What to put first in an argv to run the tool `name` from PATH: `name` on POSIX; on Windows its full path as shutil.which finds
-    it through PATHEXT (CreateProcess appends only .exe, so an `orca.cmd` or `gh.cmd` shim is never found by name), else `name`."""
-    return (shutil.which(name) or name) if WINDOWS else name
+    """What to put first in an argv to run the tool `name` from PATH: `name` on POSIX; on Windows the full path of the first
+    `<name>.exe` or `<name>.com` on PATH, else `name`. Never a .bat or .cmd: Windows runs one through cmd.exe, which parses the
+    arguments again, so an `&` in a branch name or a path would run a command (Orca ships orca.exe beside its orca.cmd)."""
+    if not WINDOWS:
+        return name
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        for ext in (".exe", ".com"):
+            p = os.path.join(d, name + ext)
+            if d and os.path.isfile(p):
+                return p
+    return name
 
 
 def posix_shell():
