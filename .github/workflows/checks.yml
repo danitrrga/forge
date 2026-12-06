@@ -313,9 +313,12 @@ jobs:
         # (selector, configure, configure_screen), shell completion (discover), skill-bench, the auto-mode bench and its login
         # (measure_login), toolchain and update (skillpins, toy_home_env), the prune timer; tools the system lacks: unshare (sync_fixture), fish (macOS), /bin/sh (Windows,
         # framework_ignore_block's fwx find).
+        # fwx_expect, from dispatched run 47653343535 (fwx group: windows 46 passed, macOS 49): test_linear_live needs the
+        # Linear secret (every system); test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running `fwx wave run`
+        # (Windows has no POSIX signals).
         include:
           - os: windows-latest
-            fwx_expect: "tests/test_linear_live.py"
+            fwx_expect: "tests/test_linear_live.py,tests/test_wave_run_signals.py"
             expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_auto_mode.py,tests/test_configure.py,tests/test_configure_screen.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_measure_login.py,tests/test_messages.py,tests/test_profiles_walk.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skill_bench_calibrate.py,tests/test_skill_bench_config_arm.py,tests/test_skill_bench_not_run.py,tests/test_skill_bench_project.py,tests/test_skill_bench_run.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
           - os: macos-latest
             fwx_expect: "tests/test_linear_live.py"
