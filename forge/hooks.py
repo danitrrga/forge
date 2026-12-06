@@ -334,7 +334,7 @@ WINDOWS_STORES = [
 ]
 
 
-SECRET_DENY = secret_deny(ROOT, windows=os.name == "nt")
+SECRET_DENY = secret_deny(os.path.realpath(ROOT), windows=os.name == "nt")  # resolved, as sync.forge_deny resolves it
 
 
 def deny_secret_files(s):
