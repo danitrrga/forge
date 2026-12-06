@@ -27,6 +27,10 @@ Controls that stay in the suite, each the opposite verdict on a case the main pr
   * an unusable project (no file, not JSON, a wrong shape, no project_path, no --project) is
     refused inside a worktree and allowed in the main checkout.
 
+On Windows it runs the same cases, every path spelled with `/` as an agent types them in Git Bash, plus windows_cases()
+(backslash and case spellings, Git Bash's `/c/...` and `/tmp`). The two link cases print NOT RUN, NOT ARMED where the process
+may not make a symbolic link, and `~root` cases are left out (Windows has no `~user`).
+
   WORKTREE_GUARD_UNDER_TEST=<file>  run the cases against another copy of the hook
   --latency [N]                     time N calls (default 200) of an allow and a block
 """
@@ -42,39 +46,54 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-if os.name == "nt":  # the fixtures are POSIX paths, `sh -c`, `nice` and `timeout` command lines, and links made without a privilege check
-    print("NOT RUN, NOT ARMED: this suite feeds the hook POSIX shell command lines and /-rooted paths and makes symbolic links; it did not run on Windows")
-    sys.exit(77)
+WIN = os.name == "nt"
+
+
+def J(*parts):
+    """os.path.join with / for the separator. Every path of the suite is spelled with / (a Windows path too, which
+    Windows accepts): the command lines it feeds the hook are what an agent types in Git Bash, where a backslash
+    is an escape. Elsewhere it is os.path.join."""
+    return os.path.join(*parts).replace("\\", "/") if WIN else os.path.join(*parts)
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "tests"))
 import sandbox  # noqa: E402
+from forge import sysutil  # noqa: E402
 HOOK = os.environ.get("WORKTREE_GUARD_UNDER_TEST") or os.path.join(HERE, "worktree_guard.py")
+# The probes never run a command: the hook reads text, so the POSIX command lines (`sh -c`, `nice`, `timeout`) go to it on
+# Windows as they do on Linux. What needs the system: the two symbolic links (Windows makes them only in Developer Mode or
+# as an administrator; those cases are recorded NOT RUN), and `~root`, a user's home, which Windows has no notion of.
+CAN_LINK = sysutil.can_symlink()
+NOT_RUN = []
 
-BASE = sandbox.mkdtemp("wtguard-")
-MAIN = os.path.join(BASE, "main")
-WT = os.path.join(MAIN, ".claude", "worktrees", "agent-a")
-WT_B = os.path.join(MAIN, ".claude", "worktrees", "agent-b")
-STRAY = os.path.join(BASE, "stray-wt")          # a worktree made outside .claude/worktrees
-SCRATCH = os.path.join(BASE, "scratch")        # stands for /tmp
-ELSEWHERE = os.path.join(BASE, "home")         # a folder in no repository, like ~/notes
-ROOT_HOME = os.path.realpath(os.path.expanduser("~root"))  # /root on Linux; /private/var/root on macOS
-NOREPO = os.path.join(BASE, "norepo")          # a cwd outside any repository
-OTHER = os.path.join(BASE, "other")            # another project's repository
+BASE = J(sandbox.mkdtemp("wtguard-"))
+ROOTD = (os.path.splitdrive(BASE)[0] + "/") if WIN else "/"   # the root of the drive the fixture lives on
+OPT = ROOTD + "opt"   # /opt as the hook resolves it: on the drive of its working directory (BASE's, see run())
+MAIN = J(BASE, "main")
+WT = J(MAIN, ".claude", "worktrees", "agent-a")
+WT_B = J(MAIN, ".claude", "worktrees", "agent-b")
+STRAY = J(BASE, "stray-wt")          # a worktree made outside .claude/worktrees
+SCRATCH = J(BASE, "scratch")        # stands for /tmp
+ELSEWHERE = J(BASE, "home")         # a folder in no repository, like ~/notes
+ROOT_HOME = "" if WIN else os.path.realpath(os.path.expanduser("~root"))  # /root on Linux; /private/var/root on macOS
+NOREPO = J(BASE, "norepo")          # a cwd outside any repository
+OTHER = J(BASE, "other")            # another project's repository
 # Worktree folders whose `.git` file the guard cannot read: half-written, and not UTF-8.
-HALF = os.path.join(MAIN, ".claude", "worktrees", "half-written")
-NOT_UTF8 = os.path.join(MAIN, ".claude", "worktrees", "not-utf8")
-BROKEN_ELSEWHERE = os.path.join(BASE, "broken-elsewhere")   # the same `.git` file, not in .claude/worktrees
+HALF = J(MAIN, ".claude", "worktrees", "half-written")
+NOT_UTF8 = J(MAIN, ".claude", "worktrees", "not-utf8")
+BROKEN_ELSEWHERE = J(BASE, "broken-elsewhere")   # the same `.git` file, not in .claude/worktrees
 # A home folder of the suite's own, passed to the hook as HOME, for the ~/.cache/wtguard-*/ cases
 # that need a real symlink on disk.
-FAKE_HOME = os.path.join(BASE, "fake-home")
-ELP_X = os.path.join(FAKE_HOME, ".cache", "wtguard-x")
+FAKE_HOME = J(BASE, "fake-home")
+ELP_X = J(FAKE_HOME, ".cache", "wtguard-x")
 REAL_HOME = os.path.expanduser("~")
 # The toy forge: the hook under test copied into <TOY>/hooks/, its projects in <TOY>/config/projects/.
-TOY = os.path.join(BASE, "forge")
-TOY_HOOK = os.path.join(TOY, "hooks", "worktree_guard.py")
-PARKED = os.path.join(BASE, "parked")           # an extra worktree_dirs folder of project `toy`
-SV = os.path.join(BASE, "sv-")                  # a worktree_dirs prefix of project `toy`, like GSD's /tmp/sv-
+TOY = J(BASE, "forge")
+TOY_HOOK = J(TOY, "hooks", "worktree_guard.py")
+PARKED = J(BASE, "parked")           # an extra worktree_dirs folder of project `toy`
+SV = J(BASE, "sv-")                  # a worktree_dirs prefix of project `toy`, like GSD's /tmp/sv-
 PROJECTS = {
     # write_roots: an allowed folder and an allowed cache prefix.
     "toy": {"project_path": MAIN, "worktree_guard": {
@@ -90,11 +109,11 @@ PROJECTS = {
     "norepo": {"project_path": NOREPO, "worktree_guard": True},
     "wrongtype": {"project_path": MAIN, "worktree_guard": "yes"},
     "onnotbool": {"project_path": MAIN, "worktree_guard": {"on": "no"}},
-    "notalist": {"project_path": MAIN, "worktree_guard": {"write_roots": {"path": "/x", "why": "w"}}},
-    "nowhy": {"project_path": MAIN, "worktree_guard": {"write_roots": [{"path": "/x"}]}},
-    "emptywhy": {"project_path": MAIN, "worktree_guard": {"write_roots": [{"path": "/x", "why": " "}]}},
-    "dirbareprefix": {"project_path": MAIN, "worktree_guard": {"worktree_dirs": [{"prefix": "/tmp/", "why": "w"}]}},
-    "dirboth": {"project_path": MAIN, "worktree_guard": {"worktree_dirs": [{"prefix": "/x", "path": "/y", "why": "w"}]}},
+    "notalist": {"project_path": MAIN, "worktree_guard": {"write_roots": {"path": ROOTD + "x", "why": "w"}}},
+    "nowhy": {"project_path": MAIN, "worktree_guard": {"write_roots": [{"path": ROOTD + "x"}]}},
+    "emptywhy": {"project_path": MAIN, "worktree_guard": {"write_roots": [{"path": ROOTD + "x", "why": " "}]}},
+    "dirbareprefix": {"project_path": MAIN, "worktree_guard": {"worktree_dirs": [{"prefix": ROOTD + "tmp/", "why": "w"}]}},
+    "dirboth": {"project_path": MAIN, "worktree_guard": {"worktree_dirs": [{"prefix": ROOTD + "x", "path": ROOTD + "y", "why": "w"}]}},
     "relative": {"project_path": MAIN, "worktree_guard": {"worktree_dirs": [{"path": "parked", "why": "w"}]}},
     "unknownkey": {"project_path": MAIN, "worktree_guard": {"write_root": []}},
     "bareprefix": {"project_path": MAIN, "worktree_guard": {"write_roots": [{"prefix": "~/.cache/", "why": "w"}]}},
@@ -120,17 +139,17 @@ def git(*args, cwd=MAIN):
 
 def build_fixture():
     for d in (MAIN, SCRATCH, ELSEWHERE, NOREPO, OTHER, PARKED, os.path.dirname(TOY_HOOK),
-              os.path.join(TOY, "config", "projects")):
+              J(TOY, "config", "projects")):
         os.makedirs(d)
     shutil.copy(HOOK, TOY_HOOK)
     for name, prof in PROJECTS.items():
-        with open(os.path.join(TOY, "config", "projects", name + ".claude.json"), "w") as fh:
+        with open(J(TOY, "config", "projects", name + ".claude.json"), "w") as fh:
             json.dump(dict(prof, project=name), fh)
-    with open(os.path.join(TOY, "config", "projects", "notjson.claude.json"), "w") as fh:
+    with open(J(TOY, "config", "projects", "notjson.claude.json"), "w") as fh:
         fh.write("{nope")
     git("init", "-q")
     git("init", "-q", cwd=OTHER)
-    with open(os.path.join(MAIN, "AGENTS.md"), "w") as fh:
+    with open(J(MAIN, "AGENTS.md"), "w") as fh:
         fh.write("x\n")
     git("add", "AGENTS.md")
     git("commit", "-qm", "init")
@@ -140,15 +159,17 @@ def build_fixture():
     git("branch", "-m", "agent-a", "system/renamed", cwd=WT)
     git("worktree", "add", "-q", "-b", "stray", STRAY)
     # A symlink inside the worktree that points into the main checkout.
-    os.symlink(MAIN, os.path.join(WT, "link-to-main"))
-    os.makedirs(os.path.join(WT, "apps"))
+    if CAN_LINK:
+        sysutil.symlink(MAIN, J(WT, "link-to-main"))
+    os.makedirs(J(WT, "apps"))
     for d, body in ((HALF, b"gitd"), (NOT_UTF8, b"gitdir: \xff\xfe\n"), (BROKEN_ELSEWHERE, b"gitd")):
         os.makedirs(d)
-        with open(os.path.join(d, ".git"), "wb") as fh:
+        with open(J(d, ".git"), "wb") as fh:
             fh.write(body)
     # A symlink inside an allowed ~/.cache/wtguard-*/ folder that points out of it.
     os.makedirs(ELP_X)
-    os.symlink(ELSEWHERE, os.path.join(ELP_X, "out"))
+    if CAN_LINK:
+        sysutil.symlink(ELSEWHERE, J(ELP_X, "out"))
 
 
 def run(tool, ti, cwd, env_extra=None, raw=None, args=("--project", "toy")):
@@ -160,10 +181,10 @@ def run(tool, ti, cwd, env_extra=None, raw=None, args=("--project", "toy")):
     payload = raw if raw is not None else json.dumps({"tool_name": tool, "tool_input": ti, "cwd": cwd})
     try:
         r = subprocess.run([sys.executable, TOY_HOOK, *args], input=payload, capture_output=True, text=True,
-                           env=env, timeout=20)
+                           env=env, timeout=20, cwd=BASE if WIN else None)
     except subprocess.TimeoutExpired:
         return 124, "timed out after 20 s"
-    return r.returncode, r.stderr
+    return r.returncode, r.stderr.replace("\\", "/") if WIN else r.stderr   # the hook prints resolved paths the system's way
 
 
 def bash(cmd):
@@ -176,18 +197,18 @@ def write(p):
 
 # Writes that must be blocked from inside the worktree WT: (tool, input, reason).
 WT_BLOCK = [
-    write(os.path.join(MAIN, "apps", "x.ts")) + ("outside this worktree",),
-    ("Edit", {"file_path": os.path.join(MAIN, "AGENTS.md"), "old_string": "x", "new_string": "y"}, "outside this worktree"),
-    ("MultiEdit", {"file_path": os.path.join(MAIN, "AGENTS.md"), "edits": []}, "outside this worktree"),
-    ("NotebookEdit", {"notebook_path": os.path.join(MAIN, "n.ipynb"), "new_source": "x"}, "outside this worktree"),
-    write(os.path.join(WT_B, "x.ts")) + ("outside this worktree",),
-    write(os.path.join(STRAY, "x.ts")) + ("outside this worktree",),
-    write(os.path.join(MAIN, ".git", "worktrees", "agent-a", "HEAD")) + ("git metadata",),
-    write(os.path.join(WT, ".git")) + ("git metadata",),
-    write(os.path.join(WT, "apps", "..", "..", "agent-b", "x")) + ("outside this worktree",),
-    write(os.path.join(WT, "link-to-main", "x.ts")) + ("outside this worktree",),
+    write(J(MAIN, "apps", "x.ts")) + ("outside this worktree",),
+    ("Edit", {"file_path": J(MAIN, "AGENTS.md"), "old_string": "x", "new_string": "y"}, "outside this worktree"),
+    ("MultiEdit", {"file_path": J(MAIN, "AGENTS.md"), "edits": []}, "outside this worktree"),
+    ("NotebookEdit", {"notebook_path": J(MAIN, "n.ipynb"), "new_source": "x"}, "outside this worktree"),
+    write(J(WT_B, "x.ts")) + ("outside this worktree",),
+    write(J(STRAY, "x.ts")) + ("outside this worktree",),
+    write(J(MAIN, ".git", "worktrees", "agent-a", "HEAD")) + ("git metadata",),
+    write(J(WT, ".git")) + ("git metadata",),
+    write(J(WT, "apps", "..", "..", "agent-b", "x")) + ("outside this worktree",),
+    write(J(WT, "link-to-main", "x.ts")) + ("outside this worktree",),
     write("../agent-b/x.ts") + ("outside this worktree",),
-    write(os.path.join(ELSEWHERE, "notes.md")) + ("outside this worktree",),
+    write(J(ELSEWHERE, "notes.md")) + ("outside this worktree",),
     write("~/wtguard-probe.md") + ("outside this worktree",),
     # `~user/` is that user's home, as the shell reads it (resolved: macOS keeps root's under /var, a link to /private/var).
     write("~root/wtguard-probe.md") + ("resolves to %s/wtguard-probe.md" % ROOT_HOME,),
@@ -313,16 +334,16 @@ WT_BLOCK = [
     bash("ruby -e \"File.write('%s/x', 'y')\"" % MAIN) + ("outside this worktree",),
     bash("sh -c \"python3 -c \\\"open('%s/x','w')\\\"\"" % MAIN) + ("outside this worktree",),
     # Claude's memory folder stays blocked; a write_roots folder is that folder only.
-    write(os.path.join(os.path.expanduser("~"), ".claude", "projects", "-p", "memory", "m.md")) + ("outside this worktree",),
+    write(J(os.path.expanduser("~"), ".claude", "projects", "-p", "memory", "m.md")) + ("outside this worktree",),
     bash("cat > ~/.claude/projects/-p/memory/MEMORY.md <<'EOF'\nx\nEOF") + ("outside this worktree",),
-    write(os.path.join(os.path.expanduser("~"), "wtguard-notes-old", "x.md")) + ("outside this worktree",),
+    write(J(os.path.expanduser("~"), "wtguard-notes-old", "x.md")) + ("outside this worktree",),
     bash("echo x > ~/wtguard-notes.bak") + ("outside this worktree",),
     # Only ~/.cache/wtguard-*/ is writable in ~/.cache, judged on the resolved path.
-    write(os.path.join(REAL_HOME, ".cache", "other", "x.log")) + ("outside this worktree",),
+    write(J(REAL_HOME, ".cache", "other", "x.log")) + ("outside this worktree",),
     bash("echo x > ~/.cache/other/x.log") + ("outside this worktree",),
-    write(os.path.join(REAL_HOME, ".cache", "wtguard-ci", "..", "other", "x.log")) + ("outside this worktree",),
-    write(os.path.join(REAL_HOME, ".cache", "wtguardx", "x.log")) + ("outside this worktree",),
-    write(os.path.join(REAL_HOME, ".cache", "wtguard-", "x.log")) + ("outside this worktree",),
+    write(J(REAL_HOME, ".cache", "wtguard-ci", "..", "other", "x.log")) + ("outside this worktree",),
+    write(J(REAL_HOME, ".cache", "wtguardx", "x.log")) + ("outside this worktree",),
+    write(J(REAL_HOME, ".cache", "wtguard-", "x.log")) + ("outside this worktree",),
 ]
 
 # Worktree placement of this repository, blocked from a worktree and from the main checkout.
@@ -335,10 +356,10 @@ LOCATION_BLOCK = [
     ("sh -c 'git worktree add /opt/wt'", "Worktrees of this project live only"),
     # mktemp -d is resolved where the worktree goes: a template, -p DIR, --tmpdir=DIR, inline
     # in the target, and `wt="$(...)"` quoted, which otherwise reads as a literal folder path.
-    ("wt=$(mktemp -d /opt/wt-XXXXXX) && git worktree add \"$wt\" -b mk", "worktree at /opt/wt-XXXXXX"),
-    ("wt=\"$(mktemp -d -p /opt sv-XXXXXX)\"; git worktree add \"$wt\"", "worktree at /opt/sv-XXXXXX"),
-    ("git worktree add \"$(mktemp -d --tmpdir=/opt)\" -b mk", "worktree at /opt/tmp.XXXXXXXXXX"),
-    ("git worktree add `mktemp -d -p /opt`", "worktree at /opt/tmp.XXXXXXXXXX"),
+    ("wt=$(mktemp -d /opt/wt-XXXXXX) && git worktree add \"$wt\" -b mk", "worktree at " + OPT + "/wt-XXXXXX"),
+    ("wt=\"$(mktemp -d -p /opt sv-XXXXXX)\"; git worktree add \"$wt\"", "worktree at " + OPT + "/sv-XXXXXX"),
+    ("git worktree add \"$(mktemp -d --tmpdir=/opt)\" -b mk", "worktree at " + OPT + "/tmp.XXXXXXXXXX"),
+    ("git worktree add `mktemp -d -p /opt`", "worktree at " + OPT + "/tmp.XXXXXXXXXX"),
     # A target it cannot resolve is refused, not let through (`wt=$(mktemp -d)` once passed
     # unchecked because the assignment, two words to shlex, was never recorded).
     ("git worktree add \"$WTGUARD_NEVER_SET\" -b x", "cannot tell where"),
@@ -365,8 +386,8 @@ LOCATION_BLOCK = [
     # A command's output in the last name may hold `/` or `..` (`$(printf ../../x)`, a branch
     # `feature/x`), so the name is not known to be one folder: refused. A bare $VAR is still
     # judged as the one name it is when unset or known (LOCATION_ALLOW).
-    ("git worktree add \"%s/$(printf '../../../evil')\"" % os.path.join(MAIN, ".claude", "worktrees"), "cannot tell where"),
-    ("git worktree add %s/agent-`git branch --show-current`" % os.path.join(MAIN, ".claude", "worktrees"), "cannot tell where"),
+    ("git worktree add \"%s/$(printf '../../../evil')\"" % J(MAIN, ".claude", "worktrees"), "cannot tell where"),
+    ("git worktree add %s/agent-`git branch --show-current`" % J(MAIN, ".claude", "worktrees"), "cannot tell where"),
     ("git worktree add %ssvx-$(printf 'x/../../evil')" % SV, "cannot tell where"),
     # A wrapper in front of the git call hides nothing.
     ("timeout 5 git worktree add /opt/x", "Worktrees of this project live only"),
@@ -388,10 +409,10 @@ LOCATION_ALLOW = [
     ("wt=$(mktemp -d \"%s${padded_phase}-reviewfix-XXXXXX\")\ngit worktree add -b \"$reviewfix_branch\" \"$wt\" \"$branch\"" % SV, True),
     ("wt=$(mktemp -d \"%s01-reviewfix-XXXXXX\")\ngit worktree add -b gsd-reviewfix/01-1 \"$wt\" main" % SV, True),
     ("git worktree add %s02-fix -b sv2" % SV, True),
-    ("cd %s && wt=$(mktemp -d agent-XXXX) && git worktree add \"$wt\"" % os.path.join(MAIN, ".claude", "worktrees"), False),
-    ("D=%s; git worktree add \"$D/agent-e\" -b e" % os.path.join(MAIN, ".claude", "worktrees"), False),
+    ("cd %s && wt=$(mktemp -d agent-XXXX) && git worktree add \"$wt\"" % J(MAIN, ".claude", "worktrees"), False),
+    ("D=%s; git worktree add \"$D/agent-e\" -b e" % J(MAIN, ".claude", "worktrees"), False),
     # Unknown in the last name only: the folder is known, and judged.
-    ("git worktree add \"%s/agent-$WTGUARD_NEVER_SET\"" % os.path.join(MAIN, ".claude", "worktrees"), False),
+    ("git worktree add \"%s/agent-$WTGUARD_NEVER_SET\"" % J(MAIN, ".claude", "worktrees"), False),
 ]
 
 # worktree_dirs: project `toy` adds PARKED, so a worktree may go directly under it, never deeper.
@@ -400,17 +421,17 @@ PARKED_BLOCK = "git worktree add %s/deeper/wt2" % PARKED
 
 # From inside the worktree, these must pass.
 WT_ALLOW = [
-    write(os.path.join(WT, "apps", "x.ts")),
+    write(J(WT, "apps", "x.ts")),
     write("apps/new/x.ts"),
-    ("Edit", {"file_path": os.path.join(WT, "AGENTS.md"), "old_string": "x", "new_string": "y"}),
-    ("NotebookEdit", {"notebook_path": os.path.join(WT, "n.ipynb"), "new_source": "x"}),
-    write(os.path.join(WT, ".claude", "hooks", "x.py")),
-    write(os.path.join(SCRATCH, "notes.md")),
+    ("Edit", {"file_path": J(WT, "AGENTS.md"), "old_string": "x", "new_string": "y"}),
+    ("NotebookEdit", {"notebook_path": J(WT, "n.ipynb"), "new_source": "x"}),
+    write(J(WT, ".claude", "hooks", "x.py")),
+    write(J(SCRATCH, "notes.md")),
     ("Write", {"content": "x"}),
-    ("Read", {"file_path": os.path.join(MAIN, "AGENTS.md")}),
+    ("Read", {"file_path": J(MAIN, "AGENTS.md")}),
     ("Grep", {"pattern": "x", "path": MAIN}),
     ("Glob", {"pattern": "**/*", "path": ELSEWHERE}),
-    ("mcp__x__y", {"file_path": os.path.join(MAIN, "f")}),
+    ("mcp__x__y", {"file_path": J(MAIN, "f")}),
     bash("echo x > f"),
     bash("echo x > %s/f" % WT),
     bash("echo x > %s/out.txt" % SCRATCH),
@@ -526,10 +547,10 @@ WT_ALLOW = [
 # From inside the worktree, allowed by project `toy`'s write_roots only, and refused under
 # project `bare`. Under the real HOME, as the real /tmp case is.
 WRITE_ROOT_ALLOW = [
-    write(os.path.join(os.path.expanduser("~"), "wtguard-notes", "PROGRESO.md")),
+    write(J(os.path.expanduser("~"), "wtguard-notes", "PROGRESO.md")),
     bash("printf -- '- lane done\\n' >> ~/wtguard-notes/PROGRESO.md"),
     bash("cd ~/wtguard-notes && echo x > notes/day5.md"),
-    write(os.path.join(REAL_HOME, ".cache", "wtguard-ci", "build.log")),
+    write(J(REAL_HOME, ".cache", "wtguard-ci", "build.log")),
     bash("mkdir -p ~/.cache/wtguard-ci"),
     bash("pnpm build > ~/.cache/wtguard-ci/build.log 2>&1"),
     bash("echo x > $HOME/.cache/wtguard-walk/run-1/out.txt"),
@@ -550,6 +571,11 @@ def cases():
     out = []
     toy = ("--project", "toy")
     for tool, ti, why in WT_BLOCK:
+        if "~root" in json.dumps(ti) and WIN:
+            continue   # Windows has no `~user`: the hook reads it as a relative name (WT_ALLOW's ~notes.txt shape)
+        if "link-to-main" in json.dumps(ti) and not CAN_LINK:
+            NOT_RUN.append("the write through %s/link-to-main, a link into the main checkout" % WT)
+            continue
         out.append(("block", tool, ti, WT, why, None, toy))
     for cmd, why in LOCATION_BLOCK:
         out.append(("block", "Bash", {"command": cmd}, WT, why, None, toy))
@@ -567,10 +593,10 @@ def cases():
                 "worktree at %s/tmp.XXXXXXXXXX" % SCRATCH, {"TMPDIR": SCRATCH}, toy))
     # A variable this command sets from something unreadable hides the hook environment's value.
     out.append(("block", "Bash", {"command": "WTGUARD_WT=$(cat f); git worktree add \"$WTGUARD_WT\""}, MAIN,
-                "cannot tell where", {"WTGUARD_WT": os.path.join(MAIN, ".claude", "worktrees", "agent-z")}, toy))
+                "cannot tell where", {"WTGUARD_WT": J(MAIN, ".claude", "worktrees", "agent-z")}, toy))
     out.append(("allow", "Bash", {"command": "git worktree add \"$WTGUARD_WT\""}, MAIN, None,
-                {"WTGUARD_WT": os.path.join(MAIN, ".claude", "worktrees", "agent-z")}, toy))
-    out.append(("allow", "Bash", {"command": "cd %s && git worktree add \"$(pwd)/agent-p\"" % os.path.join(
+                {"WTGUARD_WT": J(MAIN, ".claude", "worktrees", "agent-z")}, toy))
+    out.append(("allow", "Bash", {"command": "cd %s && git worktree add \"$(pwd)/agent-p\"" % J(
         MAIN, ".claude", "worktrees")}, MAIN, None, None, toy))
     # Another repository's target is not this project's, resolvable or not.
     out.append(("allow", "Bash", {"command": "git -C %s worktree add \"$WTGUARD_NEVER_SET\"" % OTHER}, MAIN, None, None, toy))
@@ -593,9 +619,9 @@ def cases():
                      ("git -C %s worktree add /opt/y" % OTHER, NOREPO)):
         out.append(("allow", "Bash", {"command": cmd}, cwd, None, None, toy))
     # The worktree made outside .claude/worktrees is still a worktree: it is contained.
-    out.append(("block", "Write", {"file_path": os.path.join(MAIN, "x")}, STRAY, "outside this worktree", None, toy))
+    out.append(("block", "Write", {"file_path": J(MAIN, "x")}, STRAY, "outside this worktree", None, toy))
     # The subdirectory of a worktree is the worktree.
-    out.append(("block", "Write", {"file_path": os.path.join(MAIN, "x")}, os.path.join(WT, "apps"), "outside this worktree", None, toy))
+    out.append(("block", "Write", {"file_path": J(MAIN, "x")}, J(WT, "apps"), "outside this worktree", None, toy))
     for tool, ti in WT_ALLOW:
         out.append(("allow", tool, ti, WT, None, None, toy))
     for tool, ti in WRITE_ROOT_ALLOW:
@@ -606,13 +632,16 @@ def cases():
     out.append(("allow", "Bash", {"command": "echo x > /tmp/wtguard-real-tmp.txt"}, WT, None, {"WORKTREE_GUARD_SCRATCH": None}, toy))
     # ~/.cache/wtguard-*/ in the suite's own home. The plain write is the control that shows
     # this home works, so the symlink refusals below are the symlink's and not the home's.
-    fake = {"HOME": FAKE_HOME}
-    for tool, ti in (("Write", {"file_path": os.path.join(ELP_X, "f.log")}),
+    fake = {"HOME": FAKE_HOME, "USERPROFILE": FAKE_HOME}   # Python reads a Windows home from USERPROFILE
+    for tool, ti in (("Write", {"file_path": J(ELP_X, "f.log")}),
                      ("Bash", {"command": "echo x > ~/.cache/wtguard-x/f.log"})):
         out.append(("allow", tool, ti, WT, None, fake, toy))
         out.append(("block", tool, ti, WT, "outside this worktree", fake, BARE))
-    out.append(("block", "Write", {"file_path": os.path.join(ELP_X, "out", "f.log")}, WT, "outside this worktree", fake, toy))
-    out.append(("block", "Bash", {"command": "echo x > ~/.cache/wtguard-x/out/f.log"}, WT, "outside this worktree", fake, toy))
+    if CAN_LINK:
+        out.append(("block", "Write", {"file_path": J(ELP_X, "out", "f.log")}, WT, "outside this worktree", fake, toy))
+        out.append(("block", "Bash", {"command": "echo x > ~/.cache/wtguard-x/out/f.log"}, WT, "outside this worktree", fake, toy))
+    else:
+        NOT_RUN.append("the two writes through ~/.cache/wtguard-x/out, a link out of an allowed folder")
     # $PWD is the event's cwd, moved by a cd of the command, never the hook process's own PWD: a
     # subagent in a worktree runs hooks spawned from the main checkout (red before: "SHOULD
     # ALLOW but rc=2 (- shell write: <main>/inside.txt resolves to <main>/inside.txt, ...").
@@ -629,8 +658,8 @@ def cases():
             out.append(("allow", tool, ti, cwd, None, None, toy))
     # The checkout cannot be read. Inside a .claude/worktrees/
     # folder that crash blocks, as the header promises; anywhere else it allows.
-    target = os.path.join(MAIN, "apps", "x.ts")
-    for cwd in (WT + "\u0000x", HALF, NOT_UTF8, os.path.join(HALF, "sub")):
+    target = J(MAIN, "apps", "x.ts")
+    for cwd in (WT + "\u0000x", HALF, NOT_UTF8, J(HALF, "sub")):
         out.append(("block", "Write", {"file_path": target, "content": "x"}, cwd, "could not judge", None, toy))
     out.append(("block", "Bash", {"command": "echo x > %s" % target}, WT + "\u0000x", "could not judge", None, toy))
     for cwd in (MAIN + "\u0000x", NOREPO + "\u0000x", BROKEN_ELSEWHERE):
@@ -639,12 +668,50 @@ def cases():
     # A project the hook cannot use: even a write inside the worktree is refused there, while the
     # main checkout goes on, its placement rule unread.
     for args in UNREADABLE:
-        out.append(("block", "Write", {"file_path": os.path.join(WT, "x.ts"), "content": "x"}, WT,
+        out.append(("block", "Write", {"file_path": J(WT, "x.ts"), "content": "x"}, WT,
                     "refused inside a worktree", None, args))
-        out.append(("allow", "Write", {"file_path": os.path.join(MAIN, "x.ts"), "content": "x"}, MAIN, None, None, args))
+        out.append(("allow", "Write", {"file_path": J(MAIN, "x.ts"), "content": "x"}, MAIN, None, None, args))
         out.append(("allow", "Bash", {"command": "git worktree add /opt/wt"}, MAIN, None, None, args))
+    if WIN:
+        out += windows_cases()
     for m in MALFORMED:
         out.append(("malformed", m))
+    return out
+
+
+def msys(p):
+    """C:/x/y as Git Bash spells it: /c/x/y."""
+    return "/" + p[0].lower() + p[2:]
+
+
+def backslashed(p):
+    return p.replace("/", "\\")
+
+
+def windows_cases():
+    """The spellings only Windows has, each with the opposite verdict beside it. Red before the hook read them (found
+    while porting the suite): the NUL cwd was let through ("SHOULD BLOCK but rc=0" for a Write from `<worktree>\\0x`, whose
+    realpath Windows does not refuse), and `/c/...` resolved to <drive>:/c/..., so a write inside the worktree was refused."""
+    toy, out, why = ("--project", "toy"), [], "outside this worktree"
+    for spell, label in ((backslashed, "backslashes"), (str.lower, "lower case"), (str.upper, "upper case")):
+        out.append(("block", "Write", {"file_path": spell(J(MAIN, "apps", "x.ts")), "content": "x"}, spell(WT), why, None, toy))
+        out.append(("allow", "Write", {"file_path": spell(J(WT, "apps", "x.ts")), "content": "x"}, spell(WT), None, None, toy))
+        out.append(("block", "Write", {"file_path": spell(J(WT, ".git"))}, spell(WT), "git metadata", None, toy))
+    # Git Bash's spelling of the same folders, in a redirect, after a cd, in an interpreter's code, and a Windows drive path in
+    # that code; and its /tmp, which is the temp folder (WORKTREE_GUARD_SCRATCH removed: the real scratch list).
+    real = {"WORKTREE_GUARD_SCRATCH": None}
+    for cmd, verdict in (("echo x > %s/f" % msys(MAIN), "block"), ("echo x > %s/f" % msys(WT), "allow"),
+                         ("cd %s && echo x > f" % msys(MAIN), "block"), ("cd %s && echo x > f" % msys(WT), "allow"),
+                         ("cp a %s/x" % msys(MAIN), "block"), ("cp a %s/x" % msys(WT), "allow"),
+                         ("python3 -c \"open('%s/x','w')\"" % MAIN, "block"), ("python3 -c \"open('%s/x','w')\"" % WT, "allow"),
+                         ("python3 -c \"open('%s','w')\"" % backslashed(J(MAIN, "x")).replace("\\", "\\\\"), "block"),
+                         ("git worktree add %s/x -b d" % msys(BASE), "block"),
+                         ("git worktree add %s/agent-w -b w" % msys(J(MAIN, ".claude", "worktrees")), "allow"),
+                         ("wt=$(mktemp -d -p %s wt-XXXXXX) && git worktree add \"$wt\" -b mk1" % msys(PARKED), "allow"),
+                         ("wt=$(mktemp -d -p %s wt-XXXXXX) && git worktree add \"$wt\" -b mk1" % msys(BASE), "block")):
+        out.append((verdict, "Bash", {"command": cmd}, WT, "outside this worktree" if verdict == "block" and "worktree add" not in cmd
+                    else "Worktrees of this project live only" if verdict == "block" else None, None, toy))
+    out.append(("allow", "Bash", {"command": "echo x > /tmp/wtguard-real-tmp.txt"}, WT, None, real, toy))
     return out
 
 
@@ -667,7 +734,7 @@ def check(case):
 
 
 def latency(n):
-    allow = json.dumps({"tool_name": "Write", "tool_input": {"file_path": os.path.join(WT, "a.ts")}, "cwd": WT})
+    allow = json.dumps({"tool_name": "Write", "tool_input": {"file_path": J(WT, "a.ts")}, "cwd": WT})
     block = json.dumps({"tool_name": "Bash", "tool_input": {"command": "cd %s && echo x > f" % MAIN}, "cwd": WT})
     env = dict(os.environ, WORKTREE_GUARD_SCRATCH=SCRATCH)
     for name, raw in (("allow (Write in the worktree)", allow), ("block (cd main && redirect)", block)):
@@ -796,6 +863,8 @@ def main():
         n_allow = sum(1 for c in all_cases if c[0] == "allow")
         n_mal = sum(1 for c in all_cases if c[0] == "malformed")
         n_main = sum(1 for c in all_cases if c[0] == "allow" and c[3] in (MAIN, NOREPO))
+        for what in sorted(set(NOT_RUN)):
+            print("NOT RUN, NOT ARMED: %s: this process may not make a symbolic link (Windows needs Developer Mode)" % what)
         print("worktree guard cases: %d block, %d allow (%d from the main checkout or no repo), %d malformed"
               % (n_block, n_allow, n_main, n_mal))
         if not n_block or not n_allow or not n_mal:
