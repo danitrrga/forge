@@ -46,9 +46,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
-if sys.platform == "win32":
-    sandbox.not_run("the suite's fake claude is a script with a shebang and python3 a link to the interpreter; Windows starts a bare `claude` only as claude.exe")
 
 TOY = sandbox.mkdtemp("localplug-test-")
 HOME = os.path.join(TOY, "home")
@@ -57,10 +56,9 @@ TMP = os.path.join(TOY, "tmp")
 for d in (HOME, BIN, TMP):
     os.makedirs(d)
 tempfile.tempdir = TMP  # a folder the step makes and leaves behind is then in TMP, where the checks look
-for tool in ("python3", "git"):
-    os.symlink(shutil.which(tool), os.path.join(BIN, tool))
+PATH = fakebin.path_with(BIN)  # BIN alone on POSIX; on Windows BIN, then git's folder (tests/fakebin.py)
 sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
-os.environ["PATH"] = BIN
+os.environ["PATH"] = PATH
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -92,7 +90,7 @@ def check(label, ok, detail=""):
 
 
 check("control: `claude` is not reachable but through the fake directory (PATH is %s)" % os.environ["PATH"],
-      shutil.which("claude") is None and os.environ["PATH"] == BIN, shutil.which("claude"))
+      shutil.which("claude") is None and os.environ["PATH"] == PATH, shutil.which("claude"))
 
 _n = [0]
 
@@ -149,11 +147,8 @@ REGISTRY_FILE = os.path.join(HOME, ".claude", "plugins", "known_marketplaces.jso
 
 
 def install_fake(exit_code=0, sleep=0):
-    p = os.path.join(BIN, "claude")
-    with open(p, "w") as f:
-        f.write(FAKE % (sys.executable, TOY, HOME) + ("time.sleep(%d)\n" % sleep if sleep else "")
-                + ("sys.stderr.write('toy failure\\n')\nsys.exit(%d)\n" % exit_code if exit_code else ""))
-    os.chmod(p, 0o755)
+    fakebin.script(BIN, "claude", FAKE % (sys.executable, TOY, HOME) + ("time.sleep(%d)\n" % sleep if sleep else "")
+                   + ("sys.stderr.write('toy failure\\n')\nsys.exit(%d)\n" % exit_code if exit_code else ""))
 
 
 def calls():
@@ -260,7 +255,7 @@ forge_json(["~/plug/toylocal"])
 w = World()
 code, dry = present_dry
 check("(a) dry-run: the line names the command it would run, `would`, the absolute folder and --scope local -- %s" % lplines(dry),
-      any("would run" in l and "claude plugin marketplace add %s --scope local" % folder in l for l in lplines(dry)), dry)
+      any("would run" in l and "claude plugin marketplace add %s --scope local" % shlex.quote(folder) in l for l in lplines(dry)), dry)
 check("(a) dry-run: exit 0, no `!` line, no call to claude", code == 0 and not bang(dry) and calls() == [], (code, bang(dry), calls()))
 check("(a) dry-run: the registry is not written", registry() == {}, registry())
 # With the key present the dry-run changes exactly the new lines: the heading and the one line.
@@ -335,11 +330,11 @@ all_calls += calls()
 reset()
 forge_json([folder])
 w = World()
-os.remove(os.path.join(BIN, "claude"))
+fakebin.remove(BIN, "claude")
 code, out = w.run()
 b = bang(out)
 check("(d) no claude on PATH, apply: a `!` line that holds the command as the fix, exit 1 -- %s" % b,
-      code == 1 and len(b) == 1 and "not on PATH" in b[0] and "claude plugin marketplace add %s --scope local" % folder in b[0], (code, b))
+      code == 1 and len(b) == 1 and "not on PATH" in b[0] and "claude plugin marketplace add %s --scope local" % shlex.quote(folder) in b[0], (code, b))
 code, out = w.run(apply=False)
 check("(d) no claude on PATH, dry-run: the would-run line, exit 0 (nothing runs, so nothing to miss)", code == 0 and not bang(out) and any("would run" in l for l in lplines(out)), (code, out[-300:]))
 install_fake(exit_code=3)
