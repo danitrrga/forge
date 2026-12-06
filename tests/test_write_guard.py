@@ -85,6 +85,10 @@ import subprocess
 import sys
 import tempfile
 
+if sys.platform != "linux":
+    print("NOT RUN, NOT ARMED: this suite runs every case under `unshare -rmn` (Linux network and mount namespaces), which this OS has not got; it did not run")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 from sandbox import FORGE, git, tail  # noqa: E402

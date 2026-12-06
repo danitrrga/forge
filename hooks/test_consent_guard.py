@@ -14,7 +14,6 @@ import io
 import json
 import os
 import re
-import resource
 import shutil
 import subprocess
 import sys
@@ -22,6 +21,11 @@ import threading
 import time
 import types
 from concurrent.futures import ThreadPoolExecutor
+
+if sys.platform != "linux":  # consent is Linux-only; before `resource`, which Windows has not got
+    print("NOT RUN, NOT ARMED: the consent window is Linux-only (it is not offered on %s)" % sys.platform)
+    sys.exit(77)
+import resource  # noqa: E402
 
 sys.dont_write_bytecode = True  # no guard .pyc under hooks/, whoever runs this
 HERE = os.path.dirname(os.path.abspath(__file__))

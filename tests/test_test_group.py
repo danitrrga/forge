@@ -43,6 +43,10 @@ import sys
 import tempfile
 import time
 
+if os.name == "nt":  # the cases park `sleep 300` children in process groups and send them POSIX signals
+    print("NOT RUN, NOT ARMED: these cases park `sleep` children in their own process groups and signal them (SIGINT, SIGTERM, SIGKILL, /proc or ps); it did not run on Windows")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
@@ -356,7 +360,12 @@ def state(pid):
         with open("/proc/%d/stat" % pid) as f:
             return f.read().rsplit(")", 1)[1].split()[0]
     except (OSError, IndexError):
+        pass
+    if os.path.isdir("/proc/self"):  # Linux: no such process
         return None
+    # No /proc (macOS): ps's STAT column, whose first letter is the state ('Z' a zombie)
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return r.stdout.strip()[:1] or None
 
 
 def alive(pid):

@@ -39,6 +39,10 @@ import subprocess
 import sys
 import zlib
 
+if os.name == "nt":
+    print("NOT RUN, NOT ARMED: this suite links `git` and `python3` into a PATH of its own, runs `sh -c` and sets 0600 modes, none of which Windows does; it did not run on Windows")
+    sys.exit(77)
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import sandbox  # noqa: E402

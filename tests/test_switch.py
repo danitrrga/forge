@@ -89,6 +89,10 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+if os.name == "nt":
+    print("NOT RUN, NOT ARMED: profile switching is Linux-only (SIGHUP, a session's process tree, fake programs as shell scripts); it did not run on Windows")
+    sys.exit(77)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
