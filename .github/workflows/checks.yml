@@ -163,7 +163,7 @@ jobs:
   #   tests/test_testgroup_portable.py: the runner imports without fcntl, ends a test's whole tree, exits 77 on an unlisted 77.
   #   tests/test_launchers.py: the githooks and bin/forge.cmd start forge through `python` or `py` (the .cmd cases on Windows only).
   #   forge itself (part 4): forge.lib imports and `bin/forge --help` runs; secret files private by ACL; deny rules in the form Claude
-  #   honours; no write into the account's own profile on Windows; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
+  #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
   #   rows kept; sysutil.
   portable:
     name: Portable (${{ matrix.os }})
@@ -205,13 +205,19 @@ jobs:
           done
           exit $rc
 
-  # A newcomer on macOS (there is no Mac to try it on): a checkout with no data, a toy HOME, then scripts/dev/newcomer.py: forge init
-  # --yes, a secret-free registry server, forge new, forge sync --apply --all and forge doctor, red on any FAIL; its control deletes
-  # the generated server entry and wants doctor's `generated` row to stop passing. The project sits beside the checkout, inside the
-  # toy world forge's write guard allows (lib.may_write).
+  # A newcomer on macOS and Windows: a checkout with no data, then scripts/dev/newcomer.py: forge init --yes, a secret-free registry
+  # server, forge new, forge sync --apply --all and forge doctor, red on any FAIL; off Linux the Linux-only rows must be SKIPs; its
+  # control deletes the generated server entry and wants doctor's `generated` row to stop passing. On macOS in a toy HOME (the project
+  # beside the checkout, inside the toy world lib.may_write allows); on Windows in the runner's own fresh profile, which is what the
+  # account's own profile looks like to forge (never the owner's machine), so the probe of the written ~/.claude/settings.json (the
+  # credentials deny rule in the //d/ form, the SessionStart hook started from its exec form) runs there.
   newcomer:
-    name: Newcomer (macos-latest)
-    runs-on: macos-latest
+    name: Newcomer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,6 +227,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: init, new, sync, doctor in a toy HOME
+        if: ${{ runner.os == 'macOS' }}
         shell: bash
         run: |
           export HOME="$RUNNER_TEMP/home"
@@ -229,6 +236,10 @@ jobs:
           unset CODEX_HOME CLAUDE_PROJECT_DIR
           mkdir -p "$HOME"
           python scripts/dev/newcomer.py "$(dirname "$GITHUB_WORKSPACE")/newcomer-app"
+      - name: init, new, sync, doctor in the runner's own profile
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: python scripts/dev/newcomer.py "$env:RUNNER_TEMP\newcomer-app"
 
   # Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of the pull request's base and of its merge,
   # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.

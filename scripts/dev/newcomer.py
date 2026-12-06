@@ -5,8 +5,11 @@ toy one: CI's, or scripts/dev/live_check.py's):
     newcomer.py APP_DIR     exit 0 when every step passed and the control came out the other way, 1 otherwise
 
 forge init --yes; a secret-free registry server; forge new APP_DIR (made a git repository) with that server; forge sync --apply
---all; forge doctor, which must exit 0. Then the control: the server's generated entry deleted from ~/.claude.json, `forge doctor
-<app>` must no longer PASS its `generated` row, or the doctor step proved nothing. Each command's output is printed.
+--all; forge doctor, which must exit 0, and off Linux show the Linux-only rows (LINUX_ONLY_ROWS) as SKIPs. On Windows the probe of
+the written ~/.claude/settings.json: the checkout's credentials deny rule in the //<drive>/ form Claude Code honours, and forge's
+SessionStart hook, started from its exec form (command and args, no shell), exits 0. Then the control: the server's generated entry
+deleted from ~/.claude.json, `forge doctor <app>` must no longer PASS its `generated` row, or the doctor step proved nothing. Each
+command's output is printed.
 """
 import json
 import os
@@ -15,6 +18,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 SERVER = "newcomer-echo"
+LINUX_ONLY_ROWS = ("memory", "toolchain", "consent", "profiles")
 
 
 def forge(*args):
@@ -34,6 +38,29 @@ def edit_json(path, change):
         fh.write("\n")
 
 
+def settings_probe():
+    """What the written ~/.claude/settings.json holds that a Windows session relies on; the failures, as lines."""
+    sys.path.insert(0, ROOT)
+    from forge import sysutil
+    with open(os.path.join(os.path.expanduser("~"), ".claude", "settings.json"), encoding="utf-8") as fh:
+        doc = json.load(fh)
+    out = []
+    rule = "Read(%s/credentials/**)" % sysutil.rule_path(os.path.realpath(ROOT)).rstrip("/")
+    print("probe: deny rule %s %s" % (rule, "present" if rule in doc.get("permissions", {}).get("deny", []) else "MISSING"))
+    if rule not in doc.get("permissions", {}).get("deny", []):
+        out.append("~/.claude/settings.json lacks %s" % rule)
+    starts = [h for g in doc.get("hooks", {}).get("SessionStart", []) for h in g.get("hooks", [])
+              if (h.get("args") or [""])[-1] == "session-start"]
+    if len(starts) != 1:
+        return out + ["~/.claude/settings.json holds %d exec-form session-start entr(ies), want 1: %r" % (len(starts), starts)]
+    r = subprocess.run([starts[0]["command"]] + starts[0]["args"], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
+                       text=True, timeout=starts[0].get("timeout", 120))
+    print("probe: the SessionStart hook as Claude Code starts it exited %d: %s" % (r.returncode, (r.stdout + r.stderr).strip()[-300:]))
+    if r.returncode:
+        out.append("the SessionStart hook started from its exec form exited %d" % r.returncode)
+    return out
+
+
 def main(app):
     failed = []
     code, _ = forge("init", "--yes")
@@ -51,9 +78,16 @@ def main(app):
     code, _ = forge("sync", "--apply", "--all")
     if code:
         failed.append("forge sync --apply --all exited %d" % code)
-    code, _ = forge("doctor")
+    code, out = forge("doctor")
     if code:
         failed.append("forge doctor exited %d" % code)
+    if not sys.platform.startswith("linux"):
+        rows = {tuple(l.split()[:2]) for l in out.splitlines() if "Linux-only" in l}
+        missing = [r for r in LINUX_ONLY_ROWS if ("SKIP", r) not in rows]
+        if missing:
+            failed.append("off Linux, doctor does not SKIP the Linux-only row(s) %s" % ", ".join(missing))
+    if os.name == "nt":
+        failed += settings_probe()
     cj = os.path.join(os.path.expanduser("~"), ".claude.json")
     with open(cj, encoding="utf-8") as fh:
         held = sum(SERVER in (p.get("mcpServers") or {}) for p in json.load(fh).get("projects", {}).values())

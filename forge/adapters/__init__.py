@@ -42,6 +42,14 @@ def skill_dirs(only_active=True):
     return {m.NAME: m.skill_dir() for m in (active() if only_active else registry()) if m.skill_dir()}
 
 
+def gaps():
+    """The `harness gaps` doctor row: one SKIP per feature a harness that writes on this run does not get (its CAPABILITIES
+    string), so doctor names what forge cannot give it; none when every one gets everything."""
+    from forge import lib
+    return [lib.Result("SKIP", "harness gaps", "%s%s gets no %s: %s" % (lib.NOT_ARMED, m.TITLE, k, v))
+            for m in active() for k, v in m.CAPABILITIES.items() if v is not True]
+
+
 def doctor_rows():
-    """Every adapter's doctor rows, in registry order, in cli.CHECKS' shape."""
-    return [row for m in registry() for row in m.doctor_rows()]
+    """Every adapter's doctor rows, in registry order, in cli.CHECKS' shape, then the harness gaps row."""
+    return [row for m in registry() for row in m.doctor_rows()] + [("harness gaps", gaps, "")]
