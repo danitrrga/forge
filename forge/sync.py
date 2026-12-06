@@ -129,6 +129,17 @@ def with_forge_deny(prof, rules):
     return dict(prof, permissions=cur)
 
 
+# Tools denied natively in every managed project on Windows: Claude Code's PowerShell tool, so Claude uses Bash from Git for Windows,
+# whose commands the guard reads (the owner's decision in phase 10: PowerShell is not parsed form by form). Measured on native
+# Windows with Claude Code 2.1.335 (docs/harness-facts.md): with `PowerShell` in permissions.deny the session has no PowerShell tool.
+WINDOWS_TOOL_DENY = ("PowerShell",)
+
+
+def tool_deny(windows=None):
+    """The tool rules settings_inputs adds to a project's deny list: WINDOWS_TOOL_DENY on Windows (`windows` None is this host)."""
+    return list(WINDOWS_TOOL_DENY) if (sysutil.WINDOWS if windows is None else windows) else []
+
+
 # What skills.write_settings_local is handed for one project (its `prof`, `project_hooks` and `framework` arguments),
 # with the framework's plan and permissions step and the `deny` rules on forge, whose lines the generator prints after the file.
 Inputs = collections.namedtuple("Inputs", "prof hooks framework fw fp denied")
@@ -157,8 +168,8 @@ def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
     denied, deny_error = forge_deny(name, prof)
     if deny_error:
         return deny_error + "\n"
-    return Inputs(with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp), sel, registry),
-                                  denied),
+    return Inputs(with_forge_deny(with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp),
+                                                                        sel, registry), denied), tool_deny()),
                   hooks.project_hooks(prof), fw if fw.on else None, fw, fp, denied)
 
 

@@ -38,7 +38,9 @@ BOTH = (CLAUDE, CODEX)
 # repo that lacks it. Emitting them from the generator makes the wiring reproducible on
 # a fresh machine and survive SessionStart regeneration. Every command is an ABSOLUTE
 # interpreter + path (relative paths break when cwd differs). Scripts that only matter in one
-# project self-gate inside the script.
+# project self-gate inside the script. forge's own rows go through lib.hook_command: on Windows each is an exec form (the
+# interpreter running forge, the script and its arguments, forward slashes), which Claude Code starts without a shell; an
+# unquoted shell line with a space in a path it cannot start, and lets the call through (docs/harness-facts.md).
 #
 # WHY ~/.codex/hooks.json GETS NONE BY DEFAULT: a Codex used as a reviewer, not as an orchestrator, should
 # not be configured like Claude Code. `codex_harness` (config/forge.json, only read with the codex
@@ -53,7 +55,7 @@ _CODE_ROWS = [
     # error): a guard that can deadlock the workflow gets disabled on a false positive, and then guards
     # nothing. The marker carries "hooks/" so it does not match GSD's own gsd-read-injection-scanner.js
     # entry, which GSD's installer may have written into ~/.claude/settings.json (reconcile matches by marker).
-    ("PostToolUse", "node %s/read-injection-scanner.js" % HOOK_DIR, 10,
+    ("PostToolUse", lib.hook_command("node", HOOK_DIR + "/read-injection-scanner.js"), 10,
      "hooks/read-injection-scanner.js", "Read", BOTH),
 
     # The consent window (hooks/guard_tool_use.py --consent): a push to a production branch, a command or an MCP
@@ -66,7 +68,7 @@ _CODE_ROWS = [
     # hook lets the call through). Written only with integrations.consent true (ROW_INTEGRATION); with it off
     # reconcile() takes the entry out by exact command, and forge sync never reads gateway.json, so a broken
     # gateway.json cannot stop that rollback.
-    ("PreToolUse", "python3 %s/guard_tool_use.py --consent" % HOOK_DIR, 300,
+    ("PreToolUse", lib.hook_command("python3", HOOK_DIR + "/guard_tool_use.py", "--consent"), 300,
      "guard_tool_use.py --consent", "Bash|mcp__.*", (CLAUDE,)),
 
     # Session sync. A session brings its OWN project's generated config up to date and nothing
@@ -74,8 +76,10 @@ _CODE_ROWS = [
     # sync to the current project avoids running parallel generators that rewrite unrelated
     # projects and hot-reload other running sessions. Silent unless it wrote something, never
     # fails the session.
-    ("SessionStart", "python3 %s/bin/forge session-start || printf '%%s\\n' "
-     "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'" % ROOT, lib.SESSION_START_TIMEOUT,
+    # On Windows the row is exec form (lib.hook_command): no shell, so no fallback line, and the interpreter is the one running forge.
+    ("SessionStart", lib.hook_command("python3", ROOT + "/bin/forge", "session-start", shell_tail="|| printf '%s\\n' "
+                                      "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'"),
+     lib.SESSION_START_TIMEOUT,
      "forge session-start", "startup", (CLAUDE,)),
 
     # Memory health gate. Sweeps configured projects quickly on SessionStart so a broken memory
@@ -83,7 +87,7 @@ _CODE_ROWS = [
     # healthy, always exits 0 so a broken store never blocks a session, and keeps the known
     # backlog (config/memory-known-empty.json) quiet so recurring warnings do not become noise.
     # Marker without the flag, so a changed flag is repaired.
-    ("SessionStart", "python3 %s/memory_doctor.py --hook" % SYNC_DIR, 15,
+    ("SessionStart", lib.hook_command("python3", SYNC_DIR + "/memory_doctor.py", "--hook"), 15,
      "memory_doctor.py", None, (CLAUDE,)),
 
     # Hindsight coding-agents: exactly two hooks, never the package's SessionStart one (see

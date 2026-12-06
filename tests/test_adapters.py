@@ -40,17 +40,19 @@ def check(label, ok, detail=""):
         failures.append("%s -- %s" % (label, str(detail)[-1500:]))
 
 
-def world(top, adapter_text):
-    """A toy world at `top`: this checkout's engine with `adapter_text` as forge/adapters/toy.py, the fixture config with toy on,
-    the fixture projects under it, a toy HOME. Returns (engine, env, project paths)."""
+def world(top, adapter_text, edit=None):
+    """A toy world at `top`: this checkout's engine with `adapter_text` as forge/adapters/toy.py (none when None), the fixture
+    config with toy on, the fixture projects under it, a toy HOME. `edit(engine)`, when given, changes the config before the
+    world is committed (tests/test_adapter_claude.py). Returns (engine, env, project paths)."""
     engine, home, projects, tmp = (os.path.join(top, n) for n in ("forge", "home", "projects", "tmp"))
     sandbox.copy_checkout(engine, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
     for d in (home, projects, tmp):
         os.makedirs(d)
     sandbox.seed(engine)
-    os.makedirs(os.path.join(engine, "forge", "adapters"), exist_ok=True)  # absent before the registry: the file then changes nothing
-    with open(os.path.join(engine, "forge", "adapters", "toy.py"), "w", encoding="utf-8") as fh:
-        fh.write(adapter_text)
+    if adapter_text is not None:
+        os.makedirs(os.path.join(engine, "forge", "adapters"), exist_ok=True)  # absent before the registry: the file then changes nothing
+        with open(os.path.join(engine, "forge", "adapters", "toy.py"), "w", encoding="utf-8") as fh:
+            fh.write(adapter_text)
     pdir = os.path.join(engine, "config", "projects")
     paths = []
     for name in sorted(os.listdir(pdir)):
@@ -79,6 +81,8 @@ def world(top, adapter_text):
         fh.write("{}\n")
     os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, engine)
+    if edit:
+        edit(engine)
     sandbox.git(engine, "init", "-q")
     sandbox.git(engine, "add", "-A")
     sandbox.git(engine, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "world")

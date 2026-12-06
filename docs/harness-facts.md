@@ -49,6 +49,14 @@ and so does every native form; matching ignores case. `/c/...` (the MSYS form) a
 as relative to the settings file). A renderer must never emit either; forge writes every rule through `sysutil.rule_path`. The
 `/C:\...` probe ran with its own controls: `//c/<path>/credentials/**` refused the Read, no rule read the secret.
 
+**`//**/` rules.** `Read(//**/secret.txt)` in the project's `.claude/settings.json` refused a Read of `<project>/sub/secret.txt`
+("File is in a directory that is denied by your permission settings"); with no rule the same prompt returned the secret (control).
+So the `Read(//**/.mcp.json)` and `Read(//**/.codex/config.toml)` forms forge writes reach a drive path on Windows.
+
+**The PowerShell tool, denied.** `"deny": ["PowerShell"]` (the tool allowed otherwise, `--tools PowerShell`): the session started with
+no PowerShell tool and the secret was not read; with no deny the same prompt ran `Get-Content` through it and returned the secret
+(control). forge renders this deny in every managed project on Windows (forge/sync.py `WINDOWS_TOOL_DENY`).
+
 **A rule in a settings file outside the project** (`--settings <file>`, the project's deny list empty): `Read(//c/...)` and
 `Read(credentials/**)` (resolved against the working directory) refuse; the control reads. The same `Read(//c/...)` rule also stops
 shell reads: `cat credentials/secret.txt` through Bash ("Permission to use Bash with command ... has been denied") and

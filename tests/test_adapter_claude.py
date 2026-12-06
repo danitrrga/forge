@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Claude Code's setup on Windows is safe and working (forge/adapters/claude.py and what it renders):
+
+  hooks       forge's user-scope rows are exec form: `command` the interpreter running forge (absolute, forward slashes), `args`
+              the script and its arguments; never a `python3 C:\\...` shell line, which Claude Code cannot start with a space in a
+              path and then lets the call through (docs/harness-facts.md)
+  deny        the secret rules name the checkout as `//c/...` (Read and Edit refuse through it) and never `/c/...` (void); Windows
+              adds the %APPDATA% GitHub CLI and Vercel stores; every managed project denies the PowerShell tool
+  skills      linked with symbolic links (sysutil.symlink), never junctions (where this system allows symbolic links)
+  secrets     ~/.claude.json, which carries the MCP servers' secrets, is private to the user (a protected DACL on Windows)
+  ${VAR}      a registry server naming a secret that is not in credentials/secrets.json fails the sync, and the literal text never
+              reaches ~/.claude.json (Claude Code would start the server with it, docs/harness-facts.md)
+
+The rendering is checked on every system (the Windows form asked for with sysutil.WINDOWS set in-process); the world (a copy of this
+checkout, a toy HOME, the fixture projects, each command a child process) checks what this system really writes, its Windows rows
+NOT RUN elsewhere, and their Linux controls run there.
+
+Red before T4 (this file on the commit before it), the in-process rows:
+  FAIL Windows row forge session-start is exec form -- {'command': 'python3 C:/.../bin/forge session-start || printf ...'}
+  FAIL Windows row memory_doctor.py is exec form -- {'command': 'python3 .../memory_doctor.py --hook'}
+  FAIL Windows row guard_tool_use.py --consent is exec form -- {'command': 'python3 .../guard_tool_use.py --consent'}
+  FAIL sync.tool_deny on Windows -- no sync.tool_deny
+"""
+import importlib
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+import test_adapters  # noqa: E402
+
+TOY = sandbox.mkdtemp("adapter-claude-test-")
+HOME = os.path.join(TOY, "home")
+os.makedirs(HOME)
+sandbox.set_home(HOME)
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME"):
+    os.environ.pop(var, None)
+sys.argv = sys.argv[:1]
+sys.path.insert(0, sandbox.FORGE)
+from forge import lib, sysutil  # noqa: E402
+lib.SETTINGS = os.path.join(TOY, "forge.json")
+with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
+    json.dump({"integrations": dict({k: False for k in lib.INTEGRATIONS}, hindsight=True, consent=True)}, fh)
+from forge import hooks, sync  # noqa: E402
+
+assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+failures, looked = [], [0]
+PY_MARKERS = ("forge session-start", "memory_doctor.py", "guard_tool_use.py --consent")
+MISSING = "TOY_MISSING_SECRET"
+
+
+def check(label, ok, detail=""):
+    looked[0] += 1
+    if not ok:
+        failures.append("%s -- %s" % (label, str(detail)[:700]))
+
+
+def windows_rows():
+    """forge's user-scope rows as Windows renders them: hooks reloaded with sysutil.WINDOWS set."""
+    saved = sysutil.WINDOWS
+    try:
+        sysutil.WINDOWS = True
+        importlib.reload(hooks)
+        return {row[3]: row for row in hooks.USER_HOOKS}
+    finally:
+        sysutil.WINDOWS = saved
+        importlib.reload(hooks)
+
+
+def rendering():
+    fields = getattr(lib, "hook_fields", lambda c: {"command": c})
+    py = sysutil.interpreter().replace("\\", "/")
+    rows = windows_rows()
+    for marker in PY_MARKERS:
+        row = rows.get(marker)
+        f = fields(row[1]) if row else {}
+        check("Windows row %s is exec form" % marker, f.get("command") == py and isinstance(f.get("args"), list)
+              and all("\\" not in a for a in f.get("args") or [None]), f)
+        check("Windows row %s carries no shell fallback" % marker, "||" not in " ".join(f.get("args") or []), f)
+    if "hooks/read-injection-scanner.js" in rows:
+        f = fields(rows["hooks/read-injection-scanner.js"][1])
+        check("Windows row of the read scanner is exec form (node as PATH finds it)", isinstance(f.get("args"), list)
+              and f["args"][0].endswith("hooks/read-injection-scanner.js"), f)
+    linux = {row[3]: row for row in hooks.USER_HOOKS}
+    if not sysutil.WINDOWS:
+        check("this system's session-start row is the shell line it always was (control)",
+              linux["forge session-start"][1].startswith("python3 %s/bin/forge session-start || printf" % lib.ROOT),
+              linux["forge session-start"][1])
+
+    rules = hooks.secret_deny("C:\\src\\a b\\forge", windows=True)
+    check("Windows secret rules name the checkout as //c/", "Read(//c/src/a b/forge/credentials/**)" in rules, rules)
+    check("no Windows rule uses the void /c/ form", not [r for r in rules if r.startswith(("Read(/c/", "Edit(/c/"))], rules)
+    check("Windows rules take the %APPDATA% GitHub CLI and Vercel stores",
+          {"Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"} <= set(rules), rules)
+    tool_deny = getattr(sync, "tool_deny", None)
+    check("sync.tool_deny on Windows", tool_deny is not None and tool_deny(windows=True) == ["PowerShell"],
+          "no sync.tool_deny" if tool_deny is None else tool_deny(windows=True))
+    check("sync.tool_deny elsewhere is empty (control)", tool_deny is not None and tool_deny(windows=False) == [], tool_deny)
+
+
+def hindsight_off(engine):
+    """The fixture config with Hindsight off: its runtime is not in a toy HOME, and its check would fail the run."""
+    cfg = os.path.join(engine, "config", "forge.json")
+    with open(cfg, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["integrations"]["hindsight"] = False
+    with open(cfg, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+
+
+def add_secret_server(engine):
+    """A registry server whose env names a secret credentials/secrets.json lacks, asked for by the `app` project."""
+    hindsight_off(engine)
+    reg = os.path.join(engine, "config", "mcp-registry.json")
+    with open(reg, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["servers"]["toy-secret"] = {"type": "stdio", "command": "toy-secret", "args": [], "env": {"TOKEN": "${%s}" % MISSING}}
+    with open(reg, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+    app = os.path.join(engine, "config", "projects", "app.claude.json")
+    with open(app, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["servers"] = ["toy-secret"]
+    with open(app, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def world():
+    top = os.path.join(TOY, "w")
+    engine, env, paths = test_adapters.world(top, None, edit=hindsight_off)
+    home = env["HOME"]
+    code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+    check("the world's sync --apply exits 0", code == 0, [l for l in out.splitlines() if l.strip().startswith("!")])
+    settings = json.loads(read(os.path.join(home, ".claude", "settings.json")))
+    starts = [h for g in settings["hooks"]["SessionStart"] for h in g["hooks"] if "session-start" in (lib.hook_line(h) or "")]
+    app = next(p for p in paths if os.path.basename(p) == "app")
+    deny = json.loads(read(os.path.join(app, ".claude", "settings.local.json"))).get("permissions", {}).get("deny", [])
+    cj = os.path.join(home, ".claude.json")
+    if sysutil.WINDOWS:
+        py = sysutil.interpreter().replace("\\", "/")
+        check("Windows: the SessionStart entry written is exec form with the interpreter", len(starts) == 1
+              and starts[0].get("command") == py and starts[0].get("args", [None])[-1] == "session-start", starts)
+        check("Windows: a managed project denies the PowerShell tool", "PowerShell" in deny, deny)
+        check("Windows: ~/.claude.json is private to the user", sysutil.is_private(cj), cj)
+    else:
+        print("NOT RUN, NOT ARMED: the Windows rows of the world (exec-form entry, PowerShell deny, ACL): this is %s" % sys.platform)
+        check("elsewhere: the SessionStart entry is the shell line (control)", len(starts) == 1 and "args" not in starts[0]
+              and starts[0]["command"].startswith("python3 "), starts)
+        check("elsewhere: no PowerShell deny (control)", "PowerShell" not in deny, deny)
+        check("elsewhere: ~/.claude.json is 0600", os.stat(cj).st_mode & 0o777 == 0o600, oct(os.stat(cj).st_mode))
+    code, out = test_adapters.forge(engine, env, "skills", "--apply")
+    link = os.path.join(home, ".claude", "skills", "toy-common")
+    if sysutil.can_symlink():
+        isjunction = getattr(os.path, "isjunction", lambda p: False)
+        check("skills are linked with a symbolic link, never a junction", os.path.islink(link) and not isjunction(link), out[-800:])
+    else:
+        print("NOT RUN, NOT ARMED: the skill-link case (this system refuses symbolic links: turn on Developer Mode)")
+
+    top2 = os.path.join(TOY, "w-secret")
+    engine2, env2, _ = test_adapters.world(top2, None, edit=add_secret_server)
+    code, out = test_adapters.forge(engine2, env2, "sync", "--apply", "--all")
+    check("an unset ${VAR} fails the sync, naming it", code == 1 and MISSING in out, (code, out[-1500:]))
+    cj2 = os.path.join(env2["HOME"], ".claude.json")
+    check("the literal ${VAR} never reaches ~/.claude.json", not os.path.exists(cj2) or "${%s}" % MISSING not in read(cj2),
+          read(cj2)[:500] if os.path.exists(cj2) else "")
+
+
+def main():
+    rendering()
+    world()
+    sandbox.cleanup(failed=bool(failures))
+
+
+if __name__ == "__main__":
+    main()
+    for f in failures:
+        print("FAIL", f)
+    print("%s: %d checks, %d failures" % ("FAIL" if failures else "ok", looked[0], len(failures)))
+    sys.exit(1 if failures else 0)
