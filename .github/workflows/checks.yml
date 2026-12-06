@@ -198,11 +198,37 @@ jobs:
           rc=0
           for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
                    tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
-                   tests/test_orca_coexist.py tests/test_sysutil.py; do
+                   tests/test_orca_coexist.py tests/test_sysutil.py tests/test_adapters.py tests/test_hook_identity.py \
+                   tests/test_adapter_claude.py; do
             echo "== $t"
             python "$t" || rc=1
           done
           exit $rc
+
+  # A newcomer on macOS (there is no Mac to try it on): a checkout with no data, a toy HOME, then scripts/dev/newcomer.py: forge init
+  # --yes, a secret-free registry server, forge new, forge sync --apply --all and forge doctor, red on any FAIL; its control deletes
+  # the generated server entry and wants doctor's `generated` row to stop passing. The project sits beside the checkout, inside the
+  # toy world forge's write guard allows (lib.may_write).
+  newcomer:
+    name: Newcomer (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: init, new, sync, doctor in a toy HOME
+        shell: bash
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
+          export MISE_CONFIG_DIR="$HOME/.config/mise"
+          unset CODEX_HOME CLAUDE_PROJECT_DIR
+          mkdir -p "$HOME"
+          python scripts/dev/newcomer.py "$(dirname "$GITHUB_WORKSPACE")/newcomer-app"
 
   # Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of the pull request's base and of its merge,
   # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.
