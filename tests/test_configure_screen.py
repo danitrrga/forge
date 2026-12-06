@@ -113,7 +113,11 @@ def run_screen(w, args, keys=b"", answer=None, wait_after_keys=0.0):
         except subprocess.TimeoutExpired:
             p.kill()
             code = p.wait()
-        return code, seen.decode("utf-8", "replace").replace(w.root, "@S@"), termios.tcgetattr(slave) == before
+        after = termios.tcgetattr(slave)
+        if after != before:  # which attributes, for a failure seen only on one system
+            print("termios after %s differs (index, before, after): %r" % (
+                args, [(i, b, a) for i, (b, a) in enumerate(zip(before, after)) if b != a]))
+        return code, seen.decode("utf-8", "replace").replace(w.root, "@S@"), after == before
     finally:
         os.close(master)
         os.close(slave)
