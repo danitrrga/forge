@@ -69,7 +69,7 @@ def check(label, ok, detail=""):
 
 
 def read(p):
-    with open(p, encoding="utf-8") as fh:
+    with open(p, encoding="utf-8", newline="") as fh:  # the bytes as they are: forge writes LF
         return fh.read()
 
 
@@ -80,13 +80,13 @@ def load(p):
 
 def write_json(p, doc):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as fh:
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:  # LF, as forge writes: Windows text mode would write CRLF
         json.dump(doc, fh, indent=2)
 
 
 def write(p, text):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as fh:
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
 
 
@@ -297,7 +297,7 @@ check("control: the SessionStart row and the claimed ~/.claude.json.bak are ther
 code, out = w.forge("uninstall", "--apply")
 check("apply: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 6)), code == 0, out)
 left = claims_left(w, reg)
-check("apply: every claim is gone but the edited env -- %s" % left, left == [("W/projects/app/.claude/settings.local.json", '["env"]')], out)
+check("apply: every claim is gone but the edited env -- %s" % left, left == [(os.path.join("W", "projects", "app", ".claude", "settings.local.json"), '["env"]')], out)
 check("apply: the edited env is named on a '  ! ' line", any(l.startswith("  ! ") and "settings.local.json" in l and '["env"]' in l
                                                            for l in out.splitlines()), out)
 sl = load(w.slp) if os.path.exists(w.slp) else {}
@@ -310,7 +310,7 @@ check("apply: the user's hook stays, every forge row goes, the SessionStart row 
 check("apply: settings.json keeps its own keys, forge's go -- %r" % sorted(s), sorted(s) == ["hooks", "theme"])
 check("apply: ~/.codex/hooks.json, left {}, is deleted", not os.path.exists(w.codex_hooks))
 check("apply: the old settings.json.bak stays", read(w.settings + ".bak") == "{}")
-check("apply: the old .bak is listed with its path", "~/.claude/settings.json.bak" in out, out)
+check("apply: the old .bak is listed with its path", os.path.join("~", ".claude", "settings.json.bak") in out, out)
 check("apply: the claimed ~/.claude.json.bak is deleted", not os.path.exists(w.cj + ".bak"))
 cj = load(w.cj)
 check("apply: ~/.claude.json keys forge never claimed are byte-identical",
