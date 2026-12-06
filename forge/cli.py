@@ -608,12 +608,18 @@ def hook_scripts(command):
     """The files a hook command names: every word after the first that is a path (has a `/` or ends in
     a script extension, and is not an option), plus the first word when it is itself a path. The
     interpreter (`python3`, `node`) is not one. A command that does not split (an open quote) names none."""
+    # Windows: POSIX splitting reads a path's backslashes as escapes (C:\x\y.py became C:xy.py), so split as Windows quotes and
+    # take the quotes off; a path there may hold either slash.
+    posix = os.name != "nt"
     try:
-        words = shlex.split(command)
+        words = shlex.split(command, posix=posix)
     except ValueError:
         return []
-    found = [w for w in words[1:] if not w.startswith("-") and (os.sep in w or w.endswith((".py", ".js", ".mjs", ".sh")))]
-    if words and os.sep in words[0]:
+    if not posix:
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
+    is_path = lambda w: "/" in w or os.sep in w  # noqa: E731
+    found = [w for w in words[1:] if not w.startswith("-") and (is_path(w) or w.endswith((".py", ".js", ".mjs", ".sh")))]
+    if words and is_path(words[0]):
         found.insert(0, words[0])
     return [os.path.expanduser(w) for w in found]
 
