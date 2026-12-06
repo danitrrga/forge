@@ -481,6 +481,61 @@ def run_symlink_cases():
           and os.path.islink(os.path.join(home2, ".claude", "skills", "extra-b")),
           sandbox.tail(out, 10))
 
+    # B7 (B3 security): symlink escape on .agents and .agents/skills is refused by both mirror_for_codex and codex.uninstall
+    from forge import adapters
+    codex = adapters.get("codex")
+    saved_root, saved_settings = lib.ROOT, lib.SETTINGS
+    try:
+        esc_forge = os.path.join(TOP, "esc-forge")
+        for n in ALL_SKILLS:
+            make_skill(os.path.join(esc_forge, "skills"), n)
+        esc_cfg = os.path.join(esc_forge, "config", "forge.json")
+        write_json(esc_cfg, {"integrations": {"codex": True}, "skill_keep": {"common_skills": ["common-a"]}})
+        lib.ROOT = esc_forge
+        lib.SETTINGS = esc_cfg
+        lib.settings.cache_clear()
+        from forge import uninstall
+
+        for case_label, link_parent in ((".agents symlink escape", True), (".agents/skills symlink escape", False)):
+            outside = os.path.join(TOP, "outside-" + ("parent" if link_parent else "skills"))
+            outside_skills = os.path.join(outside, "skills") if link_parent else outside
+            os.makedirs(outside_skills, exist_ok=True)
+            # Plant a link inside outside_skills that looks like a forge-owned link: uninstall MUST NOT delete it!
+            sentinel_link = os.path.join(outside_skills, "own-s")
+            sandbox.link(os.path.join("..", "..", ".claude", "skills", "own-s"), sentinel_link)
+
+            proj_esc = os.path.join(TOP, "proj-esc-" + ("parent" if link_parent else "skills"))
+            make_skill(os.path.join(proj_esc, ".claude", "skills"), "own-s")
+            sandbox.git(proj_esc, "init", "-q")
+            write(os.path.join(proj_esc, ".gitignore"), ".agents/\n")
+            if link_parent:
+                sandbox.link(outside, os.path.join(proj_esc, ".agents"))
+            else:
+                os.makedirs(os.path.join(proj_esc, ".agents"), exist_ok=True)
+                sandbox.link(outside, os.path.join(proj_esc, ".agents", "skills"))
+
+            prof_esc = {"project": "proj-esc", "project_path": proj_esc, "skills_keep": ["common-a", "extra-b"]}
+            m_line = skills.mirror_for_codex(lib.Ctx(True, None, False), prof_esc)
+            check("B3 %s: mirror_for_codex refuses with '!' and writes no link outside project" % case_label,
+                  isinstance(m_line, str) and m_line.lstrip().startswith("!")
+                  and not os.path.lexists(os.path.join(outside_skills, "extra-b")),
+                  (m_line, os.listdir(outside_skills)))
+
+            fake_scope = type("Scope", (), {
+                "has": lambda self, *what: "codex" in what or "whole" in what,
+                "ppaths": [proj_esc],
+            })()
+            run = uninstall.Run(apply=True)
+            removed = codex.uninstall(run, fake_scope)
+            run.commit()
+            check("B3 %s: codex.uninstall refuses and leaves outside sentinel link intact" % case_label,
+                  removed == 0 and os.path.islink(sentinel_link),
+                  (removed, os.path.islink(sentinel_link)))
+    finally:
+        lib.ROOT = saved_root
+        lib.SETTINGS = saved_settings
+        lib.settings.cache_clear()
+
 
 def main():
     run_pure_and_dryrun()

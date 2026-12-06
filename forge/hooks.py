@@ -176,11 +176,12 @@ def _row_on(marker):
 def _expand(command):
     """A `user_hooks` command with `<ROOT>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
     the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. On POSIX
-    when ROOT itself holds whitespace, each word is expanded and shell-quoted so paths with spaces stay one argument. A command
-    that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as everywhere else."""
+    when ROOT itself holds whitespace or shell-special characters, each word is expanded and shell-quoted so paths stay one
+    argument. A command that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as
+    everywhere else."""
     if "<ROOT>" not in command:
         return command
-    if not sysutil.WINDOWS and not any(c.isspace() for c in ROOT):
+    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in ROOT):
         return command.replace("<ROOT>", ROOT)
     try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
@@ -191,7 +192,7 @@ def _expand(command):
     expanded = [w.replace("<ROOT>", ROOT) for w in words]
     if sysutil.WINDOWS:
         return lib.hook_command(*expanded)
-    return " ".join(shlex.quote(w) for w in expanded)
+    return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
 
 
 def _split_codex_words(cmd):
@@ -201,7 +202,7 @@ def _split_codex_words(cmd):
         return [p.replace("\\", "/") for p in parts]
     if not isinstance(cmd, str):
         return None
-    use_win_split = sysutil.WINDOWS or "\\" in cmd
+    use_win_split = "\\" in cmd and "'\"'\"'" not in cmd
     try:
         raw = shlex.split(cmd, posix=not use_win_split)
     except ValueError:
@@ -215,20 +216,15 @@ def _split_codex_words(cmd):
     return [w.replace("\\", "/") for w in words]
 
 
-def _quote_windows_word(word):
-    """Quote one already-unquoted word for Codex's `commandWindows`, avoiding nested quotes."""
-    if not word:
-        return '""'
-    if '"' in word:
-        return word
-    if any(c.isspace() or c in "&()^;,=%!" for c in word):
-        return '"%s"' % word
-    return word
+def _quote_ps(word):
+    """Single-quote one already-unquoted word for PowerShell (`'` escaped as `''`): immune to spaces, `$`, `"`, and backticks."""
+    return "'%s'" % word.replace("'", "''")
 
 
 def codex_hook_fields(cmd):
-    """Codex `~/.codex/hooks.json` command fields: `command` (POSIX shell string) and `commandWindows` (Windows
-    command string, paths with spaces double-quoted once with no nested quotes; never Claude's `args` exec form)."""
+    """Codex `~/.codex/hooks.json` command fields: `command` (POSIX shell string) and `commandWindows` (PowerShell
+    call-operator form `& 'exe' 'arg'...` with single-quoted arguments, escaping `'` as `''`, immune to spaces, `$`,
+    `"`, and `'`; never Claude's `args` exec form)."""
     parts = lib.hook_parts(cmd)
     words = _split_codex_words(cmd)
     if words is None:
@@ -237,7 +233,7 @@ def codex_hook_fields(cmd):
         posix_cmd = cmd
     else:
         posix_cmd = " ".join(shlex.quote(w) for w in words)
-    win_cmd = " ".join(_quote_windows_word(w) for w in words)
+    win_cmd = "& " + " ".join(_quote_ps(w) for w in words)
     return {"command": posix_cmd, "commandWindows": win_cmd}
 
 

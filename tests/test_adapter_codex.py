@@ -23,6 +23,7 @@ import copy
 import importlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -47,7 +48,7 @@ lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 
-from forge import adapters, cli, hooks, mcp, owned, uninstall  # noqa: E402
+from forge import adapters, cli, hooks, mcp, owned, skills, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 lib.may_write = lambda: (True, "")
@@ -100,15 +101,15 @@ def git_repo(path):
 
 
 def has_nested_quotes(cmd):
-    """True when `cmd` holds nested/doubled quote sequences that break Windows or POSIX shells."""
-    return any(bad in cmd for bad in ('""', "''", "'\"", "\"'"))
+    """True when `cmd` holds nested/doubled double-quote or mixed-quote sequences that break shells."""
+    return any(bad in cmd for bad in ('""', "'\"", "\"'"))
 
 
 # --------------------------------------------------------------------------------------------- 1. Hooks
 def test_hooks():
-    """Codex hooks render `command` (POSIX) + `commandWindows` (Windows, safe quoting for spaces, no nested
-    quotes), with Orca-shaped foreign hook rows untouched across applied syncs."""
-    spaced_root = os.path.join(TOY, "my forge checkout")
+    """Codex hooks render `command` (POSIX) + `commandWindows` (PowerShell `& '...'` single-quoted,
+    immune to spaces, `$foo`, `"`, `'`), with Orca-shaped foreign hook rows untouched across syncs."""
+    spaced_root = os.path.join(TOY, "my $foo O'Brien forge")
     os.makedirs(os.path.join(spaced_root, "hooks"), exist_ok=True)
     toy_row = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/hooks/toy_codex.py --flag",
                "timeout": 15, "marker": "toy_codex.py", "matcher": None, "agents": ["claude", "codex"]}
@@ -116,7 +117,7 @@ def test_hooks():
     saved_root, saved_win = lib.ROOT, sysutil.WINDOWS
     try:
         orca_cmd = os.path.join(HOME, ".orca", "agent-hooks", "codex-hook.sh").replace("\\", "/")
-        orca_win = '"%s"' % os.path.join(HOME, ".orca", "agent-hooks", "codex-hook.cmd").replace("\\", "/")
+        orca_win = "& '%s'" % os.path.join(HOME, ".orca", "agent-hooks", "codex-hook.cmd").replace("\\", "/")
         orca_row = {"type": "command", "command": orca_cmd, "commandWindows": orca_win}
 
         for mode_label, win_flag in (("POSIX", False), ("Windows", True)):
@@ -134,30 +135,47 @@ def test_hooks():
             forge_entries = [(ev, e) for ev, e in all_entries if e != orca_row]
 
             check("hooks (%s): forge wrote Codex hook entries" % mode_label, len(forge_entries) >= 2, forge_entries)
-            check("hooks (%s): every forge entry has string `command` and `commandWindows` and no `args`" % mode_label,
+            check("hooks (%s): every forge entry has string `command` and PowerShell `&` `commandWindows` and no `args`" % mode_label,
                   bool(forge_entries) and all(
                       isinstance(e.get("command"), str) and e["command"].strip()
-                      and isinstance(e.get("commandWindows"), str) and e["commandWindows"].strip()
+                      and isinstance(e.get("commandWindows"), str) and e["commandWindows"].startswith("& '")
                       and "args" not in e
                       for _, e in forge_entries),
                   forge_entries)
-            check("hooks (%s): no forge entry has nested quotes in command or commandWindows" % mode_label,
+            check("hooks (%s): no forge entry has nested quotes in commandWindows" % mode_label,
                   bool(forge_entries) and all(
-                      not has_nested_quotes(e.get("command", ""))
-                      and not has_nested_quotes(e.get("commandWindows", ""))
+                      not has_nested_quotes(e.get("commandWindows", ""))
                       for _, e in forge_entries),
                   forge_entries)
             spaced_entries = [e for _, e in forge_entries if "toy_codex.py" in e.get("command", "")]
-            check("hooks (%s): path with spaces is quoted in commandWindows without nested quotes" % mode_label,
+            want_ps_script = "'%s'" % (spaced_root.replace("\\", "/").replace("'", "''") + "/hooks/toy_codex.py")
+            check("hooks (%s): path with spaces, $foo, and apostrophe uses PowerShell single-quoted call operator" % mode_label,
                   len(spaced_entries) == 1
-                  and '"%s"' % (spaced_root.replace("\\", "/") + "/hooks/toy_codex.py") in spaced_entries[0].get("commandWindows", "")
-                  and not has_nested_quotes(spaced_entries[0].get("commandWindows", "")),
-                  spaced_entries)
+                  and spaced_entries[0].get("commandWindows", "").startswith("& '")
+                  and want_ps_script in spaced_entries[0].get("commandWindows", ""),
+                  (want_ps_script, spaced_entries))
             check("hooks (%s): Orca hook rows preserved intact" % mode_label,
                   ("UserPromptSubmit", orca_row) in all_entries and ("Stop", orca_row) in all_entries,
                   all_entries)
             check("hooks (%s): second reconcile is idempotent" % mode_label,
                   h.reconcile(doc, h.CODEX) == [], doc)
+
+        # Live PowerShell execution probe on Windows (verifies B1: spaces + $foo + apostrophe -> rc=0)
+        ps = shutil.which("powershell") or shutil.which("pwsh")
+        if sysutil.WINDOWS and ps:
+            probe_script = os.path.join(spaced_root, "hooks", "toy_codex.py")
+            seed(probe_script, "import sys\nprint('PS_OK:' + '|'.join(sys.argv[1:]))\n")
+            lib.ROOT = spaced_root
+            sysutil.WINDOWS = True
+            h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
+                               integrations={"codex": True, "hindsight": False, "consent": False})
+            ps_cmd = h.codex_hook_fields(h._expand(toy_row["command"]))["commandWindows"]
+            r = subprocess.run([ps, "-NoProfile", "-Command", ps_cmd],
+                               capture_output=True, text=True, timeout=20,
+                               env=dict(os.environ, foo="SHOULD_NOT_EXPAND"))
+            check("hooks (B1 live PowerShell): commandWindows runs cleanly with spaces, $foo, and apostrophe (rc=0)",
+                  r.returncode == 0 and r.stdout.strip() == "PS_OK:--flag",
+                  (r.returncode, ps_cmd, r.stdout, r.stderr))
 
         # Full disk round-trip via write_codex_hooks on this host OS
         lib.ROOT = spaced_root
@@ -264,6 +282,85 @@ def test_mcp_merge():
           and "shell_environment_policy" not in after_off,
           after_off)
 
+    # B2 regression 1: unparseable TOML fails closed and preserves existing bytes untouched
+    set_forge_json(codex=True, harness=True)
+    bad_toml = '[features]\nunified_exec = true\n[broken\n'
+    seed(cfg, bad_toml)
+    errs = []
+    line_bad = mcp.write_codex_project_mcp(lib.Ctx(True, None, True), prof, ["toy-a"], registry, secrets, errs)
+    check("mcp merge (B2): unparseable TOML fails closed ('!' line) and leaves file untouched",
+          isinstance(line_bad, str) and line_bad.lstrip().startswith("!") and read(cfg) == bad_toml,
+          (line_bad, read(cfg)))
+
+    # B2 regression 2: inline managed server in [mcp_servers] alongside foreign tables fails closed
+    inline_toml = (
+        '[features]\nunified_exec = true\n\n'
+        '[projects."/srv/a"]\ntrust_level = "trusted"\n\n'
+        '[mcp_servers]\n'
+        'other = { command = "other" }\n'
+        'toy-a = { command = "node", enabled = false }\n'
+    )
+    seed(cfg, inline_toml)
+    errs = []
+    line_inline = mcp.write_codex_project_mcp(lib.Ctx(True, None, True), prof, ["toy-a"], registry, secrets, errs)
+    check("mcp merge (B2): inline managed server fails closed ('!' line) without wiping [features], [projects], or other",
+          isinstance(line_inline, str) and line_inline.lstrip().startswith("!") and read(cfg) == inline_toml,
+          (line_inline, read(cfg)))
+
+    # B2 regression 3: multiline string containing a managed header merges cleanly without wiping foreign tables
+    ml_toml = (
+        '[features]\n'
+        'unified_exec = true\n'
+        'note = """\n'
+        '[mcp_servers."toy-a"]\n'
+        'command = "fake-inside-string"\n'
+        '"""\n\n'
+        '[projects."/srv/a"]\n'
+        'trust_level = "trusted"\n\n'
+        '[mcp_servers.other]\n'
+        'command = "other"\n\n'
+        '[mcp_servers."toy-a"]\n'
+        'command = "node"\n'
+        'enabled = false\n'
+    )
+    seed(cfg, ml_toml)
+    errs = []
+    line_ml = mcp.write_codex_project_mcp(lib.Ctx(True, None, True), prof, ["toy-a"], registry, secrets, errs)
+    ml_doc = tomllib.loads(read(cfg))
+    check("mcp merge (B2): multiline string matching managed header preserves [features], note, [projects], and other",
+          not errs and not (line_ml or "").lstrip().startswith("!")
+          and ml_doc.get("features", {}).get("unified_exec") is True
+          and '[mcp_servers."toy-a"]' in ml_doc.get("features", {}).get("note", "")
+          and ml_doc.get("projects", {}).get("/srv/a", {}).get("trust_level") == "trusted"
+          and ml_doc.get("mcp_servers", {}).get("other") == {"command": "other"}
+          and ml_doc.get("mcp_servers", {}).get("toy-a", {}).get("enabled") is False,
+          (line_ml, ml_doc))
+
+    # SF1 regression: nested sub-tables under [shell_environment_policy] (e.g. .filters) preserved
+    pol_toml = (
+        '[shell_environment_policy]\n'
+        'inherit = "core"\n'
+        'exclude = ["*SECRET*"]\n\n'
+        '[shell_environment_policy.filters]\n'
+        'include_only = ["PATH", "HOME"]\n\n'
+        '[shell_environment_policy.set]\n'
+        'APP_ENV = "old"\n'
+    )
+    seed(cfg, pol_toml)
+    errs = []
+    line_pol = mcp.write_codex_project_mcp(lib.Ctx(True, None, True), prof, ["toy-a"], registry, secrets, errs)
+    pol_doc = tomllib.loads(read(cfg))
+    check("mcp merge (SF1): nested [shell_environment_policy.filters] preserved across sync",
+          not errs and not (line_pol or "").lstrip().startswith("!")
+          and pol_doc.get("shell_environment_policy", {}).get("filters") == {"include_only": ["PATH", "HOME"]}
+          and pol_doc.get("shell_environment_policy", {}).get("exclude") == ["*SECRET*"]
+          and pol_doc.get("shell_environment_policy", {}).get("set", {}).get("APP_ENV") == "dev",
+          (line_pol, pol_doc))
+    before_pol = open(cfg, "rb").read()
+    line_pol2 = mcp.write_codex_project_mcp(lib.Ctx(True, None, True), prof, ["toy-a"], registry, secrets, [])
+    check("mcp merge (SF1): second sync with [shell_environment_policy.filters] is idempotent",
+          "already current" in (line_pol2 or "") and open(cfg, "rb").read() == before_pol, line_pol2)
+
 
 # ---------------------------------------------------------------------------------------- 3. Deny Rules
 def test_deny_rules():
@@ -335,11 +432,65 @@ def test_deny_rules():
     check("deny rules: removed by codex.uninstall", removed >= 1 and not os.path.exists(rules_path), (removed, os.path.exists(rules_path)))
 
     # Negative control: a hand-written file without forge's header is NOT deleted when Codex is off
-    seed(rules_path, '# custom user rules\nprefix_rule(pattern=["rm"], decision="forbidden", justification="mine")\n')
+    custom_body = '# custom user rules\nprefix_rule(pattern=["rm"], decision="forbidden", justification="mine")\n'
+    seed(rules_path, custom_body)
     set_forge_json(codex=False, harness=False)
     codex.off_project(p_obj)
-    check("deny rules: hand-written forge.rules without forge header is left alone",
-          os.path.isfile(rules_path) and "custom user rules" in read(rules_path), "")
+    check("deny rules: hand-written forge.rules without forge header is left alone when off",
+          os.path.isfile(rules_path) and read(rules_path) == custom_body, "")
+
+    # SF3a: hand-written forge.rules without forge header is REFUSED (never overwritten) when Codex is ON
+    set_forge_json(codex=True, harness=True)
+    refused_lines = codex.sync_project(p_obj)
+    check("deny rules (SF3): hand-written unowned forge.rules is NOT overwritten when Codex is on",
+          any(l.lstrip().startswith("!") and "forge.rules" in l for l in refused_lines)
+          and read(rules_path) == custom_body,
+          (refused_lines, read(rules_path)))
+
+    # SF3b: rendered rules cover forward-slash, Windows backslash, and relative credential paths
+    win_rules = codex.render_rules(root="C:\\src\\forge", windows=True)
+    check("deny rules (SF3): Windows rules emit forward-slash, backslash, and relative credential paths",
+          "C:/src/forge/credentials/secrets.json" in win_rules
+          and "C:\\\\src\\\\forge\\\\credentials\\\\secrets.json" in win_rules
+          and '"credentials/secrets.json"' in win_rules
+          and '"credentials\\\\secrets.json"' in win_rules,
+          win_rules[:900])
+
+    # SF3c: live offline verification with `codex execpolicy check` when a runnable codex is on PATH
+    codex_bin = shutil.which("codex")
+    if codex_bin:
+        probe_help = subprocess.run([codex_bin, "execpolicy", "check", "--help"],
+                                    capture_output=True, text=True, timeout=15)
+        if probe_help.returncode == 0:
+            probe_rules = os.path.join(TOY, "probe-execpolicy.rules")
+            seed(probe_rules, codex.render_rules(root=sandbox.FORGE, windows=sysutil.WINDOWS))
+            r_npm = subprocess.run([codex_bin, "execpolicy", "check", "--pretty", "--rules", probe_rules, "--", "cat", "~/.npmrc"],
+                                   capture_output=True, text=True, timeout=20)
+            r_rel = subprocess.run([codex_bin, "execpolicy", "check", "--pretty", "--rules", probe_rules, "--", "cat", "credentials/secrets.json"],
+                                   capture_output=True, text=True, timeout=20)
+            check("deny rules (SF3 codex execpolicy): cat ~/.npmrc and cat credentials/secrets.json evaluate as forbidden",
+                  r_npm.returncode == 0 and '"forbidden"' in r_npm.stdout
+                  and r_rel.returncode == 0 and '"forbidden"' in r_rel.stdout,
+                  (r_npm.returncode, r_npm.stdout, r_npm.stderr, r_rel.returncode, r_rel.stdout))
+        else:
+            print("NOT RUN, NOT ARMED: codex execpolicy check (codex on PATH is not runnable on this OS)")
+
+    # SF5: uppercase .CODEX/RULES directory casing on Windows must not spuriously refuse
+    if sysutil.WINDOWS:
+        proj_case = os.path.join(TOY, "proj-rules-case")
+        git_repo(proj_case)
+        os.makedirs(os.path.join(proj_case, ".CODEX", "RULES"), exist_ok=True)
+        prof_case = {"project": "proj-rules-case", "project_path": proj_case, "servers": []}
+        line_case = codex.write_codex_rules(lib.Ctx(True, None, True), prof_case, [])
+        check("deny rules (SF5): uppercase .CODEX/RULES casing on Windows succeeds",
+              isinstance(line_case, str) and not line_case.lstrip().startswith("!")
+              and os.path.isfile(os.path.join(proj_case, ".CODEX", "RULES", "forge.rules")),
+              line_case)
+        drop_case = codex.drop_codex_rules(lib.Ctx(True, None, True), prof_case)
+        check("deny rules (SF5): drop_codex_rules removes forge.rules under uppercase .CODEX/RULES on Windows",
+              isinstance(drop_case, str) and "removed" in drop_case
+              and not os.path.exists(os.path.join(proj_case, ".CODEX", "RULES", "forge.rules")),
+              drop_case)
 
 
 # ---------------------------------------------------------------------------------------- 4. Trust Gate
@@ -373,18 +524,25 @@ def test_trust_gate():
     check("trust gate: SKIP when Codex is off",
           res_skip.level == "SKIP" and "NOT RUN, NOT ARMED" in res_skip.detail, res_skip)
 
-    # Case 2: Codex on, missing ~/.codex/config.toml -> FAIL naming projects and how to trust
+    # Case 1b (SF2): Codex on, codex_harness false -> SKIP (forge writes nothing under .codex/)
+    set_forge_json(codex=True, harness=False)
+    res_skip_h = trust_fn()
+    check("trust gate (SF2): SKIP when codex_harness is false",
+          res_skip_h.level == "SKIP" and "NOT RUN, NOT ARMED" in res_skip_h.detail and "codex_harness" in res_skip_h.detail,
+          res_skip_h)
+
+    # Case 2 (SF2): Codex + codex_harness on, missing ~/.codex/config.toml -> WARN (not FAIL), naming how to trust
     set_forge_json(codex=True, harness=True)
     if os.path.exists(user_toml):
         os.remove(user_toml)
     res_missing = trust_fn()
-    check("trust gate: FAIL when ~/.codex/config.toml missing, naming untrusted projects & trust_level fix",
-          res_missing.level == "FAIL"
+    check("trust gate (SF2): WARN (not FAIL) when ~/.codex/config.toml does not exist yet, naming projects & how to trust",
+          res_missing.level == "WARN"
           and "alpha-app" in res_missing.detail and "beta-app" in res_missing.detail
           and 'trust_level' in res_missing.detail,
           res_missing)
 
-    # Case 3: Negative control — one trusted, one untrusted -> FAIL naming only beta-app
+    # Case 3: Negative control — ~/.codex/config.toml exists with one trusted, one untrusted -> FAIL naming only beta-app
     seed(user_toml,
          '[projects.%s]\ntrust_level = "trusted"\n\n[projects.%s]\ntrust_level = "untrusted"\n'
          % (mcp.toml_str(proj_a), mcp.toml_str(proj_b)))
@@ -395,6 +553,15 @@ def test_trust_gate():
           and "alpha-app" not in res_partial.detail
           and "trust_level" in res_partial.detail,
           res_partial)
+
+    # Case 3b: Negative control — ~/.codex/config.toml exists with other project only, omitting managed projects -> FAIL
+    seed(user_toml, '[projects."/somewhere/else"]\ntrust_level = "trusted"\n')
+    res_omitted = trust_fn()
+    check("trust gate: FAIL when ~/.codex/config.toml exists and omits managed projects",
+          res_omitted.level == "FAIL"
+          and "alpha-app" in res_omitted.detail and "beta-app" in res_omitted.detail
+          and "trust_level" in res_omitted.detail,
+          res_omitted)
 
     # Case 4: Both trusted -> PASS (test forward-slash spelling on Windows too!)
     seed(user_toml,
@@ -407,8 +574,8 @@ def test_trust_gate():
 
 # -------------------------------------------------------------------------------------- 5. Capabilities
 def test_capabilities():
-    """codex.CAPABILITIES accurately reports deny rules and names AGENTS.local.md, common_opt_out,
-    and common_exclude so doctor's `harness gaps` row surfaces them."""
+    """codex.CAPABILITIES uses skills.SHARED_SKILL_GAP, accurately reports deny rules and names AGENTS.local.md,
+    common_opt_out, and common_exclude; `codex skill gaps` doctor row wires skills.skill_trim_gaps()."""
     codex = adapters.get("codex")
     set_forge_json(codex=True, harness=True)
     gaps = adapters.gaps()
@@ -416,9 +583,32 @@ def test_capabilities():
     check("capabilities: harness gaps names AGENTS.local.md, common_opt_out, and common_exclude",
           all(tok in gap_text for tok in ("AGENTS.local.md", "common_opt_out", "common_exclude")),
           gap_text)
+    check("capabilities (SF4): codex.CAPABILITIES['skills'] matches skills.SHARED_SKILL_GAP",
+          codex.CAPABILITIES.get("skills") == skills.SHARED_SKILL_GAP
+          and "common_skills" in codex.CAPABILITIES.get("skills", "")
+          and ".agents/skills" in codex.CAPABILITIES.get("skills", ""),
+          (codex.CAPABILITIES.get("skills"), skills.SHARED_SKILL_GAP))
     check("capabilities: deny describes .codex/rules/forge.rules (no longer says 'no native deny rules')",
           "forge.rules" in str(codex.CAPABILITIES.get("deny", "")),
           codex.CAPABILITIES.get("deny"))
+
+    # SF4: skill_trim_gaps() wired into codex doctor_rows()
+    rows = dict((name, fn) for name, fn, _ in codex.doctor_rows())
+    gaps_fn = rows.get("codex skill gaps")
+    check("capabilities (SF4): `codex skill gaps` doctor row registered in codex.doctor_rows()",
+          callable(gaps_fn), list(rows))
+    if callable(gaps_fn):
+        set_forge_json(codex=True, harness=True, skill_keep={
+            "common_skills": ["s1"], "common_opt_out": {"app.claude.json": ["s1"]}, "common_exclude": ["other.claude.json"],
+        })
+        res_g = gaps_fn()
+        check("capabilities (SF4): `codex skill gaps` names opted-out and excluded projects",
+              res_g.level == "SKIP" and "app.claude.json" in res_g.detail and "other.claude.json" in res_g.detail,
+              res_g)
+        set_forge_json(codex=True, harness=True, skill_keep={"common_skills": ["s1"], "common_opt_out": {}, "common_exclude": []})
+        res_ok = gaps_fn()
+        check("capabilities (SF4): `codex skill gaps` PASS when no project opts out or excludes common_skills",
+              res_ok.level == "PASS", res_ok)
 
 
 def main():

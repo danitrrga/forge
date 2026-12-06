@@ -704,8 +704,8 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
 # Capability gap for harnesses (Codex, agy) whose global skills cannot be hidden per project:
 # common_skills live globally and each project's extras are symlinked into .agents/skills/,
 # so common_opt_out and common_exclude cannot hide a global skill from a single project.
-SHARED_SKILL_GAP = ("partial: common_skills globally and project own + extras in .agents/skills; "
-                    "cannot hide global skills per project (common_opt_out, common_exclude)")
+from forge import adapters as _adapters  # noqa: E402
+SHARED_SKILL_GAP = _adapters.get("codex").CAPABILITIES["skills"]
 
 
 def skill_trim_gaps(skill_keep=None):
@@ -755,6 +755,48 @@ def is_forge_agents_link(link, name=None, forge_skills=None):
         return sysutil.is_inside(target, root) and not sysutil.same(target, root)
     except (OSError, ValueError):
         return False
+
+
+def _is_link_or_junction(path):
+    """True when `path` is a symbolic link or a Windows directory junction."""
+    isjunction = getattr(os.path, "isjunction", None)
+    return os.path.islink(path) or (callable(isjunction) and isjunction(path))
+
+
+def agents_skills_dir(ppath):
+    """Return `(dst, error)` for `<ppath>/.agents/skills`, refusing any symlink or junction at `.agents`
+    or `.agents/skills`, any non-directory there, or any resolved path outside `os.path.realpath(ppath)`.
+    `error` is None when safe (whether the directory exists yet or not); otherwise a short reason string."""
+    real_pp = os.path.realpath(ppath)
+    agents = os.path.join(ppath, ".agents")
+    dst = os.path.join(agents, "skills")
+    for sub, where in ((".agents", agents), (os.path.join(".agents", "skills"), dst)):
+        if not os.path.lexists(where):
+            continue
+        if _is_link_or_junction(where):
+            return dst, "%s is a symlink or junction" % sub
+        if not os.path.isdir(where):
+            return dst, "%s is not a directory" % sub
+        expected = os.path.join(real_pp, sub)
+        if not sysutil.same(where, expected) or not sysutil.is_inside(where, real_pp):
+            return dst, "%s resolves outside the project (%s)" % (sub, lib.short(os.path.realpath(where)))
+    expected_dst = os.path.join(real_pp, ".agents", "skills")
+    if not sysutil.same(dst, expected_dst) or not sysutil.is_inside(dst, real_pp):
+        return dst, ".agents/skills resolves outside the project (%s)" % lib.short(os.path.realpath(dst))
+    return dst, None
+
+
+def forge_agents_links(ppath, forge_skills=None):
+    """Return `(link_names, error)` of forge-owned symlinks inside `<ppath>/.agents/skills`, refusing
+    symlinks/junctions or escapes at `.agents` or `.agents/skills` via `agents_skills_dir`. Shared by
+    `mirror_for_codex` and `codex.uninstall`."""
+    dst, err = agents_skills_dir(ppath)
+    if err is not None:
+        return [], err
+    if not os.path.isdir(dst):
+        return [], None
+    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    return [x for x in sorted(os.listdir(dst)) if is_forge_agents_link(os.path.join(dst, x), x, root)], None
 
 
 def project_extra_skills(prof, skill_keep=None, forge_skills=None):
@@ -807,15 +849,13 @@ def mirror_for_codex(ctx, prof):
         target = _extra_link(name, forge_skills)
         wanted[name] = (target, target)
 
-    dst = os.path.join(ppath, ".agents", "skills")
-    if not wanted and not (os.path.isdir(dst) and not os.path.islink(dst)):
+    dst, dst_err = agents_skills_dir(ppath)
+    if dst_err is not None:
+        if wanted or "symlink or junction" in dst_err or "outside" in dst_err:
+            return "   ! codex sees project skills -> %s NOT linked (%s)" % (lib.short(dst), dst_err)
         return ""
-    # A file where a directory must be: no link could be made, so none is promised in a dry-run,
-    # no .gitignore line is added for them, and --apply does not raise out of the run.
-    for sub in (".agents", os.path.join(".agents", "skills")):
-        where = os.path.join(ppath, sub)
-        if wanted and os.path.lexists(where) and not os.path.isdir(where):
-            return "   ! codex sees project skills -> %s NOT linked (%s is not a directory)" % (lib.short(dst), sub)
+    if not wanted and not os.path.isdir(dst):
+        return ""
     # These links are a generated artifact, regenerated every SessionStart, and the
     # Claude/Codex duality they serve is one machine's setup -- a teammate cloning the repo
     # neither needs them nor should meet them in a diff. So .agents/ is git-ignored the same

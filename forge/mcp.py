@@ -172,19 +172,39 @@ def _toml_val(v):
 
 
 def _read_existing_toml(path):
-    """(LF-normalised text, parsed dict) of an existing TOML file, or ('', {}) when missing,
-    not UTF-8, or not valid TOML (so a corrupt file is repaired cleanly on rewrite)."""
+    """(LF-normalised text, parsed dict, error) of an existing TOML file.
+    Missing or non-UTF-8 binary garbage returns ('', {}, None) so a fresh or binary-corrupt file is
+    written cleanly; an OSError or TOML syntax error returns (None, None, reason) so the caller fails
+    closed and leaves the file untouched."""
     try:
         with open(path, encoding="utf-8", newline="") as fh:
             raw = fh.read()
-    except (OSError, UnicodeDecodeError):
-        return "", {}
+    except FileNotFoundError:
+        return "", {}, None
+    except UnicodeDecodeError:
+        return "", {}, None
+    except OSError as e:
+        return None, None, "could not be read (%s)" % e
     norm = raw.replace("\r\n", "\n").replace("\r", "\n")
     try:
         doc = tomllib.loads(norm)
-    except tomllib.TOMLDecodeError:
-        return "", {}
-    return norm, doc if isinstance(doc, dict) else {}
+    except tomllib.TOMLDecodeError as e:
+        return None, None, "it does not parse as TOML (%s)" % e
+    return norm, doc if isinstance(doc, dict) else {}, None
+
+
+def _emit_subtable(lines, path_parts, table):
+    """Emit TOML subtable `[a.b.c]` and recursively emit any nested dict subtables."""
+    header = ".".join(path_parts)
+    scalars = [k for k in sorted(table) if not isinstance(table[k], dict)]
+    nested = [k for k in sorted(table) if isinstance(table[k], dict)]
+    if scalars or not nested:
+        lines.append("[%s]" % header)
+        for k in scalars:
+            lines.append("%s = %s" % (_toml_key(k), _toml_val(table[k])))
+        lines.append("")
+    for k in nested:
+        _emit_subtable(lines, path_parts + [_toml_key(k)], table[k])
 
 
 def toml_str(v):
@@ -280,23 +300,32 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         # It carries resolved secrets: never written where git would pick it up.
         return "   ! codex mcp -> %s NOT written%s" % (short, gi_line)
 
-    existing_text, existing_doc = _read_existing_toml(path)
+    existing_text, existing_doc, read_err = _read_existing_toml(path)
+    if read_err is not None:
+        return "   ! codex mcp -> %s NOT written: %s (file left alone)" % (short, read_err)
     managed_servers = set(registry) | set(sel)
     preserved = ""
     if existing_text:
+        expected_kept = {k: v for k, v in existing_doc.items() if k not in (POLICY, "mcp_servers")}
+        orig_ms = existing_doc.get("mcp_servers")
+        if isinstance(orig_ms, dict):
+            foreign_ms = {n: v for n, v in orig_ms.items() if n not in managed_servers}
+            if foreign_ms:
+                expected_kept["mcp_servers"] = foreign_ms
         kept = _drop_blocks(
             existing_text,
             lambda p: p[0] == POLICY or (len(p) >= 2 and p[0] == "mcp_servers" and p[1] in managed_servers),
         ).strip("\n")
-        if kept:
-            try:
-                parsed_kept = tomllib.loads(kept)
-            except tomllib.TOMLDecodeError:
-                parsed_kept = None
-            if isinstance(parsed_kept, dict) and POLICY not in parsed_kept:
-                kept_ms = parsed_kept.get("mcp_servers")
-                if not (isinstance(kept_ms, dict) and any(n in managed_servers for n in kept_ms)):
-                    preserved = kept
+        try:
+            parsed_kept = tomllib.loads(kept) if kept else {}
+        except tomllib.TOMLDecodeError:
+            parsed_kept = None
+        parsed_norm = ({k: v for k, v in parsed_kept.items() if not (k == "mcp_servers" and v == {})}
+                       if isinstance(parsed_kept, dict) else None)
+        if parsed_norm != expected_kept:
+            return ("   ! codex mcp -> %s NOT written: existing file has forge tables in a shape that cannot "
+                    "be merged safely (file left alone)" % short)
+        preserved = kept
 
     old_pol = existing_doc.get(POLICY) if isinstance(existing_doc.get(POLICY), dict) else {}
     lines = ["[shell_environment_policy]", 'inherit = "core"']
@@ -322,6 +351,8 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         for k, v in sorted(env_set.items()):
             lines.append("%s = %s" % (toml_str(k), toml_str(v)))
         lines.append("")
+    for k in sorted(k for k in old_pol if k not in ("inherit", "set") and isinstance(old_pol[k], dict)):
+        _emit_subtable(lines, [POLICY, _toml_key(k)], old_pol[k])
 
     old_servers = existing_doc.get("mcp_servers") if isinstance(existing_doc.get("mcp_servers"), dict) else {}
     skipped = []
@@ -365,10 +396,7 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
                 lines.append("%s = %s" % (toml_str(k), toml_str(v)))
             lines.append("")
         for k in sorted(k for k in old_srv if k not in _FORGE_SERVER_KEYS and isinstance(old_srv[k], dict)):
-            lines.append("[mcp_servers.%s.%s]" % (toml_str(name), _toml_key(k)))
-            for sk, sv in sorted(old_srv[k].items()):
-                lines.append("%s = %s" % (_toml_key(sk), _toml_val(sv)))
-            lines.append("")
+            _emit_subtable(lines, ["mcp_servers", toml_str(name), _toml_key(k)], old_srv[k])
 
     forge_text = "\n".join(lines).rstrip() + "\n"
     content = (preserved + "\n\n" + forge_text) if preserved else forge_text
@@ -434,13 +462,56 @@ def _toml_header_path(line):
     return path or None
 
 
+def _advance_toml_ml(line, ml_delim):
+    """Update the active TOML multiline-string delimiter (`'\"\"\"'`, `\"'''\"`, or None) after scanning `line`."""
+    i, n = 0, len(line)
+    while i < n:
+        if ml_delim is not None:
+            q = ml_delim[0]
+            if q == '"' and line[i] == "\\":
+                i += 2
+                continue
+            if line.startswith(ml_delim, i):
+                run = 0
+                while i + run < n and line[i + run] == q:
+                    run += 1
+                i += min(run, 5)
+                ml_delim = None
+                continue
+            i += 1
+        else:
+            ch = line[i]
+            if ch == "#":
+                break
+            if line.startswith('"""', i):
+                ml_delim = '"""'
+                i += 3
+            elif line.startswith("'''", i):
+                ml_delim = "'''"
+                i += 3
+            elif ch == '"':
+                i += 1
+                while i < n and line[i] != '"':
+                    i += 2 if line[i] == "\\" else 1
+                i += 1
+            elif ch == "'":
+                i += 1
+                while i < n and line[i] != "'":
+                    i += 1
+                i += 1
+            else:
+                i += 1
+    return ml_delim
+
+
 def _drop_blocks(text, owns):
     """The text without every table whose header path `owns` says is the caller's: a block runs from its
-    header to the next one, a comment that sits directly above the next header stays with it. The caller
-    parses and compares the result; this only edits lines."""
-    out, tail, dropping = [], [], False
+    header to the next one, a comment that sits directly above the next header stays with it. Tracks TOML
+    multiline strings so header-looking lines inside `\"\"\"...\"\"\"` or `'''...'''` are never treated as
+    table headers. The caller parses and compares the result; this only edits lines."""
+    out, tail, dropping, ml_delim = [], [], False, None
     for line in text.splitlines(keepends=True):
-        path = _toml_header_path(line)
+        path = _toml_header_path(line) if ml_delim is None else None
         if path is not None:
             if dropping and any(l.strip() for l in tail):  # comments above the next header are its own
                 out.extend(tail)
@@ -449,9 +520,13 @@ def _drop_blocks(text, owns):
             if not dropping:
                 out.append(line)
         elif dropping:
-            tail = tail + [line] if (line.strip() == "" or line.lstrip().startswith("#")) else []
+            if ml_delim is None and (line.strip() == "" or line.lstrip().startswith("#")):
+                tail = tail + [line]
+            else:
+                tail = []
         else:
             out.append(line)
+        ml_delim = _advance_toml_ml(line, ml_delim)
     if dropping and any(l.strip() for l in tail):
         out.extend(tail)
     return "".join(out).lstrip("\n")
