@@ -1822,7 +1822,8 @@ def cmd_metrics(a):
             ("since", a.since), ("until", a.until), ("events_until", a.events_until)) if v]
     r = subprocess.run([node, os.path.join(lib.ROOT, "scripts", "metrics", METRICS["baseline" if a.baseline else "metrics"]),
                         "--repo=" + path, "--transcript-key=" + key] + extra + (["--json"] if a.json else []),
-                       env=dict(os.environ, HOME=lib.HOME), text=True, capture_output=True)
+                       env=dict(os.environ, HOME=lib.HOME, USERPROFILE=lib.HOME),  # node reads its home from USERPROFILE on Windows
+                       text=True, encoding="utf-8", capture_output=True)
     print(r.stdout, end="")
     print(r.stderr, end="", file=sys.stderr)
     return r.returncode

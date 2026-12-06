@@ -85,7 +85,7 @@ CODEX = os.path.join(HOME, ".codex", "hooks.json")
 
 failures, n_cases = [], [0]
 MARKER = "guard_tool_use.py --consent"
-CMD = "python3 %s/hooks/guard_tool_use.py --consent" % lib.ROOT
+CMD = "python3 %s/guard_tool_use.py --consent" % hooks.HOOK_DIR  # the row's own spelling: os.path.join(ROOT, "hooks") + "/"
 MATCHER = "Bash|mcp__.*"
 PROJECT_CMD = "python3 %s/hooks/guard_tool_use.py --project toy" % lib.ROOT
 FOREIGN_CMD = "python3 /elsewhere/other_guard.py"
