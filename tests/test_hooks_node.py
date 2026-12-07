@@ -75,8 +75,9 @@ def case(node):
     label = "with node" if node else "without node"
     want("%s: the scanner row is written" % label, written, node)
     want("%s: the scanner row is among those taken out by exact command" % label, taken_out, not node)
-    skip = [r for r in rows if r.level == "SKIP" and MARKER in r.detail and "node" in r.detail and "NOT RUN, NOT ARMED" in r.detail]
-    want("%s: doctor names the row in a SKIP" % label, bool(skip), not node)
+    # C5 of PR 364's review: a dropped security row is a WARN naming the fix, not a SKIP (red: "doctor names the row in a WARN = False").
+    skip = [r for r in rows if r.level == "WARN" and MARKER in r.detail and "install node" in r.detail]
+    want("%s: doctor names the row in a WARN" % label, bool(skip), not node)
     lines = out.getvalue().splitlines()
     for tool in ("node", "agy"):
         want("init preflight prints a %s line (%s)" % (tool, label), any(l.split()[1:2] == [tool] for l in lines if l.split()), True)

@@ -24,6 +24,8 @@ Red before T4 (this file on the commit before it), the in-process rows:
 import importlib
 import json
 import os
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -103,6 +105,54 @@ def rendering():
     except ValueError:
         bad = None
     check("a path holding ')' has no rule form (it would end the rule early)", bad is None, bad)
+
+    # C1 of PR 364's review: forge/hooks.py computed SECRET_DENY at import, so a checkout under a path with ')' (`forge (1)`,
+    # `Program Files (x86)`) could not even import. Red before: "a checkout path with ')': import forge.hooks -> rc 1, ... ValueError:
+    # 'C:\...\x)y' holds ')', which ends a permission rule early" . It now imports, drops the two rules it cannot name and
+    # says so (hooks.SECRET_DENY_ERROR, shown by `forge sync` and the doctor's `secret deny` row).
+    odd = os.path.join(TOY, "odd", "x)y")
+    os.makedirs(os.path.join(odd, "config"))
+    shutil.copytree(os.path.join(sandbox.FORGE, "forge"), os.path.join(odd, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(os.path.join(sandbox.FORGE, "examples", "forge.json"), os.path.join(odd, "config", "forge.json"))
+    probe = ("from forge import hooks; "
+             "print(len(hooks.SECRET_DENY), sum('/credentials/' in r or '/config/secrets' in r for r in hooks.SECRET_DENY), bool(hooks.SECRET_DENY_ERROR), "
+             "hooks.SECRET_DENY_ERROR)")
+    r = subprocess.run([sys.executable, "-c", probe], cwd=odd, capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=odd))
+    check("a checkout path with ')': import forge.hooks does not crash", r.returncode == 0, (r.returncode, r.stderr[-300:]))
+    want = r.stdout.split(None, 3)
+    check("...the two rules naming the checkout are skipped, the rest kept, and the error names the path",
+          r.returncode == 0 and want[:3] == [str(len(hooks.SECRET_DENY) - 2), "0", "True"] and "x)y" in want[3], r.stdout)
+    # forge_deny, per entry: red before, "ValueError: ... holds ')'" out of sync.forge_deny.
+    proj = os.path.join(TOY, "odd-project")
+    os.makedirs(proj)
+    saved = (lib.ROOT, sync._tracked_entries)
+    lib.ROOT, sync._tracked_entries = odd, lambda root: ({"a.py": False}, None)
+    try:
+        try:
+            rules, err = sync.forge_deny("p", {"project_path": proj})
+        except ValueError as e:
+            rules, err = None, "raised %s" % e
+    finally:
+        lib.ROOT, sync._tracked_entries = saved
+    check("forge_deny for a checkout path with ')': no crash, no rule, a `!` line naming the path and the fix",
+          rules == [] and err and err.lstrip().startswith("!") and "x)y" in err and "move the checkout" in err, (rules, err))
+    # The doctor's `secret deny` row: WARN, never a PASS, while the error stands (a toy settings.json holding every rule).
+    cli = importlib.import_module("forge.cli")
+    toy_settings = os.path.join(TOY, "toy-settings.json")
+    with open(toy_settings, "w", encoding="utf-8") as fh:
+        json.dump({"permissions": {"deny": list(hooks.SECRET_DENY)}}, fh)
+    saved = (hooks.USER_SETTINGS, hooks.SECRET_DENY_ERROR)
+    try:
+        hooks.USER_SETTINGS = toy_settings
+        ok_row = cli.secret_deny_row()
+        hooks.SECRET_DENY_ERROR = "! secret deny: the checkout /x)y cannot be named in a deny rule -- move the checkout to a path without it"
+        warn_row = cli.secret_deny_row()
+    finally:
+        hooks.USER_SETTINGS, hooks.SECRET_DENY_ERROR = saved
+    check("doctor secret deny row: PASS with no error (control), WARN naming the fix with one",
+          (ok_row.level, warn_row.level, "move the checkout" in warn_row.detail), (ok_row.level, warn_row.level, warn_row.detail))
+    check("control: a path with no ')' keeps the two rules and no error",
+          sum('/credentials/' in x or '/config/secrets' in x for x in hooks.SECRET_DENY) == 2 and not hooks.SECRET_DENY_ERROR, hooks.SECRET_DENY_ERROR)
 
 
 def hindsight_off(engine):
