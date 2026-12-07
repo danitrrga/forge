@@ -8,6 +8,7 @@ last case runs the list over it and over forge/publish.py).
 
 Red messages are quoted in the commit that added this file.
 """
+import difflib
 import os
 import shutil
 import subprocess
@@ -513,6 +514,28 @@ HARNESS_DOCS = ("docs/harness-facts.md", "docs/harness-support.md")
 PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
     "scripts/dev/" + f for f in ("dryrun_cmp.py", "posix_calls.py", "posix_baseline.txt", "support_table.py", "live_check.py"))
 PHASE_PRIVATE = ("scripts/dev/gate.py", "CLAUDE.md")
+
+
+# The engine's .gitignore keeps the private paths out of the public history, and publish/engine.gitignore (what tests/sandbox.py's
+# copy_engine filters by) is that file line for line. The first half reads the tracked .gitignore, so it runs everywhere; the
+# second needs the private data. Seen red with `!/config/ !/skills/ !/docs/ !/design/` appended to .gitignore:
+#   FAIL not ignored by .gitignore, of the private paths = ['skills/x/SKILL.md', 'design/taste/README.md'], want []
+PRIVATE_PATHS = ("config/mcp-registry.json", "config/forge.json", "config/projects/x.claude.json", "skills/x/SKILL.md",
+                 "docs/portable-design.md", "design/taste/README.md", "credentials/secrets.json", "CLAUDE.local.md", ".fwx/x.md")
+
+
+def allowlist_cases():
+    def ignored(rel):
+        r = subprocess.run(["git", "-C", FORGE, "check-ignore", "--no-index", "-q", rel], capture_output=True)
+        return r.returncode == 0
+    want("not ignored by .gitignore, of the private paths", [p for p in PRIVATE_PATHS if not ignored(p)], [])
+    if not (HAVE_DATA and os.path.exists(ALLOWLIST)):
+        notrun.append("publish/engine.gitignore against .gitignore (no data on this machine)")
+        return
+    with open(ALLOWLIST, encoding="utf-8") as a, open(os.path.join(FORGE, ".gitignore"), encoding="utf-8") as b:
+        drift = [l for l in difflib.unified_diff(a.read().splitlines(), b.read().splitlines(), lineterm="", n=0)
+                 if l[:1] in "+-" and l[:3] not in ("+++", "---")]
+    want("publish/engine.gitignore is the engine's .gitignore, line for line (- copy, + .gitignore)", drift, [])
 
 
 def phase_paths_cases():
@@ -1297,6 +1320,7 @@ def main():
     private_cases()
     worktree_cases()
     worktree_layout_cases()
+    allowlist_cases()
     phase_paths_cases()
     own_files_cases()
     range_cases()

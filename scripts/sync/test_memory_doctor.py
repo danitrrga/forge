@@ -165,6 +165,75 @@ def run(manifest, trusted=False):
     return rc, [l for l in lines if "codex-untrusted" in l]
 
 
+def integration(name, value):
+    """The toy world's config/forge.json with integrations.<name> set."""
+    path = os.path.join(WORLD, "config", "forge.json")
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc.setdefault("integrations", {})[name] = value
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    md.lib.settings.cache_clear()
+
+
+def mb_run(profs, skipped=()):
+    """main() over a toy world whose project files are `profs` (as lib.projects() returns them) and `skipped` (files that could not
+    be read), with hindsight on (so the row is armed) over the live stand-in. Returns (rc, lines)."""
+    root = sandbox.mkdtemp("memdoctor-mb-")
+    md.CODEX_HOME = os.path.join(root, "codex")
+    integration("codex", False)
+    md.HINDSIGHT_RENDERED = os.path.join(root, "hindsight.json")
+    integration("hindsight", True)
+    write(md.HINDSIGHT_RENDERED, json.dumps({"apiUrl": LIVE, "bankId": "personal", "banks": {}}))
+    md.KNOWN, md.HOME = os.path.join(root, "known.json"), root
+    profs = {n: dict(p, project_path=os.path.join(root, p["project_path"])) for n, p in profs.items()}
+
+    def projects(skipped_out=None):
+        if skipped_out is not None:
+            skipped_out.extend(skipped)
+        return profs
+    md.lib.projects = projects
+    md.known_map.clear()
+    return _invoke()
+
+
+def has(lines, level, name, text=""):
+    return any(ln.lstrip().startswith(level) and name in ln and text in ln for ln in lines)
+
+
+def backend_cases(failures, cases):
+    """memory-one-backend and memory-backend (check_one_backend): one backend per project; two, none looked at, or an unreadable
+    project file is a FAIL. Seen red with check_one_backend's machine row made `check("machine", "memory-one-backend", True, detail)`:
+      FAIL two backends: memory-backend FAIL and the row FAILs: exit 1; output [... '  PASS  memory-one-backend 1 project(s) examined, 0 with
+        exactly one backend, 1 failing (their lines are above)', ...]
+      FAIL zero projects: the row FAILs: exit 0; output ['  PASS  memory-one-backend 0 project(s) examined: a check that saw nothing is not a pass']
+      FAIL an unreadable project file: the row FAILs: exit 0; output ['  PASS  memory-one-backend 1 project(s) examined, 1 with exactly one
+        backend; 1 project file(s) could not be read: broken.claude.json']"""
+    real = (md.KNOWN, md.HINDSIGHT_RENDERED, md.CODEX_HOME, md.HOME, md.lib.projects)
+    HS, LITE = "hindsight-coding-agents", md.memory.LITE_PLUGIN
+
+    def expect(label, ok, rc, lines):
+        cases[0] += 1
+        if not ok:
+            failures.append("%s: exit %r; output %r" % (label, rc, [ln for ln in lines if "memory-" in ln]))
+    try:
+        rc, lines = mb_run({"toy": {"project_path": "toy", "servers": [HS]}})
+        expect("one backend (control): the row PASSes", has(lines, "PASS", "memory-one-backend", "1 project(s) examined, 1 with exactly one backend")
+               and not has(lines, "FAIL", "memory-"), rc, lines)
+        rc, lines = mb_run({"toy": {"project_path": "toy", "servers": [HS], "plugins_keep": [LITE]}})
+        expect("two backends: memory-backend FAIL and the row FAILs", rc == 1 and has(lines, "FAIL", "memory-backend", "toy has 2 memory backends")
+               and has(lines, "FAIL", "memory-one-backend", "1 failing"), rc, lines)
+        rc, lines = mb_run({})
+        expect("zero projects: the row FAILs", rc == 1 and has(lines, "FAIL", "memory-one-backend", "0 project(s) examined"), rc, lines)
+        rc, lines = mb_run({"toy": {"project_path": "toy", "servers": [HS]}}, skipped=[("broken.claude.json", "invalid JSON")])
+        expect("an unreadable project file: the row FAILs", rc == 1 and has(
+            lines, "FAIL", "memory-one-backend", "1 project file(s) could not be read: broken.claude.json"), rc, lines)
+    finally:
+        md.KNOWN, md.HINDSIGHT_RENDERED, md.CODEX_HOME, md.HOME, md.lib.projects = real
+        integration("hindsight", True)
+        integration("codex", True)
+
+
 def main():
     failures = []
 
@@ -324,6 +393,7 @@ def main():
     finally:
         md.memory.LITE_ROOT = real_root
 
+    backend_cases(failures, cases)
     for msg in failures:
         print("FAIL", msg)
     print("%d failure(s) over %d cases" % (len(failures), cases[0]))

@@ -42,8 +42,8 @@ ROWS = (
     ("forge/sysutil.py", True, True, "read by the fwx suite"),
     ("forge/publish.py", True, True, "read by the fwx suite"),
     ("publish/engine.gitignore", True, True, "read by the fwx suite"),
-    # The engine suite reads one folder of the plugin: README.md shows plugins/fwx/docs/workflow-tree.svg (kept as an over-selecting row).
-    ("plugins/fwx/docs/*", True, True, "an image of the README, pinned by the engine suite"),
+    # README.md shows plugins/fwx/docs/workflow-tree.svg; no suite reads it now (kept as an over-selecting row).
+    ("plugins/fwx/docs/*", True, True, "an image of the README"),
     ("plugins/fwx/*", True, False, "the fwx plugin"),
     ("forge/*", False, True, "engine code the fwx suite does not read"),
     ("tests/*", False, True, "engine tests"),

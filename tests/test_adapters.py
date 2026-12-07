@@ -159,7 +159,47 @@ def main():
         code, out = forge(engine2, env2, "sync", "--apply", "--all")
         check("an adapter %s is refused, naming it" % label, code == 1 and "adapter toy" in out and named in out, (code, out))
         check("an adapter %s writes nothing" % label, not os.path.exists(os.path.join(env2["HOME"], ".toy")), out)
+    registry_cases(top, toy)
     sandbox.cleanup(failed=bool(failures))
+
+
+def put(engine, name, text, listed_too=False):
+    with open(os.path.join(engine, "forge", "adapters", name), "w", encoding="utf-8") as fh:
+        fh.write(text)
+    if listed_too:
+        listed(engine, name[:-3])
+
+
+def registry_cases(top, toy):
+    """The registry imports only the modules ADAPTERS lists, refuses a listed one whose NAME is another adapter's, and an optional
+    adapter that is off gets nothing (10.5 council, security review item 2). Seen red, one mutation of forge/adapters/__init__.py each:
+      every forge/adapters/*.py imported, not only ADAPTERS -> "FAIL a stray file in forge/adapters/ never runs -- " and "FAIL a stray
+        file in forge/adapters/ is ignored: forge --help exits 0 -- (1, '! adapter stray (forge/adapters/stray.py) lacks CAPABILITIES, ..."
+      the NAME check `if m.NAME in base.RESERVED or m.NAME in seen:` made `if False:` -> "FAIL a listed adapter named claude is
+        refused cleanly, naming it -- (0, '...usage...')"
+      active() returning every adapter, off ones too -> "FAIL an optional adapter that is off is never started -- """
+    marker = os.path.join(top, "stray-ran")
+    stray = "open(%r, 'w').close()\n" % marker + "".join("%s: object\n" % n for n in
+                                                         ("CAPABILITIES", "detect", "sync_project", "sync_user", "doctor_rows", "uninstall"))
+    eng, env, _ = world(os.path.join(top, "r-stray"), None, edit=lambda e: put(e, "stray.py", stray))
+    code, out = forge(eng, env, "--help")
+    check("a stray file in forge/adapters/ is ignored: forge --help exits 0", code == 0 and "Traceback" not in out, (code, out[-800:]))
+    check("a stray file in forge/adapters/ never runs", not os.path.exists(marker))
+    eng, env, _ = world(os.path.join(top, "r-shadow"), None, edit=lambda e: put(e, "shadow.py", toy + '\nNAME = "claude"\nORDER = -1\n', True))
+    code, out = forge(eng, env, "--help")
+    check("a listed adapter named claude is refused cleanly, naming it", code == 1 and "'claude'" in out and "Traceback" not in out, (code, out[-800:]))
+
+    def toy_off(e):
+        cfg = os.path.join(e, "config", "forge.json")
+        with open(cfg, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["integrations"]["toy"] = False
+        with open(cfg, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+    eng, env, _ = world(os.path.join(top, "r-off"), toy, edit=toy_off)
+    code, out = forge(eng, env, "sync", "--apply", "--all")
+    check("an optional adapter that is off writes nothing", not os.path.exists(os.path.join(env["HOME"], ".toy")) and "toy settings" not in out, out[-800:])
+    check("an optional adapter that is off is never started", not os.path.exists(os.path.join(env["HOME"], "toy-started")))
 
 
 def listed(engine, name):

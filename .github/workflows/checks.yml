@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   # Which of the two long suites below (`fwx`, `suite`) this run needs, from the paths a pull request changes
-  # (.github/scripts/select_suites.py, its rules and their reasons are in that file, its cases in tests/test_select_suites.py).
+  # (.github/scripts/select_suites.py, its rules and their reasons are in that file).
   # A push to the default branch, a manual run and any path nobody listed select both, so the only run that gets narrower is a
   # pull request that changes documentation or one side of the engine. `engine` and ci.yml's jobs never wait for it.
   # A suite skipped here is a skipped job: ci.yml's `project` job counts it as passed, and `All checks` goes red only for a job
