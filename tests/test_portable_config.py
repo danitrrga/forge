@@ -410,6 +410,10 @@ from forge import sysutil
 out["n1"] = [lib.expand("Bash(cd <ROOT>&& ls)"), lib.expand("Bash(cd <ROOT>; ls)"),
              # on Windows a hook command is an exec form, whose program `cd` is no program: the POSIX shell line is what is asked
              "x" if sysutil.WINDOWS else lib.expand_command("cd <ROOT>&& ls")]
+# S1 / P1 (both seats): a value that starts with <ROOT> names the checkout only before the end or a separator; <ROOT>;x is a
+# sibling folder, left as written (and refused as a project_path), as the guards do
+out["s1"] = [lib.expand(v) for v in ("<ROOT>;x", "<ROOT>&x", "<ROOT>|x", "<ROOT><x", "<ROOT>>x")] + [
+    lib.project_error({"project": "s", "project_path": "<ROOT>;x"}) is not None]
 # L2: a path in this checkout is <ROOT> wherever the checkout sits, mid-string too; one under HOME outside it is ~/...
 R = lib.ROOT.replace("\\", "/")
 out["l2"] = [cli._portable_form(R + "/scripts/x.py"), cli._portable_form("Bash(python3 " + R + "/x.py:*)"),
@@ -465,6 +469,8 @@ def final_cases(engine, env, home):
     check("N4: <ROOT>-evil is left as written in a hook command", got["n4"] == "python3 <ROOT>-evil/x.py", got["n4"])
     # Red on 4d57a5c: "N1: <ROOT> before a shell operator is the checkout -- ['Bash(cd <ROOT>&& ls)', 'Bash(cd <ROOT>; ls)', 'x']"
     check("N1: <ROOT> before a shell operator is the checkout", all("<ROOT>" not in v for v in got["n1"]), got["n1"])
+    check("S1: a value starting <ROOT> then ;&|<> is left as written and refused as a project_path",
+          got["s1"] == ["<ROOT>;x", "<ROOT>&x", "<ROOT>|x", "<ROOT><x", "<ROOT>>x", True], got["s1"])
     check("L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME",
           got["l2"] == ["<ROOT>/scripts/x.py", "Bash(python3 <ROOT>/x.py:*)", "python3 <ROOT>/hooks/x.py", "~/dev/x"], got["l2"])
     check("N5: another user's Temp is a home path, this machine's temp folder is not", got["n5"] == [1, 0], got["n5"])

@@ -166,7 +166,10 @@ def expand(value):
     if ROOT_TOKEN not in value or _ROOT_SIBLING.search(value):
         return value
     if value.startswith(ROOT_TOKEN):
-        return os.path.normpath(ROOT + value[len(ROOT_TOKEN):])
+        rest = value[len(ROOT_TOKEN):]
+        if rest and rest[0] not in "/\\":  # `<ROOT>;x`: a sibling folder, left as written as the guards leave it (S1)
+            return value
+        return os.path.normpath(ROOT + rest)
     return value.replace(ROOT_TOKEN, ROOT.replace("\\", "/"))
 
 
