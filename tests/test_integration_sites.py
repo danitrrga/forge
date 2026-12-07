@@ -354,15 +354,18 @@ RELINK = os.path.join("scripts", "sync", "relink_skills.py")
 DOCTOR = os.path.join("scripts", "sync", "memory_doctor.py")
 
 
-def toy_root(name, integrations, *scripts):
+def toy_root(name, integrations, *scripts, skill_keep=None):
     """A toy checkout with a config/forge.json, next to its own empty HOME; returns (root, home)."""
     base = os.path.join(TOY, name)
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
     os.makedirs(os.path.join(root, "config", "projects"))
     os.makedirs(home)
     sandbox.mini_root(root, *scripts)
-    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8") as fh:
-        json.dump({"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}, fh)
+    doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}
+    if skill_keep is not None:
+        doc["skill_keep"] = skill_keep
+    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(doc, fh)
     return root, home
 
 
@@ -390,13 +393,13 @@ made = [m for m in (".claude", ".codex") if os.path.lexists(os.path.join(home, m
 check("relink_skills, empty skills/: exit 0 and the SKIP line", code == 0 and "relink_skills: SKIP" in out, "exit %r, %r" % (code, out))
 check("relink_skills, empty skills/: no mirror is made", not made, "created %r, empty, and nothing said so" % (made,))
 
-root, home = toy_root("relink-codex-off", {"codex": False}, RELINK)
+root, home = toy_root("relink-codex-off", {"codex": False}, RELINK, skill_keep={"common_skills": ["alpha"]})
 alpha(root)
 code, out = run_script(root, home, RELINK, "--apply")
 check("relink_skills, codex off: ~/.claude/skills is linked and no $CODEX_HOME/skills is made",
       os.path.islink(os.path.join(home, ".claude", "skills", "alpha")) and not os.path.lexists(os.path.join(home, ".codex")),
       "exit %r, ~/.codex %s: %r" % (code, "exists" if os.path.lexists(os.path.join(home, ".codex")) else "absent", out))
-root, home = toy_root("relink-codex-on", {"codex": True}, RELINK)
+root, home = toy_root("relink-codex-on", {"codex": True}, RELINK, skill_keep={"common_skills": ["alpha"]})
 alpha(root)
 code, out = run_script(root, home, RELINK, "--apply")
 check("control, relink_skills with codex on: both mirrors are linked",

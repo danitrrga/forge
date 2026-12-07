@@ -175,9 +175,13 @@ def _row_on(marker):
 
 def _expand(command):
     """A `user_hooks` command with `<ROOT>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
-    the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. A command
-    that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as everywhere else."""
-    if not sysutil.WINDOWS or "<ROOT>" not in command:
+    the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. On POSIX
+    when ROOT itself holds whitespace or shell-special characters, each word is expanded and shell-quoted so paths stay one
+    argument. A command that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as
+    everywhere else."""
+    if "<ROOT>" not in command:
+        return command
+    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in ROOT):
         return command.replace("<ROOT>", ROOT)
     try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
@@ -185,7 +189,63 @@ def _expand(command):
         words = None
     if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
         return command.replace("<ROOT>", ROOT)
-    return lib.hook_command(*[w.replace("<ROOT>", ROOT) for w in words])
+    expanded = [w.replace("<ROOT>", ROOT) for w in words]
+    if sysutil.WINDOWS:
+        return lib.hook_command(*expanded)
+    return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
+
+
+def _split_codex_words(cmd):
+    """Unquoted argv words for Codex hook command `cmd`, or None if it holds shell operators or cannot be split."""
+    parts = lib.hook_parts(cmd)
+    if parts is not None:
+        return [p.replace("\\", "/") for p in parts]
+    if not isinstance(cmd, str):
+        return None
+    use_win_split = "\\" in cmd and "'\"'\"'" not in cmd
+    try:
+        raw = shlex.split(cmd, posix=not use_win_split)
+    except ValueError:
+        return None
+    if use_win_split:
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in raw]
+    else:
+        words = raw
+    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
+        return None
+    return [w.replace("\\", "/") for w in words]
+
+
+def _quote_ps(word):
+    """Single-quote one already-unquoted word for PowerShell (`'` escaped as `''`): immune to spaces, `$`, `"`, and backticks."""
+    return "'%s'" % word.replace("'", "''")
+
+
+def codex_hook_fields(cmd):
+    """Codex `~/.codex/hooks.json` command fields: `command` (POSIX shell string) and `commandWindows` (PowerShell
+    call-operator form `& 'exe' 'arg'...` with single-quoted arguments, escaping `'` as `''`, immune to spaces, `$`,
+    `"`, and `'`; never Claude's `args` exec form)."""
+    parts = lib.hook_parts(cmd)
+    words = _split_codex_words(cmd)
+    if words is None:
+        return {"command": cmd, "commandWindows": cmd}
+    if parts is None and "\\" not in cmd:
+        posix_cmd = cmd
+    else:
+        posix_cmd = " ".join(shlex.quote(w) for w in words)
+    win_cmd = "& " + " ".join(_quote_ps(w) for w in words)
+    return {"command": posix_cmd, "commandWindows": win_cmd}
+
+
+def _entry_fields(cmd, agent):
+    """The command fields written into a hook entry for `agent`: Claude keeps lib.hook_fields (exec form on Windows,
+    shell line on POSIX); Codex uses `command` + `commandWindows`."""
+    return codex_hook_fields(cmd) if agent == CODEX else lib.hook_fields(cmd)
+
+
+def _agent_line(cmd, agent):
+    """The `lib.hook_line` identity of `cmd` as rendered for `agent`."""
+    return codex_hook_fields(cmd)["command"] if agent == CODEX else cmd
 
 
 def _config_rows(scopes=None):
@@ -469,10 +529,11 @@ def reconcile(doc, agent):
     for _, cmd, _, marker, _, targets in OFF_HOOKS:
         if agent not in targets:
             continue
+        match_cmds = {_agent_line(cmd, agent), cmd} if agent == CODEX else {cmd}
         for event, groups in list(hooks.items()):
             if not isinstance(groups, list):
                 continue
-            removed = _strip(hooks, event, groups, lambda c, cmd=cmd: c == cmd)
+            removed = _strip(hooks, event, groups, lambda c, mc=match_cmds: c in mc)
             if removed:
                 notes.append("dropped %d %s (%s: %s)" % (removed, marker, event, "written per project"
                                                          if cmd in _PER_PROJECT else "off in config/forge.json"))
@@ -511,14 +572,17 @@ def reconcile(doc, agent):
         groups[:] = [g for g in groups if _hook_list(g)]
         malformed += before - len(groups)
 
+        want_fields = _entry_fields(cmd, agent)
+        want_line = _agent_line(cmd, agent)
         keep, drop = None, 0
         for g in groups:
             for h in list(g["hooks"]):
                 line = lib.hook_line(h)
                 if marker not in lib.hook_text(h):
                     continue
-                if (keep is None and line == cmd and h.get("timeout") == timeout
+                if (keep is None and line == want_line and h.get("timeout") == timeout
                         and g.get("matcher") == matcher
+                        and (agent != CODEX or h.get("commandWindows") == want_fields.get("commandWindows"))
                         and (marker not in ROW_ON_FAILURE or h.get("onFailure") == ROW_ON_FAILURE[marker])):
                     keep = h
                     continue
@@ -528,7 +592,7 @@ def reconcile(doc, agent):
 
         label = "%s %s%s" % (event, marker, " [%s]" % matcher if matcher else "")
         if keep is None:
-            entry = dict({"type": "command"}, **lib.hook_fields(cmd), timeout=timeout)
+            entry = dict({"type": "command"}, **want_fields, timeout=timeout)
             if marker in ROW_ON_FAILURE:
                 entry["onFailure"] = ROW_ON_FAILURE[marker]
             grupo = {"hooks": [entry]}
@@ -556,9 +620,10 @@ def reconcile_owned(doc, agent, file):
     warnings = [warn.strip()] if warn else []
     now = []
     for event, cmd, _, marker, matcher, targets in USER_HOOKS:
-        found = owned.hooks_with(doc, event, cmd, matcher) if agent in targets else []
+        want_line = _agent_line(cmd, agent) if agent in targets else None
+        found = owned.hooks_with(doc, event, want_line, matcher) if want_line is not None else []
         if found:  # reconcile left exactly the conforming one
-            now.append(owned.claim("hook", [event, matcher, cmd], found[0], _owner(marker)))
+            now.append(owned.claim("hook", [event, matcher, want_line], found[0], _owner(marker)))
     hooks = doc["hooks"]
     for c in owned.stale(prev, now):
         if c["kind"] != "hook" or len(c["at"]) != 3:
@@ -659,9 +724,15 @@ def write_user_settings(ctx):
 
 def codex_commands():
     """The commands forge ever wrote into ~/.codex/hooks.json: every row of the code's table and every
-    `user_hooks` row of config/forge.json that lists codex, whether the row is on or off."""
+    `user_hooks` row of config/forge.json that lists codex, whether the row is on or off (both the rendered
+    Codex `command` and any legacy exec-form identity)."""
     rows = list(_CODE_ROWS) + [row for row, _ in _config_rows()]
-    return {row[1] for row in rows if CODEX in row[5]}
+    out = set()
+    for row in rows:
+        if CODEX in row[5]:
+            out.add(_agent_line(row[1], CODEX))
+            out.add(row[1])
+    return out
 
 
 def drop_codex_entries(doc):

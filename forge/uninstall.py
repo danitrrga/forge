@@ -7,7 +7,8 @@ it, and a settings.local.json or ~/.codex/hooks.json left as {} is deleted, neve
 ~/.claude/settings.json); one edited since is the user's, stays, and is named on a '  ! ' line. No value is
 restored: a key forge set falls back to Claude Code's default. The rest is forge's by construction and needs
 no claim: the links in ~/.claude/skills and $CODEX_HOME/skills that resolve into <forge>/skills/ (never their
-target), a project's .agents/skills links (skills._agents_link), the guard entries of a settings.local.json
+target), a project's .agents/skills links (skills.is_forge_agents_link: both own-skill links and extras into
+<forge>/skills/), the guard entries of a settings.local.json
 (skills._runs_forge_guard), the copy of AGENT-SYSTEM.md and the pointer block sync_system_doc.py writes,
 ~/.cache/forge/, this checkout's SessionStart row when the record does not hold it, and last the state
 directory, the record with it.
@@ -334,6 +335,22 @@ def _by_construction(run, scope):
         n += len(links)
     for a in adapters.registry():  # each harness's own by-construction items (a project's .agents/skills links are Codex's)
         n += a.uninstall(run, scope)
+    # Widen .agents/skills cleanup to cover skill_keep extras (links into forge's skills/) and any
+    # forge-owned .agents/skills links not already queued by an adapter, leaving unowned real
+    # directories/files and foreign symlinks untouched.
+    if scope.has("whole", "codex", "project") or (scope.integration == "agy" and not lib.on("codex")):
+        for pp in scope.ppaths:
+            d = os.path.join(pp, ".agents", "skills")
+            if not os.path.isdir(d) or os.path.islink(d):
+                continue
+            links = [os.path.join(d, x) for x in sorted(os.listdir(d))
+                     if os.path.join(d, x) not in run.files
+                     and skills.is_forge_agents_link(os.path.join(d, x), x, forge_skills)]
+            for p in links:
+                run.delete(p)
+            if links:
+                run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
+            n += len(links)
     for pp in scope.ppaths:
         if not scope.has("whole", "project"):
             continue
