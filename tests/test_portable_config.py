@@ -398,7 +398,7 @@ def unit_cases(engine, env):
 
 
 FINAL_PROBE = r"""
-import json, os, sys, tempfile
+import json, os, shutil, sys, tempfile
 from forge import lib, cli
 out = {}
 # N3: a project_path that is not absolute after lib.expand is refused, as the guards refuse it
@@ -428,6 +428,28 @@ out["n5"] = [len(hits), len(mine)]
 world = []
 cli._absolute_homes("f:", os.path.join(os.path.dirname(os.path.realpath(lib.ROOT)), "projects", "x"), world)
 out["n5_world"] = len(world)
+# S5: a HOME overridden to a folder outside the checkout's parent (`HOME=/x forge doctor`) does not widen the exemption to it
+parent = os.path.dirname(os.path.realpath(lib.ROOT))
+real_lib_home = lib.HOME
+lib.HOME = tempfile.mkdtemp(prefix="s5-home-", dir=os.path.dirname(parent))  # beside the world, not in it
+try:
+    outside = parent in cli._temp_prefixes()
+finally:
+    shutil.rmtree(lib.HOME, ignore_errors=True)
+    lib.HOME = real_lib_home
+out["s5_outside"] = outside
+out["s5_beside"] = parent in cli._temp_prefixes()
+# S5 round 2: a world holding the account's real home (or equal to it) is one lib.may_write refuses, so it is no exemption either
+real_fn, held = sysutil.real_home, []
+os.makedirs(os.path.join(parent, "s5-fake-home"), exist_ok=True)
+try:
+    for fake in (os.path.join(parent, "s5-fake-home"), parent):
+        sysutil.real_home = lambda fake=fake: fake
+        held.append(parent in cli._temp_prefixes())
+finally:
+    sysutil.real_home = real_fn
+    shutil.rmtree(os.path.join(parent, "s5-fake-home"), ignore_errors=True)
+out["s5_holds_home"] = held
 # L6: one doctor line names the projects whose folder is not on this machine
 ghost = os.path.join(lib.PROJECTS, "ghost.claude.json")
 with open(ghost, "w") as fh:
@@ -482,6 +504,12 @@ def final_cases(engine, env, home):
     # Red on 3c433c0 (Windows; Linux's temp is no home path): "N5: a toy HOME's world is not a home path -- 1", and
     # tests/test_fresh_install.py's "FAIL after the controls forge doctor exits 0 again -- ... portable config ... demo.claude.json".
     check("N5: a toy HOME's world is not a home path", got["n5_world"] == 0, got["n5_world"])
+    # Red on 59049a5: "S5: a HOME outside the checkout's parent does not exempt that parent -- True"
+    check("S5: a HOME outside the checkout's parent does not exempt that parent", got["s5_outside"] is False, got["s5_outside"])
+    check("S5: a toy HOME beside the checkout exempts the checkout's folder", got["s5_beside"] is True, got["s5_beside"])
+    # Red on b8090ad: "S5: a world holding the account's home is no exemption -- [True, True]"
+    check("S5: a world holding the account's home (or equal to it) is no exemption", got["s5_holds_home"] == [False, False],
+          got["s5_holds_home"])
     check("L6: a project whose folder is not here is one SKIP line naming it",
           bool(got["l6"]) and got["l6"][0] == "SKIP" and "ghost" in got["l6"][1], got["l6"])
     check("L6: with every folder here it passes", got["l6_none"] == "PASS", got["l6_none"])
