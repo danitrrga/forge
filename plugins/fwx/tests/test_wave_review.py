@@ -929,8 +929,9 @@ def case_seats_rise(R, S):
     first_to = W.to
     W.more(["hooks/b.py"])
     r, v = W.review(R, frm=first_to, to=W.to)
+    S.eq("critical, control: the second step still has the three seats (council fix O11)", seats(v), [("reviewer", "r2"), ("council", "r2-council"), ("security-reviewer", "r2-sec")])
     S.ok("critical, control: with no fix round before it the second step reviews the new commits only",
-         all("the commits of a fix only" in read(x["brief"]) for x in v.get("reviewers") or []), "")
+         bool(v.get("reviewers")) and all("the commits of a fix only" in read(x["brief"]) for x in v.get("reviewers") or []), "")
 
 
 def case_run_seats(R, S):
@@ -974,6 +975,52 @@ def case_verifier_always(R, S):
     W.review(R)
     r, v = W.find(R, W.reply("r1", []), W.reply("r1-council", []))
     nxt(S, "high parcel, no finding: nothing to verify, done", v, "done")
+
+
+def case_verifier_low(R, S):
+    """The blocker rule of the verifier holds for the parcels that owe a record, and its brief says so (council fix N3). Seen red on 53df866:
+      FAIL: low parcel (a security seat asked for): a high finding the verifier calls consider is accepted -> next relaunch: want next 'done'
+      FAIL: the verifier's brief of a medium parcel names the blocker rule -> missing"""
+    ids = ["r1-F1", "r1-F2", "r1-F3", "r1-F4"]
+    W = parcel_world(["README.md"])
+    W.review(R, "--security")
+    W.find(R, W.reply("r1-sec", [finding(i, severity="high") for i in ("F1", "F2", "F3", "F4")]))
+    r, v = W.verdicts(R, {i: "consider" for i in ids}, severity={i: "high" for i in ids})
+    nxt(S, "low parcel (a security seat asked for): a high finding the verifier calls consider is accepted", v, "done")
+    W = parcel_world(["n2.txt"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding(i, severity="high") for i in ("F1", "F2", "F3", "F4")]))
+    nxt(S, "medium parcel, 4 findings: the verifier runs", v, "verify")
+    text = read(v.get("brief") or "")
+    S.ok("the verifier's brief of a medium parcel names the blocker rule", "blocker" in text and "never `consider`" in text, text[-500:])
+    r, v = W.verdicts(R, {i: "consider" for i in ids}, severity={i: "high" for i in ids})
+    nxt(S, "medium parcel: a high finding called consider is refused", v, "relaunch")
+    W = parcel_world(["README.md"])
+    W.review(R, "--security")
+    r, v = W.find(R, W.reply("r1-sec", [finding(i, severity="high") for i in ("F1", "F2", "F3", "F4")]))
+    S.ok("the verifier's brief of a low parcel does not name it (control)", "never `consider`" not in read(v.get("brief") or ""), "")
+
+
+def case_owner_record(R, S):
+    """A part that ends done with a high finding that is blocker plus consider says at the end of the part that its record cannot pass without the owner
+    (council fix O7). Seen red on 53df866: FAIL: the run's line says the record cannot pass -> got 'run ... done: the gate and the review passed on ...'"""
+    import test_wave_run as wr
+    f = finding("F1", file=".fwx/x.txt", severity="high", line=1)
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "ok", "findings": [f]}}})
+    try:
+        r = w.run(root=ROOT)
+        m = wr.line_of(r)
+        S.ok("owner record: the run is done", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-300:]))
+        S.ok("the run's line says the record cannot pass without the owner, naming the finding",
+             bool(m) and "record cannot pass without the owner" in m.group(3) and "r1-F1" in m.group(3), m.group(3) if m else r.stdout[-300:])
+    finally:
+        wr._cleanup_world(w)
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
+    try:
+        m = wr.line_of(w.run(root=ROOT))
+        S.ok("owner record, control: a clean part says nothing of it", bool(m) and "cannot pass" not in m.group(3), m.group(3) if m else "")
+    finally:
+        wr._cleanup_world(w)
 
 
 def case_record_rows(R, S):
@@ -1023,11 +1070,14 @@ def case_critical_done(R, S):
     ok = {"ok": True, "merged": ["T1"], "head": "abc", "trusted": [], "locked": [], "conflict": None}
     S.eq("control: a final merge with no trusted edit goes on to the review", integrate.next_step(ok, True)[0], "review")
     S.eq("control: a diff that edits what the checks run still stops at the owner", integrate.next_step(dict(ok, trusted=[".claude/fwx.json"]), True)[0], "owner")
+    ex = read(os.path.join(ROOT, "skills", "execute", "references", "executing.md"))
+    S.ok("executing.md no longer tells the orchestrator to ask the owner on a protected path (council fix O8): the run ends done, its PR waits for him",
+         "`protected path`: always ask" not in ex and "protected path" in ex and "waits for the owner" in ex, "still asks")
     text = read(os.path.join(ROOT, "skills", "factory-issue", "SKILL.md"))
     S.ok("factory-issue: the offer line no longer limits the factory to low risk", "low risk" not in text, "still says `low risk`")
     S.ok("factory-issue: says a critical PR waits for the owner's merge", "critical" in text and "owner's merge" in text, text[600:1400])
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows, case_critical_done]
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record]
 V_ = "lib/fwx/execute/review.py"
 R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"

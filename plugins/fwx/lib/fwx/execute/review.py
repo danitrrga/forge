@@ -435,15 +435,20 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
     council = tags.rank((passed.get("parcel") or {}).get("severity") or "low") >= tags.rank("high")  # a high or critical parcel: every finding has a verdict, whatever the count
     if council or sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:  # what `_route` lists for the owner anyway is no reason to run a verifier
         unit, ctx = tag + "-verifier", _context(top, part_dir, run)[2]
-        facts = brief.review_facts("review-verifier", tag, unit, passed["from"], passed["to"], ctx, items=items)
+        facts = brief.review_facts("review-verifier", tag, unit, passed["from"], passed["to"], ctx, items=items, owes_record=_owes((passed.get("parcel") or {}).get("severity")))
         path = _write(brief.review_path(ctx["folder"], "verify-%s" % tag), facts, brief.render_review(facts))
         return 0, _result("verify", tag, why="more than %d items: launch the verifier with its brief, then `fwx wave findings --run %s --verdicts \"<last line of its reply>\"`"
-                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items), looked_at=looked)
+                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items), looked_at=looked, parcel=passed.get("parcel"))
     groups, routes, severities = _route(top, items, outside_of, None)
     return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, looked_at=looked)
 
 
-def _read_verdicts(top, line, run, unit, items):
+def _owes(severity):
+    """Whether a parcel of `severity` owes a review record (anything above low does): a blocker in it is fixed or dismissed, never considered."""
+    return severity is not None and severity != "low"
+
+
+def _read_verdicts(top, line, run, unit, items, owes=True):
     """(by, note): `by` is {id: verdict} when the line names the verifier's report and it covers every item; else None and the reason."""
     m, file = match_reply(VERDICT_LINE, 1, top, line, run, unit)
     if not m:
@@ -464,7 +469,7 @@ def _read_verdicts(top, line, run, unit, items):
             bad = "`severity` is one of %s, got %s" % (", ".join(SEVERITIES), json.dumps(d.get("severity")))
         elif not isinstance(d.get("reason"), str) or ("catchable_by" in d and d["catchable_by"] not in CATCHABLE):
             bad = "it needs a `reason` and, when it has `catchable_by`, one of %s" % ", ".join(CATCHABLE)
-        elif d["verdict"] in ("consider", "note") and d["severity"] == "high":
+        elif owes and d["verdict"] in ("consider", "note") and d["severity"] == "high":
             bad = "%s is a blocker (severity high): a blocker is fixed or dismissed with a reason, never `%s`" % (d["id"], d["verdict"])
         if bad:
             return None, "verdict %d: %s" % (k, bad)
@@ -481,7 +486,7 @@ def _judge(top, part_dir, run, line, steps):
     if waiting is None:
         raise WaveError("no review pass of run %s waits for the verifier: `fwx wave findings --report` says `verify` when one does" % run)
     tag, unit, items, outside_of, criteria = waiting["pass"], waiting["unit"], waiting["items"], waiting["outside_of"], waiting["criteria"]
-    by, note = _read_verdicts(top, line, run, unit, items)
+    by, note = _read_verdicts(top, line, run, unit, items, _owes((waiting.get("parcel") or {}).get("severity")))
     if by is None:
         miss = {"role": "review-verifier", "unit": unit, "brief": waiting["brief"], "rejected": None, "note": "\nYour last report was rejected, so write it again: %s." % note if note else ""}
         return _missed(steps, tag, [miss], unit=unit, brief=waiting["brief"], items=items, outside_of=outside_of, criteria=criteria, reported=len(items))

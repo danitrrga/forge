@@ -236,6 +236,7 @@ class Run:
         self.cap = args["cap"]
         self.head = args["base"]
         self.seq, self.counts = 0, {}
+        self.owed = []  # blockers the review left as `consider`: no fix can close them, the record cannot pass without the owner
         self.council_owed = False  # the parcel of the pass in hand is high or critical
         self.poll_s, self.idle_s = env_seconds("FWX_RUN_POLL_S", 5.0), env_seconds("FWX_RUN_IDLE_S", 60.0)
         self.limit_override = env_seconds("FWX_RUN_LIMIT_S", 0.0)
@@ -738,6 +739,7 @@ class Run:
             elif nxt == "owner":
                 raise Stop("needs-owner", r.get("why"))
             elif nxt == "done":
+                self.owed += [row["id"] for row in r.get("record") or [] if row["severity"] == "blocker" and row["disposition"] == "consider"]
                 return None
             elif nxt == "fix":
                 return r
@@ -848,7 +850,9 @@ class Run:
                 self.announce("wave %s" % w["n"], "[%s] wave %s/%s merged" % (os.path.basename(self.part), w["n"], len(args["waves"])),
                               "%d/%d tasks -> %s" % (len([j for j in jobs if j.result]), len(jobs), str(self.head)[:8]))
         self.review()
-        return "the gate and the review passed on %s" % str(self.head)[:8]
+        return "the gate and the review passed on %s" % str(self.head)[:8] + (
+            "; the record cannot pass without the owner: %s are blockers no fix closed (a finding outside the diff, or in a file no commit can carry)" % ", ".join(sorted(set(self.owed)))
+            if self.owed else "")
 
 
 def spawn_state(args, top, branch, flags):
