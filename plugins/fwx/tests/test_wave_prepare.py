@@ -245,7 +245,7 @@ def case_models(R, S):
     S.eq("models: runner is its own role (the seed's haiku; this config's executor small is haiku too)", m.get("runner"), "haiku")
     S.eq("models: verifier is small, reviewer and fixer by the plan's size",
          (m.get("review_verifier"), m.get("reviewer"), m.get("fixer"), m.get("security_reviewer")),
-         ("haiku", "opus", "opus", "fable"))
+         ("haiku", "sonnet", "opus", "fable"))  # 12.4: the reviewer is configured opus like the executor of the big plan, so it is moved to the model no executor uses (sonnet)
     so = Scene(config={"models": {"executor": {"small": "opus", "normal": "opus", "big": "opus"}}})
     S.eq("models: executor small opus and no runner row: the runner is still haiku",
          (ok_args(S, "models, runner apart", so.prepare(R)).get("models") or {}).get("runner"), "haiku")

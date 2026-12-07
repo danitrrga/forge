@@ -8,7 +8,7 @@ State is in $FAKE_ORCA_DIR: `behave.json` (what the test wants), `state.json` (r
 "registered": [paths]}. A mode is `ok` (the worker commits, writes its report and `worker_done`), `garbled` (a reply that names no report),
 `bad-outside` (a report whose `outside` item is malformed), `idle` (done, but it never settles: state ready, activity idle), `wait` (an
 agent waiting on a prompt), `hang` (never ends), `later` (running until the test creates `go-<unit>`), `fail` (Orca says failed),
-`failed-report` and `question` (the executor's report says so) and `showfail` (worker-show fails). `release_fail: [unit]` makes `worker-release` of
+`failed-report` and `question` (the executor's report says so) and `showfail` (worker-show fails). `last_activity: "20m ago"` makes every `running` `worker-show` of that unit carry that `lastActivity` text and `activity` working (or the unit's `activity`). `behave["status_fail"]` as a string refuses only the status sends whose subject holds it. `release_fail: [unit]` makes `worker-release` of
 that unit's dispatches fail with an error object whose `message` is null. `orchestration run-create`, `worker-start` and `send` with no `--from` (and none of the session variables
 in its environment) fails with Orca 1.4.273's `no_active_sender_terminal`; `terminal create|show|close` keep `state.json["terminals"]`. `discover_after: N` makes Orca discover a worktree only after N `worktree show` calls on its path (the first N answer `selector_not_found`, as Orca 1.4.273 does for a worktree made with git that it has not
 found yet), and `terminal_discover_after: N` makes the first N `terminal create` calls answer `selector_not_found`, and `close_sender_after: N` closes the sender terminal after the N-th `worker-start`, and a `worker-start` from a closed terminal, or one that is not the terminal the Run was created from,
@@ -285,7 +285,7 @@ def _dispatch(argv):
             done_log(sender=sender, send=sent, refused="sender_not_assignee")
             say(rc=1, error={"code": "sender_not_assignee", "message": "only the assignee of a dispatched task may send an escalation"})
         if (to or "").startswith("orca_session_id:"):
-            if behave.get("status_fail"):
+            if behave.get("status_fail") and (behave["status_fail"] is True or behave["status_fail"] in (subject or "")):  # a string: only the subjects that hold it
                 done_log(sender=sender, send=sent, refused="status_fail")
                 say(rc=1, error={"code": "unavailable", "message": "the chat of %s cannot be reached" % to})
             state.setdefault("chat", []).append(dict(sent, **{"from": sender}))
@@ -367,7 +367,8 @@ def _dispatch(argv):
         state["dispatches"][did] = {"unit": unit, "mode": mode, "state": "running", "reply": reply, "worktree": wt, "released": False,
                                     "pages": pspec.get("pages", 1), "trailing": pspec.get("trailing"), "reply_delay": pspec.get("reply_delay", 0),
                                     "settled_at": None, "launch": launch, "orca_run": flag(argv, "--run"),
-                                    "before_park": pspec.get("before_park"), "after_answer": pspec.get("after_answer")}
+                                    "before_park": pspec.get("before_park"), "after_answer": pspec.get("after_answer"),
+                                    "last_activity": pspec.get("last_activity"), "activity": pspec.get("activity")}
         if mode == "ask":
             post(state, run=flag(argv, "--run"), type="question", subject="Question", body=pspec.get("question", "which one?"), to="run:" + str(flag(argv, "--run")),
                  payload={"dispatchId": did})
@@ -387,6 +388,8 @@ def _dispatch(argv):
             say(rc=1, error={"code": "unavailable", "message": "worker-show failed"})
         d["shows"] = d.get("shows", 0) + 1
         sh = shape(d)
+        if d.get("last_activity") and sh.get("state") == "running":  # Orca's text for a live worker: `lastActivity` "just now", "5m ago", "2h ago"
+            sh = dict(sh, activity=d.get("activity") or "working", lastActivity=d["last_activity"])
         if sh.get("state") == "succeeded" and d.get("settled_at") is None:
             d["settled_at"] = time.time()
         done_log(dispatch=flag(argv, "--dispatch"))

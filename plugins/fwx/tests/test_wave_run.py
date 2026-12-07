@@ -221,6 +221,23 @@ def world(**kw):
     return w
 
 
+def _cleanup_world(w):
+    """Stop a world and remove its folders now (test_wave_review, test_close_record and test_council_seat call it per case)."""
+    w.stop()
+    with WORLDS_LOCK:
+        if w in WORLDS:
+            WORLDS.remove(w)
+    dirs = [w.dir, w.scene.repo, w.scene.conf]
+    wt_parent = os.path.dirname(w.scene.cwd)
+    if os.path.basename(wt_parent).startswith("fwx-wt-"):
+        dirs.append(wt_parent)
+    stub = w.scene.env.get("PATH", "").split(os.pathsep)[0]
+    if stub and os.path.basename(stub).startswith("fwx-orca-stub-"):
+        dirs.append(stub)
+    for d in dirs:
+        helpers.remove(d)
+
+
 def line_of(r):
     m = LINE.match(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else None
     return m
@@ -1394,9 +1411,57 @@ def case_orca_missing(root, S):
     S.eq("orca missing: a resumed run is refused", (r.returncode, "install Orca" in r.stderr, w.calls()), (2, True, []))
 
 
+def case_stall_notice(root, S):
+    """A worker that Orca shows as working but whose `lastActivity` is 15 minutes old or more (Orca's text: "20m ago", "2h ago") is reported to the orchestrator once,
+    with one status message; it is not stopped, and its limit and idle clock are untouched. A fresher or unreadable `lastActivity`, and a run with no orchestrator, send nothing.
+    Seen red on the code before the check existed (the run read no `lastActivity`):
+      FAIL: stall: one notice for a worker idle 20m -> 0 notices over many ticks: got 0, want 1
+    Council round (two reviewers of e25be2e: a refused notice ended the run needs-owner; the `activity` test had no control). Each seen red on a copy of the fixed code with one line changed:
+      send not best-effort:     FAIL: stall refused: the run still goes on and ends done: alive False, exit 3, '...cannot be reached), so the run stopped after: [01-alpha T1 dispatch:ctx_1] no activity for 20 min'
+      no `activity` test:       FAIL: stall control: a worker that is not working (waiting on its background task) sends no stall notice: got 1, want 0"""
+    def drive(age, *flags, unit=None, **behave):
+        w = world(tasks=[task("T1", 1, ["src/a.py"])], behave=dict({"units": {"T1": dict({"mode": "later", "last_activity": age}, **(unit or {}))}}, **behave))
+        p = start_run(w, root, *flags, FWX_RUN_LIMIT_S=str(60 * T))  # the suite's own limit (2 s) would end the worker before a dozen ticks
+        wait_for(lambda: (w.dispatches().get("ctx_1") or {}).get("shows", 0) >= 12 or p.poll() is not None)  # a dozen ticks of 0.05 s
+        alive = p.poll() is None
+        got = [x for x in sent(w, ORCH) if "no activity" in x["subject"]]
+        stops = [c for c in w.calls() if c.get("dispatch") == "ctx_1" and c["argv"][1] == "worker-stop"]
+        helpers.write(w.dir, "go-T1", "")
+        r = finish_run(p)
+        return w, alive, got, stops, r
+
+    w, alive, got, stops, r = drive("20m ago", "--orchestrator", ORCH)
+    S.eq("stall: one notice for a worker idle 20m -> %d notices over many ticks" % len(got), len(got), 1)
+    if got:
+        who = "%s T1 dispatch:ctx_1" % os.path.basename(w.part)
+        S.eq("stall: the subject names the part, the unit and the dispatch, and the minutes", got[0]["subject"], "[%s] no activity for 20 min" % who)
+        S.eq("stall: sent as a status message from the run's terminal", (got[0]["type"], got[0]["sender"]), ("status", "term_1"))
+        S.ok("stall: the body says it was not stopped and how to stop it", "not stopped" in got[0]["body"] and "worker-stop --dispatch ctx_1" in got[0]["body"], "body %r" % got[0]["body"])
+    S.ok("stall: the worker was still running and was not stopped by the notice", alive and not stops, "alive %r, stops %r" % (alive, stops))
+    m = line_of(r)
+    S.ok("stall: the run is done once the worker ends", bool(m) and m.group(2) == "done" and r.returncode == 0, "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+
+    # the notice only informs: a send Orca refuses is dropped, once, and the worker's run goes on (a refused wave or end status still ends it, case_steer_unreachable)
+    w, alive, got, stops, r = drive("20m ago", "--orchestrator", ORCH, status_fail="no activity")
+    tries = [c for c in w.calls() if c.get("refused") == "status_fail" and "no activity" in c["send"]["subject"]]
+    S.eq("stall refused: the send was tried once and not again over many ticks -> %d tries" % len(tries), len(tries), 1)
+    S.ok("stall refused: the run still goes on and ends done", alive and bool(line_of(r)) and line_of(r).group(2) == "done" and r.returncode == 0, "alive %r, exit %d, %r" % (alive, r.returncode, r.stdout[-200:]))
+
+    # negative controls: each of these must send nothing
+    for label, age, flags in (("a fresh worker (3m ago)", "3m ago", ("--orchestrator", ORCH)), ("a worker just seen", "just now", ("--orchestrator", ORCH)),
+                              ("an unreadable lastActivity", "recently", ("--orchestrator", ORCH)), ("no orchestrator", "20m ago", ()),
+                              ("a worker that is not working (waiting on its background task)", "20m ago", ("--orchestrator", ORCH))):
+        w, alive, got, stops, r = drive(age, *flags, unit={"activity": "waiting on its background task `make`"} if "background" in label else None)
+        S.eq("stall control: %s sends no stall notice" % label, len(got), 0)
+        if not flags:
+            S.eq("stall control: %s sends nothing at all" % label, [c for c in w.calls() if c.get("send")], [])
+        m = line_of(r)
+        S.ok("stall control: %s ends done" % label, bool(m) and m.group(2) == "done" and r.returncode == 0, "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+
+
 CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
          case_one_run, case_list_order, case_resume, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
-         case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable,
+         case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_stall_notice,
          case_nested, case_nested_resume, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ The factory builds what you send with nobody watching, so offer only what the cl
 
 2. **Check each task against the closed list before anything else.** It passes only if it is:
    - a change that fits a row of `${CLAUDE_PLUGIN_ROOT}/data/mechanical.tsv` and none of what that row's `not` column excludes;
-   - a bug with a known reproduction and low risk (both, as the factory's intake checks);
+   - a bug with a known reproduction (the factory's intake checks it). The risk of the work does not limit what the factory builds: a pull request whose parcel is critical is built like any other and waits for the owner's merge;
    - a UI bug with a mechanical fix, when `factory_ui_bugs` is `true` and the owner has screenshots of it. That flag is the only switch (true once the project's image passed its checks): look at nothing else. A mechanical change to what a person sees on a screen needs the flag as well: the intake sends it back otherwise.
 
    The intake reads the same file: read it, do not copy its rows. Until it exists, only the second kind passes.

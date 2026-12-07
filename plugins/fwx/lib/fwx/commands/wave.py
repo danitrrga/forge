@@ -75,13 +75,14 @@ import re
 import sys
 
 from fwx import config, plan_step, routes, state, textopts
-from fwx.execute import base, cleanup, facts, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
+from fwx.execute import base, cleanup, close, facts, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
 
 PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --branch W [--unattended] [--security] "
                  "[--fix F] [--revert IDS] [--control-findings F] [--from gate]\n")
 RUN_USAGE = ("usage: fwx wave run --part-dir D --plane session|factory --branch W [--unattended] [--security] [--fix F] [--revert IDS] "
              "[--control-findings F] [--from gate] [--orchestrator orca_session_id:<uuid>]   |   fwx wave run --resume R [--orchestrator orca_session_id:<uuid>]\n")
 LIST_USAGE = "usage: fwx wave list [--json]\n"
+CLOSE_USAGE = "usage: fwx wave close --phase D [--pr N] [--issue KEY]\n"
 CHECK_USAGE = "usage: fwx base <sha> [--worktree P]   (sha: 7 to 40 hex digits)\n"
 SETUP_USAGE = "usage: fwx wave setup [--force]\n"
 SCRATCH_USAGE = "usage: fwx scratch new <run> <unit>   (each one folder name: letters, digits, `.`, `_`, `-`)\n"
@@ -232,6 +233,26 @@ def do_run(argv):
         say("kept %s: %s" % (k["worktree"], k["why"]))
     print(line)
     return {"done": 0, "failed": 1, "needs-owner": 3}[status]
+
+
+def do_close(argv):
+    """`wave close`: the close of a phase (execute/close.py says what it does). Exit 0 done, 1 the record does not pass or the closing review failed, 2 a usage error or a
+    refusal, 3 needs-owner (the closing review found something to fix). Prints the `Parcel:` line first, then one line per step."""
+    parsed = _parse(argv, (), ("--phase", "--pr", "--issue"))
+    if parsed is None or parsed[1] or "--phase" not in parsed[0] or ("--pr" in parsed[0] and not re.fullmatch(r"[1-9][0-9]*", parsed[0]["--pr"], re.ASCII)) \
+            or ("--issue" in parsed[0] and not _RUN_NAME.match(parsed[0]["--issue"])):
+        sys.stderr.write(CLOSE_USAGE)
+        return 2
+    got = parsed[0]
+
+    def say(line):
+        sys.stderr.write("fwx wave close: %s\n" % line)
+    try:
+        code = close.close(os.getcwd(), got["--phase"], got.get("--pr"), got.get("--issue"), say, lambda line: print(line, flush=True))
+    except (base.WaveError, config.ConfigError, state.StateError) as e:
+        sys.stderr.write("fwx wave close: %s\n" % e)
+        return 2
+    return code
 
 
 def do_list(argv):
@@ -458,6 +479,8 @@ def main(argv):
         return do_run(argv[1:])
     if argv and argv[0] == "list":
         return do_list(argv[1:])
+    if argv and argv[0] == "close":
+        return do_close(argv[1:])
     if argv and argv[0] == "check-base":
         return do_check_base(argv[1:])
     if argv and argv[0] == "scratch":
@@ -466,5 +489,5 @@ def main(argv):
         return do_setup(argv[1:])
     if argv and argv[0] in USAGES:
         return do_step(argv[0], argv[1:])
-    sys.stderr.write("usage: fwx wave [new|run|list|merge|fix|revert|remove|setup] ...   (fwx base and fwx scratch new are their own commands)\n")
+    sys.stderr.write("usage: fwx wave [new|run|close|list|merge|fix|revert|remove|setup] ...   (fwx base and fwx scratch new are their own commands)\n")
     return 2

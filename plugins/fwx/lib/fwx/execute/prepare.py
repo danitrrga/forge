@@ -298,6 +298,19 @@ def _model(cfg, role, size):
         raise WaveError(str(e))
 
 
+def _apart(cfg, role, size, tasks=()):
+    """The model of a reviewing `role`. A Claude reviewer whose model is the executor's own (the plan's size, or any task's own size) is moved to the Claude model
+    among Opus and Sonnet that no executor uses, Opus first, so the record's reviewer is never the author's; when both are an executor's the configured one stays."""
+    name = _model(cfg, role, size)
+    if config.agent(cfg, role) != "claude" or config.agent(cfg, "executor") != "claude":
+        return name
+    authors = {_model(cfg, "executor", size)} | {_model(cfg, "executor", t["size"]) for t in tasks}
+    if name not in authors:
+        return name
+    free = [m for m in ("opus", "sonnet") if m not in authors]
+    return free[0] if free else name
+
+
 def _cap(cfg, unattended):
     """The most executors at once, from the configuration (`limits.per_project.executor`, else `limits.default_cap`): the workflow reads
     it from the args and asks no command. A value that is no positive whole number refuses the run before anything is written."""
@@ -502,10 +515,10 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
                   "plan": str(paths["plan"]), "postmortem": str(owner["postmortem"]), "config": os.path.join(main, config.FILE)},
         "models": {"runner": _model(cfg, "runner", "small"),
                    "executor": {t["id"]: _model(cfg, "executor", t["size"]) for t in tasks},
-                   "fixer": _model(cfg, "executor", size), "reviewer": _model(cfg, "reviewer", size),
+                   "fixer": _model(cfg, "executor", size), "reviewer": _apart(cfg, "reviewer", size, tasks), "council": _model(cfg, "council", size),
                    "review_verifier": _model(cfg, "review-verifier", "small"),
-                   "security_reviewer": _model(cfg, "security-reviewer", size)},
-        "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "review-verifier", "security-reviewer")},
+                   "security_reviewer": _apart(cfg, "security-reviewer", size, tasks)},
+        "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "council", "review-verifier", "security-reviewer")},
         "waves": waves, "done": _done(top, branch, name, tasks), "plan_failures": [
             {"wave": c["wave"], "tasks": c["tasks"], "files": [c["file"]]} for c in clashes],
         "security": {"needed": bool(why), "why": " and ".join(why) or "not asked for"},

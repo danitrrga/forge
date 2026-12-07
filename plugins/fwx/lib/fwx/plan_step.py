@@ -14,13 +14,15 @@ waits for the owner), each step's word (`done`, `objections`, `failed: ...`, `no
 of the phase (`_common`) are kept apart from the ones of the step (`_step_files`).
 
 Missing what a step needs raises Missing (the command's exit 1); what cannot be read at all (not a folder, no usable
-configuration) raises CannotRun (exit 2). Imports the standard library, config, state and plan.
+configuration) raises CannotRun (exit 2). Imports the standard library, config, state, plan and core.tags.
 """
 import json
 import os
 import re
+import subprocess
 
 from fwx import config, plan, state
+from fwx.core import tags as parcel_tags
 
 STEPS = ("premortem", "plan", "postmortem")
 AGENT = {"premortem": "fwx:pre-mortem", "plan": "fwx:planner", "postmortem": "fwx:post-mortem"}
@@ -340,6 +342,31 @@ def _part_plans(d):
     return own, [(os.path.basename(d), own)] if own is not None else []
 
 
+def _parcel_line(d, parts):
+    """The parcel of what the plans say will change, for `fwx plan status <dir>` (12.4): the highest floor of the tasks' planned files, their planner tags and `ui`
+    (core.tags), in the catalogue the project's default branch holds, or fwx's default when no default branch is configured. A planned folder counts as a file in it.
+    `none (no planned file)` before any task; `not computed (<why>)` when the catalogue or a tag cannot be read."""
+    tasks = [t for _, p in parts if p for t in p.get("tasks") or [] if isinstance(t, dict)]
+    paths = list(dict.fromkeys(f + "x" if f.endswith("/") else f for t in tasks for f in t.get("files") or [] if isinstance(f, str)))
+    if not paths:
+        return "none (no planned file)"
+    try:
+        cfg = config.load(d, quiet=True)
+        base = cfg["project"].get("default_branch")
+        if base:
+            top = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8")
+            if top.returncode:
+                raise parcel_tags.TagsError("%s is in no git working tree" % d)
+            catalogue = parcel_tags.load(top.stdout.strip(), base)[0]
+        else:
+            catalogue = parcel_tags.default()[0]
+        planned = list(dict.fromkeys(x for t in tasks for x in t.get("tags") or [] if isinstance(x, str)))
+        return parcel_tags.line(parcel_tags.classify(paths, catalogue, tags=planned, protected=cfg["project"]["protected_paths"] or [],
+                                                      ui=any(t.get("ui") is True for t in tasks)))
+    except (parcel_tags.TagsError, config.ConfigError) as e:
+        return "not computed (%s)" % " ".join(str(e).split())[:160]
+
+
 def chain(dir):
     """The lines of `fwx plan status <dir>`; see the module's text. The chain is finished when the stage is `postmortem` and both its status and the
     plan's are `done`, or
@@ -381,6 +408,7 @@ def chain(dir):
     size = (own or {}).get("size") if isinstance((own or {}).get("size"), dict) else {}
     source = (pm["size_tag"], pm["parts"]) if pm else (size["tag"], size["parts"]) if size.get("tag") and size.get("parts") else None
     out.append("size: %s" % ("%s, %d part%s" % (source[0], source[1], "" if source[1] == 1 else "s") if source else "none"))
+    out.append("parcel: " + _parcel_line(d, parts))
     if not parts:
         out.append("parts: none")
     else:
