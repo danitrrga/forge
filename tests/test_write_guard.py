@@ -271,7 +271,10 @@ def main():
         os.makedirs(ihome)
 
         def covered(real_home):
+            # The namespace's own home names the copy as installed: with no install recorded a copy in the temp directory writes
+            # nothing under the account's own HOME (PR 364 S6), so the control is the installed copy, which does.
             return namespace({"tops": tops, "projects": real, "real_home": real_home, "cwd": incident,
+                              "real_installed": incident if real_home else None,
                               "env": dict(env, HOME=ihome), "cmd": [sys.executable, os.path.join(incident, "scripts", "sync",
                                                                                                  "sync_system_doc.py"), "--apply"]})
 
@@ -283,9 +286,9 @@ def main():
             if got["moved"] != [] or msg not in got["out"] or "-- nothing written" not in got["out"]:
                 failures.append("the incident (a copy with the real projects, HOME a scratch dir): exit %s, wrote %s: %s"
                                 % (got["rc"], (got["moved"] or [])[:6], tail(got["out"])))
-            got = covered(True)  # the namespace's own home, empty: a fresh machine, which may write
+            got = covered(True)  # the namespace's own home, naming the copy as installed: it may write
             if not got["moved"]:
-                failures.append("control: the incident copy with a real, empty HOME wrote nothing: %s"
+                failures.append("control: the incident copy, installed under a real HOME, wrote nothing: %s"
                                 % tail(got["out"]))
 
         # Toy-HOME sandbox escape: a copy sitting beside the real installed checkout (so its world

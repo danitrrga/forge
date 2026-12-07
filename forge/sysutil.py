@@ -33,6 +33,7 @@ import signal as signal_mod
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import weakref
 
@@ -196,6 +197,7 @@ def spawn_group(argv, **popen):
     flags = popen.pop("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000004  # CREATE_SUSPENDED
     proc = subprocess.Popen(argv, creationflags=flags, **popen)
     k32, ntdll = _kernel32(), ctypes.WinDLL("ntdll")
+    ntdll.NtResumeProcess.restype = wintypes.LONG
     ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
     # the suspended process cannot end, so its pid cannot be reused before this handle is open
     h = k32.OpenProcess(0x0001 | 0x0100 | 0x0800, False, proc.pid)  # TERMINATE | SET_QUOTA | SUSPEND_RESUME
@@ -210,9 +212,15 @@ def spawn_group(argv, **popen):
                 k32.CloseHandle(job)
             k32.TerminateProcess(h, 1)
             raise ctypes.WinError(err)
-        proc.sysutil_job = [job]
+        status = ntdll.NtResumeProcess(h)
+        if status != 0:
+            try:
+                k32.TerminateJobObject(job, 1)
+            finally:
+                k32.CloseHandle(job)
+            raise OSError("NtResumeProcess failed: NTSTATUS 0x%08x" % (status & 0xFFFFFFFF))
+        proc.sysutil_job = [job, threading.Lock()]
         weakref.finalize(proc, _close_job, proc.sysutil_job)  # a group never killed still frees its job once the Popen is gone
-        ntdll.NtResumeProcess(h)
     finally:
         k32.CloseHandle(h)
     return proc
@@ -232,18 +240,27 @@ def kill_group(proc):
             pass
         return
     job = getattr(proc, "sysutil_job", None)
-    if job and job[0]:
-        _kernel32().TerminateJobObject(job[0], 1)
-        _close_job(job)
+    if job is not None:
+        with job[1]:
+            h = job[0]
+            job[0] = None
+        if h:
+            k32 = _kernel32()
+            try:
+                k32.TerminateJobObject(h, 1)
+            finally:
+                k32.CloseHandle(h)
     else:
         proc.kill()
 
 
 def _close_job(job):
-    """Closes the job handle held in the one-item list `job`, once."""
-    if job[0]:
-        _kernel32().CloseHandle(job[0])
+    """Closes the job handle held in `job` ([handle, lock]), at most once."""
+    with job[1]:
+        h = job[0]
         job[0] = None
+    if h:
+        _kernel32().CloseHandle(h)
 
 
 def real_home():
@@ -362,6 +379,39 @@ def can_symlink():
         return False
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def _path_dirs(path=None):
+    """The absolute directories of PATH (or `path`): quotes stripped on Windows, empty and relative entries (`.`, `bin`) skipped."""
+    out = []
+    for entry in (os.environ.get("PATH", "") if path is None else path).split(os.pathsep):
+        d = entry.strip().strip('"') if WINDOWS else entry
+        if d and (ntpath.isabs(d) and ntpath.splitdrive(d)[0] if WINDOWS else os.path.isabs(d)):
+            out.append(d)
+    return out
+
+
+def find_program(name, path=None):
+    """The full path of `name` in the absolute PATH directories, or None; never the current directory, which Windows searches
+    first (`shutil.which`, CreateProcess) unless NoDefaultCurrentDirectoryInExePath is set, so a planted `node.exe` in a
+    project folder would be run by a hook row. On Windows only `<name>.exe` or `<name>.com`, never a .bat or .cmd. Same rules
+    as plugins/fwx/lib/fwx/sysutil.py program(); a program given as an absolute path is returned as it is when the file exists."""
+    if os.path.isabs(name):
+        return name if os.path.isfile(name) else None
+    for d in _path_dirs(path):
+        for ext in (".exe", ".com") if WINDOWS else ("",):
+            p = os.path.join(d, name + ext)
+            if os.path.isfile(p) and (WINDOWS or os.access(p, os.X_OK)):
+                return p
+    return None
+
+
+def program(name, path=None):
+    """find_program(), or FileNotFoundError: never a bare name, which Windows would resolve against the current directory."""
+    found = find_program(name, path)
+    if found is None:
+        raise FileNotFoundError(errno.ENOENT, "program not found in an absolute PATH folder", name)
+    return found
 
 
 def interpreter():
