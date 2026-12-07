@@ -42,7 +42,7 @@ from forge import lib  # noqa: E402
 lib.SETTINGS = os.path.join(TOY, "forge.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks  # noqa: E402
+from forge import cli, hooks, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 failures, looked = [], [0]
@@ -136,11 +136,21 @@ def server_programs():
     put(os.path.join(root, "config", "projects", "away.claude.json"), {"project_path": gone, "servers": ["missing"]})
     r = with_root(root, row)
     want("a missing program: WARN naming the server and its project, counting what it looked at",
-         (r.level, "missing (here)" in r.detail, "forge-test-no-such-program" in r.detail, "looked at 3 server(s) of 1 project(s)" in r.detail),
+         (r.level, "missing (here)" in r.detail, "forge-test-no-such-program" in r.detail, "looked at 2 server(s) of 1 project(s)" in r.detail),
          ("WARN", True, True, True))
     put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": ["ok", "remote"]})
     r = with_root(root, row)
-    want("every program here (control): PASS", (r.level, "looked at 2 server(s) of 1 project(s)" in r.detail), ("PASS", True))
+    # Only the servers whose program the row looked at are counted (rule 4): `ok` (a path), never `remote` (no program). Red on
+    # 4d57a5c: "every program here (control): PASS = ('PASS', False), want ('PASS', True)" (it said "looked at 2 server(s)").
+    want("every program here (control): PASS", (r.level, "looked at 1 server(s) of 1 project(s)" in r.detail), ("PASS", True))
+    if not sysutil.WINDOWS:  # a bare name is never looked at off Windows: nothing checked is a SKIP, never a PASS
+        put(os.path.join(root, "config", "mcp-registry.json"), {"servers": {"bare": {"command": "forge-test-bare-name"}}})
+        put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": ["bare"]})
+        r = with_root(root, row)
+        want("only a bare name, off Windows: SKIP, nothing checked", (r.level, r.detail.startswith(cli.NOT_ARMED)), ("SKIP", True))
+        put(os.path.join(root, "config", "mcp-registry.json"),
+            {"servers": {"ok": {"command": sys.executable}, "missing": {"command": os.path.join(TOY, "no-such", "forge-test-no-such-program")},
+                         "remote": {"type": "http", "url": "https://mcp.example.com/mcp"}}})
     put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": []})
     want("no project here lists a server: SKIP", with_root(root, row).level, "SKIP")
 

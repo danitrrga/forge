@@ -189,6 +189,15 @@ def windows_form(d):
     return dict(d, command=argv[0], args=argv[1:] + (d["args"] if isinstance(d.get("args"), list) else []))
 
 
+def program_checked(regdef):
+    """Whether missing_program looks at the program of the registry server `regdef` on this machine: one with a command that is a
+    path (absolute after lib.expand), or any command on Windows. A remote server and, off Windows, a bare name are not looked at."""
+    cmd = regdef.get("command") if isinstance(regdef, dict) else None
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    return sysutil.WINDOWS or os.path.isabs(lib.expand(cmd.strip()))
+
+
 def missing_program(regdef):
     """Why this machine cannot start the registry server `regdef`, or None. A remote server (no `command`) always can. A command
     that is a path (absolute, or `~/...` and `<ROOT>/...`, lib.expand) must be a file here, and on Windows one Windows starts

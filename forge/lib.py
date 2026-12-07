@@ -142,7 +142,7 @@ def projects(skipped=None, raw=False):
 ROOT_TOKEN = "<ROOT>"
 # `<ROOT>` names the checkout only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
 # the checkout, so a value holding one is left as written (and refused where a path must be absolute, as the guards refuse it).
-_ROOT_SIBLING = re.compile(re.escape(ROOT_TOKEN) + r"[^/\\\s)'\":*]")
+_ROOT_SIBLING = re.compile(re.escape(ROOT_TOKEN) + r"[^/\\\s)'\":*;&|<>]")  # a shell operator ends the word too
 # The permission rules whose body is a path: Claude Code reads `/x` there relative to the settings file and wants `//x` for an
 # absolute one (sysutil.rule_path), so `<ROOT>` is never expanded into one; project_error refuses it, naming the absolute form.
 PATH_RULE = re.compile(r"^(Read|Edit|Write|MultiEdit|NotebookEdit)\(")

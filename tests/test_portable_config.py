@@ -405,6 +405,11 @@ out = {}
 out["n3"] = [lib.project_error({"project_path": v}) is not None for v in ("~bob/x", "<ROOT>x", "rel/x", "~/ok", "<ROOT>")]
 # N4: a sibling of the checkout is no <ROOT> in a hook command either
 out["n4"] = lib.expand_command("python3 <ROOT>-evil/x.py")
+# N1 (Sonnet): a shell operator after <ROOT> ends the word, it is no sibling name
+from forge import sysutil
+out["n1"] = [lib.expand("Bash(cd <ROOT>&& ls)"), lib.expand("Bash(cd <ROOT>; ls)"),
+             # on Windows a hook command is an exec form, whose program `cd` is no program: the POSIX shell line is what is asked
+             "x" if sysutil.WINDOWS else lib.expand_command("cd <ROOT>&& ls")]
 # L2: a path in this checkout is <ROOT> wherever the checkout sits, mid-string too; one under HOME outside it is ~/...
 R = lib.ROOT.replace("\\", "/")
 out["l2"] = [cli._portable_form(R + "/scripts/x.py"), cli._portable_form("Bash(python3 " + R + "/x.py:*)"),
@@ -458,6 +463,8 @@ def final_cases(engine, env, home):
     check("N3: a project_path not absolute after expansion is refused, ~/ok and <ROOT> are not",
           got["n3"] == [True, True, True, False, False], got["n3"])
     check("N4: <ROOT>-evil is left as written in a hook command", got["n4"] == "python3 <ROOT>-evil/x.py", got["n4"])
+    # Red on 4d57a5c: "N1: <ROOT> before a shell operator is the checkout -- ['Bash(cd <ROOT>&& ls)', 'Bash(cd <ROOT>; ls)', 'x']"
+    check("N1: <ROOT> before a shell operator is the checkout", all("<ROOT>" not in v for v in got["n1"]), got["n1"])
     check("L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME",
           got["l2"] == ["<ROOT>/scripts/x.py", "Bash(python3 <ROOT>/x.py:*)", "python3 <ROOT>/hooks/x.py", "~/dev/x"], got["l2"])
     check("N5: another user's Temp is a home path, this machine's temp folder is not", got["n5"] == [1, 0], got["n5"])

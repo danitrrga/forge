@@ -1378,7 +1378,7 @@ def server_programs_row():
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "server programs", "config/mcp-registry.json has no servers object, so no server was looked at")
-    here, pairs, missing, off = 0, 0, {}, set()
+    here, pairs, checked, missing, off = 0, 0, 0, {}, set()
     for name, prof in sorted(lib.projects().items()):
         path = prof.get("project_path")
         if prof.get("frozen") or not path or not os.path.isdir(path):
@@ -1386,6 +1386,7 @@ def server_programs_row():
         here += 1
         sel = [s for s in prof.get("servers") or [] if s in registry]
         pairs += len(sel)
+        checked += sum(1 for s in sel if not mcp.off_integration(s) and mcp.program_checked(registry.get(s)))
         for s, why in mcp.runnable(sel, registry)[1]:
             if mcp.off_integration(s):
                 off.add(s)
@@ -1394,13 +1395,18 @@ def server_programs_row():
     if not pairs:
         return lib.Result("SKIP", "server programs", NOT_ARMED + "no project on this machine (%d of them) lists a registry server, "
                           "so no program was looked at" % here)
+    if not checked and not missing:  # rule 4: what it did not look at is not counted, and looking at nothing is no PASS
+        return lib.Result("SKIP", "server programs", NOT_ARMED + "the %d server(s) the projects here list have no program forge looks "
+                          "at on %s (a bare name, which starts or not where it runs, or a remote server)%s"
+                          % (pairs, sys.platform, "; %d left out with their integration off here: %s" % (len(off), ", ".join(sorted(off)))
+                             if off else ""))
     if missing:
         return lib.Result("WARN", "server programs", "%d server(s) left out on this machine, their program cannot start here: %s; "
                           "looked at %d server(s) of %d project(s) -- install the program, or leave the server to the machine that has it"
                           % (len(missing), "; ".join("%s (%s): %s" % (s, ", ".join(ps), why) for (s, why), ps in sorted(missing.items())),
-                             pairs, here))
+                             checked, here))
     return lib.Result("PASS", "server programs", "looked at %d server(s) of %d project(s) on this machine, each program is here%s"
-                      % (pairs, here, "; %d left out with their integration off here: %s" % (len(off), ", ".join(sorted(off)))
+                      % (checked, here, "; %d left out with their integration off here: %s" % (len(off), ", ".join(sorted(off)))
                          if off else ""))
 
 
