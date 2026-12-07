@@ -44,6 +44,11 @@ ROWS = (
     ("publish/engine.gitignore", True, True, "read by the fwx suite"),
     # README.md shows plugins/fwx/docs/workflow-tree.svg; no suite reads it now (kept as an over-selecting row).
     ("plugins/fwx/docs/*", True, True, "an image of the README"),
+    # The engine suite runs the plugin's code and reads its data: tests/test_review_gate.py and tests/test_tags_catalogue.py import fwx.core,
+    # tests/test_framework_tags_row.py runs the real bin/fwx (so every module of lib/ it loads), tests/test_new*.py copy data/tags.default.json.
+    ("plugins/fwx/lib/*", True, True, "the plugin's code, run or imported by engine tests"),
+    ("plugins/fwx/bin/*", True, True, "the plugin's command line, run by engine tests"),
+    ("plugins/fwx/data/*", True, True, "the plugin's data, copied or read by engine tests"),
     ("plugins/fwx/*", True, False, "the fwx plugin"),
     ("forge/*", False, True, "engine code the fwx suite does not read"),
     ("tests/*", False, True, "engine tests"),

@@ -155,6 +155,9 @@ class World:
             doc["skill_keep"]["common_plugins"] = ["common@mk"]
             doc["skill_keep"]["common_skills"] = ["toy-common"]  # a framework project must keep these (a_framework_made)
             sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), "toy-common")
+            # forge new --framework copies fwx's default tag catalogue from the checkout's plugins/fwx/data (12.5 T1); sandbox.SPARE leaves plugins/ out
+            os.makedirs(os.path.join(self.root, "plugins", "fwx", "data"))
+            shutil.copy(os.path.join(sandbox.FORGE, "plugins", "fwx", "data", "tags.default.json"), os.path.join(self.root, "plugins", "fwx", "data"))
             # the plugins a project without plugins_keep has on: the user scope's (a project that names none inherits them)
             write_json(os.path.join(self.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@mk": True, "off@mk": False}})
         write_json(os.path.join(cfg, "forge.json"), doc)
@@ -676,7 +679,9 @@ def a_framework_made(w):
     elif out.find("SUMMARY:") > out.find(HANDOFF_START) >= 0:
         bad.append("the handover came before forge doctor's report")
     entries = sorted(os.listdir(w.project("demo")))
-    if entries != [".claude", ".git", ".gitignore", "README.md"] or sorted(os.listdir(os.path.join(w.project("demo"), ".claude"))) != ["settings.local.json", "toyfw.json"]:
+    # 12.5 T1: and `.github` (tags.json, the catalogue; tests/test_new_framework_tags.py checks it). Seen failing first: the project folder holds
+    # ['.claude', '.git', '.github', '.gitignore', 'README.md'] ... want what sync writes and nothing else
+    if entries != [".claude", ".git", ".github", ".gitignore", "README.md"] or sorted(os.listdir(os.path.join(w.project("demo"), ".claude"))) != ["settings.local.json", "toyfw.json"]:
         bad.append("the project folder holds %s (.claude: %s), want what sync writes and nothing else" % (
             entries, sorted(os.listdir(os.path.join(w.project("demo"), ".claude")))))
     code, out = w.forge("new", "plain", "--stack", "node", "--apply")
