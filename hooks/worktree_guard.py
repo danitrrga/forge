@@ -135,7 +135,8 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 # Redirect sinks that are not files. Judged by spelling, before realpath: /dev/stdout
 # resolves through /proc to wherever fd 1 points.
 DEV_SINKS = re.compile(r"^/dev/(?:null|stdout|stderr|tty|fd/\d+)$")
-PROJECTS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "config", "projects")
+FORGE_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PROJECTS = os.path.join(FORGE_ROOT, "config", "projects")
 PROJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 # The project's worktree_guard keys, and the fields each entry of a list may name besides "why".
 PARAM_KEYS = {"on": None, "write_roots": ("path", "prefix"), "worktree_dirs": ("path", "prefix")}
@@ -226,8 +227,23 @@ def tilde(p):
     return os.path.expanduser(p) if p.startswith("~") and not WINDOWS else p
 
 
+def project_value(p):
+    """A project value as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are this forge checkout, `~` and
+    `~/...` the home (tilde), and an expanded path is normalised, keeping a trailing slash (`prefix: "~/.cache/"` must
+    still be refused as a prefix with no name). Any other spelling is returned as written, so an absolute path is
+    unchanged and a value that cannot be expanded stays non-absolute, which the callers refuse."""
+    if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\")):
+        q = FORGE_ROOT + p[len("<ROOT>"):]
+    else:
+        q = tilde(p)
+        if q == p:
+            return p
+    n = os.path.normpath(q)
+    return n + "/" if q.endswith(("/", "\\")) and not n.endswith(("/", "\\")) else n
+
+
 def _absolute(p, where):
-    p = tilde(p)
+    p = project_value(p)
     if not os.path.isabs(p):
         raise ValueError("%s %r is neither absolute nor ~/..." % (where, p))
     return p
@@ -246,6 +262,7 @@ def load_config(argv):
     except (OSError, ValueError) as e:
         raise ValueError("%s cannot be read (%s)" % (path, e))
     pp = prof.get("project_path") if isinstance(prof, dict) else None
+    pp = project_value(pp) if isinstance(pp, str) else pp
     if not isinstance(pp, str) or not os.path.isabs(pp):
         raise ValueError("%s has no absolute project_path" % path)
     repo = checkout_of(pp)
