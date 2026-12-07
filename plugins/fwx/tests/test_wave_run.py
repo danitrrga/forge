@@ -1786,9 +1786,12 @@ def case_stall_notice(root, S):
     """A worker that Orca shows as working but whose `lastActivity` is 15 minutes old or more (Orca's text: "20m ago", "2h ago") is reported to the orchestrator once,
     with one status message; it is not stopped, and its limit and idle clock are untouched. A fresher or unreadable `lastActivity`, and a run with no orchestrator, send nothing.
     Seen red on the code before the check existed (the run read no `lastActivity`):
-      FAIL: stall: one notice for a worker idle 20m -> 0 notices over many ticks: got 0, want 1"""
-    def drive(age, *flags):
-        w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": {"mode": "later", "last_activity": age}}})
+      FAIL: stall: one notice for a worker idle 20m -> 0 notices over many ticks: got 0, want 1
+    Council round (two reviewers of e25be2e: a refused notice ended the run needs-owner; the `activity` test had no control). Each seen red on a copy of the fixed code with one line changed:
+      send not best-effort:     FAIL: stall refused: the run still goes on and ends done: alive False, exit 3, '...cannot be reached), so the run stopped after: [01-alpha T1 dispatch:ctx_1] no activity for 20 min'
+      no `activity` test:       FAIL: stall control: a worker that is not working (waiting on its background task) sends no stall notice: got 1, want 0"""
+    def drive(age, *flags, unit=None, **behave):
+        w = world(tasks=[task("T1", 1, ["src/a.py"])], behave=dict({"units": {"T1": dict({"mode": "later", "last_activity": age}, **(unit or {}))}}, **behave))
         p = start_run(w, root, *flags, FWX_RUN_LIMIT_S=str(60 * T))  # the suite's own limit (2 s) would end the worker before a dozen ticks
         wait_for(lambda: (w.dispatches().get("ctx_1") or {}).get("shows", 0) >= 12 or p.poll() is not None)  # a dozen ticks of 0.05 s
         alive = p.poll() is None
@@ -1809,10 +1812,17 @@ def case_stall_notice(root, S):
     m = line_of(r)
     S.ok("stall: the run is done once the worker ends", bool(m) and m.group(2) == "done" and r.returncode == 0, "exit %d, %r" % (r.returncode, r.stdout[-200:]))
 
+    # the notice only informs: a send Orca refuses is dropped, once, and the worker's run goes on (a refused wave or end status still ends it, case_steer_unreachable)
+    w, alive, got, stops, r = drive("20m ago", "--orchestrator", ORCH, status_fail="no activity")
+    tries = [c for c in w.calls() if c.get("refused") == "status_fail" and "no activity" in c["send"]["subject"]]
+    S.eq("stall refused: the send was tried once and not again over many ticks -> %d tries" % len(tries), len(tries), 1)
+    S.ok("stall refused: the run still goes on and ends done", alive and bool(line_of(r)) and line_of(r).group(2) == "done" and r.returncode == 0, "alive %r, exit %d, %r" % (alive, r.returncode, r.stdout[-200:]))
+
     # negative controls: each of these must send nothing
     for label, age, flags in (("a fresh worker (3m ago)", "3m ago", ("--orchestrator", ORCH)), ("a worker just seen", "just now", ("--orchestrator", ORCH)),
-                              ("an unreadable lastActivity", "recently", ("--orchestrator", ORCH)), ("no orchestrator", "20m ago", ())):
-        w, alive, got, stops, r = drive(age, *flags)
+                              ("an unreadable lastActivity", "recently", ("--orchestrator", ORCH)), ("no orchestrator", "20m ago", ()),
+                              ("a worker that is not working (waiting on its background task)", "20m ago", ("--orchestrator", ORCH))):
+        w, alive, got, stops, r = drive(age, *flags, unit={"activity": "waiting on its background task `make`"} if "background" in label else None)
         S.eq("stall control: %s sends no stall notice" % label, len(got), 0)
         if not flags:
             S.eq("stall control: %s sends nothing at all" % label, [c for c in w.calls() if c.get("send")], [])

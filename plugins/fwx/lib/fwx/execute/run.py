@@ -32,7 +32,7 @@ whose subject is `[<part> <unit> dispatch:<D>] <the question on one line>` and w
 send --to dispatch:<D> --subject "Answer" --body "..."` wakes the worker, which carries on in its worktree. While a worker has such a question open it is not
 counted idle and its limit does not run, until Orca shows it working again (or it settles). One more `status` line follows each wave's merge and one the end of
 the run, before its terminal is closed. A send that fails ends the run needs-owner naming the orchestrator. Without the flag none of this happens.
-A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") is STALL_S (15 minutes) old or older is reported to the orchestrator once, as one `status` message: the run does not stop it and its limit goes on.
+A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") is STALL_S (15 minutes) old or older is reported to the orchestrator once, as one `status` message: the run does not stop it, its limit goes on, and a send that fails is dropped (the run is not ended for it).
 
 State is `<fwx folder>/runs/<run>/state.json`: the Orca run and the terminal made for it (the sender of `run-create`, closed after the workers when the run ends), the pid, the workers, the worktrees the run made, the journal of the `fwx wave`
 calls it made (in order, with their results) and the result. `--resume R` runs the same path again: a call the journal holds is not made again (its
@@ -74,7 +74,7 @@ RELEASE_TRIES = 3
 REPLY_GRACE_S = 15.0
 STALL_S = 15 * 60  # a worker Orca shows as working whose `lastActivity` is this old is reported to the orchestrator, once (it is not stopped)
 _AGO = re.compile(r"(\d+)(m|h|d|mo|y) ago$")
-EVENTS = 8 # the last progress lines kept in state.json["events"], for `wave list --json` (the Orca panel)
+EVENTS = 8  # the last progress lines kept in state.json["events"], for `wave list --json` (the Orca panel)
 ASK = ("\nThis run has an orchestrator. A blocking question or a blocker is asked mid-task with the `ask` command from your Orca preamble (the whole question, each "
        "option with what it implies), not reported as `question`: after it, end your turn and wait. The answer comes as mail and you carry on in this same worktree.")
 
@@ -381,16 +381,18 @@ class Run:
         if not orca.terminal_alive(self.st["terminal"]):
             raise Fenced("the run's terminal %s was closed; resume with `fwx wave run --resume %s`" % (self.st["terminal"], self.run))
 
-    def announce(self, key, subject, body):
+    def announce(self, key, subject, body, best_effort=False):
         """A status message to the orchestrator, once per `key` (a resumed run does not repeat it): a short subject and a body that adds to it, never the same text
-        twice (Orca shows both as one card)."""
+        twice (Orca shows both as one card). A send that fails ends the run needs-owner; with `best_effort` (a notice that only informs) it is dropped, and not tried
+        again, unless the run's own terminal was closed (Fenced)."""
         if not self.orchestrator or key in self.st.setdefault("announced", []):
             return
         try:
             self.tell(subject, body)
         except orca.OrcaError as e:
             self._check_sender()
-            raise self.unreachable(e, "the run stopped after: %s" % subject)
+            if not best_effort:
+                raise self.unreachable(e, "the run stopped after: %s" % subject)
         self.st["announced"].append(key)
         self.save()
 
@@ -584,13 +586,14 @@ class Run:
         if time.time() - rec["started"] > self.limit(rec["role"]):
             self.release(rec, state)
             raise Stop("failed", "%s ran past its limit of %d s and was stopped" % (rec["unit"], self.limit(rec["role"])))
-        quiet = None if rec.get("asking") else _quiet_s(info)
+        quiet = _quiet_s(info)
         if quiet is not None and quiet >= STALL_S:  # working, but Orca has seen nothing from it for STALL_S: one notice, no stop, the limit goes on
             who = "%s %s dispatch:%s" % (os.path.basename(self.part), rec["unit"], rec["dispatch"])
             self.announce("stall:%s" % rec["dispatch"], "[%s] no activity for %d min" % (who, quiet // 60),
                           "Worker %s of run %s shows no activity for %d min (Orca's `lastActivity`) and is not stopped; its limit still runs.\n\nLook at it:\n\n"
                           "    orca orchestration worker-read --dispatch %s\n\nStop it if it is stuck (the run then judges its last line):\n\n"
-                          "    orca orchestration worker-stop --dispatch %s\n" % (rec["unit"], self.run, quiet // 60, rec["dispatch"], rec["dispatch"]))
+                          "    orca orchestration worker-stop --dispatch %s\n" % (rec["unit"], self.run, quiet // 60, rec["dispatch"], rec["dispatch"]),
+                          best_effort=True)
         if state == "ready" and info.get("activity") == "idle" and not waiting and not rec.get("asking"):
             now = time.time()
             rec["idle_since"] = rec["idle_since"] or now
