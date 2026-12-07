@@ -12,7 +12,7 @@ import os
 import re
 import tomllib
 
-from forge import lib, owned
+from forge import lib, owned, sysutil
 
 VARRE = re.compile(r"^\$\{(\w+)\}$")
 
@@ -291,7 +291,7 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
     # .codex that is one (a `.codex/` ignore line does not match a link), would send the resolved
     # secrets wherever it points, a tracked file included.
     where = os.path.realpath(path)
-    if where != os.path.join(os.path.realpath(ppath), ".codex", "config.toml"):
+    if sysutil.canonical(where) != sysutil.canonical(os.path.join(os.path.realpath(ppath), ".codex", "config.toml")):
         return "   ! codex mcp -> %s NOT written: it resolves to %s" % (short, lib.short(where))
     repo_owned = lib.repo_owns_tracked_files(prof)
     ignored, gi_line = lib.ensure_ignored(ctx.apply, ppath, ".codex/", repo_owned)
@@ -634,7 +634,7 @@ def _bak_verdict(ppath, path, registry):
     bak = path + ".bak"
     if not os.path.lexists(bak):
         return "none", None
-    if os.path.islink(bak) or os.path.realpath(bak) != os.path.join(os.path.realpath(ppath), ".codex", "config.toml.bak"):
+    if os.path.islink(bak) or sysutil.canonical(os.path.realpath(bak)) != sysutil.canonical(os.path.join(os.path.realpath(ppath), ".codex", "config.toml.bak")):
         return "unsure", "it is a link, or sits behind one"
     if not os.path.isfile(bak):
         return "unsure", "it is not a regular file"
@@ -683,7 +683,7 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
     if os.path.lexists(path):
         # Same as the writer: a link anywhere in the path would send the rewrite wherever it points.
         where = os.path.realpath(path)
-        if where != os.path.join(os.path.realpath(ppath), ".codex", "config.toml"):
+        if sysutil.canonical(where) != sysutil.canonical(os.path.join(os.path.realpath(ppath), ".codex", "config.toml")):
             return "   ! codex mcp -> %s NOT changed: it resolves to %s" % (short, lib.short(where))
         try:
             with open(path, encoding="utf-8", newline="") as fh:

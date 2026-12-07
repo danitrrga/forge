@@ -1544,6 +1544,7 @@ def integrations_cases(tmp):
     got = run("hook-present", OFF, [hook(present, "here.py")])
     want("control: the same row naming a script that exists PASSes", got,
          [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json"),
+          ("SKIP", "NOT RUN, NOT ARMED: agy is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: hindsight is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: consent is off in config/forge.json"),
           ("PASS", "user_hooks row here.py (UserPromptSubmit): %s is there" % present),
@@ -1609,7 +1610,7 @@ def integrations_cases(tmp):
             ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)")])
     else:  # Hindsight is Linux-only by decision: tests/test_doctor_platform.py holds the rule
         want("hindsight on, off Linux: a SKIP that says it is Linux-only, nothing else",
-             ([l[0] for l in got], any("hindsight is Linux-only" in l[1] for l in got)), (["SKIP", "SKIP", "SKIP", "SKIP"], True))
+             ([l[0] for l in got], any("hindsight is Linux-only" in l[1] for l in got)), (["SKIP", "SKIP", "SKIP", "SKIP", "SKIP"], True))
     # A hook row that is not an object: the generator exits on it, the doctor says so as a FAIL.
     with toy_settings(settings_world(tmp, "hook-garbage", dict(integrations=OFF, user_hooks=["nope"]))):
         got = call("integrations_row")

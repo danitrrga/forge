@@ -461,6 +461,44 @@ def _agy_same_path(a, b):
         return a.replace("\\", "/").rstrip("/").lower() == b.replace("\\", "/").rstrip("/").lower()
 
 
+def _agy_agents_unsafe():
+    """None when `~/.gemini/config/agents` may be written and cleaned, else why not: neither it nor `~/.gemini/config` may be a symlink
+    or a Windows directory junction (a write or a delete through one lands in the folder it points at), and a folder that exists
+    must resolve to `agents` under the resolved `config`."""
+    from forge import skills, sysutil
+    dst = agy_agents_dir()
+    cfg = os.path.dirname(dst)
+    for where in (cfg, dst):
+        if os.path.lexists(where) and skills._is_link_or_junction(where):
+            return "%s is a symlink or junction" % lib.short(where)
+    if os.path.lexists(dst):
+        if not os.path.isdir(dst):
+            return "%s is not a directory" % lib.short(dst)
+        try:
+            if not sysutil.same(dst, os.path.join(os.path.realpath(cfg), "agents")):
+                return "%s resolves to %s" % (lib.short(dst), lib.short(os.path.realpath(dst)))
+        except (OSError, ValueError):
+            return "%s cannot be resolved" % lib.short(dst)
+    return None
+
+
+def agy_claim_edited(file, part, at=None, doc=None):
+    """True when the record holds a claim of `part` on `file` (at `at` when given) that is still found there but is no longer what
+    forge wrote: the user's now. `forge uninstall` names it and leaves it, so a by-construction removal must leave it too. `doc` is the
+    loaded file for a key or item claim. A file the claim cannot be read from counts as edited (the safe direction)."""
+    prev, _ = owned.previous(file, part=part)
+    for c in prev:
+        if at is not None and c.get("at") != at:
+            continue
+        try:
+            found, value = owned.current(file, c, doc)
+        except lib.Unreadable:
+            return True
+        if found and not owned.block_removable(c, value):
+            return True
+    return False
+
+
 def _agy_framework_active():
     """True when at least one non-frozen managed project has `framework: true`."""
     return any(p.get("framework") is True and not p.get("frozen") for p in lib.projects().values())
@@ -522,14 +560,17 @@ def translate_agy_agent(src_path, rel_source=None):
 
 
 def _is_managed_agy_agent(path):
-    """True when `path` is a regular file (not a link) carrying AGY_AGENT_MARKER."""
+    """True when `path` is a regular file (not a link) whose first line after the closing frontmatter fence is the AGY_AGENT_MARKER
+    comment (a marker quoted anywhere else in a file is not forge's)."""
     if os.path.islink(path) or not os.path.isfile(path):
         return False
     try:
         with open(path, encoding="utf-8", newline="") as fh:
-            return AGY_AGENT_MARKER in fh.read(4096)
+            text = fh.read(65536).replace("\r\n", "\n")
     except (OSError, UnicodeDecodeError):
         return False
+    m = re.match(r"^---\n.*?\n---\n", text, re.S)
+    return bool(m) and text[m.end():].startswith(AGY_AGENT_MARKER)
 
 
 def _agy_claimed_plugin_entries(path):
@@ -597,6 +638,10 @@ def sync_agy(ctx):
     # Translate agents from <plugin_path>/agents/*.md -> ~/.gemini/config/agents/<name>.md
     src_dir = os.path.join(plugin_path, "agents")
     dst_dir = agy_agents_dir()
+    unsafe = _agy_agents_unsafe()
+    if unsafe:
+        out.append("   ! agy fwx agents -> %s NOT written: %s" % (lib.short(dst_dir), unsafe))
+        return out
     wanted_names = set()
     wrote = current = skipped = removed = 0
     if os.path.isdir(src_dir):
@@ -675,7 +720,10 @@ def drop_agy(ctx):
                 out.append("   agy fwx plugin -> %s (%s)" % (pshort, "removed" if ctx.apply else "would remove"))
 
     dst_dir = agy_agents_dir()
-    if os.path.isdir(dst_dir):
+    unsafe = _agy_agents_unsafe()
+    if unsafe and os.path.lexists(dst_dir):
+        out.append("   ! agy fwx agents -> %s left alone: %s" % (lib.short(dst_dir), unsafe))
+    elif os.path.isdir(dst_dir):
         managed = [os.path.join(dst_dir, fn) for fn in sorted(os.listdir(dst_dir))
                    if fn.endswith(".md") and _is_managed_agy_agent(os.path.join(dst_dir, fn))]
         for p in managed:
@@ -714,15 +762,19 @@ def uninstall_agy(run, scope):
             n += 1
 
     dst_dir = agy_agents_dir()
-    if os.path.isdir(dst_dir):
+    unsafe = _agy_agents_unsafe()
+    if unsafe and os.path.lexists(dst_dir):
+        run.fail("%s left alone: %s" % (lib.short(dst_dir), unsafe))
+    elif os.path.isdir(dst_dir):
         managed = [os.path.join(dst_dir, fn) for fn in sorted(os.listdir(dst_dir))
                    if fn.endswith(".md") and _is_managed_agy_agent(os.path.join(dst_dir, fn))]
-        for p in managed:
-            if p not in run.files:
-                run.delete(p)
-                n += 1
-        if managed:
-            run.say("   %s -> %s %d forge agent file(s)" % (lib.short(dst_dir), run.verb("remove"), len(managed)))
+        # A file the claims step already queued is counted there; one it named "was edited, left in place" is the user's now.
+        new = [p for p in managed if p not in run.files and not agy_claim_edited(p, AGY_PART)]
+        for p in new:
+            run.delete(p)
+            n += 1
+        if new:
+            run.say("   %s -> %s %d forge agent file(s)" % (lib.short(dst_dir), run.verb("remove"), len(new)))
     return n
 
 

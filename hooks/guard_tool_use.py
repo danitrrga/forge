@@ -133,6 +133,8 @@ FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
 # it is how a new variable is added.
 PROTECTED_FILES = [
     r"/\.mcp\.json", r"/\.gemini/settings\.json",
+    # Antigravity's MCP configs, written with every ${VAR} resolved (per project, and the global one).
+    r"/\.agents/mcp_config\.json", r"/\.gemini/config/mcp_config\.json",
     r"/\.bashrc", r"/\.bash_profile", r"/\.profile", r"/\.zshrc", r"/profile\.ps1",
     r"\.ssh/", r"\.env(?:\.(?!(?:[^/]*\.)?" + ENV_TEMPLATE + r"$)|$)", r"\.envrc\b", r"credentials\.json",
     # `.env_prod`, `.env2`, `.env-prod`: an env file with another separator, where the name starts.
@@ -196,7 +198,7 @@ SECRET_FILES = [
     r"\.envrc\b", r"\.secrets\b",
     r"credentials\.json", *SSH_KEYS, r"\.pem\b",
     # .mcp.json, .codex/config.toml, and common user-level CLI credential stores carry live tokens.
-    r"\.mcp\.json", r"\.codex[\\/]config\.toml",
+    r"\.mcp\.json", r"\.codex[\\/]config\.toml", r"\.agents/mcp_config\.json", r"\.gemini/config/mcp_config\.json",
     r"\.config/gh/hosts\.yml", r"\.npmrc\b", r"com\.vercel\.cli/(?:data/)?auth\.json", r"github cli/hosts\.yml",
     r"\.git-credentials\b", r"\.supabase/access-token\b", r"\.vercel/auth\.json",
     r"supabase/\.temp/",
@@ -540,7 +542,8 @@ def hook_bypass(st):
 # stay allowed, so the change is a diff in the transcript.
 HARNESS = re.compile(
     r"(?:^|/)\.claude/settings[^/]*\.json$|(?:^|/)\.claude/hooks(?:/|$)|(?:^|/)\.git/(?:hooks(?:/|$)|config$)"
-    r"|(?:^|/)\.husky(?:/|$)|(?:^|/)\.?lefthook[^/]*\.ya?ml$|(?:^|/)\.(?:claude|git|husky)/?$|(?:^|/)\.codex/hooks\.json$")
+    r"|(?:^|/)\.husky(?:/|$)|(?:^|/)\.?lefthook[^/]*\.ya?ml$|(?:^|/)\.(?:claude|git|husky)/?$|(?:^|/)\.codex/hooks\.json$"
+    r"|(?:^|/)\.gemini/config/hooks\.json$|(?:^|/)\.gemini/antigravity-cli/settings\.json$")
 FORGE_HARNESS = r"(?:hooks|config/guard|scripts/consent)(?:/|$)|config/gateway\.json$"
 FORGE_RELATIVE = re.compile(r"^(?:\./)?(?:" + FORGE_HARNESS + ")")
 FORGE_ABSOLUTE = re.compile("|".join(re.escape(p) + "/(?:" + FORGE_HARNESS + ")" for p in dict.fromkeys(

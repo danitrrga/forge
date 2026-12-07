@@ -615,13 +615,14 @@ def run_harness_agy(keep=False):
 
     failures = []
     foreign_before = _foreign_pids()
-    ver_r = subprocess.run(["agy", "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    top = os.path.realpath(tempfile.mkdtemp(prefix="agy-live-"))
+    toy_home = os.path.join(top, "home")
+    ver_r = subprocess.run(["agy", "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                           env=_agy_env(toy_home))
     agy_version = (ver_r.stdout or ver_r.stderr).strip() or "unknown"
     print("Antigravity CLI (`agy`) version: %s" % agy_version, flush=True)
     print("Foreign agy/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
 
-    top = os.path.realpath(tempfile.mkdtemp(prefix="agy-live-"))
-    toy_home = os.path.join(top, "home")
     toy_forge = os.path.join(top, "forge")
     toy_repo = os.path.join(top, "toy-repo")
     os.makedirs(toy_home)

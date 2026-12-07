@@ -143,7 +143,7 @@ neither, the model answered that it had no such tool (control). Measure a worksp
 with a fully quoted interpreter path; no quote was stripped. Without the hook the secret was returned (control). The tool the hook
 saw is `read_file` (agy's bundled docs name `view_file` and `run_command` in their examples).
 
-agy fails **closed**: a hook that exits 1 with no output, one that prints something other than JSON, and one whose interpreter does
+agy 1.5.23 fails **closed** (agy 1.5.25 fails open on a non-zero exit, a timeout and invalid JSON: see the exit-code contract under "Antigravity CLI" below, which is why forge's shim always exits 0): a hook that exits 1 with no output, one that prints something other than JSON, and one whose interpreter does
 not exist each left the read refused. A broken hook path therefore blocks every tool of every agy session: doctor runs the rendered
 hook once.
 

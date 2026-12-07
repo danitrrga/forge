@@ -315,12 +315,154 @@ def test_cleanup():
           os.listdir(agents_dir))
 
 
+# --------------------------------------------------------------------------------------------- 6. Council of Part 7
+def link_dir(link, target):
+    """A directory link at `link` to `target`: a junction (`mklink /J`, no Developer Mode needed) on Windows, a symlink elsewhere.
+    False when this system cannot make one."""
+    os.makedirs(target, exist_ok=True)
+    os.makedirs(os.path.dirname(link), exist_ok=True)
+    if os.name == "nt":
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True)
+        return r.returncode == 0
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+
+def unlink_dir(link):
+    """Take the link out, never what it points at."""
+    try:
+        os.rmdir(link) if os.name == "nt" else os.unlink(link)
+    except OSError:
+        pass
+
+
+def full_uninstall(integration):
+    import argparse
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = uninstall.main(argparse.Namespace(integration=integration, project=None, apply=True))
+    return rc, buf.getvalue()
+
+
+def fresh_gemini():
+    gem = os.path.join(HOME, ".gemini")
+    if os.path.lexists(gem):
+        shutil.rmtree(gem)
+    state = lib.STATE
+    if os.path.isdir(state):
+        for name in os.listdir(state):
+            if name != "sync.lock":
+                p = os.path.join(state, name)
+                shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+
+
+def test_agents_dir_links():
+    """B1 of the Part 7 security council: `~/.gemini/config/agents` (or `~/.gemini/config`) a symlink or a Windows junction made
+    sync_agy write ten files, and drop_agy and uninstall_agy delete every forge-marked file, in the folder it points at.
+    Red before the fix (Windows junction made with `mklink /J`, then the same with a symlink in WSL), as the checks print them:
+      "agents link (agents is a link): sync_agy wrote nothing through the link -- ['demo.md', 'executor.md', ..., 'stale.md']"
+      "agents link (agents is a link): drop_agy deleted nothing through the link -- stale.md gone"
+      "agents link (agents is a link): uninstall_agy queued nothing through the link and failed the run"."""
+    proj = os.path.join(TOY, "p-fwx")
+    os.makedirs(proj, exist_ok=True)
+    marker_text = "---\nname: stale\ndescription: x\n---\n" + framework.AGY_AGENT_MARKER + " source=x -->\nbody\n"
+    for label, where in (("agents is a link", "agents"), ("config is a link", "config")):
+        fresh_gemini()
+        outside = os.path.join(TOY, "outside-" + where)
+        if os.path.isdir(outside):
+            shutil.rmtree(outside)
+        os.makedirs(outside)
+        cfg = os.path.join(HOME, ".gemini", "config")
+        if where == "agents":
+            stale = os.path.join(outside, "stale.md")
+            seed(stale, marker_text)
+            link = os.path.join(cfg, "agents")
+            listing = lambda: sorted(os.listdir(outside))
+        else:
+            stale = os.path.join(outside, "agents", "stale.md")
+            seed(stale, marker_text)
+            link = cfg
+            listing = lambda: sorted(os.listdir(os.path.join(outside, "agents")))
+        if not link_dir(link, outside):
+            print("NOT RUN, NOT ARMED: agents link (%s): this system cannot make a directory link" % label)
+            continue
+        try:
+            set_forge_json(agy_on=True)
+            set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
+            lines = framework.sync_agy(lib.Ctx(True, None, True))
+            check("agents link (%s): sync_agy wrote nothing through the link -- %s" % (label, listing()),
+                  listing() == ["stale.md"] and any(l.lstrip().startswith("!") and "agents" in l for l in lines), lines)
+            set_forge_json(agy_on=False)
+            lines = framework.drop_agy(lib.Ctx(True, None, True))
+            check("agents link (%s): drop_agy deleted nothing through the link -- stale.md %s" % (label, "kept" if os.path.exists(stale) else "gone"),
+                  os.path.exists(stale), lines)
+            run = uninstall.Run(apply=True)
+            fake_scope = type("Scope", (), {"has": lambda self, *what: "agy" in what or "whole" in what, "ppaths": [proj]})()
+            framework.uninstall_agy(run, fake_scope)
+            check("agents link (%s): uninstall_agy queued nothing through the link and failed the run" % label,
+                  not any(os.path.basename(f) == "stale.md" for f in run.files) and run.failed, list(run.files))
+            run.commit()
+            check("agents link (%s): stale.md survived the whole sequence" % label, os.path.exists(stale), listing())
+        finally:
+            unlink_dir(link)
+    # Control: a real folder is written as before.
+    fresh_gemini()
+    set_forge_json(agy_on=True)
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
+    framework.sync_agy(lib.Ctx(True, None, True))
+    check("agents link control: a real agents folder is written",
+          os.path.isfile(os.path.join(HOME, ".gemini", "config", "agents", "researcher.md")), "")
+    # A marker quoted in a user's own file body is not forge's (the scan used to be a substring test over the first 4 KB; it read the
+    # marker anywhere: "agents link: a marker quoted in a user file's body is not forge-managed -- True").
+    quoted = os.path.join(HOME, ".gemini", "config", "agents", "quotes.md")
+    seed(quoted, "---\nname: quotes\ndescription: x\n---\nI quote " + framework.AGY_AGENT_MARKER + " here.\n")
+    check("agents link: a marker quoted in a user file's body is not forge-managed", not framework._is_managed_agy_agent(quoted), "")
+    check("agents link control: the translated file is forge-managed",
+          framework._is_managed_agy_agent(os.path.join(HOME, ".gemini", "config", "agents", "researcher.md")), "")
+
+
+def test_uninstall_keeps_edits():
+    """B2 of the Part 7 correctness council: uninstall's claims step leaves a hand-edited agent file ('was edited, left in place') and the
+    by-construction step then deleted it. Red before the fix:
+      "uninstall: an edited researcher.md survives --integration agy -- gone" and
+      "uninstall: the by-construction line counts only files it removed itself -- [... 'remove 10 forge agent file(s)']"."""
+    fresh_gemini()
+    proj = os.path.join(TOY, "p-fwx")
+    set_forge_json(agy_on=True)
+    set_projects({"p-fwx": {"project": "p-fwx", "project_path": proj, "framework": True, "plugins_keep": []}})
+    framework.sync_agy(lib.Ctx(True, None, True))
+    agents_dir = os.path.join(HOME, ".gemini", "config", "agents")
+    mine = os.path.join(agents_dir, "researcher.md")
+    with open(mine, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("# User custom instruction\n")
+    # A forge-marked file no claim names (a record lost): by construction it still goes, and is counted.
+    unclaimed = os.path.join(agents_dir, "zz-unclaimed.md")
+    seed(unclaimed, "---\nname: z\ndescription: x\n---\n" + framework.AGY_AGENT_MARKER + " source=x -->\nbody\n")
+    set_forge_json(agy_on=False)
+    rc, out = full_uninstall("agy")
+    check("uninstall: an edited researcher.md survives --integration agy -- %s" % ("kept" if os.path.exists(mine) else "gone"),
+          os.path.exists(mine) and "# User custom instruction" in read(mine), out)
+    check("uninstall: the edit is named on a '!' line", "was edited, left in place" in out and "researcher.md" in out, out)
+    check("uninstall: the unedited claimed files went", not os.path.exists(os.path.join(agents_dir, "executor.md")), os.listdir(agents_dir))
+    check("uninstall: an unclaimed forge-marked file still goes by construction", not os.path.exists(unclaimed), os.listdir(agents_dir))
+    lines = [l for l in out.splitlines() if "forge agent file" in l]
+    check("uninstall: the by-construction line counts only files it removed itself -- %s" % lines,
+          any(" 1 forge agent file(s)" in l for l in lines) and not any(" 10 forge agent file" in l or " 11 forge agent file" in l for l in lines), out)
+
+
 def main():
     test_plugin_manifest()
     if test_off_state_controls():
         test_register_and_agents()
         test_doctor_row()
         test_cleanup()
+        test_agents_dir_links()
+        test_uninstall_keeps_edits()
     sandbox.cleanup(failed=bool(failures))
 
 

@@ -63,6 +63,10 @@ def _secret_rule_paths(root=None, windows=None):
                 target = target.split("*", 1)[0].rstrip("/")
         if target:
             out.append(target)
+    # Files the glob rules above only name by their parent folder (`~/.hindsight/*.json*` becomes `~/.hindsight`, which `cat <file>`
+    # does not match), and the plaintext MCP configs agy writes and reads.
+    out += [".agents/mcp_config.json", "~/.gemini/config/mcp_config.json", "~/.hindsight/coding-agent.json",
+            "~/.hindsight/control.token", "~/.hindsight/profiles/coding-agent.env"]
     base = checkout.replace("\\", "/").rstrip("/")
     out[1:1] = [base + "/credentials/secrets.json", base + "/config/secrets.json",
                 "credentials", "credentials/secrets.json", "config/secrets.json"]

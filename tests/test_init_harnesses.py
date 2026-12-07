@@ -3,7 +3,7 @@
 
   codex on PATH      init writes `integrations.codex: true` AND `codex_harness: true` (when not disabled)
   other optional     any optional adapter in `adapters.registry()` whose `detect()` returns PASS on PATH
-                     gets `integrations.<name>: true` (future-proof for agy)
+                     gets `integrations.<name>: true`: the real `agy` adapter, and a stub of another name (extensibility)
   neither on PATH    both stay `false` and `codex_harness` stays `false` (control)
   explicit off       `--without codex` (or `integrations={"codex": False}`) keeps both `codex` and `codex_harness` false
 
@@ -111,7 +111,7 @@ def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), e
 
 
 def fake_optional_adapter(name, tool):
-    """A minimal optional adapter matching forge/adapters/base.py for future-proof detect() testing (e.g. agy)."""
+    """A minimal optional adapter matching forge/adapters/base.py, under a name no real adapter has, for detect() testing."""
     import shutil
 
     class StubAdapter:
@@ -131,7 +131,7 @@ def fake_optional_adapter(name, tool):
 
 
 def main():
-    agy_stub = fake_optional_adapter("agy", "agy")
+    toy_stub = fake_optional_adapter("toyharness", "toyharness")
 
     # 1. codex on PATH -> integrations.codex: true AND codex_harness: true
     fj, out = run_init_flow("codex-on-path", path_tools=("codex",))
@@ -152,8 +152,8 @@ def main():
           fj_disabled.get("integrations", {}).get("codex") is False and fj_disabled.get("codex_harness") is False,
           (fj_disabled.get("integrations"), fj_disabled.get("codex_harness")))
 
-    # 4. Future optional adapter (agy) on PATH -> integrations.agy: true, codex stays false
-    fj_agy, _ = run_init_flow("agy-on-path", path_tools=("agy",), extra_adapters=(agy_stub,))
+    # 4. The real agy adapter on PATH -> integrations.agy: true, codex stays false
+    fj_agy, _ = run_init_flow("agy-on-path", path_tools=("agy",))
     check("optional adapter (agy) on PATH: init writes integrations.agy: true",
           fj_agy.get("integrations", {}).get("agy") is True, fj_agy.get("integrations"))
     check("optional adapter (agy) on PATH without codex: codex and codex_harness stay false",
@@ -161,7 +161,7 @@ def main():
           (fj_agy.get("integrations"), fj_agy.get("codex_harness")))
 
     # 5. Both codex and agy on PATH -> both true + codex_harness true
-    fj_both, _ = run_init_flow("both-on-path", path_tools=("codex", "agy"), extra_adapters=(agy_stub,))
+    fj_both, _ = run_init_flow("both-on-path", path_tools=("codex", "agy"))
     check("both codex and agy on PATH: integrations.codex, integrations.agy, and codex_harness all true",
           fj_both.get("integrations", {}).get("codex") is True
           and fj_both.get("integrations", {}).get("agy") is True
@@ -169,12 +169,23 @@ def main():
           (fj_both.get("integrations"), fj_both.get("codex_harness")))
 
     # 6. Control: neither on PATH -> both false and codex_harness false
-    fj_none, _ = run_init_flow("neither-on-path", path_tools=(), extra_adapters=(agy_stub,))
+    fj_none, _ = run_init_flow("neither-on-path", path_tools=())
     check("control (neither on PATH): integrations.codex, integrations.agy, and codex_harness stay false",
           fj_none.get("integrations", {}).get("codex") is False
           and fj_none.get("integrations", {}).get("agy") is False
           and fj_none.get("codex_harness") is False,
           (fj_none.get("integrations"), fj_none.get("codex_harness")))
+
+    # 7. Extensibility: a stub optional adapter of another name on PATH is switched on too; off PATH it stays off (the real agy is not
+    # on this PATH and stays off beside it). Red with the stub named "agy" (as this test once did): the registry then held two adapters
+    # of that name and the real one was never exercised.
+    fj_stub, _ = run_init_flow("stub-on-path", path_tools=("toyharness",), extra_adapters=(toy_stub,))
+    check("stub optional adapter on PATH: integrations.toyharness is true, the real agy stays false",
+          fj_stub.get("integrations", {}).get("toyharness") is True and fj_stub.get("integrations", {}).get("agy") is False,
+          fj_stub.get("integrations"))
+    fj_stub_off, _ = run_init_flow("stub-off-path", path_tools=(), extra_adapters=(toy_stub,))
+    check("control: stub optional adapter off PATH stays false", fj_stub_off.get("integrations", {}).get("toyharness") is False,
+          fj_stub_off.get("integrations"))
 
     sandbox.cleanup(failed=bool(failures))
 

@@ -26,6 +26,7 @@ is read or written.
 import importlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -479,6 +480,283 @@ def test_capabilities_and_uninstall(agy):
               and "toy-u" not in json.loads(read(mcp_path)).get("mcpServers", {}), read(mcp_path))
 
 
+# --------------------------------------------------------------------------------------------- 9. Council of Part 7
+def _toy_shim(name, guard_body, hook_timeout=6):
+    """A toy checkout holding a copy of agy.py (its HOOK_TIMEOUT shortened) and a stand-in guard."""
+    root = os.path.join(TOY, name)
+    src = read(os.path.join(sandbox.FORGE, "forge", "adapters", "agy.py"))
+    assert "HOOK_TIMEOUT = 20" in src, "agy.py no longer says HOOK_TIMEOUT = 20"
+    shim = os.path.join(root, "forge", "adapters", "agy.py")
+    seed(shim, src.replace("HOOK_TIMEOUT = 20", "HOOK_TIMEOUT = %d" % hook_timeout))
+    seed(os.path.join(root, "hooks", "guard_tool_use.py"), guard_body)
+    return shim
+
+
+def _run_shim(shim, wall):
+    import time
+    t0 = time.time()
+    try:
+        r = subprocess.run([sys.executable, shim, "--guard-hook"], input=b"{}", capture_output=True, timeout=wall)
+    except subprocess.TimeoutExpired:
+        return None, time.time() - t0
+    try:
+        out = json.loads(r.stdout.decode("utf-8", "replace"))
+    except ValueError:
+        out = None
+    return (r.returncode, out), time.time() - t0
+
+
+def test_guard_shim_fails_closed(agy):
+    """SF1 of the Part 7 security council: agy 1.5.25 kills a hook at its `timeout` and then fails OPEN, so the shim must answer before
+    that; an exit-0 guard that prints a deny must not become an allow; and a crash before the guard runs must still be a deny.
+    Red before the fix, as the checks print them (HOOK_TIMEOUT cut to 6 s in the toy copy):
+      "shim: a guard that hangs is denied before the hook's own timeout -- None after 4.0 s" (the inner timeout equalled HOOK_TIMEOUT),
+      "shim: exit 0 with a deny decision on stdout is a deny, 'deny' -- (0, {'decision': 'allow'})" (and for block and permissionDecision),
+      "shim: stdin that cannot be read is a deny -- raised OSError('stdin closed')"."""
+    hang = _toy_shim("shim-hang", "import time\ntime.sleep(60)\n")
+    got, took = _run_shim(hang, 4.5)
+    check("shim: a guard that hangs is denied before the hook's own timeout -- %s after %.1f s" % (got, took),
+          got is not None and got[0] == 0 and isinstance(got[1], dict) and got[1].get("decision") == "deny", got)
+    cases = [
+        ("decision deny", '{"decision": "deny", "reason": "r1"}', "deny"),
+        ("decision block", '{"decision": "block", "reason": "r2"}', "deny"),
+        ("permissionDecision deny", '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny"}}', "deny"),
+        ("control: decision allow", '{"decision": "allow"}', "allow"),
+        ("control: permissionDecision allow", '{"hookSpecificOutput": {"permissionDecision": "allow"}}', "allow"),
+        ("control: empty stdout", "", "allow"),
+    ]
+    for n, (label, printed, want) in enumerate(cases):
+        shim = _toy_shim("shim-exit0-%d" % n, "import sys\nsys.stdout.write(%r)\n" % printed)
+        got, took = _run_shim(shim, 30)
+        check("shim: exit 0 with %s is a %s, %r -- %s" % (label, want, want, got),
+              got is not None and got[0] == 0 and isinstance(got[1], dict) and got[1].get("decision") == want, got)
+
+    import contextlib
+    import io
+
+    class NoStdin(object):
+        @property
+        def buffer(self):
+            raise OSError("stdin closed")
+
+    class Interrupt(object):
+        @property
+        def buffer(self):
+            raise KeyboardInterrupt()
+
+    for label, fake in (("stdin that cannot be read", NoStdin()), ("an interrupt while reading", Interrupt())):
+        saved, out = sys.stdin, io.StringIO()
+        sys.stdin = fake
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = agy.run_guard_hook()
+        except BaseException as e:  # a crash is a red check
+            rc = "raised %r" % (e,)
+        finally:
+            sys.stdin = saved
+        try:
+            decision = json.loads(out.getvalue()).get("decision")
+        except ValueError:
+            decision = None
+        check("shim: %s is a deny -- %s %r" % (label, rc, out.getvalue()[:80]), rc == 0 and decision == "deny", (rc, out.getvalue()))
+    saved, out, real_isfile = sys.stdin, io.StringIO(), os.path.isfile
+    sys.stdin = io.TextIOWrapper(io.BytesIO(b"{}"))
+
+    def boom(p):
+        raise OSError("isfile broke")
+    os.path.isfile = boom
+    try:
+        with contextlib.redirect_stdout(out):
+            rc = agy.run_guard_hook()
+    except BaseException as e:
+        rc = "raised %r" % (e,)
+    finally:
+        os.path.isfile = real_isfile
+        sys.stdin = saved
+    check("shim: a crash of os.path.isfile is a deny -- %s" % rc, rc == 0 and '"deny"' in out.getvalue(), (rc, out.getvalue()))
+
+
+def test_mcp_bak_and_secret_rules(agy):
+    """SF2 and SF4 of the Part 7 security council. Red before the fix:
+      "mcp: an update leaves no .bak of a file that holds resolved secrets -- ['mcp_config.json.bak']",
+      "mcp (off): a stale .bak holding a secret is removed -- still there",
+      "deny rules name .mcp.json, .codex/config.toml, .agents/mcp_config.json and the global mcp_config.json -- missing [...]"."""
+    proj = os.path.join(TOY, "proj-bak")
+    git_repo(proj)
+    registry = {"toy-a": {"command": "node", "args": ["a.js"], "env": {"TOKEN": "${ENV_SECRET}"}}}
+    prof = {"project": "proj-bak", "project_path": proj, "servers": ["toy-a"]}
+    mcp_path = os.path.join(proj, ".agents", "mcp_config.json")
+
+    def project(secret, errors=None):
+        return adapters.base.Project(lib.Ctx(True, None, True), "proj-bak", os.path.join(lib.PROJECTS, "proj-bak.claude.json"),
+                                     prof, ["toy-a"], registry, {"ENV_SECRET": secret}, errors if errors is not None else [])
+    set_forge_json(agy_on=True)
+    agy.sync_project(project("first-secret-value"))
+    agy.sync_project(project("second-secret-value"))
+    baks = [n for n in os.listdir(os.path.dirname(mcp_path)) if n.endswith(".bak")]
+    check("mcp: an update leaves no .bak of a file that holds resolved secrets -- %s" % baks, not baks, baks)
+    check("mcp: the update itself landed", "second-secret-value" in read(mcp_path), read(mcp_path))
+    seed(mcp_path + ".bak", '{"mcpServers": {"toy-a": {"env": {"TOKEN": "left-over-secret"}}}}\n')
+    set_forge_json(agy_on=False)
+    agy.off_project(adapters.base.Project(lib.Ctx(True, None, True), "proj-bak", os.path.join(lib.PROJECTS, "proj-bak.claude.json"),
+                                          prof, ["toy-a"], registry, {}, []))
+    check("mcp (off): a stale .bak holding a secret is removed -- %s" % ("still there" if os.path.exists(mcp_path + ".bak") else "gone"),
+          not os.path.exists(mcp_path + ".bak"), os.listdir(os.path.dirname(mcp_path)))
+
+    rules = agy.secret_deny_rules(root="/srv/toy/forge", home="/srv/toy", windows=False)
+    win = agy.secret_deny_rules(root="C:\\src\\toy\\forge", home="C:\\src\\toy", windows=True)
+    need = ["read_file(.mcp.json)", "read_file(.codex/config.toml)", "read_file(.agents/mcp_config.json)",
+            "read_file(/srv/toy/.gemini/config/mcp_config.json)"]
+    check("deny rules name .mcp.json, .codex/config.toml, .agents/mcp_config.json and the global mcp_config.json -- missing %s"
+          % [r for r in need if r not in rules], all(r in rules for r in need), rules)
+    check("deny rules (Windows): the global mcp_config.json keeps its drive letter",
+          "read_file(C:/src/toy/.gemini/config/mcp_config.json)" in win and "read_file(.agents/mcp_config.json)" in win, win)
+    check("deny rules: still no glob", all("*" not in r for r in rules + win), rules)
+
+
+def test_realpath_and_uninstall_deny(agy):
+    """SF3 of the Part 7 security council. Red before the fix:
+      "_realpath_safe refuses a junction at .agents -- True" (the check asked only os.path.islink, which a junction fails) and
+      "uninstall: a deny rule forge recorded and no longer renders is removed -- still there"."""
+    proj = os.path.join(TOY, "proj-junction")
+    os.makedirs(os.path.join(proj, ".agents"), exist_ok=True)
+    mcp_path = os.path.join(proj, ".agents", "mcp_config.json")
+    check("_realpath_safe control: a plain .agents folder is safe", agy._realpath_safe(proj, mcp_path), proj)
+    had = hasattr(os.path, "isjunction")
+    saved = getattr(os.path, "isjunction", None)
+    agents_dir = os.path.join(proj, ".agents")
+    os.path.isjunction = lambda p: os.path.normcase(os.path.normpath(p)) == os.path.normcase(os.path.normpath(agents_dir))
+    try:
+        check("_realpath_safe refuses a junction at .agents -- %s" % agy._realpath_safe(proj, mcp_path),
+              not agy._realpath_safe(proj, mcp_path), proj)
+    finally:
+        if had:
+            os.path.isjunction = saved
+        else:
+            del os.path.isjunction
+
+    settings_path = os.path.join(HOME, ".gemini", "antigravity-cli", "settings.json")
+    user_rule = "read_file(/custom/user/other)"
+    seed(settings_path, json.dumps({"permissions": {"deny": [user_rule]}}, indent=2) + "\n")
+    real_rules = agy.secret_deny_rules
+    agy.secret_deny_rules = lambda *a, **k: ["read_file(/old/rendered/rule)"]
+    try:
+        set_forge_json(agy_on=True)
+        agy.sync_deny(lib.Ctx(True, None, True))
+    finally:
+        agy.secret_deny_rules = real_rules
+    check("uninstall setup: the old rule is in settings.json", "read_file(/old/rendered/rule)" in read(settings_path), read(settings_path))
+    set_forge_json(agy_on=False)
+    scope = type("Scope", (), {"has": lambda self, *what: "agy" in what or "whole" in what, "ppaths": []})()
+    run = uninstall.Run(apply=True)
+    agy.uninstall(run, scope)
+    run.commit()
+    left = json.loads(read(settings_path)).get("permissions", {}).get("deny", [])
+    check("uninstall: a deny rule forge recorded and no longer renders is removed -- %s" % ("still there" if "read_file(/old/rendered/rule)" in left else "gone"),
+          "read_file(/old/rendered/rule)" not in left and user_rule in left, left)
+
+
+def test_uninstall_keeps_edited_entries(agy):
+    """B2 of the Part 7 correctness council: the claims step of `forge uninstall --integration agy` leaves an edited hooks.json entry and an
+    edited MCP server ('was edited, left in place'); the by-construction step then removed both. Red before the fix:
+      "uninstall: an edited forge-guard survives --integration agy -- gone", "uninstall: an edited MCP server survives -- gone"."""
+    gem = os.path.join(HOME, ".gemini")
+    if os.path.isdir(gem):
+        shutil.rmtree(gem)
+    if os.path.isdir(lib.STATE):
+        for name in os.listdir(lib.STATE):
+            if name != "sync.lock":
+                p = os.path.join(lib.STATE, name)
+                shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+    proj = os.path.join(TOY, "proj-edit")
+    git_repo(proj)
+    seed(os.path.join(lib.PROJECTS, "proj-edit.claude.json"),
+         json.dumps({"project": "proj-edit", "project_path": proj, "servers": ["toy-e"]}) + "\n")
+    registry = {"toy-e": {"command": "node", "args": ["e.js"]}, "toy-f": {"command": "node", "args": ["f.js"]}}
+    set_forge_json(agy_on=True)
+    agy.sync_user(lib.Ctx(True, None, True))
+    agy.sync_project(adapters.base.Project(lib.Ctx(True, None, True), "proj-edit", os.path.join(lib.PROJECTS, "proj-edit.claude.json"),
+                                           {"project": "proj-edit", "project_path": proj, "servers": ["toy-e", "toy-f"]},
+                                           ["toy-e", "toy-f"], registry, {}, []))
+    hp = os.path.join(HOME, ".gemini", "config", "hooks.json")
+    hdoc = json.loads(read(hp))
+    hdoc["forge-guard"]["PreToolUse"][0]["hooks"][0]["timeout"] = 99
+    seed(hp, json.dumps(hdoc, indent=2) + "\n")
+    mp = os.path.join(proj, ".agents", "mcp_config.json")
+    mdoc = json.loads(read(mp))
+    mdoc["mcpServers"]["toy-e"]["args"] = ["mine.js"]
+    seed(mp, json.dumps(mdoc, indent=2) + "\n")
+    set_forge_json(agy_on=False)
+    import argparse
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = uninstall.main(argparse.Namespace(integration="agy", project=None, apply=True))
+    out = buf.getvalue()
+    after_h = json.loads(read(hp)) if os.path.exists(hp) else {}
+    after_m = json.loads(read(mp)) if os.path.exists(mp) else {}
+    check("uninstall: an edited forge-guard survives --integration agy -- %s" % ("kept" if "forge-guard" in after_h else "gone"),
+          after_h.get("forge-guard", {}).get("PreToolUse", [{}])[0].get("hooks", [{}])[0].get("timeout") == 99, out)
+    check("uninstall: the hooks.json edit is named on a '!' line", "forge-guard" in out and "was edited, left in place" in out, out)
+    check("uninstall: an edited MCP server survives -- %s" % ("kept" if "toy-e" in after_m.get("mcpServers", {}) else "gone"),
+          after_m.get("mcpServers", {}).get("toy-e", {}).get("args") == ["mine.js"], out)
+    check("uninstall: the unedited MCP server went", "toy-f" not in after_m.get("mcpServers", {}), after_m)
+    os.remove(os.path.join(lib.PROJECTS, "proj-edit.claude.json"))
+
+
+def test_agy_only_skills_and_gap_row(agy):
+    """SF1 of the Part 7 correctness council: with agy on and codex off nothing linked `<project>/.agents/skills/`, the folder agy reads.
+    Red before the fix: "agy only: the project's own skill is linked into .agents/skills -- []" (WSL, symlinks), and
+    "doctor: agy.doctor_rows() registers 'agy skill gaps'"."""
+    probe = os.path.join(TOY, "symlink-probe")
+    can_link = True
+    try:
+        os.symlink(TOY, probe, target_is_directory=True)
+        os.unlink(probe)
+    except OSError:
+        can_link = False
+    proj = os.path.join(TOY, "proj-skills")
+    git_repo(proj)
+    seed(os.path.join(proj, ".claude", "skills", "own-skill", "SKILL.md"), "---\nname: own-skill\ndescription: x\n---\nbody\n")
+    prof = {"project": "proj-skills", "project_path": proj, "servers": []}
+    set_forge_json(agy_on=True)
+
+    def project():
+        return adapters.base.Project(lib.Ctx(True, None, True), "proj-skills", os.path.join(lib.PROJECTS, "proj-skills.claude.json"),
+                                     prof, [], {}, {}, [])
+    if can_link:
+        lines = agy.sync_project(project())
+        links = sorted(os.listdir(os.path.join(proj, ".agents", "skills"))) if os.path.isdir(os.path.join(proj, ".agents", "skills")) else []
+        check("agy only: the project's own skill is linked into .agents/skills -- %s" % links, links == ["own-skill"], lines)
+        # Both on: Codex's own step links, agy adds no second line.
+        set_forge_json(agy_on=True, **{})
+        doc = json.load(open(lib.SETTINGS))
+        doc["integrations"]["codex"] = True
+        with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(doc, fh)
+        lib.settings.cache_clear()
+        lines = agy.sync_project(project())
+        check("agy with codex on: agy does not link a second time", not any("project skills" in l for l in lines), lines)
+    else:
+        print("NOT RUN, NOT ARMED: agy only project skills: this system refuses symbolic links")
+
+    rows = {name: fn for name, fn, _ in agy.doctor_rows()}
+    check("doctor: agy.doctor_rows() registers 'agy skill gaps'", "agy skill gaps" in rows, list(rows))
+    if "agy skill gaps" in rows:
+        set_forge_json(agy_on=False)
+        r = rows["agy skill gaps"]()
+        check("doctor (off): agy skill gaps SKIP, not armed", r.level == "SKIP" and "NOT RUN, NOT ARMED" in r.detail, r)
+        set_forge_json(agy_on=True)
+        r = rows["agy skill gaps"]()
+        check("doctor (on, no gap): agy skill gaps PASS", r.level == "PASS", r)
+        set_forge_json(agy_on=True, skill_keep={"common_skills": ["toy-common"], "common_opt_out": {"p.claude.json": ["toy-common"]},
+                                                "common_exclude": []})
+        r = rows["agy skill gaps"]()
+        check("doctor (on, common_opt_out on a common skill): agy skill gaps SKIP naming the file",
+              r.level == "SKIP" and "p.claude.json" in r.detail and "NOT RUN, NOT ARMED" in r.detail, r)
+
+
 def main():
     agy = test_registry_and_detect()
     if agy is not None:
@@ -489,6 +767,11 @@ def main():
         test_native_deny(agy)
         test_doctor_rows(agy)
         test_capabilities_and_uninstall(agy)
+        test_guard_shim_fails_closed(agy)
+        test_mcp_bak_and_secret_rules(agy)
+        test_realpath_and_uninstall_deny(agy)
+        test_uninstall_keeps_edited_entries(agy)
+        test_agy_only_skills_and_gap_row(agy)
     sandbox.cleanup(failed=bool(failures))
 
 

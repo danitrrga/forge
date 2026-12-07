@@ -41,7 +41,8 @@ CAPABILITIES = {
     "skills": (
         "global ~/.gemini/config/skills.json with include_only from common_skills "
         "(common_opt_out and common_exclude do not apply to Antigravity; "
-        "agy-symlinks unproven on Windows without Developer Mode, junctions ignored)"
+        "agy-symlinks unproven on Windows without Developer Mode, junctions ignored; "
+        "a project's own skills and extras are linked into <project>/.agents/skills when Codex is off)"
     ),
     "mcp": (
         "per-project .agents/mcp_config.json "
@@ -52,7 +53,8 @@ CAPABILITIES = {
         "(PreToolUse guard hook via --guard-hook shim; doctor smoke-tests rendered hook command)"
     ),
     "deny": (
-        "global ~/.gemini/antigravity-cli/settings.json permissions.deny read_file(<path>) "
+        "global ~/.gemini/antigravity-cli/settings.json permissions.deny read_file(<path>), including the MCP configs "
+        "(.mcp.json, .codex/config.toml, .agents/mcp_config.json, ~/.gemini/config/mcp_config.json) "
         "(blocks read_file and write_file, not run_command; PreToolUse guard hook covers run_command)"
     ),
     "instructions": (
@@ -315,6 +317,12 @@ def secret_deny_rules(root=None, home=None, windows=None):
         home_norm + "/.hindsight/coding-agent.json",
         home_norm + "/.hindsight/control.token",
         home_norm + "/.hindsight/profiles/coding-agent.env",
+        # The plaintext MCP configs agy reads: the global one, and (workspace-relative, as agy resolves them against the
+        # workspace it runs in) the project's own, `.mcp.json` and `.codex/config.toml`.
+        home_norm + "/.gemini/config/mcp_config.json",
+        ".mcp.json",
+        ".codex/config.toml",
+        ".agents/mcp_config.json",
     ]
     for rule in hooks.secret_deny(checkout, windows=win):
         if not (rule.startswith("Read(") and rule.endswith(")")):
@@ -478,9 +486,9 @@ def _resolve_agy_server(name, regdef, secrets, errors):
 
 def _realpath_safe(ppath, path):
     """True when neither `.agents` nor `mcp_config.json` is a symlink/junction resolving outside `ppath`."""
-    from forge import sysutil
+    from forge import skills, sysutil
     agents_dir = os.path.join(ppath, ".agents")
-    if os.path.islink(agents_dir) or os.path.islink(path):
+    if skills._is_link_or_junction(agents_dir) or skills._is_link_or_junction(path):
         return False
     want = os.path.join(os.path.realpath(ppath), ".agents", "mcp_config.json")
     where = os.path.realpath(path)
@@ -553,7 +561,9 @@ def write_project_mcp(ctx, prof, sel, registry, secrets, errors):
     loose = [os.path.basename(p) for p in mcp.loose_files((path, path + ".bak"))]
     msg = "   agy mcp -> %s (%d server(s))%s" % (short, written_count, gi_line)
     if ctx.apply and (changed or loose):
-        lib.write_json(path, new_doc, mode=0o600, backup=True, newline=True)
+        # No .bak: the file holds resolved secrets, and a copy of it beside it would outlive the file (the guard and the
+        # deny rules protect this name, not a `.bak` of it, and `agy off` would leave it behind).
+        lib.write_json(path, new_doc, mode=0o600, backup=False, newline=True)
     if ctx.apply:
         owned.record(path, claims, True, part="agy")
     if ctx.apply and (changed or loose):
@@ -577,14 +587,21 @@ def drop_project_mcp(ctx, prof, registry):
     short = lib.short(path)
     if not _realpath_safe(ppath, path):
         return "   ! agy mcp -> %s NOT changed: it resolves to %s" % (short, lib.short(os.path.realpath(path)))
+    bak = path + ".bak"
+    bak_gone = ""
+    if os.path.isfile(bak) and not os.path.islink(bak):
+        # A copy of this file from an earlier forge, secrets included: it goes with agy.
+        if ctx.apply:
+            lib.unlink(bak)
+        bak_gone = "; %s stale .bak" % ("removed" if ctx.apply else "would remove")
     doc = lib.read_owned(path)
     existing_ms = doc.get("mcpServers")
     if not isinstance(existing_ms, dict):
-        return None
+        return "   agy mcp -> %s (%s)" % (short, bak_gone[2:]) if bak_gone else None
     managed = set(registry) | _claimed_mcp_keys(path)
     kept_ms = {k: v for k, v in existing_ms.items() if k not in managed}
     if len(kept_ms) == len(existing_ms):
-        return None
+        return "   agy mcp -> %s (%s)" % (short, bak_gone[2:]) if bak_gone else None
     removed = len(existing_ms) - len(kept_ms)
     new_doc = dict(doc)
     if kept_ms:
@@ -597,13 +614,13 @@ def drop_project_mcp(ctx, prof, registry):
         else:
             lib.unlink(path)
         owned.record(path, [], True, part="agy")
-    return "   agy mcp -> %s (%s %d forge server(s))" % (short, "removed" if ctx.apply else "would remove", removed)
+    return "   agy mcp -> %s (%s %d forge server(s)%s)" % (short, "removed" if ctx.apply else "would remove", removed, bak_gone)
 
 
 # -------------------------------------------------------------------------------------- 5. Adapter hooks
 
 def sync_project(p):
-    from forge import lib, sync
+    from forge import lib, skills, sync
     if p.errors:
         return []
     out = []
@@ -616,6 +633,14 @@ def sync_project(p):
         out.append(line)
     p.errors.extend(srv_errors)
     out += ["   ! " + e for e in srv_errors]
+    if not lib.on("codex"):
+        # agy reads <project>/.agents/skills like Codex does; Codex's own step links them when it is on.
+        try:
+            ms = skills.mirror_for_codex(p.ctx, p.prof)
+        except lib.Unreadable as e:
+            ms = sync._unreadable(e, "nothing linked under .agents/skills")
+        if ms:
+            out.append(ms)
     return out
 
 
@@ -741,12 +766,30 @@ def deny_row():
     return lib.Result("PASS", "agy deny", "all %d native read_file deny rules present in %s" % (len(expected), short))
 
 
+def skill_gaps_row():
+    """The `agy skill gaps` doctor row: projects whose `common_opt_out` (on a common skill) or `common_exclude` cannot be enforced in
+    Antigravity, which has no per-project hiding of a global skill (skills.skill_trim_gaps)."""
+    from forge import lib, skills
+    if not lib.on("agy"):
+        return lib.Result("SKIP", "agy skill gaps", lib.NOT_ARMED + "agy is off in config/forge.json")
+    gaps = skills.skill_trim_gaps()
+    parts = []
+    if gaps["common_opt_out"]:
+        parts.append("common_opt_out: " + ", ".join("%s (%s)" % (fn, ", ".join(ns)) for fn, ns in gaps["common_opt_out"].items()))
+    if gaps["common_exclude"]:
+        parts.append("common_exclude: " + ", ".join(gaps["common_exclude"]))
+    if parts:
+        return lib.Result("SKIP", "agy skill gaps", "%s%s -- %s" % (lib.NOT_ARMED, CAPABILITIES["skills"], "; ".join(parts)))
+    return lib.Result("PASS", "agy skill gaps", "no project uses common_opt_out (on common_skills) or common_exclude")
+
+
 def doctor_rows():
     from forge import framework
     return [
         ("agy hooks", hooks_row, "forge sync --apply --all"),
         ("agy deny", deny_row, "forge sync --apply --all"),
         ("agy fwx", framework.agy_row, "forge sync --apply --all"),
+        ("agy skill gaps", skill_gaps_row, ""),
     ]
 
 
@@ -755,7 +798,7 @@ def doctor_rows():
 def uninstall(run, scope):
     """Take out forge's by-construction Antigravity items in `scope`: skills.json entry, hooks.json entry,
     settings.json deny rules, per-project .agents/mcp_config.json registry keys, and framework fwx entries."""
-    from forge import framework, lib, mcp
+    from forge import framework, lib, mcp, owned
     n = 0
     if scope.has("whole", "agy"):
         # 1. skills.json
@@ -783,7 +826,7 @@ def uninstall(run, scope):
         except lib.Unreadable as e:
             run.fail("%s could not be read (%s)" % (lib.short(hp), e.reason))
             hdoc = None
-        if isinstance(hdoc, dict) and HOOK_NAME in hdoc:
+        if isinstance(hdoc, dict) and HOOK_NAME in hdoc and not framework.agy_claim_edited(hp, "agy", [HOOK_NAME], hdoc):
             del hdoc[HOOK_NAME]
             run.say("   %s -> %s %s" % (lib.short(hp), run.verb("remove"), HOOK_NAME))
             n += 1
@@ -796,7 +839,10 @@ def uninstall(run, scope):
             run.fail("%s could not be read (%s)" % (lib.short(dp), e.reason))
             ddoc = None
         if isinstance(ddoc, dict) and isinstance(ddoc.get("permissions"), dict) and isinstance(ddoc["permissions"].get("deny"), list):
-            ours = set(secret_deny_rules())
+            prev_claims, _ = owned.previous(dp, part="agy")
+            ours = set(secret_deny_rules()) | {
+                c["at"][2] for c in prev_claims
+                if c["kind"] == "item" and len(c["at"]) == 3 and c["at"][:2] == ["permissions", "deny"]}
             before = ddoc["permissions"]["deny"]
             kept = [r for r in before if r not in ours]
             if len(kept) != len(before):
@@ -827,7 +873,9 @@ def uninstall(run, scope):
                 continue
             if isinstance(mdoc, dict) and isinstance(mdoc.get("mcpServers"), dict):
                 managed = reg_keys | _claimed_mcp_keys(mp)
-                gone = [k for k in list(mdoc["mcpServers"]) if k in managed]
+                # A server the claims step named "was edited, left in place" is the user's now.
+                gone = [k for k in list(mdoc["mcpServers"]) if k in managed
+                        and not framework.agy_claim_edited(mp, "agy", ["mcpServers", k], mdoc)]
                 for k in gone:
                     del mdoc["mcpServers"][k]
                 if gone:
@@ -840,43 +888,80 @@ def uninstall(run, scope):
 
 # -------------------------------------------------------------------------------------- 8. --guard-hook CLI shim
 
-def run_guard_hook():
-    """Wrap `hooks/guard_tool_use.py` for `agy 1.5.25` PreToolUse hooks:
-    agy 1.5.25 fails OPEN on non-zero exit codes, so a deny MUST exit 0 with `{"decision": "deny", "reason": ...}`
-    on stdout, and an allow MUST exit 0 with `{"decision": "allow"}` on stdout."""
+def _denial(parsed):
+    """The reason when a guard's JSON answer is a deny (`decision` deny or block, or Claude's
+    `hookSpecificOutput.permissionDecision` deny), else None."""
+    if not isinstance(parsed, dict):
+        return None
+    decision = parsed.get("decision")
+    if isinstance(decision, str) and decision.lower() in ("deny", "block"):
+        return str(parsed.get("reason") or "forge guard denied the call")
+    out = parsed.get("hookSpecificOutput")
+    if isinstance(out, dict) and str(out.get("permissionDecision", "")).lower() == "deny":
+        return str(out.get("permissionDecisionReason") or parsed.get("reason") or "forge guard denied the call")
+    return None
+
+
+def _say(decision, reason=None):
+    body = {"decision": decision}
+    if reason is not None:
+        body["reason"] = reason
+    sys.stdout.write(json.dumps(body) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+def _guard_hook_core():
     raw = sys.stdin.buffer.read()
     guard = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                          "hooks", "guard_tool_use.py")
     if not os.path.isfile(guard):
-        sys.stdout.write(json.dumps({"decision": "deny", "reason": "forge guard missing: %s" % guard}) + "\n")
-        sys.stdout.flush()
-        return 0
+        return _say("deny", "forge guard missing: %s" % guard)
+    # Shorter than the hook's own timeout: agy 1.5.25 kills a hook at HOOK_TIMEOUT and then lets the call through.
+    inner = max(1, HOOK_TIMEOUT - 5)
     try:
-        r = subprocess.run([sys.executable, guard], input=raw, capture_output=True, timeout=HOOK_TIMEOUT)
+        r = subprocess.run([sys.executable, guard], input=raw, capture_output=True, timeout=inner)
     except Exception as e:
-        sys.stdout.write(json.dumps({"decision": "deny", "reason": "forge guard failed to run: %s" % e}) + "\n")
-        sys.stdout.flush()
-        return 0
-    if r.returncode == 0:
-        sys.stdout.write(json.dumps({"decision": "allow"}) + "\n")
-        sys.stdout.flush()
-        return 0
+        return _say("deny", "forge guard failed to run: %s" % e)
     out_text = r.stdout.decode("utf-8", "replace").strip()
     try:
         parsed = json.loads(out_text)
     except ValueError:
         parsed = None
+    if r.returncode == 0:
+        reason = _denial(parsed)
+        return _say("deny", reason) if reason is not None else _say("allow")
     if isinstance(parsed, dict) and parsed.get("decision") == "deny":
         sys.stdout.write(json.dumps(parsed) + "\n")
-    else:
-        reason = r.stderr.decode("utf-8", "replace").strip() or ("forge guard blocked call (exit %d)" % r.returncode)
-        sys.stdout.write(json.dumps({"decision": "deny", "reason": reason}) + "\n")
-    sys.stdout.flush()
-    return 0
+        sys.stdout.flush()
+        return 0
+    reason = r.stderr.decode("utf-8", "replace").strip() or ("forge guard blocked call (exit %d)" % r.returncode)
+    return _say("deny", reason)
+
+
+def run_guard_hook():
+    """Wrap `hooks/guard_tool_use.py` for `agy 1.5.25` PreToolUse hooks. agy fails OPEN on any non-zero exit and when it
+    kills a slow hook, so this always exits 0: `{"decision": "allow"}` only when the guard exited 0 and denied nothing, and
+    `{"decision": "deny", "reason": ...}` for a guard deny, a guard that hangs or crashes, and any failure of this shim itself."""
+    try:
+        return _guard_hook_core()
+    except BaseException as e:  # fail closed: a crash before or around the guard is a deny, never an allow
+        try:
+            return _say("deny", "forge guard shim crashed: %s: %s" % (type(e).__name__, e))
+        except BaseException:
+            return 0
+
+
+def _crash_hook(*_args):
+    try:
+        _say("deny", "forge guard shim crashed")
+    finally:
+        os._exit(0)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--guard-hook"]:
+        sys.excepthook = _crash_hook
         sys.exit(run_guard_hook())
     sys.stderr.write("usage: agy.py --guard-hook\n")
     sys.exit(2)

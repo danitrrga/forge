@@ -170,12 +170,20 @@ def test_hooks():
             h = set_forge_json(codex=True, harness=True, user_hooks=[toy_row],
                                integrations={"codex": True, "hindsight": False, "consent": False})
             ps_cmd = h.codex_hook_fields(h._expand(toy_row["command"]))["commandWindows"]
-            r = subprocess.run([ps, "-NoProfile", "-Command", ps_cmd],
-                               capture_output=True, text=True, timeout=20,
-                               env=dict(os.environ, foo="SHOULD_NOT_EXPAND"))
-            check("hooks (B1 live PowerShell): commandWindows runs cleanly with spaces, $foo, and apostrophe (rc=0)",
-                  r.returncode == 0 and r.stdout.strip() == "PS_OK:--flag",
-                  (r.returncode, ps_cmd, r.stdout, r.stderr))
+            # CI run 47716783923 (windows-latest): "subprocess.TimeoutExpired: Command '[...powershell.EXE', '-NoProfile', '-Command', ..." at timeout=20:
+            # a cold runner starts PowerShell slowly and an inherited stdin can keep it waiting. stdin is closed and the cap is 120 s; a
+            # timeout is NOT RUN (the probe never ran), not a traceback and not a PASS.
+            try:
+                r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", ps_cmd], stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, timeout=120,
+                                   env=dict(os.environ, foo="SHOULD_NOT_EXPAND"))
+            except subprocess.TimeoutExpired:
+                r = None
+                print("NOT RUN, NOT ARMED: hooks (B1 live PowerShell): PowerShell did not answer in 120 s")
+            if r is not None:
+                check("hooks (B1 live PowerShell): commandWindows runs cleanly with spaces, $foo, and apostrophe (rc=0)",
+                      r.returncode == 0 and r.stdout.strip() == "PS_OK:--flag",
+                      (r.returncode, ps_cmd, r.stdout, r.stderr))
 
         # Full disk round-trip via write_codex_hooks on this host OS
         lib.ROOT = spaced_root
@@ -456,6 +464,17 @@ def test_deny_rules():
           and '"credentials\\\\secrets.json"' in win_rules,
           win_rules[:900])
 
+    # Council of Part 7 (Seat 2 SF3 + Seat 1 SF4): the agy MCP config files and Hindsight's concrete secret files are forbidden
+    # by name. Red before the fix: "deny rules (council SF3/SF4): concrete secret files named: missing ['.agents/mcp_config.json',
+    # '~/.gemini/config/mcp_config.json', '~/.hindsight/coding-agent.json', '~/.hindsight/control.token',
+    # '~/.hindsight/profiles/coding-agent.env']" (only the glob-stripped parent `~/.hindsight` was named, which `cat <file>` does not match).
+    CONCRETE = [".agents/mcp_config.json", "~/.gemini/config/mcp_config.json", "~/.hindsight/coding-agent.json",
+                "~/.hindsight/control.token", "~/.hindsight/profiles/coding-agent.env"]
+    got_paths = codex._secret_rule_paths(root="/srv/toy/forge", windows=False)
+    check("deny rules (council SF3/SF4): concrete secret files named: missing %s" % [x for x in CONCRETE if x not in got_paths],
+          all(x in got_paths for x in CONCRETE), got_paths)
+    check("deny rules (council SF3/SF4): .mcp.json and .codex/config.toml are named too", all(x in got_paths for x in (".mcp.json", ".codex/config.toml")), got_paths)
+
     # SF3c: live offline verification with `codex execpolicy check` when a runnable codex is on PATH
     codex_bin = shutil.which("codex")
     if codex_bin:
@@ -468,6 +487,11 @@ def test_deny_rules():
                                    capture_output=True, text=True, timeout=20)
             r_rel = subprocess.run([codex_bin, "execpolicy", "check", "--pretty", "--rules", probe_rules, "--", "cat", "credentials/secrets.json"],
                                    capture_output=True, text=True, timeout=20)
+            for concrete in CONCRETE:
+                r_c = subprocess.run([codex_bin, "execpolicy", "check", "--pretty", "--rules", probe_rules, "--", "cat", concrete],
+                                     capture_output=True, text=True, timeout=20)
+                check("deny rules (council SF3/SF4 codex execpolicy): cat %s is forbidden" % concrete,
+                      r_c.returncode == 0 and '"forbidden"' in r_c.stdout, (r_c.returncode, r_c.stdout, r_c.stderr))
             check("deny rules (SF3 codex execpolicy): cat ~/.npmrc and cat credentials/secrets.json evaluate as forbidden",
                   r_npm.returncode == 0 and '"forbidden"' in r_npm.stdout
                   and r_rel.returncode == 0 and '"forbidden"' in r_rel.stdout,
