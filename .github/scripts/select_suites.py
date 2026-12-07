@@ -47,12 +47,15 @@ ROWS = (
     ("forge/sysutil.py", True, True, "read by the fwx suite"),
     ("forge/publish.py", True, True, "read by the fwx suite"),
     ("publish/engine.gitignore", True, True, "read by the fwx suite"),
-    # The engine suite reads one folder of the plugin: README.md shows plugins/fwx/docs/workflow-tree.svg, which tests/test_publish.py pins by
+    # The engine suite reads docs/ of the plugin: README.md shows plugins/fwx/docs/workflow-tree.svg, which tests/test_publish.py pins by
     # hash and tests/test_readme.py looks for (a copy of the tree without plugins/fwx fails exactly those two, measured). Every other test
-    # builds a toy plugin (tests/test_test_group.py).
+    # builds a toy plugin (tests/test_test_group.py), except the three folders below.
     ("plugins/fwx/docs/*", True, True, "an image of the README, pinned by the engine suite"),
-    # tests/test_review_gate.py and tests/test_tags_catalogue.py import fwx.core's tags, record, globs and trusted, so a change to the gate's rules runs both.
-    ("plugins/fwx/lib/fwx/core/*", True, True, "the gate's rules, imported by engine tests"),
+    # The engine suite runs the plugin's code and reads its data: tests/test_review_gate.py and tests/test_tags_catalogue.py import fwx.core,
+    # tests/test_framework_tags_row.py runs the real bin/fwx (so every module of lib/ it loads), tests/test_new*.py copy data/tags.default.json.
+    ("plugins/fwx/lib/*", True, True, "the plugin's code, run or imported by engine tests"),
+    ("plugins/fwx/bin/*", True, True, "the plugin's command line, run by engine tests"),
+    ("plugins/fwx/data/*", True, True, "the plugin's data, copied or read by engine tests"),
     ("plugins/fwx/*", True, False, "the fwx plugin"),
     ("forge/*", False, True, "engine code the fwx suite does not read"),
     ("tests/*", False, True, "engine tests"),

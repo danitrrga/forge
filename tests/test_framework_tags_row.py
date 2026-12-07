@@ -79,7 +79,7 @@ def case_abc(w):
     looked[0] += 1
     r, _ = row(w, "demo")
     if not r or not r.startswith("PASS") or "fwx's default catalogue" not in r or "looked at 1 project(s)" not in r \
-            or "%d tag(s)" % len(default["tags"]) not in r or "protected_paths glob(s)" not in r:
+            or "%d tag(s)" % len(default["tags"]) not in r or "protected_paths glob(s) in forge's project file" not in r:
         bad.append("a: want a PASS naming fwx's default catalogue, its tag count and the protected_paths globs: %s"
                    % (r or "no `framework tags` row in forge doctor demo"))
     git(p, "checkout", "-q", "HEAD~1", "--", ".github/tags.json")
@@ -94,9 +94,19 @@ def case_abc(w):
     git(p, "commit", "-q", "-am", "broken floor")
     looked[0] += 1
     r, _ = row(w, "demo")
-    if not r or not r.startswith("FAIL") or "area:docs.floor" not in r or "huge" not in r or ".github" not in r or "fix:" not in r:
+    if not r or not r.startswith("FAIL") or "area:docs.floor" not in r or "huge" not in r or ".github" not in r or "edit and commit" not in r or " on master" not in r:
         bad.append("c: want a FAIL naming the field, the value and the file to edit: %s"
                    % (r or "no `framework tags` row in forge doctor demo (a planted catalogue with floor huge does not FAIL)"))
+    # g: bytes that are no UTF-8 crash fwx: any exit that is not a named not-run cause is a FAIL, never a SKIP (rule 4)
+    with open(own, "wb") as fh:
+        fh.write(b"ÿ")
+    git(p, "commit", "-q", "-am", "binary catalogue")
+    looked[0] += 1
+    r, _ = row(w, "demo")
+    if not r or not r.startswith("FAIL") or "demo" not in r:
+        bad.append("g: a catalogue fwx crashes on: want a FAIL naming demo and fwx's reason: %s" % r)
+    tn.write_json(own, doc)
+    git(p, "commit", "-q", "-am", "broken floor again")
     looked[0] += 1
     r, code = row(w)
     if not r or not r.startswith("FAIL") or code != 1:
@@ -127,6 +137,36 @@ def case_e(w):
     return []
 
 
+def case_unit(w):
+    """The process fwx runs in: NoDefaultCurrentDirectoryInExePath=1 in its environment (a git.exe planted in a project's root is not run
+    from there on Windows), and the reason shown is fwx's own `fwx tags:` line, not the usage tail under it."""
+    sys.path.insert(0, w.root)
+    from forge import framework  # the world's copy
+    bad, seen = [], {}
+    plug = os.path.join(w.top, "plug-unit")
+    os.makedirs(os.path.join(plug, "bin"))
+    open(os.path.join(plug, "bin", "fwx"), "w").close()
+
+    def fake(argv, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(argv, 2, "", "fwx tags: no project.default_branch configured: say which ref
+usage: fwx tags list [--base REF]
+")
+    real = framework.subprocess.run
+    framework.subprocess.run = fake
+    try:
+        res = framework._fwx_tags(plug, w.top)
+    finally:
+        framework.subprocess.run = real
+        sys.path.remove(w.root)
+    looked[0] += 1
+    if (seen.get("env") or {}).get("NoDefaultCurrentDirectoryInExePath") != "1":
+        bad.append("unit: fwx runs without NoDefaultCurrentDirectoryInExePath=1 in its environment")
+    if "default_branch" not in str(res) or "usage:" in str(res):
+        bad.append("unit: the reason is not fwx's `fwx tags:` line: %s" % (res,))
+    return bad
+
+
 def run_case(tag, fn, **kw):
     w = world(tag, **kw)
     try:
@@ -137,7 +177,7 @@ def run_case(tag, fn, **kw):
 
 def main():
     failures = []
-    for tag, fn, kw in (("tgabc", case_abc, {}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
+    for tag, fn, kw in (("tgabc", case_abc, {}), ("tgu", case_unit, {"real": False}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
     for name, fn, kw, mutate, must in (
             ("no FAIL branch", case_abc, {}, [(FRAMEWORK, '            if "tags.json" in why:', '            if False:')], "c: want a FAIL"),

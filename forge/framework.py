@@ -438,11 +438,13 @@ def _fwx_tags(plugin_dir, project_path):
         return None, 0, 0, "NOT RUN: %s is not there" % lib.short(fwx)
     try:
         r = subprocess.run([sys.executable, fwx, "tags", "list", "--json"], cwd=project_path, capture_output=True, text=True,
-                           encoding="utf-8", timeout=30, env=lib.git_env())
+                           encoding="utf-8", timeout=30,
+                           env=dict(lib.git_env(), NoDefaultCurrentDirectoryInExePath="1"))  # Windows: no git.exe from the project's root
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, 0, 0, "NOT RUN: fwx tags list did not run: %s" % e
     if r.returncode:
-        return None, 0, 0, (r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode])[-1]
+        lines = r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
+        return None, 0, 0, next((l for l in lines if l.startswith("fwx tags:")), lines[-1])
     try:
         doc = json.loads(r.stdout)
         tags = doc["catalogue"]["tags"]
@@ -451,12 +453,16 @@ def _fwx_tags(plugin_dir, project_path):
         return None, 0, 0, "NOT RUN: fwx tags list --json answered something else (%s)" % e
 
 
+# What fwx says when the project cannot be asked at all: not a fault of its catalogue. Anything else fwx fails with is a FAIL.
+NOT_RUN_REASONS = ("NOT RUN", "is not a commit", "not inside a git working tree", "not in a git repository", "no project.default_branch configured")
+
+
 def tags_row(only=None):
     """The `framework tags` row: for each project with `framework: true` (just `only`, when given), which tag catalogue fwx reads there
     (`fwx tags list --json` in the project: its own `.github/tags.json` at the default branch, or fwx's default), how many tags and globs
-    it looked at, and how many `protected_paths` globs of the project file fwx still counts as `area:protected` beside it. A catalogue fwx
-    refuses is a FAIL naming the field and the file to edit. A project that could not be asked (no plugin to serve, no fwx, no git, no
-    default branch) is named and not counted: PASS needs one project looked at; none looked at, or no framework project, is a SKIP, NOT RUN,
+    it looked at, and how many `protected_paths` globs forge's project file holds (read there, not from fwx) that fwx counts as `area:protected`. Any
+    failure of fwx that is not a named not-run cause (NOT_RUN_REASONS) is a FAIL naming the project, fwx's reason and the file to edit. A
+    project that could not be asked (no plugin to serve, no fwx, no git, no default branch) is named and not counted: PASS needs one project looked at; none looked at, or no framework project, is a SKIP, NOT RUN,
     NOT ARMED."""
     wanted = {n: p for n, p in sorted(lib.projects().items()) if p.get("framework") is True and (only is None or n == only)}
     if not wanted:
@@ -474,14 +480,14 @@ def tags_row(only=None):
             continue
         source, n_tags, n_globs, why = _fwx_tags(p.path, pp)
         if why is not None:
-            if "tags.json" in why:
-                bad.append("%s: %s -- fix: edit %s (or delete it to use fwx's default), then run forge doctor %s again"
-                           % (name, why, os.path.join(pp, ".github", "tags.json"), name))
-            else:
+            if any(m in why for m in NOT_RUN_REASONS):
                 skipped.append("%s (%s)" % (name, why))
+            else:
+                bad.append("%s: fwx failed: %s -- fix: edit and commit %s on %s (or delete it to use fwx's default), then run forge doctor %s again"
+                           % (name, why, os.path.join(pp, ".github", "tags.json"), _default_branch(pp) or "the default branch", name))
             continue
         protected = len([g for g in (prof.get("protected_paths") or []) if isinstance(g, str)])
-        looked.append("%s: %s, %d tag(s), %d glob(s); %d protected_paths glob(s) still area:protected" % (
+        looked.append("%s: %s, %d tag(s), %d glob(s); %d protected_paths glob(s) in forge's project file, which fwx counts as area:protected" % (
             name, "its own catalogue (%s)" % source if source != "default" else "fwx's default catalogue", n_tags, n_globs, protected))
     note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
     if bad:
