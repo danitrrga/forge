@@ -60,9 +60,9 @@ import threading
 import time
 
 from fwx import config, state as audit, sysutil
-from fwx.core import stages
+from fwx.core import stages, tags
 from fwx.execute import cleanup, orca
-from fwx.execute.base import WaveError
+from fwx.execute.base import WaveError, out
 from fwx.util import env_seconds
 
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
@@ -218,9 +218,9 @@ class Job:
     """One agent to start and judge: `unit` (the folder `fwx scratch new` makes), `role` (its agent file), `model`, its `brief`, the `head` it starts
     at, and `on_line(line)`: True when the job ended, False to start it again (the new `note` and `prev` are on the job)."""
 
-    def __init__(self, unit, role, model, brief, head, on_line, branch=False, beside=""):
+    def __init__(self, unit, role, model, brief, head, on_line, branch=False, beside="", seat=None):
         self.unit, self.role, self.model, self.brief, self.head, self.on_line = unit, role, model, brief, head, on_line
-        self.branch, self.beside = branch, beside
+        self.branch, self.beside, self.seat = branch, beside, seat  # `seat`: the council seat is a reviewer (its agent file) that has its own agent and model
         self.note, self.prev, self.result = "", None, None
 
 
@@ -236,6 +236,8 @@ class Run:
         self.cap = args["cap"]
         self.head = args["base"]
         self.seq, self.counts = 0, {}
+        self.owed = []  # blockers the review left as `consider`: no fix can close them, the record cannot pass without the owner
+        self.council_owed = False  # the parcel of the pass in hand is high or critical
         self.poll_s, self.idle_s = env_seconds("FWX_RUN_POLL_S", 5.0), env_seconds("FWX_RUN_IDLE_S", 60.0)
         self.limit_override = env_seconds("FWX_RUN_LIMIT_S", 0.0)
 
@@ -433,6 +435,23 @@ class Run:
             f.write(text)
         return path
 
+    def seat(self, job):
+        """(agent, model) a job starts with. The council seat starts as configured (antigravity, gemini-4-neon) until Orca could not start it: from then on it is
+        the other Claude model of Opus and Sonnet beside the reviewer, `st["fallback"]` says why and which, and a resumed run keeps it."""
+        fb = self.st.get("fallback") if job.seat == "council" else None
+        if fb:
+            return "claude", fb["model"]
+        return self.args.get("agents", {}).get(job.seat or job.role, "claude"), job.model  # a run from before `agents`: claude
+
+    def fall_back(self, error):
+        """The council seat could not be started: Claude Opus beside the reviewer, or Sonnet when the reviewer is Opus (core.record's one pair; never Haiku)."""
+        model = "sonnet" if self.args["models"]["reviewer"] == "opus" else "opus"
+        why = "Orca could not start the council seat (%s, %s): Claude %s stands in beside the reviewer, %s" % (
+            self.args.get("agents", {}).get("council", "claude"), self.args["models"].get("council"), model, " ".join(str(error).split())[:200])
+        self.st["fallback"] = {"model": model, "why": why}
+        self.save()
+        self.note("council fallback: " + why)
+
     def launch(self, job):
         """The record of the worker for the job's next launch: started now, or the one the state already holds."""
         k = self.counts[job.unit] = self.counts.get(job.unit, 0) + 1
@@ -450,17 +469,22 @@ class Run:
         self.save()
         orca.prepare_worker(self.main, worktree, job.role, self.run, job.unit)
         rec = {"unit": job.unit, "role": job.role, "worktree": os.path.realpath(worktree), "dispatch": None, "state": None, "released": False,
-               "line": None, "started": time.time(), "idle_since": None}
+               "line": None, "started": time.time(), "idle_since": None, "agent": None, "model": None}
         title = "%s %s (%s%s)" % (os.path.basename(self.part), job.unit, job.role, ", #%d" % k if k > 1 else "")
+        agent, model = self.seat(job)
         try:
-            rec["dispatch"] = orca.start(self.orca_run, spec, job.model, worktree, self.st["terminal"], title=title,
-                                         agent=self.args.get("agents", {}).get(job.role, "claude"))  # a run from before `agents`: claude
-        except orca.OrcaError:
+            rec["dispatch"] = orca.start(self.orca_run, spec, model, worktree, self.st["terminal"], title=title, agent=agent)
+        except orca.OrcaError as e:
             self._check_sender()
-            raise
+            if job.seat != "council" or agent == "claude":
+                raise
+            self.fall_back(e)
+            agent, model = self.seat(job)
+            rec["dispatch"] = orca.start(self.orca_run, spec, model, worktree, self.st["terminal"], title=title, agent=agent)
         rec["started"] = time.time()
+        rec["agent"], rec["model"] = agent, model  # what was started: the closing record names the model from here, never from the configuration
         self.st["workers"][key] = rec
-        self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, job.model, ", attempt %d" % k if k > 1 else ""))
+        self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
 
     def release(self, rec, state=None):
@@ -665,10 +689,14 @@ class Run:
     def reviewers(self, items, lines):
         """Start the agents of `items` ({role, unit, brief, note}) and put each one's last line in `lines[unit]`."""
         models = {"reviewer": self.args["models"]["reviewer"], "security-reviewer": self.args["models"]["security_reviewer"],
-                  "review-verifier": self.args["models"]["review_verifier"]}
+                  "review-verifier": self.args["models"]["review_verifier"], "council": self.args["models"].get("council") or self.args["models"]["reviewer"]}
         jobs = []
         for x in items:
-            job = Job(x["unit"], x["role"], models[x["role"]], x["brief"], self.head, None)
+            seat = x.get("seat") or x["role"]
+            model = models[seat]
+            if self.council_owed and seat in ("reviewer", "council", "security-reviewer") and model == "haiku":
+                model = "opus"  # a Haiku seat never counts toward a council (core.record): the parcel owes one, so the seat is raised
+            job = Job(x["unit"], x["role"], model, x["brief"], self.head, None, seat=x.get("seat"))
             job.note = x.get("note") or ""
 
             def on_line(line, job=job):
@@ -685,7 +713,11 @@ class Run:
         rc, r = self.wave("review", "--part-dir", self.part, "--from", frm, "--to", self.head, *(["--security"] if self.args["security"]["needed"] else []))
         if rc != 0:
             raise Stop("failed", "wave review exited %d: %s" % (rc, r))
-        units = [{"role": x["role"], "unit": x["unit"], "brief": x["brief"]} for x in r["reviewers"]]
+        self.council_owed = tags.rank((r.get("parcel") or {}).get("severity") or "low") >= tags.rank("high")
+        if not r["reviewers"]:  # the parcel owes no review (low): nothing is launched
+            self.note("review: %s" % r.get("why"))
+            return None
+        units = [{"role": x["role"], "unit": x["unit"], "brief": x["brief"], "seat": x.get("seat")} for x in r["reviewers"]]
         lines, verifier = {}, None
         self.reviewers(units, lines)
         control = ["--control-findings", self.flags["control"]] if first and self.flags.get("control") else []
@@ -707,6 +739,7 @@ class Run:
             elif nxt == "owner":
                 raise Stop("needs-owner", r.get("why"))
             elif nxt == "done":
+                self.owed += [row["id"] for row in r.get("record") or [] if row["severity"] == "blocker" and row["disposition"] == "consider"]
                 return None
             elif nxt == "fix":
                 return r
@@ -727,6 +760,15 @@ class Run:
             self.run_jobs([job])
             self.merge([job.result], final=True, findings=fix["ids"])
             frm = before
+
+    def close_review(self):
+        """The closing pass of `fwx wave close` (12.4): fresh seats of the parcel over the whole phase, `args["base"]` (the default branch's merge-base) to the checkout's
+        HEAD. It writes nothing: a finding left to fix ends the run needs-owner, since the pull request's head is not moved by a closing pass."""
+        self.head = out(self.top, "rev-parse", "HEAD")
+        self.at("close review")
+        fix = self.review_pass(self.args["base"], True)
+        if fix is not None:
+            raise Stop("needs-owner", "the closing review found findings to fix on %s: %s" % (self.head[:8], fix["why"]))
 
     # ---- the paths -----------------------------------------------------------------------------------------------------------------
     def revert(self):
@@ -782,6 +824,9 @@ class Run:
         self.st["orca_run"] = self.orca_run
         self.save()
         done = set(args["done"])
+        if args["from"] == "close":
+            self.close_review()
+            return "the closing review passed on %s" % str(self.head)[:8]
         if args["from"] == "gate":
             self.at("gate")
             self.merge([], final=True)
@@ -805,7 +850,9 @@ class Run:
                 self.announce("wave %s" % w["n"], "[%s] wave %s/%s merged" % (os.path.basename(self.part), w["n"], len(args["waves"])),
                               "%d/%d tasks -> %s" % (len([j for j in jobs if j.result]), len(jobs), str(self.head)[:8]))
         self.review()
-        return "the gate and the review passed on %s" % str(self.head)[:8]
+        return "the gate and the review passed on %s" % str(self.head)[:8] + (
+            "; the record cannot pass without the owner: %s are blockers no fix closed (a finding outside the diff, or in a file no commit can carry)" % ", ".join(sorted(set(self.owed)))
+            if self.owed else "")
 
 
 def spawn_state(args, top, branch, flags):

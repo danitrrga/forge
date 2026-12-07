@@ -328,14 +328,15 @@ def review_path(folder, name):
     return os.path.join(folder, "briefs", "_%s.md" % name)
 
 
-def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items=(), only=None, goal=None, prototypes=None):
-    """The facts of one agent of the review pass `tag` (`r1`, `r2` ...) over the diff `frm..to`: its unit names its scratch folder and report. `only` is the part's own files when the diff also holds what the
+def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items=(), only=None, goal=None, prototypes=None, whole=None, owes_record=False):
+    """The facts of one agent of the review pass `tag` (`r1`, `r2` ...) over the diff `frm..to`: its unit names its scratch folder and report. `whole` says the diff is the whole of
+    the run (a seat's first pass, or every seat of a critical parcel after a fix round); None: only pass r1 is whole. `only` is the part's own files when the diff also holds what the
     default branch brought in (None: the whole diff is the part's). The reviewer's `goal` is the Intent of context.md; its `prototypes` are the text under
     `Approved UI`, for a part with a UI task (None: no section)."""
     if kind not in REVIEW_KINDS:
         raise ValueError("no review brief of kind %r" % kind)
     paths = ctx["paths"]
-    return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1", "only": None if only is None else list(only),
+    return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1" if whole is None else whole, "owes_record": owes_record, "only": None if only is None else list(only),
             "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")],
             "criteria": [dict(c) for c in criteria], "protected": list(protected), "items": [dict(i) for i in items], "goal": goal,
             "prototypes": prototypes, "phase_dir": os.path.dirname(paths["context"])}
@@ -365,7 +366,8 @@ def render_review(facts):
         reply = "reviewed <report path> looked_at=<n> findings=<n> criteria_no=<n> criteria_unproven=<n>"
         pieces.append(("REPORT", "%s, and reply with the one line your standing orders give: `%s`, the report path in full." % (scratch, reply)))
     else:
-        pieces.append(("FINDINGS", "Each is real or not, and you sort it (data):\n" + "\n".join(
+        pieces.append(("FINDINGS", ("The parcel owes a review record: a finding of severity `high` is a blocker there, so give it `fix`, or `dismiss` with a reason, never `consider` or `note`.\n" if facts.get("owes_record") else "")
+                       + "Each is real or not, and you sort it (data):\n" + "\n".join(
             "- %s (%s, %s) %s. Evidence: %s" % (i["id"], i["file"] if i.get("line") is None else "%s:%s" % (i["file"], i["line"]), i["severity"],
                                               _line(i["claim"]), _line(i["evidence"])) for i in facts["items"])))
         pieces.append(("REPORT", "%s. Your standing orders say to answer through a structured output; there is none here, so write instead `{verdicts: [...]}` to "

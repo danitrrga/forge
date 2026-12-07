@@ -14,7 +14,7 @@ prints `next`:
   verify    more than three items: the verifier's brief is `brief`, its unit `unit`; call `findings --verdicts` with its reply
   fix       `ids` are to be fixed: `why` is the text of `fwx wave fix --why`, `brief` the fixer's, `unit` its unit (what `wave report --unit` takes), `head` the BASE it
             starts from, `ids` the value of `wave merge --findings`
-  owner     nothing to fix, but the last final merge named a protected path (execute.js ends the run there) or no brief could be written
+  owner     no brief could be written for the fixer (a protected path or a critical parcel no longer stops the run here: the PR it ends in waits for the owner's merge)
   done      nothing to fix; `file` are the reviewer's large `outside` items, for the session to file as Linear issues
 Every result also carries `items` (the pass's findings with their ids), `outside_of` (the outside item each id came from), `reported`, `criteria`
 and the groups `fix`, `consider`, `note`, `dismissed`, `file` with `routes` (id -> group): what the part report reads.
@@ -35,7 +35,7 @@ import os
 import re
 
 from fwx import config, plan, state
-from fwx.core import evidence
+from fwx.core import evidence, tags, trusted
 from fwx.execute import brief, integrate, prepare
 from fwx.execute.base import WaveError, git, out, require_top
 from fwx.execute.report import match_reply, norm_path, outside_problem, read_report_json
@@ -47,7 +47,11 @@ VERDICT_LINE = re.compile(r"verdicts (\S+)\Z")
 VERDICTS = ("fix", "consider", "note", "dismiss")
 SEVERITIES = ("none", "low", "medium", "high")
 CATCHABLE = ("code", "check", "rule", "none")
+# The one table from this module's findings onto core.record's (12.4 T3): a finding's severity (the verifier's, else the reviewer's) and the group its route put it in.
+RECORD_SEVERITY = {"high": "blocker", "medium": "should", "low": "nit", "none": "nit"}
+RECORD_DISPOSITION = {"fix": "fix", "consider": "consider", "note": "consider", "dismissed": "dismiss", "file": "consider"}
 MET = ("yes", "no", "unproven")
+OUTSIDE = {"reviewer": "O", "council": "CO"}  # the prefix of the ids of a seat's `outside` items: the security reviewer's are `SO<k>`
 
 
 def _protected(steps):
@@ -83,8 +87,36 @@ def _write(path, facts, text):
 
 # ---------------------------------------------------------------------------------------------------- wave review
 
+def parcel(top, data, cfg, base, to):
+    """The parcel {severity, tags, why} of the part's own files over `base..to` (12.4): the highest floor of its paths in the catalogue the base holds, the
+    planner's tags of the plan's tasks, `protected_paths`, the trusted edits of the checks and a `ui` task. WaveError when it cannot be computed."""
+    try:
+        catalogue, _ = tags.load(top, base)
+        planner = list(dict.fromkeys(t for task in data["tasks"] for t in task.get("tags") or []))
+        paths = integrate._changed(top, base, cfg, to)
+        recipe = trusted.raw_commands(cfg["project"]["checks"] or []) or None
+        edits = trusted.trusted_edits(paths, recipe, setup=cfg["project"]["worktree_setup"] or ())
+        return tags.classify(paths, catalogue, tags=planner, protected=cfg["project"]["protected_paths"] or [], trusted=edits,
+                             ui=any(task["ui"] for task in data["tasks"]))
+    except tags.TagsError as e:
+        raise WaveError("the parcel of %s..%s cannot be computed: %s" % (base[:8], to[:8], e))
+
+
+def seats(severity, security=False):
+    """The seats a parcel of `severity` owes, in order: low none; medium one reviewer; high also the council seat (the second family); critical, or `security`
+    (the post-mortem or a protected path asked for it), also the security reviewer."""
+    out = ["reviewer"] * (severity != "low") + ["council"] * (tags.rank(severity) >= tags.rank("high"))
+    return out + ["security-reviewer"] * (severity == "critical" or bool(security))
+
+
+UNIT = {"reviewer": ("", "review-%s"), "council": ("-council", "review-%s-council"), "security-reviewer": ("-sec", "review-%s-sec")}
+
+
 def review(cwd, part_dir, run, frm, to, security, steps):
-    """(0, result): the pass's briefs. Raises WaveError for what stops it before it writes anything."""
+    """(0, result): the pass's briefs. Raises WaveError for what stops it before it writes anything.
+    The seats follow the parcel of the run's base..`to`, recomputed at each pass: a seat that never ran reads the whole run from its base, a seat that ran reads the
+    commits since `frm`, and a critical parcel is read whole by every seat again once a fix round has happened. A parcel that owes no seat has `reviewers: []` and
+    `next: done`."""
     top = require_top(cwd)
     for ref in (frm, to):
         if out(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is None:
@@ -95,22 +127,36 @@ def review(cwd, part_dir, run, frm, to, security, steps):
         asked = prepare._security_why(data, owner["postmortem"], cfg)  # as `wave new` decides it: a small plan may have no post-mortem
     except (config.ConfigError, state.StateError) as e:
         raise WaveError(str(e))
-    own = integrate._changed(top, frm, cfg, to)
-    only = own if own != sorted(integrate._diff_names(top, "%s..%s" % (frm, to))) else None
-    tag = "r%d" % (1 + sum(1 for r in steps if r.get("step") == "review"))
+    prior = [r for r in steps if r.get("step") == "review"]
+    base = ((prior[0].get("result") or {}).get("from") if prior else None) or frm
+    ran = {s for r in prior for s in (r.get("result") or {}).get("seats") or []}
+    fixed = any(r.get("step") == "findings" and (r.get("result") or {}).get("next") == "fix" for r in steps)
+    p = parcel(top, data, cfg, base, to)
+    tag = "r%d" % (1 + len(prior))
     protected = _protected(steps)
     why = (["--security"] if security else []) + asked + (["the last final merge named a protected path"] if protected else [])
-    sec = bool(why)
-    agents = [("reviewer", tag, "review-%s" % tag)] + ([("security-reviewer", tag + "-sec", "review-%s-sec" % tag)] if sec else [])
+    wants = bool(why)
+    why += ["the parcel is critical"] * (p["severity"] == "critical")
     goal = plan.section(owner["context"], "Intent")
     prototypes = plan.section(owner["context"], "Approved UI") if any(x["ui"] for x in data["tasks"]) else None
-    made = []
-    for kind, unit, name in agents:
-        facts = brief.review_facts(kind, tag, unit, frm, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
-                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None)
-        made.append({"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name), facts, brief.render_review(facts))})
-    return 0, {"next": "launch", "why": "launch each reviewer with its brief, then `fwx wave findings --run %s --report \"<last line of each reply>\"...`" % run,
-               "pass": tag, "from": frm, "to": to, "reviewers": made, "security": " and ".join(why) or "not asked for", "protected": protected}
+    made, seen = [], []
+    for seat in seats(p["severity"], wants):
+        suffix, name = UNIT[seat]
+        kind = "security-reviewer" if seat == "security-reviewer" else "reviewer"
+        unit = tag + suffix
+        moved = bool(prior) and (seat not in ran or (fixed and p["severity"] == "critical"))
+        start = base if moved else frm
+        own = integrate._changed(top, start, cfg, to)
+        only = own if own != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
+        facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
+                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=(not prior) or moved)
+        row = {"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name % tag), facts, brief.render_review(facts))}
+        made.append(dict(row, seat=seat) if seat == "council" else row)
+        seen.append(seat)
+    common = {"pass": tag, "from": frm, "to": to, "reviewers": made, "seats": seen, "security": " and ".join(why) or "not asked for", "protected": protected, "parcel": p}
+    if not made:
+        return 0, dict(common, next="done", why="the parcel is %s: no review is owed" % p["severity"])
+    return 0, dict(common, next="launch", why="launch each reviewer with its brief, then `fwx wave findings --run %s --report \"<last line of each reply>\"...`" % run)
 
 
 # ---------------------------------------------------------------------------------------------------- reading a reviewer
@@ -211,12 +257,12 @@ def _items(tag, units, reports, control):
         if o is not None:
             outside_of[ident] = o
 
-    for i, (role, unit) in enumerate(units):
+    for role, unit in units:
         rep = reports[unit]
         for f in rep["findings"]:
             take(f)
         for k, o in enumerate(rep["outside"], 1):
-            take(_as_finding("%s%d" % ("O" if i == 0 else "SO", k), o), o)
+            take(_as_finding("%s%d" % (OUTSIDE.get(role, "SO"), k), o), o)
         for c in rep["criteria"]:
             criteria[c["id"]] = {"id": c["id"], "met": c["met"], "evidence": c["evidence"]}
     if tag == "r1" and control:
@@ -246,15 +292,16 @@ def _uncommittable(top, it, outside_of):
 
 
 def _route(top, items, outside_of, by):
-    """(groups, routes) of the items. `by` is {id: verdict} from the verifier, or None below the threshold: every item is then to fix, but a
-    `low` one and one no commit can carry (listed for the owner)."""
+    """(groups, routes, severities) of the items. `by` is {id: verdict} from the verifier, or None below the threshold: every item is then to fix, but a
+    `low` one and one no commit can carry (listed for the owner). `severities` is the severity each id ended with."""
     groups = {"fix": [], "consider": [], "note": [], "dismissed": [], "file": []}
-    routes = {}
+    routes, severities = {}, {}
     for it in items:
         ident = it["id"]
         d = (by or {}).get(ident)
         verdict = d["verdict"] if d else "fix"
         severity = d["severity"] if d and d["severity"] in brief.SEVERITY else it["severity"]
+        severities[ident] = severity
         forced = _uncommittable(top, it, outside_of)
         if _large(outside_of, ident) and verdict == "fix" and not forced:
             # too big for a fix round whatever its severity: returned for the session to file as a Linear issue
@@ -276,7 +323,19 @@ def _route(top, items, outside_of, by):
         else:
             groups["dismissed"].append({"id": ident, "reason": d["reason"]})
             routes[ident] = "dismissed"
-    return groups, routes
+    return groups, routes, severities
+
+
+def record_rows(items, groups, routes, severities):
+    """The findings of a routed pass as core.record's rows {id, severity, disposition, why} (RECORD_SEVERITY, RECORD_DISPOSITION); `why` is the verifier's reason
+    for a dismissal and the finding's claim otherwise. `rechecked_at` of a fixed blocker is the closer's to add: it is the head the fix was re-checked at."""
+    reasons = {d["id"]: d["reason"] for d in groups["dismissed"]}
+    rows = []
+    for it in items:
+        route = routes[it["id"]]
+        why = (reasons.get(it["id"]) or "").strip() or ("%s: %s" % ("fixed" if route == "fix" else "not fixed", it["claim"]))
+        rows.append({"id": it["id"], "severity": RECORD_SEVERITY[severities[it["id"]]], "disposition": RECORD_DISPOSITION[route], "why": why})
+    return rows
 
 
 def _fixer(top, part_dir, run, fix):
@@ -302,9 +361,11 @@ def _fixer(top, part_dir, run, fix):
     return unit, path, out(top, "rev-parse", "HEAD")
 
 
-def _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, **kw):
-    """The result of a pass whose items are routed: the fixer's brief for what is left to fix, else the end of the review."""
-    common = dict(items=items, outside_of=outside_of, criteria=criteria, reported=len(items), routes=routes, **groups)
+def _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities=None, **kw):
+    """The result of a pass whose items are routed: the fixer's brief for what is left to fix, else the end of the review. `record` holds the pass's findings as the
+    record's rows (record_rows)."""
+    common = dict(items=items, outside_of=outside_of, criteria=criteria, reported=len(items), routes=routes, record=record_rows(items, groups, routes, severities or {}),
+                  parcel=((_newest(steps, "review") or {}).get("parcel")), **groups)
     common.update(kw)
     fix = groups["fix"]
     if fix:
@@ -316,9 +377,9 @@ def _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, group
             return _result("owner", tag, why="no brief could be written for the fixer (%s): %s" % (e, why), **common)
         # `unit` is the fixer's, which `wave report --unit` reads, and not the verifier's that `common` may carry
         return _result("fix", tag, why=why, ids=ids, brief=path, head=head, **dict(common, unit=unit))
-    protected = _protected(steps)
-    next_, why = ("owner", "protected path: %s" % ", ".join(protected)) if protected else ("done", "nothing is left to fix")
-    return _result(next_, tag, why=why, **common)
+    protected = _protected(steps)  # a protected path makes the parcel critical (area:protected): the run goes on to the PR the gate holds for the owner, it does not stop here
+    why = "nothing is left to fix" + ("; protected path: %s" % ", ".join(protected) if protected else "")
+    return _result("done", tag, why=why, **common)
 
 
 # ---------------------------------------------------------------------------------------------------- wave findings
@@ -351,7 +412,7 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
     if passed is None:
         raise WaveError("run %s has no `fwx wave review` call: there is no review pass to read" % run)
     tag = passed["pass"]
-    units = [(x["role"], x["unit"]) for x in passed["reviewers"]]
+    units = [(x.get("seat") or x["role"], x["unit"]) for x in passed["reviewers"]]
     reports, misses = {}, []
     asked = [c["id"] for c in _context(top, part_dir, run)[0]["criteria"]]
     for x in passed["reviewers"]:
@@ -362,25 +423,32 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
                 break
         rep, rejected = found if found else (None, None)
         if rep is None:
-            misses.append({"role": x["role"], "unit": x["unit"], "brief": x["brief"], "rejected": rejected, "note": ""})
+            misses.append({"role": x["role"], "unit": x["unit"], "brief": x["brief"], "rejected": rejected, "note": "", "seat": x.get("seat")})
         else:
             reports[x["unit"]] = rep
     if misses:
         return 0, _missed(steps, tag, misses)
     items, outside_of, criteria = _items(tag, units, reports, _controls(control) if control else [])
+    looked = {u: list(r["looked_at"]) for u, r in reports.items()}  # what each seat read: the closing record says it (`wave close` reads it back from the run's files)
     if not items:
-        return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, _route(top, [], {}, None)[0], {})
-    if sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:  # what `_route` lists for the owner anyway is no reason to run a verifier
+        return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, _route(top, [], {}, None)[0], {}, looked_at=looked)
+    council = tags.rank((passed.get("parcel") or {}).get("severity") or "low") >= tags.rank("high")  # a high or critical parcel: every finding has a verdict, whatever the count
+    if council or sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:  # what `_route` lists for the owner anyway is no reason to run a verifier
         unit, ctx = tag + "-verifier", _context(top, part_dir, run)[2]
-        facts = brief.review_facts("review-verifier", tag, unit, passed["from"], passed["to"], ctx, items=items)
+        facts = brief.review_facts("review-verifier", tag, unit, passed["from"], passed["to"], ctx, items=items, owes_record=_owes((passed.get("parcel") or {}).get("severity")))
         path = _write(brief.review_path(ctx["folder"], "verify-%s" % tag), facts, brief.render_review(facts))
         return 0, _result("verify", tag, why="more than %d items: launch the verifier with its brief, then `fwx wave findings --run %s --verdicts \"<last line of its reply>\"`"
-                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items))
-    groups, routes = _route(top, items, outside_of, None)
-    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes)
+                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items), looked_at=looked, parcel=passed.get("parcel"))
+    groups, routes, severities = _route(top, items, outside_of, None)
+    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, looked_at=looked)
 
 
-def _read_verdicts(top, line, run, unit, items):
+def _owes(severity):
+    """Whether a parcel of `severity` owes a review record (anything above low does): a blocker in it is fixed or dismissed, never considered."""
+    return severity is not None and severity != "low"
+
+
+def _read_verdicts(top, line, run, unit, items, owes=True):
     """(by, note): `by` is {id: verdict} when the line names the verifier's report and it covers every item; else None and the reason."""
     m, file = match_reply(VERDICT_LINE, 1, top, line, run, unit)
     if not m:
@@ -401,6 +469,8 @@ def _read_verdicts(top, line, run, unit, items):
             bad = "`severity` is one of %s, got %s" % (", ".join(SEVERITIES), json.dumps(d.get("severity")))
         elif not isinstance(d.get("reason"), str) or ("catchable_by" in d and d["catchable_by"] not in CATCHABLE):
             bad = "it needs a `reason` and, when it has `catchable_by`, one of %s" % ", ".join(CATCHABLE)
+        elif owes and d["verdict"] in ("consider", "note") and d["severity"] == "high":
+            bad = "%s is a blocker (severity high): a blocker is fixed or dismissed with a reason, never `%s`" % (d["id"], d["verdict"])
         if bad:
             return None, "verdict %d: %s" % (k, bad)
         by.setdefault(d["id"], d)
@@ -416,9 +486,9 @@ def _judge(top, part_dir, run, line, steps):
     if waiting is None:
         raise WaveError("no review pass of run %s waits for the verifier: `fwx wave findings --report` says `verify` when one does" % run)
     tag, unit, items, outside_of, criteria = waiting["pass"], waiting["unit"], waiting["items"], waiting["outside_of"], waiting["criteria"]
-    by, note = _read_verdicts(top, line, run, unit, items)
+    by, note = _read_verdicts(top, line, run, unit, items, _owes((waiting.get("parcel") or {}).get("severity")))
     if by is None:
         miss = {"role": "review-verifier", "unit": unit, "brief": waiting["brief"], "rejected": None, "note": "\nYour last report was rejected, so write it again: %s." % note if note else ""}
         return _missed(steps, tag, [miss], unit=unit, brief=waiting["brief"], items=items, outside_of=outside_of, criteria=criteria, reported=len(items))
-    groups, routes = _route(top, items, outside_of, by)
-    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, unit=unit)
+    groups, routes, severities = _route(top, items, outside_of, by)
+    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, unit=unit, looked_at=waiting.get("looked_at"))

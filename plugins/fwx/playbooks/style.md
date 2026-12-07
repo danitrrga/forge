@@ -18,10 +18,10 @@ No check enforces these; they are a convention.
 | critique | yellow | `pre-mortem`, `post-mortem` |
 | plan | purple | `planner` |
 | execute | green | `executor`, `runner` |
-| review | red | `reviewer`, `review-verifier`, `security-reviewer` |
+| review | red | `reviewer`, `council`, `review-verifier`, `security-reviewer` |
 | improve | orange | `skill-proposer` |
 
-These are all 12 roles of `ROLES` in `lib/fwx/config.py`. A new role gets a family before it gets a file, and a ninth family needs a ninth colour, which does not exist: fold it into an existing family.
+These are all 13 roles of `ROLES` in `lib/fwx/config.py`. A new role gets a family before it gets a file, and a ninth family needs a ninth colour, which does not exist: fold it into an existing family.
 
 A workflow's `agent()` call shows its colour only when it names the agent definition with `agentType`. Without it the row has a label and no colour.
 
