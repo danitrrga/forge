@@ -218,14 +218,15 @@ except config.ConfigError:
 
 # --- roles, sizes, model()
 s.eq("sizes", config.SIZES, ("small", "normal", "big"))
-s.eq("12 roles", len(config.ROLES), 12)
+s.eq("13 roles (12.4 adds the council seat)", len(config.ROLES), 13)
 s.ok("`state` is no role", "state" not in config.ROLES)
 for role in ("orchestrator", "pre-mortem", "planner", "executor", "review-verifier", "skill-proposer", "runner"):
     s.ok("role %s" % role, role in config.ROLES)
 s.eq("the seed has every role and size", sorted((r, z) for r in config.ROLES for z in config.SIZES),
      sorted((r, z) for r, v in config.DEFAULTS["models"].items() for z in v))
-s.ok("every seeded model is an alias",
-     all(m in config.ALIASES for v in config.DEFAULTS["models"].values() for m in v.values()))
+s.ok("every seeded model is an alias, but the council's, which runs on antigravity (test_council_seat.py)",
+     all(m in config.ALIASES for r, v in config.DEFAULTS["models"].items() if r != "council" for m in v.values())
+     and set(config.DEFAULTS["models"]["council"].values()) == {"gemini-4-neon"} and config.DEFAULTS["agents"] == {"council": "antigravity"})
 cfg = config.DEFAULTS
 s.eq("seed: planner is opus", config.model(cfg, "planner", "normal"), "opus")
 s.eq("seed: pre-mortem is sonnet", config.model(cfg, "pre-mortem", "normal"), "sonnet")

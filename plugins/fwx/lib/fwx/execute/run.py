@@ -433,6 +433,23 @@ class Run:
             f.write(text)
         return path
 
+    def seat(self, job):
+        """(agent, model) a job starts with. The council seat starts as configured (antigravity, gemini-4-neon) until Orca could not start it: from then on it is
+        the other Claude model of Opus and Sonnet beside the reviewer, `st["fallback"]` says why and which, and a resumed run keeps it."""
+        fb = self.st.get("fallback") if job.seat == "council" else None
+        if fb:
+            return "claude", fb["model"]
+        return self.args.get("agents", {}).get(job.seat or job.role, "claude"), job.model  # a run from before `agents`: claude
+
+    def fall_back(self, error):
+        """The council seat could not be started: Claude Opus beside the reviewer, or Sonnet when the reviewer is Opus (core.record's one pair; never Haiku)."""
+        model = "sonnet" if self.args["models"]["reviewer"] == "opus" else "opus"
+        why = "Orca could not start the council seat (%s, %s): Claude %s stands in beside the reviewer, %s" % (
+            self.args.get("agents", {}).get("council", "claude"), self.args["models"].get("council"), model, " ".join(str(error).split())[:200])
+        self.st["fallback"] = {"model": model, "why": why}
+        self.save()
+        self.note("council fallback: " + why)
+
     def launch(self, job):
         """The record of the worker for the job's next launch: started now, or the one the state already holds."""
         k = self.counts[job.unit] = self.counts.get(job.unit, 0) + 1
@@ -452,15 +469,19 @@ class Run:
         rec = {"unit": job.unit, "role": job.role, "worktree": os.path.realpath(worktree), "dispatch": None, "state": None, "released": False,
                "line": None, "started": time.time(), "idle_since": None}
         title = "%s %s (%s%s)" % (os.path.basename(self.part), job.unit, job.role, ", #%d" % k if k > 1 else "")
+        agent, model = self.seat(job)
         try:
-            rec["dispatch"] = orca.start(self.orca_run, spec, job.model, worktree, self.st["terminal"], title=title,
-                                         agent=self.args.get("agents", {}).get(job.seat or job.role, "claude"))  # a run from before `agents`: claude
-        except orca.OrcaError:
+            rec["dispatch"] = orca.start(self.orca_run, spec, model, worktree, self.st["terminal"], title=title, agent=agent)
+        except orca.OrcaError as e:
             self._check_sender()
-            raise
+            if job.seat != "council" or agent == "claude":
+                raise
+            self.fall_back(e)
+            agent, model = self.seat(job)
+            rec["dispatch"] = orca.start(self.orca_run, spec, model, worktree, self.st["terminal"], title=title, agent=agent)
         rec["started"] = time.time()
         self.st["workers"][key] = rec
-        self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, job.model, ", attempt %d" % k if k > 1 else ""))
+        self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
 
     def release(self, rec, state=None):

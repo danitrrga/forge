@@ -298,6 +298,15 @@ def _model(cfg, role, size):
         raise WaveError(str(e))
 
 
+def _apart(cfg, role, size):
+    """The model of a reviewing `role`. A Claude reviewer that would be the executor's own model is moved up to Opus, so the record's reviewer is never the author's
+    (an Opus author keeps an Opus reviewer: no Claude model is stronger, and the council's other family then stands beside it)."""
+    name = _model(cfg, role, size)
+    if name != "opus" and config.agent(cfg, role) == "claude" and config.agent(cfg, "executor") == "claude" and name == _model(cfg, "executor", size):
+        return "opus"
+    return name
+
+
 def _cap(cfg, unattended):
     """The most executors at once, from the configuration (`limits.per_project.executor`, else `limits.default_cap`): the workflow reads
     it from the args and asks no command. A value that is no positive whole number refuses the run before anything is written."""
@@ -502,10 +511,10 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
                   "plan": str(paths["plan"]), "postmortem": str(owner["postmortem"]), "config": os.path.join(main, config.FILE)},
         "models": {"runner": _model(cfg, "runner", "small"),
                    "executor": {t["id"]: _model(cfg, "executor", t["size"]) for t in tasks},
-                   "fixer": _model(cfg, "executor", size), "reviewer": _model(cfg, "reviewer", size),
+                   "fixer": _model(cfg, "executor", size), "reviewer": _apart(cfg, "reviewer", size), "council": _model(cfg, "council", size),
                    "review_verifier": _model(cfg, "review-verifier", "small"),
-                   "security_reviewer": _model(cfg, "security-reviewer", size)},
-        "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "review-verifier", "security-reviewer")},
+                   "security_reviewer": _apart(cfg, "security-reviewer", size)},
+        "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "council", "review-verifier", "security-reviewer")},
         "waves": waves, "done": _done(top, branch, name, tasks), "plan_failures": [
             {"wave": c["wave"], "tasks": c["tasks"], "files": [c["file"]]} for c in clashes],
         "security": {"needed": bool(why), "why": " and ".join(why) or "not asked for"},
