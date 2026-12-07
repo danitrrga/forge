@@ -21,6 +21,10 @@ served `url`), on the client before `ISSUE_FIELDS` and `_shape` carried it (161 
   FAIL: issues: the url of each issue: got [('TOY-1', 'MISSING'), ('TOY-2', 'MISSING')], want [('TOY-1', 'https://linear.example.test/TOY-1'), ...]
   FAIL: issue: url: got 'MISSING', want 'https://linear.example.test/TOY-1'
   FAIL: waiting: the url the owner opens: got 'MISSING', want 'https://linear.example.test/TOY-3'
+Seen red for the catalogue tags and the severity group (12.3 T2), on the client before them: adding `sev:high` to an issue
+  LinearError: label 'sev:high' is not one of ours (data/linear/labels.tsv): not added
+and this file's cases: TypeError: Client.__init__() got an unexpected keyword argument 'tags'. The fake keeps one label per
+group as Linear does (the live probe of test_linear_live.py point 6: a second label of a group is refused, INPUT_ERROR).
 Controls seen red, each on a copy of linear.py (or of a data file) changed in one place, the first FAIL (or the
 exception, when the bad version cannot even finish the case) shown; 158 checks each:
   retry and transport
@@ -108,6 +112,7 @@ class Fake:
         self.redirect_to = None
         self.page_size = 100
         self.comment_page = 100
+        self.label_page = 50
         self.n = 0
         self.projects = {"toy-project": {"id": "p1", "teams": [{"id": "t1", "key": "TOY"}]},
                          "other-project": {"id": "p2", "teams": [{"id": "t2", "key": "OTH"}]}}
@@ -205,16 +210,33 @@ class Fake:
                                                        "url": "https://linear.example.test/" + ident}}}}
         if "issueUpdate" in query:
             issue, i = self.find_issue(v["id"]), v["input"]
-            by_id = {l["id"]: l["name"] for l in self.labels}
-            for lid in i.get("addedLabelIds", []):
-                issue["labels"].append(by_id[lid])
-            for lid in i.get("removedLabelIds", []):
-                issue["labels"] = [n for n in issue["labels"] if n != by_id[lid]]
+            by_id = {l["id"]: l for l in self.labels}
+            after = [n for n in issue["labels"] if n not in [by_id[x]["name"] for x in i.get("removedLabelIds", [])]]
+            after += [by_id[x]["name"] for x in i.get("addedLabelIds", [])]
+            parents = [l.get("parent") for l in self.labels if l["name"] in after and l.get("parent")]
+            if len(parents) != len(set(parents)):  # as Linear answered the live probe (12.3 T1)
+                return {"errors": [{"message": "Only one label in a group can be applied to an issue.",
+                                    "extensions": {"code": "INPUT_ERROR"}}]}
+            issue["labels"] = after
             return {"data": {"issueUpdate": {"success": True}}}
+        if "issueLabelCreate" in query:
+            i = v["input"]
+            if any(l["id"] == i.get("id") for l in self.labels):
+                return {"errors": [{"message": "conflict on insert", "extensions": {}}]}
+            made = {"id": i.get("id") or "lab-new-%d" % len(self.labels), "name": i["name"], "team": {"id": i["teamId"]},
+                    "isGroup": bool(i.get("isGroup")), "parent": i.get("parentId")}
+            self.labels.append(made)
+            return {"data": {"issueLabelCreate": {"success": True, "issueLabel": {"id": made["id"]}}}}
         if "issueLabels(" in query:
-            nodes = [l for l in self.labels if l["name"].lower() == v["name"].lower()]
-            return {"data": {"issueLabels": {"nodes": [
-                {"id": l["id"], "name": l["name"], "team": l["team"]} for l in nodes]}}}
+            nodes = [l for l in self.labels if l["name"].lower() == v["name"].lower()
+                     and ("team" not in v or not l["team"] or l["team"]["id"] == v["team"])]
+            more = len(nodes) > self.label_page
+            nodes = nodes[:self.label_page]
+            return {"data": {"issueLabels": {"pageInfo": {"hasNextPage": more}, "nodes": [dict({"id": l["id"], "name": l["name"], "team": l["team"]},
+                                                            **({"isGroup": l.get("isGroup", False)} if "isGroup" in query else {}),
+                                                            **({"parent": {"id": l["parent"]} if l.get("parent") else None}
+                                                               if "parent" in query else {}))
+                                                       for l in nodes]}}}
         if "projects(" in query:
             p = self.projects.get(v["name"])
             nodes = [{"id": p["id"], "name": v["name"], "teams": {"nodes": p["teams"]}}] if p else []
@@ -432,6 +454,126 @@ e = fails("a label Linear lacks", lambda: c.label("TOY-1", ["mini-plan"], []), c
           needle="mini-plan")
 s.ok("a missing label names the list", e is not None and "labels.tsv" in str(e))
 s.eq("a missing label: no mutation, no label created", f.mutations(), [])
+f.close()
+
+
+# --- catalogue tags and the severity group (12.3 T2)
+def sev_fake(present=("sev:low", "sev:medium", "sev:high", "sev:critical"), tags=("area:core", "toy-ui")):
+    """A Fake whose team t1 has the Severity group with the `present` children, and the catalogue labels `tags`."""
+    f = Fake()
+    f.labels.append({"id": "lab-group", "name": "Severity", "team": {"id": "t1"}, "isGroup": True, "parent": None})
+    f.labels += [{"id": "lab-" + n, "name": n, "team": {"id": "t1"}, "parent": "lab-group"} for n in present]
+    f.labels += [{"id": "lab-" + n, "name": n, "team": {"id": "t1"}} for n in tags]
+    return f
+
+
+TAGS = ["area:core", "surface:ui"]
+TMAP = {"linear": {"labels": {"surface:ui": "toy-ui"}}}
+f = sev_fake()
+f.add_issue("TOY-7", labels=["factory"])
+c, _, _ = client(f, TMAP, tags=TAGS)
+r = c.label("TOY-7", ["sev:medium", "area:core", "surface:ui"], [])
+s.eq("tags: a severity and the catalogue's tags are added, the tag under its Linear name",
+     sorted(f.issues["TOY-7"]["labels"]), ["area:core", "factory", "sev:medium", "toy-ui"])
+f.requests.clear()
+r = c.label("TOY-7", ["sev:high"], [])
+s.eq("tags: a higher severity replaces the lower one in one update", [q["variables"]["input"] for q in f.mutations()],
+     [{"addedLabelIds": ["lab-sev:high"], "removedLabelIds": ["lab-sev:medium"]}])
+s.eq("tags: the issue keeps one severity", sorted(f.issues["TOY-7"]["labels"]), ["area:core", "factory", "sev:high", "toy-ui"])
+s.eq("tags: what the call says", (r["added"], r["removed"]), (["sev:high"], ["sev:medium"]))
+f.issues["TOY-7"]["labels"] = ["factory", "sev:critical"]  # a person set critical
+for lower in ("sev:medium", "sev:critical"):
+    f.requests.clear()
+    r = c.label("TOY-7", [lower, "area:core"], [])
+    s.eq("tags: %s on a sev:critical issue leaves critical" % lower, sorted(f.issues["TOY-7"]["labels"]),
+         ["area:core", "factory", "sev:critical"])
+    s.eq("tags: %s on a sev:critical issue: kept, not added" % lower, (r["added"], r.get("kept")), (["area:core"], ["sev:critical"]))
+    f.issues["TOY-7"]["labels"] = ["factory", "sev:critical"]
+for add, rem, why, code in (([], ["sev:critical"], "-sev:critical (a severity only goes up)", "forbidden"),
+                            ([], ["area:core"], "-area:core (a catalogue tag stays)", "forbidden"),
+                            ([], ["factory"], "-factory (still the owner's)", "forbidden"),
+                            (["area:other"], [], "+area:other (not in this client's catalogue)", "forbidden"),
+                            (["sev:urgent"], [], "+sev:urgent (not a severity)", "forbidden"),
+                            (["sev:low", "sev:high"], [], "two severities at once", "usage")):
+    f.requests.clear()
+    fails("tags: label " + why, lambda: c.label("TOY-7", add, rem), code=code)
+    s.eq("tags: label %s: no mutation" % why, f.mutations(), [])
+cx, _, _ = client(f)  # no catalogue given: only labels.tsv's and the severities
+f.requests.clear()
+fails("tags: a client without the catalogue refuses area:core", lambda: cx.label("TOY-7", ["area:core"], []), code="forbidden")
+s.eq("tags: no catalogue: no mutation", f.mutations(), [])
+f.close()
+f = sev_fake(present=("sev:low",))
+f.add_issue("TOY-8")
+c, _, _ = client(f, tags=TAGS)
+fails("tags: a severity Linear lacks", lambda: c.label("TOY-8", ["sev:high"], []), code="missing_label", needle="sync")
+s.eq("tags: a missing severity: no mutation, no label created", f.mutations(), [])
+f.close()
+
+# sync: creates what is missing, and only when asked
+f = sev_fake(present=(), tags=("area:core",))
+f.labels = [l for l in f.labels if l["name"] != "Severity"]
+c, _, _ = client(f, TMAP, tags=TAGS)
+want = ["area:core", "surface:ui"] + ["sev:" + x for x in ("low", "medium", "high", "critical")]
+r = c.sync_labels(want)
+s.eq("sync: a dry run lists the missing ones, the group first", r["missing"],
+     ["Severity", "surface:ui", "sev:low", "sev:medium", "sev:high", "sev:critical"])
+s.eq("sync: a dry run looked at each name and the group", r["looked"], 7)
+s.eq("sync: a dry run writes nothing", f.mutations(), [])
+r = c.sync_labels(want, apply=True)
+made = [q["variables"]["input"] for q in f.mutations()]
+s.eq("sync: --apply makes the group, then the children under it, then the plain tags in the team",
+     [(m["name"], m.get("isGroup", False), "parentId" in m, m["teamId"]) for m in made],
+     [("Severity", True, False, "t1"), ("toy-ui", False, False, "t1"), ("sev:low", False, True, "t1"),
+      ("sev:medium", False, True, "t1"), ("sev:high", False, True, "t1"), ("sev:critical", False, True, "t1")])
+group_id = next(l["id"] for l in f.labels if l["name"] == "Severity")
+s.ok("sync: every sev: label is a child of the group", all(m["parentId"] == group_id for m in made if "parentId" in m), str(made))
+s.eq("sync: what it says it made", r["created"], ["Severity", "surface:ui", "sev:low", "sev:medium", "sev:high", "sev:critical"])
+f.requests.clear()
+c2, _, _ = client(f, TMAP, tags=TAGS)
+r = c2.sync_labels(want, apply=True)
+s.eq("sync: a second --apply creates nothing", (len(f.mutations()), r["missing"], r["created"]), (0, [], []))
+fails("sync: a name that is no tag", lambda: c2.sync_labels(["Bug"]), code="usage")
+f.close()
+
+# council of PR 367: a severity in another case is still a severity; the Severity parent is the team's group, and every child is
+# its child; the label lookup asks for this team's labels and says when a page is not the whole answer
+f = sev_fake(present=("Sev:Low", "sev:high"))
+f.add_issue("TOY-9", labels=["Sev:Low"])
+c, _, _ = client(f, tags=TAGS)
+try:
+    c.label("TOY-9", ["sev:high"], [])
+except linear.LinearError as e:
+    s.ok("tags: sev:high on an issue labelled Sev:Low", False, "LinearError: %s" % e)
+s.eq("tags: sev:high on an issue labelled Sev:Low replaces it", f.issues["TOY-9"]["labels"], ["sev:high"])
+s.ok("the label lookup names the project's team", any(r["variables"].get("team") == "t1" for r in f.requests
+                                                      if "issueLabels(" in r["query"]), "no lookup carried team t1")
+f.close()
+SEVS4 = ["sev:" + x for x in ("low", "medium", "high", "critical")]
+for why, group in (("a workspace label", {"team": None, "isGroup": True}), ("a plain label", {"isGroup": False})):
+    f = sev_fake(present=())
+    next(l for l in f.labels if l["name"] == "Severity").update(group)
+    c, _, _ = client(f, tags=TAGS)
+    fails("sync: Severity is %s" % why, lambda: c.sync_labels(SEVS4, apply=True), code="usage", needle="Severity")
+    s.eq("sync: Severity is %s: nothing made" % why, f.mutations(), [])
+    f.close()
+f = sev_fake(present=("sev:medium",))
+next(l for l in f.labels if l["name"] == "sev:medium")["parent"] = None
+c, _, _ = client(f, tags=TAGS)
+fails("sync: a sev: label outside the group", lambda: c.sync_labels(SEVS4, apply=True), code="usage", needle="sev:medium")
+s.eq("sync: a sev: label outside the group: nothing made", f.mutations(), [])
+f.close()
+f = sev_fake(present=("sev:low",))
+f.labels = [l for l in f.labels if l["name"] != "Severity"]
+c, _, _ = client(f, tags=TAGS)
+fails("sync: a sev: label and no group", lambda: c.sync_labels(SEVS4, apply=True), code="usage", needle="sev:low")
+s.eq("sync: a sev: label and no group: nothing made", f.mutations(), [])
+f.close()
+f = sev_fake()
+f.label_page = 0
+c, _, warns = client(f, tags=TAGS)
+c.sync_labels(["area:core"])
+s.ok("a label lookup with more pages is said", any("more" in w for w in warns), "warnings %r" % warns)
 f.close()
 
 # --- create

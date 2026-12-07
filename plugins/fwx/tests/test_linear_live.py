@@ -13,8 +13,12 @@ id from project, title and body, so a rerun gets the same issue), never with the
   3. `label +mini-plan` on it, and `list --label mini-plan` finds it (the label is taken off again at the end);
   4. `label` on an issue of another project of the same team is refused (exit 2) and that issue's labels are unchanged;
      when the team has no other project with issues the point is NOT RUN and says how many projects it looked at;
-  5. `fwx linear` with the key removed from that subprocess's environment exits 2 and says `LINEAR_API_KEY is not set`.
-The run exits 0 only when all five ran and passed; a point that could not run makes it exit 77.
+  5. `fwx linear` with the key removed from that subprocess's environment exits 2 and says `LINEAR_API_KEY is not set`;
+  6. the label group probe: a `Severity` group of the project's team with the children `sev:low` and `sev:high`, made through
+     issueLabelCreate (`isGroup`, `parentId`) or found again by name, both given to a fixed `[test]` probe issue in one
+     issueUpdate and then one after the other; what Linear answers and keeps is printed (`6. ...` lines), the issue is
+     closed after (never deleted) and its `sev:` labels taken off, and one issue never keeps two labels of the group.
+The run exits 0 only when all six ran and passed; a point that could not run makes it exit 77.
 
 The checks of point 2 and the exit code without a key have controls that run with no network, every time, before the live
 part. Each control is the same check run against a fake whose bad version it must catch. Seen red (the first FAIL):
@@ -23,6 +27,9 @@ part. Each control is the same check run against a fake whose bad version it mus
         and FAIL: comment twice: comments carrying the body: got 2, want 1
   - `comment` that stores the body without the mark:
       control comment-nomark: caught: FAIL: the mark is still in the body read back: Linear's body does not keep ...
+  - the point-6 check run against flat labels (no group: Linear keeps both `sev:` labels on the issue):
+      control group-flat: caught: FAIL: 6. one sev: label per issue after both in one update: two severity labels on one
+        issue: ['sev:high', 'sev:low']
   - (cut by the owner, who kept only security and data-loss mutants: a copy of this file whose exit code is 0 instead of 77 run with
       no key and no project, `control exit0-no-key` and `control exit0-no-project`; the real file's exit 77 is still checked.)
 Point 4 can write when the client is wrong (the label `mini-plan` on a real issue of another project); the test says so
@@ -53,6 +60,17 @@ ISSUE = {"title": TITLE,
          "context": "The fixed issue of fwx's live test against Linear (tests/test_linear_live.py). It is found again on "
                     "every run by its id; nothing here needs doing.",
          "expected": "Comments and labels of the test appear once and the test takes its label off again."}
+GROUP, SEVS = "Severity", ("sev:low", "sev:high")
+PROBE = {"title": "[test] fwx live test: label group probe, safe to ignore",
+         "context": "The fixed issue of point 6 of fwx's live test (tests/test_linear_live.py): it is given two labels of the "
+                    "Severity group to see what Linear keeps, then closed. Found again on every run by its id.",
+         "expected": "It keeps at most one label of the group and stays closed."}
+Q_TEAM_LABELS = ("query($team: ID!, $name: String!) { issueLabels(first: 50, filter: { team: { id: { eq: $team } }, "
+                 "name: { eqIgnoreCase: $name } }) { nodes { id name isGroup parent { id } } } }")
+M_LABEL = ("mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { success "
+           "issueLabel { id name isGroup parent { id } } } }")
+Q_LABELS_OF = "query($id: String!) { issue(id: $id) { labels { nodes { id name } } state { type } } }"
+Q_STATES = "query($id: String!) { team(id: $id) { states { nodes { id name type } } } }"
 
 
 def run_script(script, env, cwd):
@@ -95,6 +113,50 @@ class FakeComments:
         return {"comments": [{"body": b, "own": b.lstrip().startswith(linear.MARK)} for b in self.bodies]}
 
 
+# --- point 6, written once and run against the real thing and against a fake -------------------------------------------
+def check_one_sev(s, when, names):
+    sev = sorted(n for n in names if n in SEVS)
+    s.ok("6. one sev: label per issue %s" % when, len(sev) <= 1, "two severity labels on one issue: %s" % sev)
+
+
+class FlatLabels:
+    """Linear without groups: an update adds every label asked for."""
+
+    def __init__(self):
+        self.labels = set()
+
+    def add(self, names, remove=()):
+        self.labels = (self.labels | set(names)) - set(remove)
+        return None  # no error
+
+    def read(self):
+        return sorted(self.labels)
+
+
+def probe_group(s, add, read, clear, say):
+    """Both `sev:` labels in one update, then one after the other, then the lower swapped for the higher in one update (what
+    the client does to raise a severity). `add(names, remove=())` returns Linear's error text or None, `read()`
+    the issue's label names, `clear()` takes the `sev:` labels off. Every observation goes to `say`."""
+    err = add(list(SEVS))
+    got = read()
+    say("6. both in one update: %s; the issue keeps %s" % ("refused: %s" % err if err else "accepted", got))
+    check_one_sev(s, "after both in one update", got)
+    clear()
+    first, second = add([SEVS[0]]), add([SEVS[1]])
+    got = read()
+    say("6. %s then %s: %s, %s; the issue keeps %s" % (SEVS[0], SEVS[1], "refused: %s" % first if first else "accepted",
+                                                         "refused: %s" % second if second else "accepted", got))
+    check_one_sev(s, "after one then the other", got)
+    clear()
+    add([SEVS[0]])
+    err = add([SEVS[1]], [SEVS[0]])
+    got = read()
+    say("6. %s on, then %s added and %s removed in one update: %s; the issue keeps %s"
+        % (SEVS[0], SEVS[1], SEVS[0], "refused: %s" % err if err else "accepted", got))
+    s.ok("6. a swap in one update leaves the higher label alone", got == [SEVS[1]], "the issue keeps %s" % got)
+    clear()
+
+
 def unarmed_failures(script, cwd):
     """What is wrong with `script`'s way of not running: it must exit 77 and say `NOT RUN, NOT ARMED:` last, with no key
     and with no project. [] when it does."""
@@ -121,6 +183,10 @@ def run_controls(s):
         sub, bad = helpers.Suite(), FakeComments(mode)
         check_comment(sub, bad.cli, bad.read, "TOY-1")
         s.ok("control comment-%s: caught" % mode, any(f.startswith(want) for f in sub.fails), "fails: %s" % sub.fails)
+    sub, flat = helpers.Suite(), FlatLabels()
+    probe_group(sub, flat.add, flat.read, flat.labels.clear, lambda m: None)
+    want = "FAIL: 6. one sev: label per issue after both in one update: two severity labels on one issue"
+    s.ok("control group-flat: caught", any(f.startswith(want) for f in sub.fails), "fails: %s" % sub.fails)
     here = os.path.realpath(__file__)
     s.ok("the unarmed exit of this file is 77 with `NOT RUN, NOT ARMED:` last", not unarmed_failures(here, helpers.ROOT),
          str(unarmed_failures(here, helpers.ROOT)))
@@ -181,7 +247,71 @@ def live(s, key, project):
     rc, out, err = cli("list", "--label", LABEL, with_key=False)
     s.eq("5. no key: exit", rc, 2)
     s.ok("5. no key: says %s is not set" % KEY, "%s is not set" % KEY in err, "stderr %r" % err.strip()[:200])
+    # 6. one label per issue in the Severity group
+    point6(s, client)
     return not_run
+
+
+def team_label(client, team, name, group_id=None):
+    """The label `name` of the team, made when missing: a group when `group_id` is None, else a child of that group."""
+    nodes = client._gql(Q_TEAM_LABELS, {"team": team, "name": name})["issueLabels"]["nodes"]
+    if nodes:
+        print("6. found %s (isGroup %s, parent %s)" % (name, nodes[0]["isGroup"], (nodes[0]["parent"] or {}).get("id")))
+        return nodes[0]
+    data = {"name": name, "teamId": team}
+    data.update({"isGroup": True} if group_id is None else {"parentId": group_id})
+    made = client._gql(M_LABEL, {"input": data})["issueLabelCreate"]["issueLabel"]
+    print("6. made %s with issueLabelCreate %s" % (name, sorted(data)))
+    return made
+
+
+def point6(s, client):
+    team = client.project()["team"]["id"]
+    group = team_label(client, team, GROUP)
+    s.ok("6. %s is a group" % GROUP, group["isGroup"], "Linear has %s as a plain label" % GROUP)
+    kids = {n: team_label(client, team, n, group["id"]) for n in SEVS}
+    for n, k in kids.items():
+        s.ok("6. %s is a child of %s" % (n, GROUP), (k.get("parent") or {}).get("id") == group["id"],
+             "its parent is %r" % (k.get("parent"),))
+    made = client.create("general", PROBE)[0]
+    ident = made["identifier"]
+    print("6. the probe issue %s was %s" % (ident, "made now" if made["created"] else "found by its fixed id"))
+    ref = client._ref(ident)
+
+    def update(change):
+        try:
+            client._gql(linear.M_UPDATE, {"id": ref["id"], "input": change})
+        except linear.LinearError as e:
+            return "%s (code %s)" % (e, e.code)
+        return None
+
+    def read():
+        return sorted(l["name"] for l in client._gql(Q_LABELS_OF, {"id": ident})["issue"]["labels"]["nodes"])
+
+    def add(names, remove=()):
+        change = {"addedLabelIds": [kids[n]["id"] for n in names]}
+        if remove:
+            change["removedLabelIds"] = [kids[n]["id"] for n in remove]
+        return update(change)
+
+    def clear():
+        """Takes off the `sev:` labels the issue has (a removal of one it lacks is refused, and would keep the other)."""
+        on = [n for n in read() if n in kids]
+        err = update({"removedLabelIds": [kids[n]["id"] for n in on]}) if on else None
+        s.ok("6. the sev: labels come off the probe issue", err is None and not [n for n in read() if n in kids], str(err))
+
+    try:
+        clear()
+        probe_group(s, add, read, clear, print)
+    finally:
+        clear()
+        if client._gql(Q_LABELS_OF, {"id": ident})["issue"]["state"]["type"] != "completed":
+            done = [n for n in client._gql(Q_STATES, {"id": team})["team"]["states"]["nodes"] if n["type"] == "completed"]
+            s.ok("6. the team has a completed state to close the probe issue", bool(done), "no state of type completed")
+            if done:
+                err = update({"stateId": done[0]["id"]})
+                s.ok("6. the probe issue is closed", err is None, str(err))
+                print("6. closed %s (%s)" % (ident, done[0]["name"]))
 
 
 def point4(s, client, cli, project, key, cfg):
@@ -223,10 +353,10 @@ def main():
     if not key or not project:
         helpers.cleanup(False)
         print("%d controls ran, no network" % s.checks if s.checks else "no controls ran here")
-        print("%s: %s" % (NOT_RUN, " and ".join(n for n, v in ((KEY, key), (PROJECT, project)) if not v) + " not set: the 5 live points did not run"))
+        print("%s: %s" % (NOT_RUN, " and ".join(n for n, v in ((KEY, key), (PROJECT, project)) if not v) + " not set: the 6 live points did not run"))
         sys.exit(NOT_RUN_EXIT)
     not_run = live(s, key, project)
-    print("live: %d of 5 points ran" % (5 - len(not_run)))
+    print("live: %d of 6 points ran" % (6 - len(not_run)))
     if s.fails or not not_run:
         s.done()
     helpers.cleanup(False)

@@ -1,0 +1,84 @@
+name: Review gate
+
+# Posts the commit status `Review gate` on a PR's head commit, which the ruleset requires by name: low at once, medium and high
+# when the newest review record at the head is valid, critical or `review`-labelled never (pending, "owner merges"; the owner
+# merges). The tags are .github/tags.json, the rules fwx's core.tags and core.record, both read from this checkout by
+# .github/scripts/review_gate.py; `fwx tags record --post` posts the record.
+#
+# The gate must not be judged by the PR it judges, so it runs only on events whose workflow and checkout are the default branch's:
+# pull_request_target (not pull_request, where this file would be the PR's copy and could rewrite the step that checks out base)
+# and issue_comment (a record posted, edited or deleted; it runs the default branch's copy). The PR's code is never checked out
+# or run: the script reads the PR through the API alone. There is no pull_request_review trigger for the same reason (its run
+# uses the PR's copy of this file). The only secret is the run's token, with statuses: write and read access.
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] base-branch checkout only; the PR is read through the API, never checked out or run
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+    # Only PRs into the default branch: a status keys on the head SHA, so a stacked PR's would stand for a PR into master.
+    branches: [master]
+  issue_comment: # zizmor: ignore[dangerous-triggers] the same: runs the default branch's copy, reads the PR through the API only
+    types: [created, edited, deleted]
+
+permissions: {}
+
+jobs:
+  # The head commit the run is about: the status belongs to it, so the gate's runs queue per head (below). pull_request_target
+  # carries it; issue_comment does not, so it is read from the API. Only the token, read access.
+  head:
+    name: Head commit
+    if: ${{ github.event_name == 'pull_request_target' || github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - id: sha
+        run: |
+          if [ -z "$SHA" ]; then SHA=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha); fi
+          case "$SHA" in *[!0-9a-f]* | "") echo "not a commit SHA: $SHA" >&2; exit 1 ;; esac
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+
+  gate:
+    name: Gate (Review gate)
+    needs: head
+    # One queue per head commit, never two runs at once: every PR at that head decides its one status, and a run that started
+    # earlier must not post its older view after a later one (a review-labelled PR opened at the same head). A queued run is
+    # not cancelled by a newer event, only replaced by the newest queued one; the run that goes last re-reads every PR at the
+    # head and posts the final view.
+    concurrency:
+      group: review-gate-${{ needs.head.outputs.sha }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: write
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      # The default branch on both events, never the PR's head: the gate runs only that branch's code (its script and the fwx
+      # modules it imports) and reads the catalogue and the recipe at HEAD of it. review_gate.py also refuses a PR whose base is
+      # not the default branch, the check issue_comment needs (it has no branch filter).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Review gate status
+        run: python3 .github/scripts/review_gate.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}

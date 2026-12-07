@@ -10,7 +10,7 @@ errors and warnings as `<file>: <field>: <reason>`. A plan file whose frontmatte
 structure error is the one to fix first. Everything is an error but the first budget step.
 
 Per plan file: no edit history (git is the history); no `T<n>` or `C<n>` in the prose that `tasks` or `criteria` does not define; every `` `file:line` `` cite points at a file with that line (in the phase folder or the checkout of the part's
-repository, the main checkout when it has none); a plan's `repo` is a repo of `project.repos`; a non-empty `## Size` when the plan exceeds its band or differs from `premortem.md`. Nothing caps the `## Goal` or the
+repository, the main checkout when it has none); a plan's `repo` is a repo of `project.repos`; a task's `tags` names a tag of the repository's catalogue (core.tags, read at the default branch of the part's repository, else HEAD); a non-empty `## Size` when the plan exceeds its band or differs from `premortem.md`. Nothing caps the `## Goal` or the
 body, and `plan.md` has no required heading. `premortem.md`: `## Verdict`, `## Failure reasons`, and the verdict matches the failure
 reasons listed. `postmortem.md`: `## Verdict`, `## Findings` and `## Needs from the owner before executing`; each finding (a list item under `## Findings`) has a severity and an `evidence:` field, a blocker or warning
 with `unproven` evidence is an error, and the verdict matches the findings; `security_review` is true when a task writes a file
@@ -19,18 +19,19 @@ that `DEFAULT_PROTECTED_PATHS` or `project.protected_paths` cover (the `protecte
 A heading is required only where a script reads it (`## Verdict`, `## Findings`, `## Failure reasons` and the post-mortem's needs
 section); no order of headings is checked.
 
-What cannot run says so: a cite with no main checkout to look in, and a protected-path check with no configuration, give a
+What cannot run says so: a cite with no main checkout to look in, a protected-path check with no configuration, and task tags
+with no repository or catalogue to read, give a
 `NOT RUN, NOT ARMED` warning (neither a pass nor an error). A cite or a protected path the plan does not have is nothing to look at
 and gives nothing.
 
-Imports the standard library, `config`, `plan` and `core.globs`; the checks that need git or the configuration reach them only when
+Imports the standard library, `config`, `plan`, `core.globs` and `core.tags`; the checks that need git or the configuration reach them only when
 a cite or a task asks.
 """
 import os
 import re
 
 from fwx import config, plan
-from fwx.core import globs
+from fwx.core import globs, tags
 
 HEADINGS = {
     "premortem.md": ("Verdict", "Failure reasons"),
@@ -324,10 +325,37 @@ def _repo_names(f, seen):
             f.error(rel, "repo", "%s names no repo of project.repos (%s)" % (name, ", ".join(cfg["project"]["repos"]) or "none"))
 
 
+def _task_tags(f, seen):
+    """Each task's `tags` names a tag of the repository's catalogue: `.github/tags.json` at the default branch of the part's
+    repository (its `project.repos` entry's `default_branch`, else `project.default_branch` for a part of the workspace itself,
+    else HEAD), fwx's default when that ref has none."""
+    for rel, data in seen.items():
+        named = [t for t in plan._tasks_of(data or {}) if isinstance(t.get("tags"), list) and t["tags"]]
+        if not named:
+            continue
+        cfg, why = f.cfg()
+        root, why_root = f.checkout(rel)
+        if cfg is None or root is None:
+            f.warn(rel, "tasks[%s].tags" % named[0].get("id"), "NOT RUN, NOT ARMED: the catalogue is unknown (%s)" % (why or why_root))
+            continue
+        try:
+            entry = cfg["project"]["repos"].get(f.repo(rel))
+            branch = entry.get("default_branch") if entry else cfg["project"].get("default_branch")
+            catalogue, _ = tags.load(root, branch or "HEAD")
+        except tags.TagsError as e:
+            f.warn(rel, "tasks[%s].tags" % named[0].get("id"), "NOT RUN, NOT ARMED: %s" % e)
+            continue
+        for t in named:
+            for name in t["tags"]:
+                if isinstance(name, str) and tags.floor(catalogue, name) is None:
+                    f.error(rel, "tasks[%s].tags" % t.get("id"), "%s is not in the catalogue" % name)
+
+
 def check(dir, seen, out):
     """Add the form errors and warnings of the phase folder `dir` to `out`; see the module text."""
     f = _Form(dir, out)
     _repo_names(f, seen)
+    _task_tags(f, seen)
     pre_path = os.path.join(dir, "premortem.md")
     premortem = _valid(pre_path, plan._premortem_problems) if os.path.exists(pre_path) else None
     for rel, data in seen.items():
