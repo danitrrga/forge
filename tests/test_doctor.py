@@ -1565,12 +1565,13 @@ def integrations_cases(tmp):
     # C5 of PR 364's review: with node off PATH, sync drops the read-injection-scanner row (a security hook) and the doctor said only
     # SKIP. Red before the change: "node off PATH: the dropped scanner row is a WARN naming the fix = [('SKIP', 'NOT RUN, NOT ARMED:
     # the hooks/read-injection-scanner.js hook row is not written: node is not on PATH')], want [('WARN', ...)]".
-    real_which = hooks.shutil.which
-    hooks.shutil.which = lambda t, *a, **k: None if t == "node" else real_which(t, *a, **k)
+    # hooks.missing_tool looks a program up through sysutil.find_program (absolute PATH folders only, PR 364's S4).
+    real_find = hooks.sysutil.find_program
+    hooks.sysutil.find_program = lambda t, *a, **k: None if t == "node" else real_find(t, *a, **k)
     try:
         got = run("no-node", OFF, [])
     finally:
-        hooks.shutil.which = real_which
+        hooks.sysutil.find_program = real_find
     want("node off PATH: the dropped scanner row is a WARN naming the fix",
          [(l[0], "install node" in l[1] and "read-injection-scanner.js" in l[1]) for l in got if "read-injection-scanner" in l[1]],
          [("WARN", True)])
