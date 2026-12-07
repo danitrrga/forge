@@ -429,17 +429,18 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
     if misses:
         return 0, _missed(steps, tag, misses)
     items, outside_of, criteria = _items(tag, units, reports, _controls(control) if control else [])
+    looked = {u: list(r["looked_at"]) for u, r in reports.items()}  # what each seat read: the closing record says it (`wave close` reads it back from the run's files)
     if not items:
-        return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, _route(top, [], {}, None)[0], {})
+        return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, _route(top, [], {}, None)[0], {}, looked_at=looked)
     council = tags.rank((passed.get("parcel") or {}).get("severity") or "low") >= tags.rank("high")  # a high or critical parcel: every finding has a verdict, whatever the count
     if council or sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:  # what `_route` lists for the owner anyway is no reason to run a verifier
         unit, ctx = tag + "-verifier", _context(top, part_dir, run)[2]
         facts = brief.review_facts("review-verifier", tag, unit, passed["from"], passed["to"], ctx, items=items)
         path = _write(brief.review_path(ctx["folder"], "verify-%s" % tag), facts, brief.render_review(facts))
         return 0, _result("verify", tag, why="more than %d items: launch the verifier with its brief, then `fwx wave findings --run %s --verdicts \"<last line of its reply>\"`"
-                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items))
+                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items), looked_at=looked)
     groups, routes, severities = _route(top, items, outside_of, None)
-    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities)
+    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, looked_at=looked)
 
 
 def _read_verdicts(top, line, run, unit, items):
@@ -485,4 +486,4 @@ def _judge(top, part_dir, run, line, steps):
         miss = {"role": "review-verifier", "unit": unit, "brief": waiting["brief"], "rejected": None, "note": "\nYour last report was rejected, so write it again: %s." % note if note else ""}
         return _missed(steps, tag, [miss], unit=unit, brief=waiting["brief"], items=items, outside_of=outside_of, criteria=criteria, reported=len(items))
     groups, routes, severities = _route(top, items, outside_of, by)
-    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, unit=unit)
+    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, unit=unit, looked_at=waiting.get("looked_at"))

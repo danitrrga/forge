@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+r"""`fwx wave close --phase DIR [--pr N] [--issue KEY]` (12.4 T4): lib/fwx/execute/close.py, lib/fwx/commands/wave.py, lib/fwx/routes.py,
+templates/phase/report.md, skills/execute/references/closing.md.
+
+A phase closes with ONE review record at its head that core.record accepts: every part's review was judged over its own diff, so the records of the parts
+alone fail the gate's rule (`reviewer 1 (...) did not read <the other part's file>`, the control below). `wave close` computes the parcel of the whole phase
+(default branch's merge-base to HEAD, the plan's task tags and ui), then:
+  low                                      no record (a `record: not owed` line), the `Parcel:` line only;
+  a one-part phase whose review covered the head   that review stands, no second pass (`reused the review of run R`);
+  anything else                            a closing review: fresh reviewer workers started through orca.start for the parcel's seats over base..HEAD;
+and writes `<phase>/close-record.json`, posts it with `fwx tags record --post --pr N` and labels the PR with `fwx tags label` when the origin is GitHub (a fake
+`gh` on PATH records the calls); otherwise the post and the labels are SKIP lines and the record stays in the phase folder.
+
+The fake Orca is tests/fake_orca.py behind a wrapper that makes each reviewer report read the files in FAKE_LOOKED (the fake always says it read `a`).
+
+Seen red on the code before it (python3 tests/test_close_record.py, 27 checks, 12 FAIL; `wave close` was no verb: `fwx wave` read `close` as the summary's first word):
+  FAIL: low: exit and the lines: got (2, []), want (0, ['Parcel: low [area:docs]: README.md is area:docs', 'record: not owed (a low parcel needs no review)'])
+  FAIL: github: exit: got (2, 'usage: fwx wave --run R [--part-dir D] [--json]   |   fwx wave --part-dir D --facts'), want (0, '')
+  FAIL: reuse (True): exit: got 2, want 0
+  FAIL: reuse (True): the record passes the head check: got (1, "cannot read the record .../close-record.json: [Errno 2] No such file or directory ...")
+  FAIL: close, control: a reviewer that read one file only: exit 1 naming the other: exit 2, ''
+The control that the per-part records alone fail passes before and after, as a control must: `fwx tags record --check` of a part's record prints
+`reviewer 1 (opus) did not read src/b.py` over the phase's head.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import helpers  # noqa: E402
+import test_wave_prepare as wp  # noqa: E402
+
+ROOT = helpers.ROOT
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+from fwx import plan  # noqa: E402
+
+for k in [k for k in os.environ if k.startswith("GIT_")]:
+    del os.environ[k]
+
+s = helpers.Suite()
+
+
+def lookers(w):
+    """The world's `orca` as a wrapper of the fake that rewrites `looked_at` of every report the fake writes at worker-start to the JSON list in FAKE_LOOKED."""
+    fake = os.path.join(ROOT, "tests", "fake_orca.py")
+    code = ("import glob, json, os, subprocess, sys\n"
+            "r = subprocess.run([sys.executable, %r] + sys.argv[1:], capture_output=True, text=True)\n"
+            "if sys.argv[1:3] == ['orchestration', 'worker-start'] and r.returncode == 0 and os.environ.get('FAKE_LOOKED'):\n"
+            "    wt = sys.argv[sys.argv.index('--worktree') + 1][len('path:'):]\n"
+            "    for p in glob.glob(os.path.join(wt, '.fwx-agent', '*', '*', 'report.json')):\n"
+            "        rep = json.load(open(p))\n"
+            "        if 'looked_at' in rep:\n"
+            "            rep['looked_at'] = json.loads(os.environ['FAKE_LOOKED'])\n"
+            "            json.dump(rep, open(p, 'w'))\n"
+            "sys.stdout.write(r.stdout)\nsys.stderr.write(r.stderr)\nsys.exit(r.returncode)\n" % fake)
+    helpers.stub(w.bin, "orca", code)
+
+
+def fake_gh(d):
+    """A `gh` on PATH that logs each call's arguments and body to calls.log in `d` and answers [] to a GET and {} to anything else."""
+    code = ("import json, os, sys\n"
+            "a = sys.argv[1:]\n"
+            "body = sys.stdin.read() if '--input' in a else ''\n"
+            "open(os.path.join(%r, 'calls.log'), 'a').write(json.dumps({'argv': a, 'body': body}) + '\\n')\n"
+            "print('[]' if a[a.index('--method') + 1] == 'GET' else '{}')\n" % d)
+    helpers.stub(os.path.join(d, "bin"), "gh", code)
+    return os.path.join(d, "bin"), os.path.join(d, "calls.log")
+
+
+def two_part(wr, tasks=None):
+    """A world whose phase has two parts (01.1-first holds T1, 01.2-second T2), their work on the phase branch, a fake Orca that reports what FAKE_LOOKED says."""
+    w = wr.world(tasks=tasks or [wp.task("T1", 1, ["src/a.py"]), wp.task("T2", 1, ["src/b.py"])])
+    lookers(w)
+    base = plan.load_plan(os.path.join(w.part, "plan.md"))
+    body = open(os.path.join(w.part, "plan.md"), encoding="utf-8").read()
+    for i, (name, t) in enumerate((("01.1-first", base["tasks"][0]), ("01.2-second", base["tasks"][1])), 1):
+        helpers.write(os.path.join(w.part, name), "plan.md", wp.front(dict(base, tasks=[dict(t, part=i)])))
+    w.put_done(tasks=("T1", "T2"))
+    return w
+
+
+def close(w, *extra, looked=("src/a.py", "src/b.py"), **env):
+    return helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, *extra, env=w.env(FAKE_LOOKED=json.dumps(list(looked)), **env))
+
+
+def per_part_record(w, files):
+    """What a part's own review leaves: a record of one reviewer who read only that part's files."""
+    head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
+    return {"version": 1, "head": head, "severity": "medium", "author": {"model": "sonnet", "session": "author"},
+            "reviewers": [{"model": "opus", "session": "r-part", "lens": "general", "looked_at": files}], "findings": []}
+
+
+def case_two_part(wr):
+    w = two_part(wr)
+    try:
+        # the control: each part's record alone fails the head check over both parts
+        path = helpers.write(w.dir, "part1.json", json.dumps(per_part_record(w, ["src/a.py"])))
+        r = helpers.fwx(w.cwd, "tags", "record", "--check", path, "--base", "master", env=w.env())
+        s.ok("close, the per-part records alone: the head record check names the file the reviewer did not read",
+             r.returncode == 1 and "did not read src/b.py" in r.stdout, "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+        r = close(w)
+        s.eq("close, a two-part phase: exit", (r.returncode, r.stderr.strip()[-200:] if r.returncode else ""), (0, ""))
+        lines = r.stdout.splitlines()
+        s.ok("close: the Parcel line comes first", bool(lines) and lines[0].startswith("Parcel: medium []: "), r.stdout[:200])
+        s.ok("close: it says the seats were fresh workers", any(x.startswith("record: closing review run ") and "fresh seats" in x for x in lines), r.stdout)
+        started = [(x["unit"], x["agent"], x["model"]) for x in w.starts()]
+        s.eq("close: one fresh reviewer, a Claude Opus beside the Sonnet author", started, [("r1", "claude", "opus")])
+        rec_path = os.path.join(w.part, "close-record.json")
+        s.ok("close: the record is in the phase folder", os.path.isfile(rec_path), r.stdout)
+        if os.path.isfile(rec_path):
+            rec = json.load(open(rec_path))
+            s.eq("close: the record's reviewer read the files of both parts", rec["reviewers"][0]["looked_at"], ["src/a.py", "src/b.py"])
+            r2 = helpers.fwx(w.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=w.env())
+            s.eq("close: the record passes the head check over both parts", (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+        s.ok("close: no GitHub origin, so the post and the labels are SKIP lines",
+             "post: SKIP (origin is not GitHub)" in r.stdout and "labels: SKIP (origin is not GitHub)" in r.stdout, r.stdout)
+        # negative control: reviewers that read one file only make the record fail, and the close says which
+        w2 = two_part(wr)
+        try:
+            r = close(w2, looked=("src/a.py",))
+            s.ok("close, control: a reviewer that read one file only: exit 1 naming the other",
+                 r.returncode == 1 and "did not read src/b.py" in r.stdout, "exit %d, %r" % (r.returncode, r.stdout[-300:]))
+        finally:
+            wr._cleanup_world(w2)
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_reuse(wr):
+    """A phase of one part whose review covered the head: that review stands (no second pass); when the review did not read every file, a fresh pass is made."""
+    for covered in (True, False):
+        w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
+        lookers(w)
+        try:
+            r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"] if covered else ["README"]))
+            m = wr.line_of(r)
+            s.ok("reuse (%s): the part's run is done" % ("covered" if covered else "unread"), bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+            before = [x["unit"] for x in w.starts()]
+            r = close(w, looked=("src/a.py",))
+            s.eq("reuse (%s): exit" % covered, r.returncode, 0)
+            after = [x["unit"] for x in w.starts()]
+            if covered:
+                s.ok("reuse: the review of the part stands", any(x.startswith("record: reused the review of run ") for x in r.stdout.splitlines()), r.stdout)
+                s.eq("reuse: no second pass, no worker started", after, before)
+            else:
+                s.ok("reuse, control: a review that did not read the file is not reused, a closing review runs",
+                     any(x.startswith("record: closing review run ") for x in r.stdout.splitlines()) and len(after) == len(before) + 1, "%r\n%s" % (after, r.stdout))
+            rec_path = os.path.join(w.part, "close-record.json")
+            r2 = helpers.fwx(w.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=w.env())
+            s.eq("reuse (%s): the record passes the head check" % covered, (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+        finally:
+            wr._cleanup_world(w)
+
+
+def case_low(wr):
+    w = wr.world(tasks=[wp.task("T1", 1, ["README.md"])], behave={"files": {"T1": {"README.md": "x\n"}}})
+    try:
+        r = w.run(root=ROOT)
+        before = [x["unit"] for x in w.starts()]
+        r = close(w)
+        s.eq("low: exit and the lines", (r.returncode, r.stdout.splitlines()[:2]),
+             (0, ["Parcel: low [area:docs]: README.md is area:docs", "record: not owed (a low parcel needs no review)"]))
+        s.eq("low: no worker is started", [x["unit"] for x in w.starts()], before)
+        s.ok("low: no record file", not os.path.exists(os.path.join(w.part, "close-record.json")), "")
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_github(wr):
+    """With a GitHub origin and --pr, the record is posted by `fwx tags record --post` and the PR is labelled by `fwx tags label` (a fake gh records the calls)."""
+    w = two_part(wr)
+    try:
+        helpers.git(w.cwd, "remote", "add", "origin", "https://" + "github" + ".com/o/r.git")
+        d = helpers.mkdtemp("fwx-gh-")
+        gbin, log = fake_gh(d)
+        r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"])
+        s.eq("github: exit", (r.returncode, r.stderr.strip()[-200:] if r.returncode else ""), (0, ""))
+        calls = [json.loads(x) for x in open(log).read().splitlines()] if os.path.exists(log) else []
+        posts = [c for c in calls if "--method" in c["argv"] and c["argv"][c["argv"].index("--method") + 1] == "POST"]
+        comment = [c for c in posts if "issues/7/comments" in " ".join(c["argv"])]
+        s.ok("github: the record is posted as a PR comment with the marker", len(comment) == 1 and "fwx:review-record" in json.loads(comment[0]["body"])["body"], str(posts)[:300])
+        s.ok("github: the PR gets its labels", any("issues/7/labels" in " ".join(c["argv"]) for c in posts), str(posts)[:300])
+        s.ok("github: the post and the labels are reported", "post: record valid; comment created on #7" in r.stdout and any(x.startswith("labels: github: #7 added") for x in r.stdout.splitlines()), r.stdout)
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_text(S=s):
+    tpl = open(os.path.join(ROOT, "templates", "phase", "report.md"), encoding="utf-8").read()
+    body = [x for x in tpl.splitlines() if x.strip() and not x.startswith("<!--")]
+    s.ok("report.md opens with the Parcel line", bool(body) and body[0].startswith("Parcel: <severity> [<tags>]"), str(body[:1]))
+    closing = open(os.path.join(ROOT, "skills", "execute", "references", "closing.md"), encoding="utf-8").read()
+    s.ok("closing.md runs `fwx wave close --phase` with the PR number and puts its Parcel line at the top of the body",
+         "fwx wave close --phase" in closing and "--pr <number>" in closing and "Parcel:" in closing, "missing in closing.md")
+    s.ok("closing.md: the close is after the pull request exists", closing.find("gh pr create") >= 0 and closing.find("fwx wave close") > closing.find("gh pr create"), "")
+
+
+if __name__ == "__main__":
+    import test_wave_run as wr
+    case_text()
+    case_two_part(wr)
+    case_reuse(wr)
+    case_low(wr)
+    case_github(wr)
+    s.done()

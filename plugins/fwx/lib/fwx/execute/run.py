@@ -62,7 +62,7 @@ import time
 from fwx import config, state as audit, sysutil
 from fwx.core import stages
 from fwx.execute import cleanup, orca
-from fwx.execute.base import WaveError
+from fwx.execute.base import WaveError, out
 from fwx.util import env_seconds
 
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
@@ -752,6 +752,15 @@ class Run:
             self.merge([job.result], final=True, findings=fix["ids"])
             frm = before
 
+    def close_review(self):
+        """The closing pass of `fwx wave close` (12.4): fresh seats of the parcel over the whole phase, `args["base"]` (the default branch's merge-base) to the checkout's
+        HEAD. It writes nothing: a finding left to fix ends the run needs-owner, since the pull request's head is not moved by a closing pass."""
+        self.head = out(self.top, "rev-parse", "HEAD")
+        self.at("close review")
+        fix = self.review_pass(self.args["base"], True)
+        if fix is not None:
+            raise Stop("needs-owner", "the closing review found findings to fix on %s: %s" % (self.head[:8], fix["why"]))
+
     # ---- the paths -----------------------------------------------------------------------------------------------------------------
     def revert(self):
         self.at("revert")
@@ -806,6 +815,9 @@ class Run:
         self.st["orca_run"] = self.orca_run
         self.save()
         done = set(args["done"])
+        if args["from"] == "close":
+            self.close_review()
+            return "the closing review passed on %s" % str(self.head)[:8]
         if args["from"] == "gate":
             self.at("gate")
             self.merge([], final=True)
