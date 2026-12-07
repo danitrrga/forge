@@ -102,6 +102,10 @@ PROJECTS = {
         "worktree_dirs": [{"path": PARKED, "why": "a long-lived copy"},
                           {"prefix": SV, "why": "GSD's code fixer, mktemp -d /tmp/sv-<phase>-reviewfix-XXXXXX"}]}},
     "bare": {"project_path": MAIN, "worktree_guard": True},
+    # E7: project_path and a path entry spelled `<ROOT>/...` (the toy forge, normalised: <TOY>/../main is MAIN) and `~/...`.
+    "rootproj": {"project_path": "<ROOT>/../main", "worktree_guard": {"write_roots": [{"path": "<ROOT>/../rootnotes", "why": "w"}]}},
+    "homeproj": {"project_path": "~/main", "worktree_guard": True},
+    "rootx": {"project_path": "<ROOT>main", "worktree_guard": True},
     "elsewhere": {"project_path": OTHER, "worktree_guard": True},
     # Guard off, its parameters declared (forge's own project): the hook reads them alike.
     "off": {"project_path": MAIN, "worktree_guard": {"on": False, "worktree_dirs": [{"path": PARKED, "why": "w"}]}},
@@ -121,7 +125,7 @@ PROJECTS = {
 # Arguments naming a project the hook cannot use: refused inside a worktree, allowed outside.
 UNREADABLE = [("--project", n) for n in (
     "nopath", "norepo", "wrongtype", "onnotbool", "notalist", "nowhy", "emptywhy", "dirbareprefix", "dirboth", "relative",
-    "unknownkey", "bareprefix", "missing", "notjson", "../forge/config/projects/toy")] + [(), ("--project",), ("--other", "toy")]
+    "unknownkey", "bareprefix", "rootx", "missing", "notjson", "../forge/config/projects/toy")] + [(), ("--project",), ("--other", "toy")]
 
 
 # lefthook runs this suite inside a git hook, which exports GIT_DIR and GIT_INDEX_FILE. In a
@@ -566,6 +570,27 @@ MALFORMED = ["", "not json", "null", "[]", "42",
 BARE = ("--project", "bare")
 
 
+HOME_BASE = {"HOME": BASE, "USERPROFILE": BASE}   # `~/main` is MAIN
+ROOTNOTES = J(BASE, "rootnotes", "n.md")
+
+
+def expansion_cases():
+    """E7: a project_path or a path entry written `<ROOT>/...` or `~/...` is read as forge's lib.expand reads it. Red before
+    (the hook took project_path as written and refused to read the project):
+      "SHOULD ALLOW but rc=2 (... has no absolute project_path ...)" for the allow rows, and
+      "blocked for the wrong reason (...has no absolute project_path), wanted 'outside this worktree'" for the block rows.
+    Controls: the same writes under `toy` (an absolute project_path) give the same verdicts, and `rootx` (`<ROOT>main`,
+    not expandable) is refused with the unusable project, never read as allowing."""
+    out = []
+    for name, env in (("rootproj", None), ("homeproj", HOME_BASE), ("toy", None)):
+        args = ("--project", name)
+        out.append(("block", "Write", {"file_path": J(MAIN, "apps", "x.ts"), "content": "x"}, WT, "outside this worktree", env, args))
+        out.append(("allow", "Write", {"file_path": J(WT, "apps", "x.ts"), "content": "x"}, WT, None, env, args))
+    out.append(("allow", "Write", {"file_path": ROOTNOTES, "content": "x"}, WT, None, None, ("--project", "rootproj")))
+    out.append(("block", "Write", {"file_path": ROOTNOTES, "content": "x"}, WT, "outside this worktree", None, ("--project", "toy")))
+    return out
+
+
 def cases():
     """(kind, tool, input, cwd, reason, env, hook arguments) or ("malformed", raw)."""
     out = []
@@ -624,6 +649,7 @@ def cases():
     out.append(("block", "Write", {"file_path": J(MAIN, "x")}, J(WT, "apps"), "outside this worktree", None, toy))
     for tool, ti in WT_ALLOW:
         out.append(("allow", tool, ti, WT, None, None, toy))
+    out += expansion_cases()
     for tool, ti in WRITE_ROOT_ALLOW:
         out.append(("allow", tool, ti, WT, None, None, toy))
         out.append(("block", tool, ti, WT, "outside this worktree", None, BARE))
@@ -1067,6 +1093,13 @@ def _mutants():
         ("interpreter code reads a doubled-backslash path", 'path = path.replace("\\\\\\\\", "\\\\")', 'pass', [
             ("block", "Bash", {"command": "python3 -c \"open('%s','w')\"" % device(J(MAIN, "x")).replace(BS, BS * 2)}, WT, why, None, toy),
             ("allow", "Bash", {"command": "python3 -c \"open('%s','w')\"" % device(wt_file).replace(BS, BS * 2)}, WT, None, None, toy)]),
+        # E7, probed on every system: each expansion of a project value, and the refusal of one that cannot be expanded.
+        ("project_path `<ROOT>` is not expanded", '    if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\\\")):', "    if False:", [
+            ("allow", "Write", {"file_path": J(WT, "apps", "x.ts"), "content": "x"}, WT, None, None, ("--project", "rootproj"))], True),
+        ("project_path `~` is not expanded", "        q = tilde(p)\n        if q == p:\n            return p", "        return p", [
+            ("allow", "Write", {"file_path": J(WT, "apps", "x.ts"), "content": "x"}, WT, None, HOME_BASE, ("--project", "homeproj"))], True),
+        ("an unexpandable project_path is read as absolute", '    if not isinstance(pp, str) or not os.path.isabs(pp):', '    if not isinstance(pp, str):', [
+            ("block", "Write", {"file_path": J(MAIN, "apps", "x.ts"), "content": "x"}, WT, "no absolute project_path", None, ("--project", "rootx"))], True),
         ("WindowsPath is not a wrapper", '"WindowsPath", "PureWindowsPath", "expanduser"', '"expanduser"', [
             ("block", "Bash", {"command": "python3 -c \"WindowsPath('%s/x').write_text('y')\"" % MAIN}, WT, why, None, toy)]),
     ]
@@ -1075,7 +1108,7 @@ def _mutants():
 def mutant_checks(source):
     """Failure strings: each mutant of the hook must fail a table or a probe."""
     fails, survived, probed = [], [], 0
-    for name, old, new, probes in _mutants():
+    for name, old, new, probes, *anywhere in _mutants():
         olds, news = (old, new) if isinstance(old, tuple) else ((old,), (new,))
         bad = [o for o in olds if source.count(o) != 1]
         if bad:
@@ -1085,13 +1118,13 @@ def mutant_checks(source):
         for o, n in zip(olds, news):
             text = text.replace(o, n)
         killed = bool(normaliser_checks(load_hook(text)))
-        if not killed and WIN and probes:
+        if not killed and (WIN or anywhere) and probes:
             with open(TOY_HOOK, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
             killed = any(check(p) for p in probes)
             probed += 1
         if not killed:
-            survived.append(name + ("" if WIN or probes == [] else " (its probes are Windows-only: NOT RUN, NOT ARMED)"))
+            survived.append(name + ("" if WIN or anywhere or probes == [] else " (its probes are Windows-only: NOT RUN, NOT ARMED)"))
     with open(TOY_HOOK, "w", encoding="utf-8", newline="") as fh:
         fh.write(source)
     unarmed = [n for n in survived if "NOT ARMED" in n and not WIN]
