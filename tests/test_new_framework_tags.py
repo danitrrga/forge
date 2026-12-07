@@ -109,8 +109,8 @@ def main():
             ("overwrite an existing file", case_existing, {}, [(new, "    if os.path.lexists(path):\n        return False\n    folder", "    folder")],
              "write_tags over an existing"),
             ("no readable-default check", case_missing, {"with_default": False},
-             [(new, "    if not isinstance(doc, dict):\n        raise ValueError", "    if False:\n        raise ValueError")], "missing default catalogue was not refused"),
-            ("written without --framework", case_made, {}, [(new, "                if a.framework:\n                    write_tags", "                if True:\n                    write_tags")],
+             [(new, "    if not isinstance(doc, dict):\n        raise ValueError(\"%s is missing", "    if False:\n        raise ValueError(\"%s is missing")], "missing default catalogue was not refused"),
+            ("written without --framework", case_made, {}, [(new, "                if a.framework:\n                    write_tags(undo, target, tags)", "                if True:\n                    write_tags(undo, target, tags_text())")],
              "without --framework got")):
         got = run_case("tagsc", fn, mutate=mutate, **kw)
         looked[0] += 1
