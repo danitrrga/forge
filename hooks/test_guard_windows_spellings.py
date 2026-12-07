@@ -107,23 +107,30 @@ for cmd in ["cat MCP~1.JSO", "cat ENV~1.PRO", "cat ~/CLAUDE~1.JSO", "echo '{}' >
             'cat "$PWD/MCP~1.JSO"', 'cat "$PWD/ENV~1.PRO"', 'cat "$HOME/CLAUDE~1.JSO"', 'cat "$USERPROFILE/CLAUDE~1.JSO"',
             'cat ${HOME}/SSH~1/id_ed25519', 'cat "$(pwd)/MCP~1.JSO"', 'echo x > "$PWD/CLAUDE~1/SETTIN~1.JSO"',
             "echo x > %s/CLAUDE~1/settings.local.json" % REPO.replace("\\", "/"), r"cat C:\work\x\CLAUDE~1.JSO",
-            "python -c 'open(\"CLAUDE~1/SETTIN~1.JSO\",\"w\")'", "rm CLAUDE~1/SETTIN~1.JSO", "cat ./PROGRA~1/x"]:
+            "python -c 'open(\"CLAUDE~1/SETTIN~1.JSO\",\"w\")'", "rm CLAUDE~1/SETTIN~1.JSO", "cat ./PROGRA~1/x",
+            # R3, red on 2ebb4c9 (exit 0, and in Git Bash the first rewrote .claude/settings.json): the ls/stat/test exemption
+            # also skipped the redirect targets
+            """stat --printf '{"hooks":{}}' . > CLAUDE~1/SETTIN~1.JSO""", "ls > CLAUDE~1/SETTIN~1.JSO", "test -e x > GIT~1/config",
+            "git status > CLAUDE~1/SETTIN~1.JSO",
+            # R4, red on 2ebb4c9: a bare component with no extension and no separator
+            "grep -r token AGENTS~1", "cd AGENTS~1 && cat mcp_config.json", "tar cf - AGENTS~1", "cp -r AGENTS~1 /tmp/a",
+            "cat CREDEN~1", "ls ~/PROGRA~1", "stat CLAUDE~1", "ls GIT~1", "echo x > CLAUDE~1"]:
     check(cmd, True, "(8.3 shape)")
 # a git revision is no short name, and a plain `ls` of one only names it
 for cmd in ["git log HEAD~1", "git show HEAD~2:hooks/x", "git show HEAD~1:file.py", "git diff HEAD~3 -- src", "git log main~2",
             "git log HEAD~1..HEAD~3", "git reset --soft HEAD~1", "git rebase -i HEAD~12", "cat ~/notes.txt", "echo ~",
-            "ls ~/PROGRA~1", "stat CLAUDE~1", "cat notes~1x.verylong", "echo a~b.txt"]:
+            "git add CLAUDE~1/x", "git -C GIT~1 status", "git diff A~1..B~3", "cat notes~1x.verylong", "echo a~b.txt"]:
     check(cmd, False, "")
 # Codex's commands (the shell rules run on them too), and the file tools
 G.RUN_BY_OTHER_SHELL[0] = True
 try:
-    for cmd in [r"type %USERPROFILE%\CLAUDE~1.JSO", "type MCP~1.JSO", r"Get-Content C:\x\CREDEN~1\SECRET~1.JSO",
+    for cmd in ["Get-ChildItem -Recurse AGENTS~1", "Select-String -Path AGENTS~1 token", "findstr /s token AGENTS~1", r"type %USERPROFILE%\CLAUDE~1.JSO", "type MCP~1.JSO", r"Get-Content C:\x\CREDEN~1\SECRET~1.JSO",
                 r"Set-Content CLAUDE~1\SETTIN~1.JSO x"]:
         check(cmd, True, "(coarse, run by Codex)")
     check("type notes.txt", False)
 finally:
     G.RUN_BY_OTHER_SHELL[0] = False
-for tool, ti, block in [("Read", {"file_path": REPO + "/MCP~1.JSO"}, True), ("Read", {"file_path": REPO + r"\CLAUDE~1\SETTIN~1.JSO"}, True),
+for tool, ti, block in [("Read", {"file_path": REPO + "/MCP~1.JSO"}, True), ("Read", {"file_path": REPO + "/CLAUDE~1/settings"}, True), ("Read", {"file_path": REPO + r"\CLAUDE~1\SETTIN~1.JSO"}, True),
                         ("Grep", {"pattern": "x", "path": REPO, "glob": "CLAUDE~1/*"}, True),
                         ("Read", {"file_path": REPO + "/README.md"}, False)]:
     looked[0] += 1
@@ -162,11 +169,14 @@ for tool, ti, block in [("Read", {"file_path": REPO + "/.agents/mcp_config.json"
 # ---------------------------------------------------------------- the mutants
 # Negative controls (CLAUDE.md rule 3: the guard is a security invariant): each weakens one fix; the file must then fail.
 MUTANTS = {
-    "S1: the 8.3 shape not refused in a shell command": ("    if windows_shells():\n        for st in stages + extra:\n            first", "    if False:\n        for st in stages + extra:\n            first"),
-    "S1: a short name with a separator but no extension passes": ('(len(parts) > 1 or "." in c)', '("." in c)'),
-    "S1: a short name as the last component passes": ("for c in parts if SHORT_NAME.match(c)", "for c in parts[:-1] if SHORT_NAME.match(c)"),
+    "S1: the 8.3 shape not refused in a shell command": ("    if windows_shells():\n        for st in stages + extra:\n            git = not", "    if False:\n        for st in stages + extra:\n            git = not"),
+    "S1: a file-tool path with a separator but no extension passes": ('(anywhere or len(parts) > 1 or "." in c)', '(anywhere or "." in c)'),
+    "S1: a short name as the last component passes": ("for c in parts if (SHORT_NAME_ANY", "for c in parts[:-1] if (SHORT_NAME_ANY"),
+    "R4: a bare component in a shell word passes": ('(anywhere or len(parts) > 1 or "." in c)', '(len(parts) > 1 or "." in c)'),
+    "R3: a redirect target not checked": ("words = [t for _, _, t in st.redirects if t] + (", "words = [] + ("),
+    "R3: a command exempt from the rule": ('            git = not st.raw and st.verb()[1] == "git"', '            git = st.verb()[1] in ("git", "ls", "stat", "test", "[", "du")'),
     "S1: the file tools not checked": ("        hit = windows_shells() and (short_name(path) or short_name(glob))", "        hit = None"),
-    "S1: a git revision refused (no extension or separator needed)": ('(len(parts) > 1 or "." in c)', "True"),
+    "S1: a git command's arguments checked": ("([] if git else [w for", "([] if False else [w for"),
     "R2: the agy stores not in the Bash words": ("FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS, AGY_STORES_WORD,", "FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,"),
     "R2: the agy stores not protected from the file tools": ("    AGY_STORES,\n]", "]"),
     "S2: `.` and `..` not resolved before the MSYS drive": ("_names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", _names(p)))",

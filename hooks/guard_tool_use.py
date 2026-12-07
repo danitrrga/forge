@@ -90,20 +90,24 @@ def canon(path):
 
 # An 8.3 short name (`CLAUDE~1`, `MCP~1.JSO`) is another spelling of a long name on a Windows disk that makes them (C: does),
 # and Git Bash and cmd open it. No matcher can see through it without the disk, and the disk cannot be asked about a word
-# built at run time (`"$PWD/MCP~1.JSO"`), so on Windows the guard refuses the shape itself: a path component of 1-6 name
-# characters, `~`, digits and optionally `.` and 1-3 characters, when it has an extension or the word has a path separator.
-# A git revision (`HEAD~1`, `main~2`, `HEAD~1:file.py`) is none of these.
+# built at run time (`"$PWD/MCP~1.JSO"`), so on Windows the guard refuses the shape itself, in a shell command's words (redirect
+# targets and the code in a word included) with no exemption: a path component of 1-6 characters, `~`, digits and optionally `.`
+# and 1-3 characters, with or without an extension or a separator. The one exception is the arguments of a `git` command, whose
+# revisions (`HEAD~1`, `main~2`, `HEAD~1:file.py`, `A~1..B~3`) are the same shape; its redirect targets are checked. The file
+# tools keep the narrower rule (an extension or a separator), their paths being whole paths.
 SHORT_NAME = re.compile(r"^[^/\\~]{1,6}~\d+(?:\.[^/\\.]{1,3})?$")
-SHORT_NAME_EXEMPT = {"ls", "stat", "test", "[", "du"}  # name a path without reading it
+SHORT_NAME_ANY = re.compile(r"^[^~/\\\s]{1,6}~\d+(?:\.[^/\\\s]{1,3})?$")
 SHORT_NAME_HINT = ("Instead, write the long name (`dir /x` or `ls -la` lists it): `.mcp.json`, `.claude`, `.git`, `credentials`, "
                    "not CLAUDE~1 or MCP~1.JSO.")
 
 
-def short_name(word):
-    """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too."""
+def short_name(word, anywhere=False):
+    """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too.
+    `anywhere`: any such component (a shell command's words); else only one with an extension, or in a word with a separator."""
     for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=\[\]{}]+", word)):
         parts = re.split(r"[/\\]", piece)
-        hit = next((c for c in parts if SHORT_NAME.match(c) and (len(parts) > 1 or "." in c)), None)
+        hit = next((c for c in parts if (SHORT_NAME_ANY if anywhere else SHORT_NAME).match(c)
+                    and (anywhere or len(parts) > 1 or "." in c)), None)
         if hit:
             return hit
     return None
@@ -828,9 +832,10 @@ def shell_refusal(cmd, secrets, harness):
                 "reads (secret-tool lookup ... > \"$T\"), and never into stdout.")
     if windows_shells():
         for st in stages + extra:
-            first = st.words[st.command()] if st.command() < len(st.words) else ""
-            hit = next((short_name(x) for x in st.checked() if short_name(x)), None)
-            if hit and (st.raw or program(first) not in SHORT_NAME_EXEMPT):
+            git = not st.raw and st.verb()[1] == "git"
+            words = [t for _, _, t in st.redirects if t] + ([] if git else [w for i, w in enumerate(st.words) if i not in st.messages])
+            hit = next((short_name(x, True) for x in words if short_name(x, True)), None)
+            if hit:
                 return "short_name", ("this command names `%s`, shaped like a Windows 8.3 short name, which Windows opens as another "
                                       "spelling of a long name the guard cannot see (a protected file included). %s%s"
                                       % (hit, SHORT_NAME_HINT, heredoc))
