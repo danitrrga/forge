@@ -81,6 +81,9 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib  # noqa: E402
+# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
+lib.LINUX_ONLY_INTEGRATIONS = ()
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
@@ -413,15 +416,22 @@ for label, body in (("not TOML", "[mcp_servers\nbroken"),
           code == 0 and read(cfg_path) == body and any("left alone" in l for l in mcp_line(out)),
           "exit %r, bytes %r, lines %r" % (code, read(cfg_path), mcp_line(out)))
 
-# 9.0 A project whose project_path is not a directory is an error in both states, as it was before the
-# switch: the '!' line and exit 1 (write_codex_project_mcp's message, kept by drop_codex_project_mcp).
-# Red before the line was kept: "false, project_path missing: exit 0, lines []" (the drop said nothing).
+# 9.0 A project whose project_path is not a directory is a project of the shared config that is not on this machine
+# (heal 04, E6), in both states: one plain "not on this machine -- nothing written" line, exit 0, and nothing written
+# for it: the folder is not made (lib.write_text makes parents), no .codex, no ~/.claude.json key. It was an error, the
+# '!' line "codex mcp: project_path does not exist on disk" and exit 1, after the Claude adapter had already written its
+# ~/.claude.json key (with the project's resolved servers). Red at 2bce86c: "codex_harness true, project_path missing: one
+# plain line, exit 0, nothing written -- exit 1, line False, folder made False, key True" (the same for false).
 for label, value in (("true", True), ("false", False)):
     world(harness=value)
     code, out, proj = generate("mcp-gone-%s" % label, prepare=lambda p: (prep(p), os.rename(p, p + "-moved")))
-    check("codex_harness %s, project_path missing: the '!' line says so and the run exits 1" % label,
-          code == 1 and any(l.lstrip().startswith("!") and "codex mcp: project_path does not exist on disk" in l
-                            for l in out.splitlines()), "exit %r\n%s" % (code, out))
+    cj = lib.read_json(os.path.join(HOME, ".claude.json"), quiet=True)
+    keyed = mcp.project_key(proj) in ((cj or {}).get("projects") or {})
+    said = any(l.strip() == "%s: not on this machine -- nothing written" % proj for l in out.splitlines())
+    check("codex_harness %s, project_path missing: one plain line, exit 0, nothing written" % label,
+          code == 0 and said and not os.path.exists(proj) and not keyed
+          and not any(l.lstrip().startswith("!") for l in out.splitlines()),
+          "exit %r, line %r, folder made %r, key %r\n%s" % (code, said, os.path.exists(proj), keyed, out))
 
 # 9a. A config.toml that is a link is never rewritten through, as the writer never does: the file it points
 # at (a tracked one, say) keeps forge's server table and the line says it was not changed.

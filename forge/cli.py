@@ -34,6 +34,8 @@ that says which runs, in what order, and what "healthy" means.
 import argparse
 import contextlib
 import copy
+import glob
+import itertools
 import json
 import os
 import re
@@ -149,7 +151,8 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     generator would stop the project or leave its file unwritten (a file that resolves elsewhere while an env value
     comes from a secret): then there is nothing to compare, and taking the file as current would pass it."""
     from forge import sync  # not at import: it reads config/forge.json through hooks
-    sel = [s for s in prof.get("servers", []) if s in registry]
+    from forge import mcp
+    sel = mcp.runnable([s for s in prof.get("servers", []) if s in registry], registry)[0]  # what the generator writes here
     pf = os.path.join(lib.PROJECTS, name + ".claude.json")
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
@@ -837,11 +840,10 @@ def integrations_row():
     command read is the one the generator writes: `<ROOT>` expanded, an `"on": false` row left out."""
     out, checked, unread, elsewhere = [], 0, False, []
     for name in lib.INTEGRATIONS:
-        on = lib.on(name)
-        if not on:
+        if not lib.switched_on(name):
             out.append(lib.Result("SKIP", "integrations", "%s%s is off in config/forge.json" % (NOT_ARMED, name)))
             continue
-        if name in LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:
+        if not lib.on(name):  # lib.LINUX_ONLY_INTEGRATIONS, off Linux
             elsewhere.append(name)
             out.append(lib.Result("SKIP", "integrations", "%s%s is Linux-only for now, not looked at on %s" % (NOT_ARMED, name, sys.platform)))
             continue
@@ -854,28 +856,33 @@ def integrations_row():
     integrations = checked
     try:
         from forge import hooks  # not at import: it reads config/forge.json
-        scopes = []
-        rows = hooks._config_rows(scopes)
+        scopes, needs = [], []
+        rows = hooks._config_rows(scopes, needs)
     except (Exception, SystemExit) as e:
         out.append(lib.Result("FAIL", "integrations", "user_hooks not checked, forge.hooks could not read them: %s: %s"
                               % (type(e).__name__, e)))
-        rows, scopes, unread = [], [], True
+        rows, scopes, needs, unread = [], [], [], True
     else:
         for marker, tool in hooks.ROW_NEEDS.items():
             if hooks.missing_tool(marker):
                 # a security row (the injection scanner) dropped, so a WARN naming the fix, never a SKIP
                 out.append(lib.Result("WARN", "integrations", "the %s hook row is not written, so it is not in force: %s is not on PATH"
                                       " -- install %s or put it on PATH, then run forge sync --apply --all" % (marker, tool, tool)))
-    for ((event, command, _, marker, _, _), on), scope in zip(rows, scopes):
+    for ((event, command, _, marker, _, _), on), scope, lacks in zip(rows, scopes, needs):
         scripts = hook_scripts(command)
         if not scripts:
+            continue
+        if lacks:
+            out.append(lib.Result("SKIP", "integrations", "%suser_hooks row %s needs %s, which is not on this machine, so it is not written"
+                                  % (NOT_ARMED, marker, lacks)))
             continue
         if not on:
             out.append(lib.Result("SKIP", "integrations", '%suser_hooks row %s is "on": false in config/forge.json' % (NOT_ARMED, marker)))
             continue
         if scope and not lib.on(scope):  # written per project only while its integration is on (forge.hooks)
-            out.append(lib.Result("SKIP", "integrations", "%suser_hooks row %s has scope %s, which is off in config/forge.json"
-                                  % (NOT_ARMED, marker, scope)))
+            out.append(lib.Result("SKIP", "integrations", "%suser_hooks row %s has scope %s, which is %s"
+                                  % (NOT_ARMED, marker, scope, "Linux-only for now, off on %s" % sys.platform
+                                     if lib.switched_on(scope) else "off in config/forge.json")))
             continue
         for script in scripts:
             checked += 1
@@ -1172,22 +1179,37 @@ def owned_row():
     return lib.Result("PASS", "owned", "%s%s" % (seen, " (%d file(s) not there: %s)" % (len(absent), ", ".join(absent)) if absent else ""))
 
 
+def _expand_word(word):
+    """`<ROOT>` and a leading `~` of a doctor_extra argv word expanded. Lane B's own: lib.expand (lane A) replaces it on merge."""
+    word = word.replace("<ROOT>", lib.ROOT)
+    return os.path.expanduser(word) if word.startswith("~") else word
+
+
 def doctor_extra_row():
     """config/forge.json's `doctor_extra`: [name, argv, fix] rows, each a command run from ROOT that
     exits 0 when healthy, shown as a row of its own named `name` (the last line of its output, and the
-    fix when it fails), exactly as a command row of CHECKS is. A row that is not that shape is a FAIL
-    line, never skipped. None configured: no line."""
+    fix when it fails), exactly as a command row of CHECKS is. Each argv word has `<ROOT>` and a leading `~`
+    expanded, so one shared file names this machine's paths. An optional fourth element, `needs` (a program or
+    a path, forge.hooks.missing_need), makes the row a SKIP (NOT RUN, NOT ARMED) where this machine lacks it: its
+    command never runs. A row that is not that shape is a FAIL line, never skipped. None configured: no line."""
+    from forge import hooks  # not at import: it reads config/forge.json
     out = []
     for i, row in enumerate(lib.settings().get("doctor_extra") or []):
-        if not (isinstance(row, list) and len(row) == 3 and isinstance(row[0], str) and isinstance(row[2], str)
-                and isinstance(row[1], list) and row[1] and all(isinstance(w, str) for w in row[1])):
-            out.append(lib.Result("FAIL", "doctor_extra", "row %d is not [name, [argv...], fix] -- fix config/forge.json" % i))
+        if not (isinstance(row, list) and len(row) in (3, 4) and isinstance(row[0], str) and isinstance(row[2], str)
+                and isinstance(row[1], list) and row[1] and all(isinstance(w, str) for w in row[1])
+                and (len(row) == 3 or (isinstance(row[3], str) and row[3].strip()))):
+            out.append(lib.Result("FAIL", "doctor_extra", "row %d is not [name, [argv...], fix] or [name, [argv...], fix, needs]"
+                                  " -- fix config/forge.json" % i))
             continue
-        name, argv, fix = row
-        if name.lower() in LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:  # the user's own check of a Linux-only integration
+        name, argv, fix = row[:3]
+        if name.lower() in lib.LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:  # the user's own check of a Linux-only integration
             out.append(lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (name, sys.platform)))
             continue
-        r = lib.run(argv, capture=True)
+        lacks = hooks.missing_need(row[3].strip()) if len(row) == 4 else None
+        if lacks:
+            out.append(lib.Result("SKIP", name, NOT_ARMED + "it needs %s, which is not on this machine, so it was not run" % lacks))
+            continue
+        r = lib.run([_expand_word(w) for w in argv], capture=True)
         last = ((r.stdout or r.stderr).strip().splitlines() or [""])[-1].strip()
         out.append(lib.Result("PASS", name, last) if r.returncode == 0 else lib.Result("FAIL", name, "%s -- %s" % (last, fix)))
     return out
@@ -1340,6 +1362,134 @@ def hook_programs_row():
     return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file" % (len(found), lib.short(hooks.USER_SETTINGS)))
 
 
+def server_programs_row():
+    """The `server programs` row: the registry servers that the projects on this machine list (a project whose folder is
+    here and which is not frozen), and whether this machine can start each (mcp.runnable, the generator's own test). WARN
+    naming each server left out because its program cannot start here, with the projects that list it: the generator
+    leaves it out of them with a plain line, and the shared config keeps it for the machine that has the program. PASS
+    saying how many it looked at, and how many it leaves out with their integration off here. SKIP when no project here
+    lists a server."""
+    from forge import mcp
+    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+    registry = doc.get("servers") if isinstance(doc, dict) else None
+    if not isinstance(registry, dict):
+        return lib.Result("FAIL", "server programs", "config/mcp-registry.json has no servers object, so no server was looked at")
+    here, pairs, missing, off = 0, 0, {}, set()
+    for name, prof in sorted(lib.projects().items()):
+        path = prof.get("project_path")
+        if prof.get("frozen") or not path or not os.path.isdir(path):
+            continue
+        here += 1
+        sel = [s for s in prof.get("servers") or [] if s in registry]
+        pairs += len(sel)
+        for s, why in mcp.runnable(sel, registry)[1]:
+            if mcp.off_integration(s):
+                off.add(s)
+            else:
+                missing.setdefault((s, why), []).append(name)
+    if not pairs:
+        return lib.Result("SKIP", "server programs", NOT_ARMED + "no project on this machine (%d of them) lists a registry server, "
+                          "so no program was looked at" % here)
+    if missing:
+        return lib.Result("WARN", "server programs", "%d server(s) left out on this machine, their program cannot start here: %s; "
+                          "looked at %d server(s) of %d project(s) -- install the program, or leave the server to the machine that has it"
+                          % (len(missing), "; ".join("%s (%s): %s" % (s, ", ".join(ps), why) for (s, why), ps in sorted(missing.items())),
+                             pairs, here))
+    return lib.Result("PASS", "server programs", "looked at %d server(s) of %d project(s) on this machine, each program is here%s"
+                      % (pairs, here, "; %d left out with their integration off here: %s" % (len(off), ", ".join(sorted(off)))
+                         if off else ""))
+
+
+# The config files the `portable config` row reads, relative to ROOT (a glob for the project files); an optional one absent is
+# not read, and the skills' `allowed-tools` frontmatter is read beside them.
+PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/projects/*.json", "config/project-relocations.json",
+                  "config/fixture-world.json")
+
+
+def _portable_form(value):
+    """`value` with each absolute home path as `~`, and this checkout as `<ROOT>` where it then names it."""
+    from forge import publish
+    out = publish.HOME_RE.sub("~", publish.WIN_HOME_RE.sub("~", value))
+    home, root = (os.path.normpath(p).replace("\\", "/") for p in (lib.HOME, lib.ROOT))
+    if root.startswith(home + "/"):
+        out = re.sub(re.escape("~" + root[len(home):]) + r"(?![\w.-])", "<ROOT>", out.replace("\\", "/"))
+    return out
+
+
+# Windows' temp folder, which sits in the home: a scratch path (a test's toy world), never one a config is meant to carry.
+_WIN_TEMP_RE = re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/]{1,64}(?:\\{1,2}|/)AppData(?:\\{1,2}|/)Local(?:\\{1,2}|/)Temp(?![\w.-])",
+                          re.IGNORECASE)
+
+
+def _absolute_homes(where, value, out):
+    """Each string of the JSON `value` (keys starting with `_` are notes, never read) holding an absolute home path, appended to
+    `out` as (where, the string, its portable form). `where` is the `file:key` path so far."""
+    from forge import publish
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if not str(k).startswith("_"):
+                _absolute_homes("%s%s%s" % (where, "" if where.endswith(":") else ".", k), v, out)
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            _absolute_homes("%s[%d]" % (where, i), v, out)
+    elif isinstance(value, str):
+        bare = _WIN_TEMP_RE.sub("<temp>", value)
+        if publish.WIN_HOME_RE.search(bare) or publish.HOME_RE.search(bare):
+            out.append((where, value, _portable_form(value)))
+
+
+def _allowed_tools(path):
+    """The `allowed-tools` value of a SKILL.md's frontmatter, its lines joined, or None."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    if not text.startswith("---"):
+        return None
+    front = text.split("\n---", 1)[0].splitlines()[1:]
+    for i, line in enumerate(front):
+        if line.startswith("allowed-tools:"):
+            more = [l.strip() for l in itertools.takewhile(lambda l: l[:1] in (" ", "\t", "-") or not l.strip(), front[i + 1:])]
+            return " ".join([line[len("allowed-tools:"):].strip()] + [l for l in more if l])
+    return None
+
+
+def portable_config_row():
+    """The `portable config` row: one config folder serves every machine, so the data holds no absolute home path, only `~/...`
+    and `<ROOT>/...`. It reads the non-`_` values of PORTABLE_FILES and the `allowed-tools` frontmatter of skills/*/SKILL.md,
+    and FAILs on each value with an absolute home path (publish.HOME_RE, publish.WIN_HOME_RE, the patterns forge lint uses),
+    naming `file:key`, the value and its portable form. The detail says how many files it read; zero is a FAIL."""
+    hits, read, bad = [], 0, []
+    for pattern in PORTABLE_FILES:
+        for path in sorted(glob.glob(os.path.join(lib.ROOT, *pattern.split("/")))):
+            rel = os.path.relpath(path, lib.ROOT).replace("\\", "/")
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError) as e:
+                bad.append("%s (%s)" % (rel, type(e).__name__))
+                continue
+            read += 1
+            _absolute_homes(rel + ":", doc, hits)
+    for path in sorted(glob.glob(os.path.join(lib.ROOT, "skills", "*", "SKILL.md"))):
+        read += 1
+        tools = _allowed_tools(path)
+        if tools is not None:
+            _absolute_homes(os.path.relpath(path, lib.ROOT).replace("\\", "/") + ":allowed-tools", tools, hits)
+    if bad:
+        return lib.Result("FAIL", "portable config", "could not read %s, so it was not looked at; read %d file(s) -- fix the file"
+                          % (", ".join(bad), read))
+    if not read:
+        return lib.Result("FAIL", "portable config", "read 0 files (no config/forge.json, project file or skill), so this row proved nothing")
+    if hits:
+        shown = "; ".join("%s %s -> %s" % (w, json.dumps(v, ensure_ascii=False), json.dumps(p, ensure_ascii=False)) for w, v, p in hits[:10])
+        return lib.Result("FAIL", "portable config", "%d value(s) with an absolute home path in %d file(s) read, which one config for every "
+                          "machine cannot hold: %s%s -- write each in its portable form (~/... or <ROOT>/...)"
+                          % (len(hits), read, shown, "; +%d more" % (len(hits) - 10) if len(hits) > 10 else ""))
+    return lib.Result("PASS", "portable config", "read %d file(s), no absolute home path in a value" % read)
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1375,6 +1525,10 @@ CHECKS = [
     # Its failures carry their own fix (python3 bin/forge sync --apply), so the row's is empty.
     ("local plugins", local_plugins_row, ""),
     ("developer mode", devmode_row, ""),
+    # Its failures name each file:key and the portable form, so the row's fix is empty.
+    ("portable config", portable_config_row, ""),
+    # Its warning names each server, its projects and the fix, so the row's fix is empty.
+    ("server programs", server_programs_row, ""),
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),
@@ -1694,11 +1848,6 @@ def cmd_session_start(a):
 # Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
 LINUX_ONLY = {"memory": "Hindsight memory", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
               "profiles": "profiles"}
-
-
-# Integrations the decisions keep on Linux for now: off Linux their integrations line, and a doctor_extra row named after one, are
-# SKIPs saying so (the owner's hindsight row read FAIL on Windows).
-LINUX_ONLY_INTEGRATIONS = ("hindsight", "consent")
 
 
 def linux_only(name):

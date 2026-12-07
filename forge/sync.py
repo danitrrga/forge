@@ -335,6 +335,14 @@ def _run(argv, rule):
             # keeps the later projects, ~/.claude.json and the user scope; a KeyError took them all.
             print("   ! no project_path -- nothing written for this project\n")
             continue
+        if not os.path.isdir(prof["project_path"]):
+            # A project of the shared config whose folder is not on this machine: nothing for it here, not an error. Written, it
+            # made the folder (lib.write_text makes parents) and a ~/.claude.json key holding its resolved secrets.
+            print("   %s: not on this machine -- nothing written\n" % prof["project_path"])
+            continue
+        sel, left = mcp.runnable(sel, registry)
+        for s, why in left:
+            print("   server %s left out here: %s" % (s, why))
 
         # Each harness of the registry (forge/adapters/), in its order. One that stops the project (Claude's, when its inputs
         # fail) ends it there: no later harness writes for it, and its own lines close the section.
