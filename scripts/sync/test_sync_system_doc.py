@@ -65,6 +65,22 @@ VERDICT_BAD = {"verdict-bad-int": 5, "verdict-bad-empty": "", "verdict-bad-blank
 BAD = {"broken.claude.json": "{broken", "null.claude.json": "null", "list.claude.json": "[1]"}
 
 
+CAN_SYMLINK = sandbox._sysutil().can_symlink()  # False on Windows without Developer Mode; junctions still work there
+
+
+def link_dir(target, link):
+    """A directory link: a symlink, or on Windows an NTFS junction (no privilege needed; os.path.islink() is False for it)."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(os.path.abspath(target), link)
+    else:
+        os.symlink(target, link)
+
+
+def not_run(what):
+    print("NOT RUN, NOT ARMED: %s (no symbolic link here; Windows needs Developer Mode)" % what)
+
+
 def write(p, text):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
@@ -101,7 +117,22 @@ def world(case):
     write(os.path.join(projects, "portal", "AGENTS.md"), "# portal, owned by its repo\n")
     # Its own .gitignore covers the doc, so unfrozen it WOULD get a copy: the freeze check can fail.
     write(os.path.join(projects, "portal", ".gitignore"), ".claude/AGENT-SYSTEM.md\n")
-    if case == "gitignore-symlink":
+    if case in ("claude-link", "doc-link"):
+        outside = os.path.join(t, "outside")
+        write(os.path.join(outside, "AGENT-SYSTEM.md"), "VICTIM\n")
+        if case == "claude-link":
+            link_dir(outside, os.path.join(projects, "toy", ".claude"))
+        else:
+            os.makedirs(os.path.join(projects, "toy", ".claude"))
+            os.symlink(os.path.join(outside, "AGENT-SYSTEM.md"), os.path.join(projects, "toy", ".claude", "AGENT-SYSTEM.md"))
+    elif case in ("migrate-gi-symlink", "migrate-gi-ok"):
+        write(os.path.join(projects, "toy", "CLAUDE.local.md"), "# local\n")
+        write(os.path.join(t, "shared-gitignore"), "node_modules/\n")
+        if case == "migrate-gi-symlink":
+            os.symlink(os.path.join(t, "shared-gitignore"), os.path.join(projects, "toy", ".gitignore"))
+    elif case == "migrate-stale-claim":
+        write(os.path.join(projects, "toy", "AGENTS.md"), "# mine\n")
+    elif case == "gitignore-symlink":
         write(os.path.join(t, "shared-gitignore"), "node_modules/\n")
         os.symlink(os.path.join(t, "shared-gitignore"), os.path.join(projects, "toy", ".gitignore"))
     elif case == "malformed":
@@ -196,14 +227,19 @@ def main():
     if snapshot(os.path.join(projects(t), "portal")) != before:
         failures.append("the frozen project was written: %s" % tail(out))
 
-    t = world("gitignore-symlink")
-    rc, out = run(t, "--apply")
-    toy = os.path.join(projects(t), "toy")
-    lines = [l for l in out.splitlines() if " toy " in l]
-    if os.path.exists(os.path.join(toy, DOC)) or not os.path.islink(os.path.join(toy, ".gitignore")) \
-            or open(os.path.join(t, "shared-gitignore")).read() != "node_modules/\n":
-        failures.append("symlinked .gitignore: the doc was written %s, the link kept %s, lines %r"
-                        % (os.path.exists(os.path.join(toy, DOC)), os.path.islink(os.path.join(toy, ".gitignore")), lines))
+    # B4 of the part 8 council: this case and the agents-symlink one made raw symlinks, so the suite died with
+    # "OSError: [WinError 1314] A required privilege is not held by the client" (exit 1) on Windows without Developer Mode.
+    if CAN_SYMLINK:
+        t = world("gitignore-symlink")
+        rc, out = run(t, "--apply")
+        toy = os.path.join(projects(t), "toy")
+        lines = [l for l in out.splitlines() if " toy " in l]
+        if os.path.exists(os.path.join(toy, DOC)) or not os.path.islink(os.path.join(toy, ".gitignore")) \
+                or open(os.path.join(t, "shared-gitignore")).read() != "node_modules/\n":
+            failures.append("symlinked .gitignore: the doc was written %s, the link kept %s, lines %r"
+                            % (os.path.exists(os.path.join(toy, DOC)), os.path.islink(os.path.join(toy, ".gitignore")), lines))
+    else:
+        not_run("symlinked .gitignore")
 
     t = world("refused")
     before = snapshot(projects(t))
@@ -228,19 +264,22 @@ def main():
 
     # AGENTS.md -> CLAUDE.md: nothing is written through the link, and the dry-run says what the
     # apply does. The doc copy and the .gitignore line do not depend on AGENTS.md and still happen.
-    t = world("agents-symlink")
-    toy = os.path.join(projects(t), "toy")
-    _, dry = run(t)
-    rc, out = run(t, "--apply")
-    agents, claude = os.path.join(toy, "AGENTS.md"), os.path.join(toy, "CLAUDE.md")
-    link = os.readlink(agents) if os.path.islink(agents) else None
-    ok = (not rc and not os.path.islink(claude) and text(claude) == "# my rules\n" and link == "CLAUDE.md"
-          and toy_line(t, dry) == toy_line(t, out) and os.path.isfile(os.path.join(toy, DOC))
-          and any("SKIP-agents-md(a symlink" in l for l in toy_line(t, out)))
-    if not ok:
-        failures.append("AGENTS.md -> CLAUDE.md: CLAUDE.md a link %s, text %r, AGENTS.md -> %r, dry %r, apply %r"
-                        % (os.path.islink(claude), text(claude), link, " ".join(toy_line(t, dry)),
-                           " ".join(toy_line(t, out))))
+    if CAN_SYMLINK:
+        t = world("agents-symlink")
+        toy = os.path.join(projects(t), "toy")
+        _, dry = run(t)
+        rc, out = run(t, "--apply")
+        agents, claude = os.path.join(toy, "AGENTS.md"), os.path.join(toy, "CLAUDE.md")
+        link = os.readlink(agents) if os.path.islink(agents) else None
+        ok = (not rc and not os.path.islink(claude) and text(claude) == "# my rules\n" and link == "CLAUDE.md"
+              and toy_line(t, dry) == toy_line(t, out) and os.path.isfile(os.path.join(toy, DOC))
+              and any("SKIP-agents-md(a symlink" in l for l in toy_line(t, out)))
+        if not ok:
+            failures.append("AGENTS.md -> CLAUDE.md: CLAUDE.md a link %s, text %r, AGENTS.md -> %r, dry %r, apply %r"
+                            % (os.path.islink(claude), text(claude), link, " ".join(toy_line(t, dry)),
+                               " ".join(toy_line(t, out))))
+    else:
+        not_run("AGENTS.md -> CLAUDE.md")
 
     # Windows without Developer Mode: AGENTS.md is now a real file (no symlink), so the project gets its
     # real AGENTS.md and exits 0 even when can_symlink() is False.
@@ -431,6 +470,70 @@ def main():
         if why not in out or "Traceback" in out or not rc or got is not None:
             failures.append("%s: want '%s', exit 1, no traceback, no AGENTS.md for that project: exit %d, AGENTS.md %r, %s"
                             % (case, why, rc, got and got[-200:], tail(out)))
+
+    # B1 of the part 8 council: <project>/.claude as a link (a symlink, or an NTFS junction, which needs no privilege and for which
+    # os.path.islink() is False) or the doc copy as a symlink was written through, overwriting a file outside the project.
+    # Red on 6f088c5: "claude-link: exit 0, victim overwritten True, ... '<!-- GENERATED -- DO NOT EDIT'" (junction on Windows, symlink on POSIX).
+    for case, victim_rel in (("claude-link", "AGENT-SYSTEM.md"), ("doc-link", "AGENT-SYSTEM.md")):
+        if case == "doc-link" and not CAN_SYMLINK:
+            not_run("the doc copy as a symlink")
+            continue
+        t = world(case)
+        victim = os.path.join(t, "outside", victim_rel)
+        _, dry = run(t)
+        rc, out = run(t, "--apply")
+        if text(victim) != "VICTIM\n" or not any("SKIP-doc" in l for l in toy_line(t, out)) or toy_line(t, dry) != toy_line(t, out):
+            failures.append("%s: the file outside the project holds %r (want 'VICTIM\\n'), SKIP-doc named %s, dry %r, apply %r"
+                            % (case, text(victim), any("SKIP-doc" in l for l in toy_line(t, out)),
+                               " ".join(toy_line(t, dry)), " ".join(toy_line(t, out))))
+    # Control: the same world with a plain directory still gets its copy.
+    t = world("plain")
+    run(t, "--apply")
+    if not os.path.isfile(os.path.join(projects(t), "toy", DOC)):
+        failures.append("B1 control: a plain .claude directory got no copy")
+
+    # SF2 of the part 8 council: `--migrate --apply` renamed CLAUDE.local.md to AGENTS.local.md and only then found .gitignore a
+    # symlink, so AGENTS.local.md was left un-ignored with exit 0. Now nothing is renamed and the exit is 1.
+    # Red on 6f088c5: "migrate with a symlinked .gitignore: exit 0, CLAUDE.local.md kept False, AGENTS.local.md made True".
+    if CAN_SYMLINK:
+        t = world("migrate-gi-symlink")
+        toy = os.path.join(projects(t), "toy")
+        rc_dry, out_dry = run(t, "--migrate")
+        rc, out = run(t, "--migrate", "--apply")
+        if not rc or not rc_dry or not os.path.isfile(os.path.join(toy, "CLAUDE.local.md")) \
+                or os.path.lexists(os.path.join(toy, "AGENTS.local.md")) \
+                or open(os.path.join(t, "shared-gitignore")).read() != "node_modules/\n":
+            failures.append("migrate with a symlinked .gitignore: exit %d (dry %d), CLAUDE.local.md kept %s, AGENTS.local.md made %s: %s"
+                            % (rc, rc_dry, os.path.isfile(os.path.join(toy, "CLAUDE.local.md")),
+                               os.path.lexists(os.path.join(toy, "AGENTS.local.md")), tail(out)))
+    else:
+        not_run("migrate with a symlinked .gitignore")
+    # Control: with a real .gitignore the same migration renames the file and ignores it.
+    t = world("migrate-gi-ok")
+    toy = os.path.join(projects(t), "toy")
+    rc, out = run(t, "--migrate", "--apply")
+    gi = text(os.path.join(toy, ".gitignore")) or ""
+    if rc or not os.path.isfile(os.path.join(toy, "AGENTS.local.md")) or os.path.lexists(os.path.join(toy, "CLAUDE.local.md")) \
+            or "AGENTS.local.md" not in gi.splitlines():
+        failures.append("migrate control: exit %d, .gitignore %r: %s" % (rc, gi, tail(out)))
+
+    # SF2, second part (NIT-1): a stale ownership claim on a symlink AGENTS.md is cleared by `--migrate --apply` once AGENTS.md
+    # is a real file. Red on 6f088c5: "migrate stale claim: the claim on AGENTS.md is still held".
+    t = world("migrate-stale-claim")
+    toy = os.path.join(projects(t), "toy")
+    agents = os.path.join(toy, "AGENTS.md")
+    stub = "import sys; sys.path.insert(0, %r); from forge import owned; " % os.path.join(t, "forge")
+    env = sandbox.bare_env(os.path.join(t, "home"), t)
+
+    def py(code):
+        r = subprocess.run([sys.executable, "-c", stub + code], cwd=t, env=env, capture_output=True, text=True, timeout=60)
+        return r.stdout.strip() + r.stderr.strip()
+    py("owned.record(%r, [owned.claim('file', ['x'], 'old', 'toy')], True, 'system-doc')" % agents)
+    held_before = py("print(len(owned.previous(%r, 'system-doc')[0]))" % agents)
+    rc, out = run(t, "--migrate", "--apply")
+    held_after = py("print(len(owned.previous(%r, 'system-doc')[0]))" % agents)
+    if held_before != "1" or held_after != "0" or rc:
+        failures.append("migrate stale claim: claims on AGENTS.md before %r, after %r, exit %d: %s" % (held_before, held_after, rc, tail(out)))
 
     failures += RULE
     for msg in failures:

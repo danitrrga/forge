@@ -39,7 +39,7 @@ import os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from forge import lib, owned  # noqa: E402
+from forge import lib, owned, sysutil  # noqa: E402
 from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_FS, block_span, marker_error  # noqa: E402
 # A SessionStart run writes its own project only; a refused --apply is a dry-run.
 CTX = lib.context(sys.argv[1:])
@@ -159,8 +159,33 @@ def _read(p):
     return open(p, encoding="utf-8", newline="").read() if os.path.exists(p) else None
 
 
+def _is_link(path):
+    """A symlink or, on Windows, an NTFS directory junction (os.path.islink is False for one)."""
+    return os.path.islink(path) or getattr(os.path, "isjunction", lambda p: False)(path)
+
+
+def doc_copy_refused(proj_dir):
+    """Why the doc copy is not written, or None. lib.write_text writes the real path, so a `.claude` that is a link or junction,
+    or a copy that is a symlink, would write a file outside the project: refused unless the real path stays inside it."""
+    claude = os.path.join(proj_dir, ".claude")
+    dst = os.path.join(claude, "AGENT-SYSTEM.md")
+    for p in (claude, dst):
+        if _is_link(p):
+            return "SKIP-doc(%s is a link, which forge does not write through)" % os.path.relpath(p, proj_dir).replace(os.sep, "/")
+    try:
+        if not sysutil.is_inside(os.path.realpath(dst), os.path.realpath(proj_dir)):
+            return "SKIP-doc(.claude resolves outside the project)"
+    except ValueError:
+        return "SKIP-doc(the path names an alternate data stream)"
+    return None
+
+
 def ensure_doc_copy(proj_dir, changes):
     dst = os.path.join(proj_dir, ".claude", "AGENT-SYSTEM.md")
+    refused = doc_copy_refused(proj_dir)
+    if refused:
+        changes.append((refused, dst))
+        return
     want = GEN_BANNER + open(CANON, encoding="utf-8").read()
     if lib.holds(dst, want):
         return
@@ -292,6 +317,12 @@ def migrate_files(proj_dir, changes):
     if os.path.lexists(claude_local) and os.path.lexists(agents_local):
         raise MigrateError("both CLAUDE.local.md and AGENTS.local.md exist; merge them by hand so AGENTS.local.md is not clobbered")
 
+    # The rename of CLAUDE.local.md is only safe when git will ignore AGENTS.local.md afterwards: a symlinked .gitignore is not
+    # written through and git does not read it, so refuse before anything is renamed.
+    if os.path.lexists(claude_local) and lib.in_git_repo(proj_dir) and os.path.islink(os.path.join(proj_dir, ".gitignore"))             and not lib.git_ignores(proj_dir, LOCAL_FILE):
+        raise MigrateError(".gitignore is a symlink, which git does not read and forge does not write through, so AGENTS.local.md "
+                           "would be left un-ignored; make .gitignore a real file before migrating")
+
     src_check = claude_md if os.path.lexists(claude_md) else (agents_md if os.path.isfile(agents_md) and not old_agents_link else None)
     if src_check is not None:
         why = marker_error(_read(src_check) or "")
@@ -372,6 +403,9 @@ def main():
                 changes += ignore
                 ensure_pointer(proj_dir, "AGENTS.md", changes, pointer(proj_dir, profs),
                                initial=initial, add_includes=True)
+                agents_path = os.path.join(proj_dir, "AGENTS.md")
+                if CTX.apply and not os.path.islink(agents_path) and owned.previous(agents_path, PART)[0]:
+                    owned.record(agents_path, [], True, PART)  # a stale claim on what was once a link
             else:
                 idle = "up to date"
                 # The ignore line first, so the doc never exists un-ignored; reported in the old order.

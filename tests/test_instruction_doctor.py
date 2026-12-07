@@ -67,6 +67,25 @@ def remove_if(p):
         os.unlink(p)
 
 
+def lines(*parts):
+    """The lines joined, one newline after each (an `@name.md` line built here is not read as an address by forge lint)."""
+    return "\n".join(parts) + "\n"
+
+
+def read_bytes(p):
+    with open(p, "rb") as fh:
+        return fh.read()
+
+
+def link_dir(target, link):
+    """A directory link: a symlink, or on Windows an NTFS junction (no privilege needed, os.path.islink() is False for it)."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(os.path.abspath(target), link)
+    else:
+        os.symlink(target, link)
+
+
 def as_list(res):
     return res if isinstance(res, list) else [res]
 
@@ -211,6 +230,80 @@ def main():
         check("include cycle terminates and PASSes under cap", lv == ["PASS"], (lv, txt))
         remove_if(loc)
         write(ag, clean_ag)
+
+        # --- Council round of part 8 (SF3, B3, SF1, SF4); each seen failing on 6f088c5, quoted per check.
+        # SF3: an @CLAUDE.md inside a code fence is an example, not a stub. Red: "FAIL fenced @CLAUDE.md is not a stub -- (['FAIL'], ...stub pointing to CLAUDE.md"
+        write(ag, lines("# app", "", "```markdown", "@CLAUDE.md", "```", "", "~~~", "@CLAUDE.md", "~~~"))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("fenced @CLAUDE.md is not a stub", lv == ["PASS"], (lv, txt))
+        # Negative control: after the fence closes, the same line is a stub again.
+        write(ag, lines("# app", "```", "@CLAUDE.md", "```", "@CLAUDE.md"))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("an @CLAUDE.md after a closed fence is still a stub", "FAIL" in lv, (lv, txt))
+        # Red: "FAIL stub FAIL on @.\CLAUDE.md -- (['PASS'], ...)" (and the same for the other three)
+        for label, body in (("@.\\CLAUDE.md", "@.\\CLAUDE.md\n"), ("@.claude/CLAUDE.md", "@.claude/CLAUDE.md\n"),
+                            ("@CLAUDE.local.md", "@CLAUDE.local.md\n"), ("@[x](.claude/CLAUDE.md)", "@[x](.claude/CLAUDE.md)\n")):
+            write(ag, body)
+            lv, txt = levels_and_text(row_fn("app"))
+            check("stub FAIL on %s" % label, "FAIL" in lv and "AGENTS.md" in txt, (lv, txt))
+        # B3: `@layer:base` (CSS) names an alternate data stream on Windows and crashed the row.
+        # Red on win32: "FAIL @layer:base outside a fence does not crash the row -- (['CRASH'], \"crashed: ValueError: '...\layer:base' names an alternate data stream\")"
+        for label, body in (("outside a fence", lines("# app", "@layer:base", "@foo:bar", "@file.md:10")),
+                            ("inside a fence", "# app\n```css\n@layer:base\n```\n")):
+            write(ag, body)
+            try:
+                lv, txt = levels_and_text(row_fn("app"))
+            except ValueError as e:
+                lv, txt = ["CRASH"], "crashed: ValueError: %s" % e
+            check("@layer:base %s does not crash the row" % label, lv == ["PASS"], (lv, txt))
+        # SF1: each file counts once by real path, includes stay inside the project, only a prefix of a file is read.
+        write(ag, lines("# app", "@AGENTS.local.md") + "a" * 100)
+        size_alone = len(read_bytes(ag))
+        if sysutil.can_symlink():
+            os.symlink("AGENTS.md", os.path.join(app, "AGENTS.local.md"))
+            # Red: "FAIL a symlink alias of AGENTS.md is not counted twice -- (2x, x)"
+            check("a symlink alias of AGENTS.md is not counted twice",
+                  cli._expanded_agents_bytes(ag, app) == size_alone, (cli._expanded_agents_bytes(ag, app), size_alone))
+            remove_if(os.path.join(app, "AGENTS.local.md"))
+        else:
+            print("NOT RUN, NOT ARMED: a symlink alias of AGENTS.md (no symlink here; Windows needs Developer Mode)")
+        write(ag, "# app\n@sub/AGENTS.md\n" + "a" * 100)
+        size_alone = len(read_bytes(ag))
+        link_dir(app, os.path.join(app, "sub"))  # sub -> app: a directory link cycle
+        # Red: "FAIL a directory link cycle does not multiply the size -- (6x, x)"
+        check("a directory link cycle does not multiply the size",
+              cli._expanded_agents_bytes(ag, app) == size_alone, (cli._expanded_agents_bytes(ag, app), size_alone))
+        (os.rmdir if sys.platform == "win32" else os.unlink)(os.path.join(app, "sub"))  # a junction goes with rmdir, a symlink with unlink; the target stays
+        check("the cycle link's target is still there", os.path.isfile(ag))
+        outside = os.path.join(TOY, "outside-include.md")
+        write(outside, "o" * 5000)
+        write(ag, "# app\n@../../../../outside-include.md\n@%s\n" % outside.replace("\\", "/"))
+        # Red: "FAIL an include outside the project is not followed -- (10000+, own size)"
+        check("an include outside the project is not followed",
+              cli._expanded_agents_bytes(ag, app) == len(read_bytes(ag)), (cli._expanded_agents_bytes(ag, app), len(read_bytes(ag))))
+        # Control: an include inside the project is still counted.
+        write(os.path.join(app, "inner.md"), "i" * 77)
+        write(ag, lines("# app", "@inner.md"))
+        check("an include inside the project is counted", cli._expanded_agents_bytes(ag, app) == len(read_bytes(ag)) + 77,
+              cli._expanded_agents_bytes(ag, app))
+        # Cap: an include line past the first INCLUDE_READ_CAP bytes of a file is never read.
+        write(os.path.join(app, "tiny.md"), "t" * 10)
+        write(ag, lines("# app", "a" * (cli.INCLUDE_READ_CAP + 50), "@tiny.md"))
+        check("only a bounded prefix of a file is read for includes",
+              cli._expanded_agents_bytes(ag, app) == len(read_bytes(ag)), (cli._expanded_agents_bytes(ag, app), len(read_bytes(ag))))
+        remove_if(os.path.join(app, "inner.md"))
+        remove_if(os.path.join(app, "tiny.md"))
+        write(ag, clean_ag)
+
+        # SF4: a user-scope CLAUDE.md WARN plus a project whose directory is missing: the summary row is a WARN, not a PASS.
+        # Red: "FAIL summary row is WARN when a directory is missing next to a user CLAUDE.md -- (['WARN', 'PASS'], ...)"
+        write_json(os.path.join(pdir, "ghost.claude.json"), {"project": "ghost", "project_path": os.path.join(TOY, "no-ghost")})
+        write(user_claude, "# user global claude\n")
+        lv, txt = levels_and_text(row_fn())
+        check("summary row is WARN when a directory is missing next to a user CLAUDE.md",
+              lv == ["WARN", "WARN"] and "missing directory: ghost" in txt, (lv, txt))
+        remove_if(user_claude)
+        os.remove(os.path.join(pdir, "ghost.claude.json"))
 
         # --- Frozen and missing-dir cases
         fz = os.path.join(TOY, "frozen-proj")

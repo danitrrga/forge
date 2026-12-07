@@ -48,7 +48,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
-sandbox.need_symlinks()  # the sync that builds each world links skills (Windows: Developer Mode)
+CAN_LINK = sandbox._sysutil().can_symlink()  # the sync that builds each world links skills (Windows: Developer Mode)
 
 TOP = sandbox.mkdtemp("uninstall-test-")
 sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
@@ -97,6 +97,153 @@ def commands(doc):
         for g in groups:
             out += [lib.hook_line(h) for h in g.get("hooks", [])]
     return out
+
+
+# --- Part 8 council round: the cases that need no symbolic link (Windows without Developer Mode runs these, then says NOT RUN for the
+# worlds below). They run in a child process inside a seeded toy checkout (forge/uninstall.py reads config/ at import, and lib.may_write
+# lets a toy checkout under a toy HOME write). A link at .agents, .agents/skills or .claude is an NTFS junction on Windows (no privilege
+# needed, and os.path.islink() is False for it) and a symlink elsewhere. Each was seen failing on 6f088c5; the lines are quoted.
+CHILD = r'''
+import json, os, sys
+root, work, can_link = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+sys.path.insert(0, root)
+from forge import lib, skills, system_doc, uninstall
+
+
+def check(label, ok, detail=""):
+    print("RESULT\t%d\t%s\t%s" % (bool(ok), label, str(detail).replace("\n", " ")[:1200]))
+
+
+def write(p, text):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+
+
+def load(p):
+    with open(p, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def link_dir(target, link):
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(os.path.abspath(target), link)
+    else:
+        os.symlink(target, link)
+
+
+def unlink_dir(link):
+    if sys.platform == "win32":
+        os.rmdir(link)  # a junction goes with rmdir, its target stays
+    else:
+        os.unlink(link)
+
+
+forge_skills = os.path.join(work, "fs", "skills")
+os.makedirs(forge_skills)
+real = skills.is_forge_agents_link
+skills.is_forge_agents_link = lambda link, name=None, fs=None: True  # every entry would be forge's, where links cannot be made
+# B2 / part 7 B1: <project>/.agents and <project>/.agents/skills as a link out of the project.
+# Red on 6f088c5: the loop listed the victim directory (the part 7 review: removed_count=1 on a symlinked .agents); here
+# "AttributeError: module 'forge.uninstall' has no attribute '_agents_links'" is the red of the extracted function.
+for what in ("agents", "agents-skills"):
+    pp, victim = os.path.join(work, "e-" + what, "proj"), os.path.join(work, "e-" + what, "victim")
+    write(os.path.join(victim, "skills" if what == "agents" else "", "x"), "mine\n")
+    os.makedirs(pp)
+    if what == "agents":
+        link_dir(victim, os.path.join(pp, ".agents"))
+    else:
+        os.makedirs(os.path.join(pp, ".agents"))
+        link_dir(victim, os.path.join(pp, ".agents", "skills"))
+    run = uninstall.Run(False)
+    n = uninstall._agents_links(run, pp, forge_skills)
+    check("%s as a link to another tree: nothing of it is queued" % what, n == 0 and not run.files, (n, sorted(run.files)))
+pp = os.path.join(work, "e-real", "proj")
+write(os.path.join(pp, ".agents", "skills", "x"), "mine\n")
+run = uninstall.Run(False)
+n = uninstall._agents_links(run, pp, forge_skills)
+check("a real .agents/skills is listed (control: the guard is not a blanket refusal)", n == 1 and len(run.files) == 1, (n, sorted(run.files)))
+skills.is_forge_agents_link = real
+
+# B2: <project>/.claude as a link: its copy of AGENT-SYSTEM.md is not read or removed.
+# Red on 6f088c5, Windows junction: "FAIL .claude as a link to another tree: nothing under it is queued -- (1, ['.../victim/AGENT-SYSTEM.md'])".
+canon = open(system_doc.CANON, encoding="utf-8", newline="").read()
+pp, victim = os.path.join(work, "e-claude", "proj"), os.path.join(work, "e-claude", "victim")
+write(os.path.join(victim, "AGENT-SYSTEM.md"), system_doc.BANNERS[0] + canon)
+os.makedirs(pp)
+link_dir(victim, os.path.join(pp, ".claude"))
+run = uninstall.Run(False)
+n = uninstall._project_files(run, pp)
+under = [p for p in run.files if os.sep + ".claude" in p]
+check(".claude as a link to another tree: nothing under it is queued", n == 0 and not under, (n, under))
+unlink_dir(os.path.join(pp, ".claude"))
+write(os.path.join(pp, ".claude", "AGENT-SYSTEM.md"), system_doc.BANNERS[0] + canon)
+run = uninstall.Run(False)
+n = uninstall._project_files(run, pp)
+check("the doc copy in a real .claude is queued (control)", n >= 1 and os.path.join(pp, ".claude", "AGENT-SYSTEM.md") in run.files, (n, sorted(run.files)))
+
+# NIT-2: the pointer block taken out of a CRLF file leaves CRLF throughout.
+# Red on 6f088c5: "FAIL CRLF AGENTS.md: the pointer block goes and CRLF stays throughout -- '# title\r\n\r\n\n\r\n\r\n# tail\r\n'".
+pp = os.path.join(work, "e-crlf", "proj")
+write(os.path.join(pp, "AGENTS.md"), "# title\r\n\r\n" + system_doc.BEGIN + "\nbody\n" + system_doc.END + "\r\n\r\n# tail\r\n")
+run = uninstall.Run(False)
+uninstall._project_files(run, pp)
+got = run.files.get(os.path.join(pp, "AGENTS.md"), {}).get("doc")
+check("CRLF AGENTS.md: the pointer block goes and CRLF stays throughout", got == "# title\r\n\r\n# tail\r\n", repr(got))
+
+# SF4 (part 7): `{}` left behind for agy.
+# Red on 6f088c5: "FAIL emptied agy json: the four forge wrote whole are gone ... -- {'skills.json': True, 'hooks.json': True, 'plugins.json': True, 'mcp_config.json': True, 'settings.json': True}".
+cfgdir = os.path.join(lib.HOME, ".gemini", "config")
+files = {n: os.path.join(cfgdir, n) for n in ("skills.json", "hooks.json", "plugins.json")}
+files["mcp_config.json"] = os.path.join(work, "projects", "app", ".agents", "mcp_config.json")
+files["settings.json"] = os.path.join(lib.HOME, ".gemini", "antigravity-cli", "settings.json")
+for f in files.values():
+    write(f, '{"a": 1}\n')
+run = uninstall.Run(True)
+for f in files.values():
+    run.json(f).clear()
+run.commit()
+left = {n: os.path.lexists(f) for n, f in files.items()}
+check("emptied agy json: the four forge wrote whole are gone, antigravity-cli/settings.json stays as {}",
+      not any(left[n] for n in ("skills.json", "hooks.json", "plugins.json", "mcp_config.json")) and left["settings.json"]
+      and load(files["settings.json"]) == {}, (left, run.failed))
+if can_link:
+    shared = os.path.join(work, "shared-skills.json")
+    write(shared, '{"a": 1}\n')
+    os.symlink(shared, files["skills.json"])
+    run = uninstall.Run(True)
+    run.json(files["skills.json"]).clear()
+    run.commit()
+    check("an emptied agy json that is a symlink is written through, never unlinked",
+          os.path.islink(files["skills.json"]) and load(shared) == {}, (os.path.lexists(files["skills.json"]), load(shared)))
+'''
+
+
+def standalone_cases():
+    w = os.path.join(TOP, "standalone")
+    root, home = os.path.join(w, "forge"), os.path.join(w, "home")
+    os.makedirs(home)
+    sandbox.copy_engine(root)
+    sandbox.seed(root)
+    r = subprocess.run([sys.executable, "-c", CHILD, root, os.path.join(w, "work"), "1" if CAN_LINK else "0"], cwd=root,
+                       env=sandbox.bare_env(home, os.path.join(w, "tmp")), capture_output=True, text=True, timeout=300)
+    rows = [l.split("\t", 3) for l in r.stdout.splitlines() if l.startswith("RESULT\t")]
+    check("the link-free cases ran (looked at %d)" % len(rows), len(rows) >= 7 and r.returncode == 0, (r.returncode, r.stderr[-800:]))
+    for _, ok, label, detail in rows:
+        check(label, ok == "1", detail)
+    if not CAN_LINK:
+        print("NOT RUN, NOT ARMED: an emptied agy json that is a symlink (no symbolic link here; Windows needs Developer Mode)")
+
+
+standalone_cases()
+if not CAN_LINK:
+    print("%d checks, %d failed (the part that needs no symbolic link)" % (n_checks[0], len(failures)))
+    sandbox.cleanup(bool(failures))
+    if failures:
+        sys.exit(1)
+    sandbox.not_run("this system refuses symbolic links, so the worlds below, which sync with links, did not run "
+                    "(Windows: turn on Developer Mode in Settings > System > For developers)")
 
 
 class World:

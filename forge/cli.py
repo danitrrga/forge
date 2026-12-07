@@ -307,10 +307,30 @@ AGENTS_MD_MAX_BYTES = 24000
 # Files that silently drop AGENTS.md in Claude Code when present in the project or any ancestor up to the drive root.
 SHADOW_FILES = ("CLAUDE.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md"))
 # Stub include directives pointing at CLAUDE.md (either Claude Code's @path or agy's @[label](path)).
-STUB_CLAUDE_RE = re.compile(r"(?im)^\s*(?:@(?:\./)?CLAUDE\.md|@\[[^\]]*\]\((?:\./)?CLAUDE\.md\))\s*$")
+# Backslashes are folded to `/` first (_unfenced), so `@.\CLAUDE.md` matches too.
+_CLAUDE_TARGET = r"(?:\./)?(?:\.claude/)?CLAUDE(?:\.local)?\.md"
+STUB_CLAUDE_RE = re.compile(r"(?im)^\s*(?:@%s|@\[[^\]]*\]\(%s\))\s*$" % (_CLAUDE_TARGET, _CLAUDE_TARGET))
+# Bytes of one file read to look for include lines, and the most one doctor run reads in all.
+INCLUDE_READ_CAP = AGENTS_MD_MAX_BYTES + 1
 # Local include lines in AGENTS.md: Claude Code `@path`, agy `@[label](path)`.
 AGENTS_INCLUDE_CLAUDE_RE = re.compile(r"^\s*@([^\s\[\]()]+)\s*$")
 AGENTS_INCLUDE_AGY_RE = re.compile(r"^\s*@\[[^\]]*\]\(([^)]+)\)\s*$")
+
+
+def _unfenced(text):
+    """`text` without its fenced code blocks (``` or ~~~, closed by the same character, at least as long): an `@` line in an
+    example is not a directive. An unclosed fence runs to the end, as in CommonMark."""
+    out, fence = [], None
+    for line in text.splitlines():
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+                continue
+            out.append(line)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip().strip(fence[0]):
+            fence = None
+    return chr(10).join(out)
 
 
 def _ancestors(path):
@@ -362,7 +382,7 @@ def _agents_stub_reason(agents_path):
             text = fh.read()
     except OSError:
         return None
-    m = STUB_CLAUDE_RE.search(text)
+    m = STUB_CLAUDE_RE.search(_unfenced(text).replace("\\", "/"))
     if m:
         return "stub pointing to CLAUDE.md (%s)" % m.group(0).strip()
     return None
@@ -371,7 +391,7 @@ def _agents_stub_reason(agents_path):
 def _include_targets(base_dir, text):
     """Unique resolved target paths referenced by `@path` or `@[label](path)` lines in `text`."""
     targets, seen = [], set()
-    for line in text.splitlines():
+    for line in _unfenced(text).splitlines():
         m = AGENTS_INCLUDE_AGY_RE.match(line) or AGENTS_INCLUDE_CLAUDE_RE.match(line)
         if not m:
             continue
@@ -379,32 +399,41 @@ def _include_targets(base_dir, text):
         if not raw or "://" in raw:
             continue
         cand = os.path.normpath(os.path.join(base_dir, os.path.expanduser(raw)))
-        key = sysutil.canonical(cand)
+        try:
+            key = sysutil.canonical(cand)
+        except ValueError:  # `@layer:base` on Windows names an alternate data stream: not a file path
+            continue
         if key not in seen:
             seen.add(key)
             targets.append(cand)
     return targets
 
 
-def _expanded_agents_bytes(agents_path):
-    """Total byte size of `agents_path` plus every unique existing file it includes (counting each
-    file once even when both `@AGENTS.local.md` and `@[local](AGENTS.local.md)` appear, and
-    guarding against include cycles)."""
+def _expanded_agents_bytes(agents_path, root=None):
+    """Total byte size of `agents_path` plus every unique existing file it includes. A file counts once by its real
+    path (so an alias link or a directory-link cycle adds nothing, and so do `@AGENTS.local.md` and
+    `@[local](AGENTS.local.md)` together), an include whose real path lies outside `root` (default: the folder
+    of `agents_path`) is not followed, and only INCLUDE_READ_CAP bytes of a file are read to look for includes."""
     visited = set()
+    root = os.path.realpath(root or os.path.dirname(os.path.abspath(agents_path)))
 
     def measure(path, depth):
-        key = sysutil.canonical(path)
-        if key in visited or depth > 5 or not os.path.isfile(path):
+        real = os.path.realpath(path)
+        try:
+            key = sysutil.canonical(real)
+            if key in visited or depth > 5 or not os.path.isfile(real) or (depth and not sysutil.is_inside(real, root)):
+                return 0
+        except ValueError:
             return 0
         visited.add(key)
         try:
-            with open(path, "rb") as fh:
-                raw = fh.read()
+            with open(real, "rb") as fh:
+                raw = fh.read(INCLUDE_READ_CAP)
+            total = os.path.getsize(real)
         except OSError:
             return 0
-        total = len(raw)
         text = raw.decode("utf-8", errors="replace")
-        for target in _include_targets(os.path.dirname(path), text):
+        for target in _include_targets(os.path.dirname(real), text):
             total += measure(target, depth + 1)
         return total
 
@@ -445,7 +474,7 @@ def agents_md_row(only=None):
                 fails.append("%s: %s is a %s -- replace with a real AGENTS.md (`forge sync --migrate --apply %s`)"
                              % (name, lib.short(ag), stub, name))
             elif os.path.isfile(ag):
-                size = _expanded_agents_bytes(ag)
+                size = _expanded_agents_bytes(ag, pp)
                 if size > AGENTS_MD_MAX_BYTES:
                     fails.append("%s: %s expanded size is %d bytes (cap %d bytes; agy truncates past ~24,000 bytes) -- trim AGENTS.md or AGENTS.local.md"
                                  % (name, lib.short(ag), size, AGENTS_MD_MAX_BYTES))
@@ -461,7 +490,7 @@ def agents_md_row(only=None):
     note = "; missing directory: %s" % ", ".join(unread) if unread else ""
     summary = "checked %d project(s) (%d AGENTS.md file(s)), no shadow, stub or oversize file%s" % (checked, agents_count, note)
     if warns:
-        return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("PASS", "agents md", summary)]
+        return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("WARN" if unread else "PASS", "agents md", summary)]
     if unread:
         return lib.Result("WARN", "agents md", summary)
     return lib.Result("PASS", "agents md", summary)
