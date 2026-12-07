@@ -428,7 +428,9 @@ def _secret_deny_soft(root, windows):
                       "are not denied to Read -- move the checkout to a path without it" % (root, e))
 
 
-SECRET_DENY, SECRET_DENY_ERROR = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt")  # resolved, as sync.forge_deny resolves it
+_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt")  # resolved, as sync.forge_deny resolves it
+SECRET_DENY = _soft[0]
+SECRET_DENY_ERROR = _soft[1]  # a `!` line when the checkout's path cannot be named in a rule, else None
 
 
 def deny_secret_files(s):
