@@ -603,10 +603,10 @@ def absent_cases(engine, home, env):
         check("L4: forge doctor ghost ran its rows", "project" in rows, out[-1500:])
         check("L4: forge doctor ghost has no FAIL", not any(l == "FAIL" for rs in rows.values() for l, _ in rs),
               sorted(n for n, rs in rows.items() if any(l == "FAIL" for l, _ in rs)))
-        # On Windows the memory row is Linux-only (forge doctor's own SKIP) and the powershell deny row reads the settings file.
+        # Off Linux the memory row is Linux-only (forge doctor's own SKIP); on Windows the powershell deny row reads the settings file.
         for name in ABSENT_ROWS + (("powershell deny",) if os.name == "nt" else ()):
             got = rows.get(name, [])
-            linux_only = os.name == "nt" and name == "memory"
+            linux_only = not sys.platform.startswith("linux") and name == "memory"
             check("L4: forge doctor ghost: %s is a SKIP saying it is not on this machine" % name,
                   bool(got) and all(l == "SKIP" and (linux_only or "ghost" in d and "not on this machine" in d) for l, d in got), got)
         code, out = forge(engine, env, "doctor")
