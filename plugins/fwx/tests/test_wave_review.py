@@ -835,7 +835,129 @@ def case_echoed_path(R, S):
                 subprocess.run(["cmd", "/c", "rmdir", link], capture_output=True)
 
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui]
+
+# ---------------------------------------------------------------------------------------------------- the parcel picks the seats (12.4 T1)
+
+CORE = json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:core": {"floor": "high", "paths": ["src/core/**"], "description": "the core"}}})
+
+
+def parcel_world(files, catalogue=None, **kw):
+    """A World whose pass changes only `files` (each written as `<name>\n`), over a base that holds `catalogue` as .github/tags.json when given."""
+    W = World(**kw)
+    if catalogue:
+        helpers.write(W.S.cwd, ".github/tags.json", catalogue)
+        helpers.git(W.S.cwd, "add", "-A")
+        helpers.git(W.S.cwd, "commit", "-q", "-m", "the catalogue")
+    W.frm = W.S.head()
+    W.more(files)
+    return W
+
+
+def _more(self, files):
+    for f in files:
+        helpers.write(self.S.cwd, f, f + "\n")
+    helpers.git(self.S.cwd, "add", "-A")
+    helpers.git(self.S.cwd, "commit", "-q", "-m", "more " + ",".join(files))
+    self.to = self.S.head()
+
+
+World.more = _more
+
+
+def seats(v):
+    return [(x.get("seat") or x.get("role"), x.get("unit")) for x in v.get("reviewers") or []]
+
+
+def case_seats(R, S):
+    """The parcel of base..head picks the seats: low none; medium one reviewer; high a council (reviewer + council seat); critical, or a
+    security_review, adds the security reviewer. Seen red on the code before it (python3 tests/test_wave_review.py):
+      FAIL: low (README.md only): no seat -> got [('reviewer', 'r1')], want []
+      FAIL: critical (hooks/a.py): the council and the security lens -> got [('reviewer', 'r1')], want [('reviewer', 'r1'), ('council', 'r1-council'), ('security-reviewer', 'r1-sec')]"""
+    W = parcel_world(["README.md"])
+    r, v = W.review(R)
+    S.eq("low: exit", (r.returncode, r.stderr.strip()[:200]), (0, ""))
+    S.eq("low (README.md only): no seat", seats(v), [])
+    S.eq("low: the parcel is in the result", (v.get("parcel") or {}).get("severity"), "low")
+    nxt(S, "low: nothing to launch is done", v, "done")
+    S.eq("low: no brief is written", W.files("briefs"), [])
+    W = parcel_world(["README.md"])
+    r, v = W.review(R, "--security")
+    S.eq("low with --security: only the security reviewer, which was asked for", seats(v), [("security-reviewer", "r1-sec")])
+    W = parcel_world(["n2.txt"])
+    r, v = W.review(R)
+    S.eq("medium: one reviewer", (seats(v), (v.get("parcel") or {}).get("severity")), ([("reviewer", "r1")], "medium"))
+    nxt(S, "medium: launch", v, "launch")
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    r, v = W.review(R)
+    S.eq("high (the repository's own catalogue): reviewer and council seat", seats(v), [("reviewer", "r1"), ("council", "r1-council")])
+    council = next((x["brief"] for x in v.get("reviewers", []) if x.get("seat") == "council"), "")
+    S.ok("high: the council seat has its own brief, written as a reviewer's (criteria and scratch order of r1-council)",
+         os.path.isfile(council) and "C1" in read(council) and "fwx scratch new %s r1-council" % RUN in read(council), council)
+    S.eq("high: the council seat is a reviewer of the standing orders", [x.get("role") for x in v.get("reviewers") or []], ["reviewer", "reviewer"])
+    W = parcel_world(["hooks/a.py"])
+    r, v = W.review(R)
+    S.eq("critical (hooks/a.py): the council and the security lens", seats(v), [("reviewer", "r1"), ("council", "r1-council"), ("security-reviewer", "r1-sec")])
+    S.ok("critical: `security` says the parcel asked for it", "critical" in (v.get("security") or ""), v.get("security"))
+    W = parcel_world(["README.md", "hooks/a.py"])
+    r, v = W.review(R)
+    S.eq("a low file beside a critical one: the highest floor decides", (v.get("parcel") or {}).get("severity"), "critical")
+
+
+def case_seats_rise(R, S):
+    """A parcel that rises between review steps adds only the seats not yet run, over the whole base..head; the seats that ran review
+    the new commits. After a fix round, a critical parcel is reviewed again whole by every seat. Seen red on the code before it:
+      FAIL: a rise to high adds the council seat -> got [('reviewer', 'r2')], want [('reviewer', 'r2'), ('council', 'r2-council')]"""
+    W = parcel_world(["n2.txt"], catalogue=CORE)
+    base = W.frm
+    r, v = W.review(R)
+    S.eq("rise: the first step is one reviewer", seats(v), [("reviewer", "r1")])
+    mid = W.to
+    W.more(["src/core/x.py"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("a rise to high adds the council seat", seats(v), [("reviewer", "r2"), ("council", "r2-council")])
+    by = {(x.get("seat") or x["role"]): read(x["brief"]) for x in v.get("reviewers") or []}
+    S.ok("rise: the seat that ran reviews the new commits only", "%s..%s, the commits of a fix only" % (mid, W.to) in by.get("reviewer", ""), by.get("reviewer", "")[:200])
+    S.ok("rise: the seat that is new reads the whole run from its base", "%s..%s, the whole of this run" % (base, W.to) in by.get("council", ""), by.get("council", "")[:200])
+    S.eq("rise: the parcel is recomputed over base..head, not the pass's commits", (v.get("parcel") or {}).get("severity"), "high")
+    # critical: a second pass after the fixes is whole for every seat
+    W = parcel_world(["hooks/a.py"])
+    base = W.frm
+    W.review(R)
+    first_to = W.to
+    W.step_file("2-findings.json", {"step": "findings", "result": {"next": "fix"}})
+    W.more(["hooks/b.py"])
+    r, v = W.review(R, frm=first_to, to=W.to)
+    S.eq("critical, after a fix: every seat again", seats(v), [("reviewer", "r2"), ("council", "r2-council"), ("security-reviewer", "r2-sec")])
+    S.ok("critical, after a fix: each seat reads the whole run", all("%s..%s, the whole of this run" % (base, W.to) in read(x["brief"]) for x in v.get("reviewers") or []),
+         str([read(x["brief"])[:160] for x in v.get("reviewers") or []]))
+    W = parcel_world(["hooks/a.py"])
+    W.review(R)
+    first_to = W.to
+    W.more(["hooks/b.py"])
+    r, v = W.review(R, frm=first_to, to=W.to)
+    S.ok("critical, control: with no fix round before it the second step reviews the new commits only",
+         all("the commits of a fix only" in read(x["brief"]) for x in v.get("reviewers") or []), "")
+
+
+def case_run_seats(R, S):
+    """`fwx wave run` follows the parcel (run.py's review loop): no reviewer worker for a low part, the council and the security lens for a
+    critical one. Seen red on the code before it:
+      FAIL: run, low part (README.md): the workers started -> got ['T1', 'r1'], want ['T1']
+      FAIL: run, critical part (hooks/a.py): the three seats -> got ['T1', 'r1'], want ['T1', 'r1', 'r1-council', 'r1-sec']"""
+    import test_wave_run as wr
+    for label, f, want in (("low part (README.md)", "README.md", ["T1"]),
+                           ("critical part (hooks/a.py)", "hooks/a.py", ["T1", "r1", "r1-council", "r1-sec"])):
+        w = wr.world(tasks=[wp.task("T1", 1, [f])], behave={"files": {"T1": {f: "x\n"}}})
+        try:
+            r = w.run(root=ROOT)
+            m = wr.line_of(r)
+            S.ok("run, %s: done" % label, bool(m) and m.group(2) == "done", "exit %d, out %r, err %r" % (r.returncode, r.stdout[-200:], r.stderr[-300:]))
+            S.eq("run, %s: the workers started" % label if want == ["T1"] else "run, %s: the three seats" % label, wr.units(w), want)
+        finally:
+            wr._cleanup_world(w)
+
+
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats]
 V_ = "lib/fwx/execute/review.py"
 R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"

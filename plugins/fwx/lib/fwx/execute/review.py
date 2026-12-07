@@ -35,7 +35,7 @@ import os
 import re
 
 from fwx import config, plan, state
-from fwx.core import evidence
+from fwx.core import evidence, tags, trusted
 from fwx.execute import brief, integrate, prepare
 from fwx.execute.base import WaveError, git, out, require_top
 from fwx.execute.report import match_reply, norm_path, outside_problem, read_report_json
@@ -48,6 +48,7 @@ VERDICTS = ("fix", "consider", "note", "dismiss")
 SEVERITIES = ("none", "low", "medium", "high")
 CATCHABLE = ("code", "check", "rule", "none")
 MET = ("yes", "no", "unproven")
+OUTSIDE = {"reviewer": "O", "council": "CO"}  # the prefix of the ids of a seat's `outside` items: the security reviewer's are `SO<k>`
 
 
 def _protected(steps):
@@ -83,8 +84,36 @@ def _write(path, facts, text):
 
 # ---------------------------------------------------------------------------------------------------- wave review
 
+def parcel(top, data, cfg, base, to):
+    """The parcel {severity, tags, why} of the part's own files over `base..to` (12.4): the highest floor of its paths in the catalogue the base holds, the
+    planner's tags of the plan's tasks, `protected_paths`, the trusted edits of the checks and a `ui` task. WaveError when it cannot be computed."""
+    try:
+        catalogue, _ = tags.load(top, base)
+        planner = list(dict.fromkeys(t for task in data["tasks"] for t in task.get("tags") or []))
+        paths = integrate._changed(top, base, cfg, to)
+        recipe = trusted.raw_commands(cfg["project"]["checks"] or []) or None
+        edits = trusted.trusted_edits(paths, recipe, setup=cfg["project"]["worktree_setup"] or ())
+        return tags.classify(paths, catalogue, tags=planner, protected=cfg["project"]["protected_paths"] or [], trusted=edits,
+                             ui=any(task["ui"] for task in data["tasks"]))
+    except tags.TagsError as e:
+        raise WaveError("the parcel of %s..%s cannot be computed: %s" % (base[:8], to[:8], e))
+
+
+def seats(severity, security=False):
+    """The seats a parcel of `severity` owes, in order: low none; medium one reviewer; high also the council seat (the second family); critical, or `security`
+    (the post-mortem or a protected path asked for it), also the security reviewer."""
+    out = ["reviewer"] * (severity != "low") + ["council"] * (tags.rank(severity) >= tags.rank("high"))
+    return out + ["security-reviewer"] * (severity == "critical" or bool(security))
+
+
+UNIT = {"reviewer": ("", "review-%s"), "council": ("-council", "review-%s-council"), "security-reviewer": ("-sec", "review-%s-sec")}
+
+
 def review(cwd, part_dir, run, frm, to, security, steps):
-    """(0, result): the pass's briefs. Raises WaveError for what stops it before it writes anything."""
+    """(0, result): the pass's briefs. Raises WaveError for what stops it before it writes anything.
+    The seats follow the parcel of the run's base..`to`, recomputed at each pass: a seat that never ran reads the whole run from its base, a seat that ran reads the
+    commits since `frm`, and a critical parcel is read whole by every seat again once a fix round has happened. A parcel that owes no seat has `reviewers: []` and
+    `next: done`."""
     top = require_top(cwd)
     for ref in (frm, to):
         if out(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is None:
@@ -95,22 +124,36 @@ def review(cwd, part_dir, run, frm, to, security, steps):
         asked = prepare._security_why(data, owner["postmortem"], cfg)  # as `wave new` decides it: a small plan may have no post-mortem
     except (config.ConfigError, state.StateError) as e:
         raise WaveError(str(e))
-    own = integrate._changed(top, frm, cfg, to)
-    only = own if own != sorted(integrate._diff_names(top, "%s..%s" % (frm, to))) else None
-    tag = "r%d" % (1 + sum(1 for r in steps if r.get("step") == "review"))
+    prior = [r for r in steps if r.get("step") == "review"]
+    base = ((prior[0].get("result") or {}).get("from") if prior else None) or frm
+    ran = {s for r in prior for s in (r.get("result") or {}).get("seats") or []}
+    fixed = any(r.get("step") == "findings" and (r.get("result") or {}).get("next") == "fix" for r in steps)
+    p = parcel(top, data, cfg, base, to)
+    tag = "r%d" % (1 + len(prior))
     protected = _protected(steps)
     why = (["--security"] if security else []) + asked + (["the last final merge named a protected path"] if protected else [])
-    sec = bool(why)
-    agents = [("reviewer", tag, "review-%s" % tag)] + ([("security-reviewer", tag + "-sec", "review-%s-sec" % tag)] if sec else [])
+    wants = bool(why)
+    why += ["the parcel is critical"] * (p["severity"] == "critical")
     goal = plan.section(owner["context"], "Intent")
     prototypes = plan.section(owner["context"], "Approved UI") if any(x["ui"] for x in data["tasks"]) else None
-    made = []
-    for kind, unit, name in agents:
-        facts = brief.review_facts(kind, tag, unit, frm, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
-                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None)
-        made.append({"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name), facts, brief.render_review(facts))})
-    return 0, {"next": "launch", "why": "launch each reviewer with its brief, then `fwx wave findings --run %s --report \"<last line of each reply>\"...`" % run,
-               "pass": tag, "from": frm, "to": to, "reviewers": made, "security": " and ".join(why) or "not asked for", "protected": protected}
+    made, seen = [], []
+    for seat in seats(p["severity"], wants):
+        suffix, name = UNIT[seat]
+        kind = "security-reviewer" if seat == "security-reviewer" else "reviewer"
+        unit = tag + suffix
+        moved = bool(prior) and (seat not in ran or (fixed and p["severity"] == "critical"))
+        start = base if moved else frm
+        own = integrate._changed(top, start, cfg, to)
+        only = own if own != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
+        facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
+                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=(not prior) or moved)
+        row = {"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name % tag), facts, brief.render_review(facts))}
+        made.append(dict(row, seat=seat) if seat == "council" else row)
+        seen.append(seat)
+    common = {"pass": tag, "from": frm, "to": to, "reviewers": made, "seats": seen, "security": " and ".join(why) or "not asked for", "protected": protected, "parcel": p}
+    if not made:
+        return 0, dict(common, next="done", why="the parcel is %s: no review is owed" % p["severity"])
+    return 0, dict(common, next="launch", why="launch each reviewer with its brief, then `fwx wave findings --run %s --report \"<last line of each reply>\"...`" % run)
 
 
 # ---------------------------------------------------------------------------------------------------- reading a reviewer
@@ -211,12 +254,12 @@ def _items(tag, units, reports, control):
         if o is not None:
             outside_of[ident] = o
 
-    for i, (role, unit) in enumerate(units):
+    for role, unit in units:
         rep = reports[unit]
         for f in rep["findings"]:
             take(f)
         for k, o in enumerate(rep["outside"], 1):
-            take(_as_finding("%s%d" % ("O" if i == 0 else "SO", k), o), o)
+            take(_as_finding("%s%d" % (OUTSIDE.get(role, "SO"), k), o), o)
         for c in rep["criteria"]:
             criteria[c["id"]] = {"id": c["id"], "met": c["met"], "evidence": c["evidence"]}
     if tag == "r1" and control:
@@ -351,7 +394,7 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
     if passed is None:
         raise WaveError("run %s has no `fwx wave review` call: there is no review pass to read" % run)
     tag = passed["pass"]
-    units = [(x["role"], x["unit"]) for x in passed["reviewers"]]
+    units = [(x.get("seat") or x["role"], x["unit"]) for x in passed["reviewers"]]
     reports, misses = {}, []
     asked = [c["id"] for c in _context(top, part_dir, run)[0]["criteria"]]
     for x in passed["reviewers"]:

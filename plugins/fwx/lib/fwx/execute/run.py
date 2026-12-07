@@ -218,9 +218,9 @@ class Job:
     """One agent to start and judge: `unit` (the folder `fwx scratch new` makes), `role` (its agent file), `model`, its `brief`, the `head` it starts
     at, and `on_line(line)`: True when the job ended, False to start it again (the new `note` and `prev` are on the job)."""
 
-    def __init__(self, unit, role, model, brief, head, on_line, branch=False, beside=""):
+    def __init__(self, unit, role, model, brief, head, on_line, branch=False, beside="", seat=None):
         self.unit, self.role, self.model, self.brief, self.head, self.on_line = unit, role, model, brief, head, on_line
-        self.branch, self.beside = branch, beside
+        self.branch, self.beside, self.seat = branch, beside, seat  # `seat`: the council seat is a reviewer (its agent file) that has its own agent and model
         self.note, self.prev, self.result = "", None, None
 
 
@@ -454,7 +454,7 @@ class Run:
         title = "%s %s (%s%s)" % (os.path.basename(self.part), job.unit, job.role, ", #%d" % k if k > 1 else "")
         try:
             rec["dispatch"] = orca.start(self.orca_run, spec, job.model, worktree, self.st["terminal"], title=title,
-                                         agent=self.args.get("agents", {}).get(job.role, "claude"))  # a run from before `agents`: claude
+                                         agent=self.args.get("agents", {}).get(job.seat or job.role, "claude"))  # a run from before `agents`: claude
         except orca.OrcaError:
             self._check_sender()
             raise
@@ -665,10 +665,10 @@ class Run:
     def reviewers(self, items, lines):
         """Start the agents of `items` ({role, unit, brief, note}) and put each one's last line in `lines[unit]`."""
         models = {"reviewer": self.args["models"]["reviewer"], "security-reviewer": self.args["models"]["security_reviewer"],
-                  "review-verifier": self.args["models"]["review_verifier"]}
+                  "review-verifier": self.args["models"]["review_verifier"], "council": self.args["models"].get("council") or self.args["models"]["reviewer"]}
         jobs = []
         for x in items:
-            job = Job(x["unit"], x["role"], models[x["role"]], x["brief"], self.head, None)
+            job = Job(x["unit"], x["role"], models[x.get("seat") or x["role"]], x["brief"], self.head, None, seat=x.get("seat"))
             job.note = x.get("note") or ""
 
             def on_line(line, job=job):
@@ -685,7 +685,10 @@ class Run:
         rc, r = self.wave("review", "--part-dir", self.part, "--from", frm, "--to", self.head, *(["--security"] if self.args["security"]["needed"] else []))
         if rc != 0:
             raise Stop("failed", "wave review exited %d: %s" % (rc, r))
-        units = [{"role": x["role"], "unit": x["unit"], "brief": x["brief"]} for x in r["reviewers"]]
+        if not r["reviewers"]:  # the parcel owes no review (low): nothing is launched
+            self.note("review: %s" % r.get("why"))
+            return None
+        units = [{"role": x["role"], "unit": x["unit"], "brief": x["brief"], "seat": x.get("seat")} for x in r["reviewers"]]
         lines, verifier = {}, None
         self.reviewers(units, lines)
         control = ["--control-findings", self.flags["control"]] if first and self.flags.get("control") else []
