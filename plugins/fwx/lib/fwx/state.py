@@ -14,7 +14,7 @@ the default branch through the phase's pull request. The signal is `project.defa
 Reading creates nothing. Rejections raise StateError before anything is written. A path outside a git repository is
 config.ConfigError, whose message names the fix.
 
-Imports only the standard library and config.
+Imports only the standard library, config and sysutil.
 """
 import contextlib
 import io
@@ -26,7 +26,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fwx import config
+from fwx import config, sysutil
 
 PLAN_DIR = ".fwx"
 AUDIT_COLUMNS = ("date", "kind", "sha", "detail", "rc")
@@ -58,7 +58,7 @@ def _now():
 
 def _git(cwd, *args):
     try:
-        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True)
+        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
         raise StateError("cannot run git (%s)" % e)
 
@@ -82,7 +82,7 @@ def _protected_worktree(main, cwd):
     """The worktree holding the live `.fwx/` when the default branch is protected and `.fwx/` is tracked there, else
     None. The cheap tests come first: the common case (no worktree, or nothing tracked) reads no configuration."""
     r = _git(os.getcwd() if cwd is None else cwd, "rev-parse", "--show-toplevel")
-    top = r.stdout.strip()
+    top = os.path.normpath(r.stdout.strip()) if r.stdout.strip() else ""
     if r.returncode or not top or os.path.realpath(top) == os.path.realpath(main):
         return None
     if not _git(top, "ls-files", "--", PLAN_DIR).stdout.strip():
@@ -155,7 +155,11 @@ def _doc(folder, stem):
     """`folder/<stem>.md`, or `folder/<STEM>.md` when only the upper-case file is there (a project not yet renamed); else
     the lowercase path, where a writer puts it."""
     low, up = Path(folder) / (stem + ".md"), Path(folder) / (stem.upper() + ".md")
-    return up if not low.exists() and up.exists() else low
+    try:
+        names = set(os.listdir(str(folder)))  # by name, not exists(): Windows and macOS find PROJECT.md as project.md too
+    except OSError:
+        names = set()
+    return up if low.name not in names and up.name in names else low
 
 
 def project_file(root):
@@ -186,9 +190,15 @@ def open_phases(scope):
 
 # ---- sessions -----------------------------------------------------------------------------------------------------
 
+# The variable each harness sets to the id of its conversation, innermost first: agy's shell also inherits CLAUDE_CODE_SESSION_ID
+# when agy runs in a Claude Code terminal (seen live, agy 1.5). agy's was probed live; Codex's is from its documentation, unproven live.
+SESSION_VARS = (("agy", "ANTIGRAVITY_CONVERSATION_ID"), ("Codex", "CODEX_THREAD_ID"), ("Claude Code", "CLAUDE_CODE_SESSION_ID"))
+
+
 def session_id(explicit=None):
-    """`explicit`, else $CLAUDE_CODE_SESSION_ID, else None. It becomes a file name, so a path-like id is refused."""
-    sid = explicit if explicit is not None else os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    """`explicit`, else the first harness variable of SESSION_VARS that is set, else None. It becomes a file name, so a path-like id
+    is refused."""
+    sid = explicit if explicit is not None else next((os.environ[v] for _, v in SESSION_VARS if os.environ.get(v)), None)
     if sid is not None and not _SESSION.match(sid):
         raise StateError("bad session id %r: letters, digits, . _ - only" % (sid,))
     return sid
@@ -224,7 +234,7 @@ def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None):
     relative to the checkout that holds `.fwx/` and must be inside it. Written to a temp file and renamed into place."""
     sid = session_id(session)
     if sid is None:
-        raise StateError("no session id: pass one or run inside Claude Code (CLAUDE_CODE_SESSION_ID)")
+        raise StateError("no session id: pass one or run inside %s" % ", ".join("%s (%s)" % hv for hv in reversed(SESSION_VARS)))
     if subproject is not None:
         scope_root("x", subproject)
     stored = None
@@ -233,7 +243,7 @@ def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None):
         full = os.path.normpath(os.path.join(str(root.parent), str(phase_dir)))
         if not full.startswith(str(root) + os.sep):
             raise StateError("%s is not inside %s" % (phase_dir, root))
-        stored = os.path.relpath(full, str(root.parent))
+        stored = os.path.relpath(full, str(root.parent)).replace(os.sep, "/")  # the session file reads the same on every OS
     _put_session(sessions_dir(cwd), sid, subproject, stored)
 
 
@@ -242,10 +252,10 @@ def _put_session(d, sid, subproject, stored):
     path = os.path.join(d, sid + ".json")
     tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"subproject": subproject, "phase_dir": stored}, f)
             f.write("\n")
-        os.replace(tmp, path)
+        sysutil.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -265,7 +275,7 @@ def resolve(cwd=None, session=None):
     candidates = [str(p) for p in open_phases(scope)]
     phase, milestone = None, current_milestone(scope)
     if bound and bound["phase_dir"]:
-        p = os.path.join(str(root.parent), bound["phase_dir"])
+        p = os.path.normpath(os.path.join(str(root.parent), bound["phase_dir"]))
         if os.path.isdir(p):
             phase, milestone = p, os.path.basename(os.path.dirname(os.path.dirname(p)))
     if phase is None and len(candidates) == 1:
@@ -361,7 +371,7 @@ def append_row(path, columns, values):
         raise StateError("%s: the folder does not exist" % path)
     line = "\t".join(_clean(v) for v in values) + "\n"
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = sysutil.open_append(path)
     except OSError as e:
         raise StateError("%s cannot be written (%s)" % (path, e.strerror))
     try:
@@ -370,6 +380,16 @@ def append_row(path, columns, values):
             raise StateError("%s: the row was cut short" % path)
     finally:
         os.close(fd)
+
+
+def audit_rows(dir, kind=None, last=0):
+    """The rows of `<dir>/audit.tsv` (only those of `kind` when given; the last `last` when above 0), oldest first; StateError when the
+    folder has none."""
+    path = os.path.join(str(dir), "audit.tsv")
+    if not os.path.isfile(path):
+        raise StateError("%s does not exist" % path)
+    rows = [r for r in read_rows(path) if kind is None or r.get("kind") == kind]
+    return rows[-last:] if last > 0 else rows
 
 
 def read_rows(path):
@@ -429,12 +449,12 @@ def _check_slug(slug):
 
 def _new_tsv(path, columns):
     """A TSV made with its header, so that a writer never has to. `x`: an existing file is an error, not overwritten."""
-    with open(str(path), "x", encoding="utf-8") as f:
+    with open(str(path), "x", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(columns) + "\n")
 
 
 def _write_new(path, text):
-    with open(str(path), "x", encoding="utf-8") as f:
+    with open(str(path), "x", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 
@@ -484,7 +504,10 @@ def _check_phase_dir(phase_dir, what):
     p = os.path.abspath(str(phase_dir))
     if not _PHASE_PATH.search(p.replace(os.sep, "/")):
         raise StateError("%s is not a phase folder (.fwx/milestones/vN/phases/NN-slug): %s refused" % (phase_dir, what))
-    if os.path.islink(p) or not os.path.isdir(p):
+    if os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p) or not os.path.isdir(p):
+        raise StateError("%s is not an existing phase folder: %s refused" % (phase_dir, what))
+    expected = os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
+    if os.path.normcase(os.path.realpath(p)) != os.path.normcase(expected):
         raise StateError("%s is not an existing phase folder: %s refused" % (phase_dir, what))
     return Path(p)
 
@@ -572,7 +595,7 @@ def cancel_phase(phase_dir):
         if (phase / f).exists():
             raise StateError("%s holds %s: the discuss already closed, so the phase is kept, not cancelled" % (phase, f))
     base = os.path.dirname(str(phase).replace(os.sep, "/").split("/" + PLAN_DIR + "/")[0] + "/" + PLAN_DIR)
-    stored = os.path.relpath(str(phase), base or os.sep)
+    stored = os.path.relpath(str(phase), base or os.sep).replace(os.sep, "/")
     sessions = sessions_dir(str(phase))
     shutil.rmtree(str(phase))
     try:

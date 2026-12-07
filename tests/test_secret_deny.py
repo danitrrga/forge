@@ -4,7 +4,7 @@
 
 1. hooks.secret_deny(root, windows): on Windows an absolute path is written `//<drive, lower-case>/<rest, forward
    slashes>` (measured on native Windows, Claude Code 2.1.335: `Read(//c/work/a/forge/credentials/**)` refuses the
-   file; `/C:\\...`, `//C:/...` and backslashes do not). Elsewhere the output is what `"/%s/..." % ROOT` always gave,
+   file; `/C:\\...` and `/c/...` do not, docs/harness-facts.md). Elsewhere the output is what `"/%s/..." % ROOT` always gave,
    byte for byte (the Linux list is spelled out below, not taken from hooks.py). The platform is a parameter, so both
    forms are tested here on Linux. `~/` rules are the same on both (`~` is %USERPROFILE%, measured).
    Seen failing on master (this file against its forge/hooks.py), the first lines:
@@ -31,7 +31,7 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("secret-deny-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -87,7 +87,7 @@ check("the module's SECRET_DENY is the builder's output for this machine",
       hooks.SECRET_DENY == build(hooks.ROOT, os.name == "nt"), hooks.SECRET_DENY[:3])
 
 # 2. Windows: //<drive lower-case>/<rest with forward slashes>.
-want_win = spelled("Read(//c/work/a/forge/credentials/**)", "Read(//c/work/a/forge/config/secrets*)")
+want_win = spelled("Read(//c/work/a/forge/credentials/**)", "Read(//c/work/a/forge/config/secrets*)") + hooks.WINDOWS_STORES
 for label, root in (("backslashes", "C:\\work\\a\\forge"), ("forward slashes", "C:/work/a/forge"),
                     ("lower-case drive", "c:\\work\\a\\forge"), ("trailing separator", "C:\\work\\a\\forge\\"),
                     ("mixed separators", "C:\\work/a\\forge")):
@@ -103,10 +103,11 @@ check("windows form: no backslash, no drive colon, no upper-case drive in any ru
 old = "Read(/%s/credentials/**)" % "C:\\work\\a\\forge"
 check("control: the old formula on a Windows root is the form Claude Code does not refuse, and not the builder's",
       old == "Read(/C:\\work\\a\\forge/credentials/**)" and old not in (got if isinstance(got, list) else []), old)
-# `~/` and `//**/` rules are the same on both platforms, and so are their order and number.
+# `~/` and `//**/` rules are the same on both platforms, and so are their order and number; Windows then adds its stores
+# (tests/test_deny_paths.py holds that they are Windows-only).
 if isinstance(posix, list) and isinstance(got, list):
-    check("the platform changes the two root rules only", posix[2:] == got[2:] and len(posix) == len(got) == 24,
-          (len(posix), len(got)))
+    check("the platform changes the two root rules only, then Windows adds its stores",
+          posix[2:] + hooks.WINDOWS_STORES == got[2:] and len(posix) == 24, (len(posix), len(got)))
 # A root the form cannot name is an error, never a guess: `/C:\...` would be a rule that refuses nothing.
 for label, root in (("a POSIX root", "/srv/a/forge"), ("a UNC path", "\\\\server\\share\\forge"), ("a relative path", "forge")):
     got = build(root, True)
@@ -118,7 +119,8 @@ check("an injected platform, not os.name", build("C:\\a\\b", True) != build("C:\
 # 3. The OAuth store.
 check("the OAuth store is denied to Read -- missing Read(~/.claude/.credentials.json)",
       "Read(~/.claude/.credentials.json)" in hooks.SECRET_DENY, hooks.SECRET_DENY)
-check("SECRET_DENY has no duplicate", len(set(hooks.SECRET_DENY)) == len(hooks.SECRET_DENY) == 24, len(hooks.SECRET_DENY))
+check("SECRET_DENY has no duplicate", len(set(hooks.SECRET_DENY)) == len(hooks.SECRET_DENY)
+      == 24 + (len(hooks.WINDOWS_STORES) if os.name == "nt" else 0), len(hooks.SECRET_DENY))
 
 
 # 4. The doctor row.

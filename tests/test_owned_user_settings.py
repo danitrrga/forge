@@ -35,13 +35,14 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("owned-user-settings-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib, owned  # noqa: E402
+import privmode  # noqa: E402
 
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
@@ -199,23 +200,24 @@ want("key", ["model"], "sonnet")
 # Controls: a file the user kept 0644 stays 0644 (the mode is kept, not forced), and the .bak of a 0600 file made
 # by an older run at 0644 is narrowed.
 def modes():
-    return (os.stat(SETTINGS).st_mode & 0o777, os.stat(SETTINGS + ".bak").st_mode & 0o777 if os.path.exists(SETTINGS + ".bak") else None)
+    return (privmode.is_private(SETTINGS), privmode.is_private(SETTINGS + ".bak") if os.path.exists(SETTINGS + ".bak") else None)
 
 
 for first in (0o600, 0o644):
     h = world(seed={"env": {"USER_TOKEN": FAKE_TOKEN}})
-    os.chmod(SETTINGS, first)
+    want = first == 0o600  # private for a 0600 file, loose for a 0644 one
+    (privmode.narrow if want else privmode.loosen)(SETTINGS)
     run(h)
     got = modes()
-    check("a %o settings.json stays %o" % (first, first), got[0] == first, "(%o, %s)" % (got[0], got[1] and "%o" % got[1]))
-    check("its .bak is no wider than it", got[1] is not None and got[1] & ~first == 0 and got[1] == first, got)
+    check("a %o settings.json stays %o" % (first, first), got[0] == want, "(private %s, .bak private %s)" % got)
+    check("its .bak is no wider than it", got[1] is not None and got[1] == want, got)
 h = world(seed={"env": {"USER_TOKEN": FAKE_TOKEN}})
-os.chmod(SETTINGS, 0o600)
+privmode.narrow(SETTINGS)
 with open(SETTINGS + ".bak", "w", encoding="utf-8") as fh:
     fh.write("{}")
-os.chmod(SETTINGS + ".bak", 0o644)
+privmode.loosen(SETTINGS + ".bak")
 run(h)
-check("a .bak left at 0644 beside a 0600 settings.json is narrowed", modes() == (0o600, 0o600), modes())
+check("a .bak left at 0644 beside a 0600 settings.json is narrowed", modes() == (True, True), modes())
 
 # 10. A deny rule forge claimed and stopped declaring (dropped from SECRET_DENY) is taken out while it is still what
 # forge wrote, as a hook row is; the user's own rules, and a rule forge never claimed, stay. Red on 34c191b: after the

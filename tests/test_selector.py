@@ -155,6 +155,15 @@ def raw_pty():
     return master, slave
 
 
+def attr_diff(before, after):
+    """The termios attributes (index, before, after) that differ: [] when the terminal is as it was. PENDIN in the local flags is
+    left out: macOS's kernel sets it itself when input was pending at a tcsetattr (seen on macos-latest: lflag 1483 before,
+    536872395 = 1483 | PENDIN after); no program sets it, so it says nothing about a restore."""
+    pendin = getattr(termios, "PENDIN", 0)
+    norm = lambda attrs: [x & ~pendin if i == 3 else x for i, x in enumerate(attrs)]  # noqa: E731
+    return [(i, b, a) for i, (b, a) in enumerate(zip(norm(before), norm(after))) if b != a]
+
+
 def drain(master):
     out = b""
     while True:
@@ -208,6 +217,18 @@ def run_in_pty(keys, boom=False, sections=None, window=None):
             def exploding(visible):
                 raise RuntimeError("boom")
             render.lines = exploding
+        out, reading = [], threading.Event()
+        reading.set()
+
+        def reader():  # the drawing goes on while it runs: unread, a small pty buffer blocks the run's writes and its TCSADRAIN
+            while reading.is_set():
+                if stdlib_select.select([master], [], [], 0.05)[0]:
+                    try:
+                        out.append(os.read(master, 65536))
+                    except OSError:
+                        return
+        rd = threading.Thread(target=reader)
+        rd.start()
         try:
             th = threading.Thread(target=target)
             th.start()
@@ -224,7 +245,9 @@ def run_in_pty(keys, boom=False, sections=None, window=None):
         if alive:
             os.write(master, b"\x03\x03")  # unstick a run that did not end, so the test can report
             th.join(2)
-        drawn = drain(master)
+        reading.clear()
+        rd.join(2)
+        drawn = b"".join(out) + drain(master)
         after = termios.tcgetattr(slave)
         term.close()
         return box.get("result", "no result"), box.get("error"), before, after, drawn, alive
@@ -238,12 +261,12 @@ for label, keys, expect in (("Enter", b"\x1b[B \r", {"skill:b": True}),
     result, error, before, after, drawn, alive = run_in_pty(keys)
     want("(d) run ended on %s" % label, (alive, error), (False, None))
     want("(a) the pty run on %s: result" % label, result, expect)
-    want("terminal left in raw mode after %s" % label, after == before, True)
+    want("terminal left in raw mode after %s" % label, attr_diff(before, after), [])
     want("(d) %s: the drawing used no colour" % label, re.findall(rb"\x1b\[[0-9;]*m", drawn), [])
     want("(d) %s: the screen showed the rows" % label, b"[x] a" in drawn and b"Servers" in drawn, True)
 result, error, before, after, drawn, alive = run_in_pty(b"", boom=True)
 want("(d) an exception in the drawing reaches the caller", (alive, repr(error)), (False, "RuntimeError('boom')"))
-want("terminal left in raw mode after an exception", after == before, True)
+want("terminal left in raw mode after an exception", attr_diff(before, after), [])
 result, error, before, after, drawn, alive = run_in_pty(b"\x1b[B\x1b[B\x1b[B\x1b[B \r", sections=many(), window=5)
 want("(e) a pty run with 30 rows and a window of 5 reaches row 4 and toggles it", (error, result), (None, {"skill:04": True}))
 want("(e) every redraw is at most 5 rows plus the hint: the highest row printed is 5 lines below the title",

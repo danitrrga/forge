@@ -53,16 +53,15 @@ so a refusal and a red base leave nothing behind. With `--fix` the one brief is 
 plan get none; with `--revert` nothing is launched, so there is none. `--fix` and `--control-findings` are lists of findings in the
 shape of plan C.5 (execute/brief.py `finding_problems`), `--revert` a list of finding ids; anything else is refused.
 
-Imports the standard library (shutil: `need_orca` looks for `orca` on PATH), fwx.plan, plan_form, plan_step, state, config, core.ci_gate, core.evidence, core.rounds, core.verify and execute.base, execute.brief and execute.worktree_setup.
+Imports the standard library, fwx.plan, plan_form, plan_step, state, config, sysutil, core.ci_gate, core.evidence, core.rounds, core.verify and execute.base, execute.brief and execute.worktree_setup.
 """
 import itertools
 import json
 import os
 import re
 import shlex
-import shutil
 
-from fwx import config, plan, plan_form, plan_step, state
+from fwx import config, plan, plan_form, plan_step, state, sysutil
 from fwx.core import ci_gate, evidence, rounds, verify
 from fwx.execute import brief, worktree_setup
 from fwx.execute.base import WaveError, git, linked, out, require_top
@@ -76,9 +75,12 @@ def need_orca(plane, environ=None):
     """The session plane drives every agent as an Orca worker (execute/orca.py), so without `orca` on PATH a run would fail late and leave a failed run
     behind: refuse first, naming what to install. The factory plane has its own seam."""
     environ = os.environ if environ is None else environ
-    if plane == "session" and shutil.which("orca", path=environ.get("PATH", os.defpath)) is None:
-        raise WaveError("orca is not on PATH: `wave run` drives each agent as an Orca worker, so install Orca (the desktop app) and its CLI "
-                        "(Settings in Orca) first; discuss, plan and the mortems do not need it")
+    if plane == "session":
+        try:
+            sysutil.program("orca", path=environ.get("PATH", os.defpath))
+        except FileNotFoundError:
+            raise WaveError("orca is not on PATH: `wave run` drives each agent as an Orca worker, so install Orca (the desktop app) and its CLI "
+                            "(Settings in Orca) first; discuss, plan and the mortems do not need it")
 
 
 class NotRun(Exception):
@@ -503,6 +505,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
                    "fixer": _model(cfg, "executor", size), "reviewer": _model(cfg, "reviewer", size),
                    "review_verifier": _model(cfg, "review-verifier", "small"),
                    "security_reviewer": _model(cfg, "security-reviewer", size)},
+        "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "review-verifier", "security-reviewer")},
         "waves": waves, "done": _done(top, branch, name, tasks), "plan_failures": [
             {"wave": c["wave"], "tasks": c["tasks"], "files": [c["file"]]} for c in clashes],
         "security": {"needed": bool(why), "why": " and ".join(why) or "not asked for"},

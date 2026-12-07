@@ -58,7 +58,6 @@ The first FAIL line of each mutant, seen red:
   fix-round writes a stage row:             FAIL: fix-round: stage rows written: 1: got 1, want 0
   cleanup deletes by prefix:                FAIL: cleanup: removed a worktree of another run: got True, want False
   cleanup keeps a stale-locked worktree:    FAIL: cleanup: kept a stale-locked worktree: True: got (False, True), want (True, False)
-  cleanup without /proc runs on:            FAIL: cleanup, no /proc: exit 1: got 1, want 77
   summary ignores the exit of the evidence: FAIL: summary, red evidence: gate: got 'pass': got 'pass', want 'fail'
   summary ignores the sha of the evidence:  FAIL: summary, evidence of another sha: gate: got 'pass': got 'pass', want 'fail'
   summary never finds the part:             FAIL: summary, from the run files: gate: got 'none': got ('none', 2), want ('pass', 0)
@@ -145,13 +144,13 @@ class Scene:
 
     def live(self):
         """(pid, start) of a process that is running."""
-        p = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.procs.append(p)
         return p.pid, start_of(p.pid)
 
     def dead(self):
         """(pid, start) of a process that has finished (its start time is the one it had)."""
-        p = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         start = start_of(p.pid)
         helpers.deliberate_kill("test_wave_integrate")
         p.kill()
@@ -202,6 +201,8 @@ class Scene:
 
 
 def start_of(pid):
+    if not os.path.isdir("/proc"):
+        return "1"  # cleanup reads no start time without /proc: any number stands
     with open("/proc/%d/stat" % pid) as f:
         return f.read().rsplit(")", 1)[1].split()[19]
 
@@ -327,6 +328,8 @@ def case_integrate_lock(R, S):
     S.eq("refused a stale lock: %s" % (v.get("ok") is not True), (v.get("ok"), v.get("merged")), (True, [b_dead]))
     sd.stop()
 
+    if not os.path.isdir("/proc"):
+        return helpers.not_run_case("integrate, a live pid with another start time", "no /proc: a lock's start time cannot be read")
     so = Scene()
     b_start = so.agent("start", [("src/a.py", "a1\n", None)])
     pid, start = so.live()
@@ -612,7 +615,7 @@ def case_integrate_package_recipe(R, S):
       FAIL: project.checks npm test, a dependency added: nothing trusted: got ["The pull request edits package.json, and its scripts
             couldn't be compared with the base branch's."], want []"""
     stub = helpers.mkdtemp("fwx-npm-stub-")
-    helpers.write(stub, "npm", "#!/bin/sh\nexit 0\n", 0o755)
+    helpers.stub(stub, "npm", "import sys\nsys.exit(0)\n")
     env = dict(IDENT, PATH=stub + os.pathsep + os.environ.get("PATH", ""))
     pkg = lambda test, deps=None: json.dumps({"name": "toy", "scripts": {"test": test}, "dependencies": deps or {}}, indent=1) + "\n"
     sc = Scene(checks=())
@@ -847,9 +850,12 @@ def case_cleanup(R, S):
     S.ok("cleanup: kept a live-locked worktree", livel in kept and "live" in kept[livel] and exists(sc.trees[livel]), repr(kept))
     S.ok("cleanup: the phase branch and its worktree are never touched", exists(sc.cwd) and "phase" in helpers.git(sc.repo, "branch", "--list"))
     left = v.get("leftover") or []
-    S.ok("cleanup: lists the process planted in a worktree of the run", any(x.get("pid") == p.pid for x in left), repr(left))
     S.ok("cleanup: does not kill it", p.poll() is None)
-    S.ok("cleanup: the planted process's worktree is listed too", any(x.get("pid") == p.pid and x.get("worktree") == sc.trees[busy] for x in left), repr(left))
+    if os.path.isdir("/proc"):
+        S.ok("cleanup: lists the process planted in a worktree of the run", any(x.get("pid") == p.pid for x in left), repr(left))
+        S.ok("cleanup: the planted process's worktree is listed too", any(x.get("pid") == p.pid and x.get("worktree") == sc.trees[busy] for x in left), repr(left))
+    else:
+        helpers.not_run_case("cleanup: lists the leftover processes", "no /proc to read a process's current folder")
     S.eq("cleanup: the call left its file in the run", sc.step_files(), ["1-cleanup.json"])
     sc.stop()
 
@@ -885,12 +891,15 @@ def case_cleanup_scratch(R, S):
 
 
 def case_cleanup_no_proc(R, S):
-    """Without /proc cleanup says NOT RUN, NOT ARMED and exits 77: through the tree's own lib, with PROC pointed nowhere."""
+    """Without /proc (Windows, macOS) cleanup runs: through the tree's own lib, with PROC pointed nowhere. The liveness it then
+    reads through sysutil.pid_alive is tests/test_spawn_cleanup.py's. Before 10.6 T3 it exited 77 with NOT RUN, NOT ARMED."""
     sc = Scene()
     r = run_no_proc(R, sc)
-    S.eq("cleanup, no /proc: exit %s" % r.returncode, r.returncode, 77)
-    S.ok("cleanup, no /proc: says NOT RUN, NOT ARMED: no /proc", "NOT RUN, NOT ARMED: no /proc" in r.stderr, r.stderr[:200])
-    S.eq("cleanup, no /proc: nothing printed on stdout", r.stdout, "")
+    S.eq("cleanup, no /proc: exit %s (stderr %r)" % (r.returncode, r.stderr[-200:]), r.returncode, 0)
+    try:
+        S.eq("cleanup, no /proc: lists no leftover process", json.loads(r.stdout).get("leftover"), [])
+    except ValueError:
+        S.ok("cleanup, no /proc: prints JSON", False, r.stdout[:200])
     sc.stop()
 
 
@@ -1331,7 +1340,6 @@ MUTANTS = [
      "default merge: master's CI and protected edits are not the part's"),
     ("cleanup deletes by prefix", case_cleanup, C, "return bool(owned) or branch in recorded", 'return branch.startswith("worktree-")',
      "removed a worktree of another run"),
-    ("cleanup without /proc runs on", case_cleanup_no_proc, C, "if not os.path.isdir(PROC):", "if False:", "cleanup, no /proc: exit"),
     ("cleanup takes a live run's worktrees", case_cleanup_live_run, C, 'if st.get("state") == "active" and', 'if False and', "live run: exit"),
     ("cleanup refuses its own driver", case_cleanup_live_run, C, "and pid != os.getpid()", "and True", "driver: its own end-of-run cleanup still removes"),
     ("summary ignores the exit of the evidence", case_summary, I, 'gate = "pass" if rc == "0" and sha == head and not why else "fail"', 'gate = "pass" if sha == head and not why else "fail"',

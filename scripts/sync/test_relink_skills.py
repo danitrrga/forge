@@ -48,13 +48,28 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 import sandbox  # noqa: E402
 from sandbox import tail  # noqa: E402
 
+sandbox.need_symlinks()  # every case is about links
+WINDOWS = os.name == "nt"
+NOT_RUN = []  # cases this system cannot arm, printed with why; they leave the exit code alone
+
 SKILLS = ("alpha", "beta", "gamma", "delta")
 # relink reads integrations.codex, and the cases need it on. The fixture's forge.json has it on, and is in
 # every checkout; this machine's config/forge.json is not, and would turn the codex cases off with the
 # integration. Red before, on a copy_engine copy in a toy HOME (M1): "FileNotFoundError: .../config/forge.json"
 # from make_root's copy of this checkout's file.
 FIXTURE_JSON = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "forge.json")
-NS = ("unshare", "-n", "--map-user=%d" % os.getuid(), "--map-group=%d" % os.getgid())
+# Linux: every run in an empty network namespace as this uid. Elsewhere there is none: the runs are plain processes.
+NS = ("unshare", "-n", "--map-user=%d" % os.getuid(), "--map-group=%d" % os.getgid()) if sys.platform == "linux" else ()
+
+
+def _write_forge_json(root, common=SKILLS):
+    """Copy FIXTURE_JSON into root/config/forge.json with `common` in skill_keep.common_skills so
+    the Codex mirror (trimmed to common_skills) exercises the test's skills alongside Claude."""
+    with open(FIXTURE_JSON, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc.setdefault("skill_keep", {})["common_skills"] = list(common)
+    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(doc, fh)
 
 
 def bare_root():
@@ -63,7 +78,7 @@ def bare_root():
     root = os.path.join(tmp, "forge")
     os.makedirs(os.path.join(root, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
-    shutil.copy(FIXTURE_JSON, os.path.join(root, "config", "forge.json"))  # relink reads integrations.codex
+    _write_forge_json(root)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
         os.makedirs(os.path.join(root, "skills", n))
     os.makedirs(os.path.join(tmp, "home"))
@@ -75,7 +90,7 @@ def make_root(read_only, codex=True):
     root = os.path.join(tmp, "forge")
     os.makedirs(os.path.join(root, "config", "projects"))
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
-    shutil.copy(FIXTURE_JSON, os.path.join(root, "config", "forge.json"))  # relink reads integrations.codex
+    _write_forge_json(root)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
         os.makedirs(os.path.join(root, "skills", n))
         with open(os.path.join(root, "skills", n, "SKILL.md"), "w") as f:
@@ -85,12 +100,12 @@ def make_root(read_only, codex=True):
     os.makedirs(mirror)
     if codex:
         os.makedirs(os.path.join(tmp, "home", ".codex", "skills"))
-    os.symlink(os.path.join(tmp, "elsewhere", "beta"), os.path.join(mirror, "beta"))  # stale: repoint
-    os.symlink(os.path.join(tmp, "nonexistent"), os.path.join(mirror, "gone"))  # dangling: prune
+    sandbox.link(os.path.join(tmp, "elsewhere", "beta"), os.path.join(mirror, "beta"))  # stale: repoint
+    sandbox.link(os.path.join(tmp, "nonexistent"), os.path.join(mirror, "gone"))  # dangling: prune
     os.makedirs(os.path.join(mirror, "gamma"))  # a real dir: blocked, never deleted
     with open(os.path.join(mirror, "gamma", "SKILL.md"), "w") as f:
         f.write("authored in the wrong place\n")
-    os.symlink(os.path.join(root, "skills", "delta"), os.path.join(mirror, "delta"))  # already right
+    sandbox.link(os.path.join(root, "skills", "delta"), os.path.join(mirror, "delta"))  # already right
     if read_only:
         os.chmod(mirror, 0o555)
     return tmp
@@ -151,23 +166,26 @@ def gamma_intact(tmp):
 
 
 def main():
-    ok, detail = sandbox.unshare_ok(NS)
+    ok, detail = sandbox.unshare_ok(NS) if NS else (True, "")
     if not ok:
         print("FAIL no empty network namespace (unshare -n --map-user): %s" % detail)
         sys.exit(1)
     failures, tmps = [], []
 
-    tmp = make_root(read_only=True)
-    tmps.append(tmp)
-    rc, out = run(tmp, "--apply")
-    mirror = os.path.join(tmp, "home", ".claude", "skills")
-    named = [n for n in ("alpha", "beta", "gone") if os.path.join(mirror, n) in out.split("FAILED", 1)[-1]]
-    codex = links(tmp, ".codex")
-    if rc != 1 or "Traceback" in out or codex != sorted(SKILLS) or named != ["alpha", "beta", "gone"]:
-        failures.append("read-only mirror: exit %d, Traceback %s, codex links %s, named %s: %s" % (
-            rc, "Traceback" in out, codex, named, tail(out, 2)))
-    if not gamma_intact(tmp):
-        failures.append("read-only mirror: the real dir gamma was removed or replaced")
+    if WINDOWS:
+        NOT_RUN.append("read-only mirror: a Windows directory's read-only attribute does not stop links being made in it")
+    else:
+        tmp = make_root(read_only=True)
+        tmps.append(tmp)
+        rc, out = run(tmp, "--apply")
+        mirror = os.path.join(tmp, "home", ".claude", "skills")
+        named = [n for n in ("alpha", "beta", "gone") if os.path.join(mirror, n) in out.split("FAILED", 1)[-1]]
+        codex = links(tmp, ".codex")
+        if rc != 1 or "Traceback" in out or codex != sorted(SKILLS) or named != ["alpha", "beta", "gone"]:
+            failures.append("read-only mirror: exit %d, Traceback %s, codex links %s, named %s: %s" % (
+                rc, "Traceback" in out, codex, named, tail(out, 2)))
+        if not gamma_intact(tmp):
+            failures.append("read-only mirror: the real dir gamma was removed or replaced")
 
     # Control: the same layout, writable, is fully repaired and exits 0 -- the gamma block
     # alone is reported, not failed.
@@ -199,8 +217,8 @@ def main():
     mirror = os.path.join(tmp, "home", ".claude", "skills")
     os.makedirs(mirror)
     os.makedirs(os.path.join(tmp, "home", ".codex", "skills"))
-    os.symlink(os.path.join(tmp, "nonexistent-alpha"), os.path.join(mirror, "alpha"))
-    os.symlink(os.path.join(tmp, "nonexistent"), os.path.join(mirror, "gone"))
+    sandbox.link(os.path.join(tmp, "nonexistent-alpha"), os.path.join(mirror, "alpha"))
+    sandbox.link(os.path.join(tmp, "nonexistent"), os.path.join(mirror, "gone"))
     parity("dangling link named alpha", tmp, failures)
     if links(tmp, ".claude") != sorted(SKILLS) or os.path.lexists(os.path.join(mirror, "gone")):
         failures.append("dangling link named alpha: after the apply links %s, gone kept %s"
@@ -243,11 +261,12 @@ def main():
             for m in (".claude", ".codex"):
                 d = os.path.join(t, "home", m, "skills")
                 os.makedirs(d, exist_ok=True)
-                os.symlink(os.path.join(t, "forge", "skills", n), os.path.join(d, n))
+                sandbox.link(os.path.join(t, "forge", "skills", n), os.path.join(d, n))
         cfg = os.path.join(t, "forge", "config", "forge.json")
         with open(cfg) as f:
             doc = json.load(f)
         doc["integrations"]["gsd"] = gsd_on
+        doc["skill_keep"]["common_skills"] = list(SKILLS) + ["gsd-a", "gsd-b", "gsd-toy"]
         with open(cfg, "w") as f:
             json.dump(doc, f)
         return t
@@ -300,6 +319,7 @@ def main():
     with open(cfg) as f:
         doc = json.load(f)
     doc["relink_skip"] = ["skipped-skill"]
+    doc["skill_keep"]["common_skills"] = list(SKILLS) + ["skipped-skill", "test-driven-development"]
     with open(cfg, "w") as f:
         json.dump(doc, f)
     run(tmp, "--apply")
@@ -315,9 +335,9 @@ def main():
     tmps.append(tmp)
     root = os.path.join(tmp, "forge")
     os.makedirs(os.path.join(root, "memories"))
-    mem = os.path.join(tmp, "home", ".claude", "projects", root.replace("/", "-"), "memory")
+    mem = os.path.join(tmp, "home", ".claude", "projects", re.sub(r"[\\/:]", "-", root), "memory")  # Claude Code's key of the folder
     os.makedirs(os.path.dirname(mem))
-    os.symlink(os.path.join(root, "memories"), mem)
+    sandbox.link(os.path.join(root, "memories"), mem)
     rc, out = run(tmp, "--apply")
     if rc or not os.path.islink(mem) or "memory" in out:
         failures.append("a memory link into <root>/memories survives the apply: link kept %s, output %r"
@@ -326,7 +346,9 @@ def main():
     failures += RULE
     for msg in failures:
         print("FAIL", msg)
-    print("%d failure(s) over 10 cases" % len(failures))
+    for why in NOT_RUN:
+        print("NOT RUN, NOT ARMED on this system:", why)
+    print("%d failure(s) over %d cases" % (len(failures), 10 - len(NOT_RUN)))
     for t in tmps:  # writable again, so a kept dir can be removed too
         m = os.path.join(t, "home", ".claude", "skills")
         if os.path.isdir(m):

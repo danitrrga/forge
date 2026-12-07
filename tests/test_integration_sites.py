@@ -60,7 +60,7 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("integration-sites-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -74,6 +74,12 @@ lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 from forge import hooks, memory, sync  # noqa: E402
+from forge import sysutil  # noqa: E402
+
+if not sysutil.can_symlink():  # Windows without Developer Mode: the Codex skill mirror is made of links
+    print("NOT RUN, NOT ARMED: this process may not make a symbolic link (Windows needs Developer Mode), and the Codex skill mirror is made of links")
+    sandbox.cleanup()
+    sys.exit(77)
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 
@@ -309,7 +315,7 @@ forge_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/toy
 code, out, d = generate("mcporter-set", {}, prepare=repo)
 text, got = mcporter_of(d)
 check("MCPORTER_CONFIG comes from skill_keep.common_env, `~` expanded",
-      got == os.path.join(HOME, "toy", "mcporter.json"), "set to %r, config.toml:\n%s" % (got, text))
+      os.path.normpath(got or "") == os.path.join(HOME, "toy", "mcporter.json"), "set to %r, config.toml:\n%s" % (got, text))
 forge_json({"codex": True})
 code, out, d = generate("mcporter-none", {}, prepare=repo)
 text, got = mcporter_of(d)
@@ -322,7 +328,7 @@ forge_json({"codex": True}, skill_keep={"common_env": {"MCPORTER_CONFIG": "~/.co
 code, out, d = generate("mcporter-real", {}, prepare=repo)
 text, got = mcporter_of(d)
 check("a forge.json with the path the code hard-coded: MCPORTER_CONFIG is that path",
-      got == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
+      os.path.normpath(got or "") == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
 
 # This checkout's own config/forge.json, where it has one: the same value comes out of it.
 REAL_SETTINGS = os.path.join(sandbox.FORGE, "config", "forge.json")
@@ -338,7 +344,7 @@ if os.path.exists(REAL_SETTINGS):
     code, out, d = generate("mcporter-machine", {}, prepare=repo)
     text, got = mcporter_of(d)
     check("this machine's forge.json: MCPORTER_CONFIG is the path the code hard-coded",
-          got == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
+          os.path.normpath(got or "") == os.path.join(HOME, ".config", "mcporter", "mcporter.json"), "set to %r" % (got,))
 else:
     print("NOT RUN: this machine's forge.json MCPORTER_CONFIG -- no config/forge.json in this checkout")
 
@@ -348,15 +354,18 @@ RELINK = os.path.join("scripts", "sync", "relink_skills.py")
 DOCTOR = os.path.join("scripts", "sync", "memory_doctor.py")
 
 
-def toy_root(name, integrations, *scripts):
+def toy_root(name, integrations, *scripts, skill_keep=None):
     """A toy checkout with a config/forge.json, next to its own empty HOME; returns (root, home)."""
     base = os.path.join(TOY, name)
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
     os.makedirs(os.path.join(root, "config", "projects"))
     os.makedirs(home)
     sandbox.mini_root(root, *scripts)
-    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8") as fh:
-        json.dump({"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}, fh)
+    doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}
+    if skill_keep is not None:
+        doc["skill_keep"] = skill_keep
+    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(doc, fh)
     return root, home
 
 
@@ -384,13 +393,13 @@ made = [m for m in (".claude", ".codex") if os.path.lexists(os.path.join(home, m
 check("relink_skills, empty skills/: exit 0 and the SKIP line", code == 0 and "relink_skills: SKIP" in out, "exit %r, %r" % (code, out))
 check("relink_skills, empty skills/: no mirror is made", not made, "created %r, empty, and nothing said so" % (made,))
 
-root, home = toy_root("relink-codex-off", {"codex": False}, RELINK)
+root, home = toy_root("relink-codex-off", {"codex": False}, RELINK, skill_keep={"common_skills": ["alpha"]})
 alpha(root)
 code, out = run_script(root, home, RELINK, "--apply")
 check("relink_skills, codex off: ~/.claude/skills is linked and no $CODEX_HOME/skills is made",
       os.path.islink(os.path.join(home, ".claude", "skills", "alpha")) and not os.path.lexists(os.path.join(home, ".codex")),
       "exit %r, ~/.codex %s: %r" % (code, "exists" if os.path.lexists(os.path.join(home, ".codex")) else "absent", out))
-root, home = toy_root("relink-codex-on", {"codex": True}, RELINK)
+root, home = toy_root("relink-codex-on", {"codex": True}, RELINK, skill_keep={"common_skills": ["alpha"]})
 alpha(root)
 code, out = run_script(root, home, RELINK, "--apply")
 check("control, relink_skills with codex on: both mirrors are linked",

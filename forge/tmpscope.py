@@ -35,7 +35,9 @@ def private_tmp(env, keep=None):
     if not inside_checkout(here):
         yield env
         return
-    made = tempfile.mkdtemp(prefix="forge-test-", dir="/tmp" if os.path.isdir("/tmp") else None)
+    # Windows has no /tmp, and the default temp dir there follows TMPDIR, the folder inside the checkout: its own TEMP or TMP instead.
+    base = next((d for d in ("/tmp", env.get("TEMP"), env.get("TMP")) if d and os.path.isdir(d) and not inside_checkout(d)), None)
+    made = tempfile.mkdtemp(prefix="forge-test-", dir=base)
     env["TMPDIR"] = made
     try:
         yield env

@@ -600,7 +600,7 @@ def consent_adapter(root, value):
     folder = os.path.realpath(os.path.join(root, "scripts", "consent"))
     real = os.path.realpath(os.path.join(root, "scripts", "consent", "omarchy") if value == "omarchy"
                             else os.path.join(root, value))
-    if not real.startswith(folder + "/"):
+    if not real.startswith(folder + os.sep):
         raise ValueError("consent.adapter outside scripts/consent: %r resolves to %s; use \"omarchy\" or a path "
                          "inside %s" % (value, real, folder))
     return real

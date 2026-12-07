@@ -38,12 +38,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+if sys.platform == "win32":
+    sandbox.not_run("the consent adapters and the stand-in tools are POSIX shell scripts (omarchy), which Windows does not run")
 
 REPO = sandbox.FORGE
 TOY = sandbox.mkdtemp("consent-doctor-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "FORGE_CONSENT"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -314,8 +316,13 @@ check("and with the smoke test back it is a FAIL", r.level == "FAIL", r)
 world(consent=True)
 try:
     out = cli.integrations_row()
-    got = [x for x in out if "consent is on" in x.detail]
-    check("integrations row with consent on: a PASS line for consent, no KeyError", len(got) == 1 and got[0].level == "PASS", out)
+    if sys.platform == "linux":
+        got = [x for x in out if "consent is on" in x.detail]
+        check("integrations row with consent on: a PASS line for consent, no KeyError", len(got) == 1 and got[0].level == "PASS", out)
+    else:
+        got = [x for x in out if "consent is Linux-only" in x.detail]
+        check("integrations row with consent on: Linux-only SKIP on %s, no KeyError" % sys.platform,
+              len(got) == 1 and got[0].level == "SKIP" and got[0].detail.startswith(cli.NOT_ARMED), out)
 except KeyError as e:
     check("integrations row with consent on: a PASS line for consent, no KeyError", False, "KeyError %s" % e)
 finally:

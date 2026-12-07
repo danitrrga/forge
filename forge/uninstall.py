@@ -7,7 +7,8 @@ it, and a settings.local.json or ~/.codex/hooks.json left as {} is deleted, neve
 ~/.claude/settings.json); one edited since is the user's, stays, and is named on a '  ! ' line. No value is
 restored: a key forge set falls back to Claude Code's default. The rest is forge's by construction and needs
 no claim: the links in ~/.claude/skills and $CODEX_HOME/skills that resolve into <forge>/skills/ (never their
-target), a project's .agents/skills links (skills._agents_link), the guard entries of a settings.local.json
+target), a project's .agents/skills links (skills.is_forge_agents_link: both own-skill links and extras into
+<forge>/skills/), the guard entries of a settings.local.json
 (skills._runs_forge_guard), the copy of AGENT-SYSTEM.md and the pointer block sync_system_doc.py writes,
 ~/.cache/forge/, this checkout's SessionStart row when the record does not hold it, and last the state
 directory, the record with it.
@@ -31,26 +32,51 @@ import json
 import os
 import shutil
 
-from forge import gitblock, hooks, lib, mcp, owned, skills, system_doc
+from forge import adapters, gitblock, hooks, lib, mcp, owned, skills, sysutil, system_doc
 
 USER_SETTINGS = os.path.join(lib.HOME, ".claude", "settings.json")
 CLAUDE_JSON = os.path.join(lib.HOME, ".claude.json")
 CODEX_HOOKS = os.path.join(lib.CODEX_HOME, "hooks.json")
 HINDSIGHT = os.path.join(lib.HOME, ".hindsight", "coding-agent.json")
 CACHE = os.path.join(lib.HOME, ".cache", "forge")
-SKILL_DIRS = {"claude": os.path.join(lib.HOME, ".claude", "skills"), "codex": os.path.join(lib.CODEX_HOME, "skills")}
+# Each harness's user-scope skill folder (forge/adapters/), off or on: an uninstall takes forge's links out of every one.
+SKILL_DIRS = adapters.skill_dirs(only_active=False)
 SLP = os.path.join(".claude", "settings.local.json")
+# Antigravity's JSON files that forge writes whole: left as {} by an uninstall they go, never its antigravity-cli/settings.json.
+AGY_EMPTY_FILES = tuple(os.path.join(lib.HOME, ".gemini", "config", n) for n in ("skills.json", "hooks.json", "plugins.json"))
+AGY_MCP_TAIL = os.sep + os.path.join(".agents", "mcp_config.json")
 
 
 def _inside(p, d):
-    return p == d or p.startswith(d + os.sep)
+    return sysutil.is_inside(p, d)
 
 
-def _session_start(cmd):
-    """Whether hook command `cmd` runs this checkout's `forge session-start`, with whatever else it says
-    (lib.SESSION_START, the rule lib.installed_root reads too)."""
-    m = lib.SESSION_START.search(cmd) if isinstance(cmd, str) else None
-    return bool(m) and os.path.realpath(m.group(1)) == os.path.realpath(lib.ROOT)
+def _is_link_or_junction(p):
+    """A symlink or, on Windows, an NTFS directory junction (os.path.islink is False for one)."""
+    return os.path.islink(p) or getattr(os.path, "isjunction", lambda q: False)(p)
+
+
+def _clean_path(pp, *rel):
+    """Whether `pp`/rel... is reached through no link or junction (not at any step below pp) and its real path lies inside pp's:
+    only then may uninstall list or remove what is under it, since a link would send it outside the project."""
+    p = pp
+    for part in rel:
+        p = os.path.join(p, part)
+        if _is_link_or_junction(p):
+            return False
+    try:
+        return sysutil.is_inside(os.path.realpath(p), os.path.realpath(pp))
+    except ValueError:
+        return False
+
+
+def _session_start(entry):
+    """Whether hook entry `entry` (or a claim's identity, a string) runs this checkout's `forge session-start`, with whatever else
+    it says, as a shell line or an exec form (lib.session_start_roots, the rule lib.installed_root reads too)."""
+    if isinstance(entry, str):
+        entry = lib.hook_fields(entry)
+    return (lib.hook_line(entry) is not None
+            and any(r and sysutil.same(r, lib.ROOT) for r in lib.session_start_roots(entry["command"], entry.get("args"))))
 
 
 def _session_row():
@@ -98,6 +124,7 @@ class Run:
 
     def __init__(self, apply):
         self.apply, self.files, self.failed, self.changes = apply, {}, False, []
+        self.state_after_lock = False  # Windows: the state folder and its lock go once the lock is let go
 
     def say(self, line):
         print(line, flush=True)
@@ -153,7 +180,8 @@ class Run:
             if f["kind"] != "delete" and (f["doc"] is None or (lib.dumps(f["doc"]) if f["kind"] == "json" else f["doc"]) == f["was"]):
                 continue  # not changed by this run
             # Left empty by this run: a settings.local.json or ~/.codex/hooks.json at {}, a text file with nothing in it.
-            emptied = (f["doc"] == {} and (path.endswith(os.sep + SLP) or path == CODEX_HOOKS) if f["kind"] == "json"
+            emptied = (f["doc"] == {} and (path.endswith(os.sep + SLP) or path == CODEX_HOOKS or path in AGY_EMPTY_FILES
+                                           or path.endswith(AGY_MCP_TAIL)) if f["kind"] == "json"
                        else f["kind"] == "text" and not f["doc"].strip())
             if f["kind"] == "delete" or (emptied and not os.path.islink(path)):  # an emptied link is written through
                 if os.path.lexists(path):
@@ -221,7 +249,7 @@ class Scope:
             if owned.is_block(c):
                 # An ignore block: the owner's, in the project's own .gitignore or in the .git/info/exclude of the repository
                 # the project sits in (a file shared with its other projects, whose own blocks stay).
-                repo = os.path.dirname(os.path.dirname(os.path.dirname(file)))
+                repo = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(file))))  # like self.real: git prints a Windows path with `/`
                 return c["owner"] in self.owners and (self.under(file) or (
                     os.path.basename(file) == "exclude" and any(_inside(p, repo) for p in self.real)))
             return self.under(file) or (file == CLAUDE_JSON and c.get("part") in self.keys)
@@ -274,7 +302,7 @@ def _take_out(run, file, c):
     elif kind == "hook":
         doc = run.json(file)
         event, matcher, cmd = owned.hook_site(at)
-        _drop_entries(doc, event, lambda g, h: h.get("command") == cmd and (matcher is owned.ANY or g.get("matcher") == matcher)
+        _drop_entries(doc, event, lambda g, h: lib.hook_line(h) == cmd and (matcher is owned.ANY or g.get("matcher") == matcher)
                       and owned.removable(c, h))
     else:
         doc = run.json(file)
@@ -314,6 +342,22 @@ def _claims(run, chosen):
     return handled
 
 
+def _agents_links(run, pp, forge_skills):
+    """Queue the forge-owned links of <pp>/.agents/skills not already queued, never through a link or junction at .agents or
+    .agents/skills (a link there leads outside the project, and what is listed there is not the project's). Returns how many."""
+    d = os.path.join(pp, ".agents", "skills")
+    if not os.path.isdir(d) or not _clean_path(pp, ".agents", "skills"):
+        return 0
+    links = [os.path.join(d, x) for x in sorted(os.listdir(d))
+             if os.path.join(d, x) not in run.files
+             and skills.is_forge_agents_link(os.path.join(d, x), x, forge_skills)]
+    for p in links:
+        run.delete(p)
+    if links:
+        run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
+    return len(links)
+
+
 def _by_construction(run, scope):
     """What forge made that needs no claim, in scope. Returns how many items it found."""
     n = 0
@@ -328,16 +372,15 @@ def _by_construction(run, scope):
         if links:
             run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
         n += len(links)
+    for a in adapters.registry():  # each harness's own by-construction items (a project's .agents/skills links are Codex's)
+        n += a.uninstall(run, scope)
+    # Widen .agents/skills cleanup to cover skill_keep extras (links into forge's skills/) and any
+    # forge-owned .agents/skills links not already queued by an adapter, leaving unowned real
+    # directories/files and foreign symlinks untouched.
+    if scope.has("whole", "codex", "project") or (scope.integration == "agy" and not lib.on("codex")):
+        for pp in scope.ppaths:
+            n += _agents_links(run, pp, forge_skills)
     for pp in scope.ppaths:
-        if scope.has("whole", "codex", "project"):
-            d = os.path.join(pp, ".agents", "skills")
-            links = [x for x in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
-                     if os.path.islink(os.path.join(d, x)) and os.readlink(os.path.join(d, x)) == skills._agents_link(x)]
-            for x in links:
-                run.delete(os.path.join(d, x))
-            if links:
-                run.say("   %s -> %s %d link(s)" % (lib.short(d), run.verb("remove"), len(links)))
-            n += len(links)
         if not scope.has("whole", "project"):
             continue
         n += _project_files(run, pp)
@@ -357,19 +400,22 @@ def _project_files(run, pp):
     """A project's guard entries, its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found."""
     n = 0
     slp = os.path.join(pp, SLP)
+    claude_ok = _clean_path(pp, ".claude")
+    if not claude_ok and os.path.lexists(os.path.join(pp, ".claude")):
+        run.say("  ! %s is a link or leads outside the project, left alone: nothing under it is read or removed" % lib.short(os.path.join(pp, ".claude")))
     try:
-        doc = run.json(slp)
+        doc = run.json(slp) if claude_ok else None
     except lib.Unreadable as e:
         run.fail("%s could not be read (%s): its guard entries are left in place" % (lib.short(slp), e.reason))
         doc = None
     if doc is not None:
         scripts = [row[0] for row in skills.GUARDS]
-        k = _drop_hooks(doc, lambda g, h: any(skills._runs_forge_guard(h.get("command"), s) for s in scripts))
+        k = _drop_hooks(doc, lambda g, h: any(skills._runs_forge_guard(lib.hook_line(h), s) for s in scripts))
         if k:
             run.say("   %s -> %s %d guard entry(ies)" % (lib.short(slp), run.verb("remove"), k))
         n += k
     copy = os.path.join(pp, ".claude", "AGENT-SYSTEM.md")
-    if os.path.lexists(copy):
+    if claude_ok and os.path.lexists(copy):
         n += 1
         try:
             text = _read(system_doc.CANON)
@@ -382,22 +428,24 @@ def _project_files(run, pp):
                 run.say("   %s -> %s" % (lib.short(copy), run.verb("remove")))
             else:
                 run.say("  ! %s is not the copy forge writes, left in place" % lib.short(copy))
-    md = os.path.join(pp, "CLAUDE.md")
-    try:
-        text = None if os.path.islink(md) else run.text(md)
-    except lib.Unreadable:
-        text = None
-    if text is not None and system_doc.has_marker(text):
-        n += 1
-        if system_doc.marker_error(text):  # forge writes exactly one pair
-            run.say("  ! %s: the markers are not one BEGIN then one END, left in place" % lib.short(md))
-        else:
-            b, e = system_doc.block_span(text)[:2]
-            head, tail = text[:b].rstrip("\n"), text[e:].lstrip("\n")
-            new = head + ("\n\n" if head and tail else "\n" if head else "") + tail
-            run.set_text(md, new)
-            run.say("   %s -> %s the pointer block%s" % (lib.short(md), run.verb("remove"),
-                                                       "; the file is left empty and goes" if not new.strip() else ""))
+    for fname in ("AGENTS.md", "CLAUDE.md"):
+        md = os.path.join(pp, fname)
+        try:
+            text = None if _is_link_or_junction(md) or not _clean_path(pp, fname) else run.text(md)
+        except lib.Unreadable:
+            text = None
+        if text is not None and system_doc.has_marker(text):
+            n += 1
+            if system_doc.marker_error(text):  # forge writes exactly one pair
+                run.say("  ! %s: the markers are not one BEGIN then one END, left in place" % lib.short(md))
+            else:
+                b, e = system_doc.block_span(text)[:2]
+                nl = "\r\n" if "\r\n" in text else "\n"  # the file's own line end, so a CRLF file stays CRLF throughout
+                head, tail = text[:b].rstrip("\r\n"), text[e:].lstrip("\r\n")
+                new = head + (nl * 2 if head and tail else nl if head else "") + tail
+                run.set_text(md, new)
+                run.say("   %s -> %s the pointer block%s" % (lib.short(md), run.verb("remove"),
+                                                           "; the file is left empty and goes" if not new.strip() else ""))
     return n
 
 
@@ -437,10 +485,10 @@ def _last(run, scope, deferred):
             run.fail("%s could not be read (%s): forge's SessionStart row is left in place" % (lib.short(USER_SETTINGS), e.reason))
         return 0
     row = _session_row()
-    k = 0 if deferred or doc is None or row is None else _drop_hooks(doc, lambda g, h: h.get("command") == row)
+    k = 0 if deferred or doc is None or row is None else _drop_hooks(doc, lambda g, h: lib.hook_line(h) == row)
     if k:
         run.say("   %s -> %s forge's SessionStart row" % (lib.short(USER_SETTINGS), run.verb("remove")))
-    if doc is not None and any(_session_start(h.get("command")) for *_, h in lib.hook_entries(doc)[0]):
+    if doc is not None and any(_session_start(h) for *_, h in lib.hook_entries(doc)[0]):
         run.say("  ! %s: a SessionStart row that runs forge's session-start was edited, left in place" % lib.short(USER_SETTINGS))
     run.commit()
     return 1 if k else 0
@@ -482,7 +530,16 @@ def main(a):
         if stop:
             print("\n".join(stop))
             return 1
-        return _uninstall(run, scope, claims, had_state)
+        rc = _uninstall(run, scope, claims, had_state)
+    if run.state_after_lock:
+        try:
+            os.remove(lib.LOCK)
+            os.rmdir(lib.STATE)
+        except OSError as e:
+            print("  ! %s could not be removed (%s)" % (lib.short(lib.STATE), e), flush=True)
+            return 1
+        lib.record("rmtree", lib.STATE)
+    return rc
 
 
 def _uninstall(run, scope, claims, had_state):
@@ -510,7 +567,16 @@ def _uninstall(run, scope, claims, had_state):
         run.say("== last ==")
         items += _last(run, scope, deferred) + had_state
     if scope.whole and not run.failed and os.path.isdir(lib.STATE):
-        run.delete(lib.STATE, tree=True)
+        if sysutil.WINDOWS and run.apply:
+            # Windows deletes no file a process holds open, and this run holds the lock in the folder: everything else goes
+            # now, the lock and the folder once the lock is let go (main).
+            for name in os.listdir(lib.STATE):
+                child = os.path.join(lib.STATE, name)
+                if child != lib.LOCK:
+                    run.delete(child, tree=os.path.isdir(child) and not os.path.islink(child))
+            run.state_after_lock = True
+        else:
+            run.delete(lib.STATE, tree=True)
         if had_state:  # else the run's own lock made it
             run.say("   %s -> %s" % (lib.short(lib.STATE), run.verb("remove")))
         run.commit()

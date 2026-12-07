@@ -3,17 +3,19 @@ helpers, a run's scope and the write guard, one lock, one result format."""
 import collections
 import contextlib
 import copy
-import fcntl
 import functools
 import importlib.util
 import json
 import os
-import pwd
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+
+from . import adapters, sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
@@ -24,10 +26,14 @@ PROJECTS = os.path.join(ROOT, "config", "projects")
 # wrote ~/.codex/hooks.json regardless, so the two could read and write different files.
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 SETTINGS = os.path.join(ROOT, "config", "forge.json")
-# The names `on()` accepts: what a stranger's forge may switch off (docs/portable-design.md section 5).
-# `consent` is the consent window (hooks/guard_tool_use.py --consent): absent counts as off, so adding it
-# leaves the generated output unchanged until config/forge.json turns it on.
-INTEGRATIONS = ("codex", "hindsight", "consent")
+# The names `on()` accepts: what a stranger's forge may switch off (docs/portable-design.md section 5): the optional harnesses of
+# the adapter registry (forge/adapters/), then the two that are not harnesses. `consent` is the consent window
+# (hooks/guard_tool_use.py --consent): absent counts as off, so adding it leaves the generated output unchanged until
+# config/forge.json turns it on.
+try:
+    INTEGRATIONS = adapters.integrations() + ("hindsight", "consent")
+except adapters.base.Refused as _e:
+    sys.exit("! %s -- fix or remove the adapter file" % _e)
 
 
 @functools.lru_cache(maxsize=None)
@@ -474,14 +480,34 @@ def record(what, path):
 
 
 def chmod(path, mode):
-    """os.chmod, recorded."""
-    os.chmod(path, mode)
+    """os.chmod, recorded. On Windows, where os.chmod sets only the read-only bit, 0600 is sysutil.make_private (a protected ACL for
+    the user alone)."""
+    if sysutil.WINDOWS and mode == 0o600:
+        sysutil.make_private(path)
+    else:
+        os.chmod(path, mode)
     record("chmod", path)
 
 
+def mode_is(path, mode):
+    """Whether `path` (followed) has `mode`. On Windows the one mode forge sets is 0600, read as sysutil.is_private; any other
+    mode is not one the system keeps, so it always holds."""
+    if sysutil.WINDOWS:
+        return mode != 0o600 or sysutil.is_private(os.path.realpath(path))
+    return (os.stat(path).st_mode & 0o777) == mode
+
+
+def readable_by_others(path):
+    """Whether someone other than the user can read the file `path`: group or others bits on POSIX, any ACE for another
+    account on Windows."""
+    if sysutil.WINDOWS:
+        return not sysutil.is_private(path)
+    return bool(os.stat(path).st_mode & 0o077)
+
+
 def symlink(target, link):
-    """os.symlink, recorded. A link that must never be briefly absent is replace_symlink's."""
-    os.symlink(target, link)
+    """sysutil.symlink, recorded. A link that must never be briefly absent is replace_symlink's."""
+    sysutil.symlink(target, link)
     record("link", os.path.abspath(link))
 
 
@@ -506,17 +532,31 @@ def _create(path, mode):
     left a secret-bearing temp file 644 in between. Any leftover at the name is removed first;
     O_EXCL never writes through a link planted there."""
     _remove(path)
-    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else mode)
+    if sysutil.WINDOWS and mode == 0o600:
+        return sysutil.create_private(path)
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666 if mode is None else mode)
+
+
+def _replace(src, dst, retries=5, backoff=0.05):
+    """os.replace. On Windows a rename onto a file another process has open (a racing writer reading it) is refused with
+    PermissionError for that moment, so it is tried again after a growing pause, as sysutil.write_atomic does."""
+    for n in range(retries if sysutil.WINDOWS else 1):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if not sysutil.WINDOWS or n == retries - 1:
+                raise
+            time.sleep(backoff * (2 ** n))
 
 
 def _put(tmp, text, mode, fsync, check):
     """`text` into a new `tmp` with `mode`, synced to disk when `fsync`, then shown to `check`."""
-    with open(_create(tmp, mode), "w", encoding="utf-8") as fh:
+    with open(_create(tmp, mode), "w", encoding="utf-8", newline="") as fh:  # newline="": LF stays LF on Windows
         fh.write(text)
         if fsync:
             fh.flush()
             os.fsync(fh.fileno())
-    if mode is not None:
+    if mode is not None and not sysutil.WINDOWS:
         os.chmod(tmp, mode)
     if check is not None:
         check(tmp)
@@ -564,14 +604,15 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     path = os.path.realpath(path)
     if mode == "keep":
         try:
-            mode = os.stat(path).st_mode & 0o777
+            mode = (0o600 if sysutil.is_private(path) else None) if sysutil.WINDOWS else os.stat(path).st_mode & 0o777
         except FileNotFoundError:
             mode = 0o600
     bak = path + ".bak"
     # A .bak that is itself a link is never copied to, chmodded or written through: its target is
     # someone else's file, and os.chmod follows links.
     bak_ours = backup and not os.path.islink(bak)
-    if mode is not None and bak_ours and os.path.exists(bak) and os.stat(bak).st_mode & 0o777 & ~mode:
+    if mode is not None and bak_ours and os.path.exists(bak) and (
+            (mode == 0o600 and readable_by_others(bak)) if sysutil.WINDOWS else os.stat(bak).st_mode & 0o777 & ~mode):
         # A .bak made before its file was written with a mode (~/.hindsight/coding-agent.json.bak
         # was 644, holding the bearer). Checked before the unchanged-content return:
         # so was every project's .codex/config.toml.bak was 644 beside a current file.
@@ -585,7 +626,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     # rewritten to it, and CRLF text was rewritten on every run (attack round 3).
     if holds(path, text):
         try:
-            if mode is None or (os.stat(path).st_mode & 0o777) == mode:
+            if mode is None or mode_is(path, mode):
                 return
         except OSError:
             pass
@@ -596,7 +637,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
         try:
             with open(path, "rb") as src, open(_create(bak, mode), "wb") as dst:
                 shutil.copyfileobj(src, dst)
-            if mode is not None:
+            if mode is not None and not sysutil.WINDOWS:
                 os.chmod(bak, mode)
             record("wrote", bak)
             from forge import owned  # lazily: owned imports lib
@@ -612,7 +653,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     try:
         _put(temps[0], text, mode, fsync, check)
         try:
-            os.replace(temps[0], path)
+            _replace(temps[0], path)
         except OSError:
             # WR-06: os.replace failed (e.g. cross-device / Windows sharing). NEVER re-open the live
             # file with "w" -- a crash mid-write truncates it and silently unwires whatever it
@@ -623,7 +664,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
                 temps.append("%s.tmp%d.%d" % (path, n, os.getpid()))
                 try:
                     _put(temps[-1], text, mode, fsync, None)
-                    os.replace(temps[-1], path)  # atomic
+                    _replace(temps[-1], path)  # atomic
                     break
                 except OSError as e:
                     last_err = e
@@ -634,7 +675,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     finally:
         for t in temps:  # the one renamed into place is already gone; the others are ours (pid)
             _remove(t)
-    if fsync:
+    if fsync and not sysutil.WINDOWS:  # Windows opens no directory for fsync (PermissionError); NTFS journals the rename itself
         dfd = os.open(os.path.dirname(path), os.O_RDONLY)
         try:
             os.fsync(dfd)
@@ -661,9 +702,17 @@ def replace_symlink(target, link):
     never replaced: os.replace refuses it."""
     tmp = "%s.tmp.%d" % (link, os.getpid())
     _remove(tmp)
-    os.symlink(target, tmp)
+    sysutil.symlink(target, tmp)
     try:
-        os.replace(tmp, link)
+        try:
+            os.replace(tmp, link)
+        except PermissionError:
+            # Windows renames nothing onto an existing directory link ("Access is denied"): there the old link goes first, so
+            # it is absent for that moment. A real directory still refuses, as above.
+            if not (sysutil.WINDOWS and os.path.islink(link)):
+                raise
+            os.unlink(link)
+            os.replace(tmp, link)
     except BaseException:
         _remove(tmp)
         raise
@@ -790,7 +839,8 @@ def exclude_site(ppath, entry):
     prefix = _git_out(ppath, "rev-parse", "--show-prefix")
     if not common or prefix is None:
         return None
-    return os.path.join(common, "info", "exclude"), "/" + prefix + entry
+    # normpath: git prints a Windows path with `/`, and the file is claimed (owned.json) under the one spelling the OS uses
+    return os.path.normpath(os.path.join(common, "info", "exclude")), "/" + prefix + entry
 
 
 def _exclude_entry(apply, ppath, entry):
@@ -894,7 +944,7 @@ def resolve_project(path):
     best = None
     for name, prof in projects().items():
         pp = os.path.realpath(prof.get("project_path") or "/nonexistent")
-        if (path == pp or path.startswith(pp + os.sep)) and (best is None or len(pp) > len(best[1])):
+        if sysutil.is_inside(path, pp) and (best is None or len(pp) > len(best[1])):
             best = (name, pp)
     if best is None:
         return None
@@ -903,9 +953,107 @@ def resolve_project(path):
     return best[0]
 
 
-# A hook command that runs some checkout's `forge session-start`; group 1 is that checkout. The end
-# matters: `forge session-start-audit` is another command. installed_root and uninstall share it.
-SESSION_START = re.compile(r"(\S+)/bin/forge session-start(?:\s|$)")
+# A hook forge writes has one identity (hook_line), a string: the shell line itself on Linux and macOS, and on Windows the exec
+# form's program and arguments as a JSON list (`["C:/.../python.exe", "C:/my forge/bin/forge", "session-start"]`), whose parts
+# hook_fields writes as `command` and `args`. A JSON list keeps each argument's bounds, so `["a b", "c"]` and `["a", "b c"]` are two
+# hooks, and an exec form is never the shell line that names the same words. Claude Code runs an exec form without a shell, so a
+# path with a space needs no quote, and an unquoted shell line it cannot start lets the call through (docs/harness-facts.md). Every
+# place that finds forge's own hooks (installed_root, uninstall, owned.hooks_with, hooks.reconcile, the project guards, doctor's
+# guard rows) compares hook_line(entry) with that identity; a marker is searched in hook_text(entry).
+
+
+def hook_command(program, *args, shell_tail="", windows=None):
+    """The identity of the hook that runs `program` with `args`. Not on Windows: the shell line `program args... shell_tail`, each
+    word quoted for the shell where it needs it (shlex.quote: a path with a space or a quote), as forge always wrote it otherwise. On
+    Windows (`windows` None is this host) the exec form: `python3` is the interpreter running forge (sysutil.interpreter), any other
+    program the one an absolute PATH folder holds (sysutil.program: never the current directory, which `shutil.which` searches first
+    on Windows), every part with forward slashes, `shell_tail` (a shell's fallback) dropped. FileNotFoundError when no such program
+    exists: a bare name would be resolved by Windows against the current directory."""
+    windows = sysutil.WINDOWS if windows is None else windows
+    if not windows:
+        return " ".join(shlex.quote("%s" % a) for a in (program,) + args) + (" " + shell_tail if shell_tail else "")
+    prog = sysutil.interpreter() if program == "python3" else sysutil.program(program)
+    return json.dumps([("%s" % a).replace("\\", "/") for a in (prog,) + args], ensure_ascii=False)
+
+
+def hook_parts(command):
+    """The exec form's parts of the identity `command` ([program, args...]), or None for a shell line."""
+    if not (isinstance(command, str) and command.startswith('["')):
+        return None
+    try:
+        parts = json.loads(command)
+    except ValueError:
+        return None
+    return parts if isinstance(parts, list) and parts and all(isinstance(p, str) for p in parts) else None
+
+
+def hook_fields(command):
+    """The fields of a hook entry for the identity `command`: `command` and `args` for an exec form, else `command` alone."""
+    parts = hook_parts(command)
+    return {"command": parts[0], "args": parts[1:]} if parts else {"command": command}
+
+
+def hook_argv(command):
+    """How to start the hook `command` from Python: (the exec form's parts, False), or (the shell line, True)."""
+    parts = hook_parts(command)
+    return (parts, False) if parts else (command, True)
+
+
+def hook_line(entry):
+    """A hook entry's identity: its `command` alone when it has no `args`, else [command, *args] as JSON (a non-list `args` as one
+    element, so a malformed entry is never taken for another). None for an entry that is not an object with a string command."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+        return None
+    args = entry.get("args")
+    if args is None or args == []:
+        return entry["command"]
+    return json.dumps([entry["command"]] + (args if isinstance(args, list) else [args]), ensure_ascii=False, default=str)
+
+
+def hook_text(entry):
+    """An entry's words, joined by spaces, to search a marker in (never to compare): its command and its string args."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+        return ""
+    args = entry.get("args")
+    return " ".join([entry["command"]] + [a for a in (args if isinstance(args, list) else []) if isinstance(a, str)])
+
+
+# The word of a hook command that is some checkout's bin/forge, in either separator.
+_FORGE_BIN = re.compile(r"[/\\]bin[/\\]forge$")
+
+
+def session_start_roots(command, args=None, windows=None):
+    """The checkouts a hook runs as `<checkout>/bin/forge session-start`, or [] for any other command (`session-start-audit` is
+    another). `command` is a shell command line, or with `args` (a list) the exec form's program. A shell line is split as its
+    system quotes (shlex on POSIX; on Windows backslashes are a path's, and quotes are taken off), and since a path that holds a
+    space may come unquoted (hooks.py renders ROOT as it is), each spelling the words allow is returned, longest first: the caller
+    keeps the one whose bin/forge exists. installed_root and uninstall share it. `windows` None is this host."""
+    windows = sysutil.WINDOWS if windows is None else windows
+    if isinstance(args, list):
+        words = [command] + [a for a in args if isinstance(a, str)]
+    else:
+        try:
+            words = shlex.split(command, posix=not windows)
+        except ValueError:
+            words = command.split()
+        if windows:
+            words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
+    out = []
+    for i in range(1, len(words)):
+        if words[i] == "session-start" and _FORGE_BIN.search(words[i - 1]):
+            out += [_FORGE_BIN.sub("", " ".join(words[j:i])) for j in range(i - 1, -1, -1)]
+    return out
+
+
+def _hook_commands(x):
+    """(command, args) of every hook entry under `x`, whatever shape the hooks are in; a bare string is a command."""
+    if isinstance(x, dict):
+        if isinstance(x.get("command"), str):
+            return [(x["command"], x.get("args"))]
+        x = list(x.values())
+    if isinstance(x, list):
+        return [c for v in x for c in _hook_commands(v)]
+    return [(x, None)] if isinstance(x, str) else []
 
 
 def installed_root(home=None):
@@ -933,12 +1081,12 @@ def installed_root(home=None):
     if doc is None:
         return None
 
-    def strings(x):  # every string under x, whatever shape the hooks are in
-        x = list(x.values()) if isinstance(x, dict) else x
-        return [s for v in x for s in strings(v)] if isinstance(x, list) else [x] if isinstance(x, str) else []
-    roots = {os.path.realpath(m.group(1)) for m in (SESSION_START.search(s)
-                                                     for s in strings(doc.get("hooks"))) if m}
-    roots = sorted(r for r in roots if os.path.isfile(os.path.join(r, "bin", "forge")))
+    roots = set()
+    for command, args in _hook_commands(doc.get("hooks")):
+        here = [r for r in session_start_roots(command, args) if r and os.path.isfile(os.path.join(r, "bin", "forge"))]
+        if here:
+            roots.add(os.path.realpath(here[0]))
+    roots = sorted(roots)
     if len(roots) > 1:
         raise ValueError("%s runs two checkouts: %s" % (settings, ", ".join(roots)))
     return roots[0] if roots else None
@@ -976,12 +1124,13 @@ def may_write():
     # (Under `unshare -r` the uid is 0, so the real HOME counts as a toy one there too.)
     # A uid with no passwd entry (a container, an unmapped namespace) has no real HOME to compare
     # with, so whether HOME is a toy one is unknown: refused, never the KeyError it raised before.
-    try:
-        real_home = pwd.getpwuid(os.getuid()).pw_dir
-    except KeyError:
-        return False, ("forge: uid %d has no passwd entry, so whether HOME (%s) is a sandbox is unknown "
-                       "-- nothing written" % (os.getuid(), HOME))
-    if os.path.realpath(HOME) != os.path.realpath(real_home):
+    real_home = sysutil.real_home()
+    if real_home is None:
+        return False, ("forge: this account has no home on record, so whether HOME (%s) is a sandbox is unknown "
+                       "-- nothing written" % HOME)
+    # The account's own profile (real_home() reads it from the system, never from USERPROFILE) is written on Windows as elsewhere:
+    # the Claude adapter renders it in a form Windows runs (exec-form hooks, //c/ deny rules, docs/harness-facts.md).
+    if sysutil.canonical(os.path.realpath(HOME)) != sysutil.canonical(os.path.realpath(real_home)):
         world_dir = os.path.dirname(os.path.realpath(ROOT))
         try:
             real_installed = installed_root(real_home)
@@ -996,17 +1145,22 @@ def may_write():
         except (OSError, ValueError) as e:
             return False, ("forge: HOME is a sandbox (%s) and cannot tell which checkout %s runs: %s "
                            "-- nothing written" % (HOME, real_home, e))
-        if real_installed:
-            try:
-                common = os.path.commonpath((real_installed, world_dir))
-            except ValueError:
-                common = None
-            if common in (world_dir, real_installed):
-                return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
-                               "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
-        world = world_dir + os.sep
+        # Every comparison through sysutil: case-blind on Windows and macOS, whole components, False across drives.
+        if real_installed and (sysutil.is_inside(real_installed, world_dir) or sysutil.is_inside(world_dir, real_installed)):
+            return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
+                           "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
+        if sysutil.is_inside(real_home, world_dir):
+            return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds this account's home (%s) -- nothing written"
+                           % (HOME, world_dir, real_home))
+        if sysutil.WINDOWS and not sysutil.is_inside(HOME, world_dir):
+            # A toy HOME on Windows lies in its world: a toy USERPROFILE elsewhere could name folders of the real profile
+            # (C:\\Users\\<account>\\AppData\\...), which a toy run must never write.
+            return False, ("forge: HOME is a sandbox (%s) outside its world (%s) -- nothing written on Windows"
+                           % (HOME, world_dir))
+        # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
         out = [n for n, p in projects().items()
-               if p.get("project_path") and not os.path.realpath(p["project_path"]).startswith(world)]
+               if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world_dir)
+                                             or not sysutil.is_inside(p["project_path"], world_dir))]
         if out:
             return False, ("forge: HOME is a sandbox (%s) but projects point outside it (%s) -- nothing written"
                            % (HOME, ", ".join(out[:3])))
@@ -1016,9 +1170,25 @@ def may_write():
         inside = (os.path.realpath(HOME), world_dir)
         for var in WRITE_ENV:
             val = os.environ.get(var)
-            if val and not any(os.path.commonpath((os.path.realpath(val), d)) == d for d in inside):
+            if val and not any(sysutil.is_inside(val, d) for d in inside):
                 return False, ("forge: HOME is a sandbox (%s) but %s points outside it (%s) -- nothing written"
                                % (HOME, var, val))
+    else:
+        # The account's own profile. No install is recorded yet, so the checkout that runs is the first one: a copy in the system
+        # temp directory (a clone made to review, a scratch checkout) is not a place to install from, and its hooks would point
+        # into a folder the system clears.
+        # A HOME that itself lies in the temp directory is a throwaway profile (a test's), not the account's.
+        temp = {os.path.realpath(d) for d in (tempfile.gettempdir(), "/tmp")}
+        if (installed is None and any(sysutil.is_inside(ROOT, d) for d in temp)
+                and not any(sysutil.is_inside(HOME, d) for d in temp)):
+            return False, ("forge: %s lies in the temp directory and no checkout is installed on this machine -- nothing written; "
+                           "install from your main checkout" % ROOT)
+        # Every hook on Windows is pinned to the Python that wrote it (sysutil.interpreter), and a virtualenv's is deleted with it.
+        if sysutil.WINDOWS and sys.prefix != sys.base_prefix:
+            return False, ("forge: this Python (%s) is a virtualenv's and every hook would be pinned to it, so deleting the "
+                           "virtualenv would leave every hook unable to start and every call unguarded -- nothing written; run "
+                           "forge with the Python you keep, not the virtualenv's (for instance `py -3 bin/forge ...`)"
+                           % sys.executable)
     return True, ""
 
 
@@ -1134,33 +1304,18 @@ def lock(timeout=60):
     """One sync at a time on this machine, whichever checkout or session starts it. Claude Code
     runs a hook group's commands in parallel, which is how two generators came to race on the
     same files (the PID-suffixed temp files in write_text are the scar)."""
-    os.makedirs(STATE, exist_ok=True)
-    with open(LOCK, "a") as f:
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise TimeoutError("another forge sync still holds %s after %ds" % (LOCK, timeout))
-                time.sleep(0.2)
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(sysutil.lock(LOCK, timeout))
+        except TimeoutError:
+            raise TimeoutError("another forge sync still holds %s after %ds" % (LOCK, timeout)) from None
         yield
 
 
-def low_argv(argv):
-    """`argv` behind `ionice -c3` and `nice -n 19` (each only where the program exists): the command line of a heavy child that must not
-    take the machine from a foreground tool (forge test; a voice detector once went from 0.3 s to 50+ s under it).
-    The priority is inherited by the child's own children. It is set by the `nice` and `ionice` programs, not by a
-    `preexec_fn`: `forge test --jobs N` starts these children from threads, and Python's docs say a preexec_fn can
-    deadlock the child when threads exist. (`nice -n 19` adds 19 to the parent's value, which the kernel caps at 19.)
-    Both programs exec the command, so the process that was started is the command: its pid, its process group and its exit code."""
-    ionice, nice = shutil.which("ionice"), shutil.which("nice")
-    return ([ionice, "-c3"] if ionice else []) + ([nice, "-n", "19"] if nice else []) + list(argv)
-
-
 def run_low(argv, **kw):
-    """subprocess.run(argv, **kw) at the lowest CPU priority (low_argv)."""
+    """subprocess.run(argv, **kw) at the lowest CPU priority (testgroup.low_argv, whose home is the runner; imported here, not at the
+    top, so a toy root holding lib.py and sysutil.py alone still imports)."""
+    from .testgroup import low_argv
     return subprocess.run(low_argv(argv), **kw)
 
 

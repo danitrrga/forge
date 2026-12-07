@@ -48,11 +48,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
+CAN_LINK = sandbox._sysutil().can_symlink()  # the sync that builds each world links skills (Windows: Developer Mode)
 
 TOP = sandbox.mkdtemp("uninstall-test-")
-os.environ["HOME"] = os.path.join(TOP, "nohome")  # before the import: nothing here may see the real HOME
+sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
 sys.path.insert(0, sandbox.FORGE)
-from forge import owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
+from forge import lib, owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
 
 failures, n_checks = [], [0]
 USER_HOOK = "node /opt/toy/mine.js"
@@ -68,7 +69,7 @@ def check(label, ok, detail=""):
 
 
 def read(p):
-    with open(p, encoding="utf-8") as fh:
+    with open(p, encoding="utf-8", newline="") as fh:  # the bytes as they are: forge writes LF
         return fh.read()
 
 
@@ -79,23 +80,170 @@ def load(p):
 
 def write_json(p, doc):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as fh:
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:  # LF, as forge writes: Windows text mode would write CRLF
         json.dump(doc, fh, indent=2)
 
 
 def write(p, text):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as fh:
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
 
 
 def commands(doc):
-    """Every hook command in a settings document."""
+    """Every hook command identity (lib.hook_line) in a settings document."""
     out = []
     for groups in (doc.get("hooks") or {}).values():
         for g in groups:
-            out += [h.get("command") for h in g.get("hooks", [])]
+            out += [lib.hook_line(h) for h in g.get("hooks", [])]
     return out
+
+
+# --- Part 8 council round: the cases that need no symbolic link (Windows without Developer Mode runs these, then says NOT RUN for the
+# worlds below). They run in a child process inside a seeded toy checkout (forge/uninstall.py reads config/ at import, and lib.may_write
+# lets a toy checkout under a toy HOME write). A link at .agents, .agents/skills or .claude is an NTFS junction on Windows (no privilege
+# needed, and os.path.islink() is False for it) and a symlink elsewhere. Each was seen failing on 6f088c5; the lines are quoted.
+CHILD = r'''
+import json, os, sys
+root, work, can_link = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+sys.path.insert(0, root)
+from forge import lib, skills, system_doc, uninstall
+
+
+def check(label, ok, detail=""):
+    print("RESULT\t%d\t%s\t%s" % (bool(ok), label, str(detail).replace("\n", " ")[:1200]))
+
+
+def write(p, text):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+
+
+def load(p):
+    with open(p, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def link_dir(target, link):
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(os.path.abspath(target), link)
+    else:
+        os.symlink(target, link)
+
+
+def unlink_dir(link):
+    if sys.platform == "win32":
+        os.rmdir(link)  # a junction goes with rmdir, its target stays
+    else:
+        os.unlink(link)
+
+
+forge_skills = os.path.join(work, "fs", "skills")
+os.makedirs(forge_skills)
+real = skills.is_forge_agents_link
+skills.is_forge_agents_link = lambda link, name=None, fs=None: True  # every entry would be forge's, where links cannot be made
+# B2 / part 7 B1: <project>/.agents and <project>/.agents/skills as a link out of the project.
+# Red on 6f088c5: the loop listed the victim directory (the part 7 review: removed_count=1 on a symlinked .agents); here
+# "AttributeError: module 'forge.uninstall' has no attribute '_agents_links'" is the red of the extracted function.
+for what in ("agents", "agents-skills"):
+    pp, victim = os.path.join(work, "e-" + what, "proj"), os.path.join(work, "e-" + what, "victim")
+    write(os.path.join(victim, "skills" if what == "agents" else "", "x"), "mine\n")
+    os.makedirs(pp)
+    if what == "agents":
+        link_dir(victim, os.path.join(pp, ".agents"))
+    else:
+        os.makedirs(os.path.join(pp, ".agents"))
+        link_dir(victim, os.path.join(pp, ".agents", "skills"))
+    run = uninstall.Run(False)
+    n = uninstall._agents_links(run, pp, forge_skills)
+    check("%s as a link to another tree: nothing of it is queued" % what, n == 0 and not run.files, (n, sorted(run.files)))
+pp = os.path.join(work, "e-real", "proj")
+write(os.path.join(pp, ".agents", "skills", "x"), "mine\n")
+run = uninstall.Run(False)
+n = uninstall._agents_links(run, pp, forge_skills)
+check("a real .agents/skills is listed (control: the guard is not a blanket refusal)", n == 1 and len(run.files) == 1, (n, sorted(run.files)))
+skills.is_forge_agents_link = real
+
+# B2: <project>/.claude as a link: its copy of AGENT-SYSTEM.md is not read or removed.
+# Red on 6f088c5, Windows junction: "FAIL .claude as a link to another tree: nothing under it is queued -- (1, ['.../victim/AGENT-SYSTEM.md'])".
+canon = open(system_doc.CANON, encoding="utf-8", newline="").read()
+pp, victim = os.path.join(work, "e-claude", "proj"), os.path.join(work, "e-claude", "victim")
+write(os.path.join(victim, "AGENT-SYSTEM.md"), system_doc.BANNERS[0] + canon)
+os.makedirs(pp)
+link_dir(victim, os.path.join(pp, ".claude"))
+run = uninstall.Run(False)
+n = uninstall._project_files(run, pp)
+under = [p for p in run.files if os.sep + ".claude" in p]
+check(".claude as a link to another tree: nothing under it is queued", n == 0 and not under, (n, under))
+unlink_dir(os.path.join(pp, ".claude"))
+write(os.path.join(pp, ".claude", "AGENT-SYSTEM.md"), system_doc.BANNERS[0] + canon)
+run = uninstall.Run(False)
+n = uninstall._project_files(run, pp)
+check("the doc copy in a real .claude is queued (control)", n >= 1 and os.path.join(pp, ".claude", "AGENT-SYSTEM.md") in run.files, (n, sorted(run.files)))
+
+# NIT-2: the pointer block taken out of a CRLF file leaves CRLF throughout.
+# Red on 6f088c5: "FAIL CRLF AGENTS.md: the pointer block goes and CRLF stays throughout -- '# title\r\n\r\n\n\r\n\r\n# tail\r\n'".
+pp = os.path.join(work, "e-crlf", "proj")
+write(os.path.join(pp, "AGENTS.md"), "# title\r\n\r\n" + system_doc.BEGIN + "\nbody\n" + system_doc.END + "\r\n\r\n# tail\r\n")
+run = uninstall.Run(False)
+uninstall._project_files(run, pp)
+got = run.files.get(os.path.join(pp, "AGENTS.md"), {}).get("doc")
+check("CRLF AGENTS.md: the pointer block goes and CRLF stays throughout", got == "# title\r\n\r\n# tail\r\n", repr(got))
+
+# SF4 (part 7): `{}` left behind for agy.
+# Red on 6f088c5: "FAIL emptied agy json: the four forge wrote whole are gone ... -- {'skills.json': True, 'hooks.json': True, 'plugins.json': True, 'mcp_config.json': True, 'settings.json': True}".
+cfgdir = os.path.join(lib.HOME, ".gemini", "config")
+files = {n: os.path.join(cfgdir, n) for n in ("skills.json", "hooks.json", "plugins.json")}
+files["mcp_config.json"] = os.path.join(work, "projects", "app", ".agents", "mcp_config.json")
+files["settings.json"] = os.path.join(lib.HOME, ".gemini", "antigravity-cli", "settings.json")
+for f in files.values():
+    write(f, '{"a": 1}\n')
+run = uninstall.Run(True)
+for f in files.values():
+    run.json(f).clear()
+run.commit()
+left = {n: os.path.lexists(f) for n, f in files.items()}
+check("emptied agy json: the four forge wrote whole are gone, antigravity-cli/settings.json stays as {}",
+      not any(left[n] for n in ("skills.json", "hooks.json", "plugins.json", "mcp_config.json")) and left["settings.json"]
+      and load(files["settings.json"]) == {}, (left, run.failed))
+if can_link:
+    shared = os.path.join(work, "shared-skills.json")
+    write(shared, '{"a": 1}\n')
+    os.symlink(shared, files["skills.json"])
+    run = uninstall.Run(True)
+    run.json(files["skills.json"]).clear()
+    run.commit()
+    check("an emptied agy json that is a symlink is written through, never unlinked",
+          os.path.islink(files["skills.json"]) and load(shared) == {}, (os.path.lexists(files["skills.json"]), load(shared)))
+'''
+
+
+def standalone_cases():
+    w = os.path.join(TOP, "standalone")
+    root, home = os.path.join(w, "forge"), os.path.join(w, "home")
+    os.makedirs(home)
+    sandbox.copy_engine(root)
+    sandbox.seed(root)
+    r = subprocess.run([sys.executable, "-c", CHILD, root, os.path.join(w, "work"), "1" if CAN_LINK else "0"], cwd=root,
+                       env=sandbox.bare_env(home, os.path.join(w, "tmp")), capture_output=True, text=True, timeout=300)
+    rows = [l.split("\t", 3) for l in r.stdout.splitlines() if l.startswith("RESULT\t")]
+    check("the link-free cases ran (looked at %d)" % len(rows), len(rows) >= 7 and r.returncode == 0, (r.returncode, r.stderr[-800:]))
+    for _, ok, label, detail in rows:
+        check(label, ok == "1", detail)
+    if not CAN_LINK:
+        print("NOT RUN, NOT ARMED: an emptied agy json that is a symlink (no symbolic link here; Windows needs Developer Mode)")
+
+
+standalone_cases()
+if not CAN_LINK:
+    print("%d checks, %d failed (the part that needs no symbolic link)" % (n_checks[0], len(failures)))
+    sandbox.cleanup(bool(failures))
+    if failures:
+        sys.exit(1)
+    sandbox.not_run("this system refuses symbolic links, so the worlds below, which sync with links, did not run "
+                    "(Windows: turn on Developer Mode in Settings > System > For developers)")
 
 
 class World:
@@ -129,7 +277,7 @@ class World:
         sandbox.git(self.root, "commit", "-q", "-m", "world")
         write(os.path.join(self.app, ".claude", "skills", "x", "SKILL.md"), "---\nname: x\ndescription: stub\n---\n")
         write(os.path.join(self.app, ".gitignore"), "node_modules/\n")
-        write(os.path.join(self.app, "CLAUDE.md"), "# app\n")
+        write(os.path.join(self.app, "AGENTS.md"), "# app\n")
         sandbox.git(self.app, "init", "-q")
         # Things forge did not write and that must survive: ~/.claude.json's own keys, a settings.json.bak from
         # before the record, a skill link into another tree.
@@ -138,7 +286,7 @@ class World:
         write(self.settings + ".bak", "{}")
         os.makedirs(os.path.join(self.top, FOREIGN))
         os.makedirs(os.path.join(self.home, ".claude", "skills"))
-        os.symlink(os.path.join(self.top, FOREIGN), os.path.join(self.home, ".claude", "skills", FOREIGN))
+        sandbox.link(os.path.join(self.top, FOREIGN), os.path.join(self.home, ".claude", "skills", FOREIGN))
         write(os.path.join(self.home, ".hindsight", "coding-agents", "dist", "claude-hook.js"), "// stub runtime; knows autoInject\n")
         bin_dir = sandbox.stub_systemctl(os.path.join(self.top, "bin"), os.path.join(self.top, "systemctl.log"))
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir)
@@ -264,7 +412,7 @@ def rows_under(path, markers):
     """The markers run under the event they belong to (HS_EVENT): before the uninstall, so a misplaced row is not a present one."""
     doc = load(path) if os.path.exists(path) else {}
     return [m for m in markers
-            if any(m in h.get("command", "") for g in (doc.get("hooks") or {}).get(HS_EVENT[m], []) for h in g.get("hooks", []))]
+            if any(m in lib.hook_text(h) for g in (doc.get("hooks") or {}).get(HS_EVENT[m], []) for h in g.get("hooks", []))]
 
 
 # Seen red with the doctor's row moved from SessionStart to Stop in forge/hooks.py (the old all-events search still found it):
@@ -292,11 +440,11 @@ w.set_integration("hindsight", True)
 reg = load(w.registry)["claims"]
 cj_before = load(w.cj)
 check("control: the SessionStart row and the claimed ~/.claude.json.bak are there",
-      any("bin/forge session-start" in c for c in commands(load(w.settings))) and os.path.exists(w.cj + ".bak"))
+      any("bin/forge session-start" in lib.hook_text(lib.hook_fields(c)) for c in commands(load(w.settings))) and os.path.exists(w.cj + ".bak"))
 code, out = w.forge("uninstall", "--apply")
 check("apply: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 6)), code == 0, out)
 left = claims_left(w, reg)
-check("apply: every claim is gone but the edited env -- %s" % left, left == [("W/projects/app/.claude/settings.local.json", '["env"]')], out)
+check("apply: every claim is gone but the edited env -- %s" % left, left == [(os.path.join("W", "projects", "app", ".claude", "settings.local.json"), '["env"]')], out)
 check("apply: the edited env is named on a '  ! ' line", any(l.startswith("  ! ") and "settings.local.json" in l and '["env"]' in l
                                                            for l in out.splitlines()), out)
 sl = load(w.slp) if os.path.exists(w.slp) else {}
@@ -309,7 +457,7 @@ check("apply: the user's hook stays, every forge row goes, the SessionStart row 
 check("apply: settings.json keeps its own keys, forge's go -- %r" % sorted(s), sorted(s) == ["hooks", "theme"])
 check("apply: ~/.codex/hooks.json, left {}, is deleted", not os.path.exists(w.codex_hooks))
 check("apply: the old settings.json.bak stays", read(w.settings + ".bak") == "{}")
-check("apply: the old .bak is listed with its path", "~/.claude/settings.json.bak" in out, out)
+check("apply: the old .bak is listed with its path", os.path.join("~", ".claude", "settings.json.bak") in out, out)
 check("apply: the claimed ~/.claude.json.bak is deleted", not os.path.exists(w.cj + ".bak"))
 cj = load(w.cj)
 check("apply: ~/.claude.json keys forge never claimed are byte-identical",
@@ -318,12 +466,11 @@ check("apply: ~/.claude.json keys forge never claimed are byte-identical",
       and sorted(cj) == sorted(cj_before), cj)
 check("apply: the .gitignore keeps the line that predates forge, alone", read(os.path.join(w.app, ".gitignore")) == "node_modules/\n",
       read(os.path.join(w.app, ".gitignore")))
-check("apply: CLAUDE.md is what it was before the pointer", read(os.path.join(w.app, "CLAUDE.md")) == "# app\n",
-      read(os.path.join(w.app, "CLAUDE.md")))
+check("apply: AGENTS.md is what it was before the pointer", read(os.path.join(w.app, "AGENTS.md")) == "# app\n",
+      read(os.path.join(w.app, "AGENTS.md")))
 gone = {"~/.claude/skills/toy-common": os.path.join(w.home, ".claude", "skills", "toy-common"),
         "~/.codex/skills/toy-common": os.path.join(w.home, ".codex", "skills", "toy-common"),
         "app/.agents/skills/x": os.path.join(w.app, ".agents", "skills", "x"),
-        "app/AGENTS.md": os.path.join(w.app, "AGENTS.md"),
         "app/.claude/AGENT-SYSTEM.md": os.path.join(w.app, ".claude", "AGENT-SYSTEM.md"),
         "app/.codex/config.toml": os.path.join(w.app, ".codex", "config.toml"),
         "~/.hindsight/coding-agent.json": os.path.join(w.home, ".hindsight", "coding-agent.json"),
@@ -347,7 +494,7 @@ END_MARK = "<!-- END FORGE-SYSTEM-POINTER -->"
 
 
 def settings_rows(w, event="SessionStart"):
-    return [h.get("command") for g in (load(w.settings).get("hooks") or {}).get(event, []) for h in g.get("hooks", [])]
+    return [lib.hook_line(h) for g in (load(w.settings).get("hooks") or {}).get(event, []) for h in g.get("hooks", [])]
 
 
 def bang_lines(out, *words):
@@ -359,7 +506,7 @@ def bang_lines(out, *words):
 # and `app --apply` deleted sub's settings.local.json and .codex/config.toml.
 w = World("nested")
 sub = os.path.join(w.app, "sub")
-write(os.path.join(sub, "CLAUDE.md"), "# sub\n")
+write(os.path.join(sub, "AGENTS.md"), "# sub\n")
 sandbox.git(sub, "init", "-q")
 write_json(os.path.join(w.root, "config", "projects", "sub.claude.json"), {
     "project": "sub", "project_path": sub, "servers": ["toy-echo"], "env": {"SUB_FLAG": "1"},
@@ -401,7 +548,7 @@ check("unreadable record, --apply: exit 1 -- exit %d: %s" % (code, sandbox.tail(
 check("unreadable record, --apply: the record and the state directory stay",
       os.path.exists(w.registry) and read(w.registry) == raw[:len(raw) // 2])
 check("unreadable record, --apply: the SessionStart row and claimed values stay",
-      any("bin/forge session-start" in r for r in settings_rows(w)) and os.path.exists(w.slp) and os.path.exists(w.codex_hooks))
+      any("bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in settings_rows(w)) and os.path.exists(w.slp) and os.path.exists(w.codex_hooks))
 
 # F3: a settings.local.json or hooks.json that is a link and is left empty keeps its link; the emptied document is
 # written through it. Red on 34c191b: both links gone (islink False) and forge's rows left in the targets.
@@ -410,7 +557,7 @@ dots = os.path.join(w.top, "dotfiles")
 os.makedirs(dots)
 for src, name in ((w.codex_hooks, "hooks.json"), (w.slp, "settings.local.json")):
     shutil.move(src, os.path.join(dots, name))
-    os.symlink(os.path.join(dots, name), src)
+    sandbox.link(os.path.join(dots, name), src)
 code, out = w.forge("uninstall", "--apply")
 check("linked json: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 0, out)
 check("linked json: both links are still links -- %s" % [os.path.islink(p) for p in (w.codex_hooks, w.slp)],
@@ -423,9 +570,12 @@ check("linked json: the targets hold no forge row, and are {} -- %s" % [read(os.
 # second run; and 'session-start-audit' deleted with no record.
 w = World("edited")
 s = load(w.settings)
-row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/forge session-start" in h["command"])
-row["command"] += " ; echo mine-after-forge"
-mine = row["command"]
+row = next(h for g in s["hooks"]["SessionStart"] for h in g["hooks"] if "bin/forge session-start" in lib.hook_text(h))
+if "args" in row:
+    row["args"] = row["args"] + ["--mine"]
+else:
+    row["command"] += " ; echo mine-after-forge"
+mine = lib.hook_line(row)
 write_json(w.settings, s)
 code, out = w.forge("uninstall", "--apply")
 check("edited SessionStart row: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), code == 0, out)
@@ -443,31 +593,40 @@ write_json(w.settings, s)
 code, out = w.forge("uninstall", "--apply")
 rows = settings_rows(w)
 check("user hook that only starts like forge's row, no record: stays -- %s" % rows, audit in rows, out)
-check("control: forge's own row goes with no record -- %s" % rows, not any(r.startswith("python3 %s/bin/forge session-start ||" % w.root) for r in rows), rows)
+check("control: forge's own row goes with no record -- %s" % rows,
+      not any(r != audit and "bin/forge session-start" in lib.hook_text(lib.hook_fields(r)) for r in rows), rows)
 
-# F6 and F8: the pointer block is forge's pair only when CLAUDE.md holds exactly one BEGIN and one END, BEGIN first;
+# F6 and F8: the pointer block is forge's pair only when AGENTS.md holds exactly one BEGIN and one END, BEGIN first;
 # otherwise the file is left and named. Red on 34c191b: A: 'IMPORTANT USER NOTE' deleted and the sentence cut;
 # B: the first pair removed, the second pair left unnamed.
 w = World("markers")
-md = os.path.join(w.app, "CLAUDE.md")
+md = os.path.join(w.app, "AGENTS.md")
 synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
-check("control: the synced CLAUDE.md holds forge's block", block.startswith(BEGIN_MARK) and block.endswith(END_MARK))
+check("control: the synced AGENTS.md holds forge's block", block.startswith(BEGIN_MARK) and block.endswith(END_MARK))
 quoted = "# app\n\nforge puts its block between %s markers.\n\nIMPORTANT USER NOTE: never commit the staging database.\n\n%s\n" % (BEGIN_MARK, block)
 write(md, quoted)
 code, out = w.forge("uninstall", "--apply")
-check("a stray BEGIN before forge's block: CLAUDE.md untouched and named -- %r" % read(md)[:120],
-      read(md) == quoted and bang_lines(out, "CLAUDE.md"), out)
+check("a stray BEGIN before forge's block: AGENTS.md untouched and named -- %r" % read(md)[:120],
+      read(md) == quoted and bang_lines(out, "AGENTS.md"), out)
 twice = "%s\n\nMY NOTES\n\n%s\n" % (block, block)
 write(md, twice)
 code, out = w.forge("uninstall", "--apply")
-check("a block pasted twice: CLAUDE.md untouched and named -- %r" % read(md)[:120], read(md) == twice and bang_lines(out, "CLAUDE.md"), out)
+check("a block pasted twice: AGENTS.md untouched and named -- %r" % read(md)[:120], read(md) == twice and bang_lines(out, "AGENTS.md"), out)
+
+# Unmigrated CLAUDE.md still holding forge's pointer block: uninstall removes it too and leaves the user's text.
+w = World("unmigrated-claude-md")
+cmd = os.path.join(w.app, "CLAUDE.md")
+write(cmd, "# unmigrated app\n\n%s\n" % block)
+code, out = w.forge("uninstall", "--apply")
+check("unmigrated CLAUDE.md: pointer block goes, user text stays -- %r" % read(cmd)[:120],
+      code == 0 and read(cmd) == "# unmigrated app\n", out)
 
 # A pointer block fenced by the old LIFEOS-SYSTEM-POINTER pair (written before the rename to FORGE-SYSTEM-POINTER) is
 # removed like the new one, the user's text kept; an old and a new block in one file is left and named.
-# Red before uninstall knew the old pair: the old block stayed in CLAUDE.md.
+# Red before uninstall knew the old pair: the old block stayed in the file.
 w = World("oldmarkers")
-md = os.path.join(w.app, "CLAUDE.md")
+md = os.path.join(w.app, "AGENTS.md")
 synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
 OLD_BEGIN, OLD_END = system_doc.OLD_BEGIN, system_doc.OLD_END
@@ -478,13 +637,13 @@ code, out = w.forge("uninstall", "--apply")
 check("old markers: the block goes, the user's text stays -- %r" % read(md)[:120],
       read(md) == "# app\n\nMY NOTES\n", out)
 w = World("oldmarkers-mixed")
-md = os.path.join(w.app, "CLAUDE.md")
+md = os.path.join(w.app, "AGENTS.md")
 synced = read(md)
 block = synced[synced.index(BEGIN_MARK):synced.index(END_MARK) + len(END_MARK)]
 mixed = "%s\n\nMY NOTES\n\n%s\n" % (block.replace(BEGIN_MARK, OLD_BEGIN).replace(END_MARK, OLD_END), block)
 write(md, mixed)
 code, out = w.forge("uninstall", "--apply")
-check("one old and one new block: CLAUDE.md untouched and named -- %r" % read(md)[:120], read(md) == mixed and bang_lines(out, "CLAUDE.md"), out)
+check("one old and one new block: AGENTS.md untouched and named -- %r" % read(md)[:120], read(md) == mixed and bang_lines(out, "AGENTS.md"), out)
 
 # F9: the canonical config/AGENT-SYSTEM.md is missing. Red on 34c191b: 'Traceback ... FileNotFoundError' in both runs.
 w = World("nodoc")
@@ -529,7 +688,7 @@ elsewhere = os.path.join(w.top, "elsewhere")
 os.makedirs(elsewhere)
 for d, n in ((cache, "cache"), (state, "state")):
     shutil.move(d, os.path.join(elsewhere, n))
-    os.symlink(os.path.join(elsewhere, n), d)
+    sandbox.link(os.path.join(elsewhere, n), d)
 code, out = w.forge("uninstall", "--apply")
 check("symlinked cache and state dirs: no traceback, exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 3)), "Traceback" not in out and code == 0, out)
 check("symlinked cache and state dirs: the links are gone -- %s" % [os.path.lexists(d) for d in (cache, state)],
@@ -597,7 +756,7 @@ check("no record: the by-construction count is above 0, exit 0 -- exit %d, %r" %
 def unquoted(out):
     """argparse quotes the choices from Python 3.13 on (`choose from 'codex', ...`) and not before (3.12 on the CI runner, 3.15 here):
     the choice that was refused keeps its quotes, the list of the valid ones is compared without them. Red on the 3.12 runner before:
-    "FAIL --integration caveman: argparse refuses it, exit 2 -- exit 2: ... invalid choice: 'caveman' (choose from codex, hindsight, consent)"."""
+    "FAIL --integration caveman: argparse refuses it, exit 2 -- exit 2: ... invalid choice: 'caveman' (choose from codex, agy, hindsight, consent)"."""
     return re.sub(r"(choose from )(.*)\)", lambda m: m.group(1) + m.group(2).replace("'", "") + ")", out)
 
 
@@ -607,12 +766,12 @@ check("an empty world, whole: exit 0, nothing left of forge -- exit %d: %s" % (c
       code == 0 and "nothing left of forge" in out and "FAIL" not in out, out)
 code, out = e.forge("uninstall", "--integration", "caveman")  # removed: no longer a choice. Red with "caveman" put back in lib.INTEGRATIONS: "exit 1: looked at 0 claim(s) and 0 item(s) forge made by construction | FAIL: looked at zero"
 check("--integration caveman: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-      code == 2 and "invalid choice: 'caveman' (choose from codex, hindsight, consent)" in unquoted(out), out)
+      code == 2 and "invalid choice: 'caveman' (choose from codex, agy, hindsight, consent)" in unquoted(out), out)
 # D5: gsd is no longer an integration either. On 987388c it was a valid choice and this command exited 1 with "looked at zero" (the old
 # assertion of this line), so this check read "FAIL --integration gsd: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
 code, out = e.forge("uninstall", "--integration", "gsd")
 check("--integration gsd: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-      code == 2 and "invalid choice: 'gsd' (choose from codex, hindsight, consent)" in unquoted(out), out)
+      code == 2 and "invalid choice: 'gsd' (choose from codex, agy, hindsight, consent)" in unquoted(out), out)
 # MemPalace is retired: no longer a choice either. Red on 70059b8 (a valid choice): the command exits 1 with "looked at zero", so
 # this check read "FAIL --integration mempalace: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
 code, out = e.forge("uninstall", "--integration", "mempalace")

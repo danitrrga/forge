@@ -167,18 +167,39 @@ if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
     signal.signal(signal.SIGTERM, _on_sigterm)
 
 
+PROFILE_VARS = ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA")
+
+
+def set_home(home):
+    """This process's home is `home`, before a suite imports forge (lib.HOME and every constant derived from it are computed
+    there): HOME and, since Windows reads the home from USERPROFILE (then HOMEDRIVE and HOMEPATH) and a program's settings from
+    APPDATA and LOCALAPPDATA, those too, as bare_env sets them. Setting HOME alone reaches the real profile on Windows."""
+    env = bare_env(home, tempfile.gettempdir())
+    for var in PROFILE_VARS:
+        os.environ[var] = env[var]
+
+
 def bare_env(home, tmp, bin_dir=None, **extra):
     """An environment built from nothing: no CLAUDE_PROJECT_DIR, which scopes every generator to
     one project, and no DBUS_SESSION_BUS_ADDRESS or XDG_RUNTIME_DIR, since a network namespace
     does not stop a unix socket to the real bus. `bin_dir` (stub_systemctl's) goes first on PATH.
     XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME and MISE_CONFIG_DIR are the toy HOME's own, under `home`: a
     toy HOME is not a toy world while a real one can still be named by the environment (toolchain.mise_file
-    replaced the real mise file from a toy HOME that kept the real XDG_CONFIG_HOME). `extra` wins."""
+    replaced the real mise file from a toy HOME that kept the real XDG_CONFIG_HOME). Windows reads the home from
+    USERPROFILE (then HOMEDRIVE and HOMEPATH) and a program's settings from APPDATA and LOCALAPPDATA, so those are
+    the toy HOME's too, and they follow a HOME given in `extra`; TEMP and TMP, Windows' temp folder, are `tmp` as TMPDIR
+    is; SYSTEMROOT is kept, without it a Windows child has no sockets (tests/test_sandbox_env.py). `extra` wins."""
     path = os.environ.get("PATH", "/usr/bin:/bin")
+    profile = extra.get("HOME", home)
+    drive, rest = os.path.splitdrive(profile)
     e = {"HOME": home, "PATH": bin_dir + os.pathsep + path if bin_dir else path,
-         "LANG": "C.UTF-8", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": tmp,
+         "LANG": "C.UTF-8", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp,
          "XDG_CONFIG_HOME": os.path.join(home, ".config"), "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
-         "XDG_CACHE_HOME": os.path.join(home, ".cache"), "MISE_CONFIG_DIR": os.path.join(home, ".config", "mise")}
+         "XDG_CACHE_HOME": os.path.join(home, ".cache"), "MISE_CONFIG_DIR": os.path.join(home, ".config", "mise"),
+         "USERPROFILE": profile, "HOMEDRIVE": drive, "HOMEPATH": rest,
+         "APPDATA": os.path.join(profile, "AppData", "Roaming"), "LOCALAPPDATA": os.path.join(profile, "AppData", "Local")}
+    if "SYSTEMROOT" in os.environ:
+        e["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     e.update(GIT_ENV)
     e.update(extra)
     return e
@@ -224,11 +245,8 @@ def stub_claude(bin_dir, log):
     HOME's known_marketplaces.json as the real one does: the framework step of the generator runs that command
     while the registry lacks the marketplace, and the real claude would act on this machine. Any other
     subcommand exits 2. Not on PATH ahead of the real one, a test would run the real claude."""
-    os.makedirs(bin_dir, exist_ok=True)
-    p = os.path.join(bin_dir, "claude")
-    with open(p, "w") as f:
-        f.write(CLAUDE_STUB % (sys.executable, log))
-    os.chmod(p, 0o755)
+    import fakebin  # beside this file; a .py and a .cmd on Windows, which runs no shebang script (the real claude.exe was found)
+    fakebin.script(bin_dir, "claude", CLAUDE_STUB % (sys.executable, log))
     return bin_dir
 
 
@@ -247,11 +265,13 @@ def unshare_ok(ns=UNSHARE):
 
 
 def mini_root(root, *scripts):
-    """A toy checkout at root: forge/__init__.py and forge/lib.py (every writer's guard), forge/gitblock.py (which
+    """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
     forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py
-    (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs) and each of `scripts`, a path
-    relative to this checkout, at the same path."""
-    for rel in [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"),
+    (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
+    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path."""
+    adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
+                if n.endswith(".py")]
+    for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
                 os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"),
                 os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
@@ -379,7 +399,7 @@ def manifest(root, tops=("",), skip=(), mask=False):
     """{path under root: (type, mode, sha256 or link target, mtime_ns)} for each of `tops` (paths
     relative to root), .git and the paths in `skip` left out. With `mask` the root is written @S@
     in contents and link targets, so two sandboxes compare equal."""
-    out, rb = {}, root.encode()
+    out = {}
     for top in tops:
         for d, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = [x for x in dirs if x != ".git"]
@@ -392,15 +412,30 @@ def manifest(root, tops=("",), skip=(), mask=False):
                 mode = "%o" % (st.st_mode & 0o7777)
                 if stat.S_ISLNK(st.st_mode):
                     target = os.readlink(p)
-                    out[rel] = ("l", "", target.replace(root, "@S@") if mask else target, st.st_mtime_ns)
+                    out[rel] = ("l", "", masked(target, root, "@S@") if mask else target, st.st_mtime_ns)
                 elif stat.S_ISDIR(st.st_mode):
                     out[rel] = ("d", mode, "", st.st_mtime_ns)
                 else:
                     with open(p, "rb") as f:
                         body = f.read()
-                    out[rel] = ("f", mode, hashlib.sha256(body.replace(rb, b"@S@") if mask else body).hexdigest(),
+                    out[rel] = ("f", mode, hashlib.sha256(masked(body, root, "@S@") if mask else body).hexdigest(),
                                 st.st_mtime_ns)
     return out
+
+
+def masked(text, root, to):
+    """`text` (str or bytes) with `root` written `to` in every spelling a file or an output holds it in: as is, and on Windows
+    also with forward slashes (a ~/.claude.json key), JSON-escaped (doubled backslashes) and in a permission rule's form
+    (//c/..., sysutil.rule_path). One spelling on POSIX."""
+    forms = {root, root.replace("\\", "/"), root.replace("\\", "\\\\")}
+    if root[1:2] == ":":
+        forms.add("//" + root[0].lower() + root[2:].replace("\\", "/"))
+    forms = sorted(forms, key=len, reverse=True)
+    if isinstance(text, bytes):
+        forms, to = [f.encode() for f in forms], to.encode()
+    for f in forms:
+        text = text.replace(f, to)
+    return text
 
 
 def installed_settings(home, *roots, hooks=None, **top):
@@ -464,3 +499,54 @@ def kill_mid_write(prefix=None):
 
 def tail(out, n=3):
     return " | ".join(out.strip().splitlines()[-n:])
+
+
+def not_run(reason):
+    """A suite that cannot run on this system says so and exits 77 (neither a pass nor a fail): the feature it tests is kept
+    to Linux (or to POSIX), or a tool it drives has no form here."""
+    print("NOT RUN, NOT ARMED: " + reason)
+    sys.exit(77)
+
+
+def fake_tool(bin_dir, name, body="#!/bin/sh\n"):
+    """An executable `name` in `bin_dir` that shutil.which finds: `body` (a shell script) with mode 755 on POSIX, `name`.cmd (which
+    PATHEXT finds; its body is a no-op) on Windows. Returns its path."""
+    os.makedirs(bin_dir, exist_ok=True)
+    if sys.platform == "win32":
+        path = os.path.join(bin_dir, name + ".cmd")
+        text = "@exit /b 0\r\n"
+    else:
+        path = os.path.join(bin_dir, name)
+        text = body
+    with open(path, "w", newline="") as fh:
+        fh.write(text)
+    os.chmod(path, 0o755)
+    return path
+
+
+def _sysutil():
+    if FORGE not in sys.path:
+        sys.path.insert(0, FORGE)
+    from forge import sysutil
+    return sysutil
+
+
+def need_symlinks():
+    """A suite that makes symbolic links exits 77 where the system refuses them (Windows without Developer Mode); with them on, a
+    refusal later is a failure, not a skip."""
+    if not _sysutil().can_symlink():
+        not_run("this system refuses symbolic links (Windows: turn on Developer Mode in Settings > System > For developers)")
+
+
+def link_tool(bin_dir, name, target):
+    """`name` in `bin_dir` is a symbolic link to the program `target`, which a PATH search finds (`name`.exe on Windows). Returns the
+    link's path."""
+    os.makedirs(bin_dir, exist_ok=True)
+    path = os.path.join(bin_dir, name + (".exe" if sys.platform == "win32" else ""))
+    _sysutil().symlink(target, path)
+    return path
+
+
+def link(target, path):
+    """A symbolic link `path` to `target`, through sysutil.symlink (the one place that says how to turn Developer Mode on)."""
+    _sysutil().symlink(target, path)

@@ -95,12 +95,12 @@ sys.exit(configure.cmd_config(argparse.Namespace(targets=["demo"], on=None, off=
 '''
 # `forge new @code` in a made project with lib.write_text failing like a full disk: the first write of the project file lands and then fails,
 # and so does the restore after it.
-RESTORE_DRIVER = '''import sys
+RESTORE_DRIVER = '''import os, sys
 sys.path.insert(0, sys.argv[1])
 from forge import cli, lib
 real, seen = lib.write_text, []
 def write_text(path, text, *a, **kw):
-    if path.endswith(".claude.json") and "projects" in path.split("/"):
+    if path.endswith(".claude.json") and "projects" in os.path.normpath(path).split(os.sep):
         seen.append(path)
         if len(seen) == 1:
             real(path, text, *a, **kw)
@@ -111,21 +111,21 @@ lib.write_text = write_text
 sys.exit(cli.main(sys.argv[2:]))
 '''
 # The same failure, with the restore preceded by a try for the creation lock from a second descriptor (what another `forge new` would do).
-LOCK_DRIVER = '''import fcntl, os, sys
+LOCK_DRIVER = '''import os, sys
 sys.path.insert(0, sys.argv[1])
-from forge import cli, lib
+from forge import cli, lib, sysutil
 real, seen = lib.write_text, []
 def write_text(path, text, *a, **kw):
-    if path.endswith(".claude.json") and "projects" in path.split("/"):
+    if path.endswith(".claude.json") and "projects" in os.path.normpath(path).split(os.sep):
         seen.append(path)
         if len(seen) == 1:
             real(path, text, *a, **kw)
             raise OSError("injected")
         with open(os.path.join(lib.STATE, "new.lock"), "a") as fh:
             try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                sysutil._take(fh)
                 print("LOCK FREE DURING RESTORE")
-            except BlockingIOError:
+            except OSError:
                 print("LOCK HELD DURING RESTORE")
     return real(path, text, *a, **kw)
 lib.write_text = write_text

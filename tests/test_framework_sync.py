@@ -69,6 +69,7 @@ import sys
 import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
 TOY = sandbox.mkdtemp("fwsync-test-")
@@ -77,10 +78,8 @@ BIN = os.path.join(TOY, "bin")
 os.makedirs(HOME)
 os.makedirs(BIN)
 # Order 10: only the fake directory on PATH. python3 and git are linked in; `claude` is the fake, written per case.
-for tool in ("python3", "git"):
-    os.symlink(shutil.which(tool), os.path.join(BIN, tool))
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
-os.environ["PATH"] = BIN
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
+os.environ["PATH"] = fakebin.path_with(BIN)
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -92,7 +91,7 @@ BASE_SETTINGS = os.path.join(TOY, "forge-base.json")
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 lib.SETTINGS = BASE_SETTINGS
-from forge import owned, sync, uninstall  # noqa: E402
+from forge import owned, sync, sysutil, uninstall  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 lib.may_write = lambda: (True, "")  # this checkout may be a linked worktree, which never writes
@@ -107,7 +106,7 @@ def check(label, ok, detail=""):
 
 
 check("control: `claude` is not reachable but through the fake directory (PATH is %s)" % os.environ["PATH"],
-      shutil.which("claude") is None and os.environ["PATH"] == BIN, shutil.which("claude"))
+      shutil.which("claude") is None and os.environ["PATH"] == fakebin.path_with(BIN), shutil.which("claude"))
 
 SECRET = "fake-linear-key-5d1e-NOT-REAL"
 NAME = "toyfw"
@@ -170,7 +169,7 @@ def project(remote="https://example.org/toy-org/toy-repo.git", head_branch="toy-
         if origin_head:
             sandbox.git(d, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + origin_head)
     if gitignore is not None:
-        with open(os.path.join(d, ".gitignore"), "w") as f:
+        with open(os.path.join(d, ".gitignore"), "w", newline="") as f:
             f.write(gitignore)
         if commit_ignore:
             sandbox.git(d, "add", ".gitignore")
@@ -306,10 +305,7 @@ REGISTRY_FILE = os.path.join(HOME, ".claude", "plugins", "known_marketplaces.jso
 
 
 def install_fake(exit_code=0):
-    p = os.path.join(BIN, "claude")
-    with open(p, "w") as f:
-        f.write(FAKE % (sys.executable, TOY, HOME) + ("sys.exit(%d)\n" % exit_code if exit_code else ""))
-    os.chmod(p, 0o755)
+    fakebin.script(BIN, "claude", FAKE % (sys.executable, TOY, HOME) + ("sys.exit(%d)\n" % exit_code if exit_code else ""))
 
 
 def calls():
@@ -385,7 +381,7 @@ check("settings: the project's own plugins_keep entry is kept", enabled.get("kee
 check("settings: extraKnownMarketplaces.toyfw is the source with ~ expanded, in the form `marketplace add` writes",
       markets.get(NAME) == {"source": {"source": "directory", "path": plugin}}, markets)
 check("settings: env.LINEAR_API_KEY is the resolved secret", env.get("LINEAR_API_KEY") == SECRET, sorted(env))
-check("settings: the file is 0600 (it holds the key)", os.path.exists(slp(pp)) and os.stat(slp(pp)).st_mode & 0o777 == 0o600, "")
+check("settings: the file is 0600 (it holds the key)", os.path.exists(slp(pp)) and sysutil.is_private(slp(pp)), "")
 fc = claims_of(fwfile(pp))
 check("claims: the file is a `file` claim, part framework, owner the project, the digest of what was written",
       len(fc) == 1 and fc[0]["kind"] == "file" and fc[0].get("part") == "framework" and fc[0]["owner"] == "toyapp"
@@ -736,7 +732,7 @@ code, out = w.run()
 check("branch B: a second project finds the machine registry already holding the marketplace: still one call",
       len(calls()) == 1 and code == 0, calls())
 reset_registry()
-os.remove(os.path.join(BIN, "claude"))
+fakebin.remove(BIN, "claude")
 w = World()
 pp = project()
 w.put(project_file(pp, name="noclaude"))
@@ -767,7 +763,7 @@ w.put(project_file(pp, name="off2", framework=False))
 w.run()
 check("true -> false: the machine's registry entry is left (it is shared by every project)",
       n_after_on == 1 and len(calls()) == 1 and os.path.exists(REGISTRY_FILE) and NAME in load(REGISTRY_FILE), calls())
-os.remove(os.path.join(BIN, "claude"))
+fakebin.remove(BIN, "claude")
 
 # --------------------------------------------------------------------------- 7. the model seed (m15)
 import glob  # noqa: E402

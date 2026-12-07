@@ -51,6 +51,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import cli, lib, toolchain, update  # noqa: E402
 import sandbox  # noqa: E402
+if sys.platform == "win32":  # it passes on macOS, so it runs there
+    sandbox.not_run("toolchain and update stay Linux-only (doctor SKIPs them off Linux): the suite drives a fake mise as shell scripts")
 
 failures = []
 OLD, NEW = "a" * 40, "b" * 40

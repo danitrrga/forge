@@ -149,6 +149,8 @@ python3 bin/forge test fwx                      # fwx's own suite, a group of fo
 
 ## Quickstart
 
+### Linux and macOS
+
 ```sh
 git clone https://github.com/danitrrga/forge ~/forge
 cd ~/forge
@@ -161,6 +163,50 @@ python3 bin/forge sync --apply --all    # write it
 ```
 
 To type `forge` instead, link it onto your PATH: `ln -s ~/forge/bin/forge ~/.local/bin/forge`.
+
+### Windows 11
+
+1. Turn on Developer Mode first: Settings > System > For developers > Developer Mode. forge links skills with symbolic links,
+   which Windows refuses without it; `forge init` and `forge doctor` fail and say so until it is on. Nothing else needs an admin.
+2. Install Python 3.11 or newer from python.org, Git for Windows (its Bash is what Claude Code runs commands in) and Claude Code.
+3. In a terminal (cmd or PowerShell), `bin\forge.cmd` runs forge through `python` or the `py` launcher:
+
+```bat
+git clone https://github.com/danitrrga/forge %USERPROFILE%\forge
+cd %USERPROFILE%\forge
+bin\forge.cmd init
+bin\forge.cmd new %USERPROFILE%\code\myproject
+bin\forge.cmd doctor
+```
+
+On Windows forge writes Claude Code's hooks in exec form (the Python that runs forge, no shell), renders its deny rules in the form
+Windows' Claude Code honours, denies Claude Code's PowerShell tool in every project it manages (Claude uses Git Bash, whose commands
+the guard reads) and keeps secret files private to your account. Hindsight memory, profiles, the consent window and the toolchain
+stay Linux-only for now, and `forge doctor` says so. What each harness gets is in `docs/harness-support.md`.
+
+### Your first skill and server
+
+A skill is a folder in the checkout's `skills/` with a `SKILL.md`; forge links it where Claude Code finds it:
+
+```sh
+mkdir -p skills/hello && printf -- '---\nname: hello\ndescription: Say hello.\n---\nSay hello.\n' > skills/hello/SKILL.md
+python3 bin/forge skills --apply        # links skills/hello into ~/.claude/skills (Windows: bin\forge.cmd skills --apply)
+```
+
+A server is one entry in `config/mcp-registry.json` (a secret as `${NAME}`, its value in `credentials/secrets.json`), listed in the
+`servers` of a project's file `config/projects/NAME.claude.json`; then `python3 bin/forge sync --apply NAME` writes it for that
+project, and `forge doctor NAME` checks it.
+
+### Updating forge
+
+```sh
+cd ~/forge && git pull                  # Windows: cd %USERPROFILE%\forge && git pull
+python3 bin/forge skills --apply        # Windows: bin\forge.cmd skills --apply
+python3 bin/forge sync --apply --all    # Windows: bin\forge.cmd sync --apply --all
+python3 bin/forge doctor
+```
+
+Your data (`config/`, `skills/`, `credentials/`) is ignored by the engine's git, so a pull never touches it.
 
 `forge init` checks python, git, `claude`, `pnpm` and `codex`, one line each. It asks at most one question,
 and only for a tool it found: manage Codex's config too. `--yes` takes every detected default,
@@ -244,6 +290,12 @@ session. A project marked `frozen` gets nothing.
 and the read scanner. A hook that belongs to one machine (a desktop notifier, a router for one project's files) is
 your own row: put it in `user_hooks` in `config/forge.json`, with its script under your own files.
 
+Next to Orca: forge takes out only the hook rows and servers it wrote, matched by exact command, so Orca's own hook
+rows and the servers it launches stay, and `forge doctor` does not flag them. The user-scope `mcpServers` of
+`~/.claude.json` is cleared on every run by design (a server there reaches every project), and each project's servers
+are rewritten from its project file: do not use Orca's "Move to Orca" on a server forge manages, since the next sync
+puts it back.
+
 ## Integrations
 
 Each one is a switch under `integrations` in `config/forge.json`. Set it to `true` and run
@@ -307,6 +359,35 @@ licences in `SOURCES.md`.
   someone has looked at it. An optional `config/publish-deny.txt` adds your own patterns. The hooks in `githooks/`
   run it on every commit, commit message and push.
 
+## Security
+
+Secrets are kept from an agent by two layers:
+
+- **The harness's native deny rules are the primary control.** forge writes them for the file tools
+  (`SECRET_DENY` in `forge/hooks.py`); the harness itself refuses the read, whatever the agent typed.
+- **The guard is a second, weaker layer** (`hooks/guard_tool_use.py`, a `PreToolUse` hook for Claude Code, Codex
+  and agy). It reads the words of a command or the path of a file tool and refuses a credential store, a git-hook
+  bypass, a write to the harness's own files and a keyring dump. A call it cannot read, or a crash, is refused.
+
+The two layers overlap only for Claude Code's file tools. For a shell command (a read in Bash or PowerShell), for
+every Codex and agy call, and for the Windows stores that have no deny rule yet (the GitHub CLI's and Vercel's under
+`%APPDATA%`), the guard is the only layer.
+
+On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
+included (`powershell`, `pwsh`, `cmd`, `wsl`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the Claude
+adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
+text: it is refused when it names a protected path or store anywhere, starts another shell (`cmd /c`, `powershell`,
+`pwsh`, `-EncodedCommand`) or carries a hook-bypass word (`--no-verify`, `core.hooksPath`, `HUSKY=0`).
+On Windows any 8.3-shaped word (`CLAUDE~1`, `MCP~1.JSO`) is refused, git revisions included (write `HEAD~~` or a hash): it opens a protected file
+under another spelling.
+
+What the guard cannot stop, on purpose: it matches words, it does not run or fully parse a language. Arbitrary
+PowerShell or .NET (`[IO.File]::ReadAllText($p)` with a path built at run time), obfuscation (a path built from
+pieces, a glob, `-EncodedCommand`, base64), an interpreter one-liner that computes its path (`python -c`,
+`node -e`), and a script written in one call and run in the next all get past it. Its test suite lists the known
+cases (`KNOWN_GAPS` in `hooks/test_guard_tool_use.py`). On Linux a sandbox can hide the stores too; on Windows and
+macOS the deny rules and the guard are the protection, so keep the deny rules on.
+
 ## Commands
 
 ```
@@ -353,7 +434,7 @@ ignore goes to the engine history, every other path to your data history when yo
 
 ## Requirements
 
-- Linux.
+- Linux, macOS, or Windows 11 with Developer Mode on.
 - Python 3.11 or newer, git, and Claude Code (`claude`).
 - Optional: `codex` for the Codex integration, `node` for the Hindsight hooks.
 

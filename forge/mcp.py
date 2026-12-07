@@ -6,11 +6,13 @@ the only place a real token lives; this module is where one becomes the other. ~
 one document every project writes into and every open Claude Code session writes too, so it is
 opened once, changed in memory project by project, and committed once at the end."""
 import copy
+import datetime
+import math
 import os
 import re
 import tomllib
 
-from forge import lib, owned
+from forge import lib, owned, sysutil
 
 VARRE = re.compile(r"^\$\{(\w+)\}$")
 
@@ -116,7 +118,7 @@ def loose_files(paths):
     follows it to someone else's file -- and only the mode is looked at, never the content.
     Shared by .codex/config.toml, its .bak, and, through loose_secrets, the .bak of ~/.claude.json
     and of the Hindsight config."""
-    return [p for p in paths if os.path.isfile(p) and not os.path.islink(p) and os.stat(p).st_mode & 0o077]
+    return [p for p in paths if os.path.isfile(p) and not os.path.islink(p) and lib.readable_by_others(p)]
 
 
 def loose_secrets(path):
@@ -126,7 +128,7 @@ def loose_secrets(path):
     The file itself must be exactly 600, and the check follows a link by design, so a 0400 file is
     corrected too. The .bak is checked where lib.write_text keeps it, beside the resolved file, and
     never through a link (loose_files): a .bak beside the link itself is one write_text never makes."""
-    loose = [path] if os.path.exists(path) and (os.stat(path).st_mode & 0o777) != 0o600 else []
+    loose = [path] if os.path.exists(path) and not lib.mode_is(path, 0o600) else []
     return loose + loose_files([os.path.realpath(path) + ".bak"])
 
 
@@ -137,6 +139,72 @@ def diff_keys(old, new):
 
 
 _TOML_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+_FORGE_SERVER_KEYS = frozenset(("url", "command", "args", "disabled_tools", "env"))
+
+
+def _toml_key(k):
+    """A TOML key: bare when plain ASCII identifier/hyphen, else quoted."""
+    return k if _BARE_KEY.match(k) else toml_str(k)
+
+
+def _toml_val(v):
+    """Any TOML value returned by tomllib.loads serialised as valid single-line TOML."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        if math.isnan(v):
+            return "nan"
+        if math.isinf(v):
+            return "-inf" if v < 0 else "inf"
+        return repr(v)
+    if isinstance(v, str):
+        return toml_str(v)
+    if isinstance(v, (datetime.datetime, datetime.date, datetime.time)):
+        return v.isoformat()
+    if isinstance(v, list):
+        return "[%s]" % ", ".join(_toml_val(x) for x in v)
+    if isinstance(v, dict):
+        return "{ %s }" % ", ".join("%s = %s" % (_toml_key(k), _toml_val(val)) for k, val in v.items())
+    return toml_str(v)
+
+
+def _read_existing_toml(path):
+    """(LF-normalised text, parsed dict, error) of an existing TOML file.
+    Missing or non-UTF-8 binary garbage returns ('', {}, None) so a fresh or binary-corrupt file is
+    written cleanly; an OSError or TOML syntax error returns (None, None, reason) so the caller fails
+    closed and leaves the file untouched."""
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        return "", {}, None
+    except UnicodeDecodeError:
+        return "", {}, None
+    except OSError as e:
+        return None, None, "could not be read (%s)" % e
+    norm = raw.replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        doc = tomllib.loads(norm)
+    except tomllib.TOMLDecodeError as e:
+        return None, None, "it does not parse as TOML (%s)" % e
+    return norm, doc if isinstance(doc, dict) else {}, None
+
+
+def _emit_subtable(lines, path_parts, table):
+    """Emit TOML subtable `[a.b.c]` and recursively emit any nested dict subtables."""
+    header = ".".join(path_parts)
+    scalars = [k for k in sorted(table) if not isinstance(table[k], dict)]
+    nested = [k for k in sorted(table) if isinstance(table[k], dict)]
+    if scalars or not nested:
+        lines.append("[%s]" % header)
+        for k in scalars:
+            lines.append("%s = %s" % (_toml_key(k), _toml_val(table[k])))
+        lines.append("")
+    for k in nested:
+        _emit_subtable(lines, path_parts + [_toml_key(k)], table[k])
 
 
 def toml_str(v):
@@ -204,9 +272,10 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
     with an unexpressable `headers` block is skipped with a loud warning rather than silently
     dropped or wrongly emitted.
 
-    Whole-file rewrite (not a merge): every existing .codex/config.toml on this machine
-    contains ONLY the two sections written here, so there is nothing else to preserve --
-    same "fully generated, never hand-edited" contract as settings.local.json.
+    Merge by table/key: any foreign top-level key, comment, or table (such as `[profiles.*]` or
+    a foreign `[mcp_servers.other]`) and any non-forge key inside a forge-managed `[mcp_servers.<name>]`
+    table (such as Orca's `enabled = false`) are preserved across syncs. Registry servers no longer
+    in `sel` are dropped while foreign servers stay.
 
     Only called while config/forge.json's `codex_harness` is true (Codex configured like Claude Code,
     lib.codex_harness); with it false forge writes no MCP server for Codex and drop_codex_project_mcp
@@ -222,7 +291,7 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
     # .codex that is one (a `.codex/` ignore line does not match a link), would send the resolved
     # secrets wherever it points, a tracked file included.
     where = os.path.realpath(path)
-    if where != os.path.join(os.path.realpath(ppath), ".codex", "config.toml"):
+    if sysutil.canonical(where) != sysutil.canonical(os.path.join(os.path.realpath(ppath), ".codex", "config.toml")):
         return "   ! codex mcp -> %s NOT written: it resolves to %s" % (short, lib.short(where))
     repo_owned = lib.repo_owns_tracked_files(prof)
     ignored, gi_line = lib.ensure_ignored(ctx.apply, ppath, ".codex/", repo_owned)
@@ -231,7 +300,38 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         # It carries resolved secrets: never written where git would pick it up.
         return "   ! codex mcp -> %s NOT written%s" % (short, gi_line)
 
-    lines = ["[shell_environment_policy]", 'inherit = "core"', ""]
+    existing_text, existing_doc, read_err = _read_existing_toml(path)
+    if read_err is not None:
+        return "   ! codex mcp -> %s NOT written: %s (file left alone)" % (short, read_err)
+    managed_servers = set(registry) | set(sel)
+    preserved = ""
+    if existing_text:
+        expected_kept = {k: v for k, v in existing_doc.items() if k not in (POLICY, "mcp_servers")}
+        orig_ms = existing_doc.get("mcp_servers")
+        if isinstance(orig_ms, dict):
+            foreign_ms = {n: v for n, v in orig_ms.items() if n not in managed_servers}
+            if foreign_ms:
+                expected_kept["mcp_servers"] = foreign_ms
+        kept = _drop_blocks(
+            existing_text,
+            lambda p: p[0] == POLICY or (len(p) >= 2 and p[0] == "mcp_servers" and p[1] in managed_servers),
+        ).strip("\n")
+        try:
+            parsed_kept = tomllib.loads(kept) if kept else {}
+        except tomllib.TOMLDecodeError:
+            parsed_kept = None
+        parsed_norm = ({k: v for k, v in parsed_kept.items() if not (k == "mcp_servers" and v == {})}
+                       if isinstance(parsed_kept, dict) else None)
+        if parsed_norm != expected_kept:
+            return ("   ! codex mcp -> %s NOT written: existing file has forge tables in a shape that cannot "
+                    "be merged safely (file left alone)" % short)
+        preserved = kept
+
+    old_pol = existing_doc.get(POLICY) if isinstance(existing_doc.get(POLICY), dict) else {}
+    lines = ["[shell_environment_policy]", 'inherit = "core"']
+    for k in sorted(k for k in old_pol if k not in ("inherit", "set") and not isinstance(old_pol[k], dict)):
+        lines.append("%s = %s" % (_toml_key(k), _toml_val(old_pol[k])))
+    lines.append("")
     env_set = dict(prof.get("env") or {})
     # A ${NAME} value is the secret, as in settings.local.json (skills.write_settings_local, which also
     # says when it is missing); this file is 0600 and git-ignored like it, so never the literal text.
@@ -251,7 +351,10 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         for k, v in sorted(env_set.items()):
             lines.append("%s = %s" % (toml_str(k), toml_str(v)))
         lines.append("")
+    for k in sorted(k for k in old_pol if k not in ("inherit", "set") and isinstance(old_pol[k], dict)):
+        _emit_subtable(lines, [POLICY, _toml_key(k)], old_pol[k])
 
+    old_servers = existing_doc.get("mcp_servers") if isinstance(existing_doc.get("mcp_servers"), dict) else {}
     skipped = []
     seen = set()
     for name in sel:
@@ -271,6 +374,7 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         if d.get("headers"):
             skipped.append(name)
             continue
+        old_srv = old_servers.get(name) if isinstance(old_servers.get(name), dict) else {}
         lines.append("[mcp_servers.%s]" % toml_str(name))
         if "url" in d:
             lines.append("url = %s" % toml_str(d["url"]))
@@ -282,6 +386,8 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
         denied = regdef.get("deny_tools") or []
         if denied:
             lines.append("disabled_tools = [%s]" % ", ".join(toml_str(t) for t in denied))
+        for k in sorted(k for k in old_srv if k not in _FORGE_SERVER_KEYS and not isinstance(old_srv[k], dict)):
+            lines.append("%s = %s" % (_toml_key(k), _toml_val(old_srv[k])))
         lines.append("")
         env = d.get("env") or {}
         if env:
@@ -289,8 +395,11 @@ def write_codex_project_mcp(ctx, prof, sel, registry, secrets, errors):
             for k, v in sorted(env.items()):
                 lines.append("%s = %s" % (toml_str(k), toml_str(v)))
             lines.append("")
+        for k in sorted(k for k in old_srv if k not in _FORGE_SERVER_KEYS and isinstance(old_srv[k], dict)):
+            _emit_subtable(lines, ["mcp_servers", toml_str(name), _toml_key(k)], old_srv[k])
 
-    content = "\n".join(lines).rstrip() + "\n"
+    forge_text = "\n".join(lines).rstrip() + "\n"
+    content = (preserved + "\n\n" + forge_text) if preserved else forge_text
 
     # Validate the TOML we just built BEFORE it ever touches disk -- same principle as
     # lib.write_json's json.loads() round-trip check. Every escaping fix above should make
@@ -353,13 +462,56 @@ def _toml_header_path(line):
     return path or None
 
 
+def _advance_toml_ml(line, ml_delim):
+    """Update the active TOML multiline-string delimiter (`'\"\"\"'`, `\"'''\"`, or None) after scanning `line`."""
+    i, n = 0, len(line)
+    while i < n:
+        if ml_delim is not None:
+            q = ml_delim[0]
+            if q == '"' and line[i] == "\\":
+                i += 2
+                continue
+            if line.startswith(ml_delim, i):
+                run = 0
+                while i + run < n and line[i + run] == q:
+                    run += 1
+                i += min(run, 5)
+                ml_delim = None
+                continue
+            i += 1
+        else:
+            ch = line[i]
+            if ch == "#":
+                break
+            if line.startswith('"""', i):
+                ml_delim = '"""'
+                i += 3
+            elif line.startswith("'''", i):
+                ml_delim = "'''"
+                i += 3
+            elif ch == '"':
+                i += 1
+                while i < n and line[i] != '"':
+                    i += 2 if line[i] == "\\" else 1
+                i += 1
+            elif ch == "'":
+                i += 1
+                while i < n and line[i] != "'":
+                    i += 1
+                i += 1
+            else:
+                i += 1
+    return ml_delim
+
+
 def _drop_blocks(text, owns):
     """The text without every table whose header path `owns` says is the caller's: a block runs from its
-    header to the next one, a comment that sits directly above the next header stays with it. The caller
-    parses and compares the result; this only edits lines."""
-    out, tail, dropping = [], [], False
+    header to the next one, a comment that sits directly above the next header stays with it. Tracks TOML
+    multiline strings so header-looking lines inside `\"\"\"...\"\"\"` or `'''...'''` are never treated as
+    table headers. The caller parses and compares the result; this only edits lines."""
+    out, tail, dropping, ml_delim = [], [], False, None
     for line in text.splitlines(keepends=True):
-        path = _toml_header_path(line)
+        path = _toml_header_path(line) if ml_delim is None else None
         if path is not None:
             if dropping and any(l.strip() for l in tail):  # comments above the next header are its own
                 out.extend(tail)
@@ -368,9 +520,13 @@ def _drop_blocks(text, owns):
             if not dropping:
                 out.append(line)
         elif dropping:
-            tail = tail + [line] if (line.strip() == "" or line.lstrip().startswith("#")) else []
+            if ml_delim is None and (line.strip() == "" or line.lstrip().startswith("#")):
+                tail = tail + [line]
+            else:
+                tail = []
         else:
             out.append(line)
+        ml_delim = _advance_toml_ml(line, ml_delim)
     if dropping and any(l.strip() for l in tail):
         out.extend(tail)
     return "".join(out).lstrip("\n")
@@ -478,7 +634,7 @@ def _bak_verdict(ppath, path, registry):
     bak = path + ".bak"
     if not os.path.lexists(bak):
         return "none", None
-    if os.path.islink(bak) or os.path.realpath(bak) != os.path.join(os.path.realpath(ppath), ".codex", "config.toml.bak"):
+    if os.path.islink(bak) or sysutil.canonical(os.path.realpath(bak)) != sysutil.canonical(os.path.join(os.path.realpath(ppath), ".codex", "config.toml.bak")):
         return "unsure", "it is a link, or sits behind one"
     if not os.path.isfile(bak):
         return "unsure", "it is not a regular file"
@@ -527,7 +683,7 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
     if os.path.lexists(path):
         # Same as the writer: a link anywhere in the path would send the rewrite wherever it points.
         where = os.path.realpath(path)
-        if where != os.path.join(os.path.realpath(ppath), ".codex", "config.toml"):
+        if sysutil.canonical(where) != sysutil.canonical(os.path.join(os.path.realpath(ppath), ".codex", "config.toml")):
             return "   ! codex mcp -> %s NOT changed: it resolves to %s" % (short, lib.short(where))
         try:
             with open(path, encoding="utf-8", newline="") as fh:

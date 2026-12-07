@@ -34,13 +34,17 @@ The cut ones, each seen failing on its one-line change when it was written:
 Left out of the file comparison: the toy HOME's state folder (time of each write; checksums of files that name the world's own root).
 """
 import os
-import pty
 import select
 import shutil
 import subprocess
 import sys
-import termios
 import time
+
+if os.name == "nt":  # before `pty` and `termios`, which Windows has not got
+    print("NOT RUN, NOT ARMED: the screen is driven through a pty and termios, which Windows has not got")
+    sys.exit(77)
+import pty  # noqa: E402
+import termios  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -109,7 +113,15 @@ def run_screen(w, args, keys=b"", answer=None, wait_after_keys=0.0):
         except subprocess.TimeoutExpired:
             p.kill()
             code = p.wait()
-        return code, seen.decode("utf-8", "replace").replace(w.root, "@S@"), termios.tcgetattr(slave) == before
+        # PENDIN in the local flags is left out: macOS's kernel sets it itself when input was pending at a tcsetattr (macos-latest:
+        # lflag 1483 before, 536872395 = 1483 | PENDIN after); no program sets it, so it says nothing about a restore.
+        pendin = getattr(termios, "PENDIN", 0)
+        before[3], after = before[3] & ~pendin, termios.tcgetattr(slave)
+        after[3] &= ~pendin
+        if after != before:  # which attributes, for a failure seen only on one system
+            print("termios after %s differs (index, before, after): %r" % (
+                args, [(i, b, a) for i, (b, a) in enumerate(zip(before, after)) if b != a]))
+        return code, seen.decode("utf-8", "replace").replace(w.root, "@S@"), after == before
     finally:
         os.close(master)
         os.close(slave)

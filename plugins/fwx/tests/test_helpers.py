@@ -65,6 +65,17 @@ s.eq("toy_repo is on master", query(toy, "rev-parse", "--abbrev-ref", "HEAD"), "
 env = helpers.clean_env(EXTRA="1")
 s.ok("clean_env drops GIT_* and keeps the rest", not any(k.startswith("GIT_") and k not in helpers.GIT_ENV for k in env)
      and env.get("EXTRA") == "1" and env.get("PATH") == os.environ.get("PATH"))
+saved_sess = {k: os.environ.get(k) for k in ("CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "CODEX_THREAD_ID")}
+os.environ.update({"CLAUDE_CODE_SESSION_ID": "cc", "ANTIGRAVITY_CONVERSATION_ID": "agy", "CODEX_THREAD_ID": "cx"})
+try:
+    senv = helpers.clean_env()
+    s.eq("clean_env strips all session ID env vars", [k for k in saved_sess if k in senv], [])
+finally:
+    for k, v in saved_sess.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
 try:
     wt = helpers.add_worktree(toy, "side")
@@ -129,7 +140,10 @@ import subprocess
 import socket
 mine = [helpers.free_port() for _ in range(300)]
 s.eq("free_port: 300 calls, 300 different ports", len(set(mine)), 300)
-s.ok("free_port: below the ephemeral range, where the kernel gives nobody a port", max(mine) < 32768, "got %d, want below 32768" % max(mine))
+if sys.platform.startswith("linux"):  # the claim is an abstract Unix socket: Linux only
+    s.ok("free_port: below the ephemeral range, where the kernel gives nobody a port", max(mine) < 32768, "got %d, want below 32768" % max(mine))
+else:
+    helpers.not_run_case("free_port: below the ephemeral range", "abstract AF_UNIX sockets are Linux-only (bind(0) fallback on %s)" % sys.platform)
 child = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import helpers; print(' '.join(str(helpers.free_port()) for _ in range(300)))"
                         % os.path.dirname(os.path.realpath(__file__))], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                        env=helpers.clean_env(), timeout=120)
@@ -171,7 +185,9 @@ with tempfile.TemporaryDirectory(prefix="nogit-ctl-") as top:
 
 # time_scale: forced by the environment, measured otherwise. A child that takes 0.5 s to start (a starved process) against 0.06 s gives 9;
 # a quick child gives 1; a bad forced value falls back to the measurement; the cap is 20.
-real_run, real_env = helpers.subprocess.run, os.environ.get("FWX_TEST_TIME_SCALE")
+# The children's start is a fake clock, not a sleep: a sleep overshoots (macOS runners: 0.5 s measured as 0.54, which gave 10).
+real_run, real_env, real_clock = helpers.subprocess.run, os.environ.get("FWX_TEST_TIME_SCALE"), helpers.time.monotonic
+clock = [0.0]
 try:
     os.environ["FWX_TEST_TIME_SCALE"] = "7"
     s.eq("time_scale: forced to 7", helpers.time_scale(), 7.0)
@@ -179,8 +195,13 @@ try:
     s.eq("time_scale: a forced value under 1 is 1", helpers.time_scale(), 1.0)
     os.environ.pop("FWX_TEST_TIME_SCALE")
     for secs, want in ((0.0, 1.0), (0.5, 9.0), (60.0, 20.0)):
-        helpers.subprocess.run = lambda *a, _secs=secs, **k: time.sleep(_secs / 5 if _secs > 1 else _secs)  # five children, the median
-        s.eq("time_scale: a child that takes %.1f s to start gives %d" % (secs, want), helpers.time_scale(), want)
+        helpers.subprocess.run = lambda *a, _secs=secs, **k: clock.__setitem__(0, clock[0] + _secs)  # each of the five children
+        helpers.time.monotonic = lambda: clock[0]
+        try:
+            got = helpers.time_scale()
+        finally:
+            helpers.time.monotonic = real_clock
+        s.eq("time_scale: a child that takes %.1f s to start gives %d" % (secs, want), got, want)
 finally:
     helpers.subprocess.run = real_run
     if real_env is not None:

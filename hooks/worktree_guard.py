@@ -121,9 +121,12 @@ import collections
 import json
 import os
 import re
+import posixpath
 import shlex
 import sys
+import tempfile
 
+WINDOWS = os.name == "nt"
 SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
 # Tool name -> the field that holds the path it writes.
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
@@ -147,13 +150,80 @@ Config = collections.namedtuple("Config", "root write_roots write_prefixes workt
 CFG = None  # set in main() from the project, before any rule reads it
 
 
+_DEVICE = re.compile(r"^[\\/]{2}[?.][\\/](unc[\\/])?", re.I)
+_MSYS_DRIVE = re.compile(r"^[\\/]{1,2}([A-Za-z])(?=[\\/]|$)")
+MSYS_TMP = re.compile(r"^/tmp(?=/|$)")
+
+
+def native(p, windows=None):
+    """The one reading of a path's spelling, applied to every path before it is resolved (a write target, a cwd, a
+    `-C`, a `cd`): on Windows the device prefixes `\\\\?\\` and `\\\\.\\` (and their UNC form) are dropped, Git Bash's
+    `/c/x` and `//c/x` are `C:/x`, and `/tmp` is the temp folder. Elsewhere, p. Without it `\\\\?\\<main>` as a `-C`
+    or a cwd named no repository, and `/c/x` resolved to <current drive>:/c/x. `windows` is for the tests."""
+    if not (WINDOWS if windows is None else windows):
+        return p
+    m = _DEVICE.match(p)
+    if m:
+        return ("\\\\" if m.group(1) else "") + p[m.end():]
+    m = _MSYS_DRIVE.match(p)
+    if m:
+        return m.group(1).upper() + ":" + (p[m.end():] or "/")
+    if MSYS_TMP.match(p):
+        return tempfile.gettempdir() + p[4:]
+    return p
+
+
+def canon(path):
+    """The one spelling every comparison of two paths reads, a copy of the rules of guard_tool_use.py canon() (this hook
+    stands alone): lowercase, `/` for the separator, the device prefixes and MSYS's drive dropped or read as `c:/`, an NTFS
+    stream (`::$DATA`, `:name`) and each name's trailing dots and spaces dropped (Windows drops them), `.`, `..` and doubled
+    separators resolved."""
+    p = path.lower().replace("\\", "/")
+    m = re.match(r"^//[?.]/(unc/)?", p)
+    if m:
+        p = ("//" if m.group(1) else "") + p[m.end():]
+    else:
+        p = re.sub(r"^/{1,2}([a-z])(?=/|$)", lambda d: d.group(1) + ":", p)
+    drive, p = (p[:2], p[2:]) if re.match(r"^[a-z]:", p) else ("", p)
+    names = p.split("/")
+    names[-1] = names[-1].split(":", 1)[0] or names[-1]  # a stream follows the file's name, never a folder's
+    p = "/".join(n if n in (".", "..") else n.rstrip(" .") or n for n in names)
+    return drive + (posixpath.normpath(p) if p else "")
+
+
+def cmp(path):
+    """What two paths are compared as: canon() on Windows, where case, slashes and trailing dots do not count; the
+    path as it is elsewhere, where they do."""
+    return canon(path) if WINDOWS else path
+
+
+def prog(word, windows=None):
+    """A command word's program name, the one every rule matches: its basename; on Windows lowercase and without
+    `.exe`, `.cmd` or `.bat` (`C:\\Git\\cmd\\GIT.EXE` is `git`). `windows` is for the tests."""
+    if not (WINDOWS if windows is None else windows):
+        return os.path.basename(word)
+    return re.sub(r"\.(?:exe|cmd|bat)$", "", word.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower())
+
+
+def forward(p):
+    """p with / as the separator, for a path that goes back into command text, where shlex would read
+    a backslash as an escape. Windows only; elsewhere p."""
+    return p.replace(os.sep, "/") if WINDOWS else p
+
+
+def same(a, b):
+    """The two paths are spelled alike: on Windows, case and the kind of slash do not count."""
+    return cmp(a) == cmp(b)
+
+
 def tilde(p):
     """p with a leading ~ read as the shell reads it: `~` and `~/...` are this HOME, `~name/...`
     that user's home, and `~name` naming no user is left as written (a relative file). Blindly
-    joining HOME to the rest would turn `~notes.txt` into `<HOME>notes.txt`."""
-    if p == "~" or p.startswith("~/"):
+    joining HOME to the rest would turn `~notes.txt` into `<HOME>notes.txt`. Windows has no `~name`
+    (expanduser would invent <Users>\name for any name), so there it is always a relative file."""
+    if p == "~" or p.startswith("~/") or (WINDOWS and p.startswith("~\\")):
         return HOME + p[1:]
-    return os.path.expanduser(p) if p.startswith("~") else p
+    return os.path.expanduser(p) if p.startswith("~") and not WINDOWS else p
 
 
 def _absolute(p, where):
@@ -216,9 +286,12 @@ def load_config(argv):
     return Config(root, roots, prefixes, dirs, dir_prefixes)
 
 
-def in_prefix(real, prefix):
-    """real is <prefix><name> or lies under it, with a non-empty name."""
-    return real.startswith(prefix) and bool(real[len(prefix):].split("/", 1)[0])
+def in_prefix(real, prefix, direct=False):
+    """real is <prefix><name> or lies under it, with a non-empty name; with `direct`, it is
+    <prefix><name> itself, nothing deeper."""
+    real, prefix = cmp(real), cmp(prefix)
+    rest = real[len(prefix):]
+    return real.startswith(prefix) and bool(rest.split("/", 1)[0]) and not (direct and "/" in rest)
 
 
 def scratch_roots():
@@ -226,7 +299,9 @@ def scratch_roots():
     replaces the default list; only the test suite sets it, because its fixture repos
     live under /tmp and would otherwise all count as scratch."""
     override = os.environ.get("WORKTREE_GUARD_SCRATCH")
-    roots = override.split(":") if override is not None else ["/tmp", os.environ.get("TMPDIR") or ""]
+    roots = override.split(os.pathsep) if override is not None else [native("/tmp"), os.environ.get("TMPDIR") or ""]
+    if WINDOWS and override is None:
+        roots += [os.environ.get("TEMP") or "", os.environ.get("TMP") or ""]
     return [os.path.realpath(r) for r in roots if r]
 
 
@@ -241,7 +316,9 @@ def checkout_of(start):
     """(root, git_dir, common_dir, linked) for the checkout holding `start`, or None when
     no checkout holds it. A `.git` file that cannot be read, or holds no `gitdir:` line,
     raises: returning None would call a half-written worktree "no checkout" and allow."""
-    d = os.path.realpath(start)
+    if "\0" in start:   # POSIX realpath raises on it; Windows' reads past it, which would call a worktree "no checkout"
+        raise ValueError("embedded null character in %r" % start)
+    d = os.path.realpath(native(start))
     while True:
         dot = os.path.join(d, ".git")
         if os.path.isdir(dot):
@@ -259,7 +336,7 @@ def checkout_of(start):
             except OSError:
                 pass
             # A submodule's git dir is .git/modules/<name>: a checkout, but not a worktree.
-            linked = "/worktrees/" in git_dir.replace("\\", "/")
+            linked = "/worktrees/" in cmp(git_dir).replace("\\", "/")
             return d, git_dir, common, linked
         parent = os.path.dirname(d)
         if parent == d:
@@ -268,15 +345,16 @@ def checkout_of(start):
 
 
 def main_root(common_dir):
-    return os.path.dirname(common_dir) if os.path.basename(common_dir) == ".git" else common_dir
+    return os.path.dirname(common_dir) if os.path.basename(cmp(common_dir)) == ".git" else common_dir
 
 
 def inside(real, root):
+    real, root = cmp(real), cmp(root)
     return real == root or real.startswith(root.rstrip("/") + "/")
 
 
 def resolve(p, base):
-    return os.path.realpath(os.path.join(base, tilde(p)))
+    return os.path.realpath(os.path.join(native(base), native(tilde(p))))
 
 
 def outside_reason(raw, base, wt):
@@ -287,7 +365,7 @@ def outside_reason(raw, base, wt):
         return None
     real = resolve(raw, base)
     root, git_dir = wt
-    if real == os.path.join(root, ".git") or inside(real, git_dir):
+    if same(real, os.path.join(root, ".git")) or inside(real, git_dir):
         return ("%s is this worktree's git metadata. Rewriting it would detach the "
                 "worktree from its repository and switch this guard off." % raw)
     if (inside(real, root) or any(inside(real, r) for r in CFG.write_roots)
@@ -385,7 +463,7 @@ def command_words(words):
     assigns, wrappers, chdir = [], [], ""
     while words:
         w = words[0]
-        name = os.path.basename(w)
+        name = prog(w)
         if w in SHELL_KEYWORDS:
             words = words[1:]
             continue
@@ -443,7 +521,7 @@ def git_subcommand(args):
     while i < len(args) and args[i].startswith("-"):
         if args[i] in GIT_VALUE_OPTS and i + 1 < len(args):
             if args[i] == "-C":
-                where = os.path.join(where, args[i + 1])
+                where = os.path.join(where, native(args[i + 1]))
             i += 2
         else:
             i += 1
@@ -451,7 +529,7 @@ def git_subcommand(args):
 
 
 def nested_bodies(words):
-    if words and os.path.basename(words[0]) in NESTING_SHELLS:
+    if words and prog(words[0]) in NESTING_SHELLS:
         return [a for a in words[1:] if re.search(r"\s", a)]
     return []
 
@@ -590,7 +668,7 @@ def write_targets(seg):
     words = strip_prefix(split_words(split_unquoted(seg, PIPE)[0]) or [])
     if not words:
         return out
-    cmd, args = os.path.basename(words[0]), strip_redirect_words(words[1:])
+    cmd, args = prog(words[0]), strip_redirect_words(words[1:])
     paths = [a for a in args if not a.startswith("-")]
     if cmd in RELOCATE_COMMANDS:
         dest, srcs = paths[-1:], paths[:-1]
@@ -778,8 +856,8 @@ def substitution_value(body, base, env):
     $TMPDIR or /tmp; with no template, tmp.XXXXXXXXXX there. None for anything else."""
     words = strip_prefix(split_words(body.strip()) or [])
     if words == ["pwd"]:
-        return base
-    if not words or os.path.basename(words[0]) != "mktemp":
+        return forward(base)
+    if not words or prog(words[0]) != "mktemp":
         return None
     tmpdir, template, in_tmp, want_dir = None, None, False, False
     for a in words[1:]:
@@ -798,13 +876,13 @@ def substitution_value(body, base, env):
         elif template is None:
             template = a
     tmpdir = expand(tmpdir, env) if tmpdir else None
-    tmp = tmpdir or os.environ.get("TMPDIR") or "/tmp"
+    tmp = native(tmpdir or os.environ.get("TMPDIR") or "/tmp")
     if template is None:
-        return os.path.join(tmp, "tmp.XXXXXXXXXX")
+        return forward(os.path.join(tmp, "tmp.XXXXXXXXXX"))
     template = expand(template, env)
     if template is None:
         return None
-    return os.path.join(tmp if in_tmp else base, template)
+    return forward(os.path.join(tmp if in_tmp else base, native(template)))
 
 
 def substitute(seg, base, env):
@@ -855,7 +933,7 @@ def walk(cmd, start, visit):
             if words and words[0] in ("cd", "pushd"):
                 d = expand(words[1], env) if len(words) >= 2 else HOME
                 if d is not None and d != "-":
-                    base = os.path.join(base, d)
+                    base = os.path.join(base, native(d))
                     env["PWD"] = base
             for part in [seg] + split_unquoted(seg, PIPE)[1:]:
                 visit(part, base, env)
@@ -869,19 +947,27 @@ def walk(cmd, start, visit):
 # absolute (or ~) path counts only where the code writes it: the path argument of an open() with
 # a write mode, of a call that writes its first argument, or the destination of a copy, move or
 # link (a move's source too), seen through path.join() / Path() wrappers and Path(...).write_text().
-_INTERP = r"(?:python3?|node|perl|ruby|deno|bun|php)"
+# On Windows also the Python launcher and pythonw; a path's backslash and a quote closing a quoted program path
+# (`'C:\Python\python.exe' -c ...`) may stand where the word starts or ends, and case does not count.
+_INTERP = r"(?:python3?|node|perl|ruby|deno|bun|php" + ("|pythonw|py" if WINDOWS else "") + ")"
+_BEFORE = r"[\s;&|(/\\]" if WINDOWS else r"[\s;&|(/]"
+_AFTER = r"(?:\.(?:exe|cmd|bat))?['\"]?" if WINDOWS else ""
+_RE = re.I if WINDOWS else 0
 #
 # A lazy `[^\n]*?` gap from each interpreter word to its flag would scan to the end of the line
 # quadratically on repeated interpreter words (`python ` x 10,000). Stopping the gap at the next
 # interpreter word keeps scanning linear, and indexing heredoc closing lines once (heredoc_code)
 # avoids rescanning from every opener.
-_START = r"(?:^|[\s;&|(/])" + _INTERP + r"\b"
-_NOT_NEXT_START = r"(?:(?![\s;&|(/]" + _INTERP + r"\b)"
-INLINE_CODE = re.compile(_START + _NOT_NEXT_START + r"[^\n'\"])*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S)
-HEREDOC_OPEN = re.compile(_START + _NOT_NEXT_START + r"[^\n])*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n")
+_START = r"(?:^|" + _BEFORE + r")" + _INTERP + r"\b" + _AFTER
+_NOT_NEXT_START = r"(?:(?!" + _BEFORE + _INTERP + r"\b)"
+INLINE_CODE = re.compile(_START + _NOT_NEXT_START + r"[^\n'\"])*?\s-(?:c|e|p|pe|E|-eval)\s+(['\"])(.*?)(?<!\\)\1", re.S | _RE)
+HEREDOC_OPEN = re.compile(_START + _NOT_NEXT_START + r"[^\n])*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n", _RE)
 HEREDOC_END = re.compile(r"^[^\S\n]*(\w+)[^\S\n]*$", re.M)
 # A string literal that is an absolute or ~ path; a leading > or >> is perl's open(F, ">path").
-PATH_LITERAL = re.compile(r"""(['"])(>{1,2}\s*)?((?:/|~)[^'"\s`]*)\1""")
+# On Windows a drive-letter path (C:/x, C:\x) and a device path (\\?\C:\x) are one too, and a quoted path may hold spaces
+# (C:/Program Files/x); elsewhere `c:/x` is a relative name and the path stops at a space.
+PATH_LITERAL = re.compile(r"""(['"])(>{1,2}\s*)?((?:/|~|[A-Za-z]:[/\\]|[\\/]{2,4}[?.][\\/]{1,2})[^'"`\n]*)\1""" if WINDOWS
+                          else r"""(['"])(>{1,2}\s*)?((?:/|~)[^'"\s`]*)\1""")
 WRITE_MODE = re.compile(r"""^\s*(?:mode\s*=\s*|flags?\s*[:=]\s*)?['"](?:[rbt]*[wax][bt+]*|r[bt]*\+[bt]*|\+?>{1,2}|\+<)['"]"""
                         r"|\bO_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)\b")
 OPENERS = {"open", "openSync", "fopen", "sysopen"}
@@ -895,7 +981,7 @@ DEST_WRITERS = {"copyFileSync", "copyFile", "copyfile", "copytree", "copy2", "cp
 DEST_WRITERS_QUAL = {"copy", "cp", "symlink", "link", "rename", "move", "mv", "replace"}
 MOVES = {"rename", "renameSync", "move", "mv", "replace"}
 FILE_MODULES = {"os", "shutil", "fs", "promises", "fsp", "File", "FileUtils", "IO", "Dir", "Deno", "Bun"}
-WRAPPERS = {"join", "resolve", "Path", "PurePath", "PosixPath", "expanduser", "abspath", "realpath", "normpath", "str"}
+WRAPPERS = {"join", "resolve", "Path", "PurePath", "PosixPath", "WindowsPath", "PureWindowsPath", "expanduser", "abspath", "realpath", "normpath", "str"}
 PATH_METHOD = re.compile(r"\s*\.\s*(write_text|write_bytes|touch|mkdir|unlink|rmdir|symlink_to|hardlink_to|open)\s*\(")
 
 
@@ -966,7 +1052,7 @@ def _written(code, masked, start, end, hops=0):
         if argn:
             return False
         m = PATH_METHOD.match(masked, cp + 1)
-        if m and last in ("Path", "PurePath", "PosixPath"):
+        if m and last in ("Path", "PurePath", "PosixPath", "WindowsPath", "PureWindowsPath"):
             if m.group(1) != "open":
                 return True
             inner = _call_around(masked, m.end())
@@ -993,7 +1079,7 @@ def interpreter_pieces(cmd):
         for p in pieces(todo.pop()):
             budget = max(budget - 1, 0)
             words = strip_prefix(split_words(p) or [])
-            if words and re.match(_INTERP + r"[\d.]*$", os.path.basename(words[0])):
+            if words and re.match(_INTERP + r"[\d.]*$", prog(words[0])):
                 out.append(p)
             todo += nested_bodies(words) + substitution_bodies(p)
     return out
@@ -1032,7 +1118,10 @@ def interpreter_writes(cmd):
             if re.search(r"\+\s*$", code[:lit.start()]):
                 continue
             if lit.group(2) or _written(code, masked, lit.start(), lit.end()):
-                out.append(lit.group(3))
+                path = lit.group(3)
+                if WINDOWS and "\\\\" in path and all(len(r) % 2 == 0 for r in re.findall(r"\\+", path)):
+                    path = path.replace("\\\\", "\\")   # every backslash doubled: the source escapes them, the string has half
+                out.append(path)
     return out
 
 
@@ -1048,7 +1137,7 @@ def check_shell(cmd, cwd, wt):
                 deny("shell write: " + why)
         check_worktree_location(part, base, env)
     walk(cmd, cwd, visit)
-    if wt and re.search(_INTERP, cmd):
+    if wt and re.search(_INTERP, cmd, _RE):
         for t in interpreter_writes(cmd):
             why = outside_reason(t, cwd, wt)
             if why:
@@ -1064,7 +1153,7 @@ def check_worktree_location(piece, base, env):
     for body in nested_bodies(words):
         for p in pieces(body):
             check_worktree_location(p, base, env)
-    if not words or os.path.basename(words[0]) != "git":
+    if not words or prog(words[0]) != "git":
         return
     where, sub = git_subcommand(words[1:])
     if len(sub) < 2 or sub[0] != "worktree" or sub[1] not in ("add", "move"):
@@ -1074,7 +1163,7 @@ def check_worktree_location(piece, base, env):
     # project is not made outside its folders by hiding the repository behind `$(...)` or a variable
     # set outside the command. A scratch repository reached that way, from this project's checkout,
     # is refused with it (a literal -C of another repository is still left alone).
-    at = base if where_x is None else os.path.join(base, where_x)
+    at = base if where_x is None else os.path.join(base, native(where_x))
     positional, i, args = [], 2, sub
     while i < len(args):
         a = args[i]
@@ -1093,7 +1182,7 @@ def check_worktree_location(piece, base, env):
     repo = checkout_of(at)
     # Only this project's repository: a session here that makes a worktree of another
     # repo (`git -C /path/to/other-repo worktree add ...`) follows that repo's rules.
-    if not repo or main_root(repo[2]) != CFG.root:
+    if not repo or not same(main_root(repo[2]), CFG.root):
         return
     where_ok = "directly under %s%s" % (" or ".join(CFG.worktree_dirs), "".join(
         ", or as a folder named %s<name>" % p for p in CFG.worktree_prefixes))
@@ -1109,8 +1198,8 @@ def check_worktree_location(piece, base, env):
     real = resolve(t2, at)
     # A direct child only: a worktree nested inside another worktree's .claude/worktrees/
     # is also under this folder, and belongs to no one. A prefix names the worktree itself.
-    if (os.path.dirname(real) not in CFG.worktree_dirs
-            and not any(in_prefix(real, p) and "/" not in real[len(p):] for p in CFG.worktree_prefixes)):
+    if (not any(same(os.path.dirname(real), d) for d in CFG.worktree_dirs)
+            and not any(in_prefix(real, p, direct=True) for p in CFG.worktree_prefixes)):
         deny("git worktree %s puts a worktree at %s. Worktrees of this project live only %s; the "
              "project's worktree_guard.worktree_dirs names any other folder or prefix."
              % (sub[1], real, where_ok))
@@ -1131,7 +1220,8 @@ def main(argv=None):
         return
     ti = payload.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
-    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload.get("cwd") else os.getcwd()
+    raw_cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload.get("cwd") else os.getcwd()
+    cwd = native(raw_cwd)   # every later path is joined to the cwd as the system spells it
     try:
         repo = checkout_of(cwd)
     except Exception as e:
@@ -1139,7 +1229,7 @@ def main(argv=None):
         # not UTF-8), so there is no worktree to compare against. A cwd spelled under a
         # .claude/worktrees/ folder is taken as a worktree and refused; anywhere else the
         # call is allowed, as a crash outside a worktree is.
-        if "/.claude/worktrees/" in cwd.replace("\\", "/") + "/":
+        if "/.claude/worktrees/" in cmp(raw_cwd).replace("\\", "/") + "/":
             deny("the guard could not judge this call (%r), so it is refused inside a worktree" % e)
         return
     wt = (repo[0], repo[1]) if repo and repo[3] else None

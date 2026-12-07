@@ -1,0 +1,4 @@
+# Every text file checks out LF on every system (Git for Windows defaults to core.autocrlf=true);
+# cmd.exe reads a .cmd file best with CRLF. tests/test_gitattributes.py holds both.
+* text=auto eol=lf
+*.cmd text eol=crlf

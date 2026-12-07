@@ -51,7 +51,7 @@ TOY = sandbox.mkdtemp("owned-settings-keys-test-")
 HOME = os.path.join(TOY, "home")
 sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), "g1")
 sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), "g2")
-os.environ["HOME"] = HOME  # before the import: lib.STATE is computed there
+sandbox.set_home(HOME)  # before the import: lib.STATE is computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)

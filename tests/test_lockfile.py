@@ -234,7 +234,7 @@ put(plugins_path, json.dumps({"plugins": {
         "not-a-dict",
         {"version": "1.0.0", "lastUpdated": None},
         {"version": "2.0.0", "lastUpdated": 999999},
-        {"version": "3.0.0", "lastUpdated": "2026-01-01T00:00:00Z"},
+        {"version": "3.0.0", "lastUpdated": "1999-11-01T00:00:00Z"},
     ],
     "all-bad-ts@m": [
         {"version": "0.1.0", "lastUpdated": None},

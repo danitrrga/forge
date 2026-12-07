@@ -42,24 +42,26 @@ import contextlib
 import io
 import json
 import os
-import pwd
 import shlex
 import shutil
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
+sandbox.need_symlinks()  # forge init stops with a FAIL where links are refused (Windows without Developer Mode, by decision)
+
 sys.path.insert(0, sandbox.FORGE)
-from forge import cli, lib, toolchain  # noqa: E402  (pure functions and two path constants only: nothing here writes through them)
+from forge import cli, lib, sysutil, toolchain  # noqa: E402  (pure functions and two path constants only: nothing here writes through them)
 
 failures, notrun, n_checks = [], [], [0]
 # XDG_CONFIG_HOME an empty directory: git reads $XDG_CONFIG_HOME/git/ignore whatever GIT_CONFIG_GLOBAL says, and a developer's own global
 # ignore of `.claude/settings.local.json` hid a file from `git status` here while CI listed it (3.6 U2c: ci-local passed, CI failed).
 GIT_ENV = dict(os.environ, XDG_CONFIG_HOME=sandbox.mkdtemp("fresh-install-xdg-"), **sandbox.GIT_ENV)
 HINDSIGHT_HOOK = os.path.join(".hindsight", "coding-agents", "dist", "claude-hook.js")
-INTEGRATIONS = ("codex", "hindsight", "consent")
+INTEGRATIONS = ("codex", "agy", "hindsight", "consent")
 # What `forge new` leaves untracked in a project whose own files it must not touch: nothing. An untrimmed
 # project with no servers needs no .claude/settings.local.json, there is no pointer in CLAUDE.md, no ignore
 # line and no .codex/ with Codex off, and sync_system_doc.py writes the copy of AGENT-SYSTEM.md into a
@@ -68,7 +70,7 @@ INTEGRATIONS = ("codex", "hindsight", "consent")
 # 3.6 U2c: the one exception is .claude/settings.local.json, which holds only the `permissions.deny` rules that keep a project's agents
 # out of forge (every project but forge's own gets them, a fresh install's demo project included); the test below pins its keys.
 DEMO_UNTRACKED = {".claude/settings.local.json"}
-REAL_HOME = pwd.getpwuid(os.getuid()).pw_dir
+REAL_HOME = sysutil.real_home()
 ASK_CODEX = "Codex found: manage its config too? [Y/n]"
 ASK_GSD = "pnpm found: install GSD (planning skills, unpatched from its package with pnpm dlx @opengsd/gsd-core)? [Y/n]"
 
@@ -90,12 +92,10 @@ def tail(text, n=6):
 # ---------------------------------------------------------------- the world
 
 def stub(bin_dir, log_dir, name, extra=""):
-    """An executable `name` that appends its argv to log_dir/name.log, then runs `extra` (shell)."""
-    os.makedirs(bin_dir, exist_ok=True)
-    p = os.path.join(bin_dir, name)
-    with open(p, "w") as fh:
-        fh.write('#!/bin/sh\necho "$@" >> %s\n%s\n' % (os.path.join(log_dir, name + ".log"), extra))
-    os.chmod(p, 0o755)
+    """An executable `name` (tests/fakebin.py: a .cmd on Windows) that appends its argv to log_dir/name.log, then runs `extra`
+    (Python, with sys imported)."""
+    fakebin.script(bin_dir, name, "import sys\nwith open(%r, 'a') as fh:\n    fh.write(' '.join(sys.argv[1:]) + '\\n')\n%s\n"
+                   % (os.path.join(log_dir, name + ".log"), extra))
 
 
 class World:
@@ -128,7 +128,7 @@ class World:
         os.makedirs(npm_root)
         for name in ("npm", "pnpm", "codex", "systemctl"):
             # `npm root -g` names an empty directory: nothing is installed, and an install does nothing.
-            stub(bin_dir, self.logs, name, 'test "$1 $2" = "root -g" && echo %s' % npm_root if name == "npm" else "")
+            stub(bin_dir, self.logs, name, "if sys.argv[1:3] == ['root', '-g']:\n    print(%r)" % npm_root if name == "npm" else "")
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir=bin_dir,
                                     FORGE_WRITE_LOG=os.path.join(self.logs, "writes.log"),
                                     GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
@@ -185,14 +185,15 @@ def git_out(*argv):
 # ---------------------------------------------------------------- the assertions
 
 def hook_commands(home, also=()):
-    """Every hook command in home/.claude/settings.json, then in each settings file of `also` (a project's
+    """Every hook command identity (lib.hook_line) in home/.claude/settings.json, then in each settings file of `also` (a project's
     .claude/settings.local.json, where the hooks written per project land)."""
     out = []
 
     def walk(x):
         if isinstance(x, dict):
-            if isinstance(x.get("command"), str):
-                out.append(x["command"])
+            line = lib.hook_line(x)
+            if line is not None:
+                out.append(line)
             for v in x.values():
                 walk(v)
         elif isinstance(x, list):
@@ -209,25 +210,37 @@ def hook_check(home, also=()):
     command is the world's HOME."""
     checked, missing = 0, []
     for command in hook_commands(home, also):
-        try:
-            words = shlex.split(command)
-        except ValueError:
-            words = command.split()
-        paths = [os.path.join(home, w[2:]) if w.startswith("~/") else w for w in words[1:] if w.startswith(("/", "~/"))]
+        parts = lib.hook_parts(command)
+        if parts is not None:
+            words = parts
+        else:
+            line = command.replace("\\", "/") if os.name == "nt" else command  # a Windows path's backslashes are escapes to shlex
+            try:
+                words = shlex.split(line)
+            except ValueError:
+                words = line.split()
+        paths = [os.path.join(home, w[2:]) if w.startswith("~/") else w for w in words[1:]
+                 if w.startswith(("/", "~/")) or (os.name == "nt" and w[1:3] == ":/")]
         checked += bool(paths)
         missing += [(command, p) for p in paths if not os.path.exists(p)]
     return checked, missing
 
 
 def real_home_in(world, files):
-    """The files of `files` (paths relative to the world) whose text holds the real HOME."""
-    needle, out = REAL_HOME.encode(), []
+    """The files of `files` (paths relative to the world) whose text holds the real HOME. The world's own paths are taken out
+    first: on Windows the temp folder, so the world, lies under the real profile. Each path is looked for as written, JSON-escaped
+    and with forward slashes (one spelling on POSIX)."""
+    spell = lambda p: {s.encode() for s in (p, p.replace("\\", "\\\\"), p.replace("\\", "/"))}
+    out = []
     for rel in files:
         p = os.path.join(world.top, rel)
         if os.path.isfile(p) and not os.path.islink(p):
             with open(p, "rb") as fh:
-                if needle in fh.read():
-                    out.append(rel)
+                text = fh.read()
+            for own in sorted(spell(world.top), key=len, reverse=True):
+                text = text.replace(own, b"")
+            if any(needle in text for needle in spell(REAL_HOME)):
+                out.append(rel)
     return out
 
 
@@ -257,7 +270,7 @@ def choice_cases():
         got, why = cli.init_choices(yes, with_names, without_names, have, ask)
         return got, why, list(asked)
 
-    both, neither = {"codex": True, "pnpm": True}, {"codex": False, "pnpm": False}
+    both, neither = {"codex": True, "agy": False, "pnpm": True}, {"codex": False, "agy": False, "pnpm": False}  # init_preflight reports every optional adapter
     off = {k: False for k in INTEGRATIONS}
     # D5: `gsd` is no longer an integration, so init neither asks about GSD nor returns a `gsd` key, whatever is on PATH.
     # Red on 987388c (as the checks printed there):
@@ -266,7 +279,7 @@ def choice_cases():
     #   "FAIL init_choices asks the one question, and takes `no` -- ({... 'gsd': False ...}, [ASK_CODEX, ASK_GSD]), want (..., [ASK_CODEX])",
     #   "... asks only about what --without left open" and "... asks only about the tools it found" (each still asked ASK_GSD), and
     #   "FAIL init_choices --with gsd is refused as an unknown integration is refused, naming gsd -- got {... 'gsd': True ...}, None".
-    got, why, q = run(True, [], [], {"codex": False, "pnpm": True})
+    got, why, q = run(True, [], [], {"codex": False, "agy": False, "pnpm": True})
     want("init_choices --yes with pnpm on PATH asks nothing and returns no gsd key", (got, why, q), (off, None, []))
     check("init_choices --yes with pnpm on PATH never offers GSD", "gsd" not in (got or {}) and ASK_GSD not in q, "got %r, asked %r" % (got, q))
     want("init_choices --yes takes what it found, and asks nothing", run(True, [], [], both), (dict(off, codex=True), None, []))
@@ -276,7 +289,7 @@ def choice_cases():
     want("init_choices asks the one question, and takes `no`", (got, q), (off, [ASK_CODEX]))
     got, why, q = run(False, [], ["codex"], both)
     want("init_choices asks only about what --without left open", (got, q), (off, []))
-    got, why, q = run(False, [], [], {"codex": False, "pnpm": True})
+    got, why, q = run(False, [], [], {"codex": False, "agy": False, "pnpm": True})
     want("init_choices asks only about the tools it found", (got, q), (off, []))
     want("init_choices --with switches on what is not detected", run(True, ["hindsight"], [], neither),
          (dict(off, hindsight=True), None, []))
@@ -290,7 +303,7 @@ def choice_cases():
     for flag, with_names, without_names in (("--with", ["caveman"], []), ("--without", [], ["caveman"])):
         got, why, q = run(True, with_names, without_names, both)
         want("init_choices %s caveman is refused as an unknown integration" % flag, (got, why),
-             (None, "unknown integration 'caveman' (one of codex, hindsight, consent)"))
+             (None, "unknown integration 'caveman' (one of codex, agy, hindsight, consent)"))
     got, why, q = run(True, ["hindsight"], ["hindsight"], both)
     check("init_choices a name in both lists is refused", got is None and "hindsight" in (why or ""), "got %r, %r" % (got, why))
 
@@ -367,7 +380,7 @@ def main_world():
     # nothing. Red with "caveman" put back in lib.INTEGRATIONS: "init --with caveman is refused as an unknown integration, exit 1, nothing written -- exit 1: ! forge init: failed -- doctor (exit 1) | ..." (init ran and wrote config/forge.json).
     code, out = w.forge("init", "--yes", "--with", "caveman")
     check("init --with caveman is refused as an unknown integration, exit 1, nothing written",
-          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, hindsight, consent)" in out
+          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, agy, hindsight, consent)" in out
           and not os.path.exists(w.path("config", "forge.json")), "exit %d: %s" % (code, tail(out, 3)))
     code, out = w.forge("init", "--yes", "--without", "codex")
     check("init --yes --without codex exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
@@ -383,7 +396,8 @@ def main_world():
     outside = [p for p in logged if not os.path.realpath(p).startswith(w.top + os.sep)]
     check("every path forge logged lies under the world (%d logged)" % len(logged), len(logged) > 0 and not outside,
           "logged %d, outside: %s" % (len(logged), outside[:3]))
-    named = ("config/forge.json", "config/projects/forge.claude.json", "config/mcp-registry.json", "credentials/secrets.json", "config/AGENT-SYSTEM.md")
+    named = tuple(os.path.normpath(s) for s in ("config/forge.json", "config/projects/forge.claude.json", "config/mcp-registry.json",
+                                               "credentials/secrets.json", "config/AGENT-SYSTEM.md"))  # printed with the system's separator
     check("the init output names what it wrote", all(s in out for s in named), "missing %s in: %s" % ([s for s in named if s not in out], tail(out, 30)))
 
     fj = read_json(w.path("config", "forge.json")) or {}
@@ -398,7 +412,8 @@ def main_world():
          {"project": "forge", "project_path": w.root, "servers": [], "writes_tracked_files": False})
     want("the registry is empty", (read_json(w.path("config", "mcp-registry.json")) or {}).get("servers"), {})
     sec = w.path("credentials", "secrets.json")
-    want("credentials/secrets.json is `{}`, mode 600", (read_json(sec), oct(os.stat(sec).st_mode & 0o777) if os.path.exists(sec) else None), ({}, "0o600"))
+    want("credentials/secrets.json is `{}`, the user's alone (0600; a user-only ACL on Windows)",
+         (read_json(sec), os.path.exists(sec) and sysutil.is_private(sec)), ({}, True))
     # Every reader opens credentials/secrets.json (mcp.secrets_file), so init makes no config/secrets.json: a file symlink needs
     # Developer Mode on Windows. Red on master: "FAIL init makes no config/secrets.json -- True, want False" (it linked one).
     want("init makes no config/secrets.json", os.path.lexists(w.path("config", "secrets.json")), False)
@@ -415,13 +430,14 @@ def main_world():
     print("%d hook command(s) checked" % checked)
     check("every hook command names a script that exists (%d checked)" % checked, checked > 0 and not missing,
           "%d checked, missing: %s" % (checked, missing[:3]))
-    session = "%s/bin/forge session-start" % w.root
-    check("~/.claude/settings.json has the SessionStart row that runs this checkout", any(session in c for c in hook_commands(w.home)),
+    session = "%s/bin/forge session-start" % (w.root.replace("\\", "/") if os.name == "nt" else w.root)
+    check("~/.claude/settings.json has the SessionStart row that runs this checkout",
+          any(session in lib.hook_text(lib.hook_fields(c)) for c in hook_commands(w.home)),
           "no command holds %s" % session)
     skills_dir = os.path.join(w.home, ".claude", "skills")
     want("zero skills are linked", os.listdir(skills_dir) if os.path.isdir(skills_dir) else [], [])
-    if w.top.startswith(REAL_HOME + os.sep):
-        notrun.append("no file holds the real HOME: the world lies under it, so the assertion cannot be shown")
+    if REAL_HOME is None:
+        notrun.append("no file holds the real HOME: this account has no home on record")
     else:
         leaks = real_home_in(w, changed)
         check("no file init changed or created holds the real HOME (%d scanned)" % len(changed), len(changed) > 0 and not leaks, "leaks: %s" % leaks)
@@ -468,12 +484,15 @@ def main_world():
     want("the project's untracked files are the pinned set (%d)" % len(DEMO_UNTRACKED), fresh, DEMO_UNTRACKED)
     sl = read_json(os.path.join(w.demo, ".claude", "settings.local.json")) or {}
     deny = (sl.get("permissions") or {}).get("deny") or []
+    tool_deny = ["PowerShell"] if sysutil.WINDOWS else []
+    edit_rules = [r for r in deny if r not in tool_deny]
     want("the demo's settings.local.json holds only permissions.deny, of Edit rules under the toy forge",
-         (sorted(sl), sorted(sl.get("permissions") or {}), bool(deny) and all(r.startswith("Edit(//") and w.root in r for r in deny)),
+         (sorted(sl), sorted(sl.get("permissions") or {}),
+          set(tool_deny) <= set(deny) and bool(edit_rules) and all(r.startswith("Edit(//") and sysutil.rule_path(w.root) in r for r in edit_rules)),
          (["permissions"], ["deny"], True))
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
-    check("forge new put the project's key in the world's ~/.claude.json", w.demo in keys, "keys: %s" % sorted(keys))
-    check("the add output names the project it wrote", "config/projects/demo.claude.json" in out, tail(out))
+    check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))
+    check("the add output names the project it wrote", os.path.normpath("config/projects/demo.claude.json") in out, tail(out))
 
     # Turning framework on for a project in a fresh install works out of the box without editing plugin_source.
     # Red on 7b560c1: "FAIL forge sync demo with framework: true succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config"
@@ -529,7 +548,7 @@ def controls(w, before):
     checked, missing = hook_check(w.home, demo_sl)
     target = os.path.join(w.home, HINDSIGHT_HOOK)
     print("control (a), hindsight on: %d hook command(s) checked, missing %s" % (checked, sorted({p for _, p in missing})))
-    check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(p == target for _, p in missing),
+    check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
           "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
     with open(fj_path, "w") as fh:
         fh.write(good_fj)
@@ -541,8 +560,8 @@ def controls(w, before):
           "sync exit %d, missing %s" % (code, missing[:2]))
 
     # (b) the real HOME in a project's env: the no-real-HOME assertion must see it.
-    if w.top.startswith(REAL_HOME + os.sep):
-        notrun.append("control (b): the world lies under the real HOME, so the assertion cannot be shown")
+    if REAL_HOME is None:
+        notrun.append("control (b): this account has no home on record")
     else:
         pp = w.path("config", "projects", "forge.claude.json")
         good, pre_b = open(pp).read(), w.snapshot()
@@ -661,7 +680,7 @@ def pnpm_world():
     want("forge skills touched neither npm nor pnpm", (w.stub_calls()["npm"], w.stub_calls()["pnpm"]), ([], []))
 
     broken = World("pnpm-broken")
-    stub(os.path.join(broken.top, "stubs"), broken.logs, "pnpm", "exit 3")
+    stub(os.path.join(broken.top, "stubs"), broken.logs, "pnpm", "sys.exit(3)")
     code, out = broken.forge("init", "--yes", "--without", "codex")
     check("a pnpm that exits 3 is never run: init exits 0 and names no failed step",
           code == 0 and "! forge init" not in out and broken.stub_calls()["pnpm"] == [], "exit %d: %s" % (code, tail(out, 6)))
@@ -682,7 +701,7 @@ def kept_world():
     code, out = w.forge("init", "--yes", "--without", "codex")
     check("init over existing data exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
     for rel, text in mine.items():
-        check("init keeps %s" % rel, open(w.path(rel)).read() == text and "kept   %s" % rel in out, "now %r; %s" % (open(w.path(rel)).read(), tail(out, 20)))
+        check("init keeps %s" % rel, open(w.path(rel)).read() == text and "kept   %s" % os.path.normpath(rel) in out, "now %r; %s" % (open(w.path(rel)).read(), tail(out, 20)))
     want("init writes no config/AGENT-SYSTEM.md over a docs/AGENT-SYSTEM.md", os.path.exists(w.path("config", "AGENT-SYSTEM.md")), False)
 
 

@@ -90,7 +90,8 @@ MUTANTS = {
     "K1: the key names dropped":
         ('    r"credentials\\.json", *SSH_KEYS, r"\\.pem\\b",\n', '    r"credentials\\.json", r"\\.pem\\b",\n'),
     "K1: the user CLI stores dropped":
-        ('    r"\\.config/gh/hosts\\.yml", r"\\.npmrc\\b", r"com\\.vercel\\.cli/auth\\.json",\n', ''),
+        ('    r"\\.config/gh/hosts\\.yml", r"\\.npmrc\\b", r"com\\.vercel\\.cli/(?:data/)?auth\\.json", r"github cli/hosts\\.yml",\n',
+         ''),
     "K1: Hindsight's store dropped":
         ('FORGE_CREDENTIALS, HINDSIGHT_STORE,\n', 'FORGE_CREDENTIALS,\n'),
     "K1: forge's credentials/ and config/secrets dropped":
@@ -103,11 +104,11 @@ MUTANTS = {
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + FORGE_RELATIVE_STORES + secrets'),
     "K1: .ssh and .aws as directories dropped":
-        ('FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,', 'FORGE_CONFIG_SECRETS, HOME_STORE_DIRS, HINDSIGHT_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,'),
     "K1: the home store directories dropped":
-        ('FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,', 'FORGE_CONFIG_SECRETS, STORE_DIRS, HINDSIGHT_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,'),
     "K1: ~/.hindsight's bare directories dropped":
-        ('FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,', 'FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS,'),
     "K1: the project's secret_paths not read":
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else [])'),
@@ -123,13 +124,14 @@ MUTANTS = {
          '        if hit:\n            return None if metadata(st, cmd) else hit\n'),
     # ---- K2: file tools
     "K2: the protected-path loop off":
-        ('                if any(re.search(pat, p) for p in spellings):\n                    return "protected_file"',
-         '                if False:\n                    return "protected_file"'),
+        ('            if any(re.search(pat, p) for p in spellings):\n                return "protected_file"',
+         '            if False:\n                return "protected_file"'),
     "K2: no cwd join (a relative path passes)":
-        ('    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))', '    spellings = (path,)'),
+        ('    spellings = [norm(p) for p in (path, os.path.normpath(joined), os.path.realpath(joined))]',
+         '    spellings = [norm(p) for p in (path,)]'),
     "K2: no realpath (a link into a store passes)":
-        ('    spellings = (path, os.path.normpath(joined), os.path.realpath(joined))',
-         '    spellings = (path, os.path.normpath(joined))'),
+        ('    spellings = [norm(p) for p in (path, os.path.normpath(joined), os.path.realpath(joined))]',
+         '    spellings = [norm(p) for p in (path, os.path.normpath(joined))]'),
     "K2: NotebookEdit's notebook_path not read":
         ('FILE_PATH_KEYS = {"Grep": "path", "NotebookEdit": "notebook_path"}', 'FILE_PATH_KEYS = {"Grep": "path"}'),
     # ---- K3: git hooks bypassed, git config written
@@ -178,7 +180,7 @@ MUTANTS = {
     "K4: unlink and touch dropped from the write verbs (item 6)":
         ('"rm", "unlink", "touch", "tee",', '"rm", "tee",'),
     "K4: a harness path not matched once normalised (item 6)":
-        ('    if HARNESS.search(w) or HARNESS.search(posixpath.normpath(w)):', '    if HARNESS.search(w):'),
+        ('def harness_word(word, harness):\n    w = canon(word)', 'def harness_word(word, harness):\n    w = norm(word)'),
     "K4: nice -n's value taken as the verb (item 5)":
         ('            i += 2 if w[i] in WRAPPER_VALUES.get(was, ()) else 1', '            i += 1'),
     "K4: the PowerShell and cmd verbs dropped":
@@ -199,6 +201,112 @@ MUTANTS = {
     # ---- the wiring
     "a crash in main exits 1 (the call runs)":
         ("        guard_main(args)\n    except Exception as e:\n", "        guard_main(args)\n    except ZeroDivisionError as e:\n"),
+    # ---- fail closed (part 10.3 T1): each turns a refusal of what the guard could not check into an allow
+    "an unreadable call is allowed (fail-closed trap off)":
+        ('    if call is None:\n        deny("the guard could not read this call', '    if call is None:\n        return\n        deny("'),
+    "a crash while the module loads exits 1 (no excepthook)":
+        ('    sys.excepthook = _crashed\n', '    pass\n'),
+    # ---- Windows (T2) and the other harnesses (T3)
+    "Windows: Claude Code's PowerShell tool not refused":
+        ('    if tool == POWERSHELL_TOOL:\n', '    if False:\n'),
+    "Windows: the cmd/PowerShell rules off for Codex and agy":
+        ('RUN_BY_OTHER_SHELL[0] and windows_shells() and coarse_refusal', 'False and coarse_refusal'),
+    "Windows: another shell not refused in a cmd/PowerShell command":
+        ('    m = COARSE_SHELL.search(text)\n', '    m = None\n'),
+    "Windows: a hook-bypass word not refused in a cmd/PowerShell command":
+        ('    elif COARSE_BYPASS.search(text):\n', '    elif False:\n'),
+    "Windows: a harness path not refused in a cmd/PowerShell command":
+        ('        if hit:\n            why = "names a harness', '        if False:\n            why = "names a harness'),
+    "Windows: a store not refused in a cmd/PowerShell command":
+        ('            if store:\n', '            if False:\n'),
+    "Windows: quotes and escapes kept in the coarse text":
+        ('''    text = re.sub(r"[\\"'`^]", "", norm(cmd))''', '    text = norm(cmd)'),
+    "Windows: Codex's commands not taken as cmd/PowerShell":
+        ('            RUN_BY_OTHER_SHELL[0] = True\n            if tool == "exec_command":',
+         '            pass\n            if tool == "exec_command":'),
+    "Windows: agy's commands not taken as cmd/PowerShell":
+        ('        RUN_BY_OTHER_SHELL[0] = True\n        return "Bash"', '        pass\n        return "Bash"'),
+    "normaliser: a file tool's path not canon()-spelled":
+        ('    spellings += [canon(p) for p in spellings]\n', '    pass\n'),
+    "normaliser: an NTFS stream kept":
+        ('n.split(":", 1)[0].rstrip(" .") or n for n in p.split("/")]', 'n.rstrip(" .") or n for n in p.split("/")]'),
+    "normaliser: trailing dots kept":
+        ('n if n in (".", "..") else n.split(":", 1)[0].rstrip(" .") or n for n in p.split("/")]', 'n if n in (".", "..") else n.split(":", 1)[0] or n for n in p.split("/")]'),
+    "normaliser: . and .. not resolved":
+        ('    return drive + (posixpath.normpath(p) if p else "")', '    return drive + p'),
+    "normaliser: a command's words not canon()-spelled for the stores":
+        ('        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w)))]',
+         '        words = [norm(w) for w in st.checked()]'),
+    "nested shell: not refused":
+        ('    shell = next((st.words[st.verb()[0]] for st in stages + extra if nested_shell(st)), None)',
+         '    shell = None'),
+    "nested shell: cmd not one":
+        ('NESTED_SHELLS = {"powershell", "pwsh", "cmd", "wsl"}', 'NESTED_SHELLS = {"powershell", "pwsh", "wsl"}'),
+    "nested shell: %COMSPEC% not one":
+        ('(name in NESTED_SHELLS or bool(COMSPEC.match(norm(st.words[at]))))', '(name in NESTED_SHELLS)'),
+    "Windows: git config writes not refused in a cmd/PowerShell command":
+        ('    if coarse_git_config(text):\n', '    if False:\n'),
+    "Windows: git config after a global option not seen":
+        (r'''COARSE_GIT_CONFIG = re.compile(r"(?<![\w-])git(?:\.exe)?((?:\s+-\S+)*?)\s+config''',
+         r'''COARSE_GIT_CONFIG = re.compile(r"(?<![\w-])git(?:\.exe)?()\s+config'''),
+    "Windows: a write flag after a read flag not seen in git config":
+        ('args[0] not in GIT_CONFIG_READ or any(a in GIT_CONFIG_WRITE for a in args)', 'args[0] not in GIT_CONFIG_READ'),
+    "Windows: the coarse text split only on spaces before canon()":
+        ('re.split(r"[\\s(),;=:]+", text)', 're.split(r"\\s+", text)'),
+    "harness_paths: an absolute word joined to the cwd before canon()":
+        ('    path = canon(os.path.expanduser(word)) if word.startswith("~") else w\n',
+         '    path = canon(os.path.expanduser(word) if word.startswith("~") else os.path.join(CWD[0], word))\n'),
+    "K3: the Windows pass not read for a hook bypass":
+        ('    for st in stages + extra:\n        reason = hook_bypass(st)', '    for st in stages:\n        reason = hook_bypass(st)'),
+    "K2: ~/.aws and ~/.kube as folders not protected":
+        ('    r"/\\.(?:aws|kube)$",\n', ''),
+    "Windows: the hook and git variables set in a cmd/PowerShell command not refused":
+        ('                           r"|set-item\\s+(?:-path\\s+)?env:(?:husky|lefthook|git_)|%(?:husky|lefthook|git_\\w+)%\\s*="',
+         '                           r""'),
+    "Windows: bare .git and .claude not protected in a cmd/PowerShell command":
+        ('|(?:^|[\\s/=:(,;])\\.(?:git|claude)(?=[\\s;|&),]|$)")', '")'),
+    "Codex: an argv's items read with the metadata exception":
+        ('        pat = argv and store_named([Stage(argv, raw=True)], cmd, secrets)', '        pat = None'),
+    "Windows: the %APPDATA% store directories dropped":
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,'),
+    "harness_paths: resolved under the project only, not every root agy names":
+        ('for h in out["harness_paths"] for root in dict.fromkeys([PROJECT] + ROOTS)]',
+         'for h in out["harness_paths"] for root in [PROJECT]]'),
+    "agy: a refusal not written on stdout":
+        ('    if FROM_AGY[0]:\n        sys.stdout.write(', '    if False:\n        sys.stdout.write('),
+    "agy: a refusal exits 0 (the decision alone)":
+        ('        sys.stdout.flush()\n    sys.stderr.write(line + "\\n")\n    sys.exit(2)',
+         '        sys.stdout.flush()\n        sys.exit(0)\n    sys.stderr.write(line + "\\n")\n    sys.exit(2)'),
+    "agy: a tool's path arguments not read":
+        ('    if tool.startswith(AGY):\n', '    if False:\n'),
+    "agy: the project taken from the hook's working folder, not the call's paths":
+        ('    if in_forge or not os.environ.get("CLAUDE_PROJECT_DIR"):\n        set_project(',
+         '    if False:\n        set_project('),
+    "agy: forge's rules only when the last path named is in forge":
+        ('    in_forge = next((f for f in map(forge_root_of, places) if f), None)',
+         '    in_forge = forge_root_of(places[-1])'),
+    "agy: a call naming no path read with the hook's own folder":
+        ('    if not places:\n        return None', '    if not places:\n        places = [os.getcwd()]'),
+    "agy: a payload in both shapes read as agy's":
+        ('    if "tool_name" in payload or "tool_input" in payload:\n        return None',
+         '    if False:\n        return None'),
+    "Codex: a patch onto the harness not refused":
+        ('        target = next((p for p, _ in opened(tool, tool_input) if harness_word(p, harness)), None)',
+         '        target = None'),
+    "Codex: a patch that is not text read as it can be":
+        ('        if tool == "apply_patch" and not all(', '        if False and not all('),
+    "Codex: a CRLF patch header not read":
+        ('(.+?)[ \\t\\r]*$",', '(.+?)[ \\t]*$",'),
+    "Codex: an indented patch header not read":
+        ('PATCH_FILE = re.compile(r"^[ \\t]*\\*\\*\\*', 'PATCH_FILE = re.compile(r"^\\*\\*\\*'),
+    "agy: grep_search's Includes not read as globs":
+        ('        globs = [g for g in agy_strings(ti.get("Includes") or []) if g]', '        globs = []'),
+    "agy: a plural Directories argument not read as a path":
+        ('director(?:y|ies)|target', 'directory|target'),
+    "agy: a path argument that is not a string read as it can be":
+        ('    if any(agy_strings(v) is None for k, v in args.items()', '    if False and any(agy_strings(v) is None for k, v in args.items()'),
+    "Codex: apply_patch's files not read":
+        ('    if tool == "apply_patch":\n        return [(p, "")', '    if False:\n        return [(p, "")'),
     "a broken config runs the core":
         ('        deny("guard config: %s. Every call is refused until it is fixed; instead of retrying, "\n'
          '             "fix that file in forge or ask the user." % e)',
@@ -206,8 +314,10 @@ MUTANTS = {
     "the alert log not written":
         ('        if reason in ("secret_dump_blocked", "keyring_dump_blocked"):', '        if False:'),
 }
-# A mutant no realistic command tells apart from the real guard goes here, with the reason. None today.
-MAY_SURVIVE = set()
+# A mutant no realistic command tells apart from the real guard goes here, with the reason.
+# The mutant below is one half of a fix (Gemini pass 3), enough alone: the coarse text is split at `:` before canon(), and
+# canon() now strips a stream from every name too, so no command tells the split's mutant apart.
+MAY_SURVIVE = {"Windows: the coarse text split only on spaces before canon()"}
 
 
 def place(tmp, label, text):
@@ -264,7 +374,9 @@ def main():
     print("mutants: %d, not applied: %d, survived: %d" % (len(MUTANTS), len(missing), len(survived)))
     for n in missing:
         print("  NOT APPLIED (the code it mutates moved): %s" % n)
-    failed = not MUTANTS or missing or survived
+    # The Windows spellings (S1 to S3 of the PR 364 security review) carry their own file and mutants.
+    spelling = subprocess.run([sys.executable, os.path.join(HERE, "test_guard_windows_spellings.py"), "--mutants"]).returncode
+    failed = not MUTANTS or missing or survived or spelling
     sandbox.cleanup(failed)
     return 1 if failed else 0
 

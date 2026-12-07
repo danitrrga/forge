@@ -48,12 +48,14 @@ import helpers  # noqa: E402
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 from fwx import layout, state  # noqa: E402
 
+for k in helpers.SESSION_VARS:
+    os.environ.pop(k, None)
 s = helpers.Suite()
-NOSESSION = {"CLAUDE_CODE_SESSION_ID": ""}
+NOSESSION = {k: "" for k in helpers.SESSION_VARS}
 
 
 def st(cwd, *args, session="sess-1", env=None):
-    e = {"CLAUDE_CODE_SESSION_ID": session} if session else dict(NOSESSION)
+    e = dict(NOSESSION, CLAUDE_CODE_SESSION_ID=session) if session else dict(NOSESSION)
     e.update(env or {})
     return helpers.fwx(cwd, *args, env=e)
 
@@ -503,7 +505,7 @@ for label, cwd in (("at the root", broken), ("inside repo a", os.path.join(broke
 #   FAIL: 6 parallel first phase new: six folders, numbered 01..06: got ['01']   (as recorded then; the check is now a count in v1)
 # Two phases made at the same moment may share a number (no lock), so the folders are counted, not numbered.
 
-def parallel(cwd, argvs, env_for=lambda i: {"CLAUDE_CODE_SESSION_ID": ""}):
+def parallel(cwd, argvs, env_for=lambda i: dict(NOSESSION)):
     """Start every `fwx ARGV` before waiting for any; the CompletedProcess-like (returncode, stdout, stderr) of each, in order."""
     procs = [subprocess.Popen([sys.executable, os.path.join(helpers.ROOT, "bin", "fwx")] + list(a), cwd=cwd, env=helpers.clean_env(**env_for(i)),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i, a in enumerate(argvs)]

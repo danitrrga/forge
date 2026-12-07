@@ -39,7 +39,7 @@ import sandbox  # noqa: E402
 TOY = sandbox.mkdtemp("owned-user-hooks-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -70,8 +70,10 @@ KEEP = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy/keep_row.py"
         "marker": "keep_row.py", "matcher": None, "agents": ["claude", "codex"]}
 GONE = {"event": "PreToolUse", "command": "python3 <ROOT>/hooks/retired_router.py", "timeout": 10,
        "marker": "retired_router.py", "matcher": "Write|Edit", "agents": ["claude", "codex"]}
-GONE_CMD = GONE["command"].replace("<ROOT>", lib.ROOT)
-KEEP_CMD = KEEP["command"].replace("<ROOT>", lib.ROOT)
+GONE_CMD = lib.hook_command("python3", lib.ROOT + "/hooks/retired_router.py") if os.name == "nt" else GONE["command"].replace("<ROOT>", lib.ROOT)
+GONE_JSON = json.dumps(GONE_CMD, ensure_ascii=False)[1:-1]  # as doctor prints it: escapes quotes on Windows exec-form JSON, or backslashes
+KEEP_CMD = lib.hook_command("python3", lib.ROOT + "/toy/keep_row.py") if os.name == "nt" else KEEP["command"].replace("<ROOT>", lib.ROOT)
+ROW_GONE, ROW_KEEP = GONE_CMD, KEEP_CMD  # the rows' own commands: Claude's exec-form JSON on Windows
 _n = [0]
 
 
@@ -114,7 +116,7 @@ def load(p):
 
 def cmds(p):
     doc = load(p)
-    return [h.get("command") for groups in doc.get("hooks", {}).values() for g in groups for h in g.get("hooks", [])]
+    return [lib.hook_line(h) for groups in doc.get("hooks", {}).values() for g in groups for h in g.get("hooks", [])]
 
 
 def registry(p):
@@ -144,7 +146,7 @@ def edit(p, fn):
 
 def add_entry(p, event, cmd, matcher=None, timeout=None):
     doc = load(p)
-    g = {"hooks": [dict({"type": "command", "command": cmd}, **({"timeout": timeout} if timeout else {}))]}
+    g = {"hooks": [dict({"type": "command"}, **lib.hook_fields(cmd), **({"timeout": timeout} if timeout else {}))]}
     if matcher:
         g["matcher"] = matcher
     doc.setdefault("hooks", {}).setdefault(event, []).append(g)
@@ -161,17 +163,21 @@ def doctor():
 
 for which, path in (("claude", SETTINGS), ("codex", CODEX)):
     tag = which
+    # CI run 47716783923 (windows-latest) was red on every codex check below ("codex: one hook claim per row, at [event, matcher, command]
+    # -- [{... 'at': [..., 'C:/hostedtoolcache/.../python.exe D:/a/forge/forge/toy/keep_row.py']"): Codex's `command` is the POSIX string, not
+    # the row's exec-form JSON, so the claim and the entry are named by it (hooks._agent_line); on POSIX the two forms are one.
+    GONE_CMD, KEEP_CMD = hooks._agent_line(ROW_GONE, which), hooks._agent_line(ROW_KEEP, which)
     # 1. an apply writes the file and the record: one claim per row of this agent, owner core or the integration.
     h = world()
     line = run(h, which)
     rows = [r for r in h.USER_HOOKS if which in r[5]]
-    check("%s: control: the toy rows are in the table" % tag, any(r[1] == GONE_CMD for r in rows) and any(r[1] == KEEP_CMD for r in rows), rows)
+    check("%s: control: the toy rows are in the table" % tag, any(r[1] == ROW_GONE for r in rows) and any(r[1] == ROW_KEEP for r in rows), rows)
     got = registry(path)
     check("%s: an apply writes the record: registry exists %s" % (tag, os.path.exists(REGISTRY)), got is not None, line)
     claims = got or []
     check("%s: one hook claim per row, at [event, matcher, command]" % tag,
           sorted(json.dumps(c["at"]) for c in claims if c["kind"] == "hook")
-          == sorted(json.dumps([r[0], r[4], r[1]]) for r in rows), claims)
+          == sorted(json.dumps([r[0], r[4], hooks._agent_line(r[1], which)]) for r in rows), claims)
     owners = {c["at"][2]: c["owner"] for c in claims}
     check("%s: owner is core, or the row's integration" % tag,
           owners.get(GONE_CMD) == "core" and any(o == "hindsight" for o in owners.values()), owners)
@@ -212,7 +218,7 @@ for which, path in (("claude", SETTINGS), ("codex", CODEX)):
     check("%s: a hand-added entry stays" % tag, "python3 /opt/toy/own_hook.py" in cmds(path), cmds(path))
     check("%s: the row's command under another matcher stays, the claimed one (its matcher) goes" % tag,
           cmds(path).count(GONE_CMD) == 1 and not any(
-              g.get("matcher") == "Write|Edit" and h.get("command") == GONE_CMD
+              g.get("matcher") == "Write|Edit" and lib.hook_line(h) == GONE_CMD
               for g in load(path)["hooks"].get("PreToolUse", []) for h in g["hooks"]), load(path)["hooks"].get("PreToolUse"))
     check("%s: an entry of the row's script under another command stays (forge never claimed it)" % tag,
           "python3 /elsewhere/retired_router.py" in cmds(path), cmds(path))
@@ -220,7 +226,7 @@ for which, path in (("claude", SETTINGS), ("codex", CODEX)):
     # 5. an edited claimed entry stays, is named on one "!" line, and is not claimed after the run.
     h = world()
     run(h, which)
-    edit(path, lambda e: e.update(statusMessage="mine") if e.get("command") == GONE_CMD else None)
+    edit(path, lambda e: e.update(statusMessage="mine") if lib.hook_line(e) == GONE_CMD else None)
     delete_row(h)
     line = str(run(h, which))
     bang = [l for l in line.splitlines() if l.strip().startswith("!")]
@@ -260,6 +266,8 @@ for which, path in (("claude", SETTINGS), ("codex", CODEX)):
           "could not read" in line and "!" in line and GONE_CMD in cmds(path), line)
     check("%s: and the apply replaced it with one that reads" % tag, registry(path) is not None, line)
 
+GONE_CMD, KEEP_CMD = ROW_GONE, ROW_KEEP  # the loop above renamed them per agent
+
 # 8. the Codex file with codex_harness off: no record is made, and one that exists for the file is emptied
 # with the entries (else the doctor would call every taken-out entry a hand edit).
 h = world(harness=False)
@@ -271,7 +279,7 @@ run(h, "claude")
 check("control: codex_harness true claims the Codex file", bool(registry(CODEX)), registry(CODEX))
 h = world(harness=False, keep=True)
 line = run(h, "codex")
-check("true -> false: the entries are out", KEEP_CMD not in cmds(CODEX), line)
+check("true -> false: the entries are out", hooks._agent_line(ROW_KEEP, "codex") not in cmds(CODEX), line)
 check("true -> false: the Codex claims go with them: %r" % (registry(CODEX),), not registry(CODEX), line)
 check("true -> false: the Claude file's claims stay", bool(registry(SETTINGS)), registry(SETTINGS))
 r = doctor()
@@ -302,11 +310,11 @@ check("doctor after an apply: PASS saying how many files and claims it looked at
 # <worktree path>/hooks/retired_router.py ..."; rc=1, 0 on a path without it). Now a value no path holds, looked
 # for in the detail with the one place the path appears (the claimed command) taken out first.
 EDITED = 424242
-edit(SETTINGS, lambda e: e.update(timeout=EDITED) if e.get("command") == GONE_CMD else None)
+edit(SETTINGS, lambda e: e.update(timeout=EDITED) if lib.hook_line(e) == GONE_CMD else None)
 r = doctor()
 check("doctor after a hand edit: WARN naming the file and `at`, no value -- %r" % (r,),
-      r.level == "WARN" and "settings.json" in r.detail and GONE_CMD in r.detail
-      and str(EDITED) not in r.detail.replace(GONE_CMD, "") and "PreToolUse" in r.detail, r)
+      r.level == "WARN" and "settings.json" in r.detail and GONE_JSON in r.detail
+      and str(EDITED) not in r.detail.replace(GONE_JSON, "") and "PreToolUse" in r.detail, r)
 break_registry()
 r = doctor()
 check("doctor over a record that does not read: FAIL, reading it as the cause -- %r" % (r,),

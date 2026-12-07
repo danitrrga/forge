@@ -60,6 +60,10 @@ import time
 import traceback
 import urllib.request
 
+if sys.platform == "win32":  # memory (Hindsight) stays Linux-only for now; its stand-in servers and trust records are not ported
+    print("NOT RUN, NOT ARMED: memory and Hindsight stay Linux-only for now, so their doctor rows are not looked at on Windows")
+    sys.exit(77)
+
 sys.dont_write_bytecode = True
 # No proxy for any request of this suite, the fixtures' and the direct control's alike: a developer's http_proxy would receive them
 # (review of the pull request, finding on the stand-in servers). The opener is global, so memory_doctor's urlopen uses it too.

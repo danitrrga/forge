@@ -58,7 +58,7 @@ def texts(root=ROOT):
             for name in files:
                 if name.endswith((".md", ".js", ".tsv")):
                     p = os.path.join(base, name)
-                    found[os.path.relpath(p, root)] = open(p, encoding="utf-8").read()
+                    found[os.path.relpath(p, root).replace(os.sep, "/")] = open(p, encoding="utf-8").read()
     return found
 
 

@@ -155,6 +155,195 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
 
+  # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
+  # push to the default branch, `full_other_os` below). Each names its own red line in its docstring. A suite added to this list is
+  # one that runs on both systems.
+  #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
+  #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
+  #   tests/test_testgroup_portable.py: the runner imports without fcntl, ends a test's whole tree, exits 77 on an unlisted 77.
+  #   tests/test_launchers.py: the githooks and bin/forge.cmd start forge through `python` or `py` (the .cmd cases on Windows only).
+  #   forge itself (part 4): forge.lib imports and `bin/forge --help` runs; secret files private by ACL; deny rules in the form Claude
+  #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
+  #   rows kept; sysutil.
+  portable:
+    name: Portable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: line endings and links
+        run: python tests/test_gitattributes.py
+      - name: the toy world's home
+        if: ${{ !cancelled() }}
+        run: python tests/test_sandbox_env.py
+      - name: the test runner
+        if: ${{ !cancelled() }}
+        run: python tests/test_testgroup_portable.py
+      - name: the launchers
+        if: ${{ !cancelled() }}
+        run: python tests/test_launchers.py
+      - name: forge itself
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          rc=0
+          for t in tests/test_lib_portable.py tests/test_private_files.py tests/test_deny_paths.py tests/test_secret_deny.py \
+                   tests/test_write_refusal.py tests/test_doctor_platform.py tests/test_hooks_node.py tests/test_devmode.py \
+                   tests/test_orca_coexist.py tests/test_sysutil.py tests/test_adapters.py tests/test_hook_identity.py \
+                   tests/test_adapter_claude.py; do
+            echo "== $t"
+            python "$t" || rc=1
+          done
+          exit $rc
+      # fwx's portability suites (part 6 of phase 10): its sysutil, LF state files, the fwx.cmd entry and the check shell, process
+      # groups and jobs, the harness-neutral CLI, the worker settings copy, the fake-tool helper. A case one system cannot run prints
+      # NOT RUN, NOT ARMED and the file goes on; the whole fwx group runs on these systems in `full_other_os`.
+      - name: fwx
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          rc=0
+          for t in test_sysutil test_state test_entry test_spawn_cleanup test_harness_neutral test_worker_settings_link test_stub_helpers; do
+            echo "== plugins/fwx/tests/$t.py"
+            python "plugins/fwx/tests/$t.py" || rc=1
+          done
+          exit $rc
+
+  # A newcomer on macOS and Windows: a checkout with no data, then scripts/dev/newcomer.py: forge init --yes, a secret-free registry
+  # server, forge new, forge sync --apply --all and forge doctor, red on any FAIL; off Linux the Linux-only rows must be SKIPs; its
+  # control deletes the generated server entry and wants doctor's `generated` row to stop passing. On macOS in a toy HOME (the project
+  # beside the checkout, inside the toy world lib.may_write allows); on Windows in the runner's own fresh profile, which is what the
+  # account's own profile looks like to forge (never the owner's machine), so the probe of the written ~/.claude/settings.json (the
+  # credentials deny rule in the //d/ form, the SessionStart hook started from its exec form) runs there.
+  newcomer:
+    name: Newcomer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: init, new, sync, doctor in a toy HOME
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
+          export MISE_CONFIG_DIR="$HOME/.config/mise"
+          unset CODEX_HOME CLAUDE_PROJECT_DIR
+          mkdir -p "$HOME"
+          python scripts/dev/newcomer.py "$(dirname "$GITHUB_WORKSPACE")/newcomer-app"
+      - name: init, new, sync, doctor in the runner's own profile
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: python scripts/dev/newcomer.py "$env:RUNNER_TEMP\newcomer-app"
+
+  # Linux output cannot change unnoticed: the `forge sync` and `forge skills` dry-runs of the pull request's base and of its merge,
+  # each in the same toy world (scripts/dev/dryrun_cmp.py), compared byte for byte; red on any difference, with the diff in the log.
+  # The self-test runs first: HEAD against itself is identical, a one-character change in a generated line is caught, and a body
+  # must quote every changed line. A part that changes Linux output on purpose is labelled and quotes them (below). `unshare -rn`
+  # keeps the dry-runs off the network.
+  dryrun_cmp:
+    name: Linux dry-run unchanged
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the base revision is archived from this clone
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: the comparison can fail
+        run: python3 scripts/dev/dryrun_cmp.py --self-test
+      # A change on purpose: the pull request carries the label `dryrun-change` and its body quotes each changed line as the
+      # log prints it (`<forge>/...`). The label and body are read from the event, so they must be there before the push
+      # that runs this job (a re-run sees the old ones; push again).
+      - name: base against head
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'dryrun-change') }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ "$LABELED" = "true" ]; then
+            printf '%s\n' "$BODY" > "$RUNNER_TEMP/pr-body.txt"
+            set -- --named-in "$RUNNER_TEMP/pr-body.txt"
+          fi
+          python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD "$@"
+
+  # A push to the default branch runs the whole engine suite and the fwx group on Windows and macOS too (the ubuntu ones are the
+  # `suite` and `fwx` jobs above); so does a manual run of this workflow, which is how each list below is built. A test file that
+  # cannot run on one of them is named in that system's `expect` value, the output of such a run, never a hand list: an unlisted
+  # one exits 77, red, and a listed one that fails exits 1.
+  full_other_os:
+    name: Full suites (${{ matrix.os }})
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        # Each system's --expect-not-run value: the files a run of the whole suite there showed cannot run (exit 77), each for a
+        # Linux-only feature or a tool the system lacks. Empty: every file runs. From dispatched runs 47594464028 and 47595896089:
+        # consent, memory, profiles and switching (launch, messages, run, shim, doctor_profiles, profiles_walk), the termios screens
+        # (selector, configure, configure_screen), shell completion (discover), skill-bench, the auto-mode bench and its login
+        # (measure_login), toolchain and update (skillpins, toy_home_env), the prune timer; tools/features the system lacks: unshare
+        # (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows, test_framework_ignore_block.py exits 77).
+        # fwx_expect, from dispatched run 47653343535 (fwx group: windows 46 passed, macOS 49): test_linear_live needs the
+        # Linear secret (every system); test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running `fwx wave run`
+        # (Windows has no POSIX signals).
+        include:
+          - os: windows-latest
+            fwx_expect: "tests/test_linear_live.py,tests/test_wave_run_signals.py"
+            expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_auto_mode.py,tests/test_configure.py,tests/test_configure_screen.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_measure_login.py,tests/test_messages.py,tests/test_profiles_walk.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skill_bench_calibrate.py,tests/test_skill_bench_config_arm.py,tests/test_skill_bench_not_run.py,tests/test_skill_bench_project.py,tests/test_skill_bench_run.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
+          - os: macos-latest
+            fwx_expect: "tests/test_linear_live.py"
+            expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_profiles_walk.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skill_bench_calibrate.py,tests/test_skill_bench_config_arm.py,tests/test_skill_bench_not_run.py,tests/test_skill_bench_project.py,tests/test_skill_bench_run.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: engine suite
+        shell: bash
+        env:
+          EXPECT_NOT_RUN: ${{ matrix.expect }}
+        run: python bin/forge test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
+      # fwx's --expect-not-run value per system (fwx_expect above), the output of a run of the whole fwx group there, as for the engine.
+      - name: fwx suite
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          FWX_EXPECT_NOT_RUN: ${{ matrix.fwx_expect }}
+        run: python bin/forge test fwx --expect-not-run "$FWX_EXPECT_NOT_RUN"
+
   # Verifies the documented Python floor (3.11; forge/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
   # the fresh-install suite, and importing every module under plugins/fwx/lib/fwx/.
   python_floor:

@@ -45,7 +45,7 @@ def toy(with_plugin=True):
     cfg = sandbox.mkdtemp("ponytail-toy-")
     plug = os.path.join(cfg, "plugins", "cache", "ponytail", "1.0.0")
     os.makedirs(os.path.join(plug, "hooks"))
-    with open(os.path.join(plug, "hooks", "ponytail-instructions.js"), "w") as fh:
+    with open(os.path.join(plug, "hooks", "ponytail-instructions.js"), "w", encoding="utf-8") as fh:
         fh.write(STUB)
     rows = {"ponytail@ponytail": [{"scope": "user", "installPath": plug}]} if with_plugin else {}
     with open(os.path.join(cfg, "plugins", "installed_plugins.json"), "w") as fh:
@@ -55,8 +55,14 @@ def toy(with_plugin=True):
 
 def run(cfg, payload):
     # HOME is the toy too: the session levels live under it (~/.local/state/forge/ponytail).
-    env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, CLAUDE_CONFIG_DIR=cfg, HOME=cfg)  # no GIT_DIR of a caller's hook
-    return subprocess.run([sys.executable, HOOK], input=payload, env=env, capture_output=True, text=True, timeout=30)
+    env = dict({k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, CLAUDE_CONFIG_DIR=cfg, HOME=cfg, PYTHONUTF8="1")  # no GIT_DIR of a caller's hook
+    # The hook gives node 10 s; a loaded Windows runner once took longer to start node (run 47595896089: "... timed out after 10
+    # seconds"). This run of the hook alone gets 60 s per call; the product's limit is unchanged.
+    patient = ("import runpy, subprocess, sys\nrun = subprocess.run\n"
+               "subprocess.run = lambda *a, **k: run(*a, **dict(k, timeout=max(k.get('timeout') or 0, 60)))\n"
+               "sys.argv = [%r]\nrunpy.run_path(%r, run_name='__main__')\n" % (HOOK, HOOK))
+    return subprocess.run([sys.executable, "-c", patient], input=payload, env=env, capture_output=True, text=True, encoding="utf-8",
+                          timeout=120)
 
 
 def start(agent, session=None):

@@ -91,12 +91,11 @@ import helpers  # noqa: E402
 
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 from fwx import config, state  # noqa: E402
-from fwx.core import verify  # noqa: E402
-from fwx.execute import brief, cleanup, run as run_mod  # noqa: E402
 
 for k in [k for k in os.environ if k.startswith("GIT_")]:  # a hook run exports GIT_DIR: not for these toy repos
     del os.environ[k]
-os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+for k in helpers.SESSION_VARS:
+    os.environ.pop(k, None)
 
 s = helpers.Suite()
 
@@ -106,6 +105,26 @@ s = helpers.Suite()
 r = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.modules['fcntl'] = None; sys.path.insert(0, %r); import fwx.state" % os.path.join(helpers.ROOT, "lib")],
                    capture_output=True, text=True)
 s.eq("fwx.state imports with fcntl blocked (as on Windows): exit code (stderr %r)" % r.stderr[-200:], r.returncode, 0)
+
+# Every module of fwx imports with fcntl blocked: locks and pid checks go through fwx.sysutil. Seen red with run.py's, verify.py's and
+# cleanup.py's own `import fcntl` (and on Windows itself, where this file's own `from fwx.core import verify` failed the same way):
+#   FAIL: every fwx module imports with fcntl blocked (43 modules): got ['fwx.commands.verify', 'fwx.commands.wave', 'fwx.core.verify',
+#   'fwx.execute.cleanup', 'fwx.execute.facts', 'fwx.execute.integrate', 'fwx.execute.prepare', 'fwx.execute.review', 'fwx.execute.run'], want []
+LIB = os.path.join(helpers.ROOT, "lib")
+MODULES = sorted(os.path.relpath(os.path.join(d, n), LIB)[:-3].replace(os.sep, ".").replace(".__init__", "")
+                 for d, _, ns in os.walk(os.path.join(LIB, "fwx")) for n in ns if n.endswith(".py"))
+IMPORT_ALL = """import importlib, sys
+sys.modules['fcntl'] = None
+sys.path.insert(0, sys.argv[1])
+for m in sys.argv[2:]:
+    try:
+        importlib.import_module(m)
+    except ImportError:
+        print(m)
+"""
+r = subprocess.run([sys.executable, "-I", "-c", IMPORT_ALL, LIB] + MODULES, capture_output=True, text=True)
+s.ok("every fwx module is looked at (%d found)" % len(MODULES), len(MODULES) >= 40 and "fwx.execute.run" in MODULES)
+s.eq("every fwx module imports with fcntl blocked (%d modules)" % len(MODULES), r.stdout.split(), [])
 
 
 def refuses(label, fn, needle=None):
@@ -138,7 +157,15 @@ def mk(*parts):
 
 
 def rel(p, base):
-    return os.path.relpath(str(p), base)
+    return os.path.relpath(str(p), base).replace(os.sep, "/")  # the session file stores it with / on every OS
+
+
+def shown(path):
+    """`path` relative to the plugin for a message, or as it is on another drive (a Windows runner keeps its temp dir on D:)."""
+    try:
+        return rel(path, helpers.ROOT)
+    except ValueError:
+        return str(path)
 
 
 # ---- plan_root: against the main checkout -------------------------------------------------------------------------
@@ -279,6 +306,19 @@ finally:
     os.write = real_write
 s.eq("first write (header and row): os.write calls", first, 1)
 s.eq("later write: os.write calls", second, 1)
+# A TSV stays LF on every system: one made with its header (as a phase folder's are) and one append_row creates. Seen red on Windows 11,
+# where the text-mode write of the header and the default (text) mode of os.open wrote CRLF:
+#   fwx.state.StateError: ...\fwx-tsv-0u28cwzo\t.tsv has the header 'a\tb\r', not 'a\tb'   (at the earlier dict-row append of this section)
+for name, make in (("made.tsv", lambda p: state._new_tsv(p, ("a", "b"))), ("appended.tsv", lambda p: None)):
+    p = os.path.join(tw, name)
+    make(p)
+    try:
+        state.append_row(p, ("a", "b"), ["1", "2"])
+        state.append_row(p, ("a", "b"), ["3", "4"])
+    except state.StateError as e:
+        s.ok("%s: two appends: raised StateError: %s" % (name, e), False)
+        continue
+    s.eq("%s: LF only, the header once" % name, read(p), b"a\tb\n1\t2\n3\t4\n")
 # many threads appending: no row is torn
 f3 = os.path.join(tw, "many.tsv")
 state.append_row(f3, ("w", "i", "pad"), ["-", "-", "p" * 300])  # the header exists: see append_row's docstring
@@ -374,9 +414,9 @@ state.write_session(cwd=swsub, session="s1", subproject="web", phase_dir=phase)
 fpath = os.path.join(sm, ".git", "fwx", "sessions", "s1.json")
 s.ok("a session written from a worktree lands in the main checkout's git dir", os.path.isfile(fpath), fpath)
 s.eq("the file holds exactly {subproject, phase_dir}", jread(fpath),
-     {"subproject": "web", "phase_dir": os.path.join(".fwx", "milestones", "v1", "phases", "01-a")})
+     {"subproject": "web", "phase_dir": ".fwx/milestones/v1/phases/01-a"})
 s.eq("the session read from the main checkout", state.read_session(cwd=sm, session="s1"),
-     {"subproject": "web", "phase_dir": os.path.join(".fwx", "milestones", "v1", "phases", "01-a")})
+     {"subproject": "web", "phase_dir": ".fwx/milestones/v1/phases/01-a"})
 s.eq("the session read from another worktree folder", state.read_session(cwd=swsub, session="s1")["subproject"], "web")
 s.ok("nothing .fwx or fwx-state is written in the worktree", not os.path.exists(os.path.join(sw, ".fwx")))
 s.eq("no temp file is left next to the session", sorted(os.listdir(os.path.dirname(fpath))) if os.path.isdir(os.path.dirname(fpath)) else None, ["s1.json"])
@@ -458,7 +498,7 @@ for f, head in HEADERS.items():
 s.eq("new_phase: no decisions.tsv", os.path.exists(os.path.join(str(p1), "decisions.tsv")), False)
 s.ok("new_phase writes nothing in the worktree it was run from", not os.path.exists(os.path.join(nw, ".fwx")))
 s.eq("new_phase binds the session (from the environment)", state.read_session(cwd=nm, session="np1"),
-     {"subproject": None, "phase_dir": os.path.join(".fwx", "milestones", "v1", "phases", "01-a")})
+     {"subproject": None, "phase_dir": ".fwx/milestones/v1/phases/01-a"})
 s.eq("new_phase: the second one is 02-b", os.path.basename(str(state.new_phase("b", cwd=nm))), "02-b")
 s.eq("new_phase without a session id binds nothing and is no error", state.read_session(cwd=nm, session="nobody"), None)
 s.eq("new_phase: the folder name of context.md is filled in", [l for l in read(os.path.join(str(p1), "context.md")).decode().splitlines() if l.startswith("# ")],
@@ -595,7 +635,7 @@ s.eq("cancel_phase unbinds the session that pointed to it, keeping its subprojec
      (state.read_session(cwd=cm, session="c1"), state.read_session(cwd=cm, session="c2")),
      ({"subproject": None, "phase_dir": None}, {"subproject": "web", "phase_dir": None}))
 s.eq("cancel_phase leaves a session on another phase alone", state.read_session(cwd=cm, session="c3")["phase_dir"],
-     os.path.join(".fwx", "milestones", "v1", "phases", "02-b"))
+     ".fwx/milestones/v1/phases/02-b")
 for doc in ("premortem.md", "plan.md"):
     d3 = state.new_phase("p" + doc[:2], cwd=cm)
     helpers.write(str(d3), doc, "x\n")
@@ -607,8 +647,11 @@ refuses("cancel_phase: a milestone folder", lambda: state.cancel_phase(os.path.j
 refuses("cancel_phase: a subphase folder", lambda: state.cancel_phase(str(state.new_subphase(c2, "z"))))
 refuses("cancel_phase: a folder that does not exist", lambda: state.cancel_phase(os.path.join(cm, ".fwx", "milestones", "v1", "phases", "09-no")))
 link = os.path.join(cm, ".fwx", "milestones", "v1", "phases", "20-link")
-os.symlink(helpers.mkdtemp("fwx-target-"), link)
-refuses("cancel_phase: a symlink is not followed", lambda: state.cancel_phase(link))
+if helpers.can_symlink():
+    os.symlink(helpers.mkdtemp("fwx-target-"), link)
+    refuses("cancel_phase: a symlink is not followed", lambda: state.cancel_phase(link))
+else:
+    helpers.not_run_case("cancel_phase: a symlink is not followed", helpers.NO_LINK)
 cs = state.new_phase("w", subproject="web", cwd=cm)
 state.cancel_phase(cs)
 s.ok("cancel_phase works inside a subproject", not os.path.exists(str(cs)) and os.path.isdir(os.path.join(cm, ".fwx", "subprojects", "web")))
@@ -636,12 +679,12 @@ def frontmatter(path):
     text = read(path).decode()
     lines = text.split("\n")
     if lines[0] != "---" or "---" not in lines[1:]:
-        return None, "%s: no frontmatter between two --- lines" % rel(path, helpers.ROOT)
+        return None, "%s: no frontmatter between two --- lines" % shown(path)
     end = lines.index("---", 1)
     try:
         return json.loads("\n".join(lines[1:end])), "\n".join(lines[end + 1:])
     except ValueError:
-        return None, "%s: frontmatter is not JSON" % rel(path, helpers.ROOT)
+        return None, "%s: frontmatter is not JSON" % shown(path)
 
 
 for name, heads in SECTIONS.items():
@@ -688,6 +731,8 @@ try:
 except ValueError:
     s.ok("session --json at the workspace root prints JSON", False, r.stdout[-200:] + r.stderr[-200:])
 
+from fwx.core import verify  # noqa: E402
+from fwx.execute import brief, cleanup, run as run_mod  # noqa: E402
 with verify.gate_lock(na_wt) as lock:
     s.eq("gate_lock from a worktree of repo a locks the workspace's file", lock, os.path.join(ws_fwx, "gate.lock"))
 s.eq("runs_folder from a worktree of repo a", run_mod.runs_folder(na_wt), os.path.join(ws_fwx, "runs"))
@@ -697,5 +742,35 @@ helpers.write(rec, "1-integrate.json", json.dumps({"step": "integrate", "exit": 
 s.ok("cleanup.recorded_of takes the fwx folder and reads that run's files",
      "task-branch" in cleanup.recorded_of(config.fwx_dir(na_wt), "r1")[0], repr(cleanup.recorded_of(config.fwx_dir(na_wt), "r1")))
 s.ok("nothing of fwx is left in the nested repo: %s" % os.path.join(na, ".git", "fwx"), not os.path.exists(os.path.join(na, ".git", "fwx")))
+
+# ---- SF2: _check_phase_dir / cancel_phase refuse NTFS directory junctions on Windows (and symlinks on POSIX) ----------
+jrepo = helpers.toy_repo()
+jphases = mk(jrepo, ".fwx", "milestones", "v1", "phases")
+jtarget = helpers.mkdtemp("fwx-phase-junc-target-")
+helpers.write(jtarget, "precious.txt", "keep\n")
+jpath = os.path.join(jphases, "09-linked")
+made_link = False
+if helpers.WINDOWS:
+    subprocess.run(["cmd", "/c", "mklink", "/J", jpath, jtarget], check=True, capture_output=True)
+    made_link = True
+elif helpers.can_symlink():
+    os.symlink(jtarget, jpath)
+    made_link = True
+if made_link:
+    try:
+        try:
+            state._check_phase_dir(jpath, "cancel")
+            s.ok("_check_phase_dir refuses a junction/symlink phase folder", False, "_check_phase_dir did not raise")
+        except state.StateError:
+            s.ok("_check_phase_dir refuses a junction/symlink phase folder", True)
+        try:
+            state.cancel_phase(jpath)
+            s.ok("cancel_phase refuses a junction/symlink phase folder", False, "cancel_phase did not raise")
+        except state.StateError:
+            s.ok("cancel_phase refuses a junction/symlink phase folder", True)
+        s.ok("cancel_phase leaves junction/symlink target untouched", os.path.isfile(os.path.join(jtarget, "precious.txt")))
+    finally:
+        if helpers.WINDOWS and os.path.lexists(jpath):
+            subprocess.run(["cmd", "/c", "rmdir", jpath], capture_output=True)
 
 s.done()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The claims of README.md and CLAUDE.md that a machine can check, checked against the engine itself:
+"""The claims of README.md and AGENTS.md that a machine can check, checked against the engine itself:
 
 - the Commands block of README.md names every `forge` subcommand (less the hook-only `session-start`) and no other;
 - every skill-bench subcommand README.md shows exists in scripts/bench/skill_bench.py;
@@ -23,6 +23,7 @@ feat/3.2-session and feat/3.5-ui-walk "on a branch, not merged" while both were 
   merge-base --is-ancestor exits 0): it is merged. Say what runs today, built and on the default branch, and name the file
   or command that proves it; do not name the branch."""
 import argparse
+import importlib.util
 import os
 import re
 import subprocess
@@ -125,7 +126,66 @@ def check(readme, claude_md, subs, bench, exists, python_src, label=""):
         want(label + "image %s has alt text of 40+ characters" % src, len(alt) >= 40, True)
     for src in re.findall(r'<source [^>]*srcset="([^"]+)"', readme):
         want(label + "dark-theme image %s exists" % src, exists(src), True)
+    # What the guard cannot stop is said where a user looks for it. Red before part 10.3 T2: "README Security section
+    # names what the guard cannot stop = ['## Security', ...], want []".
+    section = re.search(r"^## Security\n(.*?)(?=^## |\Z)", readme, re.M | re.S)
+    want(label + "README Security section names what the guard cannot stop",
+         [w for w in SECURITY_WORDS if not section or w not in section.group(1).lower()] if section else ["## Security"], [])
     return failures[before:]
+
+
+def section(text, heading):
+    """The body of the Markdown section `heading` (its own line, any level), up to the next heading of the same or a higher level;
+    None when there is none."""
+    m = re.search(r"^(#+) %s\n" % re.escape(heading), text, re.M)
+    if not m:
+        return None
+    rest = text[m.end():]
+    end = re.search(r"^#{1,%d} " % len(m.group(1)), rest, re.M)
+    return rest[:end.start()] if end else rest
+
+
+def newcomer_cases(readme, label=""):
+    """The Quickstart a friend follows on Windows or macOS (10.5 T6). Red before it: "README Windows Quickstart = None" and the
+    rest, the README saying Linux only and `ln -s ~/forge/bin/forge`."""
+    before = len(failures)
+    win = section(readme, "Windows 11")
+    want(label + "README has a Windows Quickstart", win is not None, True)
+    steps = re.findall(r"^\d+\. (.*)$", win or "", re.M)
+    want(label + "the Windows Quickstart's first step turns on Developer Mode", bool(steps) and "Developer Mode" in steps[0], True)
+    want(label + "the Windows Quickstart runs bin\\forge.cmd", "bin\\forge.cmd init" in (win or ""), True)
+    unix = section(readme, "Linux and macOS")
+    want(label + "README has a Linux and macOS Quickstart", unix is not None and "bin/forge init" in unix, True)
+    first = section(readme, "Your first skill and server") or ""
+    want(label + "the first skill and server steps", ["skills/" in first, "SKILL.md" in first, "mcp-registry.json" in first,
+                                                     "forge skills --apply" in first], [True] * 4)
+    upd = section(readme, "Updating forge") or ""
+    want(label + "Updating forge pulls, re-links, syncs and runs doctor on both systems",
+         ["git pull" in upd, "skills --apply" in upd, "sync --apply --all" in upd, "doctor" in upd, "bin\\forge.cmd" in upd],
+         [True] * 5)
+    req = section(readme, "Requirements") or ""
+    want(label + "Requirements name the three systems", all(w in req for w in ("Linux", "macOS", "Windows 11", "Developer Mode")), True)
+    return failures[before:]
+
+
+def support_table_cases():
+    """docs/harness-support.md is what scripts/dev/support_table.py generates from the adapters; a hand edit fails (control)."""
+    spec = importlib.util.spec_from_file_location("support_table", os.path.join(FORGE, "scripts", "dev", "support_table.py"))
+    st = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(st)
+    path = os.path.join(FORGE, "docs", "harness-support.md")
+    have = read("docs/harness-support.md") if os.path.exists(path) else None
+    want("docs/harness-support.md equals what support_table.py generates", have == st.table(), True)
+    want("control: a hand edit of the table is not what it generates", (have or "").replace("| yes |", "| no |", 1) != st.table(), True)
+    want("the table has one column per adapter", st.table().count("Claude Code") >= 1 and "| Feature |" in st.table(), True)
+    # Red before (Sonnet's review of part 5): Codex's MCP and Hooks cells read "yes" though both need codex_harness true.
+    rows = {l.split("|")[1].strip(): l for l in st.table().splitlines() if l.startswith("| ") and "---" not in l}
+    want("Codex's MCP and Hooks cells name codex_harness", ["codex_harness" in rows.get(k, "") for k in ("MCP servers", "Hooks")],
+         [True, True])
+
+
+# The Security section's claims: the guard's blind spots and the control that does not depend on it.
+SECURITY_WORDS = ("powershell", ".net", "obfuscat", "one-liner", "deny rules", "primary")
 
 
 def control_cases(readme, claude_md, subs, bench, exists, python_src):
@@ -140,7 +200,10 @@ def control_cases(readme, claude_md, subs, bench, exists, python_src):
         ("a dark-theme image that is not there",
          readme + '\n<source media="(prefers-color-scheme: dark)" srcset="docs/assets/none-dark.png">\n', claude_md,
          "dark-theme image"),
-        ("zero paths and constants", "## Commands\n\n```\n```\n", "", "read at least one path"))
+        ("zero paths and constants", "## Commands\n\n```\n```\n", "", "read at least one path"),
+        ("no Security section", readme.replace("## Security\n", "## Safety notes\n"), claude_md, "Security section"),
+        ("a Security section that names no blind spot", re.sub(r"(?i)powershell", "a shell", readme), claude_md,
+         "Security section"))
     for name, r, c, needle in plants:
         got = check(r, c, subs, bench, exists, python_src, label="[control: %s] " % name)
         del failures[len(failures) - len(got):]
@@ -278,7 +341,7 @@ def branch_controls():
 
 
 def main():
-    readme, claude_md = read("README.md"), read("CLAUDE.md")
+    readme, agents_md = read("README.md"), read("AGENTS.md")
     subs, bench, src = subcommands(), bench_subcommands(), engine_python()
     want("read the CLI's subcommands", len(subs) > 5, True)
     want("read skill_bench.py's subcommands", "validate" in bench, True)
@@ -286,8 +349,14 @@ def main():
     def exists(rel):
         return os.path.exists(os.path.join(FORGE, rel))
 
-    check(readme, claude_md, subs, bench, exists, src)
-    control_cases(readme, claude_md, subs, bench, exists, src)
+    check(readme, agents_md, subs, bench, exists, src)
+    control_cases(readme, agents_md, subs, bench, exists, src)
+    newcomer_cases(readme)
+    saved = failures[:]
+    got = newcomer_cases(readme.replace("### Windows 11", "### Elsewhere"), "control: ")
+    failures[:] = saved
+    want("control: a README without the Windows Quickstart fails the newcomer checks", bool(got), True)
+    support_table_cases()
     branch_controls()
     f, skipped, branch_claims_read = check_branch_claims(readme, FORGE)
     failures.extend(f)
@@ -295,8 +364,8 @@ def main():
     for f in failures:
         print("FAIL " + f)
     print("%d subcommand(s), %d path(s), %d constant(s) read; %d failure(s)"
-          % (len(subs), len(named_paths(readme) | named_paths(claude_md)),
-             len(named_constants(readme) | named_constants(claude_md)), len(failures)))
+          % (len(subs), len(named_paths(readme) | named_paths(agents_md)),
+             len(named_constants(readme) | named_constants(agents_md)), len(failures)))
     print("%d branch claim(s) read in README.md" % branch_claims_read)
     if failures:
         sys.exit(1)

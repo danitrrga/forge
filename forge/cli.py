@@ -45,7 +45,7 @@ import sys
 import tempfile
 import time
 
-from forge import accounts, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, toolchain, update, usage
+from forge import accounts, adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
@@ -283,7 +283,7 @@ def instruction_file_blocks(only=None):
             except OSError:
                 continue
             owner[real] = name
-            rel = os.path.relpath(real, root) if real.startswith(root + os.sep) else real
+            rel = os.path.relpath(real, root) if sysutil.is_inside(real, root) else real
             for i, line in enumerate(lines, 1):
                 for m in FOREIGN_BLOCK.finditer(line):
                     found.append(("%s:%s:%d" % (name, rel, i), "BEGIN:" + m.group(1),
@@ -300,6 +300,200 @@ def instruction_file_blocks(only=None):
         return [lib.Result("WARN", "instruction files", "%s %s: %s" % row) for row in sorted(found)] + [
             lib.Result("WARN", "instruction files", "%s, %d tool-managed block(s)" % (count, len(found)))]
     return lib.Result("PASS", "instruction files", count + ", no tool-managed block")
+
+
+# agy's AGENTS.md truncation cap (docs/harness-facts.md: cut falls between 23,500 and 29,000 bytes, consistent with 24,000).
+AGENTS_MD_MAX_BYTES = 24000
+# Files that silently drop AGENTS.md in Claude Code when present in the project or any ancestor up to the drive root.
+SHADOW_FILES = ("CLAUDE.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md"))
+# Stub include directives pointing at CLAUDE.md (either Claude Code's @path or agy's @[label](path)).
+# Backslashes are folded to `/` first (_unfenced), so `@.\CLAUDE.md` matches too.
+_CLAUDE_TARGET = r"(?:\./)?(?:\.claude/)?CLAUDE(?:\.local)?\.md"
+STUB_CLAUDE_RE = re.compile(r"(?im)^\s*(?:@%s|@\[[^\]]*\]\(%s\))\s*$" % (_CLAUDE_TARGET, _CLAUDE_TARGET))
+# Bytes of one file read to look for include lines, and the most one doctor run reads in all.
+INCLUDE_READ_CAP = AGENTS_MD_MAX_BYTES + 1
+# Local include lines in AGENTS.md: Claude Code `@path`, agy `@[label](path)`.
+AGENTS_INCLUDE_CLAUDE_RE = re.compile(r"^\s*@([^\s\[\]()]+)\s*$")
+AGENTS_INCLUDE_AGY_RE = re.compile(r"^\s*@\[[^\]]*\]\(([^)]+)\)\s*$")
+
+
+def _unfenced(text):
+    """`text` without its fenced code blocks (``` or ~~~, closed by the same character, at least as long): an `@` line in an
+    example is not a directive. An unclosed fence runs to the end, as in CommonMark."""
+    out, fence = [], None
+    for line in text.splitlines():
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+                continue
+            out.append(line)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip().strip(fence[0]):
+            fence = None
+    return chr(10).join(out)
+
+
+def _ancestors(path):
+    """Every directory from `path` up to the filesystem or drive root, inclusive, in order."""
+    out = []
+    d = os.path.abspath(path)
+    while True:
+        out.append(d)
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return out
+
+
+def _shadow_files(pp):
+    """Paths of any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in `pp` or any ancestor up to
+    the filesystem/drive root (excluding user-scope ~/.claude/CLAUDE.md, checked separately)."""
+    found, seen_dirs, seen_files = [], set(), set()
+    for start in (os.path.abspath(pp), os.path.realpath(pp)):
+        for d in _ancestors(start):
+            key = sysutil.canonical(d)
+            if key in seen_dirs:
+                continue
+            seen_dirs.add(key)
+            for rel in SHADOW_FILES:
+                if rel == os.path.join(".claude", "CLAUDE.md") and sysutil.same(d, lib.HOME):
+                    continue
+                cand = os.path.join(d, rel)
+                if os.path.lexists(cand):
+                    ck = sysutil.canonical(cand)
+                    if ck not in seen_files:
+                        seen_files.add(ck)
+                        found.append(cand)
+    return found
+
+
+def _agents_stub_reason(agents_path):
+    """Why `agents_path` is a symlink or stub pointing to CLAUDE.md, or None."""
+    if os.path.islink(agents_path):
+        target = os.readlink(agents_path)
+        if os.path.basename(target).lower() == "claude.md" or "claude.md" in target.lower():
+            return "symlink to %s" % target
+        return None
+    if not os.path.isfile(agents_path):
+        return None
+    try:
+        with open(agents_path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    m = STUB_CLAUDE_RE.search(_unfenced(text).replace("\\", "/"))
+    if m:
+        return "stub pointing to CLAUDE.md (%s)" % m.group(0).strip()
+    return None
+
+
+def _include_targets(base_dir, text):
+    """Unique resolved target paths referenced by `@path` or `@[label](path)` lines in `text`."""
+    targets, seen = [], set()
+    for line in _unfenced(text).splitlines():
+        m = AGENTS_INCLUDE_AGY_RE.match(line) or AGENTS_INCLUDE_CLAUDE_RE.match(line)
+        if not m:
+            continue
+        raw = m.group(1).strip()
+        if not raw or "://" in raw:
+            continue
+        cand = os.path.normpath(os.path.join(base_dir, os.path.expanduser(raw)))
+        try:
+            key = sysutil.canonical(cand)
+        except ValueError:  # `@layer:base` on Windows names an alternate data stream: not a file path
+            continue
+        if key not in seen:
+            seen.add(key)
+            targets.append(cand)
+    return targets
+
+
+def _expanded_agents_bytes(agents_path, root=None):
+    """Total byte size of `agents_path` plus every unique existing file it includes. A file counts once by its real
+    path (so an alias link or a directory-link cycle adds nothing, and so do `@AGENTS.local.md` and
+    `@[local](AGENTS.local.md)` together), an include whose real path lies outside `root` (default: the folder
+    of `agents_path`) is not followed, and only INCLUDE_READ_CAP bytes of a file are read to look for includes."""
+    visited = set()
+    root = os.path.realpath(root or os.path.dirname(os.path.abspath(agents_path)))
+
+    def measure(path, depth):
+        real = os.path.realpath(path)
+        try:
+            key = sysutil.canonical(real)
+            if key in visited or depth > 5 or not os.path.isfile(real) or (depth and not sysutil.is_inside(real, root)):
+                return 0
+        except ValueError:
+            return 0
+        visited.add(key)
+        try:
+            with open(real, "rb") as fh:
+                raw = fh.read(INCLUDE_READ_CAP)
+            total = os.path.getsize(real)
+        except OSError:
+            return 0
+        text = raw.decode("utf-8", errors="replace")
+        for target in _include_targets(os.path.dirname(real), text):
+            total += measure(target, depth + 1)
+        return total
+
+    return measure(agents_path, 0)
+
+
+def agents_md_row(only=None):
+    """The `agents md` row (C2: nothing silently disables AGENTS.md):
+    - Shadow check: FAILs on any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in a managed
+      project or any ancestor up to the filesystem/drive root (docs/harness-facts.md).
+    - User-scope ~/.claude/CLAUDE.md: WARNs (unproven live whether it drops project AGENTS.md).
+    - Stub check: FAILs if AGENTS.md is a symlink or stub pointing to CLAUDE.md.
+    - Size check: FAILs if AGENTS.md expanded with its unique local includes exceeds
+      AGENTS_MD_MAX_BYTES (24,000 bytes, agy's truncation cap).
+    Frozen projects are skipped (SKIP when named by `only`). Checking zero live projects when
+    live projects exist is a FAIL (Rule 4)."""
+    profs = lib.projects()
+    if only and profs.get(only, {}).get("frozen"):
+        return lib.Result("SKIP", "agents md", "%s: frozen, forge does not read it" % only)
+    targets = [(n, p) for n, p in sorted(profs.items()) if only in (None, n) and not p.get("frozen")]
+    if not targets:
+        return lib.Result("SKIP", "agents md", NOT_ARMED + "no live project to check")
+    fails, warns, checked, agents_count, unread = [], [], 0, 0, []
+    for name, prof in targets:
+        pp = prof.get("project_path")
+        if not pp or not os.path.isdir(pp):
+            unread.append(name)
+            continue
+        checked += 1
+        for shadow in _shadow_files(pp):
+            fails.append("%s: %s shadows AGENTS.md in Claude Code -- run `forge sync --migrate --apply %s` or remove/rename %s"
+                         % (name, lib.short(shadow), name, lib.short(shadow)))
+        ag = os.path.join(pp, "AGENTS.md")
+        if os.path.lexists(ag):
+            agents_count += 1
+            stub = _agents_stub_reason(ag)
+            if stub:
+                fails.append("%s: %s is a %s -- replace with a real AGENTS.md (`forge sync --migrate --apply %s`)"
+                             % (name, lib.short(ag), stub, name))
+            elif os.path.isfile(ag):
+                size = _expanded_agents_bytes(ag, pp)
+                if size > AGENTS_MD_MAX_BYTES:
+                    fails.append("%s: %s expanded size is %d bytes (cap %d bytes; agy truncates past ~24,000 bytes) -- trim AGENTS.md or AGENTS.local.md"
+                                 % (name, lib.short(ag), size, AGENTS_MD_MAX_BYTES))
+    user_claude = os.path.join(lib.HOME, ".claude", "CLAUDE.md")
+    if os.path.lexists(user_claude):
+        warns.append("%s exists (unproven live whether user-scope ~/.claude/CLAUDE.md shadows project AGENTS.md; rename or remove it if AGENTS.md stops loading)"
+                     % lib.short(user_claude))
+    if not checked:
+        return lib.Result("FAIL", "agents md", "checked 0 project(s) (missing directory: %s), and a check that saw nothing is not a pass"
+                          % ", ".join(unread))
+    if fails:
+        return [lib.Result("FAIL", "agents md", f) for f in fails] + [lib.Result("WARN", "agents md", w) for w in warns]
+    note = "; missing directory: %s" % ", ".join(unread) if unread else ""
+    summary = "checked %d project(s) (%d AGENTS.md file(s)), no shadow, stub or oversize file%s" % (checked, agents_count, note)
+    if warns:
+        return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("WARN" if unread else "PASS", "agents md", summary)]
+    if unread:
+        return lib.Result("WARN", "agents md", summary)
+    return lib.Result("PASS", "agents md", summary)
 
 
 # The smoke check of docs/command-guard-design.md ("Tests"): for every project with
@@ -351,7 +545,7 @@ def guard_hook_entries(hooks, script):
     runs `script`, with its group's matcher: [(matcher, entry)]."""
     groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
     return [(g.get("matcher"), h) for g in groups or [] if isinstance(g, dict) for h in g.get("hooks") or []
-            if isinstance(h, dict) and isinstance(h.get("command"), str) and script in h["command"]]
+            if script in lib.hook_text(h)]
 
 
 def settings_guard_entries(prof, script):
@@ -385,7 +579,7 @@ def guard_problem(name, prof):
     if found != [skills.canonical_hook(command)]:
         return "%s holds %d guard entr%s %s, want exactly one: %s%s" % (
             slp, len(found), "y" if len(found) == 1 else "ies", found or "", skills.canonical_hook(command),
-            NOT_CANONICAL if [h.get("command") for h in found] == [command] else "")
+            NOT_CANONICAL if [lib.hook_line(h) for h in found] == [command] else "")
     if entries[0][0] not in GUARD_ALL_TOOLS:
         return "%s runs the guard behind matcher %s, want none (every tool): %s" % (slp, entries[0][0], command)
     bad = guard_config_error(name)
@@ -395,7 +589,8 @@ def guard_problem(name, prof):
     for text, code in ((GUARD_CANARY, 2), (GUARD_BENIGN, 0)):
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": text}})
         try:
-            r = subprocess.run(command, shell=True, input=payload, env=env, text=True,
+            argv, shell = lib.hook_argv(command)
+            r = subprocess.run(argv, shell=shell, input=payload, env=env, text=True,
                                capture_output=True, timeout=skills.GUARD_TIMEOUT)
         except subprocess.TimeoutExpired:
             return "`%s` did not answer in %d s" % (text, skills.GUARD_TIMEOUT)
@@ -454,7 +649,8 @@ def worktree_probe(command):
             payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": target, "content": "x"}, "cwd": wt})
             where = "into the main checkout" if code else "inside the worktree"
             try:
-                r = subprocess.run(command, shell=True, input=payload, env=dict(env, WORKTREE_GUARD_SCRATCH=""),
+                argv, shell = lib.hook_argv(command)
+                r = subprocess.run(argv, shell=shell, input=payload, env=dict(env, WORKTREE_GUARD_SCRATCH=""),
                                    text=True, capture_output=True, timeout=skills.GUARD_TIMEOUT)
             except subprocess.TimeoutExpired:
                 return "a Write %s did not get an answer in %d s" % (where, skills.GUARD_TIMEOUT)
@@ -479,7 +675,7 @@ def worktree_guard_problem(name, prof):
     if found != [(WT_MATCHER, skills.canonical_hook(command))]:
         return "%s holds %d worktree guard entr%s %s, want exactly one, behind matcher %s: %s%s" % (
             slp, len(found), "y" if len(found) == 1 else "ies", found or "", WT_MATCHER, skills.canonical_hook(command),
-            NOT_CANONICAL if [(m, h.get("command")) for m, h in found] == [(WT_MATCHER, command)] else "")
+            NOT_CANONICAL if [(m, lib.hook_line(h)) for m, h in found] == [(WT_MATCHER, command)] else "")
     return worktree_probe(command)
 
 
@@ -523,8 +719,8 @@ PONYTAIL_EVENTS = (("SubagentStart", "UserPromptSubmit"), ("SessionStart", "Suba
 
 def ponytail_entries(prof):
     """[(event, command)] of the project's own hooks that run forge's hooks/ponytail_subagent.py."""
-    return [(e, h["command"]) for e, groups in (prof.get("hooks") or {}).items() if skills._groups_ok(groups)
-            for g in groups for h in g.get("hooks", []) if skills._runs_forge_guard(h.get("command"), PONYTAIL_SCRIPT)]
+    return [(e, lib.hook_line(h)) for e, groups in (prof.get("hooks") or {}).items() if skills._groups_ok(groups)
+            for g in groups for h in g.get("hooks", []) if skills._runs_forge_guard(lib.hook_line(h), PONYTAIL_SCRIPT)]
 
 
 def ponytail_problem(prof, entries):
@@ -594,26 +790,38 @@ def ponytail_row(only=None):
 NOT_ARMED = lib.NOT_ARMED
 
 
-def _codex_missing():
-    return None if shutil.which("codex") else (
-        "codex is on in config/forge.json but not on PATH -- install it or set integrations.codex false")
+def _tool_missing(a):
+    """The check of an optional harness (forge/adapters/): its program on PATH."""
+    return lambda: None if not a.TOOL or shutil.which(a.TOOL) else (
+        "%s is on in config/forge.json but not on PATH -- install it or set integrations.%s false" % (a.TOOL, a.NAME))
 
 
-INTEGRATION_NEEDS = {"codex": (_codex_missing, "codex found on PATH"),
-                     "hindsight": (None, "no dependency checked here"),
-                     "consent": (None, "its own row, `consent`, looks at the adapter, the projects and the hook")}
+INTEGRATION_NEEDS = dict({a.NAME: (_tool_missing(a), "%s found on PATH" % a.TOOL if a.TOOL else "no dependency checked here")
+                          for a in adapters.registry() if a.OPTIONAL},
+                         hindsight=(None, "no dependency checked here"),
+                         consent=(None, "its own row, `consent`, looks at the adapter, the projects and the hook"))
 
 
 def hook_scripts(command):
     """The files a hook command names: every word after the first that is a path (has a `/` or ends in
     a script extension, and is not an option), plus the first word when it is itself a path. The
     interpreter (`python3`, `node`) is not one. A command that does not split (an open quote) names none."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return []
-    found = [w for w in words[1:] if not w.startswith("-") and (os.sep in w or w.endswith((".py", ".js", ".mjs", ".sh")))]
-    if words and os.sep in words[0]:
+    # Windows: POSIX splitting reads a path's backslashes as escapes (C:\x\y.py became C:xy.py), so split as Windows quotes and
+    # take the quotes off; a path there may hold either slash.
+    posix = os.name != "nt"
+    words = lib.hook_parts(command)  # an exec form's identity (lib.hook_line)
+    if words is not None:
+        posix = True
+    else:
+        try:
+            words = shlex.split(command, posix=posix)
+        except ValueError:
+            return []
+    if not posix:
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
+    is_path = lambda w: "/" in w or os.sep in w  # noqa: E731
+    found = [w for w in words[1:] if not w.startswith("-") and (is_path(w) or w.endswith((".py", ".js", ".mjs", ".sh")))]
+    if words and is_path(words[0]):
         found.insert(0, words[0])
     return [os.path.expanduser(w) for w in found]
 
@@ -626,11 +834,15 @@ def integrations_row():
     nothing is a FAIL, never a pass (non-negotiable 7), unless nothing at all is configured (every
     integration off, no user_hooks row): a SKIP. The hook rows come through forge.hooks, so the
     command read is the one the generator writes: `<ROOT>` expanded, an `"on": false` row left out."""
-    out, checked, unread = [], 0, False
+    out, checked, unread, elsewhere = [], 0, False, []
     for name in lib.INTEGRATIONS:
         on = lib.on(name)
         if not on:
             out.append(lib.Result("SKIP", "integrations", "%s%s is off in config/forge.json" % (NOT_ARMED, name)))
+            continue
+        if name in LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:
+            elsewhere.append(name)
+            out.append(lib.Result("SKIP", "integrations", "%s%s is Linux-only for now, not looked at on %s" % (NOT_ARMED, name, sys.platform)))
             continue
         need, why = INTEGRATION_NEEDS[name]
         why = why() if callable(why) else why
@@ -647,6 +859,12 @@ def integrations_row():
         out.append(lib.Result("FAIL", "integrations", "user_hooks not checked, forge.hooks could not read them: %s: %s"
                               % (type(e).__name__, e)))
         rows, scopes, unread = [], [], True
+    else:
+        for marker, tool in hooks.ROW_NEEDS.items():
+            if hooks.missing_tool(marker):
+                # a security row (the injection scanner) dropped, so a WARN naming the fix, never a SKIP
+                out.append(lib.Result("WARN", "integrations", "the %s hook row is not written, so it is not in force: %s is not on PATH"
+                                      " -- install %s or put it on PATH, then run forge sync --apply --all" % (marker, tool, tool)))
     for ((event, command, _, marker, _, _), on), scope in zip(rows, scopes):
         scripts = hook_scripts(command)
         if not scripts:
@@ -665,14 +883,15 @@ def integrations_row():
             else:
                 out.append(lib.Result("FAIL", "integrations", 'user_hooks row %s (%s): %s does not exist, so the hook cannot start'
                                       ' -- restore it, or set "on": false on the row' % (marker, event, script)))
+    none_on = ("every integration on in config/forge.json is Linux-only (%s), not looked at on %s" % (", ".join(elsewhere), sys.platform)
+               if elsewhere else "every integration is off in config/forge.json")
     if not checked and not rows and not unread:
-        # Nothing is configured: every integration off and no user_hooks row at all. A stranger's legitimate zero.
-        out.append(lib.Result("SKIP", "integrations", NOT_ARMED + (
-            "every integration is off in config/forge.json")
-            + " and no user_hooks row is configured, so there is nothing to check"))
+        # Nothing to check here: every integration off (or Linux-only off Linux) and no user_hooks row. A legitimate zero.
+        out.append(lib.Result("SKIP", "integrations", NOT_ARMED + none_on
+                              + " and no user_hooks row is configured, so there is nothing to check"))
     elif not checked:
         out.append(lib.Result("FAIL", "integrations", "checked 0: %s and no "
-                              "user_hooks row names a script, so this row proved nothing" % "every integration is off in config/forge.json"))
+                              "user_hooks row names a script, so this row proved nothing" % none_on))
     else:
         out.append(lib.Result("PASS", "integrations", "checked %d: %d integration(s) on, %d user_hooks script(s)"
                               % (checked, integrations, checked - integrations)))
@@ -746,7 +965,7 @@ def consent_row():
     if not os.path.isfile(adapter) or not os.access(adapter, os.X_OK):
         return fail("the adapter %s is %s -- restore it (git checkout scripts/consent/) and chmod +x it, or point consent.adapter in %s at one that is"
                     % (lib.short(adapter), "not executable" if os.path.isfile(adapter) else "not there", lib.short(gateway)))
-    if adapter == os.path.realpath(os.path.join(lib.ROOT, "scripts", "consent", "omarchy")):
+    if sysutil.same(adapter, os.path.join(lib.ROOT, "scripts", "consent", "omarchy")):
         for tool, fix in (("gum", "install gum (pacman -S gum)"), ("omarchy-launch-floating-terminal-with-presentation", "this is not an Omarchy session: use another adapter")):
             if not shutil.which(tool):
                 return fail("the omarchy adapter needs `%s` on PATH and it is not there -- %s" % (tool, fix))
@@ -763,7 +982,7 @@ def consent_row():
         doc = lib.read_owned(hooks.USER_SETTINGS, None)
     except lib.Unreadable as e:
         return fail("%s is unreadable, so the --consent entry was not looked for: %s" % (where, e))
-    entries = [e for e in lib.hook_entries(doc)[0] if CONSENT_MARKER in str(e[3].get("command"))] if doc is not None else []
+    entries = [e for e in lib.hook_entries(doc)[0] if CONSENT_MARKER in lib.hook_text(e[3])] if doc is not None else []
     if not entries:
         return fail("%s holds no `%s` entry, so the window is not wired -- forge sync --apply --all" % (where, CONSENT_MARKER))
     for event, _, _, hook in entries:
@@ -828,7 +1047,7 @@ def codex_hooks_row():
         return lib.Result("FAIL", "codex hooks", "%s has %d entr%s of the wrong shape, so what it holds was not checked"
                           % (where, bad, "y" if bad == 1 else "ies"))
     ours = hooks.codex_commands()
-    found = ["%s %s" % (event, hook.get("command")) for event, _, _, hook in entries if hook.get("command") in ours]
+    found = ["%s %s" % (event, lib.hook_line(hook)) for event, _, _, hook in entries if lib.hook_line(hook) in ours]
     if found:
         return lib.Result("FAIL", "codex hooks", "%s still holds %d hook(s) forge wrote: %s" % (where, len(found), "; ".join(found)))
     return lib.Result("PASS", "codex hooks", "%d entr%s in %s, none is forge's" % (len(entries), "y" if len(entries) == 1 else "ies", where))
@@ -839,8 +1058,8 @@ def secret_deny_row():
     settings.json (the harness's own refusal of the secret stores, which no hook can stand in for). FAIL naming each
     missing rule and the fix when one is, when the file is not there, unreadable, or holds a `permissions` or `deny`
     of the wrong shape, `null` included (nothing was looked at then, so never a PASS, and `forge sync` leaves that
-    shape alone, so the fix is by hand); PASS saying how many rules it looked at. A root the rules cannot be built
-    for raises ValueError when hooks is imported, which is loud enough: the row never runs then."""
+    shape alone, so the fix is by hand); WARN when the checkout's path cannot be named in a rule (hooks.SECRET_DENY_ERROR: the
+    two rules naming it are skipped, the fix is to move the checkout); PASS saying how many rules it looked at."""
     from forge import hooks  # not at import: it reads config/forge.json
     want = hooks.SECRET_DENY
     where, fix = lib.short(hooks.USER_SETTINGS), "forge sync --apply --all"
@@ -862,6 +1081,9 @@ def secret_deny_row():
     if missing:
         return lib.Result("FAIL", "secret deny", "%d of %d secret-read deny rules are missing from %s: %s -- %s"
                           % (len(missing), len(want), where, "; ".join(missing), fix))
+    if hooks.SECRET_DENY_ERROR:  # the two rules naming this checkout cannot be written (a ')' in its path): never a PASS
+        return lib.Result("WARN", "secret deny", "looked at %d rule(s), all in permissions.deny of %s, but %s"
+                          % (len(want), where, hooks.SECRET_DENY_ERROR.lstrip("! ")))
     return lib.Result("PASS", "secret deny", "looked at %d rule(s): all are in permissions.deny of %s" % (len(want), where))
 
 
@@ -961,6 +1183,9 @@ def doctor_extra_row():
             out.append(lib.Result("FAIL", "doctor_extra", "row %d is not [name, [argv...], fix] -- fix config/forge.json" % i))
             continue
         name, argv, fix = row
+        if name.lower() in LINUX_ONLY_INTEGRATIONS and not sysutil.LINUX:  # the user's own check of a Linux-only integration
+            out.append(lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (name, sys.platform)))
+            continue
         r = lib.run(argv, capture=True)
         last = ((r.stdout or r.stderr).strip().splitlines() or [""])[-1].strip()
         out.append(lib.Result("PASS", name, last) if r.returncode == 0 else lib.Result("FAIL", name, "%s -- %s" % (last, fix)))
@@ -1032,6 +1257,88 @@ def local_plugins_row():
 # which is how a check can be a WARN: a command's exit code is only ever PASS or FAIL
 # (hindsight_doctor exits with its failure count, argparse with 2). The fix is appended to the
 # detail of any result that is not a PASS.
+def devmode_row():
+    """The `developer mode` row: on Windows, FAIL when this process may not make a symbolic link (Developer Mode off and not an
+    administrator), naming how to turn it on: forge links each skill and the projects' AGENTS.md, and nothing stands in for a link.
+    PASS when it may, and on Linux and macOS, which always may."""
+    if not sysutil.WINDOWS:
+        return lib.Result("PASS", "developer mode", "%s makes symbolic links without it" % sys.platform)
+    if sysutil.can_symlink():
+        return lib.Result("PASS", "developer mode", "this process may make symbolic links")
+    return lib.Result("FAIL", "developer mode", sysutil.DEV_MODE)
+
+
+# Windows' path limit, and how much deeper than a repository a worktree of it sits (`<repo>/.claude/worktrees/<name>/`, a name of
+# up to 40 characters). Measured on Windows 11 with core.longpaths off: `git add -A` of a file past it exits 0 with "warning:
+# unable to access" and stages nothing, so the file is silently left out of the commit.
+MAX_PATH = 260
+WORKTREE_DEPTH = len("/.claude/worktrees/") + 40
+
+
+def long_path_roots():
+    """The repositories the `long paths` row looks at: this checkout and every project folder there is."""
+    return [lib.ROOT] + [p["project_path"] for p in lib.projects().values()
+                         if isinstance(p.get("project_path"), str) and os.path.isdir(p["project_path"])]
+
+
+def long_paths_row():
+    """The `long paths` row: on Windows, WARN naming each repository where a worktree would put a tracked file at MAX_PATH characters
+    or more while its core.longpaths is not true. Elsewhere a PASS: there is no such limit. A SKIP when no repository could be read."""
+    if not sysutil.WINDOWS:
+        return lib.Result("PASS", "long paths", "%s has no %d-character path limit" % (sys.platform, MAX_PATH))
+    looked, near = 0, []
+    for root in long_path_roots():
+        r = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True)
+        files = [f for f in r.stdout.split("\0") if f] if r.returncode == 0 else []
+        if not files:
+            continue
+        looked += 1
+        longest = len(os.path.abspath(root)) + WORKTREE_DEPTH + 1 + max(len(f) for f in files)
+        if longest < MAX_PATH:
+            continue
+        on = subprocess.run(["git", "-C", root, "config", "--bool", "--get", "core.longpaths"], capture_output=True, text=True)
+        if on.stdout.strip() != "true":
+            near.append("%s (%d characters in a worktree)" % (root, longest))
+    if not looked:
+        return lib.Result("SKIP", "long paths", NOT_ARMED + "no repository with tracked files could be listed")
+    if near:
+        return lib.Result("WARN", "long paths", "past Windows' %d-character limit with core.longpaths off, git leaves the file out of a "
+                          "commit with only a warning: %s -- git -C <repository> config core.longpaths true"
+                          % (MAX_PATH, "; ".join(near)))
+    return lib.Result("PASS", "long paths", "%d repositories stay under %d characters or have core.longpaths on" % (looked, MAX_PATH))
+
+
+def hook_programs_row():
+    """The `hook programs` row: every hook of ~/.claude/settings.json must start. FAIL naming each hook whose program is not an
+    existing file (an exec form's absolute program, such as the interpreter of a deleted virtualenv or of an older Python, or a
+    shell line's first word that no absolute PATH folder holds): Claude Code lets a call through when its hook cannot start
+    (docs/harness-facts.md), and SessionStart cannot repair itself. A PASS says how many hooks it looked at; SKIP when the file
+    holds no hook."""
+    from forge import hooks  # not at import: it reads config/forge.json
+    try:
+        doc = lib.read_owned(hooks.USER_SETTINGS, None)
+    except lib.Unreadable as e:
+        return lib.Result("FAIL", "hook programs", "%s is unreadable, so no hook was looked at: %s" % (lib.short(hooks.USER_SETTINGS), e))
+    found = lib.hook_entries(doc)[0] if doc is not None else []
+    if not found:
+        return lib.Result("SKIP", "hook programs", NOT_ARMED + "%s holds no hook, so no program was looked at" % lib.short(hooks.USER_SETTINGS))
+    missing = []
+    for event, _, _, hook in found:
+        parts = lib.hook_parts(lib.hook_line(hook))
+        if parts is None:
+            try:
+                parts = shlex.split(hook.get("command") or "")
+            except ValueError:
+                parts = []
+        if parts and not sysutil.find_program(parts[0]):
+            missing.append("%s: %s" % (event, parts[0]))
+    if missing:
+        return lib.Result("FAIL", "hook programs", "%d of %d hooks name a program that is not there, so they cannot start and every call "
+                          "goes through unguarded (%s) -- run forge sync --apply --all with the Python you keep (not a virtualenv's), "
+                          "or install the program" % (len(missing), len(found), "; ".join(missing[:5])))
+    return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file" % (len(found), lib.short(hooks.USER_SETTINGS)))
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1039,6 +1346,7 @@ CHECKS = [
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
     ("frozen drift", frozen_drift, "forge writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),
     ("instruction files", instruction_file_blocks, "forge never writes in a project: the change is in that project's repo"),
+    ("agents md", agents_md_row, ""),
     ("command guard", command_guard_smoke, "forge sync --apply NAME; if the entry is there, hooks/guard_tool_use.py itself does not refuse"),
     ("worktree guard", worktree_guard_smoke, "forge sync --apply NAME; if the entry is there, hooks/worktree_guard.py itself does not refuse"),
     ("ponytail", ponytail_row, "the project's hooks run hooks/ponytail_subagent.py once under SubagentStart and once under UserPromptSubmit (and once under SessionStart for the reviewer workers of `fwx wave run`); a probe that fails names Ponytail's install (claude plugin install ponytail@ponytail)"),
@@ -1049,7 +1357,8 @@ CHECKS = [
     ("integrations", integrations_row, ""),
     # Its failures carry their own fix, so the row's is empty.
     ("consent", consent_row, ""),
-    ("codex hooks", codex_hooks_row, "forge sync --apply --all brings ~/.codex/hooks.json in line with codex_harness (forge's rows in with it true, out with it false); a file that does not parse is Codex's own to repair"),
+    # Each harness's own rows (forge/adapters/), in registry order.
+    *adapters.doctor_rows(),
     # Its failures carry their own fix (forge sync --apply --all), so the row's is empty.
     ("secret deny", secret_deny_row, ""),
     # Its failures and its warning carry their own fix, so the row's is empty.
@@ -1064,6 +1373,10 @@ CHECKS = [
     ("doctor_extra", doctor_extra_row, ""),
     # Its failures carry their own fix (python3 bin/forge sync --apply), so the row's is empty.
     ("local plugins", local_plugins_row, ""),
+    ("developer mode", devmode_row, ""),
+    ("long paths", long_paths_row, ""),
+    # Its failure names the hooks and the fix, so the row's is empty.
+    ("hook programs", hook_programs_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one
@@ -1130,12 +1443,14 @@ def project_checks(name, prof, why):
         ("skill names", lambda: skill_name_clashes(name), fix["skill names"]),
         ("project roots", lambda: nested_project_roots(name), fix["project roots"]),
         ("instruction files", lambda: instruction_file_blocks(name), fix["instruction files"]),
+        ("agents md", lambda: agents_md_row(name), ""),
         ("command guard", lambda: command_guard_smoke(name), fix["command guard"]),
         ("worktree guard", lambda: worktree_guard_smoke(name), fix["worktree guard"]),
         ("ponytail", lambda: ponytail_row(name), fix["ponytail"]),
         ("profiles", lambda: profiles.doctor_row(name), fix["profiles"]),
         ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
+        ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
         ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
          "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
     ]
@@ -1261,7 +1576,8 @@ def cmd_sync(a):
         if a.project not in known and a.project not in lib.unreadable_projects(skipped):
             print("! forge sync: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(known))))
             return 1
-    return run_steps("sync", SYNC, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
+    steps = [("system doc migration", "scripts/sync/sync_system_doc.py", "--apply", ["--migrate"])] if getattr(a, "migrate", False) else SYNC
+    return run_steps("sync", steps, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
 
 
 def cmd_skills(a):
@@ -1374,6 +1690,23 @@ def cmd_session_start(a):
     return 0
 
 
+# Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
+LINUX_ONLY = {"memory": "Hindsight memory", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
+              "profiles": "profiles"}
+
+
+# Integrations the decisions keep on Linux for now: off Linux their integrations line, and a doctor_extra row named after one, are
+# SKIPs saying so (the owner's hindsight row read FAIL on Windows).
+LINUX_ONLY_INTEGRATIONS = ("hindsight", "consent")
+
+
+def linux_only(name):
+    """The SKIP result of the doctor row `name` off Linux, or None when the row runs here."""
+    if sysutil.LINUX or name not in LINUX_ONLY:
+        return None
+    return lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (LINUX_ONLY[name], sys.platform))
+
+
 def cmd_doctor(a):
     rows, project = CHECKS, getattr(a, "project", None)
     if project is not None:
@@ -1386,6 +1719,9 @@ def cmd_doctor(a):
         rows = project_checks(project, known.get(project), unreadable.get(project))
     results = []
     for name, cmd, fix in rows:
+        if linux_only(name):
+            results.append(linux_only(name))
+            continue
         if callable(cmd):
             try:
                 res = cmd()
@@ -1460,16 +1796,19 @@ def failure_tail(output, code=None):
 def default_workers():
     """How many files the run with no group starts at once when --jobs is not given: min(4, CPUs this process may use), 1 where the count is
     unknown. Four is what CI runs (--jobs 4) and what test_run, test_switch and test_messages use inside for their mutants; every child is niced
-    (lib.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
+    (testgroup.low_argv), so a foreground tool still gets its cores. Serial is --jobs 1."""
     from forge import testgroup
     return testgroup.default_jobs(4)
 
 
 def cmd_test(a):
-    """forge test [GROUP [--expect-not-run PATH[,PATH...]]] [--jobs N] [--mutants]: every test but the ones of a group, or one group.
+    """forge test [GROUP] [--expect-not-run PATH[,PATH...]] [--jobs N] [--mutants]: every test but the ones of a group, or one group.
 
-    A group is a suite run on its own, with its own exit codes (forge/testgroup.py); `fwx` is the plugin's (plugins/fwx/tests). The
-    --expect-not-run belongs to a group, and --mutants to the run with no group; combined otherwise they exit 2, as does a group nobody has.
+    A group is a suite run on its own, with its own exit codes (forge/testgroup.py); `fwx` is the plugin's (plugins/fwx/tests). --mutants
+    belongs to the run with no group; with a group it exits 2, as does a group nobody has. --expect-not-run has the group's meaning in
+    both, so a CI job on another system can name the files that cannot run there: a listed file that exits 77 is a SKIP line, EXPECTED
+    NOT RUN; with a list, an unlisted 77 makes the run exit 77 (when nothing failed) and a listed path that is no test file exits 1.
+    With no list the run with no group keeps its WARN line and exit 0 for a 77.
     --jobs N runs up to N files at once, in a group (default: the CPUs, at most 8) and in the run with no group (default: min(4, CPUs); --jobs 1 runs them one after the other)."""
     group = getattr(a, "group", None)
     expect, jobs = getattr(a, "expect_not_run", None), getattr(a, "jobs", None)
@@ -1482,17 +1821,12 @@ def cmd_test(a):
             return 2
         from forge import testgroup  # not at the top: threads and signals that every other command (session-start) never needs
         return testgroup.main(os.path.join(lib.ROOT, GROUPS[group]), expect, jobs, GROUPS[group], getattr(a, "shard", None))
-    if expect:
-        print("forge test: --expect-not-run needs a group (groups: %s)" % ", ".join(GROUPS), file=sys.stderr)
-        return 2
-    workers = default_workers()  # --jobs N replaces it; --jobs 1 is one file after the other
-    if jobs:
-        from forge import testgroup
-        _, workers, error = testgroup.check(None, jobs)
-        if error:
-            print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
-            return 2
     from forge import testgroup
+    declared, given_jobs, error = testgroup.check(expect, jobs)
+    if error:
+        print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
+        return 2
+    workers = given_jobs or default_workers()  # --jobs 1 is one file after the other
     shard, error = testgroup.parse_shard(getattr(a, "shard", None))
     if error:
         print(error.replace(testgroup.NAME, "forge test"), file=sys.stderr)
@@ -1526,6 +1860,9 @@ def cmd_test(a):
     files = [f for f in found if f not in fwx_owned]
     if not files:
         return lib.report([lib.Result("FAIL", "git ls-files", "no tests found in %s" % lib.ROOT)])
+    unknown = sorted(declared - set(files))
+    for rel in unknown:  # a typo would silently un-declare the file
+        print("forge test: --expect-not-run names %s, which is no test file of the run" % rel, file=sys.stderr)
     mutants = getattr(a, "mutants", False)
     results = []
     if fwx_owned and not mutants:  # said, never a PASS, and not counted in the summary
@@ -1549,6 +1886,7 @@ def cmd_test(a):
         todo = [f for f in todo if f in mine]
 
     failed_output = {}  # file -> its output, for the lines that end the run
+    undeclared = []  # files that exited 77 without being listed, when a list was given
 
     def handle(f, code, output, secs, first):
         """The line of one finished file (testgroup.execute calls this in the order of `todo`); `first` is what ended its first run when it
@@ -1558,6 +1896,11 @@ def cmd_test(a):
             # A test that lacks a tool or the network says so and exits 77: yellow, never a pass
             # (CLAUDE.md, rule 4). Its last line is why, after "NOT RUN: ".
             why = (output.strip().splitlines() or [f])[-1].removeprefix("NOT RUN: ")
+            if f in declared:
+                results.append(lib.Result("SKIP", name, "%s: %s" % (testgroup.EXPECTED, why)))
+                return
+            if expect:
+                undeclared.append(f)
             results.append(lib.Result("WARN", name, "NOT RUN, NOT ARMED: %s" % why))
         elif code == 0:
             if first:  # green only on the second run: a warning in the summary, never a quiet pass
@@ -1577,7 +1920,10 @@ def cmd_test(a):
     if stopped is not None:
         return stopped
     # The failed files named last (before the SUMMARY line): a reader that keeps only the tail of the output, as fwx's gate does, still sees them.
-    return lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
+    rc = lib.report(results, testgroup.failed_lines([(os.path.basename(f), failed_output[f]) for f in todo if f in failed_output]))
+    if rc or unknown:
+        return 1
+    return lib.NOT_RUN if undeclared else 0
 
 
 def transcript_key(project_path):
@@ -1739,7 +2085,8 @@ def cmd_metrics(a):
             ("since", a.since), ("until", a.until), ("events_until", a.events_until)) if v]
     r = subprocess.run([node, os.path.join(lib.ROOT, "scripts", "metrics", METRICS["baseline" if a.baseline else "metrics"]),
                         "--repo=" + path, "--transcript-key=" + key] + extra + (["--json"] if a.json else []),
-                       env=dict(os.environ, HOME=lib.HOME), text=True, capture_output=True)
+                       env=dict(os.environ, HOME=lib.HOME, USERPROFILE=lib.HOME),  # node reads its home from USERPROFILE on Windows
+                       text=True, encoding="utf-8", capture_output=True)
     print(r.stdout, end="")
     print(r.stderr, end="", file=sys.stderr)
     return r.returncode
@@ -1750,7 +2097,7 @@ def cmd_metrics(a):
 EXAMPLES = os.path.join(lib.ROOT, "examples")
 KEBAB = new_cmd.KEBAB
 # What init asks about, and what it asks. The others are switched on by hand with --with.
-QUESTIONS = {"codex": "Codex found: manage its config too? [Y/n]"}
+QUESTIONS = {a.NAME: "%s found: manage its config too? [Y/n]" % a.TITLE for a in adapters.registry() if a.OPTIONAL}
 # Local, never shared: the data history must not take a secret or a file the generators rewrite.
 DATA_EXCLUDE = ("credentials/", "config/secrets.json", "config/secrets.*.json", ".claude/settings.local.json", ".claude/AGENT-SYSTEM.md", ".codex/", ".mcp.json", "*.bak")
 
@@ -1772,38 +2119,46 @@ def init_choices(yes, with_names, without_names, have, ask):
     """({integration: bool} for every name in lib.INTEGRATIONS, None), or (None, why not). Codex defaults
     to on when `have` says codex was found, and is asked about (`ask`, True for yes) unless --yes, --with or
     --without already decided it; --with switches on any other offered integration, but not what the machine
-    lacks: codex needs codex on PATH. Pure: no I/O but `ask`."""
+    lacks: an optional harness needs its program on PATH. Pure: no I/O but `ask`."""
     for n in with_names + without_names:
         if n not in lib.INTEGRATIONS:
             return None, "unknown integration %r (one of %s)" % (n, ", ".join(lib.INTEGRATIONS))
     both = sorted(set(with_names) & set(without_names))
     if both:
         return None, "%s is in both --with and --without" % ", ".join(both)
-    found = {"codex": have["codex"]}
-    needs = {"codex": "codex"}
+    harnesses = [a for a in adapters.registry() if a.OPTIONAL]
+    found = {a.NAME: have[a.NAME] for a in harnesses}
+    needs = {a.NAME: a.TOOL for a in harnesses}
+    titles = {a.NAME: a.TITLE for a in harnesses}
     for n in with_names:
         if n in found and not found[n]:
             return None, "--with %s needs %s on PATH, and it is not" % (n, needs[n])
     out = {n: n in with_names for n in lib.INTEGRATIONS}
     for n in found:
         if n not in with_names and n not in without_names and found[n]:
-            out[n] = True if yes else bool(ask(QUESTIONS[n]))
+            q = QUESTIONS.get(n, "%s found: manage its config too? [Y/n]" % titles[n])
+            out[n] = True if yes else bool(ask(q))
     return out, None
 
 
 def init_preflight():
-    """Prints one line per tool (python and git must be there, claude is a WARN, pnpm and codex are
-    optional) and returns ({"codex": bool, "pnpm": bool}, whether a required tool is missing)."""
+    """Prints one line per tool (python and git must be there, then each harness's detect() of forge/adapters/: claude is a
+    WARN, an optional one a SKIP; pnpm, node and agy are optional) and returns ({harness or "pnpm": found}, whether a required
+    tool is missing)."""
     py = sys.version_info
     new_enough = py >= (3, 11)
+    detected = [(a, a.detect()) for a in adapters.registry()]
+    found = {a.NAME: res.level == "PASS" for a, res in detected}
     rows = [("PASS" if new_enough else "FAIL", "python", "%d.%d.%d%s" % (py[0], py[1], py[2], "" if new_enough else ", 3.11 or newer is needed")),
             ("PASS" if shutil.which("git") else "FAIL", "git", shutil.which("git") or "not on PATH: forge needs it"),
-            ("PASS" if shutil.which("claude") else "WARN", "claude", shutil.which("claude") or "not on PATH: install Claude Code to use what forge writes"),
+            *[tuple(res) for _, res in detected],
             ("PASS" if shutil.which("pnpm") else "SKIP", "pnpm", shutil.which("pnpm") or "not on PATH"),
-            ("PASS" if shutil.which("codex") else "SKIP", "codex", shutil.which("codex") or "not on PATH: Codex's config stays off")]
+            ("PASS" if shutil.which("node") else "SKIP", "node", shutil.which("node") or "not on PATH: the read scanner hook row is not written"),
+            *([] if "agy" in found else [("PASS" if shutil.which("agy") else "SKIP", "agy", shutil.which("agy") or "not on PATH: Antigravity's CLI, optional")]),
+            tuple(devmode_row())]
     for level, name, detail in rows:
         print("%-4s  %-8s %s" % (level, name, detail))
-    return {"codex": bool(shutil.which("codex")), "pnpm": bool(shutil.which("pnpm"))}, any(r[0] == "FAIL" for r in rows)
+    return dict(found, pnpm=bool(shutil.which("pnpm"))), any(r[0] == "FAIL" for r in rows)
 
 
 def example_text(name):
@@ -1825,7 +2180,11 @@ def init_write(integrations, track):
         lib.write_text(path, text, mode=mode)
         print("wrote  %s" % rel(path))
     forge_json = json.loads(example_text("forge.json"))
-    forge_json["integrations"].update(integrations)
+    detected = {a.NAME: a.detect().level == "PASS" for a in adapters.registry() if a.OPTIONAL}
+    merged = dict(detected)
+    merged.update(integrations or {})
+    forge_json["integrations"].update(merged)
+    forge_json["codex_harness"] = bool(forge_json["integrations"].get("codex"))
     bundled_fwx = os.path.join(lib.ROOT, "plugins", "fwx")
     if os.path.isdir(bundled_fwx):
         forge_json.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": bundled_fwx}
@@ -1874,7 +2233,7 @@ def init_step(label, argv):
 def cmd_init(a):
     have, broken = init_preflight()
     if broken:
-        print("! forge init: a required tool is missing -- nothing written")
+        print("! forge init: a required tool or setting is missing (its FAIL line says how) -- nothing written")
         return 1
     if os.path.exists(lib.SETTINGS):
         print("! forge init: already initialised -- run forge doctor")
@@ -1985,6 +2344,7 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync", help="regenerate every project's config")
     s.add_argument("--apply", action="store_true", help="write (needs NAME or --all); without it, only show what would change")
+    s.add_argument("--migrate", action="store_true", help="migrate CLAUDE.md / CLAUDE.local.md to AGENTS.md / AGENTS.local.md (dry-run unless --apply)")
     scope = s.add_mutually_exclusive_group()
     scope.add_argument("project", nargs="?", help="this project only, no user-scope files")
     scope.add_argument("--all", action="store_true", help="every project and the user-scope files, even inside a session")
@@ -2011,8 +2371,8 @@ def build_parser():
     t = sub.add_parser("test", help="run every test except the on-demand suites and the group fwx, or one group: forge test fwx")
     t.add_argument("group", nargs="?", help="a group: fwx (plugins/fwx/, which the run with no group leaves out)")
     t.add_argument("--expect-not-run", action="append", metavar="PATH[,PATH...]",
-                   help="with a group: tests that cannot run where this is called from, as the group lists them (repeatable); with it a test "
-                        "that exits 77 and is not declared makes the run exit 77, and a run in which nothing passed exits 1")
+                   help="tests that cannot run where this is called from, as the run lists them (repeatable); with it a test "
+                        "that exits 77 and is not declared makes the run exit 77; in a group a run in which nothing passed exits 1")
     t.add_argument("--jobs", action="append", metavar="N", help="how many test files run at once (default: min(4, CPUs) with none, the CPUs at most 8 with a group; 1 is one after the other)")
     t.add_argument("--shard", action="append", metavar="I/N", help="run only the I-th of N slices of the files (CI runs the slices on separate runners; "
                    "together they are every file, once); a slice with no file is a failure")

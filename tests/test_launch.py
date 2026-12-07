@@ -25,6 +25,10 @@ import subprocess
 import sys
 import tempfile
 
+if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
+    print("NOT RUN, NOT ARMED: forge launch (profiles) is Linux-only until phase 11: its fakes are POSIX scripts and it reads /proc")
+    sys.exit(77)
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402

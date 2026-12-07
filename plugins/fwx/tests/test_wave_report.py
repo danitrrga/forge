@@ -376,7 +376,8 @@ def case_scope(R, S):
     F = World(tasks=[wp.task("T1", 1, ["src/a.py"]), wp.task("T2", 1, ["src/auth"]), wp.task("T3", 1, ["src/slash/"]), wp.task("T4", 2, ["src/d.py"])])
     for i, (label, changes, word) in enumerate((("a folder entry covers the file", {"src/auth/x.py": "x\n"}, "src/auth/x.py"),
                                                 ("a folder entry written with a slash", {"src/slash/x.py": "x\n"}, "src/slash/x.py"),
-                                                ("a name with a tab under a folder entry", {"src/auth/we\tird.py": "x\n"}, "ird.py"))):
+                                                ("a name with a tab under a folder entry", {"src/auth/we\tird.py": "x\n"}, "ird.py"))[:2 if os.name == "nt" else 3]):
+        # (Windows allows no tab in a file name: the third case runs elsewhere)
         r, v = F.judge(R, "T1", run="r-scf%d" % i, branch=F.agent("v%d" % i, changes))
         nxt(S, "scope (%s)" % label, v, "retry")
         S.ok("scope (%s): the file and the task that lists it" % label, word in v.get("why", "") and ("task T2" in v.get("why", "") or "task T3" in v.get("why", "")), v.get("why", ""))

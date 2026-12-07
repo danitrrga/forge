@@ -211,7 +211,7 @@ helpers.write(ftree, "workflows/w.js", "agent('p', { model: 'm', agentType: 'for
 helpers.write(ftree, "templates/t.md", "subagent_type: fork\n")
 rep = lm.lint_root(ftree)
 s.eq("lint_root: a fork in each of the five places, none in templates/",
-     sorted(os.path.relpath(p[0], ftree) for p in rep.problems if p[2] == "fork"),
+     sorted(os.path.relpath(p[0], ftree).replace(os.sep, "/") for p in rep.problems if p[2] == "fork"),
      ["agents/a.md", "playbooks/deep/p.md", "skills/s/SKILL.md", "workflows/w.js", "workflows/w.md"])
 s.eq("lint_root: counts the text files it read", (rep.js, rep.md, rep.text), (1, 1, 3))
 r = run("--root", ftree)

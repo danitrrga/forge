@@ -53,11 +53,11 @@ and nowhere else, `forge new --help` lists every flag.
 Seen failing first (this file, before forge/new.py existed): `forge new demo --stack generic --apply` died with
 `forge new: ... is not a directory` exit 1 (the old command), every creation assertion failed, and every control
 said `control anchor not found in forge/new.py`."""
-import fcntl
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -69,9 +69,25 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from forge import sysutil  # noqa: E402
+import privmode  # noqa: E402
+
+WINDOWS = os.name == "nt"
+
+
+def claude_key(path):
+    """A project's key in ~/.claude.json: its real path with forward slashes, the form Claude Code writes (forge/mcp.py project_key)."""
+    return os.path.realpath(path).replace("\\", "/")
+
+
+def is_root():
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
 BASE = "2ffe5bf"  # master before this unit: the registration side is compared with its forge/cli.py
 HEAD_182 = "68576e8"  # the head of pull request 182: its forge/new.py holds the generic .gitignore text this unit moved into a file
 failures, notrun, n_checks = [], [], [0]
+off_os = []  # cases this system cannot arm (OFF_OS_CANNOT): NOT RUN lines that, unlike notrun, leave the exit code alone
 
 
 def check(label, ok, detail=""):
@@ -93,7 +109,7 @@ def read_json(path):
 
 
 def write_json(path, doc):
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:  # forge writes LF; Windows text mode would write CRLF
         json.dump(doc, fh, indent=2)
         fh.write("\n")
 
@@ -185,8 +201,31 @@ class World:
                                  cwd=self.cwd, env=job.get("env") or self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  text=True, stdin=subprocess.DEVNULL) for job in jobs]
 
+    def patient_sync_lock(self, secs=600):
+        """The world's forge sync waits `secs` for the sync lock instead of 60: two runs at once each end with a sync, and on a loaded
+        Windows runner the second waited past 60 s (run 47595896089: "TimeoutError: another forge sync still holds ... sync.lock").
+        The test's world only; the product keeps its 60."""
+        lib_py = self.path("forge", "lib.py")
+        with open(lib_py, encoding="utf-8") as fh:
+            text = fh.read()
+        anchor = "def lock(timeout=60):\n"
+        if anchor not in text:
+            raise AssertionError("patient_sync_lock: %r not in the world's forge/lib.py" % anchor)
+        with open(lib_py, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace(anchor, "def lock(timeout=%d):\n" % secs, 1))
+
     def slow_env(self, secs):
         """The environment with a `git` in front that sleeps `secs` seconds on `init` and otherwise is the real git."""
+        if WINDOWS:  # CreateProcess finds only git.exe on PATH, never a stand-in script: the world's git_init sleeps instead
+            new = self.path("forge", "new.py")
+            with open(new, encoding="utf-8") as fh:
+                text = fh.read()
+            anchor = "def git_init(folder):\n"
+            if anchor not in text:
+                raise AssertionError("slow_env: %r not in the world's forge/new.py" % anchor)
+            with open(new, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text.replace(anchor, anchor + "    time.sleep(%s)\n" % secs, 1))
+            return self.env
         d = os.path.join(self.top, "slowbin")
         os.makedirs(d, exist_ok=True)
         real = shutil.which("git")
@@ -231,9 +270,12 @@ def changed(before, after):
 
 
 def fake_git(top):
-    """A PATH of only a `git` that fails, and python3 (order 10 of ORDERS.md: no system dirs behind it)."""
+    """A PATH of only a `git` that fails, and python3 (order 10 of ORDERS.md: no system dirs behind it). Windows runs no stand-in
+    script as `git` (CreateProcess finds only git.exe), so there the PATH holds no git at all: `git init` fails the same way."""
     d = os.path.join(top, "fakebin")
     os.makedirs(d)
+    if WINDOWS:
+        return d
     with open(os.path.join(d, "git"), "w") as fh:
         fh.write("#!/bin/sh\necho 'fake git: refused' >&2\nexit 1\n")
     os.chmod(os.path.join(d, "git"), 0o755)
@@ -290,7 +332,7 @@ def forge_umask_022(w, *args):
 def a_generic_created(w):
     bad = []
     fj_path = w.path("config", "forge.json")
-    os.chmod(fj_path, 0o600)  # written with mode="keep": a write at the umask default turned it 0644
+    privmode.narrow(fj_path)  # written with mode="keep": a write at the umask default turned it 0644
     before = w.snapshot()
     code, out = forge_umask_022(w, "new", "demo", "--stack", "generic", "--apply")
     target = w.project("demo")
@@ -338,8 +380,8 @@ def a_generic_created(w):
     want = {"project": "demo", "project_path": os.path.realpath(target), "writes_tracked_files": False, "servers": []}
     if got != want or "framework" in pf:
         bad.append("project file %s, want %s with no framework key" % (got, want))
-    if stat.S_IMODE(os.stat(fj_path).st_mode) != 0o600:
-        bad.append("config/forge.json is %o after forge new, was 600" % stat.S_IMODE(os.stat(fj_path).st_mode))
+    if not privmode.is_private(fj_path):
+        bad.append("config/forge.json is %s after forge new, was private" % privmode.desc(fj_path))
     fj = read_json(fj_path) or {}
     if (fj.get("skill_keep") or {}).get("extras", {}).get("demo.claude.json") != []:
         bad.append("no skill_keep.extras row for demo.claude.json in forge.json")
@@ -349,7 +391,7 @@ def a_generic_created(w):
     if fj != orig:
         bad.append("forge.json changed beyond the extras row")
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
-    if os.path.realpath(target) not in keys:
+    if claude_key(target) not in keys:
         bad.append("forge sync --apply demo did not run: no key for the project in the world's ~/.claude.json")
     return bad
 
@@ -435,7 +477,11 @@ def a_target_exists(w):
     # A link, even to an empty directory outside, is not a folder this run may write into.
     outside = os.path.join(w.top, "outside")
     os.makedirs(outside)
-    os.symlink(outside, w.project("linked"))
+    try:
+        sysutil.symlink(outside, w.project("linked"))
+    except sysutil.SymlinkError as e:  # Windows without Developer Mode
+        notrun.append("a link to an empty folder is refused: this process may not make a symbolic link (%s)" % e)
+        return bad
     before = w.snapshot()
     code, out = w.forge("new", "linked", "--stack", "generic", "--apply")
     if code != 1 or os.listdir(outside) or w.snapshot() != before:
@@ -497,7 +543,7 @@ def a_record_fails_after_mkdir(w):
 def a_forge_json_fails(w):
     """The project file is written, then forge.json cannot be (its folder is read-only): the project file, the
     README, .gitignore, .git and the folder this run made go; a pre-existing empty folder stays, empty; a neighbour stays."""
-    if os.geteuid() == 0:
+    if is_root():
         notrun.append("forge.json failing after the project file: a read-only folder does not stop root")
         return []
     bad = []
@@ -506,12 +552,16 @@ def a_forge_json_fails(w):
         fh.write("n\n")
     before = w.snapshot()
     cfg = w.path("config")
-    held = stat.S_IMODE(os.stat(cfg).st_mode)  # put back as it was: a hardcoded 0o755 failed under umask 077, where the folder is 0700
-    os.chmod(cfg, 0o555)
-    try:
-        code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
-    finally:
-        os.chmod(cfg, held)
+    if WINDOWS:  # a read-only folder does not stop its owner there; a rename onto a file another process holds open is refused
+        with open(os.path.join(cfg, "forge.json"), "rb"):
+            code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
+    else:
+        held = stat.S_IMODE(os.stat(cfg).st_mode)  # put back as it was: a hardcoded 0o755 failed under umask 077, where the folder is 0700
+        os.chmod(cfg, 0o555)
+        try:
+            code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
+        finally:
+            os.chmod(cfg, held)
     if code != 1 or "forge.json" not in out:
         bad.append("forge.json not writable: exit %d, want 1 naming forge.json: %s" % (code, tail(out)))
     after = w.snapshot()
@@ -770,7 +820,7 @@ def a_account_server(w):
     pf = read_json(w.path("config", "projects", "demo.claude.json")) or {}
     if pf.get("servers") != list(want):
         bad.append("the project's servers are %s, want %s" % (pf.get("servers"), list(want)))
-    held = ((read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {}).get(os.path.realpath(w.project("demo"))) or {}).get("mcpServers", {})
+    held = ((read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {}).get(claude_key(w.project("demo"))) or {}).get("mcpServers", {})
     if set(held) != set(want):
         bad.append("forge sync did not give the project its servers: ~/.claude.json holds %s" % sorted(held))
     return bad
@@ -802,7 +852,7 @@ def a_account_server_rollback(w):
     """The registry is written before the project file; when a later step fails (the world's forge.json write is made to) the registry,
     the project file, the folder and forge.json are as they were, the registry's mode included. Exit 1.
     Control: with the restore at the umask default this was `left behind: .../config/mcp-registry.json` (0600 came back 0644)."""
-    os.chmod(w.path("config", "mcp-registry.json"), 0o600)  # not the umask default under umask 022, so a restore that drops the mode shows
+    privmode.narrow(w.path("config", "mcp-registry.json"))  # not the umask default under umask 022, so a restore that drops the mode shows
     before = w.snapshot()
     code, out = forge_umask_022(w, "new", "demo", "--stack", "generic", "--account-server", "notion", "--apply")
     bad = []
@@ -810,6 +860,8 @@ def a_account_server_rollback(w):
         bad.append("the injected failure did not stop the run: exit %d: %s" % (code, tail(out)))
     if w.snapshot() != before or os.path.lexists(w.project("demo")):
         bad.append("left behind: %s" % ", ".join(os.path.join(w.top, p) for p in left_behind(before, w.snapshot())[:6]))
+    if not privmode.is_private(w.path("config", "mcp-registry.json")):  # Windows' snapshot holds no mode: the ACL is asked
+        bad.append("config/mcp-registry.json put back %s, was private" % privmode.desc(w.path("config", "mcp-registry.json")))
     return bad
 
 
@@ -822,7 +874,7 @@ def a_registry_copy_kept(w):
     if not m:
         return ["no `cp COPY REGISTRY` hint after the failed restore (exit %d): %s" % (code, tail(out, 4))]
     try:
-        held = open(m.group(1), encoding="utf-8").read()
+        held = open(shlex.split(m.group(1))[0], encoding="utf-8").read()  # quoted where the path needs it (a Windows path)
     except OSError:
         return ["the recovery copy %s named by the hint is gone" % m.group(1)]
     return [] if held == original else ["the recovery copy does not hold the registry as it was"]
@@ -917,7 +969,8 @@ def a_worktree_guard(w):
     code, out = w.forge("new", "demo", "--stack", "generic", *PARITY_ANSWERS, "--memory", "none", "--worktree-guard", "--apply")
     if code != 0 or project_of(w).get("worktree_guard") is not True:
         return ["--worktree-guard: exit %d, worktree_guard %r, want True: %s" % (code, project_of(w).get("worktree_guard"), tail(out))]
-    wired = [h for g in (settings_local(w).get("hooks") or {}).get("PreToolUse", []) for h in g.get("hooks", []) if "worktree_guard.py" in h.get("command", "")]
+    wired = [h for g in (settings_local(w).get("hooks") or {}).get("PreToolUse", []) for h in g.get("hooks", [])
+             if "worktree_guard.py" in " ".join([h.get("command", "")] + [a for a in (h.get("args") or []) if isinstance(a, str)])]
     if len(wired) != 1:
         bad.append("sync did not wire hooks/worktree_guard.py as one PreToolUse entry: %s" % (settings_local(w).get("hooks"),))
     if "options     worktree_guard" not in out:
@@ -1231,8 +1284,7 @@ def a_lock(w):
     held, bad = [], []
 
     def hold():
-        with open(os.path.join(state, "new.lock"), "a") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        with sysutil.lock(os.path.join(state, "new.lock")):
             held.append(1)
             time.sleep(2.5)
 
@@ -1251,13 +1303,39 @@ def a_lock(w):
     return bad
 
 
+def run_together(procs, timeout=120):
+    """Drain every process in `procs` in parallel: on Windows a 4 KB anonymous pipe fills while a later process holds sync.lock,
+    deadlocking a sequential `p.communicate()` on an earlier process waiting for that lock."""
+    results = [None] * len(procs)
+    errors = []
+
+    def one(i, p):
+        try:
+            results[i] = (p.communicate(timeout=timeout)[0], p.returncode)
+        except BaseException as e:
+            errors.append(e)
+            sandbox.deliberate_kill("run_together timeout cleanup")
+            p.kill()
+            p.communicate()
+
+    threads = [threading.Thread(target=one, args=(i, p)) for i, p in enumerate(procs)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+    return results
+
+
 def a_two_same_name(w):
     """Two runs at once for the same name, the folder already there and empty: one makes it, the other exits in one line
     and removes nothing the winner made. Control (no lock, no second check): `two runs for one name: exits [0, 0]`."""
     os.makedirs(w.project("same"))
+    w.patient_sync_lock()
     env = w.slow_env(2)
     procs = w.start_together([{"args": ["new", "same", "--stack", "generic", "--apply"], "env": env}] * 2)
-    res = sorted((p.communicate(timeout=120)[0], p.returncode) for p in procs)
+    res = sorted(run_together(procs))
     codes = sorted(c for _, c in res)
     bad = []
     # 2 when the loser lost the race under the lock, 1 when it came late enough to see the folder already in use: either way one line.
@@ -1275,9 +1353,10 @@ def a_two_same_name(w):
 def a_two_names(w):
     """Two runs at once for different names: forge.json keeps both skill_keep.extras rows.
     Control (no lock, no re-read): `lost a skill_keep.extras row`."""
+    w.patient_sync_lock()
     env = w.slow_env(2)
     procs = w.start_together([{"args": ["new", n, "--stack", "generic", "--apply"], "env": env} for n in ("aa", "bb")])
-    outs = [(p.communicate(timeout=120)[0], p.returncode) for p in procs]
+    outs = run_together(procs)
     bad = []
     if [c for _, c in outs] != [0, 0]:
         bad.append("two runs for two names: exits %s: %s" % ([c for _, c in outs], " || ".join(tail(o, 3) for o, _ in outs)))
@@ -1378,7 +1457,7 @@ def registration_run(w):
                  ["new", os.path.join(w.top, "projects", "nope")], ["new", w.home, "--name", "My_Project"],
                  ["new", d2, "--name", "@x"]):
         code, out = w.forge(*argv)
-        runs.append((" ".join(argv).replace(w.top, "@W@"), code, out.replace(w.top, "@W@")))
+        runs.append((sandbox.masked(" ".join(argv), w.top, "@W@"), code, sandbox.masked(out, w.top, "@W@")))
     man = {k: v[:3] for k, v in sandbox.manifest(w.top, mask=True).items() if k != "log" and not k.startswith("log" + os.sep)}
     return runs, man
 
@@ -1480,11 +1559,19 @@ CONTROLS = [
      [FAIL_AFTER_REGISTRY, (NEW, 'lib.write_text(path, rest[0], mode="keep")', "lib.write_text(path, rest[0])")], "mcp-registry.json"),
     ("forge.json written at the umask default", a_generic_created,
      [(NEW, 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n", mode="keep")', 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n")')],
-     "config/forge.json is 644 after forge new"),
+     "after forge new, was private"),
     ("the registry not put back", a_account_server_rollback, [FAIL_AFTER_REGISTRY, (NEW, 'undo.append(("restore", REGISTRY, account.text, saved))', "pass")], "left behind: "),
     ("a registry entry with another URL replaced", a_account_server_existing, [(ACCOUNTS, 'if current is not None and current.get("url") != row["url"]:', "if False:")],
      "a registry entry with another url"),
 ]
+
+
+# What a Windows process cannot make: a `git` that is a shell script (CreateProcess runs only a .exe), a folder that refuses a write
+# to its owner (a mode 555 is no lock there).
+# What Windows cannot arm: printed NOT RUN with why, without making the file exit 77 (the rest of the file runs there).
+OFF_OS_CANNOT = {a_signals: "SIGTERM and SIGINT reach no handler of a Windows child (send_signal there is TerminateProcess)"} if WINDOWS else {}
+if sys.platform != "linux":  # the memory row is a SKIP off Linux (memory stays Linux-only by decision), so it cannot fail there
+    OFF_OS_CANNOT[a_other_memory_fail] = "the memory row is a SKIP off Linux (Hindsight and memory are Linux-only), so no failure of it is seen"
 
 
 def main():
@@ -1534,6 +1621,9 @@ def main():
              ("--worktree-guard", a_worktree_guard, {}), ("--no-baseline", a_no_baseline, {}), ("--no-baseline, a row exists", a_no_baseline_existing_row, {}), ("--no-git", a_no_git, {}),
              ("the flags of making", a_parity_flags_by_mode, {})]
     for label, fn, kw in plain:
+        if fn in OFF_OS_CANNOT:
+            off_os.append("%s: %s" % (label, OFF_OS_CANNOT[fn]))
+            continue
         w = World("a", **kw)
         try:
             failures.extend("%s -- %s" % (label, why) for why in w.anchors_missing)  # a mutated world whose mutation did not apply tests nothing
@@ -1547,6 +1637,9 @@ def main():
                           ("a plugin enabled while asking", a_late_plugin, {"mutate": [LATE]}),
                           ("--memory lite with --framework", a_memory_lite_framework, {}),
                           ("another memory failure", a_other_memory_fail, {"mutate": [OTHER_MEMORY]})):
+        if fn in OFF_OS_CANNOT:
+            off_os.append("%s: %s" % (label, OFF_OS_CANNOT[fn]))
+            continue
         w = World("fw", framework=True, **kw)
         try:
             for why in fn(w):
@@ -1568,7 +1661,10 @@ def main():
         print("control %-45s -> %s" % ("one more key in the project file", (got[0] if got else "NOT SEEN FAILING")[:110]))
         cw.close()
     for label, fn, mutate, needle in CONTROLS:
-        if fn is a_forge_json_fails and os.geteuid() == 0:
+        if fn in OFF_OS_CANNOT:
+            off_os.append("control '%s': %s" % (label, OFF_OS_CANNOT[fn]))
+            continue
+        if fn is a_forge_json_fails and is_root():
             notrun.append("control '%s': a read-only folder does not stop root" % label)
             continue
         cw = World("c", mutate=mutate, framework=fn in (a_framework_made, a_framework_checks, a_framework_fields, a_doctor_fail, a_late_plugin, a_memory_lite_framework, a_other_memory_fail))
@@ -1578,6 +1674,8 @@ def main():
         print("control %-45s -> %s" % (label, (shown[0] if shown else "NOT SEEN FAILING")[:110]))
         cw.close()
     sandbox.cleanup()
+    for n in off_os:
+        print("NOT RUN on this system: %s" % n)
     if failures:
         for n in notrun:
             print("NOT RUN: %s" % n)

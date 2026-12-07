@@ -28,21 +28,19 @@ checks, and a `gate_lock` that finds its own path there does not lock again: a c
 The output tail of a red check goes to the terminal, so secrets are taken out of it first: the value of any environment
 variable named like a credential, and the shapes of tokens (`redact`). Nothing else of the output is kept or written.
 
-Imports only the standard library, state, config, core.evidence and core.ci_gate.
+Imports only the standard library, state, config, sysutil, core.evidence and core.ci_gate.
 """
 import contextlib
-import fcntl
 import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import time
 
-from fwx import config, state
+from fwx import config, state, sysutil
 from fwx.core import ci_gate, evidence
 
 CHECK_TIMEOUT_S = config.DEFAULTS["project"]["check_timeout_s"]  # the default; a project sets its own: project.check_timeout_s
@@ -74,28 +72,52 @@ def tail(output, environ=None):
     return "\n".join(text.split("\n")[-TAIL_LINES:])[-TAIL_CHARS:]
 
 
-def _shell():
-    return shutil.which("bash") or "/bin/sh"
+def _in_work_tree(path, probe):
+    try:
+        r = subprocess.run(["git", "-C", path, "rev-parse", "--is-inside-work-tree"], env=probe, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return r.returncode == 0 and r.stdout.strip() == "true"
+    except OSError:
+        return False
+
+
+def _outside_temp_parent(probe):
+    """A temp parent directory outside any git work tree (for `_child_env` when TMPDIR/TEMP points into a worktree)."""
+    if not sysutil.WINDOWS:
+        candidates = ["/tmp", "/var/tmp", os.path.expanduser("~")]
+    else:
+        candidates = []
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            candidates.append(os.path.join(local, "Temp"))
+        for base in (os.environ.get("USERPROFILE"), os.path.expanduser("~")):
+            if base:
+                candidates.append(os.path.join(base, "AppData", "Local", "Temp"))
+        sysroot = os.environ.get("SystemRoot")
+        if sysroot:
+            candidates.append(os.path.join(sysroot, "Temp"))
+        candidates.append(os.path.expanduser("~"))
+    for d in candidates:
+        if d and os.path.isdir(d) and not _in_work_tree(d, probe):
+            return d
+    return None
 
 
 @contextlib.contextmanager
 def _child_env():
-    """The environment a check runs in. When its temp dir (TMPDIR, else the default) is inside a git work tree, TMPDIR is a fresh folder
-    under /tmp for the length of the block and removed after: a test that expects its temp dir outside any repository fails falsely
-    otherwise (13 to 17 of forge's did). A TMPDIR outside a checkout is left as it is."""
+    """The environment a check runs in. When its temp dir (TMPDIR, else the default) is inside a git work tree, TMPDIR (and TEMP/TMP
+    on Windows) is a fresh folder outside any work tree for the length of the block and removed after: a test that expects its temp dir
+    outside any repository fails falsely otherwise (13 to 17 of forge's did). A TMPDIR outside a checkout is left as it is."""
     env = dict(os.environ)
     here = env.get("TMPDIR") or tempfile.gettempdir()
     probe = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # a hook's GIT_DIR would make every folder look inside
-    try:
-        inside = subprocess.run(["git", "-C", here, "rev-parse", "--is-inside-work-tree"], env=probe, capture_output=True, text=True)
-        inside = inside.returncode == 0 and inside.stdout.strip() == "true"
-    except OSError:
-        inside = False
-    if not inside:
+    if not _in_work_tree(here, probe):
         yield env
         return
-    made = tempfile.mkdtemp(prefix="fwx-check-", dir="/tmp" if os.path.isdir("/tmp") else None)
+    made = tempfile.mkdtemp(prefix="fwx-check-", dir=_outside_temp_parent(probe))
     env["TMPDIR"] = made
+    if sysutil.WINDOWS:
+        env["TEMP"] = made
+        env["TMP"] = made
     try:
         yield env
     finally:
@@ -111,8 +133,8 @@ def run_check(command, cwd, timeout=CHECK_TIMEOUT_S):
     with tempfile.TemporaryFile() as out, _child_env() as env:
         rc, note, timed_out = None, "", False
         try:
-            proc = subprocess.Popen([_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
-                                    stderr=subprocess.STDOUT, start_new_session=True, env=env)
+            proc = sysutil.spawn_group([sysutil.posix_shell(), "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                                       stderr=subprocess.STDOUT, env=sysutil.shell_env(env))
         except OSError as e:
             proc, note = None, "\ncould not start: %s" % e
         if proc:
@@ -120,14 +142,14 @@ def run_check(command, cwd, timeout=CHECK_TIMEOUT_S):
                 rc = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    sysutil.kill_group(proc)
                 except OSError:
                     pass
                 proc.wait()
                 note, timed_out = ("\ntimed out after %d s; raise `project.check_timeout_s` if the check needs longer" % timeout), True
             except BaseException:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    sysutil.kill_group(proc)
                 except OSError:
                     pass
                 proc.wait()
@@ -153,12 +175,10 @@ def gate_lock(root):
     if os.environ.get(GATE_LOCK_ENV) == path:  # a check of the recipe running `fwx verify`: its own gate already holds the lock
         yield path
         return
-    with open(path, "a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with open(path, "a+b") as f:
+        if not sysutil.try_lock(f):
             sys.stderr.write("fwx: waiting for another gate of this repo to finish (lock %s)\n" % path)
-            fcntl.flock(f, fcntl.LOCK_EX)
+            sysutil.wait_lock(f, None, path)
         before = os.environ.get(GATE_LOCK_ENV)
         os.environ[GATE_LOCK_ENV] = path  # the checks inherit it, so a nested gate of this repo does not wait for its own parent
         try:
@@ -168,12 +188,12 @@ def gate_lock(root):
                 os.environ.pop(GATE_LOCK_ENV, None)
             else:
                 os.environ[GATE_LOCK_ENV] = before
-            fcntl.flock(f, fcntl.LOCK_UN)
+            sysutil.unlock(f)
 
 
 def _git(root, *args):
     try:
-        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True)
+        return subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as e:
         raise state.StateError("cannot run git (%s)" % e)
 
@@ -197,7 +217,7 @@ def toplevel(cwd):
     r = _git(cwd, "rev-parse", "--show-toplevel")
     if r.returncode or not r.stdout.strip():
         raise state.StateError("not inside a git repository: %s" % cwd)
-    return r.stdout.strip()
+    return os.path.normpath(r.stdout.strip())  # git on Windows answers C:/x
 
 
 def default_names(root, cfg):

@@ -22,6 +22,7 @@ notrun = []
 FORGE = sandbox.FORGE
 sys.path.insert(0, FORGE)
 from forge import publish as forge_publish  # noqa: E402
+from forge import sysutil as forge_sysutil  # noqa: E402
 
 # The two private files exist wherever the data does; a stranger's checkout has neither, and then
 # the cases that need them print NOT RUN instead of failing. config/projects/ alone is not the
@@ -593,17 +594,17 @@ def allowlist_cases():
               "hooks/test_guard_mutants.py", "scripts/sync/sync_skill_keep.py",
               "scripts/sync/test_sync_skill_keep.py", "scripts/sync/memory_doctor.py", "scripts/metrics/harness-metrics.mjs",
               "githooks/pre-commit", "githooks/commit-msg", "githooks/pre-push", "tests/sandbox.py",
-              "tests/test_publish.py", "tests/test_sync_agent_config.py", ".gitignore", "CLAUDE.md", "README.md", "AGENTS.md",
+              "tests/test_publish.py", "tests/test_sync_agent_config.py", ".gitignore", "AGENTS.md", "README.md",
               "scripts/sync/materialise_skills.py", "scripts/bench/skill_bench.py", "scripts/dev/review_clone.py", "benchmarks/skill-bench/README.md",
               "config/forge.lock.json"]
     want("tracked and ignored by the allowlist, of the private paths", sorted(p for p in private if p in tracked and p not in ignored), [])
     want("tracked and not ignored, of the engine paths", sorted(p for p in public if p in tracked and p in ignored), [])
     want("every named engine path is tracked", sorted(p for p in public if p not in tracked), [])
-    # docs/assets/ holds the README's images and benchmarks/skill-bench/ the benchmark, which are public; the rest of
-    # docs/ and benchmarks/ is not. Of config/, only the lock (the versions a release ships) is.
+    # docs/assets/ holds the README's images, HARNESS_DOCS the harness documents and benchmarks/skill-bench/ the
+    # benchmark, which are public; the rest of docs/ and benchmarks/ is not. Of config/, only the lock (the versions a release ships) is.
     want("no skill, doc, design file or project in the engine",
          sorted(p for p in engine if (p.split("/")[0] in ("skills", "docs", "design", "benchmarks", "mcp-servers", "repo-kit", ".claude")
-                                      and not p.startswith(("docs/assets/", "benchmarks/skill-bench/")))
+                                      and not p.startswith(("docs/assets/", "benchmarks/skill-bench/")) and p not in HARNESS_DOCS)
                 or p.startswith("config/projects/")
                 or (p.startswith("config/") and p != "config/forge.lock.json")), [])
     # The private list runs over today's engine files: exit 0, no hit in any file. The gate's `public tree` row
@@ -617,9 +618,28 @@ def allowlist_cases():
     want("today's engine files with the private list = exit", code, 0)
     leaked = sorted(set(l.split()[1].rsplit(":", 1)[0] for l in hits
                         if (l.split()[1].split("/")[0] in ("docs", "skills", "design", "benchmarks", "mcp-servers", "repo-kit", ".claude")
-                            and not l.split()[1].startswith(("docs/assets/", "benchmarks/skill-bench/")))
+                            and not l.split()[1].startswith(("docs/assets/", "benchmarks/skill-bench/"))
+                            and l.split()[1].rsplit(":", 1)[0] not in HARNESS_DOCS)
                         or l.split()[1].startswith("config/projects/")))
     want("the control names nothing outside the engine", leaked, [])
+
+
+# The public files of the Windows and macOS phase, let in one by one before they exist, so the part that adds one can
+# commit it; the merge gate beside them stays private. Read against the worktree's .gitignore, which the allowlist
+# case above holds equal to publish/engine.gitignore. Red with the lines missing:
+#   FAIL ignored by .gitignore, of the phase's public paths = ['.gitattributes', 'docs/harness-facts.md', ...], want []
+HARNESS_DOCS = ("docs/harness-facts.md", "docs/harness-support.md")
+PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
+    "scripts/dev/" + f for f in ("dryrun_cmp.py", "posix_calls.py", "posix_baseline.txt", "support_table.py", "live_check.py"))
+PHASE_PRIVATE = ("scripts/dev/gate.py", "CLAUDE.md")
+
+
+def phase_paths_cases():
+    def ignored(rel):
+        r = subprocess.run(["git", "-C", FORGE, "check-ignore", "--no-index", "-q", rel], capture_output=True)
+        return r.returncode == 0
+    want("ignored by .gitignore, of the phase's public paths", [p for p in PHASE_PUBLIC if ignored(p)], [])
+    want("not ignored by .gitignore, of the private paths beside them", [p for p in PHASE_PRIVATE if not ignored(p)], [])
 
 
 def own_files_cases():
@@ -762,7 +782,9 @@ def commit_cases():
     code, out = forge(root, "commit", "--all", "-m", "seed")
     want("seed = exit", code, 0)
     git_out(root, "config", "core.hooksPath", "githooks")
-    engine = [".gitignore", "bin/forge"] + ["forge/" + f for f in os.listdir(os.path.join(FORGE, "forge")) if f.endswith(".py")]
+    # forge/ and its packages (forge/adapters/): every .py file under it.
+    engine = [".gitignore", "bin/forge"] + sorted(os.path.relpath(os.path.join(d, f), FORGE).replace(os.sep, "/")
+                                                  for d, _, fs in os.walk(os.path.join(FORGE, "forge")) for f in fs if f.endswith(".py"))
     if os.path.isdir(os.path.join(root, "githooks")):
         engine += ["githooks/" + f for f in os.listdir(os.path.join(root, "githooks"))]
     want("seed: engine files", files_of(root), sorted(engine))
@@ -907,7 +929,9 @@ def hook_cases():
     want("hooks: seed = exit", code, 0)
     git_out(root, "config", "core.hooksPath", "githooks")
     if os.path.isdir(os.path.join(root, "githooks")):
-        modes = git_out(root, "ls-files", "-s", "githooks")
+        # A Windows copy cannot carry the executable bit (git records 100644 for every file added there), so what is asserted
+        # there is what this checkout's repository records, which a POSIX clone of it gets as executable files.
+        modes = git_out(FORGE if forge_sysutil.WINDOWS else root, "ls-files", "-s", "githooks")
         want("hooks: modes in the index", sorted(l.split()[0] for l in modes.splitlines()), ["100755"] * len(os.listdir(os.path.join(root, "githooks"))))
     # pre-commit: a clean engine commit passes through the hook ...
     write(root, "forge/extra.py", "X = 1\n")
@@ -1345,14 +1369,19 @@ def layout_cases():
     want("layout: a good path = exit", code, 0)
     want("layout: a good path: files", files_of(root, data=True), [".fwx/tree.excalidraw"])
     # A rename to lowercase and a deletion each commit: the old side is gone from disk and is not checked.
-    write(root, ".fwx/PROJECT.md", "p\n")
-    git_out(root, "add", "-f", ".fwx/PROJECT.md", data=True)
-    git_out(root, "commit", "-q", "-m", "legacy", data=True)
-    os.remove(os.path.join(root, ".fwx", "PROJECT.md"))
-    write(root, ".fwx/project.md", "renamed\n")
-    code, out = forge(root, "commit", "-m", "rename", ".fwx/PROJECT.md", ".fwx/project.md")
-    want("layout: a rename to lowercase = exit", code, 0)
-    want("layout: a rename: files", files_of(root, data=True), [".fwx/PROJECT.md", ".fwx/project.md"])
+    if os.path.exists(os.path.join(root, ".fwx", "PROJECT.md")):
+        # project.md is there from the seed and this name finds it: the filesystem ignores case (macOS, Windows), so a legacy
+        # .fwx/PROJECT.md cannot be tracked beside it and the rename has nothing to rename.
+        notrun.append("layout: a rename to lowercase (a case-insensitive filesystem cannot hold .fwx/PROJECT.md beside project.md)")
+    else:
+        write(root, ".fwx/PROJECT.md", "p\n")
+        git_out(root, "add", "-f", ".fwx/PROJECT.md", data=True)
+        git_out(root, "commit", "-q", "-m", "legacy", data=True)
+        os.remove(os.path.join(root, ".fwx", "PROJECT.md"))
+        write(root, ".fwx/project.md", "renamed\n")
+        code, out = forge(root, "commit", "-m", "rename", ".fwx/PROJECT.md", ".fwx/project.md")
+        want("layout: a rename to lowercase = exit", code, 0)
+        want("layout: a rename: files", files_of(root, data=True), [".fwx/PROJECT.md", ".fwx/project.md"])
     os.remove(os.path.join(root, ".fwx", "tree.excalidraw"))
     code, out = forge(root, "commit", "-m", "delete", ".fwx/tree.excalidraw")
     want("layout: a deletion = exit", code, 0)
@@ -1389,6 +1418,7 @@ def main():
     worktree_layout_cases()
     real_deny_cases()
     allowlist_cases()
+    phase_paths_cases()
     own_files_cases()
     range_cases()
     root_cases()

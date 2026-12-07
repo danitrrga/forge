@@ -300,7 +300,8 @@ def main():
     root, env = world(tmp, "tilde", dict({PLAIN_FILE: trimmed()}, **OPT_OUT_PROJECTS),
                       lambda sk: sk["common_env"].update({"TOY_PATH": "~/toy"}))
     want("~: --apply", run(root, env, "--apply")[0], 0)
-    want("~: expanded to the toy HOME", env_of(root, PLAIN_FILE).get("TOY_PATH"), os.path.join(env["HOME"], "toy"))
+    # normpath: expanduser on Windows joins with `/` ("C:\home" + "/toy"), which names the same folder
+    want("~: expanded to the toy HOME", os.path.normpath(env_of(root, PLAIN_FILE).get("TOY_PATH") or ""), os.path.join(env["HOME"], "toy"))
 
     # A gsd-* name is any other name, with integrations.gsd on or off. The extras project (a full replace) holds no gsd-*
     # name afterwards and gets nothing from the disk's gsd-* skills; the union project (no extras row) keeps the gsd-*

@@ -57,7 +57,6 @@ line of each, seen red:
   check-base by merge-base: FAIL: check-base: an ancestor of HEAD is another base: exit 0, want 42: got 0, want 42
   check-base, main checkout: FAIL: check-base: the main checkout: exit 0, want 42: got 0, want 42
 """
-import fcntl
 import json
 import os
 import re
@@ -71,7 +70,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
-from fwx import state  # noqa: E402
+from fwx import state, sysutil  # noqa: E402
 
 ROOT = helpers.ROOT
 s = helpers.Suite()
@@ -100,7 +99,7 @@ def orca_dir():
     """A folder holding an `orca` that does nothing: `wave new` on the session plane only asks that `orca` is on PATH, so a case that is not about
     Orca gets one and passes on a machine that has none (CI)."""
     d = helpers.mkdtemp("fwx-orca-stub-")
-    helpers.write(d, "orca", "#!/bin/sh\nexit 0\n", 0o755)
+    helpers.stub(d, "orca", "import sys\nsys.exit(0)\n")
     return d
 
 
@@ -306,7 +305,7 @@ def case_red_base(R, S):
     ok = Scene(recipe=["false"])
     sha = ok.head()
     sys.path.insert(0, os.path.join(ROOT, "lib"))
-    from fwx import state  # noqa: E402
+    from fwx import state, sysutil  # noqa: E402
     state.append_audit(ok.part, "evidence", sha=sha, rc="0", detail=json.dumps({"commands": [{"cmd": "false", "rc": 0}]}))
     ev = ok.prepare(R)
     S.eq("red base: a green evidence row for the sha and the checks stands in for the run: exit", ev.returncode, 0)
@@ -529,7 +528,7 @@ def case_from_gate(R, S):
     alld.commit("one.txt", "feat: one\n\nFwx-Task: %s/T1\nFwx-Run: %s-%s-1" % (PHASE, PHASE, alld.head()[:7]))
     r = alld.prepare(R)
     S.ok("all done without --from: prepare still exits 0 and says on stderr what goes on (the orchestrator loads no playbook): exit %d, stderr %r" % (r.returncode, r.stderr[:200]),
-         r.returncode == 0 and "wave new --part-dir %s --plane session --branch phase --from gate" % alld.part in r.stderr)
+         r.returncode == 0 and "wave new --part-dir %s --plane session --branch phase --from gate" % shlex.quote(alld.part) in r.stderr)
     nrun = Scene(tasks=[task("T1", 1, ["src/a.py"])])
     nrun.commit("one.txt", "feat: one\n\nFwx-Task: %s/T1" % PHASE)
     refused(S, "from gate, no Fwx-Run on the branch", nrun, nrun.prepare(R, "--from", "gate"), "Fwx-Run")
@@ -826,16 +825,13 @@ def tool_dir(gh=None, orca=True):
     fake: it logs its arguments to `calls`, next to it, and then runs `gh`). Without one, no gh exists for the run, whatever this machine has installed."""
     d = helpers.mkdtemp("fwx-tools-")
     if orca:
-        os.symlink(os.path.join(orca_dir(), "orca"), os.path.join(d, "orca"))
-    for tool in ("git", "bash", "sh"):
-        found = shutil.which(tool)
-        if found:
-            os.symlink(found, os.path.join(d, tool))
-    if gh is not None:
-        fake = os.path.join(d, "gh")
-        open(fake, "w").write('#!/bin/sh\necho "$@" >> %s\n%s\n' % (shlex.quote(os.path.join(d, "calls")), gh))
-        os.chmod(fake, 0o755)
-    return d
+        helpers.stub(d, "orca", "import sys\nsys.exit(0)\n")
+    path = helpers.git_tools(d)
+    if gh is not None:  # the shell text of the fake runs in sh, from the stub (Git's sh on Windows)
+        sh = shutil.which("sh", path=path)
+        helpers.stub(d, "gh", "import subprocess, sys\nopen(%r, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                     "sys.exit(subprocess.call([%r, '-c', %r, 'gh'] + sys.argv[1:]))\n" % (os.path.join(d, "calls"), sh, gh))
+    return path
 
 
 def case_base_ci(R, S):
@@ -875,7 +871,8 @@ def case_base_ci(R, S):
         return r, ran(runs) - before
 
     def asked(tools):
-        return open(os.path.join(tools, "calls")).read() if os.path.exists(os.path.join(tools, "calls")) else ""
+        calls = os.path.join(tools.split(os.pathsep)[0], "calls")  # tool_dir gives a PATH: its first folder holds the fakes
+        return open(calls).read() if os.path.exists(calls) else ""
 
     def source_rows(sc):
         return [json.loads(x["detail"])["source"] for x in evidence_rows(sc) if x.get("kind") == "evidence"]
@@ -991,8 +988,8 @@ def hold_gate(sc):
     """The project's gate lock, held by the test: the open file (close it to let go)."""
     folder = os.path.join(sc.repo, ".git", "fwx")
     os.makedirs(folder, exist_ok=True)
-    held = open(os.path.join(folder, "gate.lock"), "a")
-    fcntl.flock(held, fcntl.LOCK_EX)
+    held = open(os.path.join(folder, "gate.lock"), "a+b")
+    sysutil.wait_lock(held)
     return held
 
 

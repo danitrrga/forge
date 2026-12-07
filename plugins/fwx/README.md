@@ -13,6 +13,8 @@ python3 bin/fwx model executor normal    # the model for a role and size
 python3 bin/fwx phase new <slug>    # the next phase folder, the session bound to it; `phase list` shows them, `phase remove <dir>` deletes one whose discuss was cancelled; `session attach <phase dir>` binds the session to one
 python3 bin/fwx subphase new <phase dir> <slug>    # the next subphase folder of a phase
 python3 bin/fwx milestone new [vN]    # the next milestone of a scope
+python3 bin/fwx audit <dir> [--kind stage] [--last N]    # the rows of a folder's audit log, as TSV under its header
+python3 bin/fwx docs commit -m "<message>"    # commits the .md and .tsv files and demo/ pages of .fwx/ in the main checkout, nothing else
 python3 bin/fwx session    # the session's phase; `fwx --help` lists every command, grouped by object
 python3 bin/fwx stage <dir> <stage> [--why T | --why-file F]    # changes a phase's or a job's stage, if data/stages.json allows it
 python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>" (or `--use-file F`) spends one, --reset "<why>" (or `--reset-file F`) restarts the count
@@ -95,8 +97,10 @@ Before the first `fwx wave run`, `worktree.baseRef` must be `"head"` in `.claude
 agent's worktree starts from the default branch and not from the phase branch, and `fwx wave new` refuses and says so.
 
 Keys you leave out keep the defaults in `DEFAULTS` (`config.py`), so a file may hold only what you change; a `models`
-entry may name one role and one size. `schema` must be 1. A model is an alias (`sonnet`, `opus`, `haiku`, `fable`),
-never a full model id, and the roles and sizes are the `ROLES` and `SIZES` of `config.py`. A bad file is an error that names the
+entry may name one role and one size. `schema` must be 1. `agents` names the agent a role's Orca worker runs (`claude`,
+`antigravity` or `codex`; a role with no entry is `claude`), and each model is a name that agent takes: for Claude Code an alias
+(`sonnet`, `opus`, `haiku`, `fable`), never a full model id; for agy a model id of `agy models` (`gemini-...`, `claude-...`); for Codex an
+OpenAI id (`gpt-...`). A role switched to another agent needs its `models` entry too. The roles and sizes are the `ROLES` and `SIZES` of `config.py`. A bad file is an error that names the
 fix. With no file, the defaults apply and one line on stderr says so. The planner defaults to `opus`: a plan with no Opus sets `models.planner` to
 another alias (`"planner": { "small": "sonnet", "normal": "sonnet", "big": "sonnet" }`).
 
@@ -153,7 +157,9 @@ The fixed core is code and text, changed by a change to this plugin and never by
 
 ### Platform
 
-fwx runs on Linux only: its cleanup and `worktree_setup` read `/proc`. No key changes that.
+fwx runs on Linux, Windows and macOS. On Windows `bin/fwx.cmd` starts it from cmd.exe and PowerShell, a project's checks and
+worktree setup run in Git's bash (MSYS_NO_PATHCONV=1), and what a run starts lives in a job object that ends with it. Without
+`/proc` (Windows, macOS) cleanup reads a worktree lock's pid without its start time and lists no leftover processes.
 
 ## Install
 

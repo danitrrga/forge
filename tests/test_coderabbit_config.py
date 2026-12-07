@@ -6,25 +6,25 @@ retired approval gate's risky paths; the tags in .github/tags.json say what is r
 docstring-coverage check, skips only Dependabot, and can commit, push or open a PR through no finishing touch. The schema check
 (https://coderabbit.ai/integrations/schema.v2.json) needs the network and is not run here.
 
-CLAUDE.md's "Branches and CI" describes the tag gate (claude_md_problems): the status `Review gate`, who merges each severity
+AGENTS.md's "Branches and CI" describes the tag gate (claude_md_problems): the status `Review gate`, who merges each severity
 (agents below critical, the owner critical), the `review` label, the review record, CodeRabbit optional, and no word of the
 retired approval status. That check needs no PyYAML and runs first.
 
-Needs PyYAML; without it this prints NOT RUN, NOT ARMED and exits 0 (rule 4 of CLAUDE.md).
+Needs PyYAML; without it this prints NOT RUN, NOT ARMED and exits 0 (rule 4 of AGENTS.md).
 
 Controls, each a copy of the real config with one property broken that `problems` must name. Seen
 failing first, before .coderabbit.yaml existed: "FAIL .coderabbit.yaml is missing". The on-request check was seen
 failing first against the config that still had auto_review on: "FAIL auto_review.enabled is not false:
 CodeRabbit would review every PR, not only on request". The no-overrides property was seen failing first against the
 config that still had them: "FAIL auto_approvals.overrides is set: ...". The CLAUDE.md check against the section that
-described the CodeRabbit gate: "FAIL CLAUDE.md Branches and CI: no `Review gate`". """
+described the CodeRabbit gate: "FAIL AGENTS.md Branches and CI: no `Review gate`". """
 import copy
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-# (what CLAUDE.md's section must say, a regex over it); RETIRED must not appear.
+# (what AGENTS.md's section must say, a regex over it); RETIRED must not appear.
 SAYS = [("`Review gate`", r"`Review gate`"), ("`.github/tags.json`", r"\.github/tags\.json"),
         ("agents merge below critical", r"[Aa]gents? merges?"), ("critical: the owner merges", r"critical[^\n]*the owner merges"),
         ("the `review` label", r"`review`"), ("the review record", r"review record"),
@@ -40,10 +40,10 @@ def section(text, title):
 def claude_md_problems(text):
     body = section(text, "Branches and CI")
     if not body:
-        return ["CLAUDE.md has no Branches and CI section"]
-    out = ["CLAUDE.md Branches and CI: no %s" % what for what, rx in SAYS if not re.search(rx, body)]
+        return ["AGENTS.md has no Branches and CI section"]
+    out = ["AGENTS.md Branches and CI: no %s" % what for what, rx in SAYS if not re.search(rx, body)]
     if RETIRED in text:
-        out.append("CLAUDE.md still names the retired status %r" % RETIRED)
+        out.append("AGENTS.md still names the retired status %r" % RETIRED)
     return out
 
 
@@ -86,14 +86,14 @@ def problems(cfg):
 
 
 def main():
-    with open(os.path.join(ROOT, "CLAUDE.md"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
         md = f.read()
     md_fails = ["FAIL " + m for m in claude_md_problems(md)]
     for what, rx in SAYS:
         if not any(what in m for m in claude_md_problems(re.sub(rx, "", md))):
-            md_fails.append("FAIL control CLAUDE.md without %s was not reported" % what)
+            md_fails.append("FAIL control AGENTS.md without %s was not reported" % what)
     if not any("retired" in m for m in claude_md_problems(md + " " + RETIRED)):
-        md_fails.append("FAIL control CLAUDE.md naming the retired status was not reported")
+        md_fails.append("FAIL control AGENTS.md naming the retired status was not reported")
     for m in md_fails:
         print(m)
     try:

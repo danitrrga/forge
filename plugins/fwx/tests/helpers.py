@@ -21,6 +21,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID", "CODEX_THREAD_ID")
 _made = []
 _made_lock = threading.Lock()
 _nogit = []  # the dirs mkdtemp_nogit made: git must not climb out of them
@@ -28,9 +29,9 @@ _nogit = []  # the dirs mkdtemp_nogit made: git must not climb out of them
 
 def clean_env(**extra):
     """This process's environment without GIT_* (a hook or a test run inside a repo exports GIT_DIR
-    and GIT_INDEX_FILE, which would send a toy repo's commit into that repo) plus the two variables
-    that turn off the user's and the system's git configuration. `extra` goes on top."""
-    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    and GIT_INDEX_FILE, which would send a toy repo's commit into that repo) or harness session ID
+    variables, plus the two variables that turn off the user's and the system's git configuration. `extra` goes on top."""
+    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in SESSION_VARS}
     e.update(GIT_ENV)
     if _nogit:
         e["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_nogit)
@@ -45,7 +46,7 @@ def git(cwd, *args):
     r = subprocess.run(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t",
                         "-c", "init.defaultBranch=master", "-c", "core.hooksPath=/dev/null",
                         "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"]
-                       + list(args), env=clean_env(), capture_output=True, text=True)
+                       + list(args), env=clean_env(), capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         raise RuntimeError("git %s failed (%d): %s" % (" ".join(args), r.returncode, r.stderr.strip()))
     return r.stdout
@@ -89,7 +90,7 @@ def free_port():
     below the ephemeral range and claimed under a name in the abstract Unix socket namespace (kernel-wide, no file, released when
     this process ends), so two test files running at once never receive the same one; the claim is held for the life of the
     process, the port itself is closed again for the caller to bind. Without abstract sockets (not Linux) it is `bind(0)`."""
-    for _ in range(500):
+    for _ in range(500 if sys.platform.startswith("linux") and hasattr(socket, "AF_UNIX") else 0):  # abstract Unix sockets are Linux-only: bind(0) elsewhere
         port = random.randint(PORT_LOW, PORT_HIGH)
         claim = socket.socket(socket.AF_UNIX)
         try:
@@ -148,8 +149,8 @@ def mkdtemp_nogit(prefix="fwx-nogit-"):
     temp root is inside a work tree the dir is made under /tmp, and GIT_CEILING_DIRECTORIES names the dir itself, in this
     process and in clean_env(), so git cannot climb into a repository even if one is above /tmp."""
     base = tempfile.gettempdir()
-    if _in_work_tree(base):
-        base = "/tmp"
+    if _in_work_tree(base):  # Windows has no /tmp: the account's own temp folder, which TMPDIR does not name
+        base = "/tmp" if not WINDOWS else os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Temp")
     d = os.path.realpath(tempfile.mkdtemp(prefix=prefix, dir=base))
     with _made_lock:
         _made.append(d)
@@ -211,10 +212,85 @@ if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
     signal.signal(signal.SIGTERM, _on_sigterm)
 
 
+WINDOWS = os.name == "nt"
+
+
+def stub(d, name, code):
+    """A fake tool `name` in the folder `d` that the OS runs from PATH: `code` is Python, run by this interpreter with the tool's
+    arguments in sys.argv[1:]. POSIX: an extensionless executable whose first line names this interpreter. Windows: `<name>.exe`,
+    the console-script launcher pip installs scripts with (distlib's t64.exe, then `#!"<python>"` and a zip holding the code as
+    __main__.py): CreateProcess, fwx's sysutil.program and Git's bash all find it by name, and its arguments reach the code whole (a
+    .cmd would hand them to cmd.exe, which cuts them at an `&`). The path of the tool."""
+    os.makedirs(d, exist_ok=True)
+    if not WINDOWS:
+        return write(d, name, "#!%s\n%s" % (sys.executable, code), 0o755)
+    import io
+    import zipfile
+    import pip._vendor.distlib as distlib  # the launcher pip itself uses; pip ships with every Python the tests run under
+    with open(os.path.join(os.path.dirname(distlib.__file__), "t64.exe"), "rb") as f:
+        launcher = f.read()
+    py = write(d, name + ".py", code)  # run from beside the exe, so the code's __file__ is in `d` as on POSIX
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("__main__.py", "import runpy, sys\nsys.argv[0] = %r\nrunpy.run_path(%r, run_name='__main__')\n" % (py, py))
+    p = os.path.join(d, name + ".exe")
+    with open(p, "wb") as f:
+        f.write(launcher + b'#!"' + sys.executable.encode("utf-8") + b'"\n' + z.getvalue())
+    return p
+
+
+def link_tool(d, name, target=None):
+    """The real tool `name` (or `target`) put in the folder `d`, for a test whose PATH holds only its own folders: a symlink on POSIX,
+    a forwarding stub on Windows (where a symlink needs Developer Mode). None when the tool is not installed."""
+    target = target or shutil.which(name)
+    if not target:
+        return None
+    if not WINDOWS:
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, name)
+        os.symlink(target, p)
+        return p
+    return stub(d, name, "import subprocess, sys\nsys.exit(subprocess.call([%r] + sys.argv[1:]))\n" % target)
+
+
+def can_symlink():
+    """Whether this account can make a symbolic link (not on Windows without Developer Mode)."""
+    probe = os.path.join(tempfile.mkdtemp(prefix="fwx-link-probe-"), "l")
+    try:
+        os.symlink(".", probe)
+        return True
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(os.path.dirname(probe), ignore_errors=True)
+
+
+def not_run_case(what, why):
+    """One case that cannot run here, said on stdout; the file's other cases still run (Suite.not_run would end the file with 77)."""
+    print("NOT RUN, NOT ARMED: %s: %s" % (what, why), flush=True)
+
+
+NO_LINK = "this account cannot make a symbolic link (Windows without Developer Mode)"
+NO_FAKE_GIT = "a fake git on PATH: fwx starts git by name, and Windows runs a program by name only as an .exe"
+
+
+def git_tools(d):
+    """git, bash and sh reachable from a PATH that holds only the test's own folder `d`: the PATH value to use. POSIX: they are linked
+    into `d`, which is the value. Windows: `d` and Git's own bin folder, which holds those three programs and nothing else (fwx starts
+    git by name, and Windows runs a program by name only as an .exe)."""
+    if not WINDOWS:
+        for tool in ("git", "bash", "sh"):
+            if shutil.which(tool):
+                link_tool(d, tool)
+        return d
+    from fwx import sysutil  # the tests put lib/ on sys.path before calling this
+    return d + os.pathsep + os.path.dirname(sysutil.posix_shell())
+
+
 def write(root, rel, text, mode=None):
-    p = os.path.join(root, rel)
+    p = os.path.join(root, *rel.split("/"))  # `rel` with /, the path in the system's form
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     if mode:
         os.chmod(p, mode)
@@ -241,8 +317,11 @@ def add_worktree(repo, name):
 
 def fwx(cwd, *args, input=None, env=None):
     """This repo's bin/fwx run in cwd with clean_env(**env). The CompletedProcess, whatever its exit."""
-    return subprocess.run([sys.executable, os.path.join(ROOT, "bin", "fwx")] + list(args), cwd=cwd,
-                          env=clean_env(**(env or {})), input=input, capture_output=True, text=True)
+    # bytes in, so Windows' text-mode pipe does not turn the input's \n into \r\n; out, the text with universal newlines as before
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "fwx")] + list(args), cwd=cwd,
+                       env=clean_env(**(env or {})), input=None if input is None else input.encode("utf-8"), capture_output=True)
+    text = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
+    return subprocess.CompletedProcess(r.args, r.returncode, text(r.stdout), text(r.stderr))
 
 
 class Found(BaseException):

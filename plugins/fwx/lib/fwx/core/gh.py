@@ -14,12 +14,14 @@ own message; a list that is still full after MAX_PAGES pages is `GhError` too, b
 A missing `gh` or a missing login is `GhNotArmed` (a `GhError`): the caller says NOT RUN, NOT ARMED instead of answering with an
 empty list.
 
-Imports only the standard library.
+Imports only the standard library and fwx.sysutil.
 """
 import json
 import re
 import subprocess
 import urllib.parse
+
+from fwx import sysutil
 
 PER_PAGE = 100
 MAX_PAGES = 30
@@ -40,10 +42,10 @@ _NO_LOGIN = "To get started with GitHub CLI"
 
 def api(path, method="GET", body=None, cwd=None):
     """The JSON `gh api` answers for `path` (None for an empty answer). `body` (a dict) is sent as the JSON request."""
-    cmd = ["gh", "api", "--method", method, path] + (["--input", "-"] if body is not None else [])
     try:
+        cmd = [sysutil.program("gh"), "api", "--method", method, path] + (["--input", "-"] if body is not None else [])
         r = subprocess.run(cmd, cwd=cwd, input=None if body is None else json.dumps(body), capture_output=True,
-                           text=True, timeout=TIMEOUT_S)
+                           text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
     except FileNotFoundError:
         raise GhNotArmed("gh is not installed or not on PATH")
     except subprocess.TimeoutExpired:

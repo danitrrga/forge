@@ -21,7 +21,7 @@ This is the one module that starts a worker, the seam 01-factory adds `claude -p
 `env.FORCE_PROMPT_CACHING_5M` `1` merged in (a worker is a top-level session and writes its cache at one hour without it; `worker-start`
 takes no `--env`, and the settings' `env` was seen to work), its `fwx-worker.json` marker (role, run, unit) in its git dir, and the settings
 file in `<git-common-dir>/info/exclude` (git reads a linked worktree's excludes from the common dir only), so that `git status` there stays
-clean. Imports the standard library and execute.base.
+clean. Imports the standard library, fwx.sysutil and execute.base.
 """
 import json
 import os
@@ -29,18 +29,19 @@ import re
 import subprocess
 import time
 
+from fwx import sysutil
 from fwx.execute.base import WaveError, git, out
 from fwx.util import env_seconds
 
 PLUGIN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 SESSION_VARS = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_STRUCTURED_SESSION")
 SETTLED = ("succeeded", "failed", "stopped")
-SETTINGS = os.path.join(".claude", "settings.local.json")
+SETTINGS = ".claude/settings.local.json"  # with / on every OS: a path below the worktree, and the line git's info/exclude matches
 MARKER = "fwx-worker.json"
 REPLY_LINE = re.compile(
-    r"(?:(?:done|wrong-base|question|failed) (?:\S+/)?\.fwx-agent/\S+/report\.json commits=\d+"
-    r"|reviewed (?:\S+/)?\.fwx-agent/\S+/report\.json looked_at=\d+ findings=\d+ criteria_no=\d+ criteria_unproven=\d+"
-    r"|verdicts (?:\S+/)?\.fwx-agent/\S+/report\.json)\Z"
+    r"(?:(?:done|wrong-base|question|failed) (?:\S+[/\\])?\.fwx-agent[/\\]\S+[/\\]report\.json commits=\d+"
+    r"|reviewed (?:\S+[/\\])?\.fwx-agent[/\\]\S+[/\\]report\.json looked_at=\d+ findings=\d+ criteria_no=\d+ criteria_unproven=\d+"
+    r"|verdicts (?:\S+[/\\])?\.fwx-agent[/\\]\S+[/\\]report\.json)\Z"
 )
 
 
@@ -57,7 +58,7 @@ def _env():
 
 def call(*args, timeout=120):
     try:
-        return subprocess.run(["orca"] + list(args), capture_output=True, text=True, env=_env(), timeout=timeout)
+        return subprocess.run([sysutil.program("orca")] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace", env=_env(), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise OrcaError("orca %s: %s" % (" ".join(args[:2]), e))
 
@@ -118,13 +119,19 @@ def own_terminal():
 
 
 def terminal_alive(handle):
-    """Whether Orca still has the terminal: a closed handle is not an error, `show` answers ok with `terminal.orphaned: true` (Orca 1.4.273)."""
+    """Whether Orca still has the terminal live: `show` answers ok even for a closed handle, with `connected: false` / `exitCause`
+    (Orca 1.4.285) or `orphaned: true` without `connected` (Orca 1.4.273); a background handle not adopted by a UI pane can report
+    `orphaned: true` while its PTY is still live (`connected: true`, no `exitCause`)."""
     try:
         got = result("terminal", "show", "--terminal", handle)
     except OrcaError:
         return False
     term = got.get("terminal")
-    return isinstance(term, dict) and term.get("orphaned") is not True
+    if not isinstance(term, dict) or term.get("exitCause"):
+        return False
+    if "connected" in term:
+        return term.get("connected") is True
+    return term.get("orphaned") is not True
 
 
 def terminal_close(handle):
@@ -170,10 +177,10 @@ def terminal_create(path, title):
     return handle
 
 
-def start(run, spec_file, model, worktree, sender, title=None):
+def start(run, spec_file, model, worktree, sender, title=None, agent="claude"):
     """`worker-start` in `worktree`, once Orca knows it: Orca discovers a worktree made with git only after a while (`selector_not_found` until then),
     so ask `worktree show` and retry a `selector_not_found` of `worker-start` for DISCOVER_S; past that, OrcaError naming the worktree."""
-    args = ("orchestration", "worker-start", "--spec-file", spec_file, "--run", run, "--agent", "claude", "--model", model,
+    args = ("orchestration", "worker-start", "--spec-file", spec_file, "--run", run, "--agent", agent, "--model", model,
             "--worktree", "path:" + worktree, "--from", sender) + (("--task-title", title) if title else ())
 
     def attempt():
@@ -280,7 +287,7 @@ def make_worktree(main, path, sha, branch=None):
 
 def prepare_worker(main, worktree, role, run, unit):
     """The settings copy, the marker and the exclude line a worker's worktree holds before its session starts."""
-    src = os.path.join(main, SETTINGS)
+    src = os.path.join(main, *SETTINGS.split("/"))
     try:
         with open(src, encoding="utf-8") as f:
             settings = json.load(f)
@@ -292,30 +299,30 @@ def prepare_worker(main, worktree, role, run, unit):
         raise WaveError("%s: `env` is not an object, so the 5-minute cache switch cannot be merged into it" % src)
     env = settings.setdefault("env", {})
     env["FORCE_PROMPT_CACHING_5M"] = "1"
-    dest = os.path.join(worktree, SETTINGS)
+    dest = os.path.join(worktree, *SETTINGS.split("/"))
     where = os.path.realpath(dest)
-    if where != os.path.join(os.path.realpath(worktree), SETTINGS):
+    if where != os.path.join(os.path.realpath(worktree), *SETTINGS.split("/")):
         raise WaveError("%s NOT written: it resolves to %s" % (dest, where))
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     gitdir, common = (out(worktree, "rev-parse", "--path-format=absolute", x) for x in ("--absolute-git-dir", "--git-common-dir"))
     if not gitdir or not common:
         raise WaveError("%s is not a worktree" % worktree)
     try:
-        # 0600: the copy holds the project's `env`, and a file made with the default mode would be readable by other users.
-        # O_NOFOLLOW refuses a link at the final component only: the realpath check above refuses a planted link, and a
-        # same-UID process replacing a parent directory between the two is out of scope (it can read the source already).
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        with open(os.open(dest, flags, 0o600), "w", encoding="utf-8") as f:
-            os.fchmod(f.fileno(), 0o600)
-            json.dump(settings, f, indent=1)
-            f.write("\n")
-        with open(os.path.join(gitdir, MARKER), "w", encoding="utf-8") as f:
+        # Private from its creation (0600; a user-only ACL on Windows): the copy holds the project's `env`. The temp file is renamed onto
+        # the destination, so a link planted there after the realpath check above is replaced, never written through; a same-UID
+        # process replacing a parent directory between the two is out of scope (it can read the source already).
+        sysutil.write_private(dest, json.dumps(settings, indent=1) + "\n")
+        with open(os.path.join(gitdir, MARKER), "w", encoding="utf-8", newline="\n") as f:
             json.dump({"role": role, "run": run, "unit": unit}, f)
         exclude = os.path.join(common, "info", "exclude")
         os.makedirs(os.path.dirname(exclude), exist_ok=True)
-        have = open(exclude, encoding="utf-8").read() if os.path.exists(exclude) else ""
+        if os.path.exists(exclude):
+            with open(exclude, encoding="utf-8", errors="replace") as f:
+                have = f.read()
+        else:
+            have = ""
         if SETTINGS not in have.splitlines():
-            with open(exclude, "a", encoding="utf-8") as f:
+            with open(exclude, "a", encoding="utf-8", newline="\n") as f:
                 f.write(("" if not have or have.endswith("\n") else "\n") + SETTINGS + "\n")
     except OSError as e:
         raise WaveError("cannot prepare the worktree %s: %s" % (worktree, e))

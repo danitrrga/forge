@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -124,7 +125,7 @@ def key_cases():
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
     return len(text.encode("utf-8"))
 
@@ -156,7 +157,7 @@ def baseline_world(tmp, name, ancestor=True):
     lines = [{"type": "attachment", "attachment": a} for a in (skills, hook, later)] + [
         {"type": "user", "timestamp": stamp(), "message": {"role": "user", "content": "go"}}]
     write(os.path.join(sessions, "s1.jsonl"), "".join(json.dumps(l) + "\n" for l in lines))
-    env = {"HOME": home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
+    env = sandbox.bare_env(home, os.environ.get("TMPDIR", tempfile.gettempdir()))  # Windows: node needs SYSTEMROOT, and its home is USERPROFILE
     return env, ["--repo=" + repo, "--transcript-key=" + key, "--json"], attachments, rows
 
 

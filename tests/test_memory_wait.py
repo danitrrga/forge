@@ -17,6 +17,7 @@ import http.server
 import io
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -94,7 +95,11 @@ check("down: message", "memory is starting" in msg and "activating" in msg and "
       and "hindsight_recall" in msg, "stdout = %r, want one systemMessage naming 'memory is starting', "
       "the unit state 'activating', 'no automatic memory' and 'hindsight_recall'" % out)
 check("down: waited", 0.9 <= took < 3.0, "took %.2f s, want a wait of about 1 s" % took)
-check("down: seconds in message", "1 s" in msg or "1s" in msg, "message %r names no seconds" % msg)
+# The bound is 1 s; a refused connection takes longer to answer on Windows (the wait ends at the first attempt after the bound), so
+# the message names a whole number of seconds from 1 up to what the run took, not exactly 1.
+_waited = re.search(r"waited (\d+) s", msg)
+check("down: seconds in message", _waited is not None and 1 <= int(_waited.group(1)) <= int(took) + 1,
+      "message %r names no seconds between 1 and %.1f" % (msg, took))
 
 # live, the waiting project: returns at once, no message
 srv = http.server.HTTPServer(("127.0.0.1", 0), Health)

@@ -144,7 +144,7 @@ def part_repo(part_dir, cfg):
         named = None
     if isinstance(named, str) and named.strip():
         return named
-    m = _SUBPROJECT.search(os.path.abspath(str(part_dir)))
+    m = _SUBPROJECT.search(os.path.abspath(str(part_dir)).replace(os.sep, "/"))
     return m.group(1) if m and m.group(1) in cfg["project"]["repos"] else None
 
 

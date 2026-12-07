@@ -160,6 +160,9 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import lib  # noqa: E402
 import sandbox  # noqa: E402
 
+CAN_SYMLINK = lib.sysutil.can_symlink()
+UNARMED = []  # the cases a system that refuses symbolic links did not run (Windows without Developer Mode)
+
 FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
 # The settings the cases outside a `toy_settings` run on: the fixture forge.json, never this machine's
 # config/forge.json (a copy_engine copy has none; red there before, M1: "! config/forge.json missing -- run
@@ -471,7 +474,7 @@ def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
             with toy(root):
                 rules, _ = sync.forge_deny(proj, {"project_path": path})
             perms = dict(settings.get("permissions") or {})
-            perms["deny"] = (perms.get("deny") or []) + rules
+            perms["deny"] = (perms.get("deny") or []) + rules + sync.tool_deny()
             settings = dict(settings, permissions=perms)
         if settings is not None:
             with open(os.path.join(path, ".claude", "settings.local.json"), "w") as fh:
@@ -531,16 +534,19 @@ def drift_cases(tmp):
     # A file the generator would leave unwritten (it resolves elsewhere and an env value comes from a secret,
     # skills.settings_document's `NOT written` line) is not compared, and the line says why: taken as current, it
     # passed. Seen failing on a99aa50: "a frozen file that resolves elsewhere = ('PASS', False), want ('FAIL', True)".
-    linked = drift_world(tmp, "drift-linked", {"p": ({"frozen": True, "env": {"TOK": "${TOY_SECRET}"}}, None)})
-    os.makedirs(os.path.join(linked, "credentials"))  # the store frozen_drift reads (mcp.load_secrets)
-    with open(os.path.join(linked, "credentials", "secrets.json"), "w") as fh:
-        json.dump({"TOY_SECRET": "toy-value"}, fh)
-    elsewhere = os.path.join(linked, "elsewhere.json")
-    with open(elsewhere, "w") as fh:
-        json.dump({"permissions": {"allow": ["Bash(rm:*)"]}}, fh)
-    os.symlink(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
-    res = drift(linked)
-    want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
+    if not CAN_SYMLINK:
+        UNARMED.append("a frozen file that resolves elsewhere")
+    else:
+        linked = drift_world(tmp, "drift-linked", {"p": ({"frozen": True, "env": {"TOK": "${TOY_SECRET}"}}, None)})
+        os.makedirs(os.path.join(linked, "credentials"))  # the store frozen_drift reads (mcp.load_secrets)
+        with open(os.path.join(linked, "credentials", "secrets.json"), "w") as fh:
+            json.dump({"TOY_SECRET": "toy-value"}, fh)
+        elsewhere = os.path.join(linked, "elsewhere.json")
+        with open(elsewhere, "w") as fh:
+            json.dump({"permissions": {"allow": ["Bash(rm:*)"]}}, fh)
+        sandbox.link(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
+        res = drift(linked)
+        want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
 
     # The generator's reason for stopping a project can be several lines (the memory invariant's header and one bullet per
     # error); the row stays one line, each of them a `; `-separated part. Seen failing on 3914df9: "a frozen project the
@@ -606,7 +612,7 @@ def inst_world(tmp, name, projects, frozen=()):
         for rel, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
             if isinstance(text, tuple):
-                os.symlink(text[1], os.path.join(base, rel))
+                sandbox.link(text[1], os.path.join(base, rel))
             else:
                 with open(os.path.join(base, rel), "w") as fh:
                     fh.write(text)
@@ -659,15 +665,18 @@ def instruction_cases(tmp):
     want("3 next's block in the root CLAUDE.md", inst(world({"CLAUDE.md": OWN + NEXT}))[0],
          ("WARN", "p:CLAUDE.md:4 BEGIN:nextjs-agent-rules: " + nfix))
     want("4 next's block in apps/web/AGENTS.md", inst(world({"CLAUDE.md": OWN, "apps/web/AGENTS.md": NEXT}))[0],
-         ("WARN", "p:apps/web/AGENTS.md:1 BEGIN:nextjs-agent-rules: " + nfix))
+         ("WARN", "p:%s:1 BEGIN:nextjs-agent-rules: " % os.path.join("apps", "web", "AGENTS.md") + nfix))
     want("5 an unknown BEGIN: marker", inst(world({"CLAUDE.md": "<!-- BEGIN:other-tool -->\nx\n"}))[0],
          ("WARN", "p:CLAUDE.md:1 BEGIN:other-tool: a tool wrote this block; remove it and switch that tool's setting off"))
     want("6 forge's own two markers", inst(world({"CLAUDE.md": FORGE_OWN})),
          [("PASS", "read 1 instruction file(s) in 1 project(s), no tool-managed block")])
-    linked = inst(world({"CLAUDE.md": OWN + TURBO, "AGENTS.md": ("link", "CLAUDE.md")}))
-    want("7 AGENTS.md linked to a CLAUDE.md with a block", linked, [
-        ("WARN", "p:CLAUDE.md:4 BEGIN:turborepo-agent-rules: " + tfix),
-        ("WARN", "read 1 instruction file(s) in 1 project(s), 1 tool-managed block(s)")])
+    if not CAN_SYMLINK:
+        UNARMED.append("7 AGENTS.md linked to a CLAUDE.md with a block")
+    else:
+        linked = inst(world({"CLAUDE.md": OWN + TURBO, "AGENTS.md": ("link", "CLAUDE.md")}))
+        want("7 AGENTS.md linked to a CLAUDE.md with a block", linked, [
+            ("WARN", "p:CLAUDE.md:4 BEGIN:turborepo-agent-rules: " + tfix),
+            ("WARN", "read 1 instruction file(s) in 1 project(s), 1 tool-managed block(s)")])
     want("8 a block in node_modules, a build dir or a hidden dir does not count",
          inst(world({"CLAUDE.md": OWN, "node_modules/x/AGENTS.md": TURBO, "apps/web/node_modules/y/CLAUDE.md": NEXT,
                      ".claude/worktrees/w/CLAUDE.md": TURBO, "dist/CLAUDE.md": NEXT})),
@@ -739,9 +748,9 @@ def guard_world(tmp, name, entry="canonical", config=None, guard=STUB_GUARD, hoo
         os.makedirs(os.path.join(root, "config", "guard"), exist_ok=True)
         with open(os.path.join(root, "config", "guard", name + ".json"), "w") as fh:
             fh.write(config)
-    canonical = "python3 %s --project %s" % (os.path.join(root, "hooks", "guard_tool_use.py"), name)
+    canonical = lib.hook_command("python3", os.path.join(root, "hooks", "guard_tool_use.py"), "--project", name)
     group = lambda c: dict({"matcher": matcher} if matcher else {},  # noqa: E731
-                           hooks=[dict({"type": "command", "command": c, "timeout": 10}, **(hook_extra or {}))])
+                           hooks=[dict({"type": "command", "timeout": 10}, **lib.hook_fields(c), **(hook_extra or {}))])
     pre = {"canonical": [group(canonical)], "none": [group("python3 /elsewhere/audit.py")],
            "twice": [group(canonical), group(canonical)]}.get(entry) or [group(entry)]
     if entry != "missing":
@@ -894,8 +903,8 @@ def wtguard_world(tmp, name, entry="canonical", guard=STUB_WT_GUARD, value=True,
     if frozen:
         prof["frozen"] = True
     put_project(root, name, prof)
-    canonical = "python3 %s --project %s" % (os.path.join(root, "hooks", "worktree_guard.py"), name)
-    hook = lambda c: dict({"type": "command", "command": c, "timeout": 10}, **(hook_extra or {}))  # noqa: E731
+    canonical = lib.hook_command("python3", os.path.join(root, "hooks", "worktree_guard.py"), "--project", name)
+    hook = lambda c: dict({"type": "command", "timeout": 10}, **lib.hook_fields(c), **(hook_extra or {}))  # noqa: E731
     group = lambda c, m=WT_MATCHER: dict({"matcher": m} if m else {}, hooks=[hook(c)])  # noqa: E731
     pre = {"canonical": [group(canonical)], "none": [group("python3 /elsewhere/audit.py")],
            "twice": [group(canonical), group(canonical)], "nomatcher": [group(canonical, None)],
@@ -1297,8 +1306,10 @@ def project_cases(tmp):
     rows = rows_of(lines)
     levels = {k: v[0] for k, v in rows.items()}
     want("a healthy project's rows", levels, {"project": "PASS", "generated": "PASS", "skill names": "PASS",
-                                              "project roots": "PASS", "instruction files": "PASS", "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
-                                              "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
+                                              "project roots": "PASS", "instruction files": "PASS", "agents md": "PASS",
+                                              "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
+                                              "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP",
+                                              "powershell deny": "PASS" if sys.platform == "win32" else "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
     want("a healthy project's memory row", "memory" in rows, True)
     want("a healthy project has no hindsight row", "hindsight" in rows, False)
     want("a healthy project's exit code follows its FAILs", code, 1 if "FAIL" in levels.values() else 0)
@@ -1451,14 +1462,17 @@ def secret_store_cases(tmp):
         elif old == "folder":
             os.makedirs(os.path.join(root, "config", "secrets.json"))
         elif old == "link":
-            os.symlink(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
+            sandbox.link(os.path.join("..", "credentials", "secrets.json"), os.path.join(root, "config", "secrets.json"))
         with toy(root):
             return call("secret_store_row")
 
     ok = '{"_doc": "toy", "TOY_A": "toy-a", "TOY_B": "toy-b"}'
     want("store only", world("only", ok), [("PASS", "credentials/secrets.json holds 2 key(s)")])
-    want("store and the old link", world("link", ok, "link"),
-         [("PASS", "credentials/secrets.json holds 2 key(s); the old config/secrets.json link is read by nothing")])
+    if not CAN_SYMLINK:
+        UNARMED.append("store and the old link")
+    else:
+        want("store and the old link", world("link", ok, "link"),
+             [("PASS", "credentials/secrets.json holds 2 key(s); the old config/secrets.json link is read by nothing")])
     copy = world("copy", ok, "copy")
     # The copy once held DIFFERENT values than the store, so the row says to compare before deleting. Red before (the
     # first round of this PR): the WARN said "delete config/secrets.json" with no comparison, "compare it with
@@ -1543,10 +1557,26 @@ def integrations_cases(tmp):
     got = run("hook-present", OFF, [hook(present, "here.py")])
     want("control: the same row naming a script that exists PASSes", got,
          [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json"),
+          ("SKIP", "NOT RUN, NOT ARMED: agy is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: hindsight is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: consent is off in config/forge.json"),
           ("PASS", "user_hooks row here.py (UserPromptSubmit): %s is there" % present),
           ("PASS", "checked 1: 0 integration(s) on, 1 user_hooks script(s)")])
+    # C5 of PR 364's review: with node off PATH, sync drops the read-injection-scanner row (a security hook) and the doctor said only
+    # SKIP. Red before the change: "node off PATH: the dropped scanner row is a WARN naming the fix = [('SKIP', 'NOT RUN, NOT ARMED:
+    # the hooks/read-injection-scanner.js hook row is not written: node is not on PATH')], want [('WARN', ...)]".
+    # hooks.missing_tool looks a program up through sysutil.find_program (absolute PATH folders only, PR 364's S4).
+    real_find = hooks.sysutil.find_program
+    hooks.sysutil.find_program = lambda t, *a, **k: None if t == "node" else real_find(t, *a, **k)
+    try:
+        got = run("no-node", OFF, [])
+    finally:
+        hooks.sysutil.find_program = real_find
+    want("node off PATH: the dropped scanner row is a WARN naming the fix",
+         [(l[0], "install node" in l[1] and "read-injection-scanner.js" in l[1]) for l in got if "read-injection-scanner" in l[1]],
+         [("WARN", True)])
+    got = run("node-there", OFF, [])
+    want("control: with node on PATH there is no scanner line", [l for l in got if "read-injection-scanner" in l[1]], [])
     got = run("hook-off", OFF, [hook(missing, "gone.py", on=False), hook(present, "here.py")])
     want("a row with \"on\": false is a SKIP, its missing script is not a FAIL",
          ([l for l in got if "gone.py" in l[1]], [l[0] for l in got].count("FAIL")),
@@ -1592,9 +1622,7 @@ def integrations_cases(tmp):
     fake_bin = os.path.join(tmp, "integ-bin")
     os.makedirs(fake_bin)
     for tool in ("codex", "npm", "pnpm"):
-        with open(os.path.join(fake_bin, tool), "w") as fh:
-            fh.write("#!/bin/sh\n")
-        os.chmod(os.path.join(fake_bin, tool), 0o755)
+        sandbox.fake_tool(fake_bin, tool)
     os.environ["PATH"] = fake_bin
     try:
         got = run("codex-here", dict(OFF, codex=True), [])
@@ -1604,9 +1632,13 @@ def integrations_cases(tmp):
     finally:
         os.environ["PATH"] = real_path
     got = run("quiet", dict(OFF, hindsight=True), [])
-    want("hindsight on needs nothing here", [l for l in got if l[0] != "SKIP"], [
-        ("PASS", "hindsight is on, no dependency checked here"),
-        ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)")])
+    if sys.platform.startswith("linux"):
+        want("hindsight on needs nothing here", [l for l in got if l[0] != "SKIP"], [
+            ("PASS", "hindsight is on, no dependency checked here"),
+            ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)")])
+    else:  # Hindsight is Linux-only by decision: tests/test_doctor_platform.py holds the rule
+        want("hindsight on, off Linux: a SKIP that says it is Linux-only, nothing else",
+             ([l[0] for l in got], any("hindsight is Linux-only" in l[1] for l in got)), (["SKIP", "SKIP", "SKIP", "SKIP", "SKIP"], True))
     # A hook row that is not an object: the generator exits on it, the doctor says so as a FAIL.
     with toy_settings(settings_world(tmp, "hook-garbage", dict(integrations=OFF, user_hooks=["nope"]))):
         got = call("integrations_row")
@@ -1623,14 +1655,14 @@ def codex_hooks_cases(tmp):
     os.makedirs(os.path.dirname(target), exist_ok=True)
     real = hooks.CODEX_HOOKS
     hooks.CODEX_HOOKS = target
-    forge_cmd = "node %s/read-injection-scanner.js" % hooks.HOOK_DIR
+    forge_cmd = lib.hook_command("node", hooks.HOOK_DIR + "/read-injection-scanner.js")
 
     def put(doc):
         with open(target, "w", encoding="utf-8") as fh:
             fh.write(doc if isinstance(doc, str) else json.dumps(doc))
 
     def entry(cmd):
-        return {"hooks": [{"type": "command", "command": cmd, "timeout": 5}]}
+        return {"hooks": [dict({"type": "command", "timeout": 5}, **lib.hook_fields(cmd))]}
     try:
         on = dict(OFF, codex=True)
         with toy_settings(settings_world(tmp, "codex-hooks-on", dict(integrations=on))):
@@ -1819,6 +1851,14 @@ def test_cases(tmp):
 
 def main():
     tmp = sandbox.mkdtemp("doctor-test-")
+    if os.name == "nt":
+        # The guard, worktree-guard and ponytail rows run the hook command forge renders, `python3 <script>`; Windows has no
+        # python3 (the Store alias runs nothing) until part 5 renders Windows commands, so the run's own interpreter stands in.
+        shim = os.path.join(tmp, "shim")
+        os.makedirs(shim)
+        with open(os.path.join(shim, "python3.cmd"), "w", newline="\r\n") as fh:
+            fh.write('@"%s" %%*\n' % sys.executable)
+        os.environ["PATH"] = shim + os.pathsep + os.environ["PATH"]
     keep_cases(tmp)
     row_cases()
     toy_cases(tmp)
@@ -1840,6 +1880,9 @@ def main():
         print("FAIL", msg)
     print("%d failure(s)" % len(failures))
     sandbox.cleanup(failures)
+    if UNARMED and not failures:
+        print("NOT RUN, NOT ARMED: %d case(s) need symbolic links, which this system refuses: %s" % (len(UNARMED), "; ".join(UNARMED)))
+        sys.exit(77)
     sys.exit(1 if failures else 0)
 
 

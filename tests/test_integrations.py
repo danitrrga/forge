@@ -58,7 +58,7 @@ REPO = sandbox.FORGE
 TOY = sandbox.mkdtemp("integrations-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -108,12 +108,12 @@ def toy_settings(n, **over):
 
 
 def entries(doc, event):
-    return [(h.get("command"), g.get("matcher"), h.get("timeout")) for g in doc.get("hooks", {}).get(event, [])
+    return [(lib.hook_line(h), g.get("matcher"), h.get("timeout")) for g in doc.get("hooks", {}).get(event, [])
             for h in g.get("hooks", [])]
 
 
 def group(cmd, timeout=None, matcher=None):
-    h = {"type": "command", "command": cmd}
+    h = dict({"type": "command"}, **lib.hook_fields(cmd))
     if timeout is not None:
         h["timeout"] = timeout
     return dict({"matcher": matcher} if matcher else {}, hooks=[h])
@@ -160,7 +160,8 @@ check("off integrations: no row of an off integration is written", not written,
 # U1 of 8.2: the read-injection scanner is forge's own core row, not GSD's. Seen red against master (d595a08, where the
 # row was gated by `gsd`), before hooks.py and the git mv:
 #   gsd off: read-injection-scanner row missing -- USER_HOOKS commands [...no hooks/read-injection-scanner.js...]
-scan_rows = [r for r in h.USER_HOOKS if r[1] == "node %s/read-injection-scanner.js" % h.HOOK_DIR]
+SCAN_CMD = lib.hook_command("node", h.HOOK_DIR + "/read-injection-scanner.js")
+scan_rows = [r for r in h.USER_HOOKS if r[1] == SCAN_CMD]
 check("gsd off: read-injection-scanner row missing",
       len(scan_rows) == 1 and scan_rows[0][0] == "PostToolUse" and scan_rows[0][2] == 10 and scan_rows[0][4] == "Read"
       and scan_rows[0][5] == h.BOTH and os.path.isfile(os.path.join(h.HOOK_DIR, "read-injection-scanner.js")),
@@ -194,18 +195,19 @@ check("integrations on: ROW_INTEGRATION names the owner of each gated marker",
 row = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy/curfew.py", "timeout": 7, "marker": "curfew.py",
        "matcher": "Bash", "agents": ["claude"]}
 h = toy_settings(3, user_hooks=[row])
+curfew_cmd = lib.hook_command("python3", h.ROOT + "/toy/curfew.py") if os.name == "nt" else "python3 %s/toy/curfew.py" % h.ROOT
 last = h.USER_HOOKS[-1] if h.USER_HOOKS else None
 check("user_hooks: the row is appended after the code's rows, <ROOT> expanded",
-      last == ("UserPromptSubmit", "python3 %s/toy/curfew.py" % h.ROOT, 7, "curfew.py", "Bash", ("claude",)),
+      last == ("UserPromptSubmit", curfew_cmd, 7, "curfew.py", "Bash", ("claude",)),
       "last row %r of %d" % (last, len(h.USER_HOOKS)))
 doc = {}
 attempt(h.reconcile, doc, h.CLAUDE)
 check("user_hooks: written for Claude, and not a command forge takes out of Codex's file",
-      ("python3 %s/toy/curfew.py" % h.ROOT, "Bash", 7) in entries(doc, "UserPromptSubmit")
-      and "python3 %s/toy/curfew.py" % h.ROOT not in h.codex_commands(),
+      (curfew_cmd, "Bash", 7) in entries(doc, "UserPromptSubmit")
+      and curfew_cmd not in h.codex_commands(),
       "claude %r, codex commands %r" % (entries(doc, "UserPromptSubmit"), sorted(h.codex_commands())))
 h = toy_settings(4, user_hooks=[dict(row, on=False)])
-doc = {"hooks": {"UserPromptSubmit": [group("python3 %s/toy/curfew.py" % h.ROOT, 99, "Other")]}}
+doc = {"hooks": {"UserPromptSubmit": [group(curfew_cmd, 99, "Other")]}}
 attempt(h.reconcile, doc, h.CLAUDE)
 check("user_hooks: \"on\": false drops its exact command and writes nothing",
       not any("curfew.py" in c for c, _, _ in entries(doc, "UserPromptSubmit")) and not any("curfew.py" in r[1] for r in h.USER_HOOKS),
@@ -282,9 +284,10 @@ check("codex on, no file: the writer writes none and says nothing changed",
       "line %r, hooks.json exists %s" % (line, os.path.exists(h.CODEX_HOOKS)))
 if os.path.exists(h.CODEX_HOOKS):
     os.remove(h.CODEX_HOOKS)
-forge_cmds = {"PostToolUse": [("node %s/read-injection-scanner.js" % h.HOOK_DIR, "Read", 10)],
+codex_row_cmd = lib.hook_command("python3", h.ROOT + "/toy_codex_row.py") if os.name == "nt" else "python3 %s/toy_codex_row.py" % h.ROOT
+forge_cmds = {"PostToolUse": [(lib.hook_command("node", h.HOOK_DIR + "/read-injection-scanner.js"), "Read", 10)],
               "UserPromptSubmit": [('node "%s/codex-hook.js"' % h.HINDSIGHT_DIST, None, 30),
-                                   ("python3 %s/toy_codex_row.py" % h.ROOT, None, 10)],
+                                   (codex_row_cmd, None, 10)],
               "Stop": [('node "%s/codex-stop-hook.js"' % h.HINDSIGHT_DIST, None, 60)]}
 foreign_cmds = {"UserPromptSubmit": [("node /opt/herdr/notify.js", None, 5), ("node /other/codex-hook.js", None, 30)],
                 "Notification": [("python3 /x/desktop_notify.py", None, 5)]}
@@ -356,7 +359,7 @@ attempt(h.reconcile, doc, h.CLAUDE)
 attempt(h.drop_codex_entries, cdoc)
 check("stranger: GSD's own gsd-prompt-guard.js and scanner entries stay as they are, forge's scanner row is added beside",
       entries(doc, "PreToolUse") == [(own, "Write|Edit", 5)]
-      and entries(doc, "PostToolUse") == [(scan, "Read", 5), ("node %s/read-injection-scanner.js" % h.HOOK_DIR, "Read", 10)],
+      and entries(doc, "PostToolUse") == [(scan, "Read", 5), (lib.hook_command("node", h.HOOK_DIR + "/read-injection-scanner.js"), "Read", 10)],
       "PreToolUse %r, PostToolUse %r" % (entries(doc, "PreToolUse"), entries(doc, "PostToolUse")))
 check("stranger: codex's file keeps the GSD entry too", entries(cdoc, "PreToolUse") == [(own, "Write|Edit", 5)],
       "%r" % (entries(cdoc, "PreToolUse"),))
@@ -374,11 +377,11 @@ check("hindsight off: memory_doctor.py --hook is not written", "memory_doctor.py
 
 # The full config (hindsight on) writes the core table, in the same order.
 h = toy_settings(25)
-got = [(r[0], r[3], r[2], r[4], r[5], r[1].replace(h.ROOT, "<R>")) for r in h.USER_HOOKS]
+got = [(r[0], r[3], r[2], r[4], r[5], r[1]) for r in h.USER_HOOKS]
 BOTH_A = ("claude", "codex")
 want = [
-    ("PostToolUse", SCAN_MARKER, 10, "Read", BOTH_A, "node <R>/hooks/read-injection-scanner.js"),
-    ("SessionStart", "memory_doctor.py", 15, None, ("claude",), "python3 <R>/scripts/sync/memory_doctor.py --hook"),
+    ("PostToolUse", SCAN_MARKER, 10, "Read", BOTH_A, lib.hook_command("node", h.HOOK_DIR + "/read-injection-scanner.js")),
+    ("SessionStart", "memory_doctor.py", 15, None, ("claude",), lib.hook_command("python3", h.SYNC_DIR + "/memory_doctor.py", "--hook")),
 ]
 # The two Claude coding-agents rows are written per project (tests/test_hindsight_project_hooks.py);
 # the two Codex ones stay here.
@@ -402,7 +405,7 @@ def read_json_file(p):
 
 ON = {"codex": True, "gsd": False, "hindsight": False, "consent": True}
 OFF = dict(ON, consent=False)
-CONSENT_CMD = "python3 %s/guard_tool_use.py --consent"
+CONSENT_CMD = lambda d: lib.hook_command("python3", d + "/guard_tool_use.py", "--consent")  # noqa: E731
 foreign_stop = "node /elsewhere/own-stop.js"
 os.makedirs(os.path.join(HOME, ".claude"), exist_ok=True)
 with open(os.path.join(HOME, ".claude", "settings.json"), "w", encoding="utf-8") as fh:
@@ -411,14 +414,14 @@ h = toy_settings(30, integrations=ON)
 attempt(h.write_user_settings, ctx)
 on_doc = read_json_file(h.USER_SETTINGS)
 check("consent on: its PreToolUse row is written, and the foreign Stop entry stays",
-      any(c.endswith("guard_tool_use.py --consent") for c, _, _ in entries(on_doc, "PreToolUse"))
+      any(c == CONSENT_CMD(h.HOOK_DIR) for c, _, _ in entries(on_doc, "PreToolUse"))
       and (foreign_stop, None, 5) in entries(on_doc, "Stop") and entries(on_doc, "PostToolUse"),
       "PreToolUse %r, Stop %r, PostToolUse %r" % (entries(on_doc, "PreToolUse"), entries(on_doc, "Stop"), entries(on_doc, "PostToolUse")))
 h = toy_settings(31, integrations=OFF)
 line = attempt(h.write_user_settings, ctx)
 off_doc = read_json_file(h.USER_SETTINGS)
 check("on, apply, off, apply: no event key left empty by forge",
-      [c for c, _, _ in entries(off_doc, "PostToolUse")] == ["node %s/read-injection-scanner.js" % h.HOOK_DIR]  # the core scanner row stays
+      [c for c, _, _ in entries(off_doc, "PostToolUse")] == [lib.hook_command("node", h.HOOK_DIR + "/read-injection-scanner.js")]  # the core scanner row stays
       and empty_keys(off_doc) == ["SessionEnd"] and "PreToolUse" not in off_doc["hooks"],
       "empty keys %r, events %r, line %r" % (empty_keys(off_doc), sorted(off_doc["hooks"]), line))
 check("on, apply, off, apply: the user's own empty list and empty group stay, a foreign entry keeps its event",
@@ -430,7 +433,7 @@ attempt(h.reconcile, lone, h.CLAUDE)
 check("off from the start: a list that was already empty, and an empty group, are not touched",
       lone["hooks"].get("Stop") == [] and lone["hooks"].get("SubagentStop") == [{"hooks": []}],
       "hooks %r" % (lone["hooks"],))
-beside = {"hooks": {"Stop": [{"hooks": []}, group(CONSENT_CMD % h.HOOK_DIR, 10)]}}
+beside = {"hooks": {"Stop": [{"hooks": []}, group(CONSENT_CMD(h.HOOK_DIR), 10)]}}
 attempt(h.reconcile, beside, h.CLAUDE)
 check("an event forge takes an entry out of keeps the user's empty group, and so its key",
       beside["hooks"].get("Stop") == [{"hooks": []}], "hooks %r" % (beside["hooks"],))
@@ -442,7 +445,7 @@ check("a warded entry alone in its event: the event goes, an unrelated empty one
       "hooks %r" % (warded["hooks"],))
 # an entry of the row-less-event pass (a row deleted or moved): the owned event it sits on is the one
 # that is not in the marker's rows
-moved = {"hooks": {"Odd": [group(CONSENT_CMD % h.HOOK_DIR, 5)]}}
+moved = {"hooks": {"Odd": [group(CONSENT_CMD(h.HOOK_DIR), 5)]}}
 h = toy_settings(32, integrations=ON)
 attempt(h.reconcile, moved, h.CLAUDE)
 check("a row's entry on an event the row no longer lives on: the event goes with it",
@@ -468,9 +471,7 @@ FAKE_BIN = os.path.join(TOY, "fake-bin")
 os.makedirs(FAKE_BIN)
 EMPTY_BIN = os.path.join(TOY, "empty-bin")  # order 10: the fake directory alone on PATH, never with the system dirs behind it
 os.makedirs(EMPTY_BIN)
-with open(os.path.join(FAKE_BIN, "codex"), "w") as fh:
-    fh.write("#!/bin/sh\n")
-os.chmod(os.path.join(FAKE_BIN, "codex"), 0o755)
+sandbox.fake_tool(FAKE_BIN, "codex")
 REAL_PATH = os.environ.get("PATH", "")
 
 

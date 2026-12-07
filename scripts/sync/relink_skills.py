@@ -2,9 +2,10 @@
 """relink_skills.py — keep global skill dirs synced to the single source of truth.
 
 Source of truth:  forge/skills/    (every global skill is FULLY written here)
-Mirrors (links):  ~/.claude/skills   (Claude Code)
-                  $CODEX_HOME/skills (Codex CLI, ~/.codex/skills by default — same SKILL.md
-                  frontmatter format, added so both agents see the identical skill set)
+Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/)
+                  $CODEX_HOME/skills (Codex CLI, ~/.codex/skills by default — ONLY
+                  skill_keep.common_skills from config/forge.json; per-project extras
+                  reach Codex via <project>/.agents/skills/)
 
 Non-destructive & idempotent: only CREATES / REPOINTS symlinks and PRUNES
 dangling ones. Never deletes or overwrites real skill content. Safe to run repeatedly: it runs
@@ -21,14 +22,10 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from forge import lib  # noqa: E402
+from forge import adapters, lib, sysutil  # noqa: E402
 HOME = lib.HOME
 SRC = os.path.join(ROOT, "skills")
-TARGETS = [
-    os.path.join(HOME, ".claude", "skills"),
-    os.path.join(lib.CODEX_HOME, "skills"),
-]
-CODEX_TARGET = TARGETS[1]  # only while integrations.codex is on in config/forge.json
+
 
 def skill_names():
     return [
@@ -36,6 +33,24 @@ def skill_names():
         if os.path.isdir(os.path.join(SRC, d))
         and not d.startswith("_") and not d.startswith(".")
     ]
+
+
+def common_skills():
+    """The skill names Codex's global dir ($CODEX_HOME/skills) keeps: skill_keep.common_skills
+    from config/forge.json. Non-common skills reach Codex per project via <project>/.agents/skills/."""
+    sk = lib.settings().get("skill_keep") or {}
+    vals = sk.get("common_skills") or []
+    return set(vals) if isinstance(vals, list) else set()
+
+
+def _points_into_src(p):
+    """Whether symlink `p` points strictly inside forge's skills/ directory (even if dangling)."""
+    try:
+        raw = os.readlink(p)
+        target = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(p), raw)
+        return sysutil.is_inside(target, SRC) and not sysutil.same(target, SRC)
+    except (OSError, ValueError):
+        return False
 
 
 def main():
@@ -63,8 +78,18 @@ def main():
         failed.append("%s (%s)" % (p, e.strerror or e))
 
     skipped_targets = []
-    # $CODEX_HOME/skills only while Codex is on (config/forge.json): off, it is not made or pruned.
-    for t in TARGETS if lib.on("codex") else [x for x in TARGETS if x != CODEX_TARGET]:
+    common = None
+    # Each harness's skill folder (forge/adapters/), an optional one's only while it is on (config/forge.json): off, it is not made
+    # or pruned. Codex's global dir holds only skill_keep.common_skills; Claude's holds every skill in skills/.
+    for agent, t in adapters.skill_dirs().items():
+        trim_to_common = agent == "codex"
+        if trim_to_common:
+            if common is None:
+                common = common_skills()
+            target_names = [n for n in names if n in common]
+        else:
+            target_names = names
+        target_set = set(target_names)
         if os.path.islink(t):
             # t is supposed to be a real directory this script owns and fully controls the
             # contents of (create/repoint/prune symlinks freely). If it's ACTUALLY a symlink
@@ -73,6 +98,8 @@ def main():
             # directory that symlink resolves to, not in a mirror forge created. Found by
             # adversarial testing. Refuse rather than guess.
             skipped_targets.append(t)
+            continue
+        if not target_names and not os.path.lexists(t):
             continue
         if not dry:
             try:
@@ -94,12 +121,12 @@ def main():
         # as pruned (found in an attack round). A repoint that failed is not in here, so the
         # prune still tries it, as before.
         repointed = set()
-        for n in names:
+        for n in target_names:
             link = os.path.join(t, n)
             target = os.path.join(SRC, n)
             try:
                 if os.path.islink(link):
-                    if os.path.realpath(link) != os.path.realpath(target):
+                    if not (os.path.exists(link) and sysutil.same(link, target)):
                         if not dry:
                             lib.replace_symlink(target, link)
                         created += 1
@@ -119,6 +146,8 @@ def main():
         # any other dead link sitting in the mirror (e.g. links from before a repo split into the
         # old skills directory, which no longer exists) — a broken link is never useful
         # regardless of what it used to point to.
+        # For Codex (trimmed to common_skills), also prune stale forge-owned symlinks pointing
+        # into SRC for non-common skills, never touching real dirs/files or foreign symlinks.
         try:
             entries = os.listdir(t)
         except FileNotFoundError:
@@ -128,9 +157,11 @@ def main():
             entries = []
         for d in entries:
             p = os.path.join(t, d)
-            if d in repointed:
+            if d in repointed or not os.path.islink(p):
                 continue
-            if os.path.islink(p) and not os.path.exists(p):
+            dangling = not os.path.exists(p)
+            stale_non_common = trim_to_common and d not in target_set and _points_into_src(p)
+            if dangling or stale_non_common:
                 try:
                     if not dry:
                         lib.unlink(p)

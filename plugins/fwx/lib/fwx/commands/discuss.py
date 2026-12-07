@@ -114,7 +114,7 @@ def _bound(cwd, session, phase):
     else:
         b = state.read_session(cwd, session)
         if b and b["phase_dir"]:
-            full = os.path.join(str(root.parent), b["phase_dir"])
+            full = os.path.normpath(os.path.join(str(root.parent), b["phase_dir"]))
             if os.path.isdir(full):
                 phase, subproject = full, b["subproject"]
     if phase is None:

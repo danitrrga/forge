@@ -20,7 +20,6 @@ check with neither consumes; `send --type escalation` from a run's terminal is r
 (`behave["status_fail"]` refuses it); mode `ask` (`{mode: ask, question}`) posts a `question` and parks the worker (ready, idle, not waiting on a person), and a `send` to its `dispatch:<id>`
 wakes it: it works (running, activity working, for one `worker-show`), commits, posts its `worker_done` and settles. `merge: <unit>` makes a resolver merge that unit's branch. `reply_delay: S` keeps a `succeeded` worker's reply line out of `worker-read` for `S` seconds after its first `succeeded` `worker-show` (and drops it if `worker-release` runs early). The worker reads its role, run and unit from the marker `fwx-worker.json` in its git dir, as the real one does.
 """
-import fcntl
 import json
 import os
 import subprocess
@@ -28,6 +27,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+from fwx import sysutil  # noqa: E402
 DIR = os.environ["FAKE_ORCA_DIR"]
 CREATION = ("--name", "--repo", "--base-branch", "--display-name", "--comment", "--setup")
 SESSION_VARS = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_STRUCTURED_SESSION")
@@ -48,7 +49,7 @@ def save(name, data):
     tmp = "%s.%d.tmp" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
-    os.replace(tmp, path)
+    sysutil.replace(tmp, path)
 
 
 STATE = {}  # the state of the call in progress: `save_state` writes it only when changed, while `state.lock` is held
@@ -192,8 +193,8 @@ def shown(m):
 
 def main(argv):
     global BEFORE
-    with open(os.path.join(DIR, "state.lock"), "a+", encoding="utf-8") as lock_f:
-        fcntl.flock(lock_f, fcntl.LOCK_EX)
+    with open(os.path.join(DIR, "state.lock"), "a+b") as lock_f:
+        sysutil.wait_lock(lock_f)
         _dispatch(argv)
 
 
@@ -351,10 +352,12 @@ def _dispatch(argv):
                 settings = json.load(f)
         except (OSError, ValueError):
             settings = None
+        settings_path = os.path.join(wt, ".claude", "settings.local.json")
         try:
-            fmode = os.stat(os.path.join(wt, ".claude", "settings.local.json")).st_mode & 0o777
+            fmode = os.stat(settings_path).st_mode & 0o777
+            fpriv = sysutil.is_private(settings_path)
         except OSError:
-            fmode = None
+            fmode, fpriv = None, None
         state["n"] += 1
         did = "ctx_%d" % state["n"]
         unit = (marker or {}).get("unit", "?")
@@ -372,7 +375,7 @@ def _dispatch(argv):
             post(state, run=flag(argv, "--run"), type="worker_done", subject="done " + unit, to="run:" + str(flag(argv, "--run")), payload={"dispatchId": did})
         if behave.get("close_sender_after") == state["n"] and sender in state.get("terminals", {}):  # the owner closes the run's terminal after the N-th start
             state["terminals"][sender]["open"] = False
-        done_log(start={"dispatch": did, "unit": unit, "role": (marker or {}).get("role"), "launch": launch, "marker": marker, "spec": spec, "settings": settings, "settings_mode": fmode,
+        done_log(start={"dispatch": did, "unit": unit, "role": (marker or {}).get("role"), "launch": launch, "marker": marker, "spec": spec, "settings": settings, "settings_mode": fmode, "settings_private": fpriv,
                         "status": git(wt, "status", "--porcelain").stdout, "head": git(wt, "rev-parse", "HEAD").stdout.strip(),
                         "open_before": len(open_now), "worktree": wt, "agent": flag(argv, "--agent"), "model": flag(argv, "--model"), "run": flag(argv, "--run"), "sender": sender,
                         "title": flag(argv, "--task-title"), "files_at_start": sorted(os.listdir(wt))})

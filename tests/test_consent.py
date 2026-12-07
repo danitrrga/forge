@@ -65,7 +65,7 @@ REPO = sandbox.FORGE
 TOY = sandbox.mkdtemp("consent-test-")
 HOME = os.path.join(TOY, "home")
 os.makedirs(HOME)
-os.environ["HOME"] = HOME  # before the import: HOME-derived constants are computed there
+sandbox.set_home(HOME)  # before the import: HOME-derived constants are computed there
 for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME", "XDG_CONFIG_HOME"):
     os.environ.pop(var, None)
 os.environ.update(sandbox.GIT_ENV)
@@ -85,7 +85,7 @@ CODEX = os.path.join(HOME, ".codex", "hooks.json")
 
 failures, n_cases = [], [0]
 MARKER = "guard_tool_use.py --consent"
-CMD = "python3 %s/hooks/guard_tool_use.py --consent" % lib.ROOT
+CMD = lib.hook_command("python3", hooks.HOOK_DIR + "/guard_tool_use.py", "--consent")
 MATCHER = "Bash|mcp__.*"
 PROJECT_CMD = "python3 %s/hooks/guard_tool_use.py --project toy" % lib.ROOT
 FOREIGN_CMD = "python3 /elsewhere/other_guard.py"
@@ -135,12 +135,12 @@ def entries(p, marker=MARKER):
     if not os.path.exists(p):
         return []
     return [(ev, g.get("matcher"), h) for ev, groups in load(p).get("hooks", {}).items() for g in groups
-            for h in g.get("hooks", []) if marker in h.get("command", "")]
+            for h in g.get("hooks", []) if marker in lib.hook_text(h)]
 
 
 def seed(event, cmd, matcher=None, timeout=None, extra=None):
     doc = load(SETTINGS) if os.path.exists(SETTINGS) else {}
-    hook = dict({"type": "command", "command": cmd}, **({"timeout": timeout} if timeout else {}), **(extra or {}))
+    hook = dict({"type": "command"}, **lib.hook_fields(cmd), **({"timeout": timeout} if timeout else {}), **(extra or {}))
     g = {"hooks": [hook]}
     if matcher:
         g["matcher"] = matcher
@@ -165,7 +165,7 @@ check("on: exactly one entry for the row is written (line: %s)" % line, len(got)
 ev, matcher, hook = got[0] if got else (None, None, {})
 check("on: the event is PreToolUse", ev == "PreToolUse", ev)
 check("on: the group matcher is %r" % MATCHER, matcher == MATCHER, matcher)
-check("on: the command is %r" % CMD, hook.get("command") == CMD, hook.get("command"))
+check("on: the command is %r" % CMD, lib.hook_line(hook) == CMD, lib.hook_line(hook))
 check("on: the timeout is 300", hook.get("timeout") == 300, hook.get("timeout"))
 check('on: onFailure is "block"', hook.get("onFailure") == "block", hook)
 check("on: the entry is a command hook", hook.get("type") == "command", hook)
@@ -194,7 +194,7 @@ for tag, flag in (("off", False), ("absent", None)):
     seed("PreToolUse", "python3 /elsewhere/hooks/guard_tool_use.py --consent", "Bash", 5)
     seed("PreToolUse", FOREIGN_CMD, "Bash", 5)
     line = run(h)
-    left = [e[2]["command"] for e in entries(SETTINGS, "")]
+    left = [lib.hook_line(e[2]) for e in entries(SETTINGS, "")]
     check("%s: the entry holding exactly the row's command is taken out (line: %s)" % (tag, line), CMD not in left, left)
     check("%s: the note says it was dropped" % tag, "dropped" in str(line) and MARKER in str(line), line)
     check("%s: the `--project` guard entry stays" % tag, PROJECT_CMD in left, left)
@@ -244,7 +244,7 @@ check("project_error is silent about a project without production", lib.project_
 # ---------------------------------------------------------------- the example files and the README
 ex = load(os.path.join(REPO, "examples", "forge.json"))
 check('examples/forge.json has "consent": false next to the other integrations',
-      ex.get("integrations", {}).get("consent") is False and set(ex["integrations"]) == {"codex", "hindsight", "consent"},
+      ex.get("integrations", {}).get("consent") is False and set(ex["integrations"]) == {"codex", "agy", "hindsight", "consent"},
       ex.get("integrations"))
 check("examples/forge.json's _doc names consent", "consent" in ex.get("_doc", ""), "")
 

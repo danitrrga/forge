@@ -8,9 +8,10 @@ a reviewer, not an orchestrator): write_codex_hooks only takes out the entries f
 files are shared by every session on the machine, so only a run whose scope includes the user files
 writes them (lib.context's `globals`)."""
 import os
+import shlex
 import sys
 
-from forge import lib, owned
+from forge import lib, owned, sysutil
 
 ROOT = lib.ROOT
 HOME = lib.HOME
@@ -37,13 +38,25 @@ BOTH = (CLAUDE, CODEX)
 # repo that lacks it. Emitting them from the generator makes the wiring reproducible on
 # a fresh machine and survive SessionStart regeneration. Every command is an ABSOLUTE
 # interpreter + path (relative paths break when cwd differs). Scripts that only matter in one
-# project self-gate inside the script.
+# project self-gate inside the script. forge's own rows go through lib.hook_command: on Windows each is an exec form (the
+# interpreter running forge, the script and its arguments, forward slashes), which Claude Code starts without a shell; an
+# unquoted shell line with a space in a path it cannot start, and lets the call through (docs/harness-facts.md).
 #
 # WHY ~/.codex/hooks.json GETS NONE BY DEFAULT: a Codex used as a reviewer, not as an orchestrator, should
 # not be configured like Claude Code. `codex_harness` (config/forge.json, only read with the codex
 # integration on) is the switch: true mirrors the rows that list CODEX into the file, false (the default)
 # writes none and write_codex_hooks removes exactly those commands, whether the row is on or off, and
 # nothing else.
+def _node_hook(script):
+    """The identity of the hook that runs `script` with node. Without node (a stock Windows has none) the row is not written
+    (missing_tool), and the shell line stands in as the identity of a row nobody writes: lib.hook_command refuses a program no
+    absolute PATH folder holds."""
+    try:
+        return lib.hook_command("node", script)
+    except FileNotFoundError:
+        return lib.hook_command("node", script, windows=False)
+
+
 _CODE_ROWS = [
     # Prompt-injection guard: the read scanner is forge's own (derived from GSD's, MIT, see NOTICE) and a core row.
     # Scanning files read into agent context catches prompt injection from untrusted repositories or
@@ -52,7 +65,7 @@ _CODE_ROWS = [
     # error): a guard that can deadlock the workflow gets disabled on a false positive, and then guards
     # nothing. The marker carries "hooks/" so it does not match GSD's own gsd-read-injection-scanner.js
     # entry, which GSD's installer may have written into ~/.claude/settings.json (reconcile matches by marker).
-    ("PostToolUse", "node %s/read-injection-scanner.js" % HOOK_DIR, 10,
+    ("PostToolUse", _node_hook(HOOK_DIR + "/read-injection-scanner.js"), 10,
      "hooks/read-injection-scanner.js", "Read", BOTH),
 
     # The consent window (hooks/guard_tool_use.py --consent): a push to a production branch, a command or an MCP
@@ -65,7 +78,7 @@ _CODE_ROWS = [
     # hook lets the call through). Written only with integrations.consent true (ROW_INTEGRATION); with it off
     # reconcile() takes the entry out by exact command, and forge sync never reads gateway.json, so a broken
     # gateway.json cannot stop that rollback.
-    ("PreToolUse", "python3 %s/guard_tool_use.py --consent" % HOOK_DIR, 300,
+    ("PreToolUse", lib.hook_command("python3", HOOK_DIR + "/guard_tool_use.py", "--consent"), 300,
      "guard_tool_use.py --consent", "Bash|mcp__.*", (CLAUDE,)),
 
     # Session sync. A session brings its OWN project's generated config up to date and nothing
@@ -73,8 +86,10 @@ _CODE_ROWS = [
     # sync to the current project avoids running parallel generators that rewrite unrelated
     # projects and hot-reload other running sessions. Silent unless it wrote something, never
     # fails the session.
-    ("SessionStart", "python3 %s/bin/forge session-start || printf '%%s\\n' "
-     "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'" % ROOT, lib.SESSION_START_TIMEOUT,
+    # On Windows the row is exec form (lib.hook_command): no shell, so no fallback line, and the interpreter is the one running forge.
+    ("SessionStart", lib.hook_command("python3", ROOT + "/bin/forge", "session-start", shell_tail="|| printf '%s\\n' "
+                                      "'{\"systemMessage\": \"forge session-start could not run (is python3 on PATH?)\"}'"),
+     lib.SESSION_START_TIMEOUT,
      "forge session-start", "startup", (CLAUDE,)),
 
     # Memory health gate. Sweeps configured projects quickly on SessionStart so a broken memory
@@ -82,7 +97,7 @@ _CODE_ROWS = [
     # healthy, always exits 0 so a broken store never blocks a session, and keeps the known
     # backlog (config/memory-known-empty.json) quiet so recurring warnings do not become noise.
     # Marker without the flag, so a changed flag is repaired.
-    ("SessionStart", "python3 %s/memory_doctor.py --hook" % SYNC_DIR, 15,
+    ("SessionStart", lib.hook_command("python3", SYNC_DIR + "/memory_doctor.py", "--hook"), 15,
      "memory_doctor.py", None, (CLAUDE,)),
 
     # Hindsight coding-agents: exactly two hooks, never the package's SessionStart one (see
@@ -128,6 +143,16 @@ ROW_INTEGRATION = {"coding-agents": "hindsight", "memory_doctor.py": "hindsight"
 # marker -> the `onFailure` value of the row's entries. reconcile() writes it and compares it, so an entry that is
 # right but for it is repaired and not kept for ever; a row not listed is compared as before (command, timeout, matcher).
 ROW_ON_FAILURE = {"guard_tool_use.py --consent": "block"}
+# marker -> the program a core row's command starts. With it not on PATH the row is not written and reconcile() takes out the
+# entry holding exactly its command (a hook that cannot start); `forge doctor`'s integrations row names it. A stock Windows or
+# macOS has no `node`.
+ROW_NEEDS = {"hooks/read-injection-scanner.js": "node"}
+
+
+def missing_tool(marker):
+    """The program the row with this marker needs and PATH lacks, or None."""
+    tool = ROW_NEEDS.get(marker)
+    return tool if tool and not sysutil.find_program(tool) else None
 
 
 def _integrations(marker):
@@ -141,7 +166,8 @@ def claim_integrations(c):
     at = c.get("at") if c.get("kind") == "hook" else None
     if not (isinstance(at, list) and len(at) == 3 and isinstance(at[2], str)):
         return ()
-    return next((_integrations(m) for m in ROW_INTEGRATION if m in at[2]), ())
+    text = lib.hook_text(lib.hook_fields(at[2]))  # an exec form's identity is JSON: its words, joined
+    return next((_integrations(m) for m in ROW_INTEGRATION if m in text), ())
 
 
 def _owner(marker):
@@ -153,7 +179,87 @@ def _owner(marker):
 def _row_on(marker):
     """Whether forge's own row with this marker is written."""
     names = _integrations(marker)
-    return not names or any(lib.on(n) for n in names)
+    return (not names or any(lib.on(n) for n in names)) and not missing_tool(marker)
+
+
+def _expand(command):
+    """A `user_hooks` command with `<ROOT>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
+    the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. On POSIX
+    when ROOT itself holds whitespace or shell-special characters, each word is expanded and shell-quoted so paths stay one
+    argument. A command that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as
+    everywhere else."""
+    if "<ROOT>" not in command:
+        return command
+    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in ROOT):
+        return command.replace("<ROOT>", ROOT)
+    try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
+    except ValueError:
+        words = None
+    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
+        return command.replace("<ROOT>", ROOT)
+    expanded = [w.replace("<ROOT>", ROOT) for w in words]
+    if sysutil.WINDOWS:
+        try:
+            return lib.hook_command(*expanded)
+        except FileNotFoundError:
+            # Never a bare name: Windows would start a program of that name from the current directory.
+            sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
+                     ".com -- install it, or write its full path in the command" % expanded[0])
+    return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
+
+
+def _split_codex_words(cmd):
+    """Unquoted argv words for Codex hook command `cmd`, or None if it holds shell operators or cannot be split."""
+    parts = lib.hook_parts(cmd)
+    if parts is not None:
+        return [p.replace("\\", "/") for p in parts]
+    if not isinstance(cmd, str):
+        return None
+    use_win_split = "\\" in cmd and "'\"'\"'" not in cmd
+    try:
+        raw = shlex.split(cmd, posix=not use_win_split)
+    except ValueError:
+        return None
+    if use_win_split:
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in raw]
+    else:
+        words = raw
+    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
+        return None
+    return [w.replace("\\", "/") for w in words]
+
+
+def _quote_ps(word):
+    """Single-quote one already-unquoted word for PowerShell (`'` escaped as `''`): immune to spaces, `$`, `"`, and backticks."""
+    return "'%s'" % word.replace("'", "''")
+
+
+def codex_hook_fields(cmd):
+    """Codex `~/.codex/hooks.json` command fields: `command` (POSIX shell string) and `commandWindows` (PowerShell
+    call-operator form `& 'exe' 'arg'...` with single-quoted arguments, escaping `'` as `''`, immune to spaces, `$`,
+    `"`, and `'`; never Claude's `args` exec form)."""
+    parts = lib.hook_parts(cmd)
+    words = _split_codex_words(cmd)
+    if words is None:
+        return {"command": cmd, "commandWindows": cmd}
+    if parts is None and "\\" not in cmd:
+        posix_cmd = cmd
+    else:
+        posix_cmd = " ".join(shlex.quote(w) for w in words)
+    win_cmd = "& " + " ".join(_quote_ps(w) for w in words)
+    return {"command": posix_cmd, "commandWindows": win_cmd}
+
+
+def _entry_fields(cmd, agent):
+    """The command fields written into a hook entry for `agent`: Claude keeps lib.hook_fields (exec form on Windows,
+    shell line on POSIX); Codex uses `command` + `commandWindows`."""
+    return codex_hook_fields(cmd) if agent == CODEX else lib.hook_fields(cmd)
+
+
+def _agent_line(cmd, agent):
+    """The `lib.hook_line` identity of `cmd` as rendered for `agent`."""
+    return codex_hook_fields(cmd)["command"] if agent == CODEX else cmd
 
 
 def _config_rows(scopes=None):
@@ -189,7 +295,7 @@ def _config_rows(scopes=None):
                 bad = 'has a scope and agents other than ["%s"]: codex has no per-project hooks' % CLAUDE
         if bad:
             sys.exit("! config/forge.json user_hooks[%d] %s" % (i, bad))
-        rows.append(((r["event"], r["command"].replace("<ROOT>", ROOT), r["timeout"], r["marker"],
+        rows.append(((r["event"], _expand(r["command"]), r["timeout"], r["marker"],
                       r["matcher"], tuple(r["agents"])), r.get("on") is not False))
         if scopes is not None:
             scopes.append(r.get("scope"))
@@ -266,31 +372,24 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 #
 # An absolute path is written the way each platform's Claude Code matches it. On Linux and macOS that is `/`
 # plus the path, which gives `//srv/a/forge/...`. On native Windows it is `//<drive letter, lower-case>/<rest,
-# forward slashes>` (`C:\src\a\forge` -> `//c/src/a/forge`, Claude Code's documented normalisation, measured
-# on native Windows: that rule refuses the file; `/C:\...`, `//C:/...` and backslashes do not). `~/` is
-# %USERPROFILE% there, so those rules need no change. secret_deny() takes the platform as a parameter, so both
-# forms are tested on Linux.
+# forward slashes>` (`C:\src\a\forge` -> `//c/src/a/forge`, Claude Code's documented normalisation). Measured on
+# native Windows with Claude Code 2.1.335 (docs/harness-facts.md): `//c/...`, `//C/...`, `C:\...` and `C:/...` all
+# refuse the file and match without regard to case; `/c/...` (the MSYS form) and `/C:\...` (what `"/%s" % path`
+# gives) refuse nothing. sysutil.rule_path writes the one form for both lists here and forge/sync.py's forge_deny.
+# `~/` is %USERPROFILE% there, so those rules need no change. secret_deny() takes the platform as a parameter, so
+# both forms are tested on Linux.
 #
 # ~/.claude/.credentials.json is Claude Code's own OAuth store (the login tokens); `~/.claude.json*` does not
 # reach it, being a sibling of the directory and not a file in it.
 
 
-def _rule_path(path, windows):
-    """`path` (absolute) as the path part of a permission rule: see the block above. Raises ValueError for a
-    Windows path with no drive letter (a POSIX path, a UNC path, a relative one), for which no form is known
-    to refuse anything: a rule that refuses nothing is worse than none."""
-    if not windows:
-        return "/" + path
-    p = path.replace("\\", "/")
-    if len(p) < 3 or p[1:3] != ":/" or not p[0].isascii() or not p[0].isalpha():
-        raise ValueError("%r does not start with a drive letter (C:\\...), so there is no deny-rule form for it" % path)
-    return "//%s/%s" % (p[0].lower(), p[3:].rstrip("/"))
-
-
-def secret_deny(root, windows=False):
+def secret_deny(root, windows=False, agy=False):
     """SECRET_DENY for the checkout at `root`, on Windows (`windows` true) or elsewhere. Pure: nothing is read from
-    the machine. Only the two rules derived from `root` differ between the platforms."""
-    base = _rule_path(root, windows)
+    the machine. The two rules derived from `root` are written in sysutil.rule_path's form for the platform, and Windows
+    adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. ValueError for a root that
+    form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none.
+    `agy` (the integration is on) adds agy's two MCP configs, which hold resolved secrets like `.mcp.json` does."""
+    base = sysutil.rule_path(root, windows).rstrip("/")
     return [
         "Read(%s/credentials/**)" % base,
         "Read(%s/config/secrets*)" % base,
@@ -320,10 +419,37 @@ def secret_deny(root, windows=False):
         "Read(~/.ssh/id_ed25519)",
         "Read(~/.ssh/id_ecdsa)",
         "Read(~/.ssh/id_dsa)",
-    ]
+    ] + (AGY_STORES if agy else []) + (WINDOWS_STORES if windows else [])
 
 
-SECRET_DENY = secret_deny(ROOT, windows=os.name == "nt")
+# agy's MCP configs with the servers' resolved secrets: the project's and the global one (forge/adapters/agy.py). Only while the agy
+# integration is on, so the default list, and every dry-run, stay as they were.
+AGY_STORES = ["Read(//**/.agents/mcp_config.json)", "Read(~/.gemini/config/mcp_config.json)"]
+
+
+# The same CLIs' stores where Windows keeps them, under %APPDATA% (`~/` is %USERPROFILE%; the default APPDATA is
+# ~/AppData/Roaming): the GitHub CLI's login and Vercel's store folder. Rendered for Windows only.
+WINDOWS_STORES = [
+    "Read(~/AppData/Roaming/GitHub CLI/hosts.yml)",
+    "Read(~/AppData/Roaming/com.vercel.cli/**)",
+]
+
+
+def _secret_deny_soft(root, windows, agy=False):
+    """(rules, error): secret_deny(root), or, for a root the rule form cannot name (a ')' in the path ends a rule early), the
+    list without its two root rules and a one-line `!` message naming the path and the fix. Import must never crash."""
+    try:
+        return secret_deny(root, windows, agy), None
+    except ValueError as e:
+        rest = secret_deny("/x", False)[2:]  # the rules that do not name the checkout
+        rest += (AGY_STORES if agy else []) + (WINDOWS_STORES if windows else [])
+        return rest, ("! secret deny: the checkout %s cannot be named in a deny rule (%s), so its credentials/ and config/secrets* "
+                      "are not denied to Read -- move the checkout to a path without it" % (root, e))
+
+
+_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt", lib.on("agy"))  # resolved, as sync.forge_deny resolves it
+SECRET_DENY = _soft[0]
+SECRET_DENY_ERROR = _soft[1]  # a `!` line when the checkout's path cannot be named in a rule, else None
 
 
 def deny_secret_files(s):
@@ -338,7 +464,7 @@ def deny_secret_files(s):
         return [], ["! permissions.deny is not a list, left alone"]
     added = [r for r in SECRET_DENY if r not in deny]
     deny.extend(added)
-    return (["permissions.deny +%d (secret files)" % len(added)] if added else []), []
+    return (["permissions.deny +%d (secret files)" % len(added)] if added else []), ([SECRET_DENY_ERROR] if SECRET_DENY_ERROR else [])
 
 
 def prune_deny(s, prev, now):
@@ -394,8 +520,8 @@ def strip_if(hooks, event, groups, ours):
 
 
 def _strip(hooks, event, groups, ours):
-    """strip_if for an `ours` that judges the command alone."""
-    return strip_if(hooks, event, groups, lambda g, h: ours(h.get("command", "")))
+    """strip_if for an `ours` that judges the entry's identity alone (lib.hook_line: the command, and an exec form's args)."""
+    return strip_if(hooks, event, groups, lambda g, h: ours(lib.hook_line(h) or ""))
 
 
 def reconcile(doc, agent):
@@ -427,7 +553,7 @@ def reconcile(doc, agent):
                 continue
             # A malformed entry carries no mark: not ours, so left here (the pass below drops it
             # from the events we own).
-            removed = _strip(hooks, event, groups, lambda c, mark=mark: mark in c)
+            removed = strip_if(hooks, event, groups, lambda g, h, mark=mark: mark in lib.hook_text(h))
             if removed:
                 notes.append("warded off %d %s (%s)" % (removed, mark, event))
 
@@ -437,10 +563,11 @@ def reconcile(doc, agent):
     for _, cmd, _, marker, _, targets in OFF_HOOKS:
         if agent not in targets:
             continue
+        match_cmds = {_agent_line(cmd, agent), cmd} if agent == CODEX else {cmd}
         for event, groups in list(hooks.items()):
             if not isinstance(groups, list):
                 continue
-            removed = _strip(hooks, event, groups, lambda c, cmd=cmd: c == cmd)
+            removed = _strip(hooks, event, groups, lambda c, mc=match_cmds: c in mc)
             if removed:
                 notes.append("dropped %d %s (%s: %s)" % (removed, marker, event, "written per project"
                                                          if cmd in _PER_PROJECT else "off in config/forge.json"))
@@ -458,7 +585,7 @@ def reconcile(doc, agent):
         for marker, events in own.items():
             if event in events:
                 continue
-            removed = _strip(hooks, event, groups, lambda c, marker=marker: marker in c)
+            removed = strip_if(hooks, event, groups, lambda g, h, marker=marker: marker in lib.hook_text(h))
             if removed:
                 notes.append("dropped %d %s (%s: no row on this event)" % (removed, marker, event))
 
@@ -479,13 +606,17 @@ def reconcile(doc, agent):
         groups[:] = [g for g in groups if _hook_list(g)]
         malformed += before - len(groups)
 
+        want_fields = _entry_fields(cmd, agent)
+        want_line = _agent_line(cmd, agent)
         keep, drop = None, 0
         for g in groups:
             for h in list(g["hooks"]):
-                if marker not in h.get("command", ""):
+                line = lib.hook_line(h)
+                if marker not in lib.hook_text(h):
                     continue
-                if (keep is None and h["command"] == cmd and h.get("timeout") == timeout
+                if (keep is None and line == want_line and h.get("timeout") == timeout
                         and g.get("matcher") == matcher
+                        and (agent != CODEX or h.get("commandWindows") == want_fields.get("commandWindows"))
                         and (marker not in ROW_ON_FAILURE or h.get("onFailure") == ROW_ON_FAILURE[marker])):
                     keep = h
                     continue
@@ -495,7 +626,7 @@ def reconcile(doc, agent):
 
         label = "%s %s%s" % (event, marker, " [%s]" % matcher if matcher else "")
         if keep is None:
-            entry = {"type": "command", "command": cmd, "timeout": timeout}
+            entry = dict({"type": "command"}, **want_fields, timeout=timeout)
             if marker in ROW_ON_FAILURE:
                 entry["onFailure"] = ROW_ON_FAILURE[marker]
             grupo = {"hooks": [entry]}
@@ -523,9 +654,10 @@ def reconcile_owned(doc, agent, file):
     warnings = [warn.strip()] if warn else []
     now = []
     for event, cmd, _, marker, matcher, targets in USER_HOOKS:
-        found = owned.hooks_with(doc, event, cmd, matcher) if agent in targets else []
+        want_line = _agent_line(cmd, agent) if agent in targets else None
+        found = owned.hooks_with(doc, event, want_line, matcher) if want_line is not None else []
         if found:  # reconcile left exactly the conforming one
-            now.append(owned.claim("hook", [event, matcher, cmd], found[0], _owner(marker)))
+            now.append(owned.claim("hook", [event, matcher, want_line], found[0], _owner(marker)))
     hooks = doc["hooks"]
     for c in owned.stale(prev, now):
         if c["kind"] != "hook" or len(c["at"]) != 3:
@@ -534,7 +666,7 @@ def reconcile_owned(doc, agent, file):
         if not owned.hooks_with(doc, event, cmd, matcher):
             continue
         removed = strip_if(hooks, event, hooks[event], lambda g, h: g.get("matcher") == matcher
-                           and h.get("command") == cmd and owned.removable(c, h))
+                           and lib.hook_line(h) == cmd and owned.removable(c, h))
         if removed:
             notes.append("dropped %d %s (%s: its row is gone)" % (removed, cmd, event))
         if owned.hooks_with(doc, event, cmd, matcher):
@@ -626,9 +758,15 @@ def write_user_settings(ctx):
 
 def codex_commands():
     """The commands forge ever wrote into ~/.codex/hooks.json: every row of the code's table and every
-    `user_hooks` row of config/forge.json that lists codex, whether the row is on or off."""
+    `user_hooks` row of config/forge.json that lists codex, whether the row is on or off (both the rendered
+    Codex `command` and any legacy exec-form identity)."""
     rows = list(_CODE_ROWS) + [row for row, _ in _config_rows()]
-    return {row[1] for row in rows if CODEX in row[5]}
+    out = set()
+    for row in rows:
+        if CODEX in row[5]:
+            out.add(_agent_line(row[1], CODEX))
+            out.add(row[1])
+    return out
 
 
 def drop_codex_entries(doc):

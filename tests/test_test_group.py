@@ -43,6 +43,13 @@ import sys
 import tempfile
 import time
 
+# The cases that signal a process (SIGINT, SIGTERM, SIGKILL, a process group) run on POSIX; on Windows each prints NOT RUN with why,
+# leaving the exit code alone, and every other case runs.
+POSIX = os.name != "nt"
+NOT_RUN = []
+# The system temp dir forge/tmpscope.py moves a test's TMPDIR to when it sits in a checkout: /tmp, or Windows' own TEMP.
+SYSTMP = "/tmp" if POSIX else os.path.abspath(os.environ["TEMP"])
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
@@ -197,11 +204,6 @@ for name in ("nosuch", "engine", "hooks"):
     eq("unknown group %s: nothing on stdout" % name, r.stdout, "")
     ok("unknown group %s: one line on stderr that names it and lists the groups" % name,
        r.stderr.strip().splitlines() == ["forge test: unknown group %s (groups: fwx)" % name], repr(r.stderr))
-for label, args in (("--expect-not-run", ("--expect-not-run", "test_top.py")),):
-    r = forge(repo, *args)
-    eq("%s with no group: exit code" % label, r.returncode, 2)
-    ok("%s with no group: says it needs a group, nothing ran" % label,
-       "needs a group" in r.stderr and r.stdout == "", r.stdout + r.stderr)
 r = forge(repo, "fwx", "--mutants")
 eq("a group with --mutants: exit code", r.returncode, 2)
 ok("a group with --mutants: one line, nothing ran", r.stdout == "" and "--mutants" in r.stderr, r.stdout + r.stderr)
@@ -220,6 +222,33 @@ ok("no group: one SKIP line says the plugin's 3 files were left to `forge test f
    and "bin/fwx test" not in r.stdout, r.stdout)
 eq("no group: the summary is the one it always printed", last(r), "SUMMARY: 1 passed, 0 warnings, 0 failures")
 eq("no group: the same lines as before", [l.split()[0] for l in r.stdout.splitlines()], ["SKIP", "PASS", "SUMMARY:"])
+
+# ---- no group, --expect-not-run: the group's convention, so a CI job on another system can name what cannot run there ----------
+# A listed exit-77 file is EXPECTED NOT RUN; with a list, an unlisted 77 makes the run exit 77 and a failure exits 1; with no list,
+# an unlisted 77 keeps today's WARN and exit 0 (the ubuntu suite job passes no list). Paths are the repository's, as listed.
+# Red before (forge/cli.py refused the flag without a group):
+#   FAIL: no group, a listed skip: exit code: got 2, want 0
+#   FAIL: no group, an unlisted skip with a list: exit code: got 2, want 77
+SKIP_TOP = {"test_top.py": "pass\n", "test_skip.py": SKIP, "test_skip2.py": SKIP}
+repo = toy({}, top=SKIP_TOP)
+r = forge(repo)
+eq("no group, no list, two skips: exit code (today's WARN)", r.returncode, 0)
+ok("no group, no list, two skips: WARN lines", sum(l.startswith("WARN") for l in r.stdout.splitlines()) == 2, r.stdout)
+r = forge(repo, "--expect-not-run", "test_skip.py,test_skip2.py")
+eq("no group, a listed skip: exit code", r.returncode, 0)
+ok("no group, a listed skip: EXPECTED NOT RUN lines with the reason",
+   sum(l.startswith("SKIP") and "EXPECTED NOT RUN" in l and "no such tool" in l for l in r.stdout.splitlines()) == 2, r.stdout)
+r = forge(repo, "--expect-not-run", "test_skip.py")
+eq("no group, an unlisted skip with a list: exit code", r.returncode, 77)
+ok("no group, an unlisted skip with a list: its WARN line", any(l.startswith("WARN") and "test_skip2" in l for l in r.stdout.splitlines()),
+   r.stdout)
+r = forge(toy({}, top={**SKIP_TOP, "test_bad.py": BAD}), "--expect-not-run", "test_skip.py,test_skip2.py")
+eq("no group, a failure with a list: exit code", r.returncode, 1)
+r = forge(repo, "--expect-not-run", "test_skip.py,test_skip2.py,test_typo.py")
+eq("no group, a listed path that is no test file: exit code", r.returncode, 1)
+ok("no group, a listed path that is no test file: named on stderr", "test_typo.py" in r.stderr, r.stderr)
+r = forge(repo, "--expect-not-run", "test_skip.py,")
+eq("no group, an empty name in the list: exit code", r.returncode, 2)
 
 # ---- the plugin folder is absent (a checkout without it): a SKIP that says so, exit 0; a declaration makes it 1 -----------------
 repo = toy({}, plugin=False, top={"test_top.py": "pass\n"})
@@ -334,7 +363,12 @@ def state(pid):
         with open("/proc/%d/stat" % pid) as f:
             return f.read().rsplit(")", 1)[1].split()[0]
     except (OSError, IndexError):
+        pass
+    if os.path.isdir("/proc/self"):  # Linux: no such process
         return None
+    # No /proc (macOS): ps's STAT column, whose first letter is the state ('Z' a zombie)
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return r.stdout.strip()[:1] or None
 
 
 def alive(pid):
@@ -401,14 +435,17 @@ def killed_runner(sig, jobs="2", group=True):
 #   FAIL: no group, SIGINT: the runner exits with 128 + the signal: got -9, want 130
 #   FAIL: no group, SIGINT: no test file, no sleep it started is left running: got [2132782, 2132809, 2132786, 2132806], want []
 #   FAIL: no group, SIGINT: one line on stderr says it was interrupted:  [the runner did not exit within 30 s of the signal]
-for group in (True, False):
-    for sig, name in ((signal.SIGTERM, "SIGTERM"), (signal.SIGINT, "SIGINT")):
-        name = name if group else "no group, " + name
-        pids, before, rc, out, err, left = killed_runner(sig, group=group)
-        eq("%s: the runner's children are alive while it runs (the search finds them)" % name, len(before), 4)
-        eq("%s: the runner exits with 128 + the signal" % name, rc, 128 + int(sig))
-        eq("%s: no test file, no sleep it started is left running" % name, left, [])
-        ok("%s: one line on stderr says it was interrupted" % name, "interrupted" in err and len(err.strip().splitlines()) == 1, err)
+if POSIX:
+    for group in (True, False):
+        for sig, name in ((signal.SIGTERM, "SIGTERM"), (signal.SIGINT, "SIGINT")):
+            name = name if group else "no group, " + name
+            pids, before, rc, out, err, left = killed_runner(sig, group=group)
+            eq("%s: the runner's children are alive while it runs (the search finds them)" % name, len(before), 4)
+            eq("%s: the runner exits with 128 + the signal" % name, rc, 128 + int(sig))
+            eq("%s: no test file, no sleep it started is left running" % name, left, [])
+            ok("%s: one line on stderr says it was interrupted" % name, "interrupted" in err and len(err.strip().splitlines()) == 1, err)
+else:
+    NOT_RUN.append("the runner killed by SIGTERM or SIGINT ends its children: a Windows child gets neither (tests/test_testgroup_portable.py ends a test's tree there)")
 
 # Usage errors: exit 2, no traceback, nothing run, the flag named.
 for label, args in (("--jobs 0", ("--jobs", "0")), ("--jobs -1", ("--jobs", "-1")), ("--jobs abc", ("--jobs", "abc")),
@@ -508,6 +545,9 @@ for jobs in ((), ("--jobs", "4")):
 #   FAIL: no group, a silent file killed by SIGKILL: the FAIL line says the signal: ... (the file printed nothing)
 for label, body, said in (("killed by SIGKILL", "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n", "killed by SIGKILL"),
                           ("exit 3", "raise SystemExit(3)\n", "exit code 3")):
+    if not POSIX and "SIGKILL" in body:
+        NOT_RUN.append("no group, a silent file, %s: Windows has no SIGKILL" % label)
+        continue
     repo = toy({}, top={"test_silent.py": body})
     r = forge(repo, "--jobs", "1")
     ok("no group, a silent file, %s: the FAIL line says how it ended" % label, "(the file printed nothing; %s)" % said in r.stdout, r.stdout)
@@ -612,14 +652,17 @@ def interrupted(jobs):
                 pipe.close()
 
 
-rc1, started1, err1 = interrupted("1")
-rc2, started2, err2 = interrupted("2")
-eq("--jobs 1, SIGINT: the file that was running is the only one that started", len(started1), 1)
-eq("--jobs 2, SIGINT: only the 2 files that were running ever started", len(started2), 2)
-eq("--jobs 2, SIGINT: the exit code is the one of an interrupted --jobs 1 run", rc2, rc1)
-ok("--jobs 1, SIGINT: it was an interruption (non-zero exit)", rc1 != 0, repr((rc1, err1[-200:])))
-ok("--jobs 2, SIGINT: the interruption is named on stderr as with --jobs 1", ("KeyboardInterrupt" in err2) == ("KeyboardInterrupt" in err1),
-   err2[-300:])
+if POSIX:
+    rc1, started1, err1 = interrupted("1")
+    rc2, started2, err2 = interrupted("2")
+    eq("--jobs 1, SIGINT: the file that was running is the only one that started", len(started1), 1)
+    eq("--jobs 2, SIGINT: only the 2 files that were running ever started", len(started2), 2)
+    eq("--jobs 2, SIGINT: the exit code is the one of an interrupted --jobs 1 run", rc2, rc1)
+    ok("--jobs 1, SIGINT: it was an interruption (non-zero exit)", rc1 != 0, repr((rc1, err1[-200:])))
+    ok("--jobs 2, SIGINT: the interruption is named on stderr as with --jobs 1", ("KeyboardInterrupt" in err2) == ("KeyboardInterrupt" in err1),
+       err2[-300:])
+else:
+    NOT_RUN.append('--jobs N and SIGINT to the runner: a Windows child gets no SIGINT (send_signal there is TerminateProcess)')
 
 # ---- a failed run ends with the names of the failed files; a test's temp dir is never inside a checkout -------------------------
 # Written first and run on master (a worktree of origin/master with this file copied in; the first FAILs it printed). An fwx fixer spent
@@ -660,9 +703,9 @@ for label, args, _, name in RUNS:
     r = forge(repo, *args, TMPDIR=inside, PROBE_OUT=out_file)
     eq("%s, TMPDIR inside a checkout: the test saw a temp dir outside it: exit code" % label, r.returncode, 0)
     seen = open(out_file).read() if os.path.isfile(out_file) else ""
-    ok("%s, TMPDIR inside a checkout: the test's TMPDIR was a fresh folder under /tmp" % label, seen.startswith("/tmp/") and seen != inside, seen)
+    ok("%s, TMPDIR inside a checkout: the test's TMPDIR was a fresh folder under %s" % (label, SYSTMP), seen.startswith(SYSTMP + os.sep) and seen != inside, seen)
     ok("%s, TMPDIR inside a checkout: the private temp dir is removed after the run" % label, bool(seen) and not os.path.exists(seen), seen)
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="forge-group-out-") as outside:  # a TMPDIR already outside any checkout is not touched
+    with tempfile.TemporaryDirectory(dir=SYSTMP, prefix="forge-group-out-") as outside:  # a TMPDIR already outside any checkout is not touched
         r = forge(repo, *args, TMPDIR=outside, PROBE_OUT=out_file)
         eq("%s, TMPDIR outside a checkout: exit code" % label, r.returncode, 0)
         eq("%s, TMPDIR outside a checkout: left as it was" % label, open(out_file).read(), outside)
@@ -728,6 +771,9 @@ for label, args, name in (("no group", ("--jobs", "1"), "test_%s.py"), ("no grou
              'print("DELIBERATE-KILL: x")\nif n == 0:\n    %s' % KILL, 0, 2, "killed by SIGKILL"),
             ("exit 77 (NOT RUN) mentioning rc=-9", 'print("NOT RUN: saw rc=-9"); sys.exit(77)', 0 if top else 77, 1, None),
             ("a passing file", "pass", 0, 1, None)):
+        if not POSIX and KILL in body:
+            NOT_RUN.append("%s, %s: Windows has no SIGKILL" % (label, tag))
+            continue
         log = os.path.join(HOME, "retry-%s.log" % re.sub(r"\W+", "-", label + tag))
         text = RETRY % {"log": log, "body": body}
         repo = toy({} if top else {name % "flaky": text}, top={name % "flaky": text} if top else None)
@@ -793,7 +839,10 @@ for label, args, name in (("forge test fwx", ("fwx", "--jobs", "2"), "tests/test
     log = open(calls).read().splitlines() if os.path.exists(calls) else []
     under = [f for f in files if any(l.startswith("nice -n 19 ") and l.endswith(" " + f) for l in log)
              and any(l.startswith("ionice -c3 ") and l.endswith(" " + f) for l in log)]
-    eq("%s: every test file runs under ionice and nice 19: files under both" % label, sorted(under), sorted(files))
+    if POSIX:
+        eq("%s: every test file runs under ionice and nice 19: files under both" % label, sorted(under), sorted(files))
+    else:
+        NOT_RUN.append("%s: every test file runs under ionice and nice 19: Windows lowers no priority (testgroup.low_argv)" % label)
     eq("%s: the shims did not change the result: exit code" % label, r.returncode, 0)
 
 # A failing file's output keeps the order it was printed in: stdout is block-buffered into a pipe, so without `python -u` the traceback
@@ -816,36 +865,41 @@ ok("forge/cli.py starts no test process of its own: the one runner is forge/test
 # Seen red before excluding STOP signals from killed() and passing a stopping event to run_one:
 #   FAIL: no group, --jobs 2, SIGINT: interrupted file is NOT retried (runs once): got 2, want 1
 #   FAIL: no group, --jobs 2, SIGINT: runner exits promptly (4.01s): took 4.01s
-sigint_log = os.path.join(HOME, "retry-sigint.log")
-sigint_ready = os.path.join(HOME, "retry-sigint.ready")
-sigint_body = ('import os, time\n'
-               'open(%r, "a").write("run\\n")\n'
-               'open(%r, "w").write("1")\n'
-               'time.sleep(4)\n' % (sigint_log, sigint_ready))
-repo = toy({}, top={"test_slow.py": sigint_body})
-env = dict(os.environ, HOME=HOME)
-p = subprocess.Popen([sys.executable, os.path.join(repo, "bin", "forge"), "test", "--jobs", "2"],
-                     cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-deadline = time.monotonic() + 10
-while time.monotonic() < deadline and not os.path.exists(sigint_ready):
-    time.sleep(0.05)
-t0 = time.monotonic()
-os.killpg(p.pid, signal.SIGINT)
-try:
-    p.wait(timeout=4)
-except subprocess.TimeoutExpired:
-    sandbox.deliberate_kill("test_test_group")
-    os.killpg(p.pid, signal.SIGKILL)
-    p.wait()
-dt = time.monotonic() - t0
-sigint_runs = len(open(sigint_log).read().splitlines()) if os.path.exists(sigint_log) else 0
-eq("no group, --jobs 2, SIGINT: interrupted file is NOT retried (runs once)", sigint_runs, 1)
-ok("no group, --jobs 2, SIGINT: runner exits promptly (%.2fs)" % dt, dt < 2.0, "took %.2fs" % dt)
+if POSIX:
+    sigint_log = os.path.join(HOME, "retry-sigint.log")
+    sigint_ready = os.path.join(HOME, "retry-sigint.ready")
+    sigint_body = ('import os, time\n'
+                   'open(%r, "a").write("run\\n")\n'
+                   'open(%r, "w").write("1")\n'
+                   'time.sleep(4)\n' % (sigint_log, sigint_ready))
+    repo = toy({}, top={"test_slow.py": sigint_body})
+    env = dict(os.environ, HOME=HOME)
+    p = subprocess.Popen([sys.executable, os.path.join(repo, "bin", "forge"), "test", "--jobs", "2"],
+                         cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not os.path.exists(sigint_ready):
+        time.sleep(0.05)
+    t0 = time.monotonic()
+    os.killpg(p.pid, signal.SIGINT)
+    try:
+        p.wait(timeout=4)
+    except subprocess.TimeoutExpired:
+        sandbox.deliberate_kill("test_test_group")
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+    dt = time.monotonic() - t0
+    sigint_runs = len(open(sigint_log).read().splitlines()) if os.path.exists(sigint_log) else 0
+    eq("no group, --jobs 2, SIGINT: interrupted file is NOT retried (runs once)", sigint_runs, 1)
+    ok("no group, --jobs 2, SIGINT: runner exits promptly (%.2fs)" % dt, dt < 2.0, "took %.2fs" % dt)
+else:
+    NOT_RUN.append('no group, --jobs 2, SIGINT to the process group: Windows has no process-group signal (os.killpg)')
 
 sandbox.cleanup(bool(fails))
 if checks == 0:
     fails.append("FAIL: no check ran")
 for line in fails:
     print(line)
+for why in NOT_RUN:
+    print("NOT RUN, NOT ARMED on this system:", why)
 print("%d checks" % checks)
 sys.exit(1 if fails else 0)
