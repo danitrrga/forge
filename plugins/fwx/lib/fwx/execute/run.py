@@ -60,7 +60,7 @@ import threading
 import time
 
 from fwx import config, state as audit, sysutil
-from fwx.core import stages
+from fwx.core import stages, tags
 from fwx.execute import cleanup, orca
 from fwx.execute.base import WaveError, out
 from fwx.util import env_seconds
@@ -236,6 +236,7 @@ class Run:
         self.cap = args["cap"]
         self.head = args["base"]
         self.seq, self.counts = 0, {}
+        self.council_owed = False  # the parcel of the pass in hand is high or critical
         self.poll_s, self.idle_s = env_seconds("FWX_RUN_POLL_S", 5.0), env_seconds("FWX_RUN_IDLE_S", 60.0)
         self.limit_override = env_seconds("FWX_RUN_LIMIT_S", 0.0)
 
@@ -467,7 +468,7 @@ class Run:
         self.save()
         orca.prepare_worker(self.main, worktree, job.role, self.run, job.unit)
         rec = {"unit": job.unit, "role": job.role, "worktree": os.path.realpath(worktree), "dispatch": None, "state": None, "released": False,
-               "line": None, "started": time.time(), "idle_since": None}
+               "line": None, "started": time.time(), "idle_since": None, "agent": None, "model": None}
         title = "%s %s (%s%s)" % (os.path.basename(self.part), job.unit, job.role, ", #%d" % k if k > 1 else "")
         agent, model = self.seat(job)
         try:
@@ -480,6 +481,7 @@ class Run:
             agent, model = self.seat(job)
             rec["dispatch"] = orca.start(self.orca_run, spec, model, worktree, self.st["terminal"], title=title, agent=agent)
         rec["started"] = time.time()
+        rec["agent"], rec["model"] = agent, model  # what was started: the closing record names the model from here, never from the configuration
         self.st["workers"][key] = rec
         self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
@@ -689,7 +691,11 @@ class Run:
                   "review-verifier": self.args["models"]["review_verifier"], "council": self.args["models"].get("council") or self.args["models"]["reviewer"]}
         jobs = []
         for x in items:
-            job = Job(x["unit"], x["role"], models[x.get("seat") or x["role"]], x["brief"], self.head, None, seat=x.get("seat"))
+            seat = x.get("seat") or x["role"]
+            model = models[seat]
+            if self.council_owed and seat in ("reviewer", "council", "security-reviewer") and model == "haiku":
+                model = "opus"  # a Haiku seat never counts toward a council (core.record): the parcel owes one, so the seat is raised
+            job = Job(x["unit"], x["role"], model, x["brief"], self.head, None, seat=x.get("seat"))
             job.note = x.get("note") or ""
 
             def on_line(line, job=job):
@@ -706,6 +712,7 @@ class Run:
         rc, r = self.wave("review", "--part-dir", self.part, "--from", frm, "--to", self.head, *(["--security"] if self.args["security"]["needed"] else []))
         if rc != 0:
             raise Stop("failed", "wave review exited %d: %s" % (rc, r))
+        self.council_owed = tags.rank((r.get("parcel") or {}).get("severity") or "low") >= tags.rank("high")
         if not r["reviewers"]:  # the parcel owes no review (low): nothing is launched
             self.note("review: %s" % r.get("why"))
             return None

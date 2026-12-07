@@ -423,7 +423,7 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
                 break
         rep, rejected = found if found else (None, None)
         if rep is None:
-            misses.append({"role": x["role"], "unit": x["unit"], "brief": x["brief"], "rejected": rejected, "note": ""})
+            misses.append({"role": x["role"], "unit": x["unit"], "brief": x["brief"], "rejected": rejected, "note": "", "seat": x.get("seat")})
         else:
             reports[x["unit"]] = rep
     if misses:

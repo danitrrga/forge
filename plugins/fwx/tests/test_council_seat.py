@@ -91,7 +91,20 @@ def case_prepare(R, S):
     S.eq("prepare, control: a reviewer that already differs from the executor is left alone", (m.get("fixer"), m.get("reviewer")), ("opus", "sonnet"))
     same_opus = {"models": {r: {z: "opus" for z in config.SIZES} for r in ("executor", "reviewer")}}
     m = ok_args(S, "prepare, opus author", wp.Scene(config=same_opus).prepare(R)).get("models") or {}
-    S.eq("prepare, an Opus author keeps its Opus reviewer (there is no stronger Claude model to move up to)", m.get("reviewer"), "opus")
+    S.eq("prepare, an Opus author gets a Sonnet reviewer: a record's reviewer is never the author's model (council fix O6)", m.get("reviewer"), "sonnet")
+    mixed = {"models": {"executor": {"small": "sonnet", "normal": "opus", "big": "opus"}, "reviewer": {z: "opus" for z in config.SIZES}}}
+    sc = wp.Scene(config=mixed, tasks=[wp.task("T1", 1, ["src/a.py"], size="small"), wp.task("T2", 2, ["src/b.py"], size="big")])
+    m = ok_args(S, "prepare, tasks of two sizes", sc.prepare(R)).get("models") or {}
+    S.eq("prepare, tasks of two sizes: the reviewer differs from the executor of each task's own size (opus is T2's, so sonnet is not T1's either: none is free, opus stays)",
+         (m.get("executor"), m.get("reviewer")), ({"T1": "sonnet", "T2": "opus"}, "opus"))
+    one = {"models": {"executor": {"small": "sonnet", "normal": "sonnet", "big": "opus"}, "reviewer": {z: "sonnet" for z in config.SIZES}}}
+    sc = wp.Scene(config=one, size="normal", tasks=[wp.task("T1", 1, ["src/a.py"], size="small"), wp.task("T2", 2, ["src/b.py"], size="big")])
+    m = ok_args(S, "prepare, a task of another size", sc.prepare(R)).get("models") or {}
+    S.eq("prepare, a task of another size: a Sonnet reviewer beside a Sonnet task (plan size normal) and an Opus task has no free model: the configured one stays", m.get("reviewer"), "sonnet")
+    third = {"models": {"executor": {"small": "sonnet", "normal": "haiku", "big": "haiku"}, "reviewer": {z: "sonnet" for z in config.SIZES}}}
+    sc = wp.Scene(config=third, size="normal", tasks=[wp.task("T1", 1, ["src/a.py"], size="small"), wp.task("T2", 2, ["src/b.py"], size="big")])
+    m = ok_args(S, "prepare, a small task is Sonnet", sc.prepare(R)).get("models") or {}
+    S.eq("prepare, a Sonnet task of a small size and a Sonnet reviewer by the plan's size: the reviewer is moved to Opus (O6)", m.get("reviewer"), "opus")
     ok = {"agents": {"reviewer": "antigravity"}, "models": {"reviewer": {z: "gemini-4-neon" for z in config.SIZES}}}
     m = ok_args(S, "prepare, a reviewer on another agent", wp.Scene(config=ok).prepare(R)).get("models") or {}
     S.eq("prepare, control: a reviewer on another agent is left alone", m.get("reviewer"), "gemini-4-neon")
@@ -138,7 +151,71 @@ def case_run(S):
             wr._cleanup_world(w)
 
 
+def set_models(w, models=None, agents=None):
+    p = os.path.join(w.scene.repo, ".claude", "fwx.json")
+    cfg = json.load(open(p))
+    cfg.setdefault("models", {}).update(models or {})
+    cfg.setdefault("agents", {}).update(agents or {})
+    json.dump(cfg, open(p, "w"))
+
+
+def case_seat_record(S):
+    """What was started is what the record says (council fix O1, O4, O5). Seen red on 53df866:
+      FAIL: a relaunched council seat starts on antigravity again -> got [('antigravity', 'gemini-4-neon'), ('claude', 'opus')]
+      FAIL: a Haiku reviewer is raised on a critical parcel -> got 'haiku'
+      FAIL: a council configured on Claude: the record carries `fallback` -> got None"""
+    import test_wave_run as wr
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx.execute import close
+    crit = [wp.task("T1", 1, ["hooks/a.py"])]
+    behave = {"files": {"T1": {"hooks/a.py": "x\n"}}}
+
+    def rec_of(w, run):
+        head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
+        return close.record_of_run(w.cwd, w.state(run), head, {"severity": "critical"})
+    w = wr.world(tasks=crit, behave=dict(behave, units={"r1-council": ["garbled", "ok"]}))
+    try:
+        m = wr.line_of(w.run(root=ROOT))
+        S.ok("relaunch: the run is done", bool(m) and m.group(2) == "done", "")
+        got = [(x["agent"], x["model"]) for x in w.starts() if x["unit"] == "r1-council"]
+        S.eq("a relaunched council seat starts on antigravity again", got, [("antigravity", "gemini-4-neon")] * 2)
+        rec = rec_of(w, m.group(1)) if m else {"reviewers": []}
+        S.eq("relaunch: the record's models are the ones started", sorted(r["model"] for r in rec["reviewers"]), sorted(["opus", "gemini-4-neon", "opus"]))
+        S.ok("relaunch: no fallback is claimed", "fallback" not in rec, str(rec.get("fallback")))
+    finally:
+        wr._cleanup_world(w)
+    for label, kw, want in (("critical", dict(tasks=crit, behave=behave), "opus"), ("medium", dict(tasks=[wp.task("T1", 1, ["src/a.py"])]), "haiku")):
+        w = wr.world(**kw)
+        try:
+            set_models(w, {"reviewer": {z: "haiku" for z in config.SIZES}})
+            r = w.run(root=ROOT)
+            by = {x["unit"]: x for x in w.starts()}
+            S.eq("a Haiku reviewer is raised on a %s parcel only when it owes a council" % label if label == "critical" else "a Haiku reviewer is left alone on a medium parcel (control)",
+                 (by.get("r1") or {}).get("model"), want if label != "critical" else "opus")
+        finally:
+            wr._cleanup_world(w)
+    w = wr.world(tasks=crit, behave=behave)
+    try:
+        set_models(w, {"council": {z: "sonnet" for z in config.SIZES}}, {"council": "claude"})
+        m = wr.line_of(w.run(root=ROOT))
+        rec = rec_of(w, m.group(1)) if m else {}
+        S.ok("a council configured on Claude: the record carries `fallback` saying so", "council" in str(rec.get("fallback")), str(rec.get("fallback")))
+        S.eq("a council configured on Claude: Opus beside Sonnet", sorted(r["model"] for r in rec.get("reviewers", [])), ["opus", "opus", "sonnet"])
+    finally:
+        wr._cleanup_world(w)
+    w = wr.world(tasks=crit, behave=behave)
+    try:
+        refusing_orca(w)
+        m = wr.line_of(w.run(root=ROOT))
+        rec = rec_of(w, m.group(1)) if m else {}
+        S.ok("a council that fell back: the record carries `fallback` with the reason", "antigravity" in str(rec.get("fallback")), str(rec.get("fallback")))
+        S.ok("a council that fell back: the council's model is the one started", "sonnet" in [r["model"] for r in rec.get("reviewers", [])], str(rec.get("reviewers")))
+    finally:
+        wr._cleanup_world(w)
+
+
 if __name__ == "__main__":
+    case_seat_record(s)
     case_config(s)
     case_prepare(runner(ROOT), s)
     case_run(s)

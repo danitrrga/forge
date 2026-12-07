@@ -83,11 +83,30 @@ def _steps(top, run):
     return found
 
 
+def _concluded(steps, i):
+    """Whether a `findings` step after index `i` reached an end (`done` or `fix`): a pass that was asked for and never concluded is no re-check."""
+    return any(r.get("step") == "findings" and (r.get("result") or {}).get("next") in ("done", "fix") for r in steps[i + 1:])
+
+
+def _landed(steps, at, ident):
+    """Whether the fix of finding `ident` (routed by the `findings` step at index `at`) landed: a later final merge that was ok and named it, and a review pass after
+    that merge whose findings were concluded."""
+    for j in range(at + 1, len(steps)):
+        r = steps[j]
+        if r.get("step") == "integrate" and (r.get("args") or {}).get("final") and (r.get("result") or {}).get("ok") is True \
+                and ident in ((r.get("args") or {}).get("findings") or []):
+            nxt = [k for k in range(j + 1, len(steps)) if steps[k].get("step") == "review"]
+            return bool(nxt) and _concluded(steps, nxt[0])
+    return False
+
+
 def record_of_run(top, st, head, parcel):
     """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-council` and `rN-sec`:
-    each seat's LAST worker is the reviewer (its dispatch is the session), the model is the run's (the council's fallback model when Orca could not start
-    it), `looked_at` is everything the seat reported reading over the run, and the findings are the rows of every pass (the last row of an id wins; a
-    fixed blocker is re-checked at the head when a pass came after it)."""
+    each seat's LAST worker is the reviewer (its dispatch is the session) and the model is the one that worker was STARTED with (the run's record of the start, so a
+    relaunched or fallen-back seat is named as it ran; an older run without it, the configuration's), `looked_at` is everything the seat reported reading over
+    the run, and the findings are the rows of every pass (the last row of an id wins). A finding routed `fix` is `fixed:` only when its fix landed and a later pass
+    concluded (a fixed blocker is then re-checked at the head); otherwise it is `not fixed:` and a blocker stays open. When the council runs on Claude, by the
+    run's fallback or by configuration, `fallback` says so (core.record: Opus and Sonnet then stand for the two families)."""
     steps = _steps(top, st["run"])
     reviews = [r for r in steps if r.get("step") == "review"]
     if not reviews:
@@ -104,44 +123,52 @@ def record_of_run(top, st, head, parcel):
         if r.get("step") == "findings":
             for unit, files in ((r.get("result") or {}).get("looked_at") or {}).items():
                 looked.setdefault(unit, set()).update(files)
-    revs = []
+    revs, council_on_claude = [], None
     for suffix, seat in SEATS.items():
         mine = workers.get(suffix)
         if not mine:
             continue
         units = {w["unit"] for w in mine}
-        model = (fall or {}).get("model") if seat == "council" and fall else models["security_reviewer" if seat == "security-reviewer" else seat]
-        revs.append({"model": model, "session": mine[-1].get("dispatch") or "%s/%s" % (st["run"], mine[-1]["unit"]),
+        last = mine[-1]
+        model = last.get("model") or ((fall or {}).get("model") if seat == "council" and fall else models["security_reviewer" if seat == "security-reviewer" else seat])
+        if seat == "council" and (last.get("agent") == "claude" or (not last.get("agent") and fall)):
+            council_on_claude = (fall or {}).get("why") or "the council seat runs on Claude (agents.council): Opus and Sonnet stand for the two model families"
+        revs.append({"model": model, "session": last.get("dispatch") or "%s/%s" % (st["run"], last["unit"]),
                      "lens": "security" if seat == "security-reviewer" else "general",
                      "looked_at": sorted(set().union(*(looked.get(u, set()) for u in units)))})
-    rows, last_findings = {}, -1
+    rows = {}
     for i, r in enumerate(steps):
         if r.get("step") == "findings":
             for row in (r.get("result") or {}).get("record") or []:
                 rows[row["id"]] = dict(row, at=i)
-            last_findings = i
-    last_review = max(i for i, r in enumerate(steps) if r.get("step") == "review")
     findings = []
     for row in rows.values():
         at = row.pop("at")
-        if row["severity"] == "blocker" and row["disposition"] == "fix" and last_review > at:
-            row["rechecked_at"] = head
+        if row["disposition"] == "fix":
+            if _landed(steps, at, row["id"]):
+                if row["severity"] == "blocker":
+                    row["rechecked_at"] = head
+            else:
+                row["why"] = row["why"].replace("fixed:", "not fixed:", 1) if row["why"].startswith("fixed:") else row["why"]
         findings.append(row)
     rec = {"version": 1, "head": head, "severity": parcel["severity"],
            "author": {"model": models["fixer"], "session": "run:%s" % st["run"]}, "reviewers": revs, "findings": findings}
-    if fall:
-        rec["fallback"] = fall["why"]
+    if council_on_claude:
+        rec["fallback"] = council_on_claude
     return rec
 
 
 def _reuse(top, part, base, head, parcel, files):
-    """A record from a run of this single part whose last review covers `head`, when it passes the gate's rules: (record, run id), else None."""
+    """A record from a run of this single part that ended `done`, whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's
+    rules: (record, run id), else None. A run that failed or stopped is never reused: its findings were not all fixed."""
     for st in reversed(run_mod.all_states(top)):
         args = st.get("args") or {}
-        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(part) or args.get("from") == "close":
+        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(part) or args.get("from") == "close" or st.get("state") != "done":
             continue
-        reviews = [r for r in _steps(top, st["run"]) if r.get("step") == "review"]
-        if not reviews or reviews[-1].get("result", {}).get("to") != head:
+        steps = _steps(top, st["run"])
+        reviews = [r for r in steps if r.get("step") == "review"]
+        done = [r for r in steps if r.get("step") == "findings"]
+        if not reviews or reviews[-1].get("result", {}).get("to") != head or not done or (done[-1].get("result") or {}).get("next") != "done":
             continue
         rec = record_of_run(top, st, head, parcel)
         if rec and not record.record_problems(rec, parcel["severity"], head, files):
@@ -149,7 +176,7 @@ def _reuse(top, part, base, head, parcel, files):
     return None
 
 
-def _fresh(top, cfg, phase, data, base, head, say):
+def _fresh(top, cfg, phase, data, tasks, base, head, say):
     """The closing review: a run of its own, driven to its end. (status, line, state of the run)."""
     paths = state.phase_paths(phase)
     branch = out(top, "symbolic-ref", "--short", "-q", "HEAD")
@@ -167,8 +194,8 @@ def _fresh(top, cfg, phase, data, base, head, say):
         "checkout": top, "branch": branch, "base": base, "isolation": "native",
         "paths": {"context": str(paths["context"]), "plan": str(paths["plan"]), "postmortem": str(paths["postmortem"]), "config": os.path.join(config.main_checkout(top), config.FILE)},
         "models": {"runner": prepare._model(cfg, "runner", "small"), "executor": {}, "fixer": prepare._model(cfg, "executor", size),
-                   "reviewer": prepare._apart(cfg, "reviewer", size), "council": prepare._model(cfg, "council", size),
-                   "review_verifier": prepare._model(cfg, "review-verifier", "small"), "security_reviewer": prepare._apart(cfg, "security-reviewer", size)},
+                   "reviewer": prepare._apart(cfg, "reviewer", size, tasks), "council": prepare._model(cfg, "council", size),
+                   "review_verifier": prepare._model(cfg, "review-verifier", "small"), "security_reviewer": prepare._apart(cfg, "security-reviewer", size, tasks)},
         "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "council", "review-verifier", "security-reviewer")},
         "waves": [], "done": [], "plan_failures": [], "security": {"needed": bool(asked), "why": " and ".join(asked) or "not asked for"},
         "criteria": data["criteria"], "fix": None, "revert": [], "from": "close", "control_findings": [],
@@ -210,7 +237,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         if got:
             rec, how = got[0], "reused the review of run %s (it covered %s with no second pass)" % (got[1], head[:8])
         else:
-            status, line, st = _fresh(top, cfg, phase, data, base, head, say)
+            status, line, st = _fresh(top, cfg, phase, data, tasks, base, head, say)
             if status != "done" or not st:
                 emit("closing review: %s" % line)
                 return 3 if status == "needs-owner" else 1
@@ -242,8 +269,8 @@ def close(cwd, phase_dir, pr, issue, say, emit):
     if rec is not None:
         rc, text = _fwx(top, "tags", "record", "--post", "--pr", str(pr), *common, os.path.join(phase, RECORD_FILE))
         emit("post: " + (text.splitlines() or [""])[-1])
-        code = code or (1 if rc == 1 else 0)
+        code = code or (1 if rc else 0)  # any failure, `NOT RUN, NOT ARMED` (exit 2) included: a close that did not post is not done
     rc, text = _fwx(top, "tags", "label", "--pr", str(pr), *common, *(["--issue", issue] if issue else []))
     for x in text.splitlines():
         emit("labels: " + x)
-    return code or (1 if rc == 1 else 0)
+    return code or (1 if rc else 0)

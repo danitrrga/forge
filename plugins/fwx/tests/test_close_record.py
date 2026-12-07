@@ -152,6 +152,61 @@ def case_reuse(wr):
             wr._cleanup_world(w)
 
 
+FINDING = {"id": "F1", "file": "src/a.py", "line": 1, "claim": "a.py drops the last row", "evidence": "line 1", "severity": "medium"}
+
+
+def case_reuse_failed(wr):
+    """A run that failed is never reused, and a finding is `fixed` only when its fix landed and a later pass concluded (council fix O2). Seen red on 53df866:
+      FAIL: reuse, a failed run (its fixer never returned): exit: got 0, want 3
+      FAIL: reuse, a failed run: the record claims no fix that never landed -> a close that exited 0 wrote `fixed: a.py drops the last row`"""
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "ok", "findings": [FINDING]}, "fix-1": ["failed-report"]}})
+    lookers(w)
+    try:
+        r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
+        m = wr.line_of(r)
+        s.ok("reuse, a failed run: the run failed", bool(m) and m.group(2) == "failed", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+        before = len(w.starts())
+        r = close(w, looked=("src/a.py",))
+        s.eq("reuse, a failed run (its fixer never returned): exit (the closing review found it still to fix)", r.returncode, 3)
+        s.ok("reuse, a failed run: no review of it is reused", not any("reused the review" in x for x in r.stdout.splitlines()), r.stdout)
+        s.ok("reuse, a failed run: a fresh closing review ran", len(w.starts()) > before, "")
+        p = os.path.join(w.part, "close-record.json")
+        s.ok("reuse, a failed run: the record claims no fix that never landed", not os.path.exists(p) or "fixed:" not in open(p).read(), open(p).read() if os.path.exists(p) else "")
+    finally:
+        wr._cleanup_world(w)
+    # control: the fix landed and the next pass concluded: the record says fixed, and a fixed blocker is re-checked at the head
+    for sev, key in (("high", "rechecked_at"), ("medium", None)):
+        w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])],
+                     behave={"units": {"r1": {"mode": "ok", "findings": [dict(FINDING, severity=sev)]}, "fix-1": {"mode": "ok", "files": {"src/a.py": "fixed "}, "findings": ["r1-F1"]}}})
+        lookers(w)
+        try:
+            r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
+            m = wr.line_of(r)
+            s.ok("reuse, control (%s): the run is done" % sev, bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+            r = close(w, looked=("src/a.py",))
+            s.eq("reuse, control (%s): exit" % sev, r.returncode, 0)
+            p = os.path.join(w.part, "close-record.json")
+            rows = json.load(open(p))["findings"] if os.path.exists(p) else []
+            s.ok("reuse, control (%s): the finding is fixed, and re-checked at the head when a blocker" % sev,
+                 len(rows) == 1 and rows[0]["why"].startswith("fixed:") and (key is None or bool(rows[0].get(key))), str(rows))
+        finally:
+            wr._cleanup_world(w)
+
+
+def case_post_fails(wr):
+    """A post or a label call that fails makes the close fail (council fix O3). Seen red on 53df866: FAIL: a failing gh: exit: got 0, want 1"""
+    w = two_part(wr)
+    try:
+        helpers.git(w.cwd, "remote", "add", "origin", "https://" + "github" + ".com/o/r.git")
+        d = helpers.mkdtemp("fwx-gh-")
+        helpers.stub(os.path.join(d, "bin"), "gh", "import sys\nsys.stderr.write('HTTP 500')\nsys.exit(1)\n")
+        r = close(w, "--pr", "7", PATH=os.path.join(d, "bin") + os.pathsep + w.env()["PATH"])
+        s.eq("a failing gh: exit", r.returncode, 1)
+        s.ok("a failing gh: the lines say which step failed", "post: " in r.stdout and "labels: " in r.stdout and "HTTP 500" in r.stdout, r.stdout[-400:])
+    finally:
+        wr._cleanup_world(w)
+
+
 def case_low(wr):
     w = wr.world(tasks=[wp.task("T1", 1, ["README.md"])], behave={"files": {"T1": {"README.md": "x\n"}}})
     try:
@@ -202,4 +257,6 @@ if __name__ == "__main__":
     case_reuse(wr)
     case_low(wr)
     case_github(wr)
+    case_reuse_failed(wr)
+    case_post_fails(wr)
     s.done()
