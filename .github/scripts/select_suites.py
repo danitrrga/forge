@@ -51,6 +51,8 @@ ROWS = (
     # hash and tests/test_readme.py looks for (a copy of the tree without plugins/fwx fails exactly those two, measured). Every other test
     # builds a toy plugin (tests/test_test_group.py).
     ("plugins/fwx/docs/*", True, True, "an image of the README, pinned by the engine suite"),
+    # tests/test_review_gate.py and tests/test_tags_catalogue.py import fwx.core's tags, record, globs and trusted, so a change to the gate's rules runs both.
+    ("plugins/fwx/lib/fwx/core/*", True, True, "the gate's rules, imported by engine tests"),
     ("plugins/fwx/*", True, False, "the fwx plugin"),
     ("forge/*", False, True, "engine code the fwx suite does not read"),
     ("tests/*", False, True, "engine tests"),

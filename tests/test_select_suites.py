@@ -17,6 +17,8 @@ script and file (must find nothing) and on copies with one thing broken, each ca
   no output file written:              FAIL cli: README.md alone: output file: got '', want 'fwx=false\\nsuite=false\\n'
   a reader step removed from `engine`, or moved into `suite`:
                                        FAIL the `engine` job does not run the documentation reader(s) ['tests/test_readme.py']
+A fwx.core change selects the engine suite too (12.5 T3), seen failing first:
+                                       FAIL real classifier, a change to the gate's rules in fwx.core selects both: tests/test_review_gate.py and ...: fwx=True suite=False, want fwx=True suite=True
 Seen failing first, before the script existed: "FileNotFoundError ... select_suites.py"; before --no-renames was added, the rename case alone."""
 import importlib.util
 import os
@@ -44,6 +46,8 @@ CASES = [
      ["plugins/fwx/playbooks/principles.md"], True, False),
     ("the README's image under plugins/fwx/docs, pinned by the engine suite, selects both", "pull_request",
      ["plugins/fwx/docs/workflow-tree.svg"], True, True),
+    ("a change to the gate's rules in fwx.core selects both: tests/test_review_gate.py and tests/test_tags_catalogue.py import them",
+     "pull_request", ["plugins/fwx/lib/fwx/core/tags.py"], True, True),
     ("bin/forge, which the fwx suite starts, selects both", "pull_request", ["bin/forge"], True, True),
     ("forge/publish.py, whose lint the fwx suite runs on its own tree, selects both", "pull_request", ["forge/publish.py"], True, True),
     ("forge/testgroup.py, the fwx runner, selects both", "pull_request", ["forge/testgroup.py"], True, True),
