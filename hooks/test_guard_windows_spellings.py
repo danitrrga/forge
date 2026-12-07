@@ -141,7 +141,7 @@ if os.name != "nt":
 # Red before (probe recheck4.py on the merged head): `Grep path=<project>/.agents`, `Grep glob=".agents/*"` and `grep -r token .agents`
 # all exited 0; the two files themselves are named in forge/adapters/agy.py as holding resolved secrets.
 for cmd in ["grep -r token .agents", "cat .agents/mcp_config.json", "cat ~/.gemini/config/mcp_config.json", "grep -r t .agents/*",
-            "grep -r t ~/.gemini/config", "cat %s/.agents/mcp_config.json" % REPO.replace("\\", "/"), "head .agents/mcp_config.json.bak"]:
+            "grep -r t ~/.gemini/config", "grep -r token .codex", "grep -r t .codex/*", "cat %s/.agents/mcp_config.json" % REPO.replace("\\", "/"), "head .agents/mcp_config.json.bak"]:
     check(cmd, True, "(agy store)")
 for cmd in ["cat .agents/skills/x/SKILL.md", "ls .agents", "grep -r token .agents/skills", "cat .gemini/settings.json.example",
             "echo .agentsx"]:
@@ -149,6 +149,8 @@ for cmd in ["cat .agents/skills/x/SKILL.md", "ls .agents", "grep -r token .agent
 for tool, ti, block in [("Read", {"file_path": REPO + "/.agents/mcp_config.json"}, True),
                         ("Grep", {"pattern": "token", "path": REPO + "/.agents"}, True),
                         ("Grep", {"pattern": "token", "path": REPO, "glob": ".agents/*"}, True),
+                        ("Grep", {"pattern": "token", "path": REPO + "/.codex"}, True),
+                        ("Grep", {"pattern": "token", "path": REPO, "glob": ".codex/*"}, True),
                         ("Grep", {"pattern": "token", "path": os.path.expanduser("~/.gemini/config")}, True),
                         ("Read", {"file_path": os.path.expanduser("~/.gemini/config/mcp_config.json")}, True),
                         ("Read", {"file_path": REPO + "/.agents/skills/a/SKILL.md"}, False),

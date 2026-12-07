@@ -156,9 +156,10 @@ FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
 # credentials/, but a `secrets.yaml` or a `secrets.json.bak` beside it is the same kind of file.
 FORGE_CONFIG_SECRETS_PATH = r"/" + _FORGE_NAME + r"/config/secrets"
 FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
-# The folders that hold agy's MCP configs (the files are named above), and a glob over them (`.agents`, `.agents/*`, `.gemini/config/*`),
+# The folders that hold agy's and Codex's MCP configs (the files are named above; `.codex/` itself is protected for the file tools, but
+# not as the bare folder a Grep `path` names), and a glob over them (`.agents`, `.agents/*`, `.gemini/config/*`),
 # which a recursive search reads through. `.agents/skills` stays readable.
-AGY_STORES = r"/\.(?:agents|gemini/config)/?$|/\.(?:agents|gemini/config)/\*"
+AGY_STORES = r"/\.(?:agents|gemini/config|codex)/?$|/\.(?:agents|gemini/config|codex)/\*"
 # Paths the Read/Write/Edit tools may not touch. An env template is not protected: editing
 # it is how a new variable is added.
 PROTECTED_FILES = [
@@ -213,7 +214,7 @@ APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata|\$\{env:appda
 # ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
 HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
 # The same, as a word of a shell command: relative (`.agents`, `.agents/mcp_config.json`) or not.
-AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.agents/?$|(?:^|[\s/'\"=])\.agents/\*|\.gemini/config/?$|\.gemini/config/\*"
+AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.(?:agents|codex)/?$|(?:^|[\s/'\"=])\.(?:agents|codex)/\*|\.gemini/config/?$|\.gemini/config/\*"
 SECRET_FILES = [
     # OpenViking's client config and Hindsight's server/client configs carrying bearer tokens.
     r"ovcli\.conf", r"claude-code\.json", r"gate\.token", r"cp\.env", r"api\.env",
