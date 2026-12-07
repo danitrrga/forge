@@ -1462,11 +1462,14 @@ def _temp_prefixes():
     """The scratch folders whose paths are no config's, in each spelling a value may hold them: this machine's temp folder
     (tempfile.gettempdir(), real path), and, under a toy HOME (not the account's own, sysutil.real_home), that world: the folder of
     this checkout, which lib.may_write lets a toy HOME write (a test's world sits in the account's temp folder, which the child's
-    own TEMP, the world's tmp, does not name). Another user's Temp, or a Temp at another depth, is not one."""
+    own TEMP, the world's tmp, does not name), and only when that HOME lies inside it (HOME beside the checkout): a HOME overridden
+    elsewhere (`HOME=/x forge doctor`) does not exempt the checkout's parent. Another user's Temp, or a Temp at another depth, is not one."""
     dirs = {os.path.realpath(tempfile.gettempdir())}
     real_home = sysutil.real_home()
-    if real_home and sysutil.canonical(os.path.realpath(lib.HOME)) != sysutil.canonical(os.path.realpath(real_home)):
-        dirs.add(os.path.dirname(os.path.realpath(lib.ROOT)))
+    world = os.path.dirname(os.path.realpath(lib.ROOT))
+    if (real_home and sysutil.canonical(os.path.realpath(lib.HOME)) != sysutil.canonical(os.path.realpath(real_home))
+            and sysutil.is_inside(os.path.realpath(lib.HOME), world)):
+        dirs.add(world)
     return sorted({f for t in dirs for f in (t, t.replace("\\", "/"), t.replace("\\", "\\\\"))}, key=len, reverse=True)
 
 
