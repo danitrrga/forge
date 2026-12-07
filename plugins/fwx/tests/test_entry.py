@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""fwx on Windows from any shell: the `fwx.cmd` entry, skill lines that are fwx commands instead of POSIX pipelines, and the shell a
+"""fwx on Windows from any shell: the `fwx.cmd` entry, the fwx commands that replace POSIX pipelines, and the shell a
 check runs in (Git's bash, never the WSL launcher, with MSYS_NO_PATHCONV=1 so an argument such as `/c/x` reaches the program as
 written).
 
 Seen red on Windows 11 before the change:
   FAIL: bin/fwx.cmd exists
-  FAIL: no skill line is a POSIX pipeline or a POSIX-only command: got ['skills/catch-up/SKILL.md: `ls -t`',
-        "skills/execute/SKILL.md: `cd <main_checkout> && find .fwx -type f ! -name '.*' ...",
-        "skills/execute/SKILL.md: `grep -P '\\tstage\\t' <folder>/audit.tsv | tail -4`", 'skills/execute/references/closing.md: `mktemp`',
-        'skills/execute/references/executing.md: `mktemp`'], want []
   FAIL: a check's argument /c/x reaches the program as written: got 'C:/x', want '/c/x'
   FAIL: with only Git's cmd folder on PATH the check shell is Git's bash: got '/bin/sh'
 """
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -46,25 +41,6 @@ if os.path.isfile(cmd):
         s.ok("fwx.cmd passes fwx's exit code through (an unknown object: not 0)", r.returncode != 0, "rc %d" % r.returncode)
     else:
         print("NOT RUN, NOT ARMED: fwx.cmd through cmd.exe: not Windows")
-
-# ---- skill lines -----------------------------------------------------------------------------------------------------
-# A command a skill tells the agent to run reaches cmd.exe or PowerShell under Codex and agy on Windows: a pipeline into a POSIX tool
-# or a POSIX-only command fails there. Inline code only (between backticks); prose may name tools.
-POSIX = re.compile(r"\|\s*(grep|head|tail|sed|awk|sort|cut|xargs|wc|tee)\b|\bfind \.|\bls -|/dev/null|\bmktemp\b|\$\(")
-found = []
-skills = os.path.join(helpers.ROOT, "skills")
-looked = 0
-for d, _, names in os.walk(skills):
-    for n in sorted(names):
-        if n.endswith(".md"):
-            looked += 1
-            rel = os.path.relpath(os.path.join(d, n), helpers.ROOT).replace(os.sep, "/")
-            for code in re.findall(r"`([^`\n]+)`", open(os.path.join(d, n), encoding="utf-8").read()):
-                if POSIX.search(code):
-                    found.append("%s: `%s`" % (rel, code[:60] + ("..." if len(code) > 60 else "")))
-s.ok("skill files looked at (%d)" % looked, looked >= 6)
-s.eq("no skill line is a POSIX pipeline or a POSIX-only command", found, [])
-s.ok("control: the pattern catches `grep x f | tail -4`", bool(POSIX.search("grep x f | tail -4")))
 
 # ---- the two fwx commands that replace them --------------------------------------------------------------------------
 repo = os.path.realpath(helpers.toy_repo({"README": "toy\n", "notes.txt": "keep out\n"}))

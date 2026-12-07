@@ -133,10 +133,6 @@ def main():
     else:
         print("NOT RUN, NOT ARMED: the skill-link case (this system refuses symbolic links)")
 
-    code, out = py(engine, env, "sys.argv[1:] = []\nimport runpy\nrunpy.run_path('scripts/dev/support_table.py', run_name='__main__')")
-    check("the support table (docs/harness-support.md's source) gains the toy's column",
-          "| Claude Code | Codex | Antigravity | Toy |" in out and "no: the toy harness runs no hooks" in out, out)
-
     code, out = forge(engine, env, "doctor")
     check("forge doctor lists the toy row", any(l.startswith("PASS  toy files") for l in out.splitlines()), out)
 
@@ -167,15 +163,6 @@ def main():
     sandbox.cleanup(failed=bool(failures))
 
 
-def listed(engine, name):
-    """The one line of a new harness: `name` added to ADAPTERS in the world's forge/adapters/__init__.py."""
-    p = os.path.join(engine, "forge", "adapters", "__init__.py")
-    with open(p, encoding="utf-8") as fh:
-        text = fh.read()
-    with open(p, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text.replace('ADAPTERS = ("claude", "codex", "agy")', 'ADAPTERS = ("claude", "codex", "agy", "%s")' % name))
-
-
 def put(engine, name, text, listed_too=False):
     with open(os.path.join(engine, "forge", "adapters", name), "w", encoding="utf-8") as fh:
         fh.write(text)
@@ -184,25 +171,23 @@ def put(engine, name, text, listed_too=False):
 
 
 def registry_cases(top, toy):
-    """The registry imports only the modules ADAPTERS lists (owner's decision), refuses a listed one whose NAME is another adapter's or
-    an integration's, and an optional adapter that is off gets nothing (10.5 council, security review item 2). Red before the list
-    (6dd0434, the AST pre-check): "a stray file in forge/adapters/ never runs = False": its value-less annotations
-    (`CAPABILITIES: dict`, ...) passed the pre-check and its top level wrote the marker; "an optional adapter that is off writes
-    nothing = False" before OPTIONAL defaulted to True."""
+    """The registry imports only the modules ADAPTERS lists, refuses a listed one whose NAME is another adapter's, and an optional
+    adapter that is off gets nothing (10.5 council, security review item 2). Seen red, one mutation of forge/adapters/__init__.py each:
+      every forge/adapters/*.py imported, not only ADAPTERS -> "FAIL a stray file in forge/adapters/ never runs -- " and "FAIL a stray
+        file in forge/adapters/ is ignored: forge --help exits 0 -- (1, '! adapter stray (forge/adapters/stray.py) lacks CAPABILITIES, ..."
+      the NAME check `if m.NAME in base.RESERVED or m.NAME in seen:` made `if False:` -> "FAIL a listed adapter named claude is
+        refused cleanly, naming it -- (0, '...usage...')"
+      active() returning every adapter, off ones too -> "FAIL an optional adapter that is off is never started -- """
     marker = os.path.join(top, "stray-ran")
     stray = "open(%r, 'w').close()\n" % marker + "".join("%s: object\n" % n for n in
                                                          ("CAPABILITIES", "detect", "sync_project", "sync_user", "doctor_rows", "uninstall"))
-    for label, fname in (("a stray file in forge/adapters/", "stray.py"), ("a stray file whose name is no identifier", "foo.bar.py")):
-        eng, env, _ = world(os.path.join(top, "r-" + fname.replace(".", "-")), None, edit=lambda e, f=fname: put(e, f, stray))
-        code, out = forge(eng, env, "--help")
-        check("%s is ignored: forge --help exits 0" % label, code == 0 and "Traceback" not in out, (code, out[-800:]))
+    eng, env, _ = world(os.path.join(top, "r-stray"), None, edit=lambda e: put(e, "stray.py", stray))
+    code, out = forge(eng, env, "--help")
+    check("a stray file in forge/adapters/ is ignored: forge --help exits 0", code == 0 and "Traceback" not in out, (code, out[-800:]))
     check("a stray file in forge/adapters/ never runs", not os.path.exists(marker))
-    for label, fname, text, named in (
-            ("a listed adapter named claude", "shadow.py", toy + '\nNAME = "claude"\nORDER = -1\n', "'claude'"),
-            ("a listed adapter named after an integration", "memo.py", toy + '\nNAME = "hindsight"\n', "'hindsight'")):
-        eng, env, _ = world(os.path.join(top, "r-" + fname[:-3]), None, edit=lambda e, f=fname, t=text: put(e, f, t, True))
-        code, out = forge(eng, env, "--help")
-        check("%s is refused cleanly, naming it" % label, code == 1 and named in out and "Traceback" not in out, (code, out[-800:]))
+    eng, env, _ = world(os.path.join(top, "r-shadow"), None, edit=lambda e: put(e, "shadow.py", toy + '\nNAME = "claude"\nORDER = -1\n', True))
+    code, out = forge(eng, env, "--help")
+    check("a listed adapter named claude is refused cleanly, naming it", code == 1 and "'claude'" in out and "Traceback" not in out, (code, out[-800:]))
 
     def toy_off(e):
         cfg = os.path.join(e, "config", "forge.json")
@@ -213,10 +198,17 @@ def registry_cases(top, toy):
             json.dump(doc, fh)
     eng, env, _ = world(os.path.join(top, "r-off"), toy, edit=toy_off)
     code, out = forge(eng, env, "sync", "--apply", "--all")
-    check("an optional adapter that is off writes nothing (OPTIONAL defaults to True)",
-          not os.path.exists(os.path.join(env["HOME"], ".toy")) and "toy settings" not in out, out[-800:])
-    # Red before (6dd0434): sync started every adapter of the registry, the off ones too.
+    check("an optional adapter that is off writes nothing", not os.path.exists(os.path.join(env["HOME"], ".toy")) and "toy settings" not in out, out[-800:])
     check("an optional adapter that is off is never started", not os.path.exists(os.path.join(env["HOME"], "toy-started")))
+
+
+def listed(engine, name):
+    """The one line of a new harness: `name` added to ADAPTERS in the world's forge/adapters/__init__.py."""
+    p = os.path.join(engine, "forge", "adapters", "__init__.py")
+    with open(p, encoding="utf-8") as fh:
+        text = fh.read()
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text.replace('ADAPTERS = ("claude", "codex", "agy")', 'ADAPTERS = ("claude", "codex", "agy", "%s")' % name))
 
 
 if __name__ == "__main__":

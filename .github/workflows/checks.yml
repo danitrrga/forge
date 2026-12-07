@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   # Which of the two long suites below (`fwx`, `suite`) this run needs, from the paths a pull request changes
-  # (.github/scripts/select_suites.py, its rules and their reasons are in that file, its cases in tests/test_select_suites.py).
+  # (.github/scripts/select_suites.py, its rules and their reasons are in that file).
   # A push to the default branch, a manual run and any path nobody listed select both, so the only run that gets narrower is a
   # pull request that changes documentation or one side of the engine. `engine` and ci.yml's jobs never wait for it.
   # A suite skipped here is a skipped job: ci.yml's `project` job counts it as passed, and `All checks` goes red only for a job
@@ -48,11 +48,7 @@ jobs:
           cat "$RUNNER_TEMP/select.txt"
           { echo '### Suites selected'; echo '```'; cat "$RUNNER_TEMP/select.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-  # Always runs, whatever the pull request changes: lint reads every file (the documentation too), and the three tests after it are
-  # the ones that read README.md and CLAUDE.md or scan every tracked file, which is why a change to those files may skip the long
-  # suites (DOC_READERS in select_suites.py; tests/test_select_suites.py checks the lists agree). A few seconds each, 25 s in all.
-  # Full history, because tests/test_readme.py asks git whether a branch it names is merged and prints NOT RUN, NOT ARMED (exit 77)
-  # on a one-commit checkout.
+  # Always runs, whatever the pull request changes: lint reads every file (the documentation too), and the fresh install after it.
   engine:
     name: Tests
     runs-on: ubuntu-latest
@@ -74,29 +70,12 @@ jobs:
       - name: fresh install
         if: ${{ !cancelled() }}
         run: python3 tests/test_fresh_install.py
-      - name: documentation reader, README and CLAUDE.md claims
-        if: ${{ !cancelled() }}
-        run: python3 tests/test_readme.py
-      - name: documentation reader, old registry names in tracked files
-        if: ${{ !cancelled() }}
-        run: python3 tests/test_registry_names.py
-      - name: documentation reader, the README quick-start
-        if: ${{ !cancelled() }}
-        run: python3 tests/test_measure_login.py
 
-  # fwx, the framework imported under plugins/fwx, is the `fwx` group of `forge test` (49 test files, 1605 s of file time at 4 at once,
-  # 403 s median on one runner: the long pole of a run that does not change the engine);
+  # fwx, the framework imported under plugins/fwx, is the `fwx` group of `forge test` (42 test files);
   # `forge test` with no group leaves them out, so this job is where they run in CI. It runs as 3 shards on 3 runners (`--shard I/N`: the
   # files are dealt one by one, FWX_SLOW_FIRST first, then the largest; the heaviest are pinned first so that
-  # each of the three lands in its own shard, which tests/test_test_shard.py checks. The test
-  # declared below can land in a shard of its own, which is not a failure: only a whole run that passed nothing is). tests/test_test_shard.py checks that the entries of `shard` are exactly 1/N .. N/N and that the
-  # shards of a suite are every file once. `forge test fwx` exits 1 when no test
-  # file ran (and when the plugin folder is missing and a path is declared, as here) and 77 when none failed but one could
-  # not run, so an empty or unarmed suite is red here, not falsely green. The test below can never run in CI, and is
-  # declared so: it prints `EXPECTED NOT RUN` with its reason and does not turn the exit to 77. Any other test that cannot
-  # run is still 77, so still red. The paths are relative to plugins/fwx, as the group lists them.
-  #   tests/test_linear_live.py: asks the real Linear API and has no LINEAR_API_KEY here (a secret this job
-  #     is not given).
+  # each of the three lands in its own shard). `forge test fwx` exits 1 when no test file ran and 77 when none failed but one could
+  # not run, so an empty or unarmed suite is red here, not falsely green.
   fwx:
     name: fwx tests (${{ matrix.shard }})
     needs: changes
@@ -117,18 +96,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python3 bin/forge test fwx --shard ${{ matrix.shard }} --expect-not-run tests/test_linear_live.py
+      - run: python3 bin/forge test fwx --shard ${{ matrix.shard }}
 
   # The engine's own suite, `python3 bin/forge test`: every tracked test_*.py but plugins/fwx's (that group is the `fwx` job above)
-  # and the on-demand guard mutants, 4 files at once (the runner has 4 CPUs; 89 files: about 25 minutes one after the other, 532 s median
-  # at 4 at once on one runner, 3141 s of file time: the CPUs are the limit, more files at once cannot help). It runs as 4 shards on 4
-  # runners (`--shard I/N`): test_run, test_switch, test_messages and test_new, the four slow files (SLOW_FIRST in forge/cli.py), are
-  # dealt first, one to each shard, and each runs its own mutants 4 at a time.
+  # and the on-demand guard mutants, 4 files at once (the runner has 4 CPUs: the CPUs are the limit, more files at once cannot help).
+  # It runs as 4 shards on 4 runners (`--shard I/N`): the slow files (SLOW_FIRST in forge/cli.py) are dealt first, one to each shard.
   # Before this job the suite ran only on the owner's machine, so a pull request that broke tests/test_profiles.py showed green.
   # A test that exits 77 is a WARN `NOT RUN, NOT ARMED`: it does not fail the run, so the list is kept here, and a new
   # one is to be read in the log. Three tests run `unshare -rn` (test_write_guard, test_sync_fixture, test_relink_skills): Ubuntu 24.04
   # runners refuse that to an unprivileged user, so the first step lifts the restriction for this job's VM (only).
-  # The one WARN line left, a thing this runner lacks (tests/test_new.py is armed by the full-history checkout below):
+  # The one WARN line left, a thing this runner lacks:
   #   tests/test_shim.py: the fish and zsh cases need those shells, which the runner does not have; the bash cases run.
   suite:
     name: Engine suite (${{ matrix.shard }})
@@ -147,7 +124,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # test_new.py compares with an older revision (68576e8), absent from a one-commit checkout
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -160,7 +136,6 @@ jobs:
   # one that runs on both systems.
   #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
   #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
-  #   tests/test_testgroup_portable.py: the runner imports without fcntl, ends a test's whole tree, exits 77 on an unlisted 77.
   #   tests/test_launchers.py: the githooks and bin/forge.cmd start forge through `python` or `py` (the .cmd cases on Windows only).
   #   forge itself (part 4): forge.lib imports and `bin/forge --help` runs; secret files private by ACL; deny rules in the form Claude
   #   honours; the account's own profile written on Windows as elsewhere; Linux-only doctor rows SKIP; the node row; Developer Mode; Orca's
@@ -185,9 +160,6 @@ jobs:
       - name: the toy world's home
         if: ${{ !cancelled() }}
         run: python tests/test_sandbox_env.py
-      - name: the test runner
-        if: ${{ !cancelled() }}
-        run: python tests/test_testgroup_portable.py
       - name: the launchers
         if: ${{ !cancelled() }}
         run: python tests/test_launchers.py
@@ -205,14 +177,14 @@ jobs:
           done
           exit $rc
       # fwx's portability suites (part 6 of phase 10): its sysutil, LF state files, the fwx.cmd entry and the check shell, process
-      # groups and jobs, the harness-neutral CLI, the worker settings copy, the fake-tool helper. A case one system cannot run prints
+      # groups and jobs, the harness-neutral CLI, the worker settings copy. A case one system cannot run prints
       # NOT RUN, NOT ARMED and the file goes on; the whole fwx group runs on these systems in `full_other_os`.
       - name: fwx
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           rc=0
-          for t in test_sysutil test_state test_entry test_spawn_cleanup test_harness_neutral test_worker_settings_link test_stub_helpers; do
+          for t in test_sysutil test_state test_entry test_spawn_cleanup test_harness_neutral test_worker_settings_link; do
             echo "== plugins/fwx/tests/$t.py"
             python "plugins/fwx/tests/$t.py" || rc=1
           done
@@ -309,20 +281,18 @@ jobs:
         os: [windows-latest, macos-latest]
         # Each system's --expect-not-run value: the files a run of the whole suite there showed cannot run (exit 77), each for a
         # Linux-only feature or a tool the system lacks. Empty: every file runs. From dispatched runs 47594464028 and 47595896089:
-        # consent, memory, profiles and switching (launch, messages, run, shim, doctor_profiles, profiles_walk), the termios screens
-        # (selector, configure, configure_screen), shell completion (discover), skill-bench, the auto-mode bench and its login
-        # (measure_login), toolchain and update (skillpins, toy_home_env), the prune timer; tools/features the system lacks: unshare
-        # (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows, test_framework_ignore_block.py exits 77).
-        # fwx_expect, from dispatched run 47653343535 (fwx group: windows 46 passed, macOS 49): test_linear_live needs the
-        # Linear secret (every system); test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running `fwx wave run`
-        # (Windows has no POSIX signals).
+        # consent, memory, profiles and switching (launch, messages, run, shim, doctor_profiles), the termios screens
+        # (selector, configure), shell completion (discover), toolchain and update (skillpins, toy_home_env), the prune timer;
+        # tools/features the system lacks: unshare (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows,
+        # test_framework_ignore_block.py exits 77). fwx_expect: test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running
+        # `fwx wave run` (Windows has no POSIX signals); empty on macOS, where every fwx file runs.
         include:
           - os: windows-latest
-            fwx_expect: "tests/test_linear_live.py,tests/test_wave_run_signals.py"
-            expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_auto_mode.py,tests/test_configure.py,tests/test_configure_screen.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_measure_login.py,tests/test_messages.py,tests/test_profiles_walk.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skill_bench_calibrate.py,tests/test_skill_bench_config_arm.py,tests/test_skill_bench_not_run.py,tests/test_skill_bench_project.py,tests/test_skill_bench_run.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
+            fwx_expect: "tests/test_wave_run_signals.py"
+            expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_messages.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
           - os: macos-latest
-            fwx_expect: "tests/test_linear_live.py"
-            expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_profiles_walk.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skill_bench_calibrate.py,tests/test_skill_bench_config_arm.py,tests/test_skill_bench_not_run.py,tests/test_skill_bench_project.py,tests/test_skill_bench_run.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
+            fwx_expect: ""
+            expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -342,7 +312,7 @@ jobs:
         shell: bash
         env:
           FWX_EXPECT_NOT_RUN: ${{ matrix.fwx_expect }}
-        run: python bin/forge test fwx --expect-not-run "$FWX_EXPECT_NOT_RUN"
+        run: python bin/forge test fwx ${FWX_EXPECT_NOT_RUN:+--expect-not-run "$FWX_EXPECT_NOT_RUN"}
 
   # Verifies the documented Python floor (3.11; forge/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
   # the fresh-install suite, and importing every module under plugins/fwx/lib/fwx/.

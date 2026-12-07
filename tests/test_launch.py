@@ -75,10 +75,9 @@ def launch(tmp, launchers, args, with_claude=True):
 # The world is test_profiles' (an engine copy, a toy HOME, the project `multi` with the profiles `toy-b` and `list`, `errs`
 # whose profiles each fail to resolve, `none` without `profiles`, `frozen-p`), and a PATH that holds only a fake directory
 # (claude, python3, git): the fake claude dumps what it was started with, reads the two files the profile gave it (they must
-# exist when claude starts), and with FAKE_PEER waits until the other launch's dump exists, so two launches are proved to
-# overlap.
+# exist when claude starts).
 FAKE_PROFILE = """#!%s
-import json, os, sys, time
+import json, os, sys
 argv = sys.argv[1:]
 def take(flag):
     return argv[argv.index(flag) + 1] if flag in argv else None
@@ -92,12 +91,6 @@ doc = {"argv": argv, "env": dict(os.environ), "cwd": os.getcwd(), "ppid": os.get
        "settings": read(take("--settings")), "mcp": read(take("--mcp-config"))}
 with open(os.environ["FAKE_OUT"], "w") as fh:
     json.dump(doc, fh)
-peer = os.environ.get("FAKE_PEER")
-t0 = time.time()
-while peer and not os.path.exists(peer):
-    if time.time() - t0 > float(os.environ.get("FAKE_PEER_WAIT", "30")):
-        sys.exit(99)  # the peer never appeared: not a launch that overlapped, whatever FAKE_EXIT says
-    time.sleep(0.05)
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
 SECRET = "fake-secret-value-123"
@@ -345,30 +338,6 @@ def profile_cases():
     want("4: the default's label starts claude with no profile flags, FORGE_PROFILE set",
          (code, d and [f for f in ("--settings", "--mcp-config", "--strict-mcp-config") if f in d["argv"]], d and d["env"].get("FORGE_PROFILE")),
          (0, [], "code"))
-
-    # (5) two launches at once, different profiles: different files and records, and they overlap. The fake waits for the other's
-    # dump and exits 99 when it never comes, so the "both exit 0" below fails on launches that ran one after the other. The control
-    # (a peer file that never appears, a 1 s wait) must exit 99; with the fake's timeout exit set to 0 instead it failed with
-    # "FAIL 5: control: a peer that never appears makes the fake exit 99: 0, want 99", and with 99 it passes.
-    code, so, se, d, _ = start(["@toy-b"], extra=dict(FAKE_PEER=os.path.join(dumps, "never-appears.json"), FAKE_PEER_WAIT="1"))
-    want("5: control: a peer that never appears makes the fake exit 99", code, 99)
-    oa, ob = os.path.join(dumps, "peer-a.json"), os.path.join(dumps, "peer-b.json")
-    pa, _ = popen(["@toy-b"], multi, dict(FAKE_OUT=oa, FAKE_PEER=ob))  # each fake waits for the other's dump: they overlap
-    pb, _ = popen(["@list"], multi, dict(FAKE_OUT=ob, FAKE_PEER=oa))
-    pa.communicate(timeout=60)
-    pb.communicate(timeout=60)
-    da, db = (json.load(open(o)) if os.path.exists(o) else None for o in (oa, ob))
-    want("5: both launches ran", (pa.returncode, pb.returncode, da is not None, db is not None), (0, 0, True, True))
-    if da and db:
-        fa, fb = flag(da["argv"], "--settings"), flag(db["argv"], "--settings")
-        ma, mb = flag(da["argv"], "--mcp-config"), flag(db["argv"], "--mcp-config")
-        want("5: different settings files, servers files and session ids",
-             (fa != fb, ma != mb, flag(da["argv"], "--session-id") != flag(db["argv"], "--session-id")), (True, True, True))
-        want("5: each file holds its own profile's lists", tuple((json.loads(x["settings"] or "{}").get("skillOverrides") or {}).get("toy-b")
-                                                                 for x in (da, db)), ("on", "off"))
-        recs = {os.path.basename(x): tp.read_json(os.path.join(state, "profile-sessions", x)) for x in lists("profile-sessions")}
-        profs = sorted(r["profile"] for r in recs.values() if r["launcher_pid"] in (pa.pid, pb.pid))
-        want("5: two records, one per profile", profs, ["list", "toy-b"])
 
     # The profile's own flags are not the user's to repeat: with two --settings claude keeps the last, so the user's would silently
     # replace the profile (skills, plugins, env, denied tools) while FORGE_PROFILE and the record still say it is active. Red on

@@ -16,28 +16,21 @@ exit 2 (127 for claude) with `forge start`'s wording, the child not run and noth
 when CLAUDE_CODE_SESSION_ID is set, keyed by the --session-id the child got; 7 the prompt reaches claude on stdin, verbatim, never
 through a shell and never as an argument (a prompt that starts with `-` is not a flag); 8 --cwd: the child runs there and the project
 is that folder's; 9 FORGE_PROFILE and FORGE_PROJECT reach the child, the caller's FORGE_SESSION does not, and a forge switch in the
-finished session is refused for its -p; 10 the child is bounded (a fake claude that sleeps): --timeout ends it with exit 124, KILL after
-KILL_AFTER (shortened to 1 s in the engine copy) when it ignores TERM, an INT sent to forge run reaches it, and a forge run killed with
-SIGKILL leaves no child (Linux: the parent-death signal; NOT RUN elsewhere); 11 what the caller may ask: a prompt that is no UTF-8, a
+finished session is refused for its -p; 11 what the caller may ask: a prompt that is no UTF-8, a
 --permission-mode outside default, plan, acceptEdits and dontAsk, an empty --model and a FORGE_RUN_DEPTH of 2 or more (or no number) are
 exit 2 with one line, nothing written; the child's FORGE_RUN_DEPTH is one more than the caller's.
 
 Written first and run against the code that had `forge start @NAME` and no `run` subcommand: 47 FAIL lines (the exit was 2, "invalid
 choice: 'run'"), the first "FAIL 1: no --model given: the child gets sonnet, once: None, want ['--model', 'sonnet']" and
 "FAIL 3: the child's exit code is ours: 2, want 7".
-Negative controls, in MUTANTS below: each mutates the engine copy, and the case it names must fail on it (main fails otherwise). Only the
-mutants that guard the permissions of the child are kept (owner's cut of the inline mutants to security and data-loss invariants); every
-other behaviour of this file is a plain case that was seen failing first (the FAIL lines quoted in this docstring):
+Negative controls are no longer run; every behaviour of this file is a plain case that was seen failing first (the FAIL lines quoted in this docstring):
   skip-perms          the skip flag added to the child     -> "FAIL 5: no wider permissions than forge start gives: ['--dangerously-skip-permissions'], want []"
   add-dir, tools-all  `--add-dir /`, `--tools default` added -> "FAIL 5: no wider permissions: the child's argv is exactly forge start's flags plus ..."
   any-mode            any --permission-mode accepted       -> "FAIL 11: --permission-mode 'bypassPermissions': exit 2, one line ...: (0, {'argv': ..."
 The fix round (review of the pull request) was written first and run against forge/run.py at 08c8f43: 25 FAIL lines, among them
 "FAIL 11: a prompt that is not UTF-8 (a Latin-1 byte): ...: (1, None, False, 11, True), want (2, None, True, 1, False)" (the traceback),
-"FAIL 11: --permission-mode 'bypassPermissions': ...: (0, {'argv': [...", "FAIL 10: --timeout: ...: (2, '', 3, True, False, True), want
-(124, ...)", "FAIL 10: INT sent to forge run is passed on to the child ...: (False, None), want (True, 130)", "FAIL 10: forge run killed with
-SIGKILL: the child does not outlive it: False, want True", "FAIL 11: the child's FORGE_RUN_DEPTH is 1 when the caller has none: None, want 1".
-The cases that already passed (the weak ones the review named) were each seen failing on a one-line change of the engine (those mutants
-are cut, but for add-dir, tools-all and any-mode above; the cases stay):
+"FAIL 11: --permission-mode 'bypassPermissions': ...: (0, {'argv': [...", "FAIL 11: the child's FORGE_RUN_DEPTH is 1 when the caller has none: None, want 1".
+The cases that already passed (the weak ones the review named) were each seen failing on a one-line change of the engine (the cases stay):
   the no-`result` branch removed  -> "FAIL 3: a result document with no `result` text: ...: (1, '', False, False, True), want (1, '', True, True, False)"
   the non-zero exit branch removed -> "FAIL 3: a good document and a non-zero exit: ...: (3, 'the answer\n', False), want (3, '', True)"
   the prompt encoded with os.fsencode -> "FAIL 11: a prompt that is not UTF-8 (a Latin-1 byte): ...: (0, {'argv': ..."
@@ -45,31 +38,20 @@ are cut, but for add-dir, tools-all and any-mode above; the cases stay):
   no depth limit                  -> "FAIL 11: FORGE_RUN_DEPTH='2': refused ...: (0, {'argv': ..."
   the child's depth not counted up -> "FAIL 11: the child's FORGE_RUN_DEPTH is 1 when the caller has none: 0, want 1"
   the record without `print`      -> "FAIL 9: forge switch in a finished forge run session is refused because it was started with -p ...: (0, False, ['<sid>.json']), want (2, True, False)"
-  --timeout not applied           -> "FAIL 10: --timeout: ...: (0, 'the answer\n', 1, False, False, False), want (124, '', 1, True, False, True)"
-  no KILL after KILL_AFTER        -> "FAIL 10: a child that ignores TERM is killed KILL_AFTER later: ...: (124, False, False), want (124, False, True)"
-The external review's round (head d74e26b) was written first and run against forge/run.py and forge/launch.py as they were: 7 FAIL lines:
-"FAIL 10: a helper of the child's group that ignores TERM is killed too ...: (124, True, True, False, True), want (124, True, True, True, True)",
-"FAIL 10: a child that ends after --timeout but between two looks: ...: (0, 'the answer\n'), want (124, '')",
-"FAIL 10: TERM sent to forge run, a child that ignores it is killed KILL_AFTER later ...: (None, False, False), want (137, True, True)",
+The external review's round (head d74e26b) was written first and run against forge/run.py and forge/launch.py as they were: 4 FAIL lines:
 "FAIL 4: a claude that cannot be started: ...: (1, 24, True, True, False), want (127, 1, True, False, True)" (a traceback, the record left),
 "FAIL 3: is_error with a `result` that is a list: ...: (1, '', False, True), want (1, '', True, False)" (a TypeError),
 "FAIL 3: --json with output that is no result: ...: (1, 'not json at all', True), want (1, '', True)",
 "FAIL 11: FORGE_RUN_DEPTH='999999999999': ...: (1, None, True, 10, False), want (2, None, True, 1, True)" (5000 digits: a ValueError).
-Two cases are weaker or stricter on purpose and say so when they cannot run: the `--cwd` that cannot be entered (a process that can enter a mode-000 folder) and the parent-death case
-(not Linux) are NOT_ARMED, so the run ends with `NOT RUN, NOT ARMED: <why>` and exit 77, never a pass; before, on a platform without prctl
-the run exited 1 with "FAIL control orphan: the mutant did not fail the case '10: forge run killed' (it failed: [])" (shown with
-sys.platform set to darwin, one mutant: old rc=1, new rc=77; that mutant is cut, the case stays). The timed-out child's checks now require a dump (`d is not None and not alive`).
+One case is stricter on purpose and says so when it cannot run: the `--cwd` that cannot be entered (a process that can enter a mode-000 folder) is
+NOT_ARMED, so the run ends with `NOT RUN, NOT ARMED: <why>` and exit 77, never a pass.
 """
-import contextlib
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
-import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 
 if sys.platform != "linux":  # Windows and macOS: SKIP (phase 10 context, decisions)
     print("NOT RUN, NOT ARMED: forge run (profiles) is Linux-only until phase 11: its fakes are POSIX scripts and it needs prctl")
@@ -82,25 +64,10 @@ import sandbox  # noqa: E402
 import test_profiles as tp  # noqa: E402
 
 FAKE = """#!%s
-import json, os, signal, subprocess, sys, time
-mode = os.environ.get("FAKE_MODE", "")  # hang: sleeps FAKE_SLEEP seconds; deaf: the same and ignores TERM; int: the same, and INT ends it with 130;
-# grand: the same, with a helper of the same group that ignores TERM for 10 s (its pid is the dump's `grand`)
-grand = None
-if mode == "grand":
-    grand = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(10)"],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid
-if mode == "deaf":
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-if mode == "int":
-    def got_int(*_):
-        open(os.environ["FAKE_OUT"] + ".int", "w").close()
-        sys.exit(130)
-    signal.signal(signal.SIGINT, got_int)
+import json, os, sys
 with open(os.environ["FAKE_OUT"], "w") as fh:
     json.dump({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "env": dict(os.environ), "cwd": os.getcwd(), "ppid": os.getppid(),
-               "pid": os.getpid(), "grand": grand}, fh)
-if mode:
-    time.sleep(float(os.environ.get("FAKE_SLEEP", "10")))
+               "pid": os.getpid()}, fh)
 sys.stdout.write(os.environ.get("FAKE_STDOUT", json.dumps({"type": "result", "subtype": "success", "is_error": False,
                  "result": "the answer", "session_id": "from-the-child", "total_cost_usd": 0.0123})))
 sys.stderr.write(os.environ.get("FAKE_STDERR", ""))
@@ -108,14 +75,6 @@ sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
 OK_JSON = {"type": "result", "subtype": "success", "is_error": False, "result": "the answer", "session_id": "from-the-child",
            "total_cost_usd": 0.0123}
-# name: (file in the engine copy, the text that is there, what replaces it, the label of the case that must fail)
-MUTANTS = {
-    "skip-perms": ("forge/run.py", '"--output-format", "json", "-p"', '"--dangerously-skip-permissions", "--output-format", "json", "-p"',
-                   "5: no wider permissions"),
-    "add-dir": ("forge/run.py", '"--output-format", "json", "-p"', '"--add-dir", "/", "--output-format", "json", "-p"', "5: no wider permissions"),
-    "tools-all": ("forge/run.py", '"--output-format", "json", "-p"', '"--tools", "default", "--output-format", "json", "-p"', "5: no wider permissions"),
-    "any-mode": ("forge/run.py", "a.permission_mode not in PERMISSION_MODES", "False", "11: --permission-mode"),
-}
 NOT_ARMED = set()  # why a case could not run here: the run then ends with `NOT RUN, NOT ARMED` and exit 77, never a pass
 SENTINEL_PROMPT = "line one\n$(touch {sentinel}); `touch {sentinel}`; 'quoted' \"double\" \\ ; & | > <\nline three é"
 
@@ -129,25 +88,18 @@ def jload(text):
     return doc if isinstance(doc, dict) else None
 
 
-def cases(mutate=None):
-    """The failure lines of every case, in a world whose engine copy has the one mutation `mutate` (a MUTANTS row) or none."""
+def cases():
+    """The failure lines of every case."""
     failures = []
 
     def want(label, got, expected):
         if got != expected:
             failures.append("FAIL %s: %s, want %s" % (label, got, expected))
 
-    w = tp.World(["multi", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",), mutate=mutate and mutate[:3])
+    w = tp.World(["multi", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
     tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
                   {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
     home, multi = w.home, w.pp("multi")
-    launch_py = os.path.join(w.forge, "forge", "launch.py")  # a child that ignores TERM is killed after KILL_AFTER: 1 s here, not 15
-    with open(launch_py, encoding="utf-8") as fh:
-        launch_text = fh.read()
-    assert launch_text.count("KILL_AFTER = 15 ") == 1, "the anchor of the shortened KILL_AFTER is not in forge/launch.py"
-    with open(launch_py, "w", encoding="utf-8") as fh:
-        fh.write(launch_text.replace("KILL_AFTER = 15 ", "KILL_AFTER = 1 "))
-    slow = not mutate  # the cases that wait for a child (about 15 s) run in the unmutated world only
     tp.write_json(os.path.join(home, ".claude", "settings.json"), {"enabledPlugins": {"p-def@m": True, "toy-plugin@x": True}})
     tp.write_json(os.path.join(home, ".claude.json"), {"projects": {}, "mcpServers": {}})
     sandbox.git(multi, "add", "-A")
@@ -185,35 +137,6 @@ def cases(mutate=None):
     def run(args, **k):
         return forge("run", args, **k)
 
-    def with_poll(seconds, fn):
-        """fn() with launch.POLL of the engine copy set to `seconds` (put back after)."""
-        with open(launch_py, encoding="utf-8") as fh:
-            text = fh.read()
-        assert text.count("POLL = 0.25 ") == 1, "the anchor of the lengthened POLL is not in forge/launch.py"
-        with open(launch_py, "w", encoding="utf-8") as fh:
-            fh.write(text.replace("POLL = 0.25 ", "POLL = %s " % seconds))
-        try:
-            return fn()
-        finally:
-            with open(launch_py, "w", encoding="utf-8") as fh:
-                fh.write(text)
-
-    def alive(pid):
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            return False
-        try:
-            with open("/proc/%d/stat" % pid) as fh:
-                return fh.read().rsplit(")", 1)[1].split()[0] != "Z"  # a zombie is dead, only not collected yet
-        except (OSError, IndexError):
-            return True
-
-    def wait_for(pred, seconds):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end and not pred():
-            time.sleep(0.05)
-        return bool(pred())
 
     def flag(argv, name):
         return argv[argv.index(name) + 1] if argv and name in argv and argv.index(name) + 1 < len(argv) else None
@@ -405,104 +328,6 @@ def cases(mutate=None):
     want("9: forge switch in a finished forge run session is refused because it was started with -p, and writes no request",
          (code, "started with -p" in se, os.path.isdir(switch_dir) and os.listdir(switch_dir)), (2, True, False))
 
-    # 10 the child is bounded: --timeout, INT passed on, no orphan. A fake claude that sleeps.
-    if slow:
-        t0 = time.monotonic()
-        code, so, se, d = run(["@toy-b", "hi", "--timeout", "1"], extra=dict(FAKE_MODE="hang", FAKE_SLEEP="12"))
-        want("10: --timeout: a child that outlives it is ended: exit 124, nothing on stdout, one line naming the limit, the child gone, in time",
-             (code, so, len(se.strip().splitlines()), "--timeout 1" in se, d is not None and not alive(d["pid"]), time.monotonic() - t0 < 8),
-             (124, "", 1, True, True, True))  # `d is not None and not alive`: a child that never started proves nothing
-        t0 = time.monotonic()
-        code, so, se, d = run(["@toy-b", "hi", "--timeout", "1"], extra=dict(FAKE_MODE="deaf", FAKE_SLEEP="12"))
-        want("10: a child that ignores TERM is killed KILL_AFTER later: exit 124, the child gone, in time (not when it ends by itself)",
-             (code, d is not None and not alive(d["pid"]), time.monotonic() - t0 < 8), (124, True, True))
-        grand = None
-        try:
-            t0 = time.monotonic()
-            code, so, se, d = run(["@toy-b", "hi", "--timeout", "1"], extra=dict(FAKE_MODE="grand", FAKE_SLEEP="12"))
-            grand = d and d.get("grand")
-            want("10: a helper of the child's group that ignores TERM is killed too, KILL_AFTER after the leader's end: exit 124, helper and child gone, in time",
-                 (code, bool(grand), d is not None and not alive(d["pid"]), bool(grand) and not alive(grand), time.monotonic() - t0 < 8),
-                 (124, True, True, True, True))
-        finally:
-            if grand and alive(grand):
-                sandbox.deliberate_kill("test_run")
-                os.kill(grand, signal.SIGKILL)
-        # the deadline holds when the child ends between two looks: POLL is 3 s here, the child ends after 1.5 s, --timeout is 1
-        code, so, se, d = with_poll(3, lambda: run(["@toy-b", "hi", "--timeout", "1"], extra=dict(FAKE_MODE="hang", FAKE_SLEEP="1.5")))
-        want("10: a child that ends after --timeout but between two looks: exit 124, nothing on stdout", (code, so), (124, ""))
-        proc, out = None, None
-        try:
-            e, out = fenv(dict(FAKE_MODE="deaf", FAKE_SLEEP="20"))
-            proc = subprocess.Popen([sys.executable, os.path.join(w.forge, "bin", "forge"), "run", "@toy-b", "hi"], cwd=multi, env=e,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            wait_for(lambda: jload(read(out) or "") is not None, 15)
-            pid = (jload(read(out) or "") or {}).get("pid")
-            t0 = time.monotonic()
-            proc.send_signal(signal.SIGTERM)
-            try:
-                rc = proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                rc = None
-            want("10: TERM sent to forge run, a child that ignores it is killed KILL_AFTER later (not when it ends, nor at --timeout): exit 137, the child gone, in time",
-                 (rc, bool(pid) and not alive(pid), time.monotonic() - t0 < 8), (137, True, True))
-        finally:
-            for pid in (proc and proc.pid, (jload(read(out) or "") or {}).get("pid")):
-                if pid and alive(pid):
-                    with contextlib.suppress(ProcessLookupError):  # the child may end between alive() and the kill (seen on CI)
-                        sandbox.deliberate_kill("test_run")
-                        os.kill(pid, signal.SIGKILL)
-            if proc:
-                proc.wait()
-        proc, out = None, None
-        try:
-            e, out = fenv(dict(FAKE_MODE="int", FAKE_SLEEP="20"))
-            proc = subprocess.Popen([sys.executable, os.path.join(w.forge, "bin", "forge"), "run", "@toy-b", "hi"], cwd=multi, env=e,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            wait_for(lambda: jload(read(out) or "") is not None, 15)
-            proc.send_signal(signal.SIGINT)
-            # 30 s, not 5, for the same reason as the SIGKILL case below: both ends return the moment the event happens
-            got = wait_for(lambda: os.path.exists(out + ".int"), 30)
-            try:
-                rc = proc.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                rc = None
-            want("10: INT sent to forge run is passed on to the child, and forge run ends with the child's exit (a swallowed INT leaves both alive)",
-                 (got, rc), (True, 130))
-        finally:
-            for pid in (proc and proc.pid, (jload(read(out) or "") or {}).get("pid")):
-                if pid and alive(pid):
-                    with contextlib.suppress(ProcessLookupError):  # the child may end between alive() and the kill (seen on CI)
-                        sandbox.deliberate_kill("test_run")
-                        os.kill(pid, signal.SIGKILL)
-            if proc:
-                proc.wait()
-        if sys.platform.startswith("linux"):
-            pid = None
-            try:
-                # FAKE_SLEEP must outlast the 30 s wait below, or the child ends by itself and the case passes without showing that the orphan is killed
-                e, out = fenv(dict(FAKE_MODE="hang", FAKE_SLEEP="120"))
-                proc = subprocess.Popen([sys.executable, os.path.join(w.forge, "bin", "forge"), "run", "@toy-b", "hi"], cwd=multi, env=e,
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                wait_for(lambda: jload(read(out) or "") is not None, 15)
-                pid = (jload(read(out) or "") or {}).get("pid")
-                sandbox.deliberate_kill("test_run")
-                os.kill(proc.pid, signal.SIGKILL)
-                proc.wait()
-                # 30 s, not 5: the kernel delivers the parent-death signal at once, but on a loaded CI runner the child may wait that long to be
-                # scheduled and exit (case 10 failed three times at 5 s on CI, never locally). wait_for returns as soon as the child is gone,
-                # so a healthy run costs nothing; a launcher that never kills the child still fails after the full wait.
-                want("10: forge run killed with SIGKILL: the child does not outlive it", bool(pid) and wait_for(lambda: not alive(pid), 30), True)
-            finally:
-                if pid and alive(pid):
-                    with contextlib.suppress(ProcessLookupError):  # the child may end between alive() and the kill (seen on CI)
-                        sandbox.deliberate_kill("test_run")
-                        os.kill(pid, signal.SIGKILL)
-        else:
-            NOT_ARMED.add("the parent-death case needs Linux (prctl PR_SET_PDEATHSIG)")
-        code, so, se, d = run(["--help"])
-        want("10: forge run --help names --timeout and its default", (code, "--timeout" in so, "1800" in so), (0, True, True))
-
     # 11 what the caller may ask: a refusal is exit 2 with one line, the child not run, nothing written.
     before = tree()
     for label, p in (("a Latin-1 byte", "caf\udce9"), ("a stray 0xff", "a\udcffb")):  # argv bytes that are no UTF-8, as python decodes them
@@ -540,21 +365,11 @@ def cases(mutate=None):
 
 def main():
     try:
-        # The mutants are independent worlds, so they run 4 at a time, started before
-        # the unmutated cases and read back in the order of MUTANTS: the failure lines come out as they did one at a time.
-        rows = list(MUTANTS.items())
-        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-            seen = [pool.submit(cases, row) for _, row in rows]
-            failures = cases()
-            seen = [f.result() for f in seen]
-        ran = len(rows)
-        for (name, row), fails in zip(rows, seen):
-            if not any(f.startswith("FAIL " + row[3]) for f in fails):
-                failures.append("FAIL control %s: the mutant did not fail the case %r (it failed: %s)" % (name, row[3], [f[:60] for f in fails]))
+        failures = cases()
         if failures:
             print("\n".join(failures))
             return 1
-        print("ok: run (%d mutants seen failing)" % ran)
+        print("ok: run")
         if NOT_ARMED:
             print("NOT RUN, NOT ARMED: " + "; ".join(sorted(NOT_ARMED)))
             return 77

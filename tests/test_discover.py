@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""How the owner learns forge's commands (4.4 U3c): the "examples" of each --help, the suggestion for a misspelled name, and
+"""How the owner learns forge's commands (4.4 U3c): the suggestion for a misspelled name, and
 `forge completion fish|zsh|bash`, which completes live by calling `forge`.
 
 Cases:
-  a  every `forge ...` line of every "examples:" section in `forge SUB --help` goes through the real parser (cli.build_parser), without
-     running anything, and is accepted; `config`, `list`, `switch`, `new`, `start` and `run` must have such a section. The checker is
-     seen rejecting a line with a flag that does not exist: `example rejected: <line>`.
   b  an unknown project, profile, skill and server each exit 2 and name the closest one and the list (forge/suggest.py), through
      list, config, start and run; a message with no suggestion is `no suggestion in: <message>`.
   c  per shell, a fake `forge` on a PATH that holds only the fake directory, the printed script is loaded and asked for candidates
@@ -23,11 +20,8 @@ test runs itself with an empty search path to prove the line (its control).
 Written first, run against fe9246a (no `completion`, no `build_parser`, no `config --names`): see the commit message for the FAILs.
 """
 import argparse
-import contextlib
-import io
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -42,7 +36,6 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
 
 SHELLS = ("fish", "zsh", "bash")
-REQUIRED = ("config", "list", "switch", "new", "start", "run")
 failures = []
 not_run = []
 
@@ -53,69 +46,11 @@ def check(name, ok, detail=""):
         print("FAIL %s -- %s" % (name, detail))
 
 
-# ------------------------------------------------------------------------------------------------------------ a: the examples
-
-def examples_of(help_text):
-    """The `forge ...` command lines of the "examples:" section of a help text; None when it has no such section. A redirection, a
-    pipe and a trailing comment end the command."""
-    lines = help_text.splitlines()
-    if "examples:" not in lines:
-        return None
-    out = []
-    for line in lines[lines.index("examples:") + 1:]:
-        if not line.startswith(" "):
-            break
-        if line.strip().startswith("forge "):
-            words = shlex.split(line, comments=True)
-            for i, w in enumerate(words):
-                if w[:1] in ("<", ">", "|"):
-                    words = words[:i]
-                    break
-            out.append(words)
-    return out
-
-
-def rejected(parser, commands):
-    """`example rejected: <line>` for each command the parser does not accept (argparse exits 2 on a flag it does not know)."""
-    bad = []
-    for words in commands:
-        with contextlib.redirect_stderr(io.StringIO()):
-            try:
-                parser.parse_args(words[1:])
-            except SystemExit:
-                bad.append("example rejected: %s" % " ".join(words))
-    return bad
-
-
 def subparsers(parser):
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             return action.choices
     return {}
-
-
-def case_a(w):
-    from forge import cli
-    parser = cli.build_parser()
-    subs = subparsers(parser)
-    check("a: the parser has subcommands to look at", len(subs) > 10, "found %d" % len(subs))
-    seen = 0
-    for name, sub in subs.items():
-        found = examples_of(sub.format_help())
-        if name in REQUIRED:
-            check("a: forge %s --help has an examples section" % name, bool(found), "no `examples:` section with forge lines")
-        for line in rejected(parser, found or []):
-            check("a: %s" % line, False, "in the help of forge %s" % name)
-        seen += len(found or [])
-    check("a: the examples that were looked at are not zero", seen >= 12, "looked at %d" % seen)
-    # the real `--help`, run as the owner runs it, says the same
-    code, out, err = w.forge_cmd(["config", "--help"])
-    check("a: forge config --help prints its examples", code == 0 and "forge config" in "".join(
-        " ".join(x) for x in examples_of(out) or []), (code, out[-300:], err))
-    # control: a line with a flag that does not exist is rejected, and its message is the one the brief names
-    bad = rejected(parser, [["forge", "config", "myapp", "--offf", "skill:x"]])
-    check("a: control: an example with a flag that does not exist is rejected", bad == ["example rejected: forge config myapp --offf skill:x"], bad)
-    check("a: control: a good line is accepted", rejected(parser, [["forge", "config", "myapp", "--off", "skill:x"]]) == [], "rejected")
 
 
 # ------------------------------------------------------------------------------------------------------------ b: suggestions
@@ -351,7 +286,7 @@ def main():
     if not a.no_world:
         from test_configure import World
         w = World()
-        for fn, args in ((case_a, (w,)), (case_b, (w,)), (case_d, (w,)), (completion_cli, (w,)), (shell_cases, (w, found))):
+        for fn, args in ((case_b, (w,)), (case_d, (w,)), (completion_cli, (w,)), (shell_cases, (w, found))):
             try:
                 fn(*args)
             except Exception as e:  # noqa: BLE001

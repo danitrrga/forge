@@ -486,8 +486,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 def deliberate_kill(where):
     """Say, on stdout, that this test kills a process on purpose (a hang it checks for): `forge test`'s rerun of a file that a system SIGKILL cut
     (forge/testgroup.py `killed`) ignores the -9 texts of a file that printed this line. plugins/fwx/tests/helpers.py has the same function for
-    the plugin's tests, which cannot import this module; tests/test_kill_marks.py checks that both print the runner's marker and that no test
-    kills with SIGKILL without calling one of them."""
+    the plugin's tests, which cannot import this module."""
     print("DELIBERATE-KILL: %s" % where, flush=True)
 
 

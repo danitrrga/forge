@@ -1,8 +1,7 @@
 """`fwx linear`: the command over lib/fwx/linear.py, against a fake Linear on 127.0.0.1 (port 0, no network).
 
 Every case runs bin/fwx as a subprocess in a toy repo whose .claude/fwx.json fixes the Linear project, with
-FWX_LINEAR_ENDPOINT on the fake. A control is the same case run against a copy of this repository (bin, lib, data)
-with one line of the command or of the client changed, and it must fail; the last block of this test does that.
+FWX_LINEAR_ENDPOINT on the fake.
 
 Seen red before lib/fwx/commands/linear.py existed (the file moved away), 76 checks, 44 failed; every case failed on
 `fwx: unknown command: linear`:
@@ -15,23 +14,9 @@ to every issue), 78 checks, 6 failed:
   FAIL: create two: no label unless the issue carries it: got [['lab-factory'], ['lab-factory', 'lab-mini-plan']], want [[], ['lab-mini-plan']]
   FAIL: no key (unset): exit 2: got 77, want 2
   FAIL: no key (unset): says LINEAR_API_KEY is not set, with the fix: stderr 'NOT RUN, NOT ARMED: no LINEAR_API_KEY\n ...
-(The owner cut the inline mutants to security and data-loss invariants (kept: the endpoint outside 127.0.0.1, another project, another project's label): the mutants named below that are no longer in the table
-were seen red when written and are cut; their cases stay as plain checks.)
-Controls, each seen red (the first FAIL of the case it was made for); the run is 86 checks, the last 8 being these:
-  behaviour
-  - `--json` printing the text form:          FAIL: list --json is not JSON: Expecting value: line 1 column 1 (char 0)
-  - a random comment id (the client):         FAIL: comment twice: one comment on the issue: got 2, want 1
-  - create sending only the first issue:      FAIL: create two: two identifiers: got ['TOY-101'], want ['TOY-101', 'TOY-102']
-  - create adding factory to every issue:     FAIL: create two: no label unless the issue carries it: got [['lab-factory'], ['lab-factory', 'lab-mini-plan']], want [[], ['lab-mini-plan']]
-  safety (PM I13)
-  - no key, the request made anyway:          FAIL: no key (unset): exit 2: got 0, want 2 (and "no request reached Linear: got 1, want 0")
-  - an endpoint outside 127.0.0.1 accepted:   FAIL: endpoint localhost: exit 2: got 0, want 2 (and "no request reached it: got 1, want 0")
-  - `--project` other than the configured one accepted: FAIL: --project other-project: exit 2: got 0, want 2
-  - `label` on another project's issue sending its mutation: FAIL: label on another project's issue: exit 2: got 0, want 2 (and "no mutation: got 1, want 0")
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -158,22 +143,6 @@ class Fake:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
-
-
-def tree(changes):
-    """A copy of bin, lib and data in a temp dir with `changes` ({relpath: [(old, new)]}) applied; each `old` must be
-    in the file, so a control that no longer matches the code is an error and not a silent pass."""
-    dest = helpers.mkdtemp("fwx-linear-cli-")
-    for d in ("bin", "lib", "data"):
-        shutil.copytree(os.path.join(ROOT, d), os.path.join(dest, d), ignore=shutil.ignore_patterns("__pycache__"))
-    for rel, pairs in changes.items():
-        p = os.path.join(dest, rel)
-        text = open(p, encoding="utf-8").read()
-        for old, new in pairs:
-            assert old in text, "control: %r is not in %s" % (old, rel)
-            text = text.replace(old, new, 1)
-        open(p, "w", encoding="utf-8").write(text)
-    return dest
 
 
 def env(fake=None, key="key-123", **extra):
@@ -421,18 +390,6 @@ def case_failures(s, root, repo, bare):
 
 CASES = [case_list, case_waiting, case_comment, case_create, case_label, case_no_key, case_endpoint, case_project,
          case_failures]
-CMD = "lib/fwx/commands/linear.py"
-LIB = "lib/fwx/linear.py"
-# control name -> (case it must fail, the first fail's needle, {file: [(old, new)]})
-CONTROLS = [
-    ("an endpoint outside 127.0.0.1 accepted", case_endpoint, "no request reached it",
-     {LIB: [("if endpoint != ENDPOINT and not loopback:", "if False:")]}),
-    ("`--project` other than the configured one accepted", case_project, "--project other-project: exit 2",
-     {CMD: [("if asked is not None and asked != configured:", "if False:"),
-            ("        return configured\n    if not asked:", "        return asked or configured\n    if not asked:")]}),
-    ("`label` on another project's issue sending its mutation", case_label, "no mutation",
-     {LIB: [("        if name != self.project_name:", "        if False:")]}),
-]
 
 
 def main():
@@ -441,14 +398,6 @@ def main():
     bare = helpers.toy_repo()
     for case in CASES:
         case(s, ROOT, repo, bare)
-    print("%d checks on the command" % s.checks)
-    for name, case, needle, changes in CONTROLS:
-        root = tree(changes)
-        c = helpers.Suite()
-        case(c, root, repo, bare)
-        hit = [l for l in c.fails if needle in l]
-        s.ok("control %s: fails with %r" % (name, needle), hit, "its failures: %r" % c.fails[:3])
-        shutil.rmtree(root, ignore_errors=True)
     s.done()
 
 

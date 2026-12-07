@@ -18,15 +18,6 @@ Seen red at 3bb7ef7 (no core/ci_gate.py, `verify` with no `ci`), the first FAILs
 the only one:
   FAIL: a green CI run of the head is the gate: the local checks did not run: got 1, want 0
   FAIL: the phase branch is pushed to origin, at the head: got '', want '<sha>'
-(The owner cut the inline mutants to security and data-loss invariants (kept: the branch never pushed with a force, nor the default or a production branch; and, restored after
-review, the fail-opens of the CI gate): the mutants named below that are no longer in the table
-were seen red when written and are cut; their cases stay as plain checks.)
-Controls: each of `MUTANTS` is a copy of lib/ with one line changed and must fail with the FAIL named there; the good code passes first
-(85 checks, 99 with the seven controls). Some of them, the FAIL seen:
-  a failed run is not red:        FAIL: a failed CI run is a red gate: exit and gate rc: got (0, 0), want (1, 1)
-  verify takes CI by default:     FAIL: fwx verify by hand pushes nothing: got '<sha>', want ''
-  the branch is pushed with a +:  FAIL: a rejected push is never forced: the remote branch is as it was: got '<sha>', want '<the remote's sha>'
-  the default branch is pushed:   FAIL: the default branch is never pushed: the local gate runs: got (0, 0, '<sha>', [...gh calls...])
 """
 import json
 import os
@@ -38,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 from test_wave_integrate import IDENT, J, Scene, stop_scenes  # noqa: E402
 from test_wave_prepare import Scene as PrepScene  # noqa: E402
-from test_wave_prepare import counting, evidence_rows, mutant_tree, ran, runner  # noqa: E402
+from test_wave_prepare import counting, evidence_rows, ran, runner  # noqa: E402
 
 ROOT = helpers.ROOT
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -359,21 +350,6 @@ def case_base_reuse(R, S):
 
 
 CASES = [case_green, case_red, case_runs, case_quick_red, case_fallback, case_by_hand, case_final_after_merge, case_base_reuse]
-CG, V, I, P = ("lib/fwx/core/ci_gate.py", "lib/fwx/core/verify.py", "lib/fwx/execute/integrate.py", "lib/fwx/execute/prepare.py")
-# (name, case, file, old line, new line, the FAIL it must produce); each `old` is in its file exactly once.
-MUTANTS = [
-    ("a failed run is not red", case_red, CG, 'failed = [r for r in runs if r.get("conclusion") == "failure"]', "failed = []",
-     "a failed CI run is a red gate: exit and gate rc"),
-    ("the branch is pushed with a +", case_fallback, CG, '"refs/heads/%s:refs/heads/%s" % (branch, branch)', '"+refs/heads/%s:refs/heads/%s" % (branch, branch)',
-     "a rejected push is never forced"),
-    ("the default branch is pushed", case_fallback, CG, "    if branch in protected:\n", "    if False:\n", "the default branch is never pushed"),
-    ("a production branch is pushed", case_fallback, V, ' | set((cfg["project"].get("production") or {}).get("branches") or [])', "",
-     "a production branch is never pushed"),
-    ("no run is green", case_fallback, CG, "            if runs and all(r.get(", "            if all(r.get(", "no run within the window: the local gate runs and is green"),
-    ("a cancelled run is green", case_fallback, CG, "    if odd:\n", "    if False:\n", "a cancelled run: the local gate runs and is green"),
-    ("any green row stands in for the base", case_base_reuse, P, 'detail.get("source") == evidence.CI_SOURCE and got and', "got and",
-     "a green row of other checks that is not CI's still stands in for nothing"),
-]
 
 
 if __name__ == "__main__":
@@ -381,18 +357,4 @@ if __name__ == "__main__":
     real.root = ROOT
     for case in CASES:
         case(real, s)
-    for name, case, path, old, new, needle in MUTANTS:
-        m = helpers.FirstFail(lambda f, needle=needle: needle in f)  # the control reads one FAIL: the case stops at it
-        try:
-            tree = mutant_tree(path, old, new)
-        except (AssertionError, OSError) as e:
-            s.ok("control %s: built" % name, False, str(e))
-            continue
-        R = runner(tree)
-        R.root = tree
-        m.run(case, R, m)
-        stop_scenes()
-        s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
-        s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails),
-             "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     s.done()

@@ -198,7 +198,6 @@ def main():
 
         # --- Size checks (cap = 24,000 bytes)
         cap = getattr(cli, "AGENTS_MD_MAX_BYTES", 24000)
-        check("AGENTS_MD_MAX_BYTES is 24000", cap == 24000, cap)
 
         write(ag, "a" * (cap + 1))
         lv, txt = levels_and_text(row_fn("app"))

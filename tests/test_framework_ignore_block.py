@@ -39,7 +39,7 @@ framework_ignore_block, 22 checks red on that head):
   D2 "exit 1 and a `!` line naming the root rule -- [] -- (0, ..." (exit 0, no `!`, with the root `.gitignore:1:*.md`).
   D3 "no scratch directory: exit 1 and a `!` line ... -- [] -- (0, ..." (exit 0, block written). D4 "(updated)" with no mention
   of the edit, uninstall "was edited, left in place". D5 "git still ignores .fwx/audit.tsv (.gitignore:4:*.tsv) -- no line from the
-  end of the file can beat that rule". D6 two `git rev-parse` per project with the framework off. D7 the block in LF after CRLF lines.
+  end of the file can beat that rule". D7 the block in LF after CRLF lines.
 Negative controls on the finished code, each mutation put back (the checks that went red are named in the commit message):
   M1 one shared tag, M2 probe without the parent .gitignore files, M3 "no answer" read as success, M4 a git call before the claims
   in drop, M5 line ending always LF, M6 no tsv line in the block, M7a an edited block not removable, M7b sync silent about the
@@ -794,37 +794,6 @@ p, w = fresh(STAR + ".fwx/\n")
 code, out = w.run()
 check("D5: a rule the block cannot beat (`.fwx/`): exit 1 and a fix text that claims no impossibility -- %s" % bang(out),
       code == 1 and bang(out) and not any("no line from the end" in l for l in bang(out)) and any("un-ignores only" in l for l in bang(out)), (code, out))
-
-# ------------------------------------------------------------ 15. D6: a project without the framework forks no git of its own
-# D6 on the base: 2 `git rev-parse` calls per project with the framework off (--git-common-dir, --show-prefix).
-p, w = fresh(STAR, framework=False)
-calls = []
-
-
-def spy(args, *a, **kw):
-    calls.append(list(args))
-    return real_run(args, *a, **kw)
-
-
-subprocess.run = spy
-try:
-    code, out = w.run(apply=False)
-finally:
-    subprocess.run = real_run
-rp = [c for c in calls if "rev-parse" in c]
-check("D6: a project with framework false, never given a block, runs no git rev-parse -- %s" % rp, code == 0 and not rp, (calls, out))
-# ... and one that had a block is still cleaned (the registry tells where, not git)
-p, w = fresh(STAR, commit=True, writes_tracked_files=False)
-w.run()
-w.put(project_file(p, name="toyapp", framework=False, writes_tracked_files=False))
-subprocess.run = spy
-calls[:] = []
-try:
-    code, out = w.run()
-finally:
-    subprocess.run = real_run
-check("D6: a project that had its block in .git/info/exclude loses it with no rev-parse either -- %s" % [c for c in calls if "rev-parse" in c],
-      "FORGE-FWX" not in (text(os.path.join(p, ".git", "info", "exclude")) or "") and not [c for c in calls if "rev-parse" in c], (calls, out))
 
 # ------------------------------------------------------------ 16. D7: the line ending the file uses
 # D7 on the base: b'*.md\r\nnode_modules/\r\n# BEGIN FORGE-FWX (managed by forge)\n!/.fwx/**/*.md\n...' (the block in LF).

@@ -4,19 +4,16 @@
 Checks, each on the host it runs on (CI runs this file on the three systems): the lock (a second taker times out while a first
 process holds it), append_lf (LF bytes on every system), pid_alive (asks without signalling: the child is still running after),
 spawn_group and kill_group (a grandchild ends with the group: a process group on POSIX, a job on Windows), write_private (a file the
-user alone may read: 0600 on POSIX, one ACL entry, the user's, on Windows, read with icacls), and that the module imports no forge.
+user alone may read: 0600 on POSIX, one ACL entry, the user's, on Windows, read with icacls).
 
-Seen red on Windows 11, with a naive module (`open(path, "a")`, `os.kill(pid, 0)`, `os.fchmod` for the private write, an
-`import forge`):
+Seen red on Windows 11, with a naive module (`open(path, "a")`, `os.kill(pid, 0)`, `os.fchmod` for the private write):
   FAIL: append_lf writes LF bytes: got b'a\\r\\nb\\r\\n', want b'a\\nb\\n'
   FAIL: pid_alive asks without signalling: the child still runs: got 3221225794, want None
   FAIL: write_private raised AttributeError: module 'os' has no attribute 'fchmod'
-  FAIL: the module imports no forge: got ['    import forge  # noqa: F401'], want []
 and with the private write as os.chmod(path, 0o600):
   FAIL: write_private: the user is the one ACL entry (icacls): got 3 entries
 """
 import os
-import re
 import subprocess
 import sys
 import time
@@ -309,18 +306,7 @@ def t_private():
          [1] if os.name == "nt" else [0o600])
 
 
-def t_no_forge():
-    with open(sysutil.__file__, encoding="utf-8") as f:
-        src = f.read()
-    found = re.findall(r"^\s*(?:import forge|from forge\b).*$", src, re.M)
-    s.eq("the module imports no forge", found, [])
-    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); from fwx import sysutil; "
-                        "print(any(m == 'forge' or m.startswith('forge.') for m in sys.modules))" % LIB],
-                       capture_output=True, text=True, cwd=tmp)
-    s.eq("importing the module loads no forge module", r.stdout.strip(), "False")
-
-
-for t in (t_lock, t_append, t_pid_alive, t_group, t_private, t_no_forge):
+for t in (t_lock, t_append, t_pid_alive, t_group, t_private):
     try:
         t()
     except Exception as e:

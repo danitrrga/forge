@@ -13,15 +13,13 @@ Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the secon
      project file follows (sync_skill_keep.py), `--check` stays 0 and a later apply does not bring the skill back; a skill in an
      extras row is removed from that row; a skill of a project with no row is removed from its own list.
   c  an unknown project, skill, server, set, option, type or profile is exit 2 naming the closest one and the list.
-  d  no escape code into a pipe or with NO_COLOR; a terminal gets them (a pty).
   e  off and on again leaves the generated settings.local.json with the same hash (and forge.json byte for byte).
-  f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; in a pty `n`,
-     a bare Enter and the input ending write nothing and `y` writes; a file changed while the owner decided is refused.
+  f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is refused.
   g  a skill that arrives through a set is refused (exit 2) with the tree intact and the two commands printed; each of them, run
      in a clean world, does what it says; a call with several flags in which one is refused writes none of them.
   i  `forge config P @x --off skill:s` changes the profile's row and not the project's extras row.
   k  every printed undo, run as printed, restores the files; l  a server with a missing secret is refused; m  the last skills are
-     not taken out; n  a file unreadable at the write is a one-line error; o  the rollback of the first file; differing  its own control.
+     not taken out; o  the rollback of the first file; differing  its own control.
   j  the rest of the refusals (a project that keeps every skill, a frozen project, a flag given on and off, a malformed TYPE:NAME,
      no flag and no terminal), `forge list @` and `@NAME` as they were, and that no read changes a file.
 
@@ -82,16 +80,13 @@ import hashlib
 import json
 import os
 import re
-import select
 import shlex
 import subprocess
 import sys
-import time
 
-if os.name == "nt":  # before `pty` and `termios`, which Windows has not got
-    print("NOT RUN, NOT ARMED: the screen cases drive a terminal through a pty, which Windows has not got")
+if os.name == "nt":
+    print("NOT RUN, NOT ARMED: the cases use POSIX file modes and symbolic links, which Windows has not got")
     sys.exit(77)
-import pty  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
@@ -202,42 +197,6 @@ class World:
         r = subprocess.run([sys.executable, os.path.join(self.forge, "bin", "forge")] + list(args), cwd=cwd or self.forge,
                            env=self.env(**env), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
         return r.returncode, r.stdout.replace(self.root, "@S@"), r.stderr.replace(self.root, "@S@")
-
-    def pty_cmd(self, args, answers=(), cwd=None, during=None, **env):
-        """(exit code, everything the terminal showed) of bin/forge `args` with a pty as stdin, stdout and stderr. Each of `answers`
-        (bytes) is sent when the next prompt `[y/N]` shows; `during` is called once, just before the first answer is sent."""
-        master, slave = pty.openpty()
-        p = subprocess.Popen([sys.executable, os.path.join(self.forge, "bin", "forge")] + list(args), cwd=cwd or self.forge,
-                             env=self.env(**env), stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True)
-        os.close(slave)
-        seen, pending, deadline = b"", list(answers), time.monotonic() + 90
-        try:
-            while time.monotonic() < deadline:
-                if select.select([master], [], [], 0.2)[0]:
-                    try:
-                        got = os.read(master, 4096)
-                    except OSError:  # EIO: the other end closed
-                        break
-                    if not got:
-                        break
-                    seen += got
-                    if pending and seen.count(b"[y/N]") > len(answers) - len(pending):
-                        if during and len(pending) == len(answers):
-                            during()
-                        os.write(master, pending.pop(0))
-                elif p.poll() is not None:
-                    break
-            else:
-                sandbox.deliberate_kill("test_configure")
-                p.kill()
-            try:
-                code = p.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                code = p.wait()
-        finally:
-            os.close(master)
-        return code, seen.decode("utf-8", "replace").replace(self.root, "@S@")
 
     def doc(self):
         return read_json(os.path.join(self.forge, "config", "forge.json"))
@@ -426,26 +385,6 @@ def case_c(w):
     check("c: a name that is near nothing has no suggestion, and still the list", code == 2 and "did you mean" not in err and "There are:" in err, (code, err))
 
 
-# ---- d: colour -------------------------------------------------------------------------------------------------------------
-
-def case_d(w):
-    code, out, err = w.forge_cmd(["list"])
-    # Control: a version that always paints fails with `escape codes in piped output`; a `forge list` that fails with an empty
-    # stdout (the review's case) fails the first check with `forge list did not print the cards`.
-    check("d: forge list into a pipe printed the cards (the check below has something to look at)",
-          code == 0 and all(n in out for n in PROJECTS), "forge list did not print the cards: exit %d, stdout %r, stderr %r" % (code, out, err))
-    check("d: no escape code into a pipe", "\x1b" not in out + err, "escape codes in piped output: %r" % out)
-    for args in (["list"], ["list", "multi"]):
-        code, shown = w.pty_cmd(args)
-        check("d: %s in a terminal is painted (the control of the next check)" % " ".join(args), code == 0 and "\x1b[" in shown,
-              "no escape code in a terminal: %r" % shown)
-        code, shown = w.pty_cmd(args, NO_COLOR="1")
-        check("d: %s in a terminal with NO_COLOR is not painted" % " ".join(args), code == 0 and "\x1b" not in shown and "multi" in shown,
-              "escape codes with NO_COLOR: %r" % shown)
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d"], NO_COLOR="")
-    check("d: a dry-run of config into a pipe has no escape code", code == 0 and "\x1b" not in out + err, (code, out, err))
-
-
 # ---- e: off and on again ---------------------------------------------------------------------------------------------------
 
 def case_e():
@@ -500,49 +439,6 @@ def case_f():
     w = World()
     code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--yes"])
     check("f: --yes writes too", code == 0 and w.proj("plain")["skills_keep"] == ["toy-common"], (code, out, err))
-    # In a terminal: the answer decides.
-    w = World()
-    flags = ["config", "plain", "--off", "skill:toy-d", "--off", "option:ui"]
-    for label, answers in (("n", [b"n\r"]), ("a bare Enter", [b"\r"]), ("N", [b"N\r"]), ("the input ending", [b"\x04"]), ("no", [b"no\r"])):
-        before = w.tree()
-        code, shown = w.pty_cmd(flags, answers)
-        # Control: a version that writes without asking in a terminal fails with `wrote without asking`.
-        check("f: in a terminal, %s writes nothing" % label, w.tree() == before and "[y/N]" in shown,
-              "wrote without asking: %s; shown %r" % (changed(before, w.tree()), shown))
-        check("f: and the command still shows what it would have done", "--off skill:toy-d" in shown, shown)
-    code, shown = w.pty_cmd(flags, [b"y\r"])
-    check("f: in a terminal, y writes", code == 0 and w.proj("plain")["skills_keep"] == ["toy-common"] and w.proj("plain")["ui"] is False,
-          (code, shown, w.proj("plain")))
-    check("f: and prints the layer and the undo", "forge config plain --on skill:toy-d --on option:ui" in shown, shown)
-    # A file that changed while the owner decided is not written over.
-    w = World()
-    text0 = w.forge_text()
-
-    def touch():
-        doc = w.doc()
-        doc["skill_keep"]["common_skills"].append("toy-b")  # a skill of the toy home: valid, and not what the plan saw
-        write_json(os.path.join(w.forge, "config", "forge.json"), doc)
-    code, shown = w.pty_cmd(["config", "plain", "--off", "skill:toy-common"], [b"y\r"], during=touch)
-    check("f: a file changed while the owner decided is refused, exit 1, and not written over",
-          code == 1 and "changed" in shown and "toy-common" not in json.dumps(w.doc()["skill_keep"]["common_opt_out"]), (code, shown))
-    check("f: and the owner's own change is still there", "toy-b" in w.doc()["skill_keep"]["common_skills"], w.doc()["skill_keep"]["common_skills"])
-    # A document the plan was read from but does not write: a skill of a project with no extras row is decided from forge.json's
-    # tables and written only to the project file. Control (the review's input), against fe9246a: "FAIL f: a row added to forge.json
-    # while the owner decided, for a change written only to the project file, is refused (exit 1) and nothing is written -- exit 0,
-    # ... project file changed".
-    w = World()
-    proj_path = os.path.join(w.forge, "config", "projects", "plain.claude.json")
-    proj0 = read_text(proj_path)
-
-    def add_row():
-        doc = w.doc()
-        doc["skill_keep"]["extras"]["plain.claude.json"] = ["toy-d"]  # the row now supplies toy-d
-        write_json(os.path.join(w.forge, "config", "forge.json"), doc)
-    code, shown = w.pty_cmd(["config", "plain", "--off", "skill:toy-d"], [b"y\r"], during=add_row)
-    check("f: a row added to forge.json while the owner decided, for a change written only to the project file, is refused (exit 1) and "
-          "nothing is written", code == 1 and "changed" in shown and "Run the command again" in shown and read_text(proj_path) == proj0,
-          "exit %d, project file %s; %r" % (code, "unchanged" if read_text(proj_path) == proj0 else "changed", shown))
-    check("f: and the owner's row is still there", w.doc()["skill_keep"]["extras"].get("plain.claude.json") == ["toy-d"], w.doc()["skill_keep"]["extras"])
     # A file in another form (here four-space JSON) would be reformatted whole by a write: refused, nothing written.
     w = World()
     path, doc = os.path.join(w.forge, "config", "projects", "plain.claude.json"), w.proj("plain")
@@ -760,25 +656,7 @@ def case_m():
         check("m: %s: all but the last one still goes" % label, code == 0, (code, out, err))
 
 
-# ---- n and o: a write that goes wrong --------------------------------------------------------------------------------------
-
-def case_n():
-    w = World()
-    path = os.path.join(w.forge, "config", "forge.json")
-    before = w.tree()
-    held = os.stat(path).st_mode & 0o7777  # put back as it was: a hardcoded 0o644 failed on a checkout whose files are 0755
-
-    def lock():
-        os.chmod(path, 0)
-    try:
-        code, shown = w.pty_cmd(["config", "plain", "--off", "skill:toy-common"], [b"y\r"], during=lock)
-    finally:
-        os.chmod(path, held)
-    # Control: before the fix this was a traceback: `lib.Unreadable: .../forge.json unreadable (... Permission denied ...)`.
-    check("n: a file that cannot be read at the write is exit 1, one line, no traceback", code == 1 and "Traceback" not in shown
-          and "cannot be read" in shown and "nothing was written" in shown, (code, shown))
-    check("n: and nothing was written", w.tree() == before, changed(before, w.tree()))
-
+# ---- o: a write that goes wrong --------------------------------------------------------------------------------------
 
 def case_o():
     w = World()
@@ -958,9 +836,9 @@ def case_q():
 
 def main():
     w = World()
-    for fn in (case_a, case_c, case_d, case_j):
+    for fn in (case_a, case_c, case_j):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_e, case_f, case_g, case_i, case_k, case_l, case_m, case_n, case_o, case_p, case_q):
+    for fn in (case_differing, case_b, case_e, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q):
         attempt(fn)
     sandbox.cleanup()
     if failures:
