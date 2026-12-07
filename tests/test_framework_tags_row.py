@@ -5,7 +5,7 @@ how many tags and globs it looked at and how many protected_paths globs fwx stil
 tests/test_new.py (World), once with the real plugins/fwx as the framework plugin (so the answer is the real fwx's) and once with World's
 toy plugin, which has no bin/fwx.
 
-Cases (a project made by `forge new --framework --apply`, then committed on branch main):
+Cases (a project made by `forge new --framework --apply`, then committed on branch master):
   a  no catalogue committed: PASS naming fwx's default catalogue, the counts and the protected_paths globs.
   b  its own `.github/tags.json` committed (the copy `forge new` wrote): PASS naming it as the project's own.
   c  a catalogue with floor `huge`: FAIL naming the field, the value and the file to edit; `forge doctor` (no name) FAILs too, exit 1.
@@ -51,12 +51,12 @@ def git(path, *args):
 
 
 def make(w):
-    """forge new demo --framework --apply, then the project's first commit on `main` (fwx reads the catalogue of a commit)."""
+    """forge new demo --framework --apply, then the project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
     code, out = w.forge("new", "demo", "--stack", "node", "--framework", "--apply")
     if code != 0:
         raise AssertionError("forge new demo --framework --apply: exit %d: %s" % (code, tn.tail(out, 5)))
     p = w.project("demo")
-    git(p, "checkout", "-q", "-B", "main")
+    git(p, "checkout", "-q", "-B", "master")
     git(p, "add", "-A")
     git(p, "commit", "-q", "-m", "first")
     return p
@@ -86,7 +86,7 @@ def case_abc(w):
     git(p, "commit", "-q", "-m", "own catalogue")
     looked[0] += 1
     r, _ = row(w, "demo")
-    if not r or not r.startswith("PASS") or "its own catalogue (main:.github/tags.json)" not in r:
+    if not r or not r.startswith("PASS") or "its own catalogue (master:.github/tags.json)" not in r:
         bad.append("b: want a PASS naming the project's own catalogue: %s" % (r or "no `framework tags` row in forge doctor demo"))
     doc = tn.read_json(own)
     doc["tags"]["area:docs"]["floor"] = "huge"
