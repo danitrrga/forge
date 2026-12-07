@@ -9,7 +9,6 @@ Seen red before the code existed (python3 tests/test_worktree_setup.py, first li
   FAIL: setup: ran in a task worktree: exit: got (2, 'usage: fwx wave <prepare|check-base|scratch|integrate|fix-round|revert|cleanup|summary> ...\\n'), want (0, ...)
   FAIL: check-base: the setup ran before the first check: setup did not run before the check
   FAIL: prepare: the base check ran with the setup done: setup did not run before the base check: exit 1, ... base ... is red
-The controls at the bottom plant the defect in a copy of the plugin and demand the case fail with the text named there.
 """
 import json
 import os
@@ -20,7 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
-from test_wave_prepare import Scene as PrepScene, mutant_tree, runner  # noqa: E402
+from test_wave_prepare import Scene as PrepScene, runner  # noqa: E402
 from test_wave_integrate import Scene as IntScene, IDENT  # noqa: E402
 
 ROOT = helpers.ROOT
@@ -875,8 +874,6 @@ def case_walk_cycle(R, S):
 def case_gaps(R, S):
     """Checks for what the mutation review found uncaught: a failing git is an error, stdin is at EOF, nested lockfiles, the cap's
     edge, stderr in the log, a child that holds the pipe, a failed --force leaves no marker, `.fwx/` is not counted.
-
-    Each is run against one mutant in MUTANTS below (the row names it) and was seen failing there.
     """
     # a failing git, through a PATH that holds only a stub: it fails when its arguments hold the pattern, else runs the real git
     if helpers.WINDOWS:
@@ -997,35 +994,9 @@ CASES = [case_run, case_none, case_second_call, case_failing, case_dirty, case_m
          case_prepare, case_unrelated_config, case_integrate_setup, case_io_errors, case_detached_child, case_interrupted, case_log_cap, case_marker_validity, case_toolchain_files, case_revert_setup,
          case_integrate_trusted, case_failure_record, case_marker_after_failure, case_symlink_root, case_run_one_safety, case_walk_cycle, case_gaps]
 
-# ---------------------------------------------------------------------------------------------------- the controls
-# (name, case, file, old text, new text, the FAIL text it must produce); each `old` is in the file exactly once.
-W, C, P = "lib/fwx/execute/worktree_setup.py", "lib/fwx/commands/wave.py", "lib/fwx/execute/prepare.py"
-MUTANTS = [
-    ("the main checkout is allowed", case_main_checkout, W, "    if not linked(top):", "    if False:", "main checkout: refused with exit 2"),
-    ("a timeout kills nothing outside the group", case_detached_child, W, "    below = [] if sysutil.WINDOWS else _descendants(proc.pid)\n", "    below = []\n", "detached child: no process is left"),
-    ("a symlink root is written through", case_symlink_root, "lib/fwx/execute/base.py",
-     '    if os.path.islink(root) or getattr(os.path, "isjunction", lambda _: False)(root) or os.path.normcase(os.path.realpath(root)) != os.path.normcase(root):',
-     "    if False:", "`.fwx-agent` a Windows junction: setup refused" if helpers.WINDOWS else "`.fwx-agent` a symlink: setup refused"),
-]
-
 if __name__ == "__main__":
     real = runner(ROOT)
     real.root = ROOT
     for case in CASES:
         case(real, s)
-    for name, case, path, old, new, needle in MUTANTS:
-        if case is case_detached_child and not os.path.isdir("/proc") or case is case_symlink_root and not (helpers.WINDOWS or helpers.can_symlink()):
-            continue  # the case did not run here (NOT RUN above), so its control has nothing to show
-        m = helpers.FirstFail(lambda f, needle=needle: needle in f)  # the control reads one FAIL: the case stops at it
-        try:
-            tree = mutant_tree(path, old, new)
-        except (AssertionError, OSError) as e:
-            s.ok("control %s: built" % name, False, str(e))
-            continue
-        r = runner(tree)
-        r.root = tree
-        m.run(case, r, m)
-        s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
-        s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails),
-             "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     s.done()

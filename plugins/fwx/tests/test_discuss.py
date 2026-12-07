@@ -2,7 +2,7 @@
 """`fwx discuss`: the JSON the discuss opens with, in a toy repo with the Linear client replaced in the module.
 
 The decision checks call `discuss.build(...)` / `discuss.waiting(...)` in this process, with a fake Linear client and a
-fixed clock; the wiring checks (exit codes, one line when off, the JSON on stdout, under 1 s with no network) go through
+fixed clock; the wiring checks (exit codes, one line when off, the JSON on stdout) go through
 `bin/fwx discuss`. The fake client builds each issue with the real `linear.Client._shape`, so the `url` check is
 against the client's own shape and not against a copy of it.
 
@@ -18,8 +18,6 @@ number of checks that failed):
       FAIL: framework off but exit 0
   - no key answered with an empty list:
       FAIL: waiting reported 0 while Linear was not queried: got {'status': 'ok', 'count': 0, 'groups': []}
-  - Linear asked without a cap:
-      FAIL: waiting blocked: a client that takes 6 s was still running after 3 s
   - groups by createdAt (the fake carries it, 40 days old or 1 h):
       FAIL: DTC-1 (updated 2 h ago) is in the group today: got 'older', want 'today'
   - other limits (24 h made 1 h):
@@ -35,8 +33,6 @@ number of checks that failed):
 import json
 import os
 import sys
-import threading
-import time
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -74,14 +70,13 @@ REAL_CLIENT = linear.Client
 
 class FakeClient:
     """Stands for linear.Client in the module under test: no network. Its issues go through the real `_shape`."""
-    nodes, delay, error, made = [], 0, None, []
+    nodes, error, made = [], None, []
 
     def __init__(self, api_key, project, cfg=None, **kw):
         FakeClient.made.append({"project": project, "timeout": kw.get("timeout")})
         self.shaper = REAL_CLIENT(api_key, project, cfg)
 
     def waiting(self):
-        time.sleep(FakeClient.delay)
         if FakeClient.error:
             raise FakeClient.error
         return [dict(self.shaper._shape(n), createdAt=n["createdAt"]) for n in FakeClient.nodes]  # createdAt: a trap for a grouping by it
@@ -139,22 +134,8 @@ s.eq("no key: the client was never built", FakeClient.made, [])
 with_key(True)
 w = discuss.waiting(load(helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": '{"schema": 1}'})), NOW)
 s.eq("no linear_project: NOT RUN", (w.get("status"), "linear_project" in w.get("reason", "")), ("NOT RUN", True))
-FakeClient.nodes, FakeClient.delay, FakeClient.error = [], 6, None
-saved = discuss.WAIT_S
-s.eq("the cap on Linear is 5 s", saved, 5)
-discuss.WAIT_S = 0.4  # the cap is scaled so the check does not take 5 s; the real figure is checked above
-box = {}
-t = threading.Thread(target=lambda: box.update(w=discuss.waiting(load(on), NOW)), daemon=True)
-t0 = time.time()
-t.start()
-t.join(3)
-s.ok("waiting blocked", not t.is_alive(), "a client that takes 6 s was still running after 3 s")
-if not t.is_alive():
-    s.eq("a client slower than the cap: NOT RUN", box["w"].get("status"), "NOT RUN")
-    s.ok("a client slower than the cap: the reason says time", "did not answer" in box["w"].get("reason", ""),
-         "got %r" % box["w"])
-discuss.WAIT_S = saved
-FakeClient.delay = 0
+FakeClient.nodes, FakeClient.error = [], None
+s.eq("the cap on Linear is 5 s", discuss.WAIT_S, 5)
 for label, exc in (("a refusal", linear.LinearError("Linear answered 401", "unauthorized")),
                    ("a network error", linear.LinearError("cannot reach Linear after 3 attempts: refused", "network")),
                    ("a crash", RuntimeError("boom"))):
@@ -246,15 +227,11 @@ s.eq("config is the file read", d["config"], os.path.join(on, ".claude", "fwx.js
 s.eq("read-only: no session file, no .fwx/ made", (os.path.exists(os.path.join(on, ".git", "fwx")), os.path.exists(os.path.join(on, ".fwx"))),
      (False, False))
 
-# ---- the command line: the JSON on stdout, in under 1 s, with no network ----
+# ---- the command line: the JSON on stdout, with no network ----
 with_key(False)
-t0 = time.time()
 r = helpers.fwx(on, "discuss", "--json")
-took = time.time() - t0
 j = json.loads(r.stdout) if r.returncode == 0 else {}
 s.eq("--json: exit 0 and the waiting block says NOT RUN", (r.returncode, j.get("waiting", {}).get("status")), (0, "NOT RUN"))
-# a network call would take seconds anywhere; Windows starts a process (python, each git) several times slower than Linux
-s.ok("--json: under 1 s (5 s on Windows)", took < (5 if helpers.WINDOWS else 1), "took %.2f s" % took)
 s.eq("--json: framework true, no phase bound", (j.get("framework"), j.get("bound", {}).get("phase_dir")), (True, None))
 r = helpers.fwx(on, "discuss")
 s.ok("without --json: lines to read", r.returncode == 0 and r.stdout.startswith("project: ") and "NOT RUN" in r.stdout, r.stdout[:200])

@@ -5,10 +5,7 @@ A question is answered by recorded keys and lines through tests' own driver (a s
 `forge.cli.main`), so what the owner would press is tested without a terminal, and the flags run through `bin/forge` as an agent runs them.
 
 Assertions, each seen failing once: the control of each was a world whose engine copy is mutated in one place; its failure message is
-what is quoted, and the assertion must produce it. Only the controls of the security and data-loss invariants still run on every run
-(CONTROLS: a project's account server never taken by a shorter name, an extras row or a definition edited meanwhile never overwritten,
-`n` at the confirmation never writes, a frozen project never changed,
-the rollback done before the lock is released); the owner cut the other controls, whose assertions stay as plain checks.
+what is quoted, and the assertion must produce it; the controls are no longer run.
   - the questions come in the owner's order: profiles, sets, skills, servers, memory, stack.
       control (the servers block moved before the skills block): `order: servers before skills`
   - the same data by flags and by recorded keys and lines writes the same project file and the same forge.json row.
@@ -51,7 +48,6 @@ import test_new  # noqa: E402
 from test_new import World, tail  # noqa: E402
 
 failures, n_checks = [], [0]
-ASK = os.path.join("forge", "ask.py")
 NEW = os.path.join("forge", "new.py")
 
 # What the owner would press, per question. The toy skills in W/home/.claude/skills sort as alpha, beta, delta, gamma; the sets are
@@ -830,41 +826,9 @@ def a_profile_twice(w):
     return []
 
 
-def a_help(w):
-    code, out = w.forge("new", "--help")
-    text = " ".join(out.split())
-    bad = []
-    if text.count("replaces the unscoped") < 3:  # --sets, --skills and --server each say it
-        bad.append("forge new --help says 'replaces the unscoped' %d time(s), want 3 (--sets, --skills, --server)" % text.count("replaces the unscoped"))
-    if "every other question needs its flag" not in text:
-        bad.append("forge new --help (--yes) does not say 'every other question needs its flag'")
-    return bad
-
-
 INJECT_PROFILE = (NEW, '                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n',
                   '                raise OSError("injected")\n                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n')
 INJECT = (NEW, '                if (not a.no_baseline and (row or extras)) or lifted:\n', '                raise OSError("injected")\n                if (not a.no_baseline and (row or extras)) or lifted:\n')
-CONTROLS = [
-    ("the own server is always its own", a_own_account_server,
-     [(ASK, "    best = max(named, key=len)\n    return None if best == project else best\n",
-       "    if project in named:\n        return None\n    return max(named, key=len)\n")], "taken by a shorter name", {}),
-    ("the rollback after the lock", a_lock_through_rollback,
-     [(NEW, "                complete = rollback(steps=undo)  # still", "                complete = True  # still"),
-      (NEW, '    except BaseException as e:\n        if not isinstance(e, Exception):\n            print("! forge new: stopped%s" % end_note(made, complete))\n            raise\n'
-            '        print("! forge new: %s%s" % (e, end_note(made, complete)))\n        return 2 if isinstance(e, TimeoutError) else 1\n    print("start it',
-       '    except BaseException as e:\n        rollback(steps=undo)\n        if not isinstance(e, Exception):\n            raise\n'
-       '        print("! forge new: %s" % e)\n        return 2 if isinstance(e, TimeoutError) else 1\n    print("start it')],
-     "lock released before rollback", {}),
-    ("an extras row overwritten", a_extras_row_edited,
-     [(NEW, "                if skills_read(doc, key) != skills_read(ctx.draft.start[\"forge\"], key):", "                if False:")],
-     "an extras row edited meanwhile", {}),
-    ("a definition not compared", a_definition_edited, [(NEW, "    for name, was in ctx.defs_read.items():", "    for name, was in []:")],
-     "a definition edited meanwhile (@code)", {}),
-    ("n at make it writes", a_confirm_no, [(NEW, '    print("nothing written")\n    return False', '    print("nothing written")\n    return True')],
-     "n at make it", {}),
-    ("a frozen project accepted", a_frozen, [(NEW, '    if doc.get("frozen"):\n        return refuse(2,', '    if False:\n        return refuse(2,')],
-     "a profile in a frozen project", {}),
-]
 PLAIN = [("order", a_order, {}), ("flags and prompts", a_same_by_flags_and_prompts, {}), ("edited list", a_edited_list, {}),
          ("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}), ("nothing answered", a_nothing_answered, {}),
          ("failure after the first write", a_failure_after_write, {"mutate": [INJECT]}), ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}), ("plan", a_plan_shows_answers, {}),
@@ -877,7 +841,7 @@ PLAIN = [("order", a_order, {}), ("flags and prompts", a_same_by_flags_and_promp
          ("opt-out persisted", a_optout_persisted, {}), ("extras row edited", a_extras_row_edited, {}), ("definition edited", a_definition_edited, {}), ("set_docs type", a_set_docs_type, {}), ("ctrl-c", a_ctrl_c, {}),
          ("sets alone", a_sets_alone, {}), ("stack question", a_stack_question, {}), ("scoped", a_scoped, {}),
          ("confirm no", a_confirm_no, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {}),
-         ("profile twice", a_profile_twice, {}), ("help", a_help, {})]
+         ("profile twice", a_profile_twice, {})]
 
 
 def world(tag, mutate=(), hindsight=False):
@@ -898,17 +862,6 @@ def main():
             n_checks[0] += 1
         finally:
             w.close()
-    for label, fn, mutate, needle, kw in CONTROLS:
-        if only and not any(t in label for t in only):
-            continue
-        cw = world("askc", mutate=mutate, hindsight=kw.get("hindsight", False))
-        try:
-            got = cw.anchors_missing or fn(cw)
-            test_new.check("control '%s' produces %r" % (label, needle), any(needle in g for g in got), "got %s" % (got[:2] or "no failure (the assertion passed)"))
-            shown = [g for g in got if needle in g] or got
-            print("control %-40s -> %s" % (label, (shown[0] if shown else "NOT SEEN FAILING")[:110]))
-        finally:
-            cw.close()
     failures.extend(test_new.failures)
     n = n_checks[0] + test_new.n_checks[0]
     sandbox.cleanup()

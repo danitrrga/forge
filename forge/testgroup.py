@@ -173,8 +173,7 @@ def parse_shard(values):
 
 # The slowest fwx files (measured per file in CI: test_wave_run 272 s, test_wave_review 163 s, then smaller ones) are dealt first, in this
 # order, round-robin to the 3 shards: the three heaviest are in three different shards. Files of the list left with their commands (the UI
-# walk's four suites went with the walk), so the shard sums are not re-measured. A stale name costs minutes, never a result (tests/test_test_shard.py checks that every
-# name is a tracked file).
+# walk's four suites went with the walk), so the shard sums are not re-measured. A stale name costs minutes, never a result.
 FWX_SLOW_FIRST = (
     "tests/test_wave_run.py", "tests/test_wave_review.py", "tests/test_ci_gate.py",
     "tests/test_wave_integrate.py", "tests/test_wave_report.py",

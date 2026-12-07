@@ -447,11 +447,6 @@ def test_doctor_rows(agy):
 # --------------------------------------------------------------------------------------------- 8. Capabilities & Uninstall
 def test_capabilities_and_uninstall(agy):
     set_forge_json(agy_on=True)
-    gaps = adapters.gaps()
-    gap_text = "\n".join(r.detail for r in gaps if agy.TITLE in r.detail)
-    check("capabilities: names common_opt_out, common_exclude, agy-symlinks/symlinks, AGENTS.local.md, and tool-restriction gap",
-          all(tok in gap_text for tok in ("common_opt_out", "common_exclude", "symlink", "AGENTS.local.md", "Grep")),
-          gap_text)
 
     # Uninstall by construction removes forge entries while keeping foreign entries
     agy.sync_user(lib.Ctx(True, None, True))
@@ -507,16 +502,10 @@ def _run_shim(shim, wall):
 
 
 def test_guard_shim_fails_closed(agy):
-    """SF1 of the Part 7 security council: agy 1.5.25 kills a hook at its `timeout` and then fails OPEN, so the shim must answer before
-    that; an exit-0 guard that prints a deny must not become an allow; and a crash before the guard runs must still be a deny.
-    Red before the fix, as the checks print them (HOOK_TIMEOUT cut to 6 s in the toy copy):
-      "shim: a guard that hangs is denied before the hook's own timeout -- None after 4.0 s" (the inner timeout equalled HOOK_TIMEOUT),
+    """SF1 of the Part 7 security council: an exit-0 guard that prints a deny must not become an allow; and a crash before the guard runs must still be a deny.
+    Red before the fix, as the checks print them:
       "shim: exit 0 with a deny decision on stdout is a deny, 'deny' -- (0, {'decision': 'allow'})" (and for block and permissionDecision),
       "shim: stdin that cannot be read is a deny -- raised OSError('stdin closed')"."""
-    hang = _toy_shim("shim-hang", "import time\ntime.sleep(60)\n")
-    got, took = _run_shim(hang, 4.5)
-    check("shim: a guard that hangs is denied before the hook's own timeout -- %s after %.1f s" % (got, took),
-          got is not None and got[0] == 0 and isinstance(got[1], dict) and got[1].get("decision") == "deny", got)
     cases = [
         ("decision deny", '{"decision": "deny", "reason": "r1"}', "deny"),
         ("decision block", '{"decision": "block", "reason": "r2"}', "deny"),

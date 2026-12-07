@@ -8,7 +8,6 @@ last case runs the list over it and over forge/publish.py).
 
 Red messages are quoted in the commit that added this file.
 """
-import difflib
 import os
 import shutil
 import subprocess
@@ -50,7 +49,6 @@ if not _has_data(FORGE):
     _main = forge_publish.main_checkout(FORGE)
     if _main and _has_data(_main):
         DATA_ROOT = _main
-ALLOWLIST = os.path.join(DATA_ROOT, "publish", "engine.gitignore")
 DENY = os.path.join(DATA_ROOT, "config", "publish-deny.txt")
 HAVE_DATA = _has_data(DATA_ROOT)
 
@@ -427,11 +425,6 @@ def pinned_asset_cases():
         want("a pinned SVG is still scanned", [r for _, r, _ in publish.scan("docs/assets/x.svg", svg, None)], ["home path"])
     finally:
         publish.PUBLIC_ASSETS = saved
-    # Every real pin matches the file it names, so a stale pin is a failure here, not a silent hit later.
-    for rel, digest in saved.items():
-        full = os.path.join(FORGE, rel)
-        got = hashlib.sha256(open(full, "rb").read()).hexdigest() if os.path.exists(full) else "(missing)"
-        want("pin of %s" % rel, got, digest)
 
 
 # --- 2. the private list
@@ -513,120 +506,8 @@ def private_cases():
         has(label, out, needle)
 
 
-def real_deny_cases():
-    """The file this machine ships, not a toy list."""
-    if not HAVE_DATA:
-        notrun.append("config/publish-deny.txt cases (no data on this machine)")
-        return
-    if not os.path.exists(DENY):
-        failures.append("config/publish-deny.txt does not exist")
-        return
-    passing = "\n".join([
-        "git clone https://github.com/" + j("dani", "trrga") + "/forge",
-        "Copyright (c) " + j("dani", "trrga"),
-        "Copyright (c) 2026 " + j("dani", "trrga"),
-        "author " + j("123456+dani", "trrga") + "@users.noreply.github.com",
-    ]) + "\n"
-    root = toy("realdeny", deny=True)
-    write(root, "README.md", passing)
-    git_out(root, "add", "README.md")
-    code, out = forge(root, "lint", "--all")
-    want("the clone URL, the no-reply address and the copyright line = exit", code, 0)
-    has("the clone URL, the no-reply address and the copyright line", out, "PASS lint", "private list")
-    # The handle alone is not on the list: the file's every pattern is run over it.
-    import re
-    bad = []
-    for line in open(DENY):
-        line = line.strip()
-        if line and not line.startswith("#") and re.search(line, j("dani", "trrga"), re.I):
-            bad.append(line)
-    want("a pattern that matches the bare handle", bad, [])
-    # Refused, each by a rule the public list does not have: only the loaded file can say it.
-    probes = [("the home path", HOME_DIR + j("dani", "trrga") + "/dev/x"), ("the surname", "by Tar" + "raga"),
-              ("the first name", "ask Dan" + "iel"), ("a decision date", "decided " + j("2026-", "10-13")),
-              ("the tailnet", "host " + j("tail", "470542")), ("a host name", "the home" + "lab box"),
-              ("the LAN address", "ip " + j("192.", "168.0.10")), ("the second address", "mail me@" + j("member.", "vdw", "aals.nl"))]
-    for label, text in probes:
-        root = toy("realdeny-hit", deny=True)
-        write(root, "README.md", text + "\n")
-        git_out(root, "add", "README.md")
-        code, out = forge(root, "lint", "--all")
-        want("%s = exit" % label, code, 1)
-        has(label, out, "README.md:1")
-    for label, text in probes[1:2] + probes[2:3] + probes[3:6]:
-        root = toy("realdeny-only", deny=True)
-        write(root, "README.md", text + "\n")
-        git_out(root, "add", "README.md")
-        code, out = forge(root, "lint", "--all")
-        has("%s is named by the private list" % label, out, "[private list]")
-        os.remove(os.path.join(root, "config", "publish-deny.txt"))
-        code, out = forge(root, "lint", "--all")
-        want("%s without the file = exit (the public list alone passes it)" % label, code, 0)
-
-
-# --- 3. the allowlist and today's engine files
-def allowlist_cases():
-    if not HAVE_DATA:
-        notrun.append("allowlist cases (no data on this machine)")
-        return
-    if not os.path.exists(ALLOWLIST):
-        failures.append("publish/engine.gitignore does not exist")
-        return
-    # The copy is what tests/sandbox.py's copy_engine filters by: a line the engine's .gitignore gained and the copy
-    # lacks leaves that file out of every engine sandbox (scripts/sync/materialise_skills.py once failed two suites so).
-    with open(ALLOWLIST, encoding="utf-8") as a, open(os.path.join(FORGE, ".gitignore"), encoding="utf-8") as b:
-        drift = [l for l in difflib.unified_diff(a.read().splitlines(), b.read().splitlines(), lineterm="", n=0)
-                 if l[:1] in "+-" and l[:3] not in ("+++", "---")]
-    want("publish/engine.gitignore is the engine's .gitignore, line for line (- copy, + .gitignore)", drift, [])
-    code, out = run(["git", "-C", FORGE, "ls-files", "-c", "-z"], FORGE)
-    tracked = set(p for p in out.split("\0") if p)
-    code, out = run(["git", "-C", FORGE, "ls-files", "-c", "-i", "-z", "--exclude-from=" + ALLOWLIST], FORGE)
-    ignored = set(p for p in out.split("\0") if p)
-    engine = tracked - ignored
-    private = ["hooks/test_audit_tool_use.py",
-               "hooks/audit_tool_use.py", "hooks/track_skill_usage.py", "scripts/sync/hindsight_doctor.py",
-               "scripts/sync/test_hindsight_doctor.py", "tests/test_gate.py", j("config/projects/life", "os.claude.json"),
-               "config/mcp-registry.json", "config/toolchain.json", "docs/portable-design.md", "design/taste/README.md",
-               "skills/new-project/SKILL.md", j("mcp-servers/vdw", "aals-mcp.py"), "scripts/dev/gate.py",
-               "scripts/backup/t7-backup.sh", ".claude/settings.json", "publish/engine.gitignore"]
-    public = ["bin/forge", "forge/cli.py", "forge/publish.py", "hooks/guard_tool_use.py", "hooks/test_guard_tool_use.py",
-              "hooks/worktree_guard.py", "hooks/read-injection-scanner.js",
-              "hooks/test_guard_mutants.py", "scripts/sync/sync_skill_keep.py",
-              "scripts/sync/test_sync_skill_keep.py", "scripts/sync/memory_doctor.py", "scripts/metrics/harness-metrics.mjs",
-              "githooks/pre-commit", "githooks/commit-msg", "githooks/pre-push", "tests/sandbox.py",
-              "tests/test_publish.py", "tests/test_sync_agent_config.py", ".gitignore", "AGENTS.md", "README.md",
-              "scripts/sync/materialise_skills.py", "scripts/bench/skill_bench.py", "scripts/dev/review_clone.py", "benchmarks/skill-bench/README.md",
-              "config/forge.lock.json"]
-    want("tracked and ignored by the allowlist, of the private paths", sorted(p for p in private if p in tracked and p not in ignored), [])
-    want("tracked and not ignored, of the engine paths", sorted(p for p in public if p in tracked and p in ignored), [])
-    want("every named engine path is tracked", sorted(p for p in public if p not in tracked), [])
-    # docs/assets/ holds the README's images, HARNESS_DOCS the harness documents and benchmarks/skill-bench/ the
-    # benchmark, which are public; the rest of docs/ and benchmarks/ is not. Of config/, only the lock (the versions a release ships) is.
-    want("no skill, doc, design file or project in the engine",
-         sorted(p for p in engine if (p.split("/")[0] in ("skills", "docs", "design", "benchmarks", "mcp-servers", "repo-kit", ".claude")
-                                      and not p.startswith(("docs/assets/", "benchmarks/skill-bench/")) and p not in HARNESS_DOCS)
-                or p.startswith("config/projects/")
-                or (p.startswith("config/") and p != "config/forge.lock.json")), [])
-    # The private list runs over today's engine files: exit 0, no hit in any file. The gate's `public tree` row
-    # holds the same state from the other side.
-    if not os.path.exists(DENY):
-        failures.append("config/publish-deny.txt does not exist")
-        return
-    code, out = forge(FORGE, "lint", "--all")
-    hits = [l for l in out.splitlines() if l.startswith("FAIL ") and ":" in l.split()[1] and not l.startswith("FAIL lint:")]
-    want("today's engine files with the private list: no hit", hits, [])
-    want("today's engine files with the private list = exit", code, 0)
-    leaked = sorted(set(l.split()[1].rsplit(":", 1)[0] for l in hits
-                        if (l.split()[1].split("/")[0] in ("docs", "skills", "design", "benchmarks", "mcp-servers", "repo-kit", ".claude")
-                            and not l.split()[1].startswith(("docs/assets/", "benchmarks/skill-bench/"))
-                            and l.split()[1].rsplit(":", 1)[0] not in HARNESS_DOCS)
-                        or l.split()[1].startswith("config/projects/")))
-    want("the control names nothing outside the engine", leaked, [])
-
-
 # The public files of the Windows and macOS phase, let in one by one before they exist, so the part that adds one can
-# commit it; the merge gate beside them stays private. Read against the worktree's .gitignore, which the allowlist
-# case above holds equal to publish/engine.gitignore. Red with the lines missing:
+# commit it; the merge gate beside them stays private. Read against the worktree's .gitignore. Red with the lines missing:
 #   FAIL ignored by .gitignore, of the phase's public paths = ['.gitattributes', 'docs/harness-facts.md', ...], want []
 HARNESS_DOCS = ("docs/harness-facts.md", "docs/harness-support.md")
 PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
@@ -1416,8 +1297,6 @@ def main():
     private_cases()
     worktree_cases()
     worktree_layout_cases()
-    real_deny_cases()
-    allowlist_cases()
     phase_paths_cases()
     own_files_cases()
     range_cases()

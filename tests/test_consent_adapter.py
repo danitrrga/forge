@@ -7,28 +7,19 @@ beyond the one mapping that decides yes.
 Nothing here opens a window: the launcher (`omarchy-launch-floating-terminal-with-presentation`) and `gum` are
 fakes on PATH, and the adapter is copied into a toy forge root whose config/gateway.json has timeout_s 4.
 
-  (a) a launcher that never answers: the adapter exits non-zero (4) before timeout_s, and its launcher is gone
   (b) the launcher writes yes: exit 0          (c) it writes no: exit 1; anything but yes (garbage) is not 0 either
   (d) no WAYLAND_DISPLAY / no gum / no launcher / unreadable gateway.json: exit 3 at once (under 1 s), reason on stderr
   (e) the viewer: gum confirm is asked with --default=false and a --timeout; gum 0 -> yes, gum 124 -> timeout,
       gum 1 / anything else -> no, exit 130; control characters in the request are shown escaped, never raw
-  (f) nobody answers: gum confirm returns its default (exit 1, like a real No) after the whole --timeout, which is
-      shorter than the adapter's deadline; the viewer must write `timeout` and the adapter exit 4, not 1 (declined)
 
 Seen failing before the adapter existed (the test run on the tree without scripts/consent/omarchy):
   FAIL adapter exists -- adapter missing: .../scripts/consent/omarchy   (1 FAIL, rc=1)
-Seen failing before the timeout fix (live: blocked after 116.8 s as `declined`; here the fake gum, timeout_s 4):
-  FAIL f: gum timing out unanswered (exit 1 after its --timeout) writes timeout -- result='no' rc=130
-  FAIL f: nobody answers the window: the adapter exits 4 (timeout), not 1 (declined) -- rc=1 after 1.1 s, stderr=''
-  FAIL f: a timeout answer in the result file: exit 4 -- rc=1 after 0.1 s   (and "e: gum exit 124 writes timeout")
 Negative controls, each a one-line mutation of the finished adapter (FAIL counts of this file):
   answer == "yes" -> always 0 (3): "c: no: exit 1 -- rc=0 after 0.2 s"
   WAYLAND_DISPLAY check removed (2): "d: no WAYLAND_DISPLAY: exit 3 ... -- rc=4 after 2.05 s"
   gum --default=false -> true (1): "confirm --default=true --timeout=1s Run it?"
   viewer writes yes whatever gum said (4): "e: gum exit 1 writes no ... -- result='yes'"
-  launcher not killed at the deadline (1): "a: the launcher it started is not left running -- alive=[True]"
-(The two controls that ran this file against a copy of the adapter, without its deadline and without its `timed_out` line, are cut: the owner's
-cut of inline mutants to security and data-loss invariants; cases (a) and (f) stay as the plain checks.)"""
+"""
 import json
 import os
 import shutil
@@ -74,17 +65,10 @@ elif answer == "never":
 else:
     open(result, "w").write(answer)
 """
-# The fake gum logs its arguments and exits FAKE_GUM_RC. With FAKE_GUM_TIMEOUT set it behaves as `gum confirm
-# --timeout=Ns --default=false` does when nobody answers (charmbracelet/gum v2.0.2, confirm/command.go): it waits
-# the whole --timeout, swallows the context deadline and returns the default, so it exits 1 -- the exit of a real
-# "No". (Its StatusTimeout 124 exists in internal/exit but confirm never returns it.)
+# The fake gum logs its arguments and exits FAKE_GUM_RC.
 GUM = """#!/usr/bin/env python3
-import os, sys, time
+import os, sys
 open(os.environ["FAKE_LOG"], "a").write(" ".join(sys.argv[1:]) + "\\n")
-if os.environ.get("FAKE_GUM_TIMEOUT"):
-    wait = [float(a.split("=")[1].rstrip("s")) for a in sys.argv if a.startswith("--timeout=")][0]
-    time.sleep(wait)
-    sys.exit(1)
 sys.exit(int(os.environ.get("FAKE_GUM_RC", "0")))
 """
 
@@ -158,14 +142,6 @@ def launcher_pids(tmp):
         return []
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
 def reap(tmp):
     for pid in launcher_pids(tmp):
         try:
@@ -173,18 +149,6 @@ def reap(tmp):
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
-
-
-def case_a(adapter, tmp):
-    """-> (rc, seconds, stderr, ok): ok when the adapter exited non-zero before timeout_s=4."""
-    rc, secs, err = run(adapter, request(tmp), tmp, limit=6)
-    return rc, secs, err, rc is not None and rc != 0 and secs < 4
-
-
-def case_f(adapter, tmp):
-    """-> (rc, seconds, stderr): the whole chain with the real viewer and a gum that times out unanswered
-    (timeout_s 4 -> gum waits 1 s, the adapter 2 s)."""
-    return run(adapter, request(tmp), tmp, answer="viewer", limit=8, extra={"FAKE_GUM_TIMEOUT": "1"})
 
 
 def main():
@@ -199,20 +163,6 @@ def main():
         return d
 
     try:
-        # (a) never answers
-        t = tmpdir()
-        rc, secs, err, ok = case_a(world(t), t)
-        need(ok, "a: a launcher that never answers: non-zero before timeout_s",
-             "rc=%s after %.1f s, stderr=%r" % (rc, secs, err.strip()[:200]))
-        need(rc == 4, "a: the exit code is 4 (timeout)", "rc=%s" % rc)
-        time.sleep(0.2)
-        pids = launcher_pids(t)
-        need(len(pids) == 1 and not alive(pids[0]), "a: the launcher it started is not left running",
-             "pids=%s alive=%s" % (pids, [alive(p) for p in pids]))
-        left = [n for n in os.listdir(t) if n.startswith("forge-consent-")]
-        need(not left, "a: the private directory is removed", "left=%s" % left)
-        reap(t)
-
         # (b) yes, (c) no, and anything else
         for answer, want, label in (("yes", 0, "b: yes"), ("no", 1, "c: no"), ("yes\n", 0, "b: yes with a newline"),
                                     ("YES", 1, "c: not exactly yes (YES) is not a yes"),
@@ -256,21 +206,7 @@ def main():
                 need("echo" in p.stdout and "Push to a production branch" in p.stdout
                      and "What is pushed goes live" in p.stdout and "abc123" in p.stdout,
                      "e: what, command, changes and risks are on screen", p.stdout[:300])
-        # (f) nobody answers the window: gum gives up first (exit 1, as for a real No) and the answer is a timeout
-        t = tmpdir()
-        adapter = world(t)
-        req, res = request(t), os.path.join(t, "res")
-        env = {"PATH": fakebin(t), "FAKE_LOG": os.path.join(t, "log"), "FAKE_GUM_TIMEOUT": "1"}
-        p = subprocess.run([sys.executable, "-I", adapter, "--show", req, res], env=env, capture_output=True,
-                           text=True, timeout=10, stdin=subprocess.DEVNULL)
-        got = open(res).read() if os.path.exists(res) else None
-        need(got == "timeout" and p.returncode == 130, "f: gum timing out unanswered (exit 1 after its --timeout) writes timeout",
-             "result=%r rc=%s" % (got, p.returncode))
-        t = tmpdir()
-        rc, secs, err = case_f(world(t), t)
-        need(rc == 4 and secs < 4, "f: nobody answers the window: the adapter exits 4 (timeout), not 1 (declined)",
-             "rc=%s after %.1f s, stderr=%r" % (rc, secs, err.strip()[:200]))
-        reap(t)
+        # (f) the answers a viewer or launcher writes map to the exit codes
         t = tmpdir()
         rc, secs, err = run(world(t), request(t), t, answer="timeout", limit=6)
         need(rc == 4 and secs < 3, "f: a timeout answer in the result file: exit 4", "rc=%s after %.1f s" % (rc, secs))

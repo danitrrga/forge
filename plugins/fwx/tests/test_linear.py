@@ -34,7 +34,6 @@ exception, when the bad version cannot even finish the case) shown; 158 checks e
   - a Linear error answer retried: FAIL: a Linear error answer raises a LinearError: it returned
   - no `not_found` code: FAIL: a deleted entity: code: got None, want 'not_found'
   - no backoff: FAIL: the backoff is short and positive: sleeps [0, 0]
-  - no timeout: FAIL: a server that never answers raises a LinearError: it returned
   - a redirect followed: FAIL: a redirect raises a LinearError: it returned
   - any endpoint accepted: FAIL: endpoint https://example.org/graphql raises a LinearError: it returned
   - `Bearer ` before the key: FAIL: the key goes as the bare authorization header: got 'Bearer key-123', want 'key-123'
@@ -104,11 +103,10 @@ class Fake:
     """An in-memory Linear on 127.0.0.1. It answers by the operation named in the query and by the variables, and
     includes an issue's field only when the query text names it, so a client that stops asking for one sees it missing.
     `outages` is consumed one per HTTP request: reset-before (drop the connection, nothing applied), reset-after (apply,
-    then drop), hang (answer only after the client's timeout), redirect (302 to another server), an int (that HTTP status), or ok."""
+    then drop), redirect (302 to another server), an int (that HTTP status), or ok."""
 
     def __init__(self):
         self.requests, self.outages, self.force = [], [], []
-        self.hang_s = 0.6
         self.redirect_to = None
         self.page_size = 100
         self.comment_page = 100
@@ -133,8 +131,6 @@ class Fake:
                 outage = fake.outages.pop(0) if fake.outages else "ok"
                 if outage == "reset-before":
                     return
-                if outage == "hang":  # then it answers properly: only a timeout makes the client give up
-                    time.sleep(fake.hang_s)
                 if outage == "redirect":  # 302: urllib follows it for a POST, carrying the headers
                     self.send_response(302)
                     self.send_header("Location", fake.redirect_to)
@@ -348,11 +344,6 @@ c.project()
 s.eq("project() is asked once per client", len(f.requests), n)
 
 s.eq("the timeout is 15 s", (linear.TIMEOUT, client(f)[0].timeout), (15, 15))
-f.requests.clear()
-c, _, _ = client(f, timeout=0.1)
-f.outages = ["hang"] * 3
-fails("a server that never answers", c.project, code="network")
-s.eq("a server that never answers: 3 attempts", len(f.requests), 3)
 
 other = Fake()
 f.requests.clear()

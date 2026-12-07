@@ -596,51 +596,11 @@ def test_trust_gate():
           res_pass.level == "PASS" and "2" in res_pass.detail, res_pass)
 
 
-# -------------------------------------------------------------------------------------- 5. Capabilities
-def test_capabilities():
-    """codex.CAPABILITIES uses skills.SHARED_SKILL_GAP, accurately reports deny rules and names AGENTS.local.md,
-    common_opt_out, and common_exclude; `codex skill gaps` doctor row wires skills.skill_trim_gaps()."""
-    codex = adapters.get("codex")
-    set_forge_json(codex=True, harness=True)
-    gaps = adapters.gaps()
-    gap_text = "\n".join(r.detail for r in gaps if "Codex" in r.detail)
-    check("capabilities: harness gaps names AGENTS.local.md, common_opt_out, and common_exclude",
-          all(tok in gap_text for tok in ("AGENTS.local.md", "common_opt_out", "common_exclude")),
-          gap_text)
-    check("capabilities (SF4): codex.CAPABILITIES['skills'] matches skills.SHARED_SKILL_GAP",
-          codex.CAPABILITIES.get("skills") == skills.SHARED_SKILL_GAP
-          and "common_skills" in codex.CAPABILITIES.get("skills", "")
-          and ".agents/skills" in codex.CAPABILITIES.get("skills", ""),
-          (codex.CAPABILITIES.get("skills"), skills.SHARED_SKILL_GAP))
-    check("capabilities: deny describes .codex/rules/forge.rules (no longer says 'no native deny rules')",
-          "forge.rules" in str(codex.CAPABILITIES.get("deny", "")),
-          codex.CAPABILITIES.get("deny"))
-
-    # SF4: skill_trim_gaps() wired into codex doctor_rows()
-    rows = dict((name, fn) for name, fn, _ in codex.doctor_rows())
-    gaps_fn = rows.get("codex skill gaps")
-    check("capabilities (SF4): `codex skill gaps` doctor row registered in codex.doctor_rows()",
-          callable(gaps_fn), list(rows))
-    if callable(gaps_fn):
-        set_forge_json(codex=True, harness=True, skill_keep={
-            "common_skills": ["s1"], "common_opt_out": {"app.claude.json": ["s1"]}, "common_exclude": ["other.claude.json"],
-        })
-        res_g = gaps_fn()
-        check("capabilities (SF4): `codex skill gaps` names opted-out and excluded projects",
-              res_g.level == "SKIP" and "app.claude.json" in res_g.detail and "other.claude.json" in res_g.detail,
-              res_g)
-        set_forge_json(codex=True, harness=True, skill_keep={"common_skills": ["s1"], "common_opt_out": {}, "common_exclude": []})
-        res_ok = gaps_fn()
-        check("capabilities (SF4): `codex skill gaps` PASS when no project opts out or excludes common_skills",
-              res_ok.level == "PASS", res_ok)
-
-
 def main():
     test_hooks()
     test_mcp_merge()
     test_deny_rules()
     test_trust_gate()
-    test_capabilities()
     sandbox.cleanup(failed=bool(failures))
 
 

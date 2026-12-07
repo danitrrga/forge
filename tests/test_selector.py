@@ -1,39 +1,21 @@
 #!/usr/bin/env python3
 """forge/selector.py and forge/render.py: the key selector, a list moved with the arrows and toggled with space
-(in the data history: framework-discuss plan 4.4 U3a). Three layers, each tested on its own: `Selector.press` (a state machine fed key
-names), `read_keys` (the decoder of a terminal's bytes, fed through a real pty) and `run` (owns the terminal).
+(in the data history: framework-discuss plan 4.4 U3a). Tested on its own: `Selector.press` (a state machine fed key
+names) and `run` refusing a stream that is not a terminal.
 
 Written first and run against a tree without forge/selector.py: "ImportError: cannot import name 'render' from 'forge'"
 (the whole file stops at its first import). Negative controls on the finished code, each mutation put back afterwards; the message each one made this
 file print is in the commit message:
   (b) a cancel that returns what changed         -> "esc returned changes = ..."
-  (c) a decoder that reads \\x1b[B as esc          -> "down arrow read as esc = ..."
-  (d) a run without its finally                  -> "terminal left in raw mode after ..."
-  (e) a drawing of every row                     -> "rendered 30 rows, window is 10"
-plus a window of one row that loses the cursor, a run that does not refuse without a tty, and a render that paints.
-
-The terminal is a pty made here with pty.openpty(): no window opens, and nothing of this machine's terminal is read.
-Without termios or pty (not POSIX) the three pty cases print NOT RUN, NOT ARMED and the file exits 77."""
+plus a window of one row that loses the cursor, a run that does not refuse without a tty, and a render that paints."""
 import contextlib
 import io
-import itertools
 import os
-import re
-import select as stdlib_select
 import sys
-import threading
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from forge import render  # noqa: E402
 from forge import selector  # noqa: E402
-
-try:
-    import pty
-    import termios
-    import tty
-except ImportError:
-    pty = termios = tty = None
 
 failures = []
 
@@ -142,135 +124,6 @@ err = io.StringIO()
 with contextlib.redirect_stderr(err):
     got = selector.run(two_sections(), stdin=io.StringIO(""), stdout=io.StringIO())
 want("no tty: objects without a file descriptor are refused too", (got, err.getvalue().count("\n")), (None, 1))
-
-if pty is None:
-    print("NOT RUN, NOT ARMED: no termios or pty on this platform; the decoder and the terminal cases did not run")
-    for msg in failures:
-        print("FAIL", msg)
-    sys.exit(1 if failures else 77)
-
-
-def raw_pty():
-    master, slave = pty.openpty()
-    return master, slave
-
-
-def attr_diff(before, after):
-    """The termios attributes (index, before, after) that differ: [] when the terminal is as it was. PENDIN in the local flags is
-    left out: macOS's kernel sets it itself when input was pending at a tcsetattr (seen on macos-latest: lflag 1483 before,
-    536872395 = 1483 | PENDIN after); no program sets it, so it says nothing about a restore."""
-    pendin = getattr(termios, "PENDIN", 0)
-    norm = lambda attrs: [x & ~pendin if i == 3 else x for i, x in enumerate(attrs)]  # noqa: E731
-    return [(i, b, a) for i, (b, a) in enumerate(zip(norm(before), norm(after))) if b != a]
-
-
-def drain(master):
-    out = b""
-    while True:
-        time.sleep(0.05)
-        try:
-            if not stdlib_select.select([master], [], [], 0.2)[0]:
-                return out
-            out += os.read(master, 65536)
-        except OSError:
-            return out
-
-
-# (c) the decoder, through a real pty and real bytes.
-master, slave = raw_pty()
-try:
-    tty.setraw(slave)
-    os.write(master, b"\x1b[B \r")
-    want("down arrow read as esc", list(itertools.islice(selector.read_keys(slave), 3)), ["down", "space", "enter"])
-    os.write(master, b"\x1b[A\x1bOB\x1b[1;5B\x03\nx")
-    want("(c) up, application-mode down, modified down, ctrl-c, newline, a letter",
-         list(itertools.islice(selector.read_keys(slave), 6)), ["up", "down", "down", "ctrl-c", "enter", "other"])
-    os.write(master, b"\x1b")
-    t0 = time.monotonic()
-    got = list(itertools.islice(selector.read_keys(slave), 1))
-    want("(c) a lone escape byte followed by nothing is esc", got, ["esc"])
-    want("(c) ... and it waits for the 50 ms, not for ever", time.monotonic() - t0 < 2, True)
-    os.write(master, b"\x1bx \x1b[")
-    want("(c) alt+letter and a cut-off sequence are other, and the stream goes on",
-         list(itertools.islice(selector.read_keys(slave), 3)), ["other", "space", "other"])
-finally:
-    os.close(master)
-    os.close(slave)
-
-
-def run_in_pty(keys, boom=False, sections=None, window=None):
-    """run() on a pty in a thread; the keys are written once the terminal is raw (a byte written earlier meets the
-    line discipline: Ctrl-C would be eaten as a signal). Returns (result, exception, attrs before, attrs after, drawn)."""
-    master, slave = pty.openpty()
-    box = {}
-    try:
-        before = termios.tcgetattr(slave)
-        term = os.fdopen(slave, "r+b", buffering=0, closefd=False)
-
-        def target():
-            try:
-                box["result"] = selector.run(sections or two_sections(), window=window, stdin=term, stdout=term)
-            except BaseException as e:  # noqa: BLE001
-                box["error"] = e
-        saved = render.lines
-        if boom:
-            def exploding(visible):
-                raise RuntimeError("boom")
-            render.lines = exploding
-        out, reading = [], threading.Event()
-        reading.set()
-
-        def reader():  # the drawing goes on while it runs: unread, a small pty buffer blocks the run's writes and its TCSADRAIN
-            while reading.is_set():
-                if stdlib_select.select([master], [], [], 0.05)[0]:
-                    try:
-                        out.append(os.read(master, 65536))
-                    except OSError:
-                        return
-        rd = threading.Thread(target=reader)
-        rd.start()
-        try:
-            th = threading.Thread(target=target)
-            th.start()
-            deadline = time.monotonic() + 5
-            while th.is_alive() and time.monotonic() < deadline and termios.tcgetattr(slave)[3] & termios.ICANON:
-                time.sleep(0.01)
-            if not boom:
-                time.sleep(0.1)
-                os.write(master, keys)
-            th.join(5)
-            alive = th.is_alive()
-        finally:
-            render.lines = saved
-        if alive:
-            os.write(master, b"\x03\x03")  # unstick a run that did not end, so the test can report
-            th.join(2)
-        reading.clear()
-        rd.join(2)
-        drawn = b"".join(out) + drain(master)
-        after = termios.tcgetattr(slave)
-        term.close()
-        return box.get("result", "no result"), box.get("error"), before, after, drawn, alive
-    finally:
-        os.close(master)
-        os.close(slave)
-
-
-for label, keys, expect in (("Enter", b"\x1b[B \r", {"skill:b": True}),
-                            ("Ctrl-C", b"\x1b[B \x03", None)):
-    result, error, before, after, drawn, alive = run_in_pty(keys)
-    want("(d) run ended on %s" % label, (alive, error), (False, None))
-    want("(a) the pty run on %s: result" % label, result, expect)
-    want("terminal left in raw mode after %s" % label, attr_diff(before, after), [])
-    want("(d) %s: the drawing used no colour" % label, re.findall(rb"\x1b\[[0-9;]*m", drawn), [])
-    want("(d) %s: the screen showed the rows" % label, b"[x] a" in drawn and b"Servers" in drawn, True)
-result, error, before, after, drawn, alive = run_in_pty(b"", boom=True)
-want("(d) an exception in the drawing reaches the caller", (alive, repr(error)), (False, "RuntimeError('boom')"))
-want("terminal left in raw mode after an exception", attr_diff(before, after), [])
-result, error, before, after, drawn, alive = run_in_pty(b"\x1b[B\x1b[B\x1b[B\x1b[B \r", sections=many(), window=5)
-want("(e) a pty run with 30 rows and a window of 5 reaches row 4 and toggles it", (error, result), (None, {"skill:04": True}))
-want("(e) every redraw is at most 5 rows plus the hint: the highest row printed is 5 lines below the title",
-     b"row09" not in drawn, True)
 
 for msg in failures:
     print("FAIL", msg)

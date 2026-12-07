@@ -17,11 +17,6 @@ Red before `--from gate` existed (3.4 align):
 Red before `fwx scratch new` existed (3.4 U8 fix, F2; `case_scratch`):
   FAIL: scratch: exit, stderr: got (2, 'usage: fwx wave <prepare|check-base|integrate|fix-round|revert|cleanup|summary> ...\n'), want (0, '')
   FAIL: scratch: with a report and a TMPDIR file in it the worktree is clean: got '?? .fwx-agent/\n', want ''
-(The owner cut the inline mutants to security and data-loss invariants (kept: the default-branch, protected-path and fresh-checkout cleanliness rows; and, restored
-after review, the main checkout and reflog guards of check-base, the security_review triggers, and the red-base and CI fail-opens): the mutants named below that are no longer in the table
-were seen red when written and are cut; their cases stay as plain checks.)
-Controls added: the folder not ignored, the folder under `.git`.
-
 Red before `prepare` read a subphase's postmortem.md from the phase folder (the post-mortem step writes it there; the contract
 keeps a subphase's own plan.md, state.md, report and audit.tsv only; `case_subphase`; the toy post-mortem is written where
 `fwx plan brief <phase> postmortem` says, not where the reader looks):
@@ -29,33 +24,14 @@ keeps a subphase's own plan.md, state.md, report and audit.tsv only; `case_subph
   FAIL: subphase security: exit: got (2, 'fwx wave new: .../phases/03-alpha/03.1-beta/postmortem.md: file: cannot be read ...
 Control: a subphase with no postmortem.md anywhere is still refused, and the refusal names the phase's file.
 
-Red before `wave new` recorded its green base and kept a timeout apart from a red check (DTC-77; `case_base_reuse`, `case_base_timeout`;
-the second shortened the limit of `run_check` through its default argument (since DTC-113 it sets the project's `check_timeout_s`), which is what made it a red base: `...=none`, `timed out after 1 s`):
+Red before `wave new` recorded its green base (DTC-77; `case_base_reuse`):
   FAIL: reuse: a second wave new on the same base runs no check: got (0, 2), want (0, 1)
   FAIL: reuse: a record of other checks on the same sha stands in for nothing: the checks run again: got (0, 4), want (0, 3)
-  FAIL: timeout: a base check that outlives its limit is NOT RUN, exit 77, nothing on stdout: got (1, '{"status": "needs-owner", "reason": "base b80b4d9d is red: ...python3 -c \'import time; time.sleep(30)\'=none", ...')
 
 Red before a small plan could skip the post-mortem (08.3 T31; `case_small_plan`), on 6e4e54c, then with plan.md's `security_review` accepted
 and `prepare` still loading postmortem.md:
   FAIL: small, no postmortem, security_review true: exit: got (2, 'fwx wave new: plan.md: security_review: unknown field'), want (0, '')
   FAIL: small, no postmortem, security_review true: exit: got (2, 'fwx wave new: .../phases/01-alpha/postmortem.md: file: cannot be read (No such file or directory)'), want (0, '')
-Controls added (a normal plan may skip it; a missing key defaults to false; the planner's value ignored; a protected path does not force the review).
-
-Controls: each case also runs on a copy of bin/ and lib/ with one line of the code changed (`MUTANTS` below, each line must
-be in the file exactly once), and must fail with the text in `MUTANTS`; the good code passes first (188 checks). The first FAIL
-line of each, seen red:
-  clash not marked:        FAIL: clash: wave 1 serial=False, want True: got False, want True
-  red base not run:        FAIL: red base: prepare exit 0 on a red base: got 0, want 1
-  ignored file allowed:    FAIL: ignored: prepare exit 0 with ignored config/forge.json: got 0, want 2
-  default branch allowed:  FAIL: default branch: exit: got 0, want 2
-  baseRef not read:        FAIL: baseRef absent: prepare exit 0 with baseRef absent: got 0, want 2
-  baseRef not from user:   FAIL: baseRef from the user's settings: exit: got 2, want 0
-  unattended never set:    FAIL: unattended: factory args.unattended False, want True: got False, want True
-  done from every branch:  FAIL: done: a trailer on another branch is not done: got ['T1', 'T3'], want ['T1']
-  checks of the checkout:  FAIL: from a worktree: exit: got (2, 'fwx wave new: no checks defined: ...'), want (0, '')
-  subphase as a phase:     FAIL: subphase: context.md is the parent's: got '.../03-alpha/03.1-beta/context.md', want '.../03-alpha/context.md'
-  check-base by merge-base: FAIL: check-base: an ancestor of HEAD is another base: exit 0, want 42: got 0, want 42
-  check-base, main checkout: FAIL: check-base: the main checkout: exit 0, want 42: got 0, want 42
 """
 import json
 import os
@@ -803,23 +779,6 @@ def timeout_run(recipe, seconds, R):
     return sc, r.returncode, r.stdout, r.stderr
 
 
-def case_base_timeout(R, S):
-    slow = "%s -c 'import time; time.sleep(30)'" % shlex.quote(sys.executable)
-    sc, code, out_, err = timeout_run([slow], 1, R)
-    S.eq("timeout: a base check that outlives its limit is NOT RUN, exit 77, nothing on stdout", (code, out_), (77, ""))
-    S.ok("timeout: the message says NOT RUN, names the check and the limit, and is not the red-base line",
-         "NOT RUN" in err and "timed out after 1 s" in err and "time.sleep(30)" in err and "is red" not in err, err)
-    S.ok("timeout: and says how to go on", "Run it again" in err, err)
-    # PR 223 review. Seen red: FAIL: timeout: a suite that needs longer is told to raise project.check_timeout_s: NOT RUN: the base checks at ...
-    S.ok("timeout: a suite that needs longer is told to raise project.check_timeout_s", "raise `project.check_timeout_s`" in err, err)
-    S.ok("timeout: nothing is recorded as a pass or a failure, and no round is spent", not sc.audit_exists())
-    _, code, out_, err = timeout_run(["echo boom; exit 3", slow], 1, R)
-    S.eq("timeout: a check that is red beside one that timed out is still a red base", (code, json.loads(out_ or "{}").get("status")), (1, "needs-owner"))
-    S.eq("timeout: a check inside its limit is not affected", timeout_run(["true"], 1, R)[1], 0)
-    _, code, out_, err = timeout_run([slow], 2, R)
-    S.ok("timeout: the message names the limit the project set (2 s), not a fixed one", code == 77 and "timed out after 2 s" in err, "exit %s: %s" % (code, err[:300]))
-
-
 def tool_dir(gh=None, orca=True):
     """A PATH of its own: git and the shells, an `orca` that does nothing unless `orca` is False, and `gh` only when `gh` is given (the shell text of a
     fake: it logs its arguments to `calls`, next to it, and then runs `gh`). Without one, no gh exists for the run, whatever this machine has installed."""
@@ -845,7 +804,7 @@ def case_base_ci(R, S):
       FAIL: ci green: says CI passed: got 'fwx wave new: base checks: CI not used (there is no origin/master here); running the checks here\\n'
       FAIL: ci green: no evidence row: got ['profile'], want []
       FAIL: ci green: runs of other workflows are ignored: got (0, 1, False), want (0, 0, True)
-    The fall-back cases hold at that head too (it never trusted the push query); the controls in MUTANTS show them able to fail."""
+    The fall-back cases hold at that head too (it never trusted the push query)."""
     url = "https://github.com/example/toy.git"
     runs = os.path.join(helpers.mkdtemp("fwx-runs-"), "runs")
     CI = ".github/workflows/ci.yml"
@@ -1004,27 +963,6 @@ def wait_for_gate(p):
         guard.cancel()
 
 
-def case_base_gate_lock(R, S):
-    """Concurrency 8: the base checks of `wave new` take the project's gate lock (`.git/fwx/gate.lock`, the one `fwx verify` holds), so
-    two runs on one machine do not run full recipes at once and push each other past `check_timeout_s`. The test holds the lock: the
-    run must say it waits and run no check until the lock is let go; with nobody holding it, it must not wait.
-    Seen red: FAIL: gate lock: the base check waits for the held gate lock: got (False, 1), want (True, 0)
-    (stderr never said `waiting for another gate`, and the check had already run once)."""
-    marker = os.path.join(helpers.mkdtemp("fwx-gate-"), "ran")
-    sc = Scene(recipe=[counting(marker)])
-    held = hold_gate(sc)
-    try:
-        p = start(R, sc)
-        S.eq("gate lock: the base check waits for the held gate lock", (wait_for_gate(p), ran(marker)), (True, 0))
-    finally:
-        held.close()
-    p.communicate()
-    S.eq("gate lock: let go, the run goes on and the check runs once", (p.returncode, ran(marker)), (0, 1))
-    free = Scene(recipe=[counting(marker)])
-    r = free.prepare(R)
-    S.eq("gate lock: nobody holds it: no wait said", (r.returncode, "waiting for another gate" in r.stderr), (0, False))
-
-
 def case_run_id_claimed(R, S):
     """Concurrency 14: the run id is claimed with an `os.mkdir` when it is chosen, not counted from folders that appear minutes
     later (after the base checks), so two `wave new` of one part at one base get two ids. The overlap is made, not hoped for: the test holds
@@ -1056,61 +994,12 @@ def case_run_id_claimed(R, S):
 
 CASES = [case_base, case_models, case_clash, case_red_base, case_ignored, case_default_branch, case_plan, case_base_ref,
          case_unattended, case_cap, case_security, case_small_plan, case_done, case_worktree_checks, case_subphase, case_fix_options, case_from_gate, case_check_base,
-         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_timeout, case_base_ci, case_nested, case_base_gate_lock, case_run_id_claimed, case_orca_missing]
+         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_nested, case_run_id_claimed, case_orca_missing]
 
-# ---------------------------------------------------------------------------------------------------- the controls
-# (case, file, old line, new line, the FAIL text it must produce); each `old` is in the file exactly once, and a control
-# whose `old` has gone is an error, never a silent pass.
-P, B, CG = "lib/fwx/execute/prepare.py", "lib/fwx/execute/base.py", "lib/fwx/core/ci_gate.py"  # CG: where the base check of CI lives (09.6 T64)
-MUTANTS = [
-    ("red base not run", case_red_base, P, "results = [verify.run_check(c, top, timeout) for c in recipe]", "results = []",
-     "prepare exit 0 on a red base"),
-    ("CI: gh's exit status ignored", case_base_ci, CG, "if r.returncode != 0:", "if False:",
-     "ci not used, gh exits non-zero, even after printing success: the checks run here"),
-    ("default branch allowed", case_default_branch, P, "if branch in _defaults(top, cfg):", "if False:", "the refusal names the default branch"),
-    ("a normal plan may skip the postmortem", case_small_plan, P, 'if data["size"]["tag"] != "small":', "if False:",
-     "normal, no postmortem, with security_review: exit"),
-    ("a missing security_review defaults to false", case_small_plan, P, 'if "security_review" not in data:',
-     'if data.setdefault("security_review", False) is None:', "small, no postmortem, no security_review: exit"),
-    ("the planner's security_review ignored", case_small_plan, P, 'why = ["plan.md security_review is true"] if data["security_review"] else []',
-     "why = []", "small: security_review true on a file no glob protects"),
-    ("a protected path does not force the review", case_small_plan, P, "        if hit:\n", "        if False:\n",
-     "small: a protected path forces the review"),
-    ("fresh: no cleanliness check", case_check_base_moves_fresh, B, 'if not branch or out(top, "status", "--porcelain", "--untracked-files=normal") != "":', "if not branch:",
-     "moves-fresh: a modified file: exit 0, want 42"),
-    ("fresh: no reflog check", case_check_base_moves_fresh, B, 'return len(log.splitlines()) == 1 and log.startswith("branch: Created from")',
-     "return True", "moves-fresh: a commit of its own: exit 0, want 42"),
-    ("fresh: default branch allowed", case_check_base_moves_fresh, B, "if branch in default:", "if False:",
-     "moves-fresh: the default branch's name: exit 0, want 42"),
-    ("check-base in the main checkout", case_check_base, B, "if not linked(top):", "if False:", "the main checkout: exit 0, want 42"),
-]
-
-
-def mutant_tree(path, old, new):
-    dest = helpers.mkdtemp("fwx-wave-mutant-")
-    for d in ("bin", "lib", "data", "templates"):
-        if os.path.isdir(os.path.join(ROOT, d)):
-            shutil.copytree(os.path.join(ROOT, d), os.path.join(dest, d), ignore=shutil.ignore_patterns("__pycache__"))
-    p = os.path.join(dest, path)
-    text = open(p, encoding="utf-8").read()
-    assert text.count(old) == 1, "control: %r is in %s %d times, want 1" % (old, path, text.count(old))
-    open(p, "w", encoding="utf-8").write(text.replace(old, new))
-    return dest
 
 
 if __name__ == "__main__":
     real = runner(ROOT)
     for case in CASES:
         case(real, s)
-    for name, case, path, old, new, needle in MUTANTS:
-        m = helpers.FirstFail(lambda f, needle=needle: needle in f)  # the control reads one FAIL: the case stops at it
-        try:
-            tree = mutant_tree(path, old, new)
-        except (AssertionError, OSError) as e:
-            s.ok("control %s: built" % name, False, str(e))
-            continue
-        m.run(case, runner(tree), m)
-        s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
-        s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails),
-             "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     s.done()

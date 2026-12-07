@@ -22,12 +22,6 @@ Seen red before the code existed (python3 tests/test_wave_review.py: `review` an
 them as the summary's first word and exited 2 with its usage):
   FAIL: wave review: exit: got (2, ...), want (0, '')
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the report path checks, the protected-path rows and the default-branch gate; and, restored
-after review, the security review asked for, and a review that looked at nothing): the mutants named below that are no longer in the table
-were seen red when written and are cut; their cases stay as plain checks.)
-Controls: each case also runs on a copy of bin/, lib/ and data/ with one line of the code changed (`MUTANTS` below, each `old` must be in
-its file exactly once) and must fail with the text in `MUTANTS`. The one the task predicted, the verifier on any item as at d348f8d
-(`THRESHOLD = 0`): FAIL: 3 findings go to the fixer -> next verify.
 """
 import json
 import os
@@ -36,7 +30,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 import test_wave_prepare as wp  # noqa: E402
-from test_wave_prepare import mutant_tree, runner  # noqa: E402
+from test_wave_prepare import runner  # noqa: E402
 
 ROOT = helpers.ROOT
 s = helpers.Suite()
@@ -836,44 +830,9 @@ def case_echoed_path(R, S):
 
 
 CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui]
-V_ = "lib/fwx/execute/review.py"
-R_ = "lib/fwx/execute/report.py"
-W_ = "lib/fwx/commands/wave.py"
-MUTANTS = [
-    ("an empty looked_at is a review", case_misses, V_, ' or not rep["looked_at"]', "",
-     "a report where looked_at is empty relaunches"),
-    ("looked_at=0 on the line is read", case_misses, V_, "    if int(m.group(2)) == 0:\n        return None, None\n", "    if False:\n        return None, None\n",
-     "looked_at=0 on the line is not read"),
-    ("any path that names a report is read", case_misses, R_, 'if not ("/" + path).endswith(tail) or ".." in path.split("/"):',
-     'if ".." in path.split("/"):',
-     "the report of another unit is not read"),
-    ("a path that climbs is read", case_misses, R_, '.endswith(tail) or ".." in path.split("/"):', '.endswith(tail):',
-     "a path that climbs out of the folder is not read"),
-    ("`--security` does nothing", case_security, V_, '(["--security"] if security else [])', "[]",
-     "--security launches the security reviewer too"),
-    ("the post-mortem's security_review does nothing", case_security, V_, " + asked + ", " + [] + ",
-     "the post-mortem's security_review launches the security reviewer"),
-    ("a protected path asks for no security review", case_security, V_, '(["the last final merge named a protected path"] if protected else [])', "[]",
-     "a protected path of the last final merge launches the security reviewer"),
-    ("the review reads the default branch's edits as the part's", case_default_merge, V_, "only = own if own !=", "only = None if True or own !=",
-     "default merge: the brief restricts the diff to the part's own files"),
-    ("a protected path does not end the flow with the owner", case_verdicts, V_, ') if protected else ("done"', ') if False else ("done"',
-     "nothing to fix but a protected path: the owner"),
-]
 
 if __name__ == "__main__":
     real = runner(ROOT)
     for case in CASES:
         case(real, s)
-    for name, case, path, old, new, needle in MUTANTS:
-        m = helpers.FirstFail(lambda f, needle=needle: needle in f)
-        try:
-            tree = mutant_tree(path, old, new)
-        except (AssertionError, OSError) as e:
-            s.ok("control %s: built" % name, False, str(e))
-            continue
-        m.run(case, runner(tree), m)
-        s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
-        s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails),
-             "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     s.done()

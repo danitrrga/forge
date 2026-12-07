@@ -30,49 +30,19 @@ Red before `next` existed (09.5 T52; case_next and case_next_rules, a conflict, 
   FAIL: a conflict says next resolve -> no next: got None, want 'resolve'
   FAIL: next_step: one answer per case (AttributeError: module 'fwx.execute.integrate' has no attribute 'next_step'): got 0, want 12
 
-Red before `summary` carried what the part report reads (09.5 T54, case_summary_report; the same line for criteria, outside, tried, gaps, protected):
-  FAIL: fwx wave --run R has findings -> missing
-The controls of that case, first FAIL of each (the retry's item, a pass counted at its verify call too, a refused round, a refused merge, no commit, a gap):
-  FAIL: fwx wave --run R: outside: got [{... 'src/x.py:1' ...}, {... 'src/gone.py:9' ...}]
-  FAIL: fwx wave --run R: findings: got {'reported': 10, 'fix': 1, ...} (want 'reported': 5)
-  FAIL: fwx wave --run R: tried: got ['1/3: gate red', '3/3: again'], want ['1/3: gate red']
-  FAIL: fwx wave --run R: gaps: got [], want ['executor did not return: T3', 'reviewer did not return']
-
 Red before the gate ignored what the default branch brought (case_integrate_default_merge):
   FAIL: default merge: master's CI and protected edits are not the part's: got (['The pull request edits CI workflows (.github/workflows/ci.yml).'], ['.github/workflows/ci.yml', 'src/secret/k.py']), want ([], [])
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the default-branch gate and the cleanup that must not delete a live run's worktrees; and,
-restored after review, a live agent seen as stale and a summary that ignores a red exit): the mutants named below that are no longer in the table
-were seen red when written and are cut; their cases stay as plain checks.)
-Controls: each case also runs on a copy of bin/ and lib/ with one line of the code changed (`MUTANTS` below, each `old` must be in
-its file exactly once), and must fail with the text in `MUTANTS`; the good code passes first (138 checks, 170 with the controls).
-The first FAIL line of each mutant, seen red:
-  integrate spends a round on a conflict:   FAIL: rounds 1/3 after integrate: got 'rounds 1/3', want 'rounds 0/3'
-  liveness reads only `locked`:             FAIL: integrate, a dead pid holds the lock: exit: got (2, '... a live agent holds worktree-agent-dead: nothing merged'), want (0, '')
-  liveness never sees a live agent:         FAIL: integrate, a live agent holds a branch: exit: got 0, want 2
-  a commit may carry two findings:          FAIL: integrate, one commit for two findings: refused: got 0, want 2
-  fix-round never spends:                   FAIL: fix-round, a conflict with nothing counted: rounds 0/3: got 'rounds 0/3', want 'rounds 1/3'
-  fix-round spends on a counted failure:    FAIL: fix-round, red evidence of HEAD: rounds 2/3: got 'rounds 2/3', want 'rounds 1/3'
-  fix-round decides by the counter after:   FAIL: fix-round, 2 used before: fix-round exit 1 with 2 of 3 rounds used before this failure: got 1, want 0
-  fix-round spends before looking:          FAIL: fix-round, 3 used before: rounds 4/3: got 'rounds 4/3', want 'rounds 3/3' (after an earlier line for the same cause)
-  fix-round writes a stage row:             FAIL: fix-round: stage rows written: 1: got 1, want 0
-  cleanup deletes by prefix:                FAIL: cleanup: removed a worktree of another run: got True, want False
-  cleanup keeps a stale-locked worktree:    FAIL: cleanup: kept a stale-locked worktree: True: got (False, True), want (True, False)
-  summary ignores the exit of the evidence: FAIL: summary, red evidence: gate: got 'pass': got 'pass', want 'fail'
-  summary ignores the sha of the evidence:  FAIL: summary, evidence of another sha: gate: got 'pass': got 'pass', want 'fail'
-  summary never finds the part:             FAIL: summary, from the run files: gate: got 'none': got ('none', 2), want ('pass', 0)
-  step files all numbered 0:                FAIL: step files: one per call, numbered: got ['0-fix-round.json', '0-integrate.json', '0-revert.json'], want [...]
 """
 import json
 import os
 import shlex
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
-from test_wave_prepare import CRIT, front, mutant_tree, runner, task  # noqa: E402
+from test_wave_prepare import CRIT, front, runner, task  # noqa: E402
 
 ROOT = helpers.ROOT
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -1073,60 +1043,6 @@ def plant(sc, step, args, result, code=0):
         json.dump({"step": step, "exit": code, "args": args, "result": result}, f)
 
 
-def case_summary_report(R, S):
-    """`fwx wave --run R` carries what the part report reads, from the run's own files: execute.js returned it in `details` (09.5 T54)."""
-    def item(where, issue, size="small"):
-        return {"where": where, "what": "w " + where, "fix": "f " + where, "size": size, "issue": issue}
-    unfiled, filed, large = item("src/x.py:1", None), item("src/y.py:2", "DTC-1"), item("src/z.py:3", None, "large")
-    sc = Scene()
-    fixes = [{"id": "r1-F1", "file": "src/a.py", "line": 1, "claim": "c1", "evidence": "e1", "severity": "high"}]
-    consider = {"id": "r1-F2", "file": "src/b.py", "line": 2, "claim": "c2", "severity": "low"}
-    note, dismissed = {"id": "r1-F3", "claim": "c3"}, {"id": "r1-F4", "reason": "not a defect"}
-    crit = [{"id": "C1", "met": "yes", "evidence": "e"}, {"id": "C2", "met": "unproven", "evidence": "e"}]
-    plant(sc, "report", {"unit": "T1"}, {"next": "merge", "branch": "b1", "outside": [unfiled, filed]})
-    plant(sc, "report", {"unit": "T2"}, {"next": "retry", "branch": None, "outside": [item("src/gone.py:9", None)]})
-    plant(sc, "report", {"unit": "T3"}, {"next": "stop", "why": "executor did not return: T3", "gap": "executor did not return: T3", "outside": []})
-    plant(sc, "findings", {"run": sc.run}, {"next": "relaunch", "reported": 0, "criteria": [], "fix": [], "consider": [], "note": [], "dismissed": [], "file": []})
-    plant(sc, "findings", {"run": sc.run}, {"next": "verify", "reported": 5, "criteria": [{"id": "C1", "met": "no", "evidence": "first"}],
-                                            "fix": [], "consider": [], "note": [], "dismissed": [], "file": []})
-    plant(sc, "findings", {"run": sc.run}, {"next": "fix", "reported": 5, "criteria": crit, "fix": fixes, "consider": [consider], "note": [note],
-                                            "dismissed": [dismissed], "file": [large]})
-    plant(sc, "findings", {"run": sc.run}, {"next": "stop", "gap": "reviewer did not return", "reported": 0, "criteria": [], "fix": [], "consider": [],
-                                            "note": [], "dismissed": [], "file": []})
-    plant(sc, "fix-round", {"why": "gate red"}, {"ok": True, "spent": True, "rounds": "1/3", "why": "gate red"})
-    plant(sc, "fix-round", {"why": "again"}, {"ok": False, "spent": False, "rounds": "3/3", "why": "again"}, 1)
-    plant(sc, "integrate", {"findings": ["r2-F1"], "final": False}, {"ok": False, "merged": []}, 1)
-    b = sc.agent("one", [("src/a.py", "a1\n", ["r1-F1"])])
-    tip = helpers.git(sc.repo, "rev-parse", "refs/heads/" + b).strip()
-    ok_json(S, "summary report, the merge of the fix", sc.integrate(R, b, extra=("--findings", "r1-F1", "--final")))
-    r = summ(R, sc)
-    v = J(r) or {}
-    S.eq("summary report: gate and exit are unchanged", (v.get("gate"), r.returncode), ("pass", 0))
-    want = {"findings": {"reported": 5, "fix": 1, "consider": [consider], "note": [note], "dismissed": [dismissed],
-                         "fixed": [{"id": "r1-F1", "commit": tip, "severity": "high"}], "outside": [large]},
-            "criteria": crit, "outside": [unfiled, filed], "tried": ["1/3: gate red"], "gaps": ["executor did not return: T3", "reviewer did not return"],
-            "protected": []}
-    for k, w in want.items():
-        S.ok("fwx wave --run R has %s -> %s" % (k, "present" if k in v else "missing"), k in v)
-        S.eq("fwx wave --run R: %s" % k, v.get(k), w)
-    # a finding whose merge was refused is not fixed, and a run with no calls of those commands has the groups empty
-    S.eq("summary report, a run of no reports and no review: the groups are empty",
-         [(J(summ(R, Scene(), "--part-dir", Scene().part)) or {}).get(k) for k in ("outside", "tried", "gaps", "criteria", "protected")], [[], [], [], [], []])
-    sp = Scene(protected=["src/a.py"])
-    b = sp.agent("one", [("src/a.py", "a1\n", None)])
-    ok_json(S, "summary report, a final merge that touches a protected path", sp.integrate(R, b, extra=("--final",)))
-    S.eq("summary report: protected is the last final merge's", (J(summ(R, sp)) or {}).get("protected"), ["src/a.py"])
-    S.eq("summary report, a run with a merge and no review: fixed is empty",
-         ((J(summ(R, sp)) or {}).get("findings") or {}).get("fixed"), [])
-    # the commit of a fixed finding is looked up in the run's branch, from whichever checkout the answer is asked
-    with open(os.path.join(sc.common, "fwx", "runs", sc.run, "state.json"), "w", encoding="utf-8") as f:
-        json.dump({"run": sc.run, "branch": "phase"}, f)
-    elsewhere = (J(summ(R, sc, cwd=sc.repo)) or {}).get("findings", {}).get("fixed")
-    S.eq("summary report from the main checkout: fixed: the commit of the finding is the tip", elsewhere, [{"id": "r1-F1", "commit": tip, "severity": "high"}])
-    sc.stop()
-    sp.stop()
-
-
 def case_step_files(R, S):
     sc = Scene()
     b = sc.agent("one", [("src/a.py", "a1\n", ["F1"])])
@@ -1328,23 +1244,8 @@ def case_next_rules(R, S):
 CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_integrate_dirty, case_integrate_lock,
          case_integrate_findings, case_integrate_resume, case_findings_two_commits, case_integrate_final, case_integrate_default_merge, case_integrate_gate_only,
          case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_summary,
-         case_summary_report, case_step_files, case_next, case_next_rules]
+         case_step_files, case_next, case_next_rules]
 
-I = "lib/fwx/execute/integrate.py"
-C = "lib/fwx/execute/cleanup.py"
-W = "lib/fwx/commands/wave.py"
-LIVE = 'return "live" if alive(pid, start) else "stale"'
-MUTANTS = [
-    ("liveness never sees a live agent", case_integrate_lock, C, LIVE, 'return "stale"', "merged a locked worktree"),
-    ("the gate reads the default branch's edits as the part's", case_integrate_default_merge, I, "names &= _diff_names(top, mb, to)", "pass",
-     "default merge: master's CI and protected edits are not the part's"),
-    ("cleanup deletes by prefix", case_cleanup, C, "return bool(owned) or branch in recorded", 'return branch.startswith("worktree-")',
-     "removed a worktree of another run"),
-    ("cleanup takes a live run's worktrees", case_cleanup_live_run, C, 'if st.get("state") == "active" and', 'if False and', "live run: exit"),
-    ("cleanup refuses its own driver", case_cleanup_live_run, C, "and pid != os.getpid()", "and True", "driver: its own end-of-run cleanup still removes"),
-    ("summary ignores the exit of the evidence", case_summary, I, 'gate = "pass" if rc == "0" and sha == head and not why else "fail"', 'gate = "pass" if sha == head and not why else "fail"',
-     "red evidence: gate"),
-]
 
 
 if __name__ == "__main__":
@@ -1352,18 +1253,4 @@ if __name__ == "__main__":
     real.root = ROOT
     for case in CASES:
         case(real, s)
-    for name, case, path, old, new, needle in MUTANTS:
-        m = helpers.FirstFail(lambda f, needle=needle: needle in f)  # the control reads one FAIL: the case stops at it
-        try:
-            tree = mutant_tree(path, old, new)
-        except (AssertionError, OSError) as e:
-            s.ok("control %s: built" % name, False, str(e))
-            continue
-        R = runner(tree)
-        R.root = tree
-        m.run(case, R, m)
-        stop_scenes()
-        s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
-        s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails),
-             "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     s.done()

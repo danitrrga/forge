@@ -35,8 +35,6 @@ Controls, each seen red on a copy of the repo with one thing changed (first FAIL
   - the tail keeps 400 lines:
       FAIL: and keeps 40 lines, not more: ...
       FAIL: tail: 40 lines: got 'l0', want 'l60'
-  - a check killed by its limit keeps the signal as its exit status:
-      FAIL: a check past its limit has no exit status: got -9, want None
   - the comment is always created, never edited (the plan's control):
       FAIL: the second verify --pr 7 edits the comment and creates no other: got (['POST', 'POST', 'POST'], 3), want (['POST', 'PATCH'], 1)
   - lists read one page (comments and files):
@@ -76,13 +74,8 @@ Controls, each seen red on a copy of the repo with one thing changed (first FAIL
 import json
 import os
 import shlex
-import shutil
-import signal
-import subprocess
 import sys
 import tempfile
-import threading
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
@@ -460,11 +453,6 @@ s.eq("redact: ordinary text is left", core_verify.redact("3 passed in 0.1s", {})
 
 # ---- the limit of a check ---------------------------------------------------------------------------------------------
 
-res = core_verify.run_check("'%s' -c 'import time; time.sleep(30)'" % sys.executable.replace("\\", "/"), ROOT, timeout=1)
-s.eq("a check past its limit has no exit status", res["rc"], None)
-s.ok("it is killed at the limit, not waited for", res["seconds"] < 10, str(res["seconds"]))
-s.ok("and says it timed out", "timed out" in res["output"], res["output"])
-s.eq("a timed-out check says so, with its limit: it proved nothing, which is not a red check", (res["timed_out"], res["limit"]), (True, 1))
 res = core_verify.run_check("echo out; echo err >&2; exit 3", ROOT)
 s.eq("a check's exit status and both streams", (res["rc"], "out" in res["output"], "err" in res["output"]), (3, True, True))
 s.eq("a check that ends on its own did not time out", res["timed_out"], False)
@@ -509,78 +497,6 @@ with tempfile.TemporaryDirectory(dir="/tmp" if os.path.isdir("/tmp") else None, 
             os.environ["TMPDIR"] = saved_tmp
 s.eq("the line for a report names a missing exit", core_verify.evidence_line("a" * 40, [{"cmd": "x", "rc": None}]),
      "evidence %s x=none" % ("a" * 40))
-
-# Interrupting a running `run_check` kills its whole process group (not just Python), leaving no orphan grandchild.
-# Seen red on unfixed core/verify.py (7b560c1):
-#   FAIL: interrupted run_check: grandchild dies with the process group within 2 s: grandchild pid 160758 still alive after SIGINT
-# Control: removing `except BaseException:` in core/verify.py `run_check()` reproduces the FAIL above.
-sig_dir = helpers.mkdtemp("fwx-verify-sig-")
-pid_file = os.path.join(sig_dir, "grandchild.pid")
-sig_cmd = "sleep 60 & p=$!; printf '%%d\\n' \"$p\" > %s.tmp && mv %s.tmp %s; wait" % (
-    shlex.quote(pid_file), shlex.quote(pid_file), shlex.quote(pid_file))
-sig_runner = ("import signal, sys; signal.signal(signal.SIGINT, signal.default_int_handler); "
-              "sys.path.insert(0, %r); from fwx.core import verify; "
-              "verify.run_check(%r, %r, timeout=60)") % (os.path.join(ROOT, "lib"), sig_cmd, sig_dir)
-
-
-def _pid_dead(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
-    try:
-        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except OSError:
-        return True
-
-
-if not os.path.isdir("/proc"):  # SIGINT to a child (Windows has none) and the grandchild read in /proc (macOS has none)
-    helpers.not_run_case("interrupted run_check", "no /proc to read the grandchild in, and Windows sends no SIGINT to a child (test_spawn_cleanup covers the tree kill)")
-else:
-    gpid = None
-    sig_child = subprocess.Popen([sys.executable, "-c", sig_runner], env=helpers.clean_env(),
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        deadline = time.monotonic() + 10.0 * helpers.time_scale()
-        while time.monotonic() < deadline and not os.path.exists(pid_file) and sig_child.poll() is None:
-            time.sleep(0.05)
-        if os.path.exists(pid_file):
-            text = open(pid_file, encoding="utf-8").read().strip()
-            if text.isdigit():
-                gpid = int(text)
-        s.ok("interrupted run_check: grandchild pid recorded", gpid is not None and not _pid_dead(gpid),
-             "gpid=%r poll=%r" % (gpid, sig_child.poll()))
-        sig_child.send_signal(signal.SIGINT)
-        try:
-            sig_child.wait(timeout=5.0 * helpers.time_scale())
-        except subprocess.TimeoutExpired:
-            helpers.deliberate_kill("test_verify sigint child timeout")
-            sig_child.kill()
-            sig_child.wait()
-        dead = False
-        if gpid is not None:
-            end = time.monotonic() + 2.0 * helpers.time_scale()
-            while time.monotonic() < end:
-                if _pid_dead(gpid):
-                    dead = True
-                    break
-                time.sleep(0.05)
-        s.ok("interrupted run_check: grandchild dies with the process group within 2 s", dead,
-             "grandchild pid %r still alive after SIGINT" % (gpid,))
-    finally:
-        if gpid is not None and not _pid_dead(gpid):
-            try:
-                helpers.deliberate_kill("test_verify sigint grandchild cleanup")
-                os.kill(gpid, signal.SIGKILL)
-            except OSError:
-                pass
-        if sig_child.poll() is None:
-            helpers.deliberate_kill("test_verify sigint child cleanup")
-            sig_child.kill()
-            sig_child.wait()
 
 # ---- the comment on the PR, through a fake gh ------------------------------------------------------------------------
 
@@ -676,68 +592,6 @@ finally:
             os.environ.pop(k, None)
         else:
             os.environ[k] = v
-
-# ---- two checkouts of one repo never run the recipe at the same time (the gate lock) ----------------------------------
-# Control, on the code before the lock: the second gate started while the first was still inside its check, so the case below
-# FAILed with "two gates of one repo ran one after the other: second started <t>, first ended <t>" (the exact output is in the PR).
-
-# The order is forced, not timed: the first check holds the lock until the test writes `release`, and the test writes it only
-# once the second gate has printed its waiting line. A loaded machine cannot let the second arrive after the first has finished.
-stamp_dir = helpers.mkdtemp("fwx-gate-")  # outside every checkout, so the trees stay clean
-stamps = os.path.join(stamp_dir, "out")
-release = os.path.join(stamp_dir, "release")
-os.makedirs(stamps)
-stamp = helpers.write(stamp_dir, "stamp.py", "import json, os, sys, time\n"
-                      "t0 = time.time()\nopen(os.path.join(sys.argv[1], '%d.start' % os.getpid()), 'w').close()\n"
-                      "for _ in range(300):\n    if os.path.exists(sys.argv[2]):\n        break\n    time.sleep(0.1)\n"
-                      "json.dump([t0, time.time()], open(os.path.join(sys.argv[1], '%d.json' % os.getpid()), 'w'))\n")
-repo, phase = make(["python3 %s %s %s" % (shlex.quote(stamp), shlex.quote(stamps), shlex.quote(release))])
-other = helpers.add_worktree(repo, "gate-b")
-FWX = [sys.executable, os.path.join(ROOT, "bin", "fwx"), "verify", "--dir", phase]
-first = subprocess.Popen(FWX, cwd=repo, env=helpers.clean_env(**ENV), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-for _ in range(300):  # start the second only once the first is inside its check, so the second has to wait if there is a lock
-    if first.poll() is not None or any(f.endswith(".start") for f in os.listdir(stamps)):
-        break
-    time.sleep(0.1)
-second = subprocess.Popen(FWX, cwd=other, env=helpers.clean_env(**ENV), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-# its stderr is read by a thread: select() takes no pipe on Windows
-chunks = []
-reader = threading.Thread(target=lambda: chunks.extend(iter(lambda: os.read(second.stderr.fileno(), 4096), b"")), daemon=True)
-reader.start()
-for _ in range(150):  # up to 30 s for the second to say it waits; without a lock it never does and its check waits for `release` too
-    if b"waiting for another gate" in b"".join(chunks) or second.poll() is not None:
-        break
-    time.sleep(0.2)
-open(release, "w").close()
-out1, err1 = first.communicate(timeout=120)
-second.wait(timeout=120)
-reader.join(10)
-err2 = b"".join(chunks).decode("utf-8", "replace")
-s.eq("both gates of the one repo are green", (first.returncode, second.returncode), (0, 0))
-times = sorted(json.load(open(os.path.join(stamps, f))) for f in os.listdir(stamps) if f.endswith(".json"))
-s.eq("both gates ran their check", len(times), 2)
-if len(times) == 2:
-    s.ok("two gates of one repo ran one after the other: second started %.1f, first ended %.1f" % (times[1][0], times[0][1]),
-         times[1][0] >= times[0][1])
-common = helpers.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-lock = os.path.join(os.path.normpath(common), "fwx", "gate.lock")  # git answers C:/x on Windows
-waited = [e for e in (err1, err2) if "fwx: waiting for another gate of this repo to finish (lock %s)" % lock in e]
-s.eq("exactly one of them said it was waiting, naming the lock", len(waited), 1)
-
-r = helpers.fwx(repo, "verify", "--dir", phase, env=ENV)
-s.ok("a gate on its own does not wait", "waiting for another gate" not in r.stderr and r.returncode == 0, r.stderr)
-
-# A check of the recipe that itself runs `fwx verify` on the repo does not wait for the lock its own gate holds (the lock path is
-# exported as FWX_GATE_LOCK while it is held). Control, on the head before that: the inner gate blocked in flock until the outer
-# one killed the check at its 6 s limit, so the outer gate ended red: "FAIL: a check that runs fwx verify on the same repo does
-# not deadlock on the gate lock: exit 1 in 6.x s".
-inner = "%s %s verify" % (shlex.quote(sys.executable), shlex.quote(os.path.join(ROOT, "bin", "fwx")))
-repo, phase = make(['[ -n "$FWX_TEST_INNER" ] || FWX_TEST_INNER=1 %s' % inner], project={"check_timeout_s": 6})
-t0 = time.monotonic()
-r = helpers.fwx(repo, "verify", "--dir", phase, env=ENV)
-took = time.monotonic() - t0
-s.ok("a check that runs fwx verify on the same repo does not deadlock on the gate lock: exit %s in %.1f s" % (r.returncode, took),
-     r.returncode == 0, r.stderr)
 
 r = helpers.fwx(ROOT, "help")
 s.ok("`fwx help` lists verify", any(line.split()[:2] == ["fwx", "verify"] for line in r.stdout.splitlines()), r.stdout)

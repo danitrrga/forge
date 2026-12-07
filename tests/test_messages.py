@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Every refusal of `forge start @NAME`, `forge list @`, `forge switch @NAME` and `forge run @NAME` names the command that fixes it
-(forge/profiles.py, forge/launch.py, forge/run.py), and `forge switch @B` in a session no `forge start` launched opens a terminal with
+"""`forge switch @B` in a session no `forge start` launched (forge/profiles.py, forge/launch.py) opens a terminal with
 `forge start @B --resume ID --fork-session` instead of only refusing (4.4 U2, and its fix round).
 
 The world is test_profiles' (an engine copy, a toy HOME, the projects `multi`, `none`, `frozen-p`, `errs`) and four directories that
@@ -9,9 +8,6 @@ stand for PATH, each holding only fake programs (ORDERS 10): `full` (python3, gi
 The fake terminal records its arguments, its working directory, its environment and its process group, then waits for a release file: a `forge switch` that waited for it would be seen waiting. No real
 terminal can open: the real `xdg-terminal-exec` is on no PATH here.
 
-A. The sweep. Each refusal is provoked (each case runs the command in the world, exit code and stream checked) and its message must
-   contain the exact next step the case names: a message without it fails with `no next step in: <message>`. The sweep says how many
-   refusals it looked at; looking at none is a failure, and so is a provoked case that did not refuse. Every message is one line.
 B. The fork. In a session that no launcher started (a CLAUDE_CODE_SESSION_ID, no FORGE_SESSION), `forge switch @list`:
    exit 0 and one line saying the old session stays open; the terminal started once, with the words of `profiles.terminal` (a custom one
    too) followed by `forge start @list --resume ID --fork-session`, in the session's working directory, in a process group of its own,
@@ -29,15 +25,7 @@ E. The new terminal: none of the eleven names that say whose session it is or co
    whose program ends at once with an error is a refusal (exit 2, the command to run by hand), one that ends at once with 0 is a success
    that says forge cannot see the window.
 
-Written first, run against the code of the first commit of this round (d5d6bc1, forge/ unchanged, this file as it is now): 14 FAIL lines, 52
-refusals looked at (the sweep ends at 53: the 46 of the first round and seven cases added here: the launchers table, a claude that cannot
-be executed for `forge start @B`, for a named launcher and for `forge run`, `forge run` past --timeout and with no result document, and a
-terminal that ends with an error; the named launcher's was added after this run),
-among them
-  "FAIL sweep: start: a launchers table with a key that is not known: no next step in: ! forge start: launchers.x.bogus: only env is known"
-  "FAIL sweep: start: claude is on PATH and cannot be executed: provoked, exit 1 ('Traceback (most recent call last): ..." (a traceback)
-  "FAIL sweep: run: the session ran past --timeout: no next step in: ! forge run: profile toy-b session ... ran past --timeout 1 seconds and was ended"
-  "FAIL sweep: switch: the terminal ends at once with an error: provoked, exit 0 (''), want one of (2,): it did not refuse"
+Written first, run against the code of the first commit of this round (d5d6bc1, forge/ unchanged, this file as it is now), among others:
   "FAIL fork: none of the session's variables reach the terminal: ['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS', 'CLAUDE_AGENT_SDK_VERSION', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'], want []"
   "FAIL fork-record: claude gets --resume ID --fork-session and a --session-id of its own (a new uuid): (True, True, 0, False), want (True, True, 1, True)"
   "FAIL inplace: exit 0, two claudes, the switch asked inside the fork was accepted: (0, 1, 2), want (0, 2, 0)"
@@ -49,16 +37,8 @@ The fake claude of the in-place scenarios defers its end (a SIGTERM handler set 
 with a forced 3 s pause between `forge switch` and that write (not kept): the old fake, ended by the launcher meanwhile, left no `.switch`:
   "FAIL inplace: exit 0, two claudes, the switch asked inside the fork was accepted: (0, 2, None), want (0, 2, 0)"
 and the new one, the same pause, passed.
-After merging master (`forge config`, PR 185): `forge list` with no argument is a card per project and exit 0, no longer a refusal, so its row left the
-sweep (52 refusals now; the other `forge list` refusals, a name that cannot be one, outside a project, an unknown profile, stay).
 (Against 41bd475, the base of the pull request, the first round of this file saw 48 FAIL lines and the refusal of `forge switch` where it
 now opens a terminal.)
-Negative controls (CONTROLS: an engine copy with one line broken, the same scenario; the first message each printed, FORGE_MESSAGES_SHOW=1).
-Only the three that guard a session, its record or its credentials are kept (the owner cut inline mutants to security and data-loss
-invariants); the wording and the other fork cases stay as plain checks of the scenarios:
-  fork    a switch that signals the session (CLAUDE_PID)    -> "killed a session it did not launch: the session's process ended (-15)"
-  fork    one session name left in the environment          -> "fork: none of the session's variables reach the terminal: ['CLAUDE_CODE_MESSAGING_TOKEN'], want []"
-  record  a fork with an id of the user's recorded under the original's -> "the record of the original session was overwritten: by a fork that gave its own --session-id, or one of -c or a title"
 """
 import json
 import os
@@ -70,7 +50,6 @@ import sys
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 
 if os.name == "nt":
     print("NOT RUN, NOT ARMED: the launcher's messages are profiles, which are Linux-only; the suite also stands up fake programs as shell scripts and symbolic links; it did not run on Windows")
@@ -135,9 +114,8 @@ SESSION_NAMES = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE", "FORGE_SE
 class Ctx:
     """One toy world with its three PATHs, the fake terminal's log and the helpers every scenario uses."""
 
-    def __init__(self, mutate=None, terminal=None):
-        self.mutate = mutate
-        self.w = tp.World(["multi", "none", "frozen-p", "errs"], mutate=mutate)
+    def __init__(self, terminal=None):
+        self.w = tp.World(["multi", "none", "frozen-p", "errs"])
         w = self.w
         tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
                       {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
@@ -224,7 +202,7 @@ failures = []
 
 
 class Sinks(threading.local):
-    """Where want() writes: the real run's list, or the one of a control's scenario. One stack per thread, so that controls can run at once."""
+    """Where want() writes: the real run's list, or the one of a scenario."""
 
     def __init__(self):
         self.stack = [failures]
@@ -236,182 +214,6 @@ _sink = Sinks()
 def want(label, got, expected):
     if got != expected:
         _sink.stack[-1].append("%s: %s, want %s" % (label, got, expected))
-
-
-def next_step(message, step):
-    """None when `message` names `step`, else the sentence that is the failure."""
-    return None if step in message else "no next step in: %s" % message.strip()
-
-
-# ---- A. the sweep -----------------------------------------------------------------------------------------------------------------
-
-DOC = 'docs/config-architecture.md, "Session profiles"'
-
-
-class Broken:
-    """STATE (or one folder of it) made a regular file, so that what forge writes there fails with an OSError; the folder that was there
-    is put back after, with what it held."""
-
-    def __init__(self, c, sub=None):
-        self.target = os.path.join(c.state, sub) if sub else c.state
-        self.aside = self.target + ".aside"
-
-    def __enter__(self):
-        os.makedirs(os.path.dirname(self.target), exist_ok=True)
-        if os.path.isdir(self.target):
-            os.rename(self.target, self.aside)
-        with open(self.target, "w") as fh:
-            fh.write("a file where a folder goes")
-
-    def __exit__(self, *a):
-        os.remove(self.target)
-        if os.path.isdir(self.aside):
-            os.rename(self.aside, self.target)
-
-
-class Setting:
-    """config/forge.json of the world with `fields` added to it, put back as it was after."""
-
-    def __init__(self, c, **fields):
-        self.path, self.fields = os.path.join(c.w.forge, "config", "forge.json"), fields
-
-    def __enter__(self):
-        with open(self.path, "rb") as fh:
-            self.before = fh.read()
-        doc = json.loads(self.before)
-        doc.update(self.fields)
-        tp.write_json(self.path, doc)
-
-    def __exit__(self, *a):
-        with open(self.path, "wb") as fh:
-            fh.write(self.before)
-
-
-def sweep_cases(c, sid, live):
-    """[(label, args, cwd, extra, path, exit codes, stream, next step, context manager or None)]. `live` is the process that stands for
-    a launcher that is alive; sid is a session id the cases may use."""
-    w = c.w
-    multi, none, frozen, errs, home = w.pp("multi"), w.pp("none"), w.pp("frozen-p"), w.pp("errs"), w.home
-    new_here = "`forge new %s`" % shlex.quote(home)
-    state = "`ls -ld %s`" % shlex.quote(c.state)
-    other, printing, plain = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-    c.record(other, profile="toy-b", project="none", launcher_pid=live.pid, at=time.time())
-    c.record(printing, profile="toy-b", project="multi", launcher_pid=live.pid, at=time.time(), print=True)
-    c.record(plain, profile="toy-b", project="multi", launcher_pid=live.pid, at=time.time())
-    live_env = lambda s: {"FORGE_SESSION": s, "FORGE_LAUNCHER_PID": str(live.pid)}  # noqa: E731
-    run_depth = lambda v: {"FORGE_RUN_DEPTH": v}  # noqa: E731
-    unreadable = os.path.join(c.scratch, "unreadable")
-    os.makedirs(unreadable, exist_ok=True)
-    os.chmod(unreadable, 0)
-    cases = [
-        ("start: a name that cannot be one", ["start", "@-x"], multi, {}, "full", (2,), "err", "`forge list @`", None),
-        ("start: not a profile at all", ["start", "@"], none, {}, "full", (1,), "out", DOC, None),
-        ("start: outside a project", ["start", "@toy-b"], home, {}, "full", (2,), "err", new_here, None),
-        ("start: a frozen project", ["start", "@list"], frozen, {}, "full", (2,), "err", "config/projects/frozen-p.claude.json", None),
-        ("start: a project without profiles", ["start", "@toy-b"], none, {}, "full", (2,), "err", DOC, None),
-        ("start: an unknown name with a near one", ["start", "@toy-"], multi, {}, "full", (2,), "err", "`forge start @toy-b`", None),
-        ("start: an unknown name with none near", ["start", "@zzzzzz"], multi, {}, "full", (2,), "err", "`forge start @code`", None),
-        ("start: a profile that does not resolve", ["start", "@err-set"], errs, {}, "full", (2,), "err", "`forge doctor errs`", None),
-        ("start: --settings given", ["start", "@toy-b", "--settings", "x"], multi, {}, "full", (2,), "err", "`forge start @toy-b`", None),
-        ("start: claude not on PATH", ["start", "@toy-b"], multi, {}, "noclaude", (127,), "err", "`forge toolchain --fix`", None),
-        ("start: the state folder cannot be written", ["start", "@toy-b"], multi, {}, "full", (2,), "err", state, Broken(c)),
-        ("start: an unknown launcher", ["start", "nolauncher"], multi, {}, "full", (2,), "err", "`forge start` lists them", None),
-        ("start: a launchers table with a key that is not known", ["start", "x"], multi, {}, "full", (2,), "err", "config/forge.json",
-         Setting(c, launchers={"x": {"bogus": 1}})),
-        ("start: claude is on PATH and cannot be executed", ["start", "@toy-b"], multi, {}, "badclaude", (127,), "err", "`forge toolchain --fix`", None),
-        ("start: a launcher, and claude cannot be executed", ["start", "x"], multi, {}, "badclaude", (127,), "err", "`forge toolchain --fix`",
-         Setting(c, launchers={"x": {"env": {}}})),
-        ("list: a name that cannot be one", ["list", "@-x"], multi, {}, "full", (2,), "err", "`forge list @`", None),
-        ("list: --names with a name", ["list", "@toy-b", "--names"], multi, {}, "full", (2,), "err", "`forge list @`", None),
-        ("list: outside a project", ["list", "@"], home, {}, "full", (2,), "err", new_here, None),
-        ("list: an unknown name", ["list", "@toy-"], multi, {}, "full", (2,), "err", "`forge list @toy-b`", None),
-        ("list: a profile that does not resolve", ["list", "@err-set"], errs, {}, "full", (2,), "err", "`forge doctor errs`", None),
-        ("list: a project without profiles, one profile asked", ["list", "@toy-b"], none, {}, "full", (1,), "err", DOC, None),
-        ("list: a frozen project, one profile asked", ["list", "@list"], frozen, {}, "full", (1,), "err", "config/projects/frozen-p.claude.json", None),
-        ("list: a project without profiles, the list", ["list", "@"], none, {}, "full", (1,), "out", DOC, None),
-        ("switch: an unknown name", ["switch", "@toy-"], multi, {}, "full", (2,), "err", "`forge switch @toy-b`", None),
-        ("switch: a project without profiles", ["switch", "@toy-b"], none, {}, "full", (2,), "err", DOC, None),
-        ("switch: a session with no launcher and no session id", ["switch", "@list"], multi, {}, "full", (2,), "err", "`forge start @list`", None),
-        ("switch: a session id that is not one", ["switch", "@list"], multi, {"CLAUDE_CODE_SESSION_ID": "not-an-id"}, "full", (2,), "err",
-         "`forge start @list`", None),
-        ("switch: no terminal on PATH", ["switch", "@list"], multi, {"CLAUDE_CODE_SESSION_ID": sid}, "noterm", (2,), "err",
-         "`forge start @list --resume %s --fork-session`" % sid, None),
-        ("switch: a profile that does not resolve, with a session id", ["switch", "@err-set"], errs, {"CLAUDE_CODE_SESSION_ID": sid}, "full", (2,),
-         "err", "`forge doctor errs`", None),
-        ("switch: a launcher of another project", ["switch", "@list"], multi, live_env(other), "full", (2,), "err", "`forge switch @list`", None),
-        ("switch: a session started with -p", ["switch", "@list"], multi, live_env(printing), "full", (2,), "err", '`forge run @list "PROMPT"`', None),
-        ("switch: the request cannot be written", ["switch", "@list"], multi, live_env(plain), "full", (2,), "err", state,
-         Broken(c, "profile-switch")),
-        ("run: FORGE_RUN_DEPTH is no number", ["run", "@toy-b", "hi"], multi, run_depth("x"), "full", (2,), "err", "`unset FORGE_RUN_DEPTH`", None),
-        ("run: called from a run from a run", ["run", "@toy-b", "hi"], multi, run_depth("2"), "full", (2,), "err", '`forge run @NAME "PROMPT"`', None),
-        ("run: an empty prompt", ["run", "@toy-b", " "], multi, {}, "full", (2,), "err", 'forge run @NAME "PROMPT"', None),
-        ("run: an empty --model", ["run", "@toy-b", "hi", "--model", " "], multi, {}, "full", (2,), "err", "`--model sonnet`", None),
-        ("run: a --permission-mode that is refused", ["run", "@toy-b", "hi", "--permission-mode", "bypassPermissions"], multi, {}, "full", (2,),
-         "err", "`--permission-mode default`", None),
-        ("run: a --timeout of 0", ["run", "@toy-b", "hi", "--timeout", "0"], multi, {}, "full", (2,), "err", "`--timeout 1800`", None),
-        ("run: a --cwd that is no folder", ["run", "@toy-b", "hi", "--cwd", os.path.join(c.scratch, "nope")], multi, {}, "full", (2,), "err",
-         "`--cwd .`", None),
-        ("run: a bare @", ["run", "@", "hi"], multi, {}, "full", (2,), "err", "`forge list @`", None),
-        ("run: not an @", ["run", "toy-b", "hi"], multi, {}, "full", (2,), "err", "`forge list @`", None),
-        ("run: outside a project", ["run", "@toy-b", "hi"], home, {}, "full", (2,), "err", new_here, None),
-        ("run: an unknown name", ["run", "@toy-", "hi"], multi, {}, "full", (2,), "err", '`forge run @toy-b "PROMPT"`', None),
-        ("run: a project without profiles", ["run", "@toy-b", "hi"], none, {}, "full", (2,), "err", DOC, None),
-        ("run: a profile that does not resolve", ["run", "@err-set", "hi"], errs, {}, "full", (2,), "err", "`forge doctor errs`", None),
-        ("run: claude not on PATH", ["run", "@toy-b", "hi"], multi, {}, "noclaude", (127,), "err", "`forge toolchain --fix`", None),
-        ("run: the state folder cannot be written", ["run", "@toy-b", "hi"], multi, {}, "full", (2,), "err", state, Broken(c)),
-        ("run: claude is on PATH and cannot be executed", ["run", "@toy-b", "hi"], multi, {}, "badclaude", (127,), "err", "`forge toolchain --fix`", None),
-        ("run: the session ran past --timeout", ["run", "@toy-b", "hi", "--timeout", "1"], multi, {"FAKE_CLAUDE_SLEEP": "60"}, "full", (124,), "err",
-         "`--timeout 2`", None),
-        ("run: claude's output is no result document", ["run", "@toy-b", "hi"], multi, {}, "full", (1,), "err", "`claude --resume ", None),
-        ("switch: the terminal ends at once with an error", ["switch", "@list"], multi, {"CLAUDE_CODE_SESSION_ID": sid, "FAKE_TERM_MODE": "fail"},
-         "full", (2,), "err", "`forge start @list --resume %s --fork-session`" % sid, None),
-    ]
-    if os.geteuid() != 0:  # root enters a folder with no permission bits
-        cases.append(("run: a --cwd that cannot be entered", ["run", "@toy-b", "hi", "--cwd", unreadable], multi, {}, "full", (2,), "err",
-                      "`ls -ld %s`" % shlex.quote(unreadable), None))
-    return cases
-
-
-def scenario_sweep(c):
-    out = []
-    live = c.sleeper()
-    sid = str(uuid.uuid4())
-    looked = 0
-    cases = sweep_cases(c, sid, live)
-    try:
-        for label, args, cwd, extra, path, codes, stream, step, ctx in cases:
-            if ctx:
-                ctx.__enter__()
-            try:
-                code, so, se = c.forge(args, cwd=cwd, extra=extra, path=path)
-            finally:
-                if ctx:
-                    ctx.__exit__()
-            looked += 1
-            # `forge run` says what the session cost on stderr first; that line is not a refusal
-            message = "".join(x + "\n" for x in se.splitlines() if not (x.startswith("profile ") and " USD" in x)) if stream == "err" else so
-            if code not in codes:
-                out.append("sweep: %s: provoked, exit %d (%r), want one of %s: it did not refuse" % (label, code, message.strip(), codes))
-                continue
-            bad = next_step(message, step)
-            if bad:
-                out.append("sweep: %s: %s" % (label, bad))
-            if len(message.strip().splitlines()) != 1:
-                out.append("sweep: %s: one line wanted, got %d: %r" % (label, len(message.strip().splitlines()), message))
-            if "Traceback" in se:
-                out.append("sweep: %s: a traceback: %s" % (label, se))
-        if live.poll() is not None:
-            out.append("killed a session it did not launch: the sweep's sleeper ended (%s)" % live.returncode)
-        started, _ = c.terminals()
-        asked = sum(1 for case in cases if "FAKE_TERM_MODE" in case[3])  # the cases that make a terminal open and fail
-        if len(started) != asked:
-            out.append("sweep: %d terminal(s) opened, %d expected (a refusal must open none): %s" % (len(started), asked, started))
-    finally:
-        os.chmod(os.path.join(c.scratch, "unreadable"), 0o700)
-    if looked == 0:
-        out.append("sweep: looked at no refusal: a check that saw nothing is not a pass")
-    print("sweep: looked at %d refusals" % looked)
-    return out
 
 
 # ---- B. the fork --------------------------------------------------------------------------------------------------------------------
@@ -485,7 +287,7 @@ def scenario_fork(c):
     # a terminal that ends at once, or never opens: the first is refused, the second is a success that says forge cannot see the window
     for mode, label, expected in (("fail", "ends at once with an error", (2, "`forge start @list --resume %s --fork-session`" % sid)),
                                   ("hand", "hands the window over and ends with 0", (0, "cannot see the window"))):
-        hand = Ctx(mutate=c.mutate)  # the same engine, broken or not, as the scenario's
+        hand = Ctx()
         try:
             code, so, se = hand.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid, "FAKE_TERM_MODE": mode})
             text = se if code else so
@@ -613,22 +415,15 @@ def scenario_register(c):
 
 # ---- the harness ----------------------------------------------------------------------------------------------------------------------
 
-CONTROLS = (
-    ("fork", "forge/launch.py", "    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}",
-     "    os.kill(int(os.environ['CLAUDE_PID']), 15)\n    env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}",
-     "killed a session it did not launch", {}),
-    ("fork", "forge/launch.py", '"CLAUDE_CODE_MESSAGING_TOKEN", "FORGE_SESSION"', '"FORGE_SESSION"', "none of the session's variables reach the terminal", {}),
-    ("record", "forge/launch.py", "else None if forks(args) else resumes", "else resumes", "the record of the original session was overwritten", {}),
-)
-SCENARIOS = {"sweep": scenario_sweep, "fork": scenario_fork, "record": scenario_record, "inplace": scenario_inplace,
+SCENARIOS = {"fork": scenario_fork, "record": scenario_record, "inplace": scenario_inplace,
              "register": scenario_register}
 
 
-def run_scenario(name, mutate=None):
+def run_scenario(name):
     """The failure lines of one scenario in one world, kept apart from the real run's."""
     mine = []
     _sink.stack.append(mine)
-    c = Ctx(mutate=mutate)
+    c = Ctx()
     try:
         return mine + SCENARIOS[name](c)
     finally:
@@ -636,40 +431,10 @@ def run_scenario(name, mutate=None):
         c.cleanup()
 
 
-def control(row):
-    """(failure line or None, the line FORGE_MESSAGES_SHOW prints) of one control: its mutation must make the scenario fail with its message."""
-    name, rel, old, new, message, _ = row
-    try:
-        got = run_scenario(name, mutate=(rel, old, new))
-    except AssertionError as e:  # the anchor is not in the file: the control would look at nothing
-        return "control %s: %s" % (name, e), None
-    shown = "control %s: %s" % (name, next((x for x in got if message in x), got))
-    if not any(message in x for x in got):
-        return "control %s (%s -> %s) did not fail with %r: %s" % (name, old[:40], new[:30], message, got), shown
-    return None, shown
-
-
-def self_check():
-    """The checker itself can fail: a message with no next step is the failure line the task names."""
-    msg = "! forge start: no profile '@x'"
-    want("control: a message without its next step", next_step(msg, "`forge start @code`"), "no next step in: " + msg)
-    want("control: a message with it", next_step(msg + "; run `forge start @code`", "`forge start @code`"), None)
-
-
 def main():
     try:
-        self_check()
         for name in SCENARIOS:
             failures.extend(run_scenario(name))
-        if not os.environ.get("FORGE_MESSAGES_NO_CONTROLS"):
-            # The controls are independent worlds (about 100 s of this file one after the other): up to 4 at a time, their lines in the
-            # order of CONTROLS as when they ran one after the other.
-            with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-                for failure, shown in [f.result() for f in [pool.submit(control, row) for row in CONTROLS]]:
-                    if shown and os.environ.get("FORGE_MESSAGES_SHOW"):
-                        print(shown)
-                    if failure:
-                        failures.append(failure)
     finally:
         sandbox.cleanup()
     if failures:

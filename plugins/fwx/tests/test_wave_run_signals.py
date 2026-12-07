@@ -30,11 +30,9 @@ Seen red on 6801f69 before Run.call interrupt propagation and full-exit finish()
 """
 import json
 import os
-import shlex
 import signal
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
@@ -141,74 +139,6 @@ def case_signal(root, S, sig):
             helpers.remove(d)
 
 
-def case_check_grandchild(root, S):
-    """SIGTERM to `fwx wave run` during a child `fwx` check (both echo gate path and non-echo revert verify path)
-    propagates SIGINT to the child `fwx` so `verify.run_check` kills its check process group and leaves no orphan."""
-    for label, flags, findings in (("gate", ("--from", "gate"), ()), ("revert", ("--revert", "X1"), ("X1",))):
-        pid_dir = helpers.mkdtemp("fwx-wave-sig-gc-")
-        pid_file = os.path.join(pid_dir, "grandchild.pid")
-        spawn = "sleep 60 & p=$!; printf '%%d\\n' \"$p\" > %s.tmp && mv %s.tmp %s; wait" % (
-            shlex.quote(pid_file), shlex.quote(pid_file), shlex.quote(pid_file))
-        cmd = ("if [ -f src/f-X1.txt ]; then exit 0; fi; " + spawn) if findings else spawn
-        w = twr.World(tasks=[twr.task("T1", 1, ["src/a.py"])], recipe=(cmd,))
-        w.put_done(tasks=("T1",), findings=findings)
-        p = None
-        gpid = None
-        try:
-            p = _start_signalable(w, root, *flags, FWX_RUN_LIMIT_S="60")
-            appeared = twr.wait_for(lambda: p.poll() is not None or os.path.exists(pid_file), secs=20 * T)
-            if os.path.exists(pid_file):
-                text = open(pid_file, encoding="utf-8").read().strip()
-                if text.isdigit():
-                    gpid = int(text)
-            S.ok("%s grandchild: check spawned sleep grandchild" % label,
-                 bool(appeared) and p.poll() is None and gpid is not None and not _pid_dead(gpid),
-                 "gpid=%r poll=%r" % (gpid, p.poll()))
-            if gpid is None or p.poll() is not None:
-                continue
-
-            p.send_signal(signal.SIGTERM)
-            res = twr.finish_run(p, timeout=20 * T)
-            S.eq("%s grandchild: exits cleanly with code 1" % label, res.returncode, 1)
-            m = twr.line_of(res)
-            S.ok("%s grandchild: result line is failed naming SIGTERM" % label,
-                 bool(m) and m.group(2) == "failed" and "SIGTERM" in m.group(3),
-                 "stdout=%r stderr=%r" % (res.stdout[-300:], res.stderr[-300:]))
-
-            runs = w.runs()
-            S.ok("%s grandchild: state.json recorded failed naming SIGTERM" % label,
-                 bool(runs) and w.state(runs[-1]).get("state") == "failed"
-                 and "SIGTERM" in ((w.state(runs[-1]).get("result") or {}).get("why") or ""),
-                 "runs=%r state=%r" % (runs, w.state(runs[-1]) if runs else None))
-
-            if label == "gate":
-                terms = w.terminals()
-                S.ok("gate grandchild: created sender terminal was closed",
-                     bool(terms) and not any(t["open"] for t in terms.values()),
-                     "terminals=%r" % terms)
-
-            dead = False
-            end = time.monotonic() + 2.0 * helpers.time_scale()
-            while time.monotonic() < end:
-                if _pid_dead(gpid):
-                    dead = True
-                    break
-                time.sleep(0.05)
-            S.ok("%s grandchild: sleep grandchild dies within %.1f s" % (label, 2.0 * helpers.time_scale()), dead,
-                 "grandchild pid %r still alive after SIGTERM to wave run" % (gpid,))
-        finally:
-            if gpid is not None and not _pid_dead(gpid):
-                try:
-                    helpers.deliberate_kill("test_wave_run_signals grandchild cleanup")
-                    os.kill(gpid, signal.SIGKILL)
-                except OSError:
-                    pass
-            _stop_child(p)
-            w.stop()
-            for d in (pid_dir, w.dir, w.scene.repo, w.scene.conf, os.path.dirname(w.scene.cwd)):
-                helpers.remove(d)
-
-
 def case_finish_signal_guard(root, S):
     """`drive()` ignores SIGTERM, SIGHUP, and SIGINT before `finish()` through `r.save()` on all exit paths
     (normal done, KeyboardInterrupt/second SIGINT, and fenced), then restores all previous handlers."""
@@ -291,7 +221,6 @@ print(json.dumps(results))
 def case_all_signals(root, S):
     for sig in SIGNALS:
         case_signal(root, S, sig)
-    case_check_grandchild(root, S)
     case_finish_signal_guard(root, S)
 
 

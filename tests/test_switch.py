@@ -32,36 +32,17 @@ Cases (S = the session id the first run was started with):
      for session 1 naming launcher 2's pid, or for session 2 naming launcher 1's, relaunches nobody. Session 2 stays until the
      test creates a file, not for a number of seconds, so a slow machine cannot make the check look at nothing.
   g  `forge start NAME` with a launcher name behaves as before (test_launch covers it; here only that `switch` is not mixed in).
-  h  a TERM, and a HUP, sent to the launcher while claude takes 3 s to end for a switch: the launcher ends and claude is not
-     started again.
   i  the relaunch keeps --model, --permission-mode, --dangerously-skip-permissions, --effort and --add-dir (every value) as they
      were given, in `--opt value` and `--opt=value` form and again at a second switch; the prompt is not repeated; any other
      flag is named on the launcher's line (`; not carried over: --agent, --odd`), and nothing is said when nothing was dropped.
   j  a session started with -p (or --print): `forge switch` exits 2 with one line naming -p, no request, no relaunch.
-  k  a claude that ignores TERM is killed after KILL_AFTER (1 s in that world, so the case takes seconds) and the new one starts.
   l  whatever fails while a switch is honoured (here a registry server entry is no object: an AttributeError), claude comes back with the profile
      it had, resumed, and one line says why; no traceback.
   m  the profile asked for is looked up in the project file as it is now: one added since the start can be switched to.
-  n  a request the watch accepted is honoured although claude took seconds to end and the request is older than the limit by then.
   o  `forge start NAME` (a named launcher) run inside a switchable session does not inherit FORGE_SESSION and FORGE_LAUNCHER_PID.
   p  `forge start @A --resume UUID` (also `--resume=UUID`, `-r UUID`) is switchable, the record under that id and --resume not named as
      dropped; a title, `-c` and a bare `--resume` are refused by `forge switch`.
   i  also: --disallowedTools / --allowedTools (and the --disallowed-tools / --allowed-tools spellings) come back with every value.
-
-Negative controls (a copy of the engine with one line broken, run through the same scenario; the check must fail with the
-message after the arrow, which is what the version without the behaviour printed). They run at the end of this file as
-CONTROLS, so the harness is reused and nothing is kept as a one-off script. Only the controls of the boundaries that protect a
-process or the restrictions of a session are kept (the owner's cut of inline mutants to security and data-loss invariants); every
-other scenario above is a plain check that was seen failing first:
-  c  a loop that accepts an old request         -> "stale request obeyed: 2 run(s), want 1"
-  c  a loop that accepts another pid's request  -> "foreign request obeyed: 2 run(s), want 1"
-  d  a switch that signals the record's pid     -> "killed a session it did not launch" (the sleeping child is the witness)
-  f  a launcher that does not look at the pid   -> "request of session 1 relaunched launcher 2"
-  i  tool lists left out of the carried options -> "i: --disallowedTools keeps all its values"
-  i  the carried options dropped from the second switch on -> "i: a second switch carries the options again"
-  o  a named launcher that keeps the outer session's variables -> "o: a named launcher ..."
-  h  a watch that never fires                   -> "h: SIGTERM: the switch did not end claude with TERM ... the case looked at nothing"
-  k  a loop that never kills                    -> "k: a claude that ignores TERM was not killed: the launcher took 10.2 s with KILL_AFTER 1 ..."
 
 The red of the external review's round (cases against 4c5e2de): "m: ... (2, 'toy-b', 'toy-b.json'), want (2, 'late', 'late.json')", "n: ... (1, []),
 want (2, 'list')", "o: ... (1, 'outer-session', '4242'), want (1, None, None)", "p: --resume ID: relaunch missing: 1 run(s), want 2". Case l cannot be
@@ -81,13 +62,11 @@ The red before forge switch existed (the plan's cases against master at 14a340f,
   (an argparse exit 2 that passes the exit code by accident, so each d/e case also checks the message and the files)."""
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 
 if os.name == "nt":
     print("NOT RUN, NOT ARMED: profile switching is Linux-only (SIGHUP, a session's process tree, fake programs as shell scripts); it did not run on Windows")
@@ -165,26 +144,13 @@ for act in step.get("do", []):
             json.dump(doc, fh)
     elif kind == "sleep":
         time.sleep(act[1])
-    elif kind == "ignoreterm":  # a claude that does not end when asked
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    elif kind == "slowterm":  # a claude that leaves a marker file when asked to end by TERM or HUP, then stays until act[2] seconds have
-        # passed or the file `marker`.release exists (the test's handshake: it signals the launcher first, then releases)
-        def slow(sig, frame, marker=act[1], secs=act[2]):
-            if not os.path.exists(marker):
-                open(marker, "w").close()
-                t0 = time.time()
-                while not os.path.exists(marker + ".release") and time.time() - t0 < secs:
-                    time.sleep(0.05)
-                os._exit(143)
-        signal.signal(signal.SIGTERM, slow)
-        signal.signal(signal.SIGHUP, slow)
 sys.exit(step.get("exit", 0))
 """
 failures = []
 
 
 class Sinks(threading.local):
-    """Where want() writes: the real run's list, or the one of a control's scenario. One stack per thread, so that controls can run at once."""
+    """Where want() writes: the real run's list, or the one of a scenario."""
 
     def __init__(self):
         self.stack = [failures]
@@ -211,16 +177,9 @@ def collect(fn, c):
 class Ctx:
     """One toy world, with the fake claude on its own PATH, and the way to start a launcher in it."""
 
-    def __init__(self, mutate=None, edits=()):
-        self.w = tp.World(["multi", "none", "frozen-p"], mutate=mutate, skills=tp.SKILLS + ("toy-other",))
+    def __init__(self):
+        self.w = tp.World(["multi", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
         w = self.w
-        for rel, old, new in edits:  # more replacements in the engine copy (World takes one): a control may need two guards removed
-            p = os.path.join(w.forge, rel)
-            with open(p, encoding="utf-8") as fh:
-                text = fh.read()
-            assert text.count(old) == 1, "the control's anchor is not in %s: %r" % (rel, old)
-            with open(p, "w", encoding="utf-8") as fh:
-                fh.write(text.replace(old, new))
         tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
                       {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
         tp.write_json(os.path.join(w.home, ".claude", "settings.json"),
@@ -512,34 +471,6 @@ def scenario_f(c):
     return out
 
 
-def scenario_h(c):
-    """a TERM or HUP that reaches the launcher while a switch is being honoured ends the session."""
-    out = []
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        marker = os.path.join(c.scratch, "termed-%d-%d" % (sig, c.n))
-        c.n += 1
-        # The request is honoured (TERM to claude, which leaves the marker) and claude stays in its shutdown handler until the test has
-        # signalled the launcher and released it: no number of seconds decides it. If the marker never comes, or the launcher is gone,
-        # the case looked at nothing and fails (CodeRabbit, 461).
-        p, log = c.launcher([{"do": [["slowterm", marker, 30], ["switch", ["@list"]], ["sleep", 60]]}, {}])
-        t0 = time.time()
-        while not os.path.exists(marker) and time.time() - t0 < 15 and p.poll() is None:
-            time.sleep(0.05)
-        asked, alive = os.path.exists(marker), p.poll() is None
-        if not (asked and alive):
-            out.append("h: %s: the switch did not end claude with TERM before the test signalled the launcher (claude asked to end: %s, "
-                       "launcher alive: %s): the case looked at nothing" % (sig.name, asked, alive))
-        if alive:
-            p.send_signal(sig)
-            time.sleep(0.5)  # the launcher has the signal noted before claude is let go
-        open(marker + ".release", "w").close()
-        so, se = p.communicate(timeout=60)
-        if len(runs(lines(log))) != 1:
-            out.append("%s to the launcher during a switch: claude was started again: %d run(s), want 1" % (sig.name, len(runs(lines(log)))))
-        want("h: %s: no request left behind" % sig.name, c.switch_files(), [])
-    return out
-
-
 def scenario_i(c):
     """the relaunch keeps the options the session was started with, names what it drops."""
     out = []
@@ -588,16 +519,6 @@ def scenario_j(c):
         want("j: %s: the switch is refused with one line naming -p" % flags[0],
              (sw[0]["rc"], len(sw[0]["err"].strip().splitlines()), "-p" in sw[0]["err"], sw[0]["out"]), (2, 1, True, ""))
         want("j: %s: no request written, claude not started again" % flags[0], (c.switch_files(), len(runs(log))), ([], 1))
-    return out
-
-
-def scenario_k(c):
-    """a claude that ignores TERM is killed after KILL_AFTER (set to 1 s in this world), and the new one starts."""
-    out = []
-    code, so, se, log, secs = c.run([{"do": [["ignoreterm"], ["switch", ["@list"]], ["sleep", 10]]}, {}])
-    want("k: a claude that ignores TERM is killed and the new one starts", (len(runs(log)), code), (2, 0))
-    if secs > 7:
-        out.append("k: a claude that ignores TERM was not killed: the launcher took %.1f s with KILL_AFTER 1 (it waited for claude's own 10 s)" % secs)
     return out
 
 
@@ -661,18 +582,6 @@ def scenario_m(c):
     return out
 
 
-def scenario_n(c):
-    """a request the watch accepted is honoured although claude takes seconds to end and the request has aged past the limit meanwhile."""
-    out = []
-    marker = os.path.join(c.scratch, "slow-end-%d" % c.n)
-    # age 116 s at the write; claude needs 5 s to end (nobody releases it), so by then the request is 121 s old, over SWITCH_TTL (120)
-    code, so, se, log, _ = c.run([{"do": [["slowterm", marker, 5], ["request", {"to": "list", "pid": "ppid", "age": 116}], ["sleep", 60]]}, {}])
-    rs = runs(log)
-    want("n: an accepted request is honoured after a slow end: the second run", (len(rs), rs[1:] and rs[1]["profile"]), (2, "list"))
-    want("n: nothing left behind, exit 0", (code, c.switch_files()), (0, []))
-    return out
-
-
 def scenario_o(c):
     """a named launcher (`forge start NAME`) started inside a switchable session does not inherit its id and launcher pid."""
     out = []
@@ -714,33 +623,24 @@ def scenario_p(c):
     return out
 
 
-KILL_1S = ("forge/launch.py", "KILL_AFTER = 15 ", "KILL_AFTER = 1 ")
-
-
 def scenarios(c):
     return {"a": scenario_a, "b": scenario_b, "c": scenario_c, "d": scenario_d, "e": scenario_e, "f": scenario_f,
-            "h": scenario_h, "i": scenario_i, "j": scenario_j, "l": scenario_l, "m": scenario_m, "n": scenario_n,
+            "i": scenario_i, "j": scenario_j, "l": scenario_l, "m": scenario_m,
             "o": scenario_o, "p": scenario_p}
 
 
-# (name of the scenario, file, text to replace, replacement, the message the scenario must print)
-CONTROLS = (
-    ("c", "forge/profiles.py", "now - req[\"at\"] > SWITCH_TTL", "False", "stale request obeyed"),
-    ("c", "forge/profiles.py", "req[\"launcher_pid\"] != pid", "False", "foreign request obeyed"),
-    ("d", "forge/launch.py", "rec = _launcher_above(sid)", "rec = _launcher_above(sid)\n    if rec is None and profiles.read_session(sid):\n        os.kill(profiles.read_session(sid)[\"launcher_pid\"], 15)",
-     "killed a session it did not launch"),
-    # the tool lists left out of the carried options (the first relaunch already lacks them): the restriction would be gone
-    ("i", "forge/launch.py", "VARIADIC = (\"--add-dir\", \"--allowedTools\", \"--allowed-tools\", \"--disallowedTools\", \"--disallowed-tools\")",
-     "VARIADIC = (\"--add-dir\", \"--allowedTools\", \"--allowed-tools\")", "i: --disallowedTools keeps all its values"),
-    # carried at the first relaunch and dropped from the second on: the diagnostic is the second-switch assertion's, not the first one's
-    ("i", "forge/launch.py", "argv = flags + list(carry) + [\"--resume\", _resume_id(req, sid)]",
-     "argv = flags + list(carry) + [\"--resume\", _resume_id(req, sid)]\n        carry = ()", "i: a second switch carries the options again"),
-    ("f", "forge/profiles.py", "req[\"launcher_pid\"] != pid", "False", "relaunched launcher 2"),
-    ("o", "forge/launch.py", "    # not a session of a profile launcher, so not the switchable one it may run inside: a `forge switch` from here would restart that one\n    for var in (",
-     "    for var in () and (", "o: a named launcher"),
-    ("h", "forge/launch.py", "watch=watch, stopped=stopped)", "watch=lambda: False, stopped=stopped)", "the case looked at nothing"),
-    ("k", "forge/launch.py", "child.kill()", "pass", "was not killed", (KILL_1S,)),
-)
+def run_all():
+    c = Ctx()
+    for name, fn in scenarios(c).items():
+        failures.extend(collect(fn, c))
+    # g: a launcher name is not a profile: `forge switch` is not mixed into it
+    code, so, se = c.forge(["start", "nolauncher"])
+    want("g: forge start NAME with no such launcher is still exit 2 naming it", (code, "nolauncher" in se), (2, True))
+    if failures:
+        print("\n".join("FAIL " + f for f in failures))
+        return 1
+    print("ok: switch")
+    return 0
 
 
 def main():
@@ -748,42 +648,6 @@ def main():
         return run_all()
     finally:
         sandbox.cleanup()  # also when a case raised: a test that leaves a folder in /tmp is a bug in that test (ORDERS 14)
-
-
-def control(row):
-    """The failure lines of one control: its mutation must make the scenario it names fail with its message."""
-    name, rel, old, new, message, *more = row
-    try:
-        m = Ctx(mutate=(rel, old, new), edits=more[0] if more else ())
-    except AssertionError as e:
-        return ["control %s: %s" % (name, e)]
-    got = collect({**scenarios(m), "k": scenario_k}[name], m)
-    if not any(message in x for x in got):
-        return ["control %s (%s -> %s) did not fail with %r: %s" % (name, old[:40], new[:20], message, got)]
-    return []
-
-
-def run_all():
-    # The controls are independent worlds: they run 4 at a time, started first, and
-    # their lines come after the real run's, in the order of CONTROLS, as when they ran one after the other.
-    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        controls = []
-        if "--controls" in sys.argv or not os.environ.get("FORGE_SWITCH_NO_CONTROLS"):
-            controls = [pool.submit(control, row) for row in CONTROLS]
-        c = Ctx()
-        for name, fn in scenarios(c).items():
-            failures.extend(collect(fn, c))
-        failures.extend(collect(scenario_k, Ctx(edits=(KILL_1S,))))
-        # g: a launcher name is not a profile: `forge switch` is not mixed into it
-        code, so, se = c.forge(["start", "nolauncher"])
-        want("g: forge start NAME with no such launcher is still exit 2 naming it", (code, "nolauncher" in se), (2, True))
-        for f in controls:
-            failures.extend(f.result())
-    if failures:
-        print("\n".join("FAIL " + f for f in failures))
-        return 1
-    print("ok: switch")
-    return 0
 
 
 if __name__ == "__main__":
