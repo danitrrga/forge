@@ -328,6 +328,9 @@ check("and with the smoke test back it is a FAIL", r.level == "FAIL", r)
 
 # ---------------------------------------------------------------- the integrations row with consent on (the KeyError U3 left)
 world(consent=True)
+# This case asks the OS gate itself, so the gate is this system's here, not the one held open above. Red on 889ad34, macOS CI
+# (run 47877594613): "integrations row with consent on: Linux-only SKIP on darwin, no KeyError -- [...]" (the gate held open).
+sysutil.LINUX = sys.platform.startswith("linux")
 try:
     out = cli.integrations_row()
     if sys.platform == "linux":
@@ -340,6 +343,7 @@ try:
 except KeyError as e:
     check("integrations row with consent on: a PASS line for consent, no KeyError", False, "KeyError %s" % e)
 finally:
+    sysutil.LINUX = True
     os.environ["PATH"] = REAL_PATH
     lib.ROOT = REAL_ROOT
 world(consent=False)

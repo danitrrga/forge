@@ -423,6 +423,11 @@ hits, mine = [], []
 cli._absolute_homes("f:", "\\".join(["C:", "Users", "other", "AppData", "Local", "Temp", "x"]), hits)  # built from parts: forge lint
 cli._absolute_homes("f:", os.path.join(os.path.realpath(tempfile.gettempdir()), "x"), mine)
 out["n5"] = [len(hits), len(mine)]
+# A toy HOME's world (the checkout's folder, lib.may_write's) is a test's scratch: its paths are no config's, wherever the world
+# sits (on Windows in the account's temp folder, which the child's own TEMP, the world's tmp, does not name).
+world = []
+cli._absolute_homes("f:", os.path.join(os.path.dirname(os.path.realpath(lib.ROOT)), "projects", "x"), world)
+out["n5_world"] = len(world)
 # L6: one doctor line names the projects whose folder is not on this machine
 ghost = os.path.join(lib.PROJECTS, "ghost.claude.json")
 with open(ghost, "w") as fh:
@@ -474,6 +479,9 @@ def final_cases(engine, env, home):
     check("L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME",
           got["l2"] == ["<ROOT>/scripts/x.py", "Bash(python3 <ROOT>/x.py:*)", "python3 <ROOT>/hooks/x.py", "~/dev/x"], got["l2"])
     check("N5: another user's Temp is a home path, this machine's temp folder is not", got["n5"] == [1, 0], got["n5"])
+    # Red on 3c433c0 (Windows; Linux's temp is no home path): "N5: a toy HOME's world is not a home path -- 1", and
+    # tests/test_fresh_install.py's "FAIL after the controls forge doctor exits 0 again -- ... portable config ... demo.claude.json".
+    check("N5: a toy HOME's world is not a home path", got["n5_world"] == 0, got["n5_world"])
     check("L6: a project whose folder is not here is one SKIP line naming it",
           bool(got["l6"]) and got["l6"][0] == "SKIP" and "ghost" in got["l6"][1], got["l6"])
     check("L6: with every folder here it passes", got["l6_none"] == "PASS", got["l6_none"])

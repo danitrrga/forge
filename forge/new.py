@@ -758,7 +758,9 @@ def create(a):
     print("  project     config/projects/%s%s" % (key, " (framework on, factory off)" if a.framework else ""))
     if a.framework:
         print("  framework   checks %s; plugins_keep %s" % (", ".join(project["checks"]) or "none", ", ".join(project["plugins_keep"]) or "none"))
-        print("  catalogue   %s, a copy of fwx's default tag catalogue (the project edits it; kept as it is when it exists)" % TAGS_FILE)
+        # named in forward slashes on every system, as the plan's other lines name a project's files (`.github\tags.json` on Windows)
+        print("  catalogue   %s, a copy of fwx's default tag catalogue (the project edits it; kept as it is when it exists)"
+              % TAGS_FILE.replace(os.sep, "/"))
         print("              %s are left unarmed: the handover, printed after the run, hands them to an agent" % ", ".join(framework.UNARMED_FIELDS))
     if account:
         for reg_name in account.names:

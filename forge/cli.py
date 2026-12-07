@@ -1459,10 +1459,15 @@ def _portable_form(value):
 
 
 def _temp_prefixes():
-    """This machine's temp folder (tempfile.gettempdir(), real path), in each spelling a value may hold it: a scratch path (a
-    test's toy world) may name it. Another user's Temp, or a Temp at another depth, is not one."""
-    t = os.path.realpath(tempfile.gettempdir())
-    return sorted({t, t.replace("\\", "/"), t.replace("\\", "\\\\")}, key=len, reverse=True)
+    """The scratch folders whose paths are no config's, in each spelling a value may hold them: this machine's temp folder
+    (tempfile.gettempdir(), real path), and, under a toy HOME (not the account's own, sysutil.real_home), that world: the folder of
+    this checkout, which lib.may_write lets a toy HOME write (a test's world sits in the account's temp folder, which the child's
+    own TEMP, the world's tmp, does not name). Another user's Temp, or a Temp at another depth, is not one."""
+    dirs = {os.path.realpath(tempfile.gettempdir())}
+    real_home = sysutil.real_home()
+    if real_home and sysutil.canonical(os.path.realpath(lib.HOME)) != sysutil.canonical(os.path.realpath(real_home)):
+        dirs.add(os.path.dirname(os.path.realpath(lib.ROOT)))
+    return sorted({f for t in dirs for f in (t, t.replace("\\", "/"), t.replace("\\", "\\\\"))}, key=len, reverse=True)
 
 
 def _absolute_homes(where, value, out):
