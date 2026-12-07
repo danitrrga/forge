@@ -61,25 +61,66 @@ def norm(text):
 
 
 _DEVICE = re.compile(r"^//[?.]/(unc/)?")
-_MSYS_DRIVE = re.compile(r"^/{1,2}([a-z])(?=/|$)")
+# MSYS's `/c/` and `//c/`, and WSL's `/mnt/c/`, are the drive `c:`.
+_MSYS_DRIVE = re.compile(r"^/{1,2}(?:mnt/)?([a-z])(?=/|$)")
+
+
+def _names(p):
+    """p with each name's NTFS stream (`:$DATA`, `::$INDEX_ALLOCATION`, any `:name`; a drive's colon is not one) and its
+    trailing dots and spaces dropped, and `.`, `..` and doubled separators resolved."""
+    drive, p = (p[:2], p[2:]) if re.match(r"^[a-z]:", p) else ("", p)
+    names = [n if n in (".", "..") else n.split(":", 1)[0].rstrip(" .") or n for n in p.split("/")]
+    p = "/".join(names)
+    return drive + (posixpath.normpath(p) if p else "")
 
 
 def canon(path):
     """The one spelling of a path that every path matcher compares, after norm(); the guard's copy of the rules of
     forge/sysutil.py canonical(), which it cannot import (forge.lib needs fcntl): the device prefixes `\\\\?\\` and
-    `\\\\.\\` and their UNC forms dropped, MSYS's `/c/` and `//c/` read as `c:/`, an NTFS stream (`::$DATA`, `:name`)
-    and each name's trailing dots and spaces dropped (Windows drops them), `.`, `..` and doubled separators resolved."""
+    `\\\\.\\` and their UNC forms dropped, MSYS's `/c/` and `//c/` and WSL's `/mnt/c/` read as `c:/` (after `.` and `..`
+    are resolved, so `/./c/` and `/tmp/../c/` are too), an NTFS stream (`::$DATA`, `:name`) and each name's trailing dots
+    and spaces dropped (Windows drops them; a stream can follow a folder too, `.claude::$INDEX_ALLOCATION/x`), `.`, `..`
+    and doubled separators resolved."""
     p = norm(path)
     m = _DEVICE.match(p)
     if m:
-        p = ("//" if m.group(1) else "") + p[m.end():]
-    else:
-        p = _MSYS_DRIVE.sub(lambda d: d.group(1) + ":", p)
-    drive, p = (p[:2], p[2:]) if re.match(r"^[a-z]:", p) else ("", p)
-    names = p.split("/")
-    names[-1] = names[-1].split(":", 1)[0] or names[-1]  # a stream follows the file's name, never a folder's
-    p = "/".join(n if n in (".", "..") else n.rstrip(" .") or n for n in names)
-    return drive + (posixpath.normpath(p) if p else "")
+        return _names(("//" if m.group(1) else "") + p[m.end():])
+    return _names(_MSYS_DRIVE.sub(lambda d: d.group(1) + ":", _names(p)))
+
+
+# An 8.3 short name (`CLAUDE~1`, `MCP~1.JSO`) is another spelling of the long name on a Windows disk that makes them (C:
+# does), and Git Bash opens it. long_spelling() reads the long name from the disk, so every matcher sees both. Only an
+# existing name has a short alias, so a name the disk does not know is left as written: nothing can be read through it.
+SHORT_NAME = re.compile(r"~\d")
+
+
+def get_long_path(path):
+    """GetLongPathNameW of `path`, or None (not Windows, or the path does not exist)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    fn = ctypes.windll.kernel32.GetLongPathNameW
+    buf = ctypes.create_unicode_buffer(32768)
+    n = fn(path, buf, len(buf))
+    return buf.value if 0 < n < len(buf) else None
+
+
+def long_spelling(word):
+    """canon() of the word with every 8.3 short name in it expanded, resolved against the cwd, or None when it holds
+    none (or none exists). The longest part that exists is expanded; the rest follows as written."""
+    p = canon(os.path.expanduser(word) if word.startswith("~") else word)
+    if not SHORT_NAME.search(p):
+        return None
+    if not (p.startswith("/") or re.match(r"^[a-z]:/", p)):
+        p = canon(os.path.join(CWD[0], p))
+    head, tail = p, []
+    while head and not re.match(r"^[a-z]:$", head):
+        found = get_long_path(head)
+        if found:
+            return canon("/".join([found] + tail))
+        head, _, last = head.rpartition("/")
+        tail.insert(0, last)
+    return None
 
 
 def is_forge(project):
@@ -175,7 +216,7 @@ SSH_KEYS = (r"id_rsa\b", r"id_ed25519\b", r"(?<!\w)id_ecdsa\b", r"(?<!\w)id_dsa\
 STORE_DIRS = r"(?:^|/)\.(?:ssh|aws)(?:/|$)"
 HOME_STORE_DIRS = HOME_WORD + r"/\.(?:kube|docker|config/gh|supabase|vercel)(?:/|$)"
 # The same CLIs' stores on Windows, under %APPDATA% as a command writes it.
-APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata)/(?:github cli|com\.vercel\.cli)(?:/|$)"
+APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata|\$\{env:appdata\}|\$\{?appdata\}?)/(?:github cli|com\.vercel\.cli)(?:/|$)"
 # ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
 HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
 SECRET_FILES = [
@@ -455,7 +496,7 @@ def store_named(stages, cmd, secrets):
     """The first store pattern a stage names outside the metadata exception, or None."""
     pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets
     for st in stages:
-        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w)))]
+        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w), long_spelling(w))) if x]
         # One combined search first (a 10,000-word command stays fast), then the pattern it was, for the message.
         # The project's patterns are searched one by one: a combined regex would renumber their groups.
         if len(pats) == len(SECRET_FILES) and not any(STORE_ANY.search(w) for w in words):
@@ -558,6 +599,14 @@ INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|perl|ruby)$")
 
 
 def harness_word(word, harness):
+    """Whether the word names a harness path, as written or by its 8.3 long name."""
+    if _harness_word(word, harness):
+        return True
+    long = long_spelling(word)
+    return bool(long) and _harness_word(long, harness)
+
+
+def _harness_word(word, harness):
     w = canon(word)
     if FORGE_ABSOLUTE.search(w) or (IN_FORGE and FORGE_RELATIVE.match(w)):
         return True
@@ -812,8 +861,8 @@ def shell_refusal(cmd, secrets, harness):
     return None
 
 
-# PowerShell and cmd as a stage's command (through wrappers, any path, with .exe), and cmd by %COMSPEC%.
-NESTED_SHELLS = {"powershell", "pwsh", "cmd"}
+# PowerShell, cmd and wsl as a stage's command (through wrappers, any path, with .exe), and cmd by %COMSPEC%.
+NESTED_SHELLS = {"powershell", "pwsh", "cmd", "wsl"}
 COMSPEC = re.compile(r"^(?:%comspec%|\$env:comspec|\$\{env:comspec\})$")
 
 

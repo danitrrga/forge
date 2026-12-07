@@ -380,7 +380,9 @@ def main():
     print("mutants: %d, not applied: %d, survived: %d" % (len(MUTANTS), len(missing), len(survived)))
     for n in missing:
         print("  NOT APPLIED (the code it mutates moved): %s" % n)
-    failed = not MUTANTS or missing or survived
+    # The Windows spellings (S1 to S3 of the PR 364 security review) carry their own file and mutants.
+    spelling = subprocess.run([sys.executable, os.path.join(HERE, "test_guard_windows_spellings.py"), "--mutants"]).returncode
+    failed = not MUTANTS or missing or survived or spelling
     sandbox.cleanup(failed)
     return 1 if failed else 0
 
