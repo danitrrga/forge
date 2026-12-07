@@ -55,9 +55,15 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 CWD = [PROJECT]
 
 
+# The OS's own folders the environment names in a short spelling, as (short, long) pairs: set by os_prefixes() below.
+OS_PREFIXES = []
+
+
 def norm(text):
-    """How every word and path is compared: lowercase, with `\\` as `/`."""
-    return text.lower().replace("\\", "/")
+    """How every word and path is compared: lowercase, with `\\` as `/`, and a short spelling of the OS's own folders
+    (OS_PREFIXES) in its long form, so every matcher sees the paths it knows."""
+    t = text.lower().replace("\\", "/")
+    return expand_os_prefixes(t) if OS_PREFIXES and "~" in t else t
 
 
 _DEVICE = re.compile(r"^//[?.]/(unc/)?")
@@ -90,20 +96,72 @@ def canon(path):
 
 # An 8.3 short name (`CLAUDE~1`, `MCP~1.JSO`) is another spelling of a long name on a Windows disk that makes them (C: does),
 # and Git Bash and cmd open it. No matcher can see through it without the disk, and the disk cannot be asked about a word
-# built at run time (`"$PWD/MCP~1.JSO"`), so on Windows the guard refuses the shape itself: a path component of 1-6 name
-# characters, `~`, digits and optionally `.` and 1-3 characters, when it has an extension or the word has a path separator.
-# A git revision (`HEAD~1`, `main~2`, `HEAD~1:file.py`) is none of these.
+# built at run time (`"$PWD/MCP~1.JSO"`), so on Windows the guard refuses the shape itself, in a shell command's words (redirect
+# targets and the code in a word included) with no exemption: a path component of 1-6 characters, `~`, digits and optionally `.`
+# and 1-3 characters, with or without an extension or a separator. A git command's arguments are no exception: a revision is
+# written `HEAD~~`, `HEAD^` or as a hash (a `~` with no digit is not 8.3-shaped). The file
+# tools keep the narrower rule (an extension or a separator), their paths being whole paths.
 SHORT_NAME = re.compile(r"^[^/\\~]{1,6}~\d+(?:\.[^/\\.]{1,3})?$")
-SHORT_NAME_EXEMPT = {"ls", "stat", "test", "[", "du"}  # name a path without reading it
+SHORT_NAME_ANY = re.compile(r"^[^~/\\\s]{1,6}~\d+(?:\.[^/\\\s]{1,3})?$")
 SHORT_NAME_HINT = ("Instead, write the long name (`dir /x` or `ls -la` lists it): `.mcp.json`, `.claude`, `.git`, `credentials`, "
-                   "not CLAUDE~1 or MCP~1.JSO.")
+                   "not CLAUDE~1 or MCP~1.JSO. For a git revision, `HEAD~1` is written `HEAD~~` (one `~` per step back, no digit), `HEAD^` or a "
+                   "commit hash.")
 
 
-def short_name(word):
-    """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too."""
-    for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=\[\]{}]+", word)):
+def get_long_path(path):
+    """GetLongPathNameW of `path`, or None (not Windows, or no such path). Asked about the OS's own folders only (os_prefixes)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+    return buf.value if 0 < n < len(buf) else None
+
+
+def os_prefixes(env=None):
+    """[(short form, long form)] of the OS's own folders that the environment names in a short spelling (a profile folder of a
+    long or spaced user name is `D:/Accounts/RUNNER~1`, and so is its TEMP), each as `c:/...` and as MSYS's `/c/...`, lowercase, longest
+    first. The OS sets those variables, the agent does not; GetLongPathNameW is asked about those values and nothing else. A folder
+    that has no long form is left out: its short name stays refused."""
+    env = os.environ if env is None else env
+    vals = [env.get(k) for k in ("USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA")]
+    vals.append((env.get("HOMEDRIVE") or "") + (env.get("HOMEPATH") or ""))
+    out = {}
+    for v in vals:
+        if not v or "~" not in v or not re.match(r"^(?:[A-Za-z]:|/)", v):
+            continue
+        short, long = v.lower().replace("\\", "/").rstrip("/"), get_long_path(v)
+        if not long or long.lower().replace("\\", "/").rstrip("/") == short:
+            continue
+        long = long.lower().replace("\\", "/").rstrip("/")
+        out[short] = long
+        if short[1:2] == ":":  # and MSYS's spelling of a drive
+            out["/" + short[0] + short[2:]] = "/" + long[0] + long[2:]
+    return sorted(out.items(), key=lambda kv: -len(kv[0]))
+
+
+OS_PREFIXES = os_prefixes()
+
+
+def expand_os_prefixes(word):
+    """The word with a short spelling of one of the OS's own folders (OS_PREFIXES) written in its long form, so that only what
+    follows it is judged: `D:/Accounts/RUNNER~1/AppData/Local/Temp/x.json` passes and `D:/Accounts/RUNNER~1/proj/CLAUDE~1/x` does not."""
+    if not OS_PREFIXES or "~" not in word:
+        return word
+    w = word.replace("\\", "/")
+    for short, long in OS_PREFIXES:
+        w = re.sub(r"(?<![\w/~.:-])" + re.escape(short) + r"(?=/|$|[\s'\"),;])", lambda m: long, w, flags=re.I)
+    return w
+
+
+def short_name(word, anywhere=False):
+    """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too.
+    `anywhere`: any such component (a shell command's words); else only one with an extension, or in a word with a separator."""
+    word = expand_os_prefixes(word)
+    for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=:^\[\]{}]+|\.\.+", word)):
         parts = re.split(r"[/\\]", piece)
-        hit = next((c for c in parts if SHORT_NAME.match(c) and (len(parts) > 1 or "." in c)), None)
+        hit = next((c for c in parts if (SHORT_NAME_ANY if anywhere else SHORT_NAME).match(c)
+                    and (anywhere or len(parts) > 1 or "." in c)), None)
         if hit:
             return hit
     return None
@@ -828,9 +886,9 @@ def shell_refusal(cmd, secrets, harness):
                 "reads (secret-tool lookup ... > \"$T\"), and never into stdout.")
     if windows_shells():
         for st in stages + extra:
-            first = st.words[st.command()] if st.command() < len(st.words) else ""
-            hit = next((short_name(x) for x in st.checked() if short_name(x)), None)
-            if hit and (st.raw or program(first) not in SHORT_NAME_EXEMPT):
+            words = [t for _, _, t in st.redirects if t] + [w for i, w in enumerate(st.words) if i not in st.messages]
+            hit = next((short_name(x, True) for x in words if short_name(x, True)), None)
+            if hit:
                 return "short_name", ("this command names `%s`, shaped like a Windows 8.3 short name, which Windows opens as another "
                                       "spelling of a long name the guard cannot see (a protected file included). %s%s"
                                       % (hit, SHORT_NAME_HINT, heredoc))
