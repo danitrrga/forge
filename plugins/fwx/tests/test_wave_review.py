@@ -957,7 +957,62 @@ def case_run_seats(R, S):
             wr._cleanup_world(w)
 
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats]
+
+# ---------------------------------------------------------------------------------------------------- every finding of a council gets a verdict (12.4 T3)
+
+def case_verifier_always(R, S):
+    """For a high or critical parcel the verifier runs whatever the count of findings (no THRESHOLD skip), so every finding reaches the record with a
+    verdict; a medium parcel keeps D10. Seen red on the code before it:
+      FAIL: high parcel, 2 findings: the verifier runs -> next fix: want next 'verify', got 'fix'"""
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]), W.reply("r1-council", []))
+    nxt(S, "high parcel, 2 findings: the verifier runs", v, "verify")
+    W = parcel_world(["n2.txt"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]))
+    nxt(S, "medium parcel, 2 findings (control): the fixer, no verifier", v, "fix")
+    W = parcel_world(["hooks/a.py"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding("F1")]), W.reply("r1-council", []), W.reply("r1-sec", []))
+    nxt(S, "critical parcel, 1 finding: the verifier runs", v, "verify")
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", []), W.reply("r1-council", []))
+    nxt(S, "high parcel, no finding: nothing to verify, done", v, "done")
+
+
+def case_record_rows(R, S):
+    """One table maps the findings of review.py onto the record's: severity high to blocker, medium to should, low and none to nit; a verdict fix to fix,
+    consider and note to consider, dismiss to dismiss (with the verifier's reason as why), a large outside item filed to consider. The verifier may not
+    call a high finding consider or note: a blocker is never consider in the record, so the report is rejected and written again. Seen red:
+      FAIL: the record rows of a verified pass: got None, want [{...'r1-F1', 'severity': 'blocker', 'disposition': 'fix'...}]
+      FAIL: a high finding that is `consider`: the report is refused naming the blocker -> next done"""
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2"), finding("F3", severity="low"), finding("F4")]), W.reply("r1-council", []))
+    r, v = W.verdicts(R, {"r1-F1": "fix", "r1-F2": "consider", "r1-F3": "note", "r1-F4": "dismiss"},
+                      severity={"r1-F1": "high", "r1-F2": "medium", "r1-F3": "none", "r1-F4": "none"})
+    S.eq("the record rows of a verified pass", [(x["id"], x["severity"], x["disposition"]) for x in v.get("record") or []],
+         [("r1-F1", "blocker", "fix"), ("r1-F2", "should", "consider"), ("r1-F3", "nit", "consider"), ("r1-F4", "should", "dismiss")])  # a dismissal keeps the reviewer's severity: the verifier's `none` is no scale of the pass
+    S.eq("a dismissal's why is the verifier's reason", [x.get("why") for x in v.get("record") or [] if x["disposition"] == "dismiss"], ["because r1-F4"])
+    S.ok("every row says why", bool(v.get("record")) and all(isinstance(x.get("why"), str) and x["why"].strip() for x in v.get("record") or []), str(v.get("record")))
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]), W.reply("r1-council", []))
+    r, v = W.verdicts(R, {"r1-F1": "consider", "r1-F2": "consider"}, severity={"r1-F1": "high", "r1-F2": "medium"})
+    nxt(S, "a high finding that is `consider`: the report is refused naming the blocker", v, "relaunch")
+    S.ok("a high finding that is `consider`: the reason names the blocker and the id", "blocker" in (v.get("why") or "") and "r1-F1" in (v.get("why") or ""), v.get("why"))
+    r, v = W.verdicts(R, {"r1-F1": "note", "r1-F2": "consider"}, severity={"r1-F1": "high", "r1-F2": "medium"})
+    nxt(S, "a high finding that is `note` is refused as well; the second miss stops the run", v, "stop")
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]), W.reply("r1-council", []))
+    r, v = W.verdicts(R, {"r1-F1": "dismiss", "r1-F2": "consider"}, severity={"r1-F1": "none", "r1-F2": "medium"})
+    nxt(S, "a high finding the verifier dismisses is not a blocker (control): done", v, "done")
+
+
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows]
 V_ = "lib/fwx/execute/review.py"
 R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"

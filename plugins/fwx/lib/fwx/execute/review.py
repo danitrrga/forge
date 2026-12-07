@@ -47,6 +47,9 @@ VERDICT_LINE = re.compile(r"verdicts (\S+)\Z")
 VERDICTS = ("fix", "consider", "note", "dismiss")
 SEVERITIES = ("none", "low", "medium", "high")
 CATCHABLE = ("code", "check", "rule", "none")
+# The one table from this module's findings onto core.record's (12.4 T3): a finding's severity (the verifier's, else the reviewer's) and the group its route put it in.
+RECORD_SEVERITY = {"high": "blocker", "medium": "should", "low": "nit", "none": "nit"}
+RECORD_DISPOSITION = {"fix": "fix", "consider": "consider", "note": "consider", "dismissed": "dismiss", "file": "consider"}
 MET = ("yes", "no", "unproven")
 OUTSIDE = {"reviewer": "O", "council": "CO"}  # the prefix of the ids of a seat's `outside` items: the security reviewer's are `SO<k>`
 
@@ -289,15 +292,16 @@ def _uncommittable(top, it, outside_of):
 
 
 def _route(top, items, outside_of, by):
-    """(groups, routes) of the items. `by` is {id: verdict} from the verifier, or None below the threshold: every item is then to fix, but a
-    `low` one and one no commit can carry (listed for the owner)."""
+    """(groups, routes, severities) of the items. `by` is {id: verdict} from the verifier, or None below the threshold: every item is then to fix, but a
+    `low` one and one no commit can carry (listed for the owner). `severities` is the severity each id ended with."""
     groups = {"fix": [], "consider": [], "note": [], "dismissed": [], "file": []}
-    routes = {}
+    routes, severities = {}, {}
     for it in items:
         ident = it["id"]
         d = (by or {}).get(ident)
         verdict = d["verdict"] if d else "fix"
         severity = d["severity"] if d and d["severity"] in brief.SEVERITY else it["severity"]
+        severities[ident] = severity
         forced = _uncommittable(top, it, outside_of)
         if _large(outside_of, ident) and verdict == "fix" and not forced:
             # too big for a fix round whatever its severity: returned for the session to file as a Linear issue
@@ -319,7 +323,19 @@ def _route(top, items, outside_of, by):
         else:
             groups["dismissed"].append({"id": ident, "reason": d["reason"]})
             routes[ident] = "dismissed"
-    return groups, routes
+    return groups, routes, severities
+
+
+def record_rows(items, groups, routes, severities):
+    """The findings of a routed pass as core.record's rows {id, severity, disposition, why} (RECORD_SEVERITY, RECORD_DISPOSITION); `why` is the verifier's reason
+    for a dismissal and the finding's claim otherwise. `rechecked_at` of a fixed blocker is the closer's to add: it is the head the fix was re-checked at."""
+    reasons = {d["id"]: d["reason"] for d in groups["dismissed"]}
+    rows = []
+    for it in items:
+        route = routes[it["id"]]
+        why = (reasons.get(it["id"]) or "").strip() or ("%s: %s" % ("fixed" if route == "fix" else "not fixed", it["claim"]))
+        rows.append({"id": it["id"], "severity": RECORD_SEVERITY[severities[it["id"]]], "disposition": RECORD_DISPOSITION[route], "why": why})
+    return rows
 
 
 def _fixer(top, part_dir, run, fix):
@@ -345,9 +361,11 @@ def _fixer(top, part_dir, run, fix):
     return unit, path, out(top, "rev-parse", "HEAD")
 
 
-def _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, **kw):
-    """The result of a pass whose items are routed: the fixer's brief for what is left to fix, else the end of the review."""
-    common = dict(items=items, outside_of=outside_of, criteria=criteria, reported=len(items), routes=routes, **groups)
+def _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities=None, **kw):
+    """The result of a pass whose items are routed: the fixer's brief for what is left to fix, else the end of the review. `record` holds the pass's findings as the
+    record's rows (record_rows)."""
+    common = dict(items=items, outside_of=outside_of, criteria=criteria, reported=len(items), routes=routes, record=record_rows(items, groups, routes, severities or {}),
+                  parcel=((_newest(steps, "review") or {}).get("parcel")), **groups)
     common.update(kw)
     fix = groups["fix"]
     if fix:
@@ -413,14 +431,15 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
     items, outside_of, criteria = _items(tag, units, reports, _controls(control) if control else [])
     if not items:
         return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, _route(top, [], {}, None)[0], {})
-    if sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:  # what `_route` lists for the owner anyway is no reason to run a verifier
+    council = tags.rank((passed.get("parcel") or {}).get("severity") or "low") >= tags.rank("high")  # a high or critical parcel: every finding has a verdict, whatever the count
+    if council or sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:  # what `_route` lists for the owner anyway is no reason to run a verifier
         unit, ctx = tag + "-verifier", _context(top, part_dir, run)[2]
         facts = brief.review_facts("review-verifier", tag, unit, passed["from"], passed["to"], ctx, items=items)
         path = _write(brief.review_path(ctx["folder"], "verify-%s" % tag), facts, brief.render_review(facts))
         return 0, _result("verify", tag, why="more than %d items: launch the verifier with its brief, then `fwx wave findings --run %s --verdicts \"<last line of its reply>\"`"
                           % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items))
-    groups, routes = _route(top, items, outside_of, None)
-    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes)
+    groups, routes, severities = _route(top, items, outside_of, None)
+    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities)
 
 
 def _read_verdicts(top, line, run, unit, items):
@@ -444,6 +463,8 @@ def _read_verdicts(top, line, run, unit, items):
             bad = "`severity` is one of %s, got %s" % (", ".join(SEVERITIES), json.dumps(d.get("severity")))
         elif not isinstance(d.get("reason"), str) or ("catchable_by" in d and d["catchable_by"] not in CATCHABLE):
             bad = "it needs a `reason` and, when it has `catchable_by`, one of %s" % ", ".join(CATCHABLE)
+        elif d["verdict"] in ("consider", "note") and d["severity"] == "high":
+            bad = "%s is a blocker (severity high): a blocker is fixed or dismissed with a reason, never `%s`" % (d["id"], d["verdict"])
         if bad:
             return None, "verdict %d: %s" % (k, bad)
         by.setdefault(d["id"], d)
@@ -463,5 +484,5 @@ def _judge(top, part_dir, run, line, steps):
     if by is None:
         miss = {"role": "review-verifier", "unit": unit, "brief": waiting["brief"], "rejected": None, "note": "\nYour last report was rejected, so write it again: %s." % note if note else ""}
         return _missed(steps, tag, [miss], unit=unit, brief=waiting["brief"], items=items, outside_of=outside_of, criteria=criteria, reported=len(items))
-    groups, routes = _route(top, items, outside_of, by)
-    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, unit=unit)
+    groups, routes, severities = _route(top, items, outside_of, by)
+    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, unit=unit)
