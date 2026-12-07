@@ -14,7 +14,7 @@ prints `next`:
   verify    more than three items: the verifier's brief is `brief`, its unit `unit`; call `findings --verdicts` with its reply
   fix       `ids` are to be fixed: `why` is the text of `fwx wave fix --why`, `brief` the fixer's, `unit` its unit (what `wave report --unit` takes), `head` the BASE it
             starts from, `ids` the value of `wave merge --findings`
-  owner     nothing to fix, but the last final merge named a protected path (execute.js ends the run there) or no brief could be written
+  owner     no brief could be written for the fixer (a protected path or a critical parcel no longer stops the run here: the PR it ends in waits for the owner's merge)
   done      nothing to fix; `file` are the reviewer's large `outside` items, for the session to file as Linear issues
 Every result also carries `items` (the pass's findings with their ids), `outside_of` (the outside item each id came from), `reported`, `criteria`
 and the groups `fix`, `consider`, `note`, `dismissed`, `file` with `routes` (id -> group): what the part report reads.
@@ -377,9 +377,9 @@ def _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, group
             return _result("owner", tag, why="no brief could be written for the fixer (%s): %s" % (e, why), **common)
         # `unit` is the fixer's, which `wave report --unit` reads, and not the verifier's that `common` may carry
         return _result("fix", tag, why=why, ids=ids, brief=path, head=head, **dict(common, unit=unit))
-    protected = _protected(steps)
-    next_, why = ("owner", "protected path: %s" % ", ".join(protected)) if protected else ("done", "nothing is left to fix")
-    return _result(next_, tag, why=why, **common)
+    protected = _protected(steps)  # a protected path makes the parcel critical (area:protected): the run goes on to the PR the gate holds for the owner, it does not stop here
+    why = "nothing is left to fix" + ("; protected path: %s" % ", ".join(protected) if protected else "")
+    return _result("done", tag, why=why, **common)
 
 
 # ---------------------------------------------------------------------------------------------------- wave findings

@@ -546,13 +546,7 @@ def case_verdicts(R, S):
     r, v = W.verdicts(R, {"r1-F1": "dismiss", "r1-F2": "note", "r1-F3": "consider", "r1-F4": "dismiss"})
     nxt(S, "no verdict `fix` is done", v, "done")
     S.eq("done: no brief, no ids", (v.get("brief"), v.get("ids")), (None, []))
-    # a protected path ends the flow with the owner, as at d348f8d
-    W = World()
-    W.final_merge(["src/secret/k.py"])
-    four(W, R, sec=True)
-    r, v = W.verdicts(R, {"r1-F1": "dismiss", "r1-F2": "dismiss", "r1-F3": "dismiss", "r1-F4": "dismiss"})
-    nxt(S, "nothing to fix but a protected path: the owner", v, "owner")
-    S.ok("the owner is told the path", "protected path: src/secret/k.py" in (v.get("why") or ""), v.get("why"))
+    # a protected path no longer ends the flow with the owner (12.4 T5): its parcel is critical and the PR waits for him; see case_critical_done
     # large outside items go to file even when the verifier says fix; a small one is fixed
     W = World()
     four(W, R, out=[outside(size="large"), outside(where="src/y.py:2")])
@@ -1012,7 +1006,28 @@ def case_record_rows(R, S):
     nxt(S, "a high finding the verifier dismisses is not a blocker (control): done", v, "done")
 
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows]
+def case_critical_done(R, S):
+    """Critical work ends `done` with its parcel in the result, so `wave run` goes on to the close and the PR the gate holds for the owner; a diff that edits
+    what its checks run still stops at `owner` (integrate.next_step: the checks it edits cannot vouch for it); the factory is not limited to low-risk work.
+    Seen red on the code before it:
+      FAIL: critical, nothing to fix, a protected path named by the last final merge -> next owner: want next 'done', got 'owner' (protected path: hooks/a.py)
+      FAIL: factory-issue: the offer line no longer limits the factory to low risk -> still says `low risk`"""
+    W = parcel_world(["hooks/a.py"], config={"project": {"protected_paths": ["hooks/**"]}})
+    W.final_merge(["hooks/a.py"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", []), W.reply("r1-council", []), W.reply("r1-sec", []))
+    nxt(S, "critical, nothing to fix, a protected path named by the last final merge", v, "done")
+    S.eq("critical: the parcel is in the result", (v.get("parcel") or {}).get("severity"), "critical")
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx.execute import integrate
+    ok = {"ok": True, "merged": ["T1"], "head": "abc", "trusted": [], "locked": [], "conflict": None}
+    S.eq("control: a final merge with no trusted edit goes on to the review", integrate.next_step(ok, True)[0], "review")
+    S.eq("control: a diff that edits what the checks run still stops at the owner", integrate.next_step(dict(ok, trusted=[".claude/fwx.json"]), True)[0], "owner")
+    text = read(os.path.join(ROOT, "skills", "factory-issue", "SKILL.md"))
+    S.ok("factory-issue: the offer line no longer limits the factory to low risk", "low risk" not in text, "still says `low risk`")
+    S.ok("factory-issue: says a critical PR waits for the owner's merge", "critical" in text and "owner's merge" in text, text[600:1400])
+
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows, case_critical_done]
 V_ = "lib/fwx/execute/review.py"
 R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"
@@ -1034,8 +1049,6 @@ MUTANTS = [
      "a protected path of the last final merge launches the security reviewer"),
     ("the review reads the default branch's edits as the part's", case_default_merge, V_, "only = own if own !=", "only = None if True or own !=",
      "default merge: the brief restricts the diff to the part's own files"),
-    ("a protected path does not end the flow with the owner", case_verdicts, V_, ') if protected else ("done"', ') if False else ("done"',
-     "nothing to fix but a protected path: the owner"),
 ]
 
 if __name__ == "__main__":
