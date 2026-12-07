@@ -83,6 +83,10 @@ sandbox.seed(WORLD)
 spec = importlib.util.spec_from_file_location("memory_doctor", os.path.join(WORLD, "scripts", "sync", "memory_doctor.py"))
 md = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(md)
+# Hindsight is Linux-only for now (lib.on is off on another OS, lib.LINUX_ONLY_INTEGRATIONS); the doctor's own checks, which this
+# file drives in-process, run on macOS too, so the OS gate is held open here. Red without it (macOS CI, and on Linux with the
+# gate forced shut): "rendered config [1]: exit 0, wanted exit 1 and FAIL hindsight-config 'unreadable'".
+md.lib.sysutil.LINUX = True
 
 GOOD_HOOK = {"type": "command", "command": "echo toy"}
 HOOK = {"hooks": {"SessionStart": [{"hooks": [GOOD_HOOK]}]}}
@@ -556,6 +560,17 @@ def main():
 
     for raw in ("[1]", "{bad"):
         both("rendered config " + raw, "hindsight-config", "unreadable", manifest=None, hind=raw)
+    # Hindsight switched on, on a system that is not Linux: the line names the OS, never "off in config/forge.json" (heal 04).
+    # Red on 4a1928f: "off by OS: the line names it: [..., 'hindsight checks -> NOT RUN, NOT ARMED: hindsight is off in
+    # config/forge.json', ...]".
+    cases[0] += 1
+    md.lib.sysutil.LINUX = False
+    try:
+        rc, lines = run_full(None)
+    finally:
+        md.lib.sysutil.LINUX = True
+    if not any("hindsight checks" in l and "Linux-only" in l and "config/forge.json" not in l for l in lines):
+        failures.append("off by OS: the line names it: %r" % lines)
     cases[0] += 1
     rc, lines = run_full(None, hind=False)
     if rc != 1 or not any(l.lstrip().startswith("FAIL") and "hindsight-config" in l and "missing" in l

@@ -40,6 +40,14 @@ The council's round (fix_cases, and the skill keep and forge config checks), red
   FAIL skill keep --apply: a project's own skill not installed here is never pruned -- ['toy-common']
   FAIL forge config on a machine missing a declared skill: written and as predicted -- exit 1: forge config: written, but ...
   Their controls: agy without lib.expand, project_error without either refusal, kept() pruning, sets not warned: each red.
+The last round (final_cases), red on 4a1928f, 9 of 56 on Linux and Windows:
+  FAIL sync --apply: the two worlds write the same files -- ... differ: ['home/.claude.json']
+  FAIL L1: a `~/...` relocation moved the key -- [... the old-app key still there ...]
+  FAIL N3: a project_path not absolute after expansion is refused, ~/ok and <ROOT> are not -- [False, False, False, False, False]
+  FAIL N4: <ROOT>-evil is left as written in a hook command -- python3 <world>/forge-evil/x.py
+  FAIL L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME -- ['<world>/forge/scripts/x.py', ...]
+  FAIL N5: another user's Temp is a home path, this machine's temp folder is not -- [0, 0]
+  FAIL L6: a project whose folder is not here is one SKIP line naming it -- None   (and its PASS control)
 Negative controls of the first round on the finished code, each mutation put back (FAILs it produced):
   sync_skill_keep reads lib.projects() resolved   -- 3: project_path `~` kept, a `<ROOT>` rule kept, forge's `<ROOT>` kept
   sync's loader without lib.resolved              -- 2: the two worlds write the same files / print the same lines
@@ -137,6 +145,12 @@ def world(top, portable):
                         g["hooks"] = [{"type": h["type"], "command": os.path.abspath(sys.executable).replace("\\", "/"),
                                        "args": [h["command"].split(" ", 1)[1]], "timeout": h["timeout"]} for h in g["hooks"]]
         write_json(p, doc)
+    # a relocation in the portable form, and the old key it moves in ~/.claude.json (L1)
+    write_json(os.path.join(engine, "config", "project-relocations.json"),
+               {"relocations": [{"from": home_t + "/dev/Projects/old-app", "to": home_t + "/dev/Projects/app"}]})
+    os.makedirs(home, exist_ok=True)
+    write_json(os.path.join(home, ".claude.json"),
+               {"projects": {os.path.join(projects, "old-app").replace("\\", "/"): {"mcpServers": {"old": {"command": "old"}}}}})
     reg_p = os.path.join(engine, "config", "mcp-registry.json")
     reg = read_json(reg_p)
     reg["servers"]["toy-local"] = {"type": "stdio", "command": root_t + "/scripts/tools/toy-mcp",
@@ -383,6 +397,78 @@ def unit_cases(engine, env):
     check("unit: a path with no token as it is", (got["other"], got["tilde_user"]) == ("/srv/x", "~user/x"), (got["other"], got["tilde_user"]))
 
 
+FINAL_PROBE = r"""
+import json, os, sys, tempfile
+from forge import lib, cli
+out = {}
+# N3: a project_path that is not absolute after lib.expand is refused, as the guards refuse it
+out["n3"] = [lib.project_error({"project_path": v}) is not None for v in ("~bob/x", "<ROOT>x", "rel/x", "~/ok", "<ROOT>")]
+# N4: a sibling of the checkout is no <ROOT> in a hook command either
+out["n4"] = lib.expand_command("python3 <ROOT>-evil/x.py")
+# L2: a path in this checkout is <ROOT> wherever the checkout sits, mid-string too; one under HOME outside it is ~/...
+R = lib.ROOT.replace("\\", "/")
+out["l2"] = [cli._portable_form(R + "/scripts/x.py"), cli._portable_form("Bash(python3 " + R + "/x.py:*)"),
+             cli._portable_form("python3 " + R + "/hooks/x.py"), cli._portable_form(os.path.join(lib.HOME, "dev", "x"))]
+# N5: only this machine's temp folder is exempt, never another user's Temp
+hits, mine = [], []
+cli._absolute_homes("f:", "\\".join(["C:", "Users", "other", "AppData", "Local", "Temp", "x"]), hits)  # built from parts: forge lint
+cli._absolute_homes("f:", os.path.join(os.path.realpath(tempfile.gettempdir()), "x"), mine)
+out["n5"] = [len(hits), len(mine)]
+# L6: one doctor line names the projects whose folder is not on this machine
+ghost = os.path.join(lib.PROJECTS, "ghost.claude.json")
+with open(ghost, "w") as fh:
+    json.dump({"project": "ghost", "project_path": "~/dev/Projects/ghost"}, fh)
+try:
+    row = getattr(cli, "absent_projects_row", None)
+    r = row() if row else None
+    out["l6"] = [r.level, r.detail] if r else None
+finally:
+    os.remove(ghost)
+r = row() if row else None
+out["l6_none"] = r.level if r else None
+# #370's `framework tags` row never asks a framework project whose folder is not on this machine (no plan, no git, no fwx there)
+from forge import framework
+ghostfw = os.path.join(lib.PROJECTS, "ghostfw.claude.json")
+with open(ghostfw, "w") as fh:
+    json.dump({"project": "ghostfw", "project_path": "~/dev/Projects/ghostfw", "framework": True, "plugins_keep": []}, fh)
+asked, real_plan = [], framework.plan
+framework.plan = lambda prof, name: asked.append(name) or real_plan(prof, name)
+try:
+    r = framework.tags_row("ghostfw")
+    out["tags"] = [asked, r.level, r.detail]
+finally:
+    framework.plan = real_plan
+    os.remove(ghostfw)
+print(json.dumps(out))
+"""
+
+
+def final_cases(engine, env, home):
+    """The last council round: L1 (relocations), L2, N3, N4, N5 and L6."""
+    cj = read_json(os.path.join(home, ".claude.json"))
+    keys = set(cj.get("projects") or {})
+    old, new = (os.path.join(home, PROJECTS_REL, n).replace("\\", "/") for n in ("old-app", "app"))
+    check("L1: a `~/...` relocation moved the key", old not in keys and new in keys, sorted(keys))
+    code, out = py(engine, env, FINAL_PROBE)
+    try:
+        got = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        check("final: ran", False, out[-800:])
+        return
+    check("N3: a project_path not absolute after expansion is refused, ~/ok and <ROOT> are not",
+          got["n3"] == [True, True, True, False, False], got["n3"])
+    check("N4: <ROOT>-evil is left as written in a hook command", got["n4"] == "python3 <ROOT>-evil/x.py", got["n4"])
+    check("L2: the hint is <ROOT> for this checkout's paths, mid-string too, and ~/ under HOME",
+          got["l2"] == ["<ROOT>/scripts/x.py", "Bash(python3 <ROOT>/x.py:*)", "python3 <ROOT>/hooks/x.py", "~/dev/x"], got["l2"])
+    check("N5: another user's Temp is a home path, this machine's temp folder is not", got["n5"] == [1, 0], got["n5"])
+    check("L6: a project whose folder is not here is one SKIP line naming it",
+          bool(got["l6"]) and got["l6"][0] == "SKIP" and "ghost" in got["l6"][1], got["l6"])
+    check("L6: with every folder here it passes", got["l6_none"] == "PASS", got["l6_none"])
+    asked, level, detail = got["tags"]
+    check("framework tags: a project not on this machine is not asked, and named so",
+          asked == [] and level == "SKIP" and "ghostfw (not on this machine)" in detail, got["tags"])
+
+
 FIX_PROBE = r"""
 import json, os, sys
 from forge import lib, sysutil, cli
@@ -464,6 +550,7 @@ def main():
         engine, home, env = same_output(os.path.join(top, "w"))
         unit_cases(engine, env)
         fix_cases(engine, env)
+        final_cases(engine, env, home)
         doc_cases(engine, home, env)
         framework_cases(engine, env)
         skill_keep_cases(engine, home, env)

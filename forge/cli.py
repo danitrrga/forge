@@ -956,7 +956,9 @@ def consent_row():
     a production branch with no one to ask (must exit 2 with CONSENT_UNATTENDED:). The PASS says how much it looked at."""
     from forge import hooks  # not at import: it reads config/forge.json
     if not lib.on("consent"):
-        return lib.Result("SKIP", "consent", NOT_ARMED + "consent is off in config/forge.json, so the window was not looked at")
+        why = ("consent is Linux-only for now, off on %s" % sys.platform) if lib.switched_on("consent") else \
+            "consent is off in config/forge.json"  # the OS is the reason when the config has it on (hooks.OFF_WHY's wording)
+        return lib.Result("SKIP", "consent", NOT_ARMED + why + ", so the window was not looked at")
     fail = lambda why: lib.Result("FAIL", "consent", why)
     gateway = os.path.join(lib.ROOT, "config", "gateway.json")
     try:
@@ -1364,7 +1366,9 @@ def hook_programs_row():
 
 def server_programs_row():
     """The `server programs` row: the registry servers that the projects on this machine list (a project whose folder is
-    here and which is not frozen), and whether this machine can start each (mcp.runnable, the generator's own test). WARN
+    here and which is not frozen), and whether this machine can start each (mcp.runnable, the generator's own test: a path that
+    is no file here, and on Windows a program that is no .exe, .com or npm cmd-shim; a bare name on Linux or macOS is never
+    looked at, since SessionStart's PATH is Claude Code's, not this shell's). WARN
     naming each server left out because its program cannot start here, with the projects that list it: the generator
     leaves it out of them with a plain line, and the shared config keeps it for the machine that has the program. PASS
     saying how many it looked at, and how many it leaves out with their integration off here. SKIP when no project here
@@ -1400,6 +1404,20 @@ def server_programs_row():
                          if off else ""))
 
 
+def absent_projects_row():
+    """The `projects here` row: the registered projects whose folder (project_path, lib.expand) is not on this machine, named on
+    one SKIP line: the generator writes nothing for them, and a project_path with a typo looks the same, so it stays visible.
+    PASS when every project's folder is here, saying how many; SKIP (NOT RUN, NOT ARMED) when there is no project."""
+    profs = lib.projects()
+    absent = sorted(n for n, p in profs.items() if p.get("project_path") and not os.path.isdir(p["project_path"]))
+    if not profs:
+        return lib.Result("SKIP", "projects here", NOT_ARMED + "no project is registered, so no folder was looked at")
+    if absent:
+        return lib.Result("SKIP", "projects here", "%d of %d project(s) have no folder on this machine, so nothing is written for them: "
+                          "%s (a typo in project_path looks the same)" % (len(absent), len(profs), ", ".join(absent)))
+    return lib.Result("PASS", "projects here", "the folder of each of %d project(s) is on this machine" % len(profs))
+
+
 # The config files the `portable config` row reads, relative to ROOT (a glob for the project files); an optional one absent is
 # not read, and the skills' `allowed-tools` frontmatter is read beside them.
 PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/projects/*.json", "config/project-relocations.json",
@@ -1407,18 +1425,38 @@ PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/proje
 
 
 def _portable_form(value):
-    """`value` with each absolute home path as `~`, and this checkout as `<ROOT>` where it then names it."""
+    """The hint for `value`: each path inside this checkout written `<ROOT>`, wherever the checkout sits and wherever the path
+    stands in the value (a Bash rule, a hook command); then a value that starts with a home path, this HOME or another machine's
+    (publish.HOME_RE, publish.WIN_HOME_RE), written `~/...`. A home path further in is left as it is: `~` there is no path to
+    Claude Code (a rule) or to a hook run without a shell, so it has no portable form but `<ROOT>`."""
     from forge import publish
-    out = publish.HOME_RE.sub("~", publish.WIN_HOME_RE.sub("~", value))
-    home, root = (os.path.normpath(p).replace("\\", "/") for p in (lib.HOME, lib.ROOT))
-    if root.startswith(home + "/"):
-        out = re.sub(re.escape("~" + root[len(home):]) + r"(?![\w.-])", "<ROOT>", out.replace("\\", "/"))
+    out = value
+    for root in sorted({lib.ROOT, os.path.realpath(lib.ROOT)}, key=len, reverse=True):
+        for form in sorted({root, root.replace("\\", "/"), root.replace("\\", "\\\\")}, key=len, reverse=True):
+            out = re.sub(re.escape(form) + r"(?![^/\\\s)'\":*])", "<ROOT>", out, flags=re.IGNORECASE if sysutil.WINDOWS else 0)
+    # The checkout as another machine with the same layout names it: its home path, then the checkout's place under HOME.
+    home_fs, root_fs = (os.path.normpath(p).replace("\\", "/") for p in (lib.HOME, lib.ROOT))
+    if root_fs.lower().startswith(home_fs.lower() + "/"):
+        tail = re.escape(root_fs[len(home_fs):]).replace("/", r"[\\/]{1,2}")
+        for pattern in (publish.HOME_RE, publish.WIN_HOME_RE):
+            out = re.sub(r"(?:%s)%s(?![^/\\\s)'\":*])" % (pattern.pattern, tail), "<ROOT>", out,
+                         flags=re.IGNORECASE if pattern is publish.WIN_HOME_RE else 0)
+    for home in sorted({lib.HOME, os.path.realpath(lib.HOME)}, key=len, reverse=True):
+        for form in {home, home.replace("\\", "/")}:
+            if out == form or out.startswith((form + "/", form + "\\")):
+                return ("~" + out[len(form):]).replace("\\", "/")
+    for pattern in (publish.HOME_RE, publish.WIN_HOME_RE):
+        m = pattern.match(out)
+        if m:
+            return ("~" + out[m.end():]).replace("\\", "/")
     return out
 
 
-# Windows' temp folder, which sits in the home: a scratch path (a test's toy world), never one a config is meant to carry.
-_WIN_TEMP_RE = re.compile(r"[A-Za-z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[^\\/]{1,64}(?:\\{1,2}|/)AppData(?:\\{1,2}|/)Local(?:\\{1,2}|/)Temp(?![\w.-])",
-                          re.IGNORECASE)
+def _temp_prefixes():
+    """This machine's temp folder (tempfile.gettempdir(), real path), in each spelling a value may hold it: a scratch path (a
+    test's toy world) may name it. Another user's Temp, or a Temp at another depth, is not one."""
+    t = os.path.realpath(tempfile.gettempdir())
+    return sorted({t, t.replace("\\", "/"), t.replace("\\", "\\\\")}, key=len, reverse=True)
 
 
 def _absolute_homes(where, value, out):
@@ -1433,7 +1471,9 @@ def _absolute_homes(where, value, out):
         for i, v in enumerate(value):
             _absolute_homes("%s[%d]" % (where, i), v, out)
     elif isinstance(value, str):
-        bare = _WIN_TEMP_RE.sub("<temp>", value)
+        bare = value
+        for t in _temp_prefixes():  # this machine's temp folder only (a toy world's path), never another user's Temp
+            bare = re.sub(re.escape(t) + r"(?![^/\\\s)'\":*])", "<temp>", bare, flags=re.IGNORECASE if sysutil.WINDOWS else 0)
         if publish.WIN_HOME_RE.search(bare) or publish.HOME_RE.search(bare):
             out.append((where, value, _portable_form(value)))
 
@@ -1531,6 +1571,8 @@ CHECKS = [
     ("portable config", portable_config_row, ""),
     # Its warning names each server, its projects and the fix, so the row's fix is empty.
     ("server programs", server_programs_row, ""),
+    # A SKIP naming the projects whose folder is not on this machine; nothing to fix when that is meant.
+    ("projects here", absent_projects_row, ""),
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),

@@ -10,14 +10,15 @@ ROOT_FS = lib.ROOT.replace("\\", "/")  # forward-slash form for doc text
 
 
 def home_form(path):
-    """`path` in forward slashes with HOME written `~`: how the pointer block names a folder. The block lands in files a project or
-    forge's own data history tracks, which every machine shares, so it must read the same wherever HOME is."""
+    """`path` with HOME written `~` and the rest in forward slashes: how the pointer block names a folder under HOME. The block lands
+    in files a project or forge's own data history tracks, which every machine shares, so it must read the same wherever HOME is.
+    A path outside HOME comes back exactly as given (its own separators), as the block named it before."""
     p, home = path.replace("\\", "/"), lib.HOME.replace("\\", "/").rstrip("/")
     pc, hc = (p.lower(), home.lower()) if sysutil.WINDOWS else (p, home)  # Windows names a folder in any case
-    return "~" + p[len(home):] if home and (pc == hc or pc.startswith(hc + "/")) else p
+    return "~" + p[len(home):] if home and (pc == hc or pc.startswith(hc + "/")) else path
 
 
-ROOT_DOC = home_form(lib.ROOT)  # this checkout as the pointer block names it
+ROOT_DOC = home_form(ROOT_FS)  # this checkout as the pointer block names it: forward slashes, `~` under HOME
 
 
 def doc_text(canon):

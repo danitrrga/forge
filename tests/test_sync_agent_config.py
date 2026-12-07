@@ -1221,9 +1221,13 @@ REG27A = {"servers": {"ok": {"command": sys.executable, "args": []},
 code, out, _ = case("unrunnable", {"a": {"servers": ["ok", "gone", "path-gone", "remote"]}}, registry=json.dumps(REG27A))
 written = sorted((json.loads(read(CJ)).get("projects", {}).get(mcp.project_key(d27a), {}).get("mcpServers") or {}))
 lines = [l.strip() for l in out.splitlines() if "left out here" in l]
-check(code == 0 and written == ["ok", "remote"] and len(lines) == 2 and all(l.startswith("server ") for l in lines)
-      and "forge-test-no-such-program" in lines[0] and not any(l.lstrip().startswith("!") for l in out.splitlines()),
-      "exit %r, written %r, lines %r -- want ['ok', 'remote'] and two lines" % (code, written, lines))
+# A bare name is never left out on Linux or macOS (SessionStart's PATH is Claude Code's, which may lack what this shell has); on
+# Windows it must resolve, never written bare (heal 04, tests/test_mcp_programs.py). Red on 4a1928f, Linux: "exit 0, written ['ok',
+# 'remote'], lines [...] -- want ['gone', 'ok', 'remote'] and one line".
+want_written, want_lines = (["ok", "remote"], 2) if sysutil.WINDOWS else (["gone", "ok", "remote"], 1)
+check(code == 0 and written == want_written and len(lines) == want_lines and all(l.startswith("server ") for l in lines)
+      and ("forge-test-no-such-program" in lines[0]) == sysutil.WINDOWS and not any(l.lstrip().startswith("!") for l in out.splitlines()),
+      "exit %r, written %r, lines %r -- want %r and %d line(s)" % (code, written, lines, want_written, want_lines))
 _saved_linux = sysutil.LINUX
 try:  # the fixture forge.json switches hindsight on
     reg_hs = {"hindsight-coding-agents": {"command": sys.executable}, "ok": {"command": sys.executable}}

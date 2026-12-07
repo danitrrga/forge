@@ -195,7 +195,7 @@ def expand_command(command, root=None):
     plain word list (a shell operator, an open quote) is expanded in place, as everywhere else. Once split, a `~` or `~/...` word is
     HOME too: no shell reads it any more (an exec form, a quoted word)."""
     root = ROOT if root is None else root
-    if ROOT_TOKEN not in command:
+    if ROOT_TOKEN not in command or _ROOT_SIBLING.search(command):  # `<ROOT>-evil/x.py` is no checkout path: as written (expand)
         return command
     if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in root):
         return command.replace(ROOT_TOKEN, root)
@@ -493,6 +493,10 @@ def project_error(prof):
     for c in prof.get("claude_md_excludes", ()):
         if not c.startswith(("/", "**/")):
             return "claude_md_excludes entry %r is not absolute: it must start with / or **/" % c
+    # The guards refuse a project_path that is not absolute after the expansion (`~name/x`, `<ROOT>x`, `rel/x`): so does every reader.
+    pp = prof.get("project_path")
+    if isinstance(pp, str) and pp and not os.path.isabs(expand(pp)):
+        return "project_path %r is not absolute: write it absolute, ~/... or <ROOT>/..." % pp
     if "repos" in prof:
         why = _repos_error(prof["repos"])
         if why:

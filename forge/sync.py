@@ -235,7 +235,8 @@ def load_relocations(cfg):
             print("  ! %s: relocations[%d] has a `%s` that is %s, not a path -- skipped"
                   % (where, i, bad[0], _kind(item[bad[0]])))
             continue
-        kept.append(item)
+        # `~` and `<ROOT>` as this machine's paths (lib.expand): the file is shared, and a key of ~/.claude.json is absolute.
+        kept.append(dict(item, **{k: lib.expand(item[k]) for k in ("from", "to") if isinstance(item.get(k), str)}))
     return kept
 
 

@@ -471,12 +471,12 @@ def tags_row(only=None):
     looked, bad, skipped = [], [], []
     for name, prof in wanted.items():
         pp = prof.get("project_path")
+        if not pp or not os.path.isdir(pp):  # first: plan runs git in the folder, and a folder that is not here is never asked
+            skipped.append("%s (not on this machine)" % name)
+            continue
         p = plan(prof, name)
         if p.error or not p.on:
             skipped.append("%s (%s)" % (name, p.error or "framework is off"))
-            continue
-        if not pp or not os.path.isdir(pp):
-            skipped.append("%s (the project folder is not there)" % name)
             continue
         source, n_tags, n_globs, why = _fwx_tags(p.path, pp)
         if why is not None:

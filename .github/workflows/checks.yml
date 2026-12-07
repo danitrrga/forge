@@ -243,12 +243,15 @@ jobs:
         if: ${{ runner.os == 'macOS' }}
         shell: bash
         run: |
-          export HOME="$RUNNER_TEMP/home"
+          # HOME beside the checkout and the project under HOME: forge new writes it `~/newcomer-app`, as on a real machine, and
+          # both stay inside the toy world lib.may_write allows. A project under the runner's real home but outside the toy HOME
+          # was written absolute, and the `portable config` row failed on it.
+          export HOME="$(dirname "$GITHUB_WORKSPACE")/home"
           export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
           export MISE_CONFIG_DIR="$HOME/.config/mise"
           unset CODEX_HOME CLAUDE_PROJECT_DIR
           mkdir -p "$HOME"
-          python scripts/dev/newcomer.py "$(dirname "$GITHUB_WORKSPACE")/newcomer-app"
+          python scripts/dev/newcomer.py "$HOME/newcomer-app"
       - name: init, new, sync, doctor in the runner's own profile
         if: ${{ runner.os == 'Windows' }}
         shell: pwsh

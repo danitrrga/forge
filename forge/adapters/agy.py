@@ -448,8 +448,6 @@ def _resolve_agy_server(name, regdef, secrets, errors):
         d["command"] = lib.expand(d["command"])
     if isinstance(d.get("args"), list):
         d["args"] = [lib.expand(a) for a in d["args"]]
-    from forge import mcp
-    d = mcp.cmd_form(d)  # on Windows a batch file (an npm bin) behind cmd /c, as mcp.resolved_server writes it
     srv_errors = []
 
     for scalar in ("command", "cwd", "url", "serverUrl"):
@@ -488,6 +486,10 @@ def _resolve_agy_server(name, regdef, secrets, errors):
     if srv_errors:
         errors.extend(srv_errors)
         return None
+    # On Windows an absolute program, an npm shim as node plus its script, as resolved_server writes it; after the ${VAR}
+    # substitution, so a secret is one argv word and never a shell's input.
+    from forge import mcp
+    d = mcp.windows_form(d)
     return d
 
 

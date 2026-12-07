@@ -600,7 +600,8 @@ def main() -> int:
 
     cfg = None
     if not lib.on("hindsight"):
-        note("hindsight checks -> NOT RUN, NOT ARMED: hindsight is off in config/forge.json")
+        note("hindsight checks -> NOT RUN, NOT ARMED: hindsight is %s" % (
+            "Linux-only for now, off on %s" % sys.platform if lib.switched_on("hindsight") else "off in config/forge.json"))
     else:
         try:
             cfg = lib.read_owned(HINDSIGHT_RENDERED, missing=None)

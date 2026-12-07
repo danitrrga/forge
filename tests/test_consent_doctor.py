@@ -56,7 +56,10 @@ from forge import lib  # noqa: E402
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import cli, hooks  # noqa: E402
+from forge import cli, hooks, sysutil  # noqa: E402
+# Consent is Linux-only for now (lib.on is off on another OS, lib.LINUX_ONLY_INTEGRATIONS): the row's own checks, which this file
+# drives, run wherever its POSIX stand-ins do, so the OS gate is held open here and tried on its own below.
+sysutil.LINUX = True
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
@@ -212,6 +215,17 @@ for consent in (False, None):
     r = row()
     check("off (%r): SKIP saying NOT RUN, NOT ARMED" % consent, r.level == "SKIP" and r.detail.startswith(cli.NOT_ARMED), r)
 check("the doctor lists the row", any(c[0] == "consent" and c[1] is cli.consent_row for c in cli.CHECKS), "no consent row in CHECKS")
+# Switched on, on a system that is not Linux: the SKIP says the OS is why, never "off in config/forge.json" (heal 04). Red on
+# 4a1928f: "on, not Linux: SKIP naming the OS: SKIP NOT RUN, NOT ARMED: consent is off in config/forge.json, so the window was
+# not looked at".
+world(consent=True)
+sysutil.LINUX = False
+try:
+    r = row()
+finally:
+    sysutil.LINUX = True
+check("on, not Linux: SKIP naming the OS", r.level == "SKIP" and r.detail.startswith(cli.NOT_ARMED) and "Linux-only" in r.detail
+      and "config/forge.json" not in r.detail, "%s %s" % (r.level, r.detail))
 
 # ---------------------------------------------------------------- PASS, and what it looked at
 gdir = world()

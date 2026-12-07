@@ -25,6 +25,7 @@ Red at 2bce86c (this file on that commit, on Windows):
 import json
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
@@ -96,16 +97,21 @@ def portable_config():
     r = with_root(root, row)
     want("planted: the level", r.level, "FAIL")
     for part in ('config/forge.json:skill_keep.design_permissions.allow[0]', "config/mcp-registry.json:servers.s.args[0]",
-                 "skills/toy/SKILL.md:allowed-tools", '"Bash(python3 ~/dev/forge/scripts/design.py:*)"', "3 value(s)", "4 file(s) read"):
+                 "skills/toy/SKILL.md:allowed-tools", "3 value(s)", "4 file(s) read"):
         want("planted: the detail names %s" % part, part in r.detail, True)
+    # The hint never puts `~` mid-string (a Bash rule, a hook command: no path there), only `<ROOT>` for this checkout's paths
+    # (heal 04 L2). Red on 4a1928f: "planted: no mid-string ~ in a hint = True, want False".
+    want("planted: no mid-string ~ in a hint", "Bash(python3 ~/" in r.detail, False)
     want("planted: the `_` note is not read", r.detail.count("x is never read"), 0)
     # The same world, each value in its portable form: PASS, saying how many files it read.
     put(os.path.join(root, "config", "forge.json"), {"_doc": "a note naming %s/x is never read" % POSIX_HOME,
                                                      "skill_keep": {"design_permissions": {"allow": ["Bash(python3 <ROOT>/scripts/design.py:*)"]}}})
-    # A path in Windows' temp folder (in the home) is a toy world's, never config's: not a hit, so a world under it can PASS.
+    # A path in this machine's temp folder (on Windows in the home) is a toy world's, never config's: not a hit, so a world under it
+    # can PASS. Only tempfile.gettempdir() is exempt, never another user's Temp (heal 04 N5, tests/test_portable_config.py).
     # Seen red with the exemption taken out of cli._absolute_homes: "portable: the row = ('FAIL', False), want ('PASS', True)".
     put(os.path.join(root, "config", "mcp-registry.json"),
-        {"servers": {"s": {"command": "<ROOT>/scripts/s", "args": ["~/data/s.js", WIN_HOME + "\\AppData\\Local\\Temp\\w\\s.js"]}}})
+        {"servers": {"s": {"command": "<ROOT>/scripts/s",
+                           "args": ["~/data/s.js", os.path.join(os.path.realpath(tempfile.gettempdir()), "w", "s.js")]}}})
     put(os.path.join(root, "skills", "toy", "SKILL.md"), "---\nname: toy\nallowed-tools: Bash(python3 ~/.claude/skills/toy/run.py:*)\n---\n")
     r = with_root(root, row)
     want("portable: the row", (r.level, "read 4 file(s)" in r.detail), ("PASS", True))
@@ -122,7 +128,9 @@ def server_programs():
     here, gone = os.path.join(TOY, "projects", "here"), os.path.join(TOY, "projects", "not-here")
     os.makedirs(here)
     put(os.path.join(root, "config", "mcp-registry.json"),
-        {"servers": {"ok": {"command": sys.executable}, "missing": {"command": "forge-test-no-such-program"},
+        # `missing` is a path that is no file: a bare name is never left out on Linux or macOS, where SessionStart's PATH is Claude
+        # Code's (heal 04, tests/test_mcp_programs.py), so the row's WARN is armed by a path on every system.
+        {"servers": {"ok": {"command": sys.executable}, "missing": {"command": os.path.join(TOY, "no-such", "forge-test-no-such-program")},
                      "remote": {"type": "http", "url": "https://mcp.example.com/mcp"}}})
     put(os.path.join(root, "config", "projects", "here.claude.json"), {"project_path": here, "servers": ["ok", "missing", "remote"]})
     put(os.path.join(root, "config", "projects", "away.claude.json"), {"project_path": gone, "servers": ["missing"]})
