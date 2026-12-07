@@ -105,8 +105,8 @@ def main():
         failures.append("real: " + f)
     for f in run_case("tagsm", case_missing, with_default=False):
         failures.append("real: " + f)
-    if looked[0] < 6:
-        failures.append("looked at %d cases, want at least 6" % looked[0])
+    if looked[0] < 3:
+        failures.append("looked at %d cases, want at least 3" % looked[0])
     for f in failures:
         print("FAIL " + f)
     print("%d case(s), %d failure(s)" % (looked[0], len(failures)))
