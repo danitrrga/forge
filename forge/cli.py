@@ -1110,6 +1110,37 @@ def long_paths_row():
     return lib.Result("PASS", "long paths", "%d repositories stay under %d characters or have core.longpaths on" % (looked, MAX_PATH))
 
 
+def hook_programs_row():
+    """The `hook programs` row: every hook of ~/.claude/settings.json must start. FAIL naming each hook whose program is not an
+    existing file (an exec form's absolute program, such as the interpreter of a deleted virtualenv or of an older Python, or a
+    shell line's first word that no absolute PATH folder holds): Claude Code lets a call through when its hook cannot start
+    (docs/harness-facts.md), and SessionStart cannot repair itself. A PASS says how many hooks it looked at; SKIP when the file
+    holds no hook."""
+    from forge import hooks  # not at import: it reads config/forge.json
+    try:
+        doc = lib.read_owned(hooks.USER_SETTINGS, None)
+    except lib.Unreadable as e:
+        return lib.Result("FAIL", "hook programs", "%s is unreadable, so no hook was looked at: %s" % (lib.short(hooks.USER_SETTINGS), e))
+    found = lib.hook_entries(doc)[0] if doc is not None else []
+    if not found:
+        return lib.Result("SKIP", "hook programs", NOT_ARMED + "%s holds no hook, so no program was looked at" % lib.short(hooks.USER_SETTINGS))
+    missing = []
+    for event, _, _, hook in found:
+        parts = lib.hook_parts(lib.hook_line(hook))
+        if parts is None:
+            try:
+                parts = shlex.split(hook.get("command") or "")
+            except ValueError:
+                parts = []
+        if parts and not sysutil.find_program(parts[0]):
+            missing.append("%s: %s" % (event, parts[0]))
+    if missing:
+        return lib.Result("FAIL", "hook programs", "%d of %d hooks name a program that is not there, so they cannot start and every call "
+                          "goes through unguarded (%s) -- run forge sync --apply --all with the Python you keep (not a virtualenv's), "
+                          "or install the program" % (len(missing), len(found), "; ".join(missing[:5])))
+    return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file" % (len(found), lib.short(hooks.USER_SETTINGS)))
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1145,6 +1176,8 @@ CHECKS = [
     ("local plugins", local_plugins_row, ""),
     ("developer mode", devmode_row, ""),
     ("long paths", long_paths_row, ""),
+    # Its failure names the hooks and the fix, so the row's is empty.
+    ("hook programs", hook_programs_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one

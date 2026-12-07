@@ -61,8 +61,25 @@ def settings_probe():
     return out
 
 
+def toy_home():
+    """Whether this run may write the HOME it sees: a toy one (not the account's own, which sysutil.real_home reads from the
+    system) or a CI runner's own fresh profile (GITHUB_ACTIONS, which checks.yml's Windows job relies on). Anywhere else the run
+    would hand-edit the real ~/.claude.json and write the real ~/.claude/settings.json."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return True
+    sys.path.insert(0, ROOT)
+    from forge import sysutil
+    real = sysutil.real_home()
+    return real is None or sysutil.canonical(os.path.realpath(os.path.expanduser("~"))) != sysutil.canonical(os.path.realpath(real))
+
+
 def main(app):
     failed = []
+    if not toy_home():
+        print("newcomer: refused. HOME (%s) is this account's own home, and this run edits ~/.claude.json and writes "
+              "~/.claude/settings.json there. Run it with a toy HOME (HOME=$(mktemp -d), and on Windows USERPROFILE too, see "
+              "tests/sandbox.py set_home), or in CI." % os.path.expanduser("~"))
+        return 1
     code, _ = forge("init", "--yes")
     if code:
         print("FAIL newcomer: forge init --yes exited %d, so nothing else can run" % code)

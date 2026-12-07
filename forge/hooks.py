@@ -9,7 +9,6 @@ files are shared by every session on the machine, so only a run whose scope incl
 writes them (lib.context's `globals`)."""
 import os
 import shlex
-import shutil
 import sys
 
 from forge import lib, owned, sysutil
@@ -48,6 +47,16 @@ BOTH = (CLAUDE, CODEX)
 # integration on) is the switch: true mirrors the rows that list CODEX into the file, false (the default)
 # writes none and write_codex_hooks removes exactly those commands, whether the row is on or off, and
 # nothing else.
+def _node_hook(script):
+    """The identity of the hook that runs `script` with node. Without node (a stock Windows has none) the row is not written
+    (missing_tool), and the shell line stands in as the identity of a row nobody writes: lib.hook_command refuses a program no
+    absolute PATH folder holds."""
+    try:
+        return lib.hook_command("node", script)
+    except FileNotFoundError:
+        return lib.hook_command("node", script, windows=False)
+
+
 _CODE_ROWS = [
     # Prompt-injection guard: the read scanner is forge's own (derived from GSD's, MIT, see NOTICE) and a core row.
     # Scanning files read into agent context catches prompt injection from untrusted repositories or
@@ -56,7 +65,7 @@ _CODE_ROWS = [
     # error): a guard that can deadlock the workflow gets disabled on a false positive, and then guards
     # nothing. The marker carries "hooks/" so it does not match GSD's own gsd-read-injection-scanner.js
     # entry, which GSD's installer may have written into ~/.claude/settings.json (reconcile matches by marker).
-    ("PostToolUse", lib.hook_command("node", HOOK_DIR + "/read-injection-scanner.js"), 10,
+    ("PostToolUse", _node_hook(HOOK_DIR + "/read-injection-scanner.js"), 10,
      "hooks/read-injection-scanner.js", "Read", BOTH),
 
     # The consent window (hooks/guard_tool_use.py --consent): a push to a production branch, a command or an MCP
@@ -143,7 +152,7 @@ ROW_NEEDS = {"hooks/read-injection-scanner.js": "node"}
 def missing_tool(marker):
     """The program the row with this marker needs and PATH lacks, or None."""
     tool = ROW_NEEDS.get(marker)
-    return tool if tool and not shutil.which(tool) else None
+    return tool if tool and not sysutil.find_program(tool) else None
 
 
 def _integrations(marker):
@@ -185,7 +194,13 @@ def _expand(command):
         words = None
     if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
         return command.replace("<ROOT>", ROOT)
-    return lib.hook_command(*[w.replace("<ROOT>", ROOT) for w in words])
+    words = [w.replace("<ROOT>", ROOT) for w in words]
+    try:
+        return lib.hook_command(*words)
+    except FileNotFoundError:
+        # Never a bare name: Windows would start a program of that name from the current directory.
+        sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
+                 ".com -- install it, or write its full path in the command" % words[0])
 
 
 def _config_rows(scopes=None):

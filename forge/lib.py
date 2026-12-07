@@ -12,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from . import adapters, sysutil
@@ -965,11 +966,13 @@ def hook_command(program, *args, shell_tail="", windows=None):
     """The identity of the hook that runs `program` with `args`. Not on Windows: the shell line `program args... shell_tail`, each
     word quoted for the shell where it needs it (shlex.quote: a path with a space or a quote), as forge always wrote it otherwise. On
     Windows (`windows` None is this host) the exec form: `python3` is the interpreter running forge (sysutil.interpreter), any other
-    program the one PATH finds, every part with forward slashes, `shell_tail` (a shell's fallback) dropped."""
+    program the one an absolute PATH folder holds (sysutil.program: never the current directory, which `shutil.which` searches first
+    on Windows), every part with forward slashes, `shell_tail` (a shell's fallback) dropped. FileNotFoundError when no such program
+    exists: a bare name would be resolved by Windows against the current directory."""
     windows = sysutil.WINDOWS if windows is None else windows
     if not windows:
         return " ".join(shlex.quote("%s" % a) for a in (program,) + args) + (" " + shell_tail if shell_tail else "")
-    prog = sysutil.interpreter() if program == "python3" else (shutil.which(program) or program)
+    prog = sysutil.interpreter() if program == "python3" else sysutil.program(program)
     return json.dumps([("%s" % a).replace("\\", "/") for a in (prog,) + args], ensure_ascii=False)
 
 
@@ -1170,6 +1173,20 @@ def may_write():
             if val and not any(sysutil.is_inside(val, d) for d in inside):
                 return False, ("forge: HOME is a sandbox (%s) but %s points outside it (%s) -- nothing written"
                                % (HOME, var, val))
+    else:
+        # The account's own profile. No install is recorded yet, so the checkout that runs is the first one: a copy in the system
+        # temp directory (a clone made to review, a scratch checkout) is not a place to install from, and its hooks would point
+        # into a folder the system clears.
+        temp = {os.path.realpath(d) for d in (tempfile.gettempdir(), "/tmp")}
+        if installed is None and any(sysutil.is_inside(ROOT, d) for d in temp):
+            return False, ("forge: %s lies in the temp directory and no checkout is installed on this machine -- nothing written; "
+                           "install from your main checkout" % ROOT)
+        # Every hook on Windows is pinned to the Python that wrote it (sysutil.interpreter), and a virtualenv's is deleted with it.
+        if sysutil.WINDOWS and sys.prefix != sys.base_prefix:
+            return False, ("forge: this Python (%s) is a virtualenv's and every hook would be pinned to it, so deleting the "
+                           "virtualenv would leave every hook unable to start and every call unguarded -- nothing written; run "
+                           "forge with the Python you keep, not the virtualenv's (for instance `py -3 bin/forge ...`)"
+                           % sys.executable)
     return True, ""
 
 
