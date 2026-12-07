@@ -594,7 +594,7 @@ def allowlist_cases():
               "hooks/test_guard_mutants.py", "scripts/sync/sync_skill_keep.py",
               "scripts/sync/test_sync_skill_keep.py", "scripts/sync/memory_doctor.py", "scripts/metrics/harness-metrics.mjs",
               "githooks/pre-commit", "githooks/commit-msg", "githooks/pre-push", "tests/sandbox.py",
-              "tests/test_publish.py", "tests/test_sync_agent_config.py", ".gitignore", "CLAUDE.md", "README.md",
+              "tests/test_publish.py", "tests/test_sync_agent_config.py", ".gitignore", "AGENTS.md", "README.md",
               "scripts/sync/materialise_skills.py", "scripts/bench/skill_bench.py", "scripts/dev/review_clone.py", "benchmarks/skill-bench/README.md",
               "config/forge.lock.json"]
     want("tracked and ignored by the allowlist, of the private paths", sorted(p for p in private if p in tracked and p not in ignored), [])
@@ -629,9 +629,9 @@ def allowlist_cases():
 # case above holds equal to publish/engine.gitignore. Red with the lines missing:
 #   FAIL ignored by .gitignore, of the phase's public paths = ['.gitattributes', 'docs/harness-facts.md', ...], want []
 HARNESS_DOCS = ("docs/harness-facts.md", "docs/harness-support.md")
-PHASE_PUBLIC = (".gitattributes",) + HARNESS_DOCS + tuple(
+PHASE_PUBLIC = (".gitattributes", "AGENTS.md") + HARNESS_DOCS + tuple(
     "scripts/dev/" + f for f in ("dryrun_cmp.py", "posix_calls.py", "posix_baseline.txt", "support_table.py", "live_check.py"))
-PHASE_PRIVATE = ("scripts/dev/gate.py", "AGENTS.md")
+PHASE_PRIVATE = ("scripts/dev/gate.py", "CLAUDE.md")
 
 
 def phase_paths_cases():

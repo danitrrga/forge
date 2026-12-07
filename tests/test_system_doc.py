@@ -110,21 +110,23 @@ def main():
     before = sandbox.manifest(portal)
     rc, out = run("--apply")
     check("the first --apply exits 0", rc == 0, out)
-    got = read(os.path.join(dev, "CLAUDE.md"))
+    got = read(os.path.join(dev, "AGENTS.md"))
     note = (got or "")[len(plain) - len(END):-len(END + "\n")]
-    check("dev's CLAUDE.md names its frozen project frozen-app and its project",
-          got is not None and got.startswith(plain[:-len(END)]) and got.endswith(END + "\n")
+    check("dev's AGENTS.md names its frozen project frozen-app and its project",
+          got is not None and not os.path.islink(os.path.join(dev, "AGENTS.md"))
+          and not os.path.lexists(os.path.join(dev, "CLAUDE.md"))
+          and got.startswith(plain[:-len(END)]) and got.endswith(END + "\n")
           and "frozen" in note and "frozen-app" in note
           and os.path.join(projects, "frozen-app.claude.json").replace(os.sep, "/") in note, got)
-    got = read(os.path.join(app, "CLAUDE.md"))
-    check("app's CLAUDE.md is the plain pointer, byte for byte", got == plain + "\n", got)
+    got = read(os.path.join(app, "AGENTS.md"))
+    check("app's AGENTS.md is the plain pointer, byte for byte", got == plain + "\n", got)
     # A project without `profiles` gets no word of them: `plain` is read from the script's own POINTER, so a sentence put into
     # POINTER itself would pass the line above and is caught here. Seen failing on 3ecfca4 (no sentence anywhere), for prof-app below:
     # "FAIL prof-app, which declares profiles, is told how to hand a task to another one: the one sentence, once: got
     # '<!-- BEGIN FORGE-SYSTEM-POINTER (managed by sync_system_doc.py) -->...'" (exit 1, 1 failure)
     check("app, which declares no profiles, is told nothing of them",
           got is not None and "forge run" not in got and "FORGE_PROFILE" not in got and "forge list @" not in got, got)
-    got = read(os.path.join(prof_app, "CLAUDE.md"))
+    got = read(os.path.join(prof_app, "AGENTS.md"))
     check("prof-app, which declares profiles, is told how to hand a task to another one: the one sentence, once",
           got is not None and got.startswith(plain[:-len(END)]) and got.endswith(END + "\n")
           and got.count('forge run @PROFILE "PROMPT"') == 1 and got.count("forge list @") == 1
@@ -142,9 +144,9 @@ def main():
     # does not is not eligible; only a live project that declares it gets the paragraph. Seen failing on 94802e2: "FAIL app, which
     # shares its folder with a frozen file that declares profiles, gets the plain pointer: got '...To hand a task to another
     # profile of this project**...'"; the same for ui-app with the UI paragraph.
-    got = read(os.path.join(app, "CLAUDE.md"))
+    got = read(os.path.join(app, "AGENTS.md"))
     check("app, which shares its folder with a frozen file that declares profiles, gets the plain pointer", got == plain + "\n", got)
-    got = read(os.path.join(ui_app, "CLAUDE.md"))
+    got = read(os.path.join(ui_app, "AGENTS.md"))
     check("ui-app, which shares its folder with a frozen file that declares a ui, gets the plain pointer", got == plain + "\n", got)
     check("the frozen frozen-app gets nothing", sandbox.manifest(portal) == before, out)
     rc, out = run("--apply")

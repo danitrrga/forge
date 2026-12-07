@@ -61,7 +61,7 @@ failures, notrun, n_checks = [], [], [0]
 # ignore of `.claude/settings.local.json` hid a file from `git status` here while CI listed it (3.6 U2c: ci-local passed, CI failed).
 GIT_ENV = dict(os.environ, XDG_CONFIG_HOME=sandbox.mkdtemp("fresh-install-xdg-"), **sandbox.GIT_ENV)
 HINDSIGHT_HOOK = os.path.join(".hindsight", "coding-agents", "dist", "claude-hook.js")
-INTEGRATIONS = ("codex", "hindsight", "consent")
+INTEGRATIONS = ("codex", "agy", "hindsight", "consent")
 # What `forge new` leaves untracked in a project whose own files it must not touch: nothing. An untrimmed
 # project with no servers needs no .claude/settings.local.json, there is no pointer in CLAUDE.md, no ignore
 # line and no .codex/ with Codex off, and sync_system_doc.py writes the copy of AGENT-SYSTEM.md into a
@@ -270,7 +270,7 @@ def choice_cases():
         got, why = cli.init_choices(yes, with_names, without_names, have, ask)
         return got, why, list(asked)
 
-    both, neither = {"codex": True, "pnpm": True}, {"codex": False, "pnpm": False}
+    both, neither = {"codex": True, "agy": False, "pnpm": True}, {"codex": False, "agy": False, "pnpm": False}  # init_preflight reports every optional adapter
     off = {k: False for k in INTEGRATIONS}
     # D5: `gsd` is no longer an integration, so init neither asks about GSD nor returns a `gsd` key, whatever is on PATH.
     # Red on 987388c (as the checks printed there):
@@ -279,7 +279,7 @@ def choice_cases():
     #   "FAIL init_choices asks the one question, and takes `no` -- ({... 'gsd': False ...}, [ASK_CODEX, ASK_GSD]), want (..., [ASK_CODEX])",
     #   "... asks only about what --without left open" and "... asks only about the tools it found" (each still asked ASK_GSD), and
     #   "FAIL init_choices --with gsd is refused as an unknown integration is refused, naming gsd -- got {... 'gsd': True ...}, None".
-    got, why, q = run(True, [], [], {"codex": False, "pnpm": True})
+    got, why, q = run(True, [], [], {"codex": False, "agy": False, "pnpm": True})
     want("init_choices --yes with pnpm on PATH asks nothing and returns no gsd key", (got, why, q), (off, None, []))
     check("init_choices --yes with pnpm on PATH never offers GSD", "gsd" not in (got or {}) and ASK_GSD not in q, "got %r, asked %r" % (got, q))
     want("init_choices --yes takes what it found, and asks nothing", run(True, [], [], both), (dict(off, codex=True), None, []))
@@ -289,7 +289,7 @@ def choice_cases():
     want("init_choices asks the one question, and takes `no`", (got, q), (off, [ASK_CODEX]))
     got, why, q = run(False, [], ["codex"], both)
     want("init_choices asks only about what --without left open", (got, q), (off, []))
-    got, why, q = run(False, [], [], {"codex": False, "pnpm": True})
+    got, why, q = run(False, [], [], {"codex": False, "agy": False, "pnpm": True})
     want("init_choices asks only about the tools it found", (got, q), (off, []))
     want("init_choices --with switches on what is not detected", run(True, ["hindsight"], [], neither),
          (dict(off, hindsight=True), None, []))
@@ -303,7 +303,7 @@ def choice_cases():
     for flag, with_names, without_names in (("--with", ["caveman"], []), ("--without", [], ["caveman"])):
         got, why, q = run(True, with_names, without_names, both)
         want("init_choices %s caveman is refused as an unknown integration" % flag, (got, why),
-             (None, "unknown integration 'caveman' (one of codex, hindsight, consent)"))
+             (None, "unknown integration 'caveman' (one of codex, agy, hindsight, consent)"))
     got, why, q = run(True, ["hindsight"], ["hindsight"], both)
     check("init_choices a name in both lists is refused", got is None and "hindsight" in (why or ""), "got %r, %r" % (got, why))
 
@@ -380,7 +380,7 @@ def main_world():
     # nothing. Red with "caveman" put back in lib.INTEGRATIONS: "init --with caveman is refused as an unknown integration, exit 1, nothing written -- exit 1: ! forge init: failed -- doctor (exit 1) | ..." (init ran and wrote config/forge.json).
     code, out = w.forge("init", "--yes", "--with", "caveman")
     check("init --with caveman is refused as an unknown integration, exit 1, nothing written",
-          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, hindsight, consent)" in out
+          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, agy, hindsight, consent)" in out
           and not os.path.exists(w.path("config", "forge.json")), "exit %d: %s" % (code, tail(out, 3)))
     code, out = w.forge("init", "--yes", "--without", "codex")
     check("init --yes --without codex exits 0", code == 0, "exit %d: %s" % (code, tail(out)))

@@ -1,17 +1,25 @@
 """Codex, an optional harness (integrations.codex). With `codex_harness` true it is configured like Claude Code (its hook rows in
-~/.codex/hooks.json, each project's MCP servers in .codex/config.toml); false, forge writes neither and takes out what it wrote.
+~/.codex/hooks.json, each project's MCP servers merged into .codex/config.toml, and secret-read deny rules in
+.codex/rules/forge.rules); false, forge writes none of those and takes out what it wrote.
 Each project's skills reach it as links in .agents/skills either way."""
+import json
 import os
+import tomllib
 
 TITLE = "Codex"
 OPTIONAL = True
 TOOL = "codex"
 ORDER = 10
-CAPABILITIES = {"skills": "no: every global skill, forge does not trim Codex's per project yet",
-                "mcp": "only with codex_harness true in config/forge.json (.codex/config.toml)",
-                "hooks": "only with codex_harness true in config/forge.json (~/.codex/hooks.json)",
-                "deny": "no: forge renders no native deny rules for Codex yet",
-                "instructions": "no: AGENTS.md only, no AGENTS.local.md"}
+CAPABILITIES = {
+    "skills": "partial: common_skills globally and project own + extras in .agents/skills; cannot hide global skills per project (common_opt_out, common_exclude)",
+    "mcp": "only with codex_harness true in config/forge.json (.codex/config.toml, merged)",
+    "hooks": "only with codex_harness true in config/forge.json (~/.codex/hooks.json, command + commandWindows)",
+    "deny": "only with codex_harness true in config/forge.json (.codex/rules/forge.rules, Starlark prefix_rule)",
+    "instructions": "no: AGENTS.md only, no AGENTS.local.md",
+}
+
+RULES_HEADER = "# Managed by forge -- do not edit by hand; forge sync --apply rewrites this file.\n"
+_READ_CMDS = ["cat", "head", "tail", "less", "more", "grep", "rg", "type", "Get-Content"]
 
 
 def detect():
@@ -26,6 +34,145 @@ def skill_dir():
     return os.path.join(lib.CODEX_HOME, "skills")
 
 
+def _secret_rule_paths(root=None, windows=None):
+    """Secret-store paths derived from hooks.secret_deny, normalised for Codex Starlark prefix_rule patterns
+    (forward-slash, relative credential paths, and Windows backslash variants when `windows` is true)."""
+    from forge import hooks, lib, sysutil
+    win = sysutil.WINDOWS if windows is None else windows
+    checkout = os.path.realpath(lib.ROOT) if root is None else root
+    out = []
+    for rule in hooks.secret_deny(checkout, windows=win):
+        if not (rule.startswith("Read(") and rule.endswith(")")):
+            continue
+        body = rule[5:-1]
+        if body.startswith("//**/"):
+            target = body[5:]
+        elif body.startswith("//"):
+            target = (body[2].upper() + ":" + body[3:]) if win and len(body) > 3 and body[3] == "/" else body[1:]
+        else:
+            target = body
+        if target.endswith("/**"):
+            target = target[:-3]
+        elif target.endswith("/*"):
+            target = target[:-2]
+        elif "*" in target:
+            head, tail = target.rsplit("/", 1) if "/" in target else ("", target)
+            if tail.startswith("*"):
+                target = head
+            else:
+                target = target.split("*", 1)[0].rstrip("/")
+        if target:
+            out.append(target)
+    # Files the glob rules above only name by their parent folder (`~/.hindsight/*.json*` becomes `~/.hindsight`, which `cat <file>`
+    # does not match), and the plaintext MCP configs agy writes and reads.
+    out += [".agents/mcp_config.json", "~/.gemini/config/mcp_config.json", "~/.hindsight/coding-agent.json",
+            "~/.hindsight/control.token", "~/.hindsight/profiles/coding-agent.env"]
+    base = checkout.replace("\\", "/").rstrip("/")
+    out[1:1] = [base + "/credentials/secrets.json", base + "/config/secrets.json",
+                "credentials", "credentials/secrets.json", "config/secrets.json"]
+    deduped = list(dict.fromkeys(out))
+    if win:
+        expanded = []
+        for p in deduped:
+            expanded.append(p)
+            if "/" in p:
+                expanded.append(p.replace("/", "\\"))
+        return list(dict.fromkeys(expanded))
+    return deduped
+
+
+def render_rules(root=None, windows=None):
+    """Render Codex Starlark `.codex/rules/forge.rules` forbidding shell reads of forge's secret stores."""
+    cmds = json.dumps(_READ_CMDS, ensure_ascii=False)
+    lines = [RULES_HEADER.rstrip("\n"), ""]
+    for path in _secret_rule_paths(root=root, windows=windows):
+        lines += [
+            "prefix_rule(",
+            "    pattern=[%s, %s]," % (cmds, json.dumps(path, ensure_ascii=False)),
+            '    decision="forbidden",',
+            '    justification="forge: secret store read denied",',
+            ")",
+            "",
+        ]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _is_managed_rules(path):
+    """True when `path` is a regular file (not a link) starting with RULES_HEADER."""
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            return fh.read(len(RULES_HEADER)) == RULES_HEADER
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _rules_path_safe(ppath, path):
+    """True when `.codex`, `.codex/rules`, and `.codex/rules/forge.rules` have no symlink/junction escape
+    and resolve to the expected project path (using sysutil.same so Windows casing like `.CODEX/RULES` matches)."""
+    from forge import skills, sysutil
+    for sub in (".codex", os.path.join(".codex", "rules"), os.path.join(".codex", "rules", "forge.rules")):
+        where = os.path.join(ppath, sub)
+        if os.path.lexists(where) and skills._is_link_or_junction(where):
+            return False
+    expected = os.path.join(os.path.realpath(ppath), ".codex", "rules", "forge.rules")
+    return sysutil.same(path, expected)
+
+
+def write_codex_rules(ctx, prof, errors):
+    """Write `<project>/.codex/rules/forge.rules` when Codex and `codex_harness` are on."""
+    from forge import lib, owned
+    from forge.lib import write_text
+    ppath = prof["project_path"]
+    if not os.path.isdir(ppath):
+        return None
+    path = os.path.join(ppath, ".codex", "rules", "forge.rules")
+    short = lib.short(path)
+    if not _rules_path_safe(ppath, path):
+        return "   ! codex rules -> %s NOT written: it resolves to %s" % (short, lib.short(os.path.realpath(path)))
+    if os.path.lexists(path) and not _is_managed_rules(path):
+        return "   ! codex rules -> %s NOT written: existing file is not managed by forge (left alone)" % short
+    repo_owned = lib.repo_owns_tracked_files(prof)
+    ignored, gi_line = lib.ensure_ignored(ctx.apply, ppath, ".codex/", repo_owned)
+    owned.claim_ignore_line(ctx.apply, ppath, ".codex/", gi_line, repo_owned, "codex", "codex")
+    if not ignored:
+        return "   ! codex rules -> %s NOT written%s" % (short, gi_line)
+    content = render_rules()
+    existed = os.path.exists(path)
+    changed = not lib.holds(path, content)
+    if ctx.apply and changed:
+        write_text(path, content)
+    if ctx.apply:
+        owned.record(path, [owned.claim("file", [], content, "codex")], True, part="codex")
+    msg = "   codex rules -> %s%s" % (short, gi_line)
+    if not changed:
+        return msg + " (already current)"
+    if ctx.apply:
+        return msg + (" (updated)" if existed else " (created)")
+    return msg + (" (would update)" if existed else " (would create)")
+
+
+def drop_codex_rules(ctx, prof):
+    """Remove `<project>/.codex/rules/forge.rules` if forge wrote it (exact RULES_HEADER, not a link)."""
+    from forge import lib, owned
+    ppath = prof.get("project_path") or ""
+    if not ppath or not os.path.isdir(ppath):
+        return None
+    path = os.path.join(ppath, ".codex", "rules", "forge.rules")
+    if not os.path.lexists(path) or not _is_managed_rules(path):
+        return None
+    if not _rules_path_safe(ppath, path):
+        return None
+    short = lib.short(path)
+    if ctx.apply:
+        os.remove(path)
+        lib.record("unlink", os.path.abspath(path))
+        owned.record(path, [], True, part="codex")
+        return "   codex rules -> %s (removed)" % short
+    return "   codex rules -> %s (would remove)" % short
+
+
 def sync_project(p):
     """Codex's lines for one project: nothing while ~/.claude.json's step reported an error for it."""
     from forge import lib, mcp, skills, sync
@@ -35,11 +182,15 @@ def sync_project(p):
     try:
         if lib.codex_harness():
             cx = mcp.write_codex_project_mcp(p.ctx, p.prof, p.sel, p.registry, p.secrets, p.errors)
+            rl = write_codex_rules(p.ctx, p.prof, p.errors)
         else:
-            # `codex_harness` off: no MCP server for Codex, and forge's own are taken out.
+            # `codex_harness` off: no MCP server or rules for Codex, and forge's own are taken out.
             cx = mcp.drop_codex_project_mcp(p.ctx, p.prof, p.registry, p.errors)
+            rl = drop_codex_rules(p.ctx, p.prof)
         if cx:
             out.append(cx)
+        if rl:
+            out.append(rl)
         ms = skills.mirror_for_codex(p.ctx, p.prof)
     except lib.Unreadable as e:  # the project's .gitignore, which both consult
         ms = sync._unreadable(e, "nothing written under .codex/ or .agents/")
@@ -50,9 +201,13 @@ def sync_project(p):
 
 
 def off_project(p):
-    """Codex off (config/forge.json integrations.codex): no .codex/, no .agents/ links and no ignore line for either."""
+    """Codex off (config/forge.json integrations.codex): no .codex/, no .agents/ links and no ignore line for either.
+    If forge previously wrote `.codex/rules/forge.rules` (exact RULES_HEADER), take it out cleanly."""
     from forge import hooks
-    return [] if p.errors else [hooks._not_run("codex mcp, project skills", "codex")]
+    if p.errors:
+        return []
+    dropped = drop_codex_rules(p.ctx, p.prof)
+    return ([dropped] if dropped else []) + [hooks._not_run("codex mcp, project skills", "codex")]
 
 
 def off_user(ctx):
@@ -65,25 +220,116 @@ def sync_user(ctx):
     return [hooks.write_codex_hooks(ctx)]
 
 
+def trust_row(only=None):
+    """The `codex trust` doctor row: when Codex and `codex_harness` are on, every managed project folder must
+    have `trust_level = "trusted"` under `[projects."<path>"]` in `~/.codex/config.toml`. Returns SKIP when
+    Codex or `codex_harness` is off, WARN when `~/.codex/config.toml` does not exist yet (e.g. right after
+    `forge init --yes` before opening Codex), and FAIL when `~/.codex/config.toml` exists and marks a project
+    untrusted or omits managed projects."""
+    from forge import lib, sysutil
+    if not lib.on("codex"):
+        return lib.Result("SKIP", "codex trust", lib.NOT_ARMED + "codex is off in config/forge.json")
+    if not lib.codex_harness():
+        return lib.Result("SKIP", "codex trust", lib.NOT_ARMED + "codex_harness is false in config/forge.json")
+    managed = []
+    for name, prof in sorted(lib.projects().items()):
+        pp = prof.get("project_path") or ""
+        if (only and name != only) or prof.get("frozen") or not os.path.isdir(pp):
+            continue
+        managed.append((name, pp))
+    if not managed:
+        return lib.Result("SKIP", "codex trust", lib.NOT_ARMED + "no managed project folder to look at")
+    cfg = os.path.join(lib.CODEX_HOME, "config.toml")
+    short = lib.short(cfg)
+    if not os.path.exists(cfg):
+        return lib.Result(
+            "WARN", "codex trust",
+            "%s does not exist yet (Codex has not been opened) -- open Codex in %s to trust it, or add "
+            '[projects."<path>"] with trust_level = "trusted" to %s'
+            % (short, ", ".join(n for n, _ in managed), short),
+        )
+    trusted = set()
+    try:
+        with open(cfg, encoding="utf-8", newline="") as fh:
+            doc = tomllib.loads(fh.read())
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        return lib.Result("FAIL", "codex trust", "%s could not be read (%s) -- fix %s so Codex can read project trust_level"
+                          % (short, e, short))
+    projs = doc.get("projects")
+    if isinstance(projs, dict):
+        for k, v in projs.items():
+            if isinstance(k, str) and isinstance(v, dict) and v.get("trust_level") == "trusted":
+                try:
+                    trusted.add(sysutil.canonical(k))
+                except ValueError:
+                    pass
+    untrusted = []
+    for name, pp in managed:
+        keys = set()
+        for cand in (os.path.realpath(pp), pp):
+            try:
+                keys.add(sysutil.canonical(cand))
+            except ValueError:
+                pass
+        if not (keys & trusted):
+            untrusted.append("%s (%s)" % (name, lib.short(pp)))
+    if untrusted:
+        return lib.Result(
+            "FAIL", "codex trust",
+            "%d of %d managed project(s) not trusted in %s: %s -- open Codex in the project to trust it, or add "
+            '[projects."<path>"] with trust_level = "trusted" to %s' % (len(untrusted), len(managed), short, ", ".join(untrusted), short),
+        )
+    return lib.Result("PASS", "codex trust", 'all %d managed project(s) have trust_level = "trusted" in %s' % (len(managed), short))
+
+
+def skill_gaps_row():
+    """The `codex skill gaps` doctor row: surfaces projects whose `common_opt_out` (on a common skill) or
+    `common_exclude` cannot be enforced in Codex (skills.skill_trim_gaps)."""
+    from forge import lib, skills
+    if not lib.on("codex"):
+        return lib.Result("SKIP", "codex skill gaps", lib.NOT_ARMED + "codex is off in config/forge.json")
+    gaps = skills.skill_trim_gaps()
+    parts = []
+    if gaps["common_opt_out"]:
+        parts.append("common_opt_out: " + ", ".join("%s (%s)" % (fn, ", ".join(ns)) for fn, ns in gaps["common_opt_out"].items()))
+    if gaps["common_exclude"]:
+        parts.append("common_exclude: " + ", ".join(gaps["common_exclude"]))
+    if parts:
+        return lib.Result("SKIP", "codex skill gaps", "%s%s -- %s" % (lib.NOT_ARMED, skills.SHARED_SKILL_GAP, "; ".join(parts)))
+    return lib.Result("PASS", "codex skill gaps", "no project uses common_opt_out (on common_skills) or common_exclude")
+
+
 def doctor_rows():
     from forge import cli
-    return [("codex hooks", cli.codex_hooks_row, "forge sync --apply --all brings ~/.codex/hooks.json in line with codex_harness "
-             "(forge's rows in with it true, out with it false); a file that does not parse is Codex's own to repair")]
+    return [
+        ("codex hooks", cli.codex_hooks_row, "forge sync --apply --all brings ~/.codex/hooks.json in line with codex_harness "
+         "(forge's rows in with it true, out with it false); a file that does not parse is Codex's own to repair"),
+        ("codex trust", trust_row, ""),
+        ("codex skill gaps", skill_gaps_row, ""),
+    ]
 
 
 def uninstall(run, scope):
-    """A project's .agents/skills links forge made (skills._agents_link): Codex's by construction."""
+    """A project's .agents/skills links forge made (own skills + extras, guarded via skills.forge_agents_links)
+    and `.codex/rules/forge.rules`."""
     from forge import lib, skills
     n = 0
     if not scope.has("whole", "codex", "project"):
         return n
     for pp in scope.ppaths:
         d = os.path.join(pp, ".agents", "skills")
-        links = [x for x in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
-                 if os.path.islink(os.path.join(d, x)) and os.readlink(os.path.join(d, x)) == skills._agents_link(x)]
-        for x in links:
-            run.delete(os.path.join(d, x))
-        if links:
-            run.say("   %s -> %s %d link(s)" % (lib.short(d), run.verb("remove"), len(links)))
-        n += len(links)
+        links, err = skills.forge_agents_links(pp)
+        if err is not None:
+            run.say("  ! %s left in place: %s" % (lib.short(d), err))
+        else:
+            for x in links:
+                run.delete(os.path.join(d, x))
+            if links:
+                run.say("   %s -> %s %d link(s)" % (lib.short(d), run.verb("remove"), len(links)))
+            n += len(links)
+        rules = os.path.join(pp, ".codex", "rules", "forge.rules")
+        if rules not in run.files and _is_managed_rules(rules) and _rules_path_safe(pp, rules):
+            run.delete(rules)
+            run.say("   %s -> %s" % (lib.short(rules), run.verb("remove")))
+            n += 1
     return n
