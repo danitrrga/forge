@@ -862,8 +862,9 @@ def integrations_row():
     else:
         for marker, tool in hooks.ROW_NEEDS.items():
             if hooks.missing_tool(marker):
-                out.append(lib.Result("SKIP", "integrations", "%sthe %s hook row is not written: %s is not on PATH"
-                                      % (NOT_ARMED, marker, tool)))
+                # a security row (the injection scanner) dropped, so a WARN naming the fix, never a SKIP
+                out.append(lib.Result("WARN", "integrations", "the %s hook row is not written, so it is not in force: %s is not on PATH"
+                                      " -- install %s or put it on PATH, then run forge sync --apply --all" % (marker, tool, tool)))
     for ((event, command, _, marker, _, _), on), scope in zip(rows, scopes):
         scripts = hook_scripts(command)
         if not scripts:
@@ -1057,8 +1058,8 @@ def secret_deny_row():
     settings.json (the harness's own refusal of the secret stores, which no hook can stand in for). FAIL naming each
     missing rule and the fix when one is, when the file is not there, unreadable, or holds a `permissions` or `deny`
     of the wrong shape, `null` included (nothing was looked at then, so never a PASS, and `forge sync` leaves that
-    shape alone, so the fix is by hand); PASS saying how many rules it looked at. A root the rules cannot be built
-    for raises ValueError when hooks is imported, which is loud enough: the row never runs then."""
+    shape alone, so the fix is by hand); WARN when the checkout's path cannot be named in a rule (hooks.SECRET_DENY_ERROR: the
+    two rules naming it are skipped, the fix is to move the checkout); PASS saying how many rules it looked at."""
     from forge import hooks  # not at import: it reads config/forge.json
     want = hooks.SECRET_DENY
     where, fix = lib.short(hooks.USER_SETTINGS), "forge sync --apply --all"
@@ -1080,6 +1081,9 @@ def secret_deny_row():
     if missing:
         return lib.Result("FAIL", "secret deny", "%d of %d secret-read deny rules are missing from %s: %s -- %s"
                           % (len(missing), len(want), where, "; ".join(missing), fix))
+    if hooks.SECRET_DENY_ERROR:  # the two rules naming this checkout cannot be written (a ')' in its path): never a PASS
+        return lib.Result("WARN", "secret deny", "looked at %d rule(s), all in permissions.deny of %s, but %s"
+                          % (len(want), where, hooks.SECRET_DENY_ERROR.lstrip("! ")))
     return lib.Result("PASS", "secret deny", "looked at %d rule(s): all are in permissions.deny of %s" % (len(want), where))
 
 

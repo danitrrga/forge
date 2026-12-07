@@ -415,7 +415,20 @@ WINDOWS_STORES = [
 ]
 
 
-SECRET_DENY = secret_deny(os.path.realpath(ROOT), windows=os.name == "nt")  # resolved, as sync.forge_deny resolves it
+def _secret_deny_soft(root, windows):
+    """(rules, error): secret_deny(root), or, for a root the rule form cannot name (a ')' in the path ends a rule early), the
+    list without its two root rules and a one-line `!` message naming the path and the fix. Import must never crash."""
+    try:
+        return secret_deny(root, windows), None
+    except ValueError as e:
+        rest = secret_deny("/x", False)[2:]  # the rules that do not name the checkout
+        if windows:
+            rest += WINDOWS_STORES
+        return rest, ("! secret deny: the checkout %s cannot be named in a deny rule (%s), so its credentials/ and config/secrets* "
+                      "are not denied to Read -- move the checkout to a path without it" % (root, e))
+
+
+SECRET_DENY, SECRET_DENY_ERROR = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt")  # resolved, as sync.forge_deny resolves it
 
 
 def deny_secret_files(s):
@@ -430,7 +443,7 @@ def deny_secret_files(s):
         return [], ["! permissions.deny is not a list, left alone"]
     added = [r for r in SECRET_DENY if r not in deny]
     deny.extend(added)
-    return (["permissions.deny +%d (secret files)" % len(added)] if added else []), []
+    return (["permissions.deny +%d (secret files)" % len(added)] if added else []), ([SECRET_DENY_ERROR] if SECRET_DENY_ERROR else [])
 
 
 def prune_deny(s, prev, now):
