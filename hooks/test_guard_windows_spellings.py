@@ -106,7 +106,7 @@ for cmd in ["cat MCP~1.JSO", "cat ENV~1.PRO", "cat ~/CLAUDE~1.JSO", "echo '{}' >
             "cat '%s/CREDEN~1/SECRET~1.JSO'" % G.FORGE.replace("\\", "/"), "head -1 ./MCP~1.JSO",
             'cat "$PWD/MCP~1.JSO"', 'cat "$PWD/ENV~1.PRO"', 'cat "$HOME/CLAUDE~1.JSO"', 'cat "$USERPROFILE/CLAUDE~1.JSO"',
             'cat ${HOME}/SSH~1/id_ed25519', 'cat "$(pwd)/MCP~1.JSO"', 'echo x > "$PWD/CLAUDE~1/SETTIN~1.JSO"',
-            "echo x > %s/CLAUDE~1/settings.local.json" % REPO.replace("\\", "/"), r"cat C:\Users\x\CLAUDE~1.JSO",
+            "echo x > %s/CLAUDE~1/settings.local.json" % REPO.replace("\\", "/"), r"cat C:\work\x\CLAUDE~1.JSO",
             "python -c 'open(\"CLAUDE~1/SETTIN~1.JSO\",\"w\")'", "rm CLAUDE~1/SETTIN~1.JSO", "cat ./PROGRA~1/x"]:
     check(cmd, True, "(8.3 shape)")
 # a git revision is no short name, and a plain `ls` of one only names it

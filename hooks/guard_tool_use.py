@@ -156,9 +156,9 @@ FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
 # credentials/, but a `secrets.yaml` or a `secrets.json.bak` beside it is the same kind of file.
 FORGE_CONFIG_SECRETS_PATH = r"/" + _FORGE_NAME + r"/config/secrets"
 FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
-# agy's MCP configs (forge/adapters/agy.py): `<project>/.agents/mcp_config.json` and `~/.gemini/config/mcp_config.json`, and the
-# folder or a glob over it (`.agents`, `.agents/*`, `.gemini/config/*`), which a recursive search reads through.
-AGY_STORES = r"/\.agents/mcp_config\.json|/\.gemini/config/mcp_config\.json|/\.(?:agents|gemini/config)/?$|/\.(?:agents|gemini/config)/\*"
+# The folders that hold agy's MCP configs (the files are named above), and a glob over them (`.agents`, `.agents/*`, `.gemini/config/*`),
+# which a recursive search reads through. `.agents/skills` stays readable.
+AGY_STORES = r"/\.(?:agents|gemini/config)/?$|/\.(?:agents|gemini/config)/\*"
 # Paths the Read/Write/Edit tools may not touch. An env template is not protected: editing
 # it is how a new variable is added.
 PROTECTED_FILES = [
@@ -193,8 +193,7 @@ PROTECTED_FILES = [
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
     r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
     HINDSIGHT_STORE, FORGE_CONFIG_SECRETS_PATH,
-    # agy's MCP configs, resolved secrets in plain text: the two files, and the folders as a Grep reaches them (`path`, `glob`).
-    # `.agents/skills` stays readable. Not ending in `$` for the files, like the other stores (a `.bak` beside one).
+    # agy's config folders as a Grep reaches them (`path`, `glob`).
     AGY_STORES,
 ]
 
@@ -214,7 +213,7 @@ APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata|\$\{env:appda
 # ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
 HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
 # The same, as a word of a shell command: relative (`.agents`, `.agents/mcp_config.json`) or not.
-AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.agents/mcp_config\.json|\.gemini/config/mcp_config\.json|(?:^|[\s/'\"=])\.agents/?$|(?:^|[\s/'\"=])\.agents/\*|\.gemini/config/?$|\.gemini/config/\*"
+AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.agents/?$|(?:^|[\s/'\"=])\.agents/\*|\.gemini/config/?$|\.gemini/config/\*"
 SECRET_FILES = [
     # OpenViking's client config and Hindsight's server/client configs carrying bearer tokens.
     r"ovcli\.conf", r"claude-code\.json", r"gate\.token", r"cp\.env", r"api\.env",
