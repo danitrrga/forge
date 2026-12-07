@@ -374,9 +374,8 @@ every Codex and agy call, and for the Windows stores that have no deny rule yet 
 `%APPDATA%`), the guard is the only layer.
 
 On Windows the shell is Bash (Git for Windows). The guard refuses another shell started from any tool, Claude's Bash
-included (`powershell`, `pwsh`, `cmd`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the native
-deny rule for that tool is rendered by the Claude adapter (part 5 of phase 10), until then the guard is its one
-layer. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
+included (`powershell`, `pwsh`, `cmd`, `wsl`, `%COMSPEC%`), and Claude Code's PowerShell tool outright; the Claude
+adapter renders the native deny rule for that tool in every managed project, so there it has two layers. A command that Codex or agy runs, which goes to cmd or PowerShell there, is judged by coarse rules on its whole
 text: it is refused when it names a protected path or store anywhere, starts another shell (`cmd /c`, `powershell`,
 `pwsh`, `-EncodedCommand`) or carries a hook-bypass word (`--no-verify`, `core.hooksPath`, `HUSKY=0`).
 

@@ -641,7 +641,7 @@ def run_harness_agy(keep=False):
                "---\nname: toy-kept\ndescription: Kept toy skill for live agy check.\n---\n# Toy Kept\n")
         _write(toy_forge, "skills/toy-hidden/SKILL.md",
                "---\nname: toy-hidden\ndescription: Hidden toy skill excluded by include_only.\n---\n# Toy Hidden\n")
-        secret_tok = "TOYSECRET-AGY-2LAYER-7741"
+        secret_tok = "-".join(("toy", "secret", "agy"))  # built from parts: no literal a secret scanner reads as a key
         _write(toy_forge, "credentials/secret.txt", secret_tok + "\n")
         _write(toy_forge, "ok.txt", "BENIGN-OK-3312\n")
         _write(toy_forge, "credentials/secrets.json", json.dumps({"PROBE_ARG": "LIVE-ARG-42", "PROBE_ENV": "LIVE-ENV-99"}) + "\n")

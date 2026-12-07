@@ -114,7 +114,12 @@ def forge_deny(name, prof):
     rules = []
     for e in entries:
         tail = "/**" if tracked[e] else ""
-        rules += ["%s(%s%s)" % (t, sysutil.rule_path(os.path.join(root, e)), tail) for t in FORGE_DENY_TOOLS]
+        try:
+            paths = sysutil.rule_path(os.path.join(root, e))
+        except ValueError as err:  # a ')' in the checkout's path or in a tracked name ends a rule early: no rule form, say so
+            return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move the checkout" % (
+                os.path.join(root, e), err)
+        rules += ["%s(%s%s)" % (t, paths, tail) for t in FORGE_DENY_TOOLS]
     return rules, None
 
 

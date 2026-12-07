@@ -198,10 +198,11 @@ def cmd_commit_docs(a):
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode:
             raise state.StateError("git add failed: %s" % r.stderr.strip())
-    if state._git(main, "diff", "--cached", "--quiet").returncode == 0:
+    # Only these files: whatever else is staged in the checkout stays staged, for the commit it was staged for.
+    if not files or state._git(main, "diff", "--cached", "--quiet", "--", *files).returncode == 0:
         print("nothing to commit in %s" % root)
         return 0
-    r = state._git(main, "commit", "-q", "-m", a.message)
+    r = state._git(main, "commit", "-q", "-m", a.message, "--only", "--", *files)
     if r.returncode:
         raise state.StateError("git commit failed: %s" % (r.stderr.strip() or r.stdout.strip()))
     print("committed %s" % state._git(main, "rev-parse", "--short", "HEAD").stdout.strip())

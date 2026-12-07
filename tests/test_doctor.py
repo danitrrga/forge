@@ -160,6 +160,9 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import lib  # noqa: E402
 import sandbox  # noqa: E402
 
+CAN_SYMLINK = lib.sysutil.can_symlink()
+UNARMED = []  # the cases a system that refuses symbolic links did not run (Windows without Developer Mode)
+
 FIXTURES = os.path.join(sandbox.FORGE, "tests", "fixtures", "config")
 # The settings the cases outside a `toy_settings` run on: the fixture forge.json, never this machine's
 # config/forge.json (a copy_engine copy has none; red there before, M1: "! config/forge.json missing -- run
@@ -531,16 +534,19 @@ def drift_cases(tmp):
     # A file the generator would leave unwritten (it resolves elsewhere and an env value comes from a secret,
     # skills.settings_document's `NOT written` line) is not compared, and the line says why: taken as current, it
     # passed. Seen failing on a99aa50: "a frozen file that resolves elsewhere = ('PASS', False), want ('FAIL', True)".
-    linked = drift_world(tmp, "drift-linked", {"p": ({"frozen": True, "env": {"TOK": "${TOY_SECRET}"}}, None)})
-    os.makedirs(os.path.join(linked, "credentials"))  # the store frozen_drift reads (mcp.load_secrets)
-    with open(os.path.join(linked, "credentials", "secrets.json"), "w") as fh:
-        json.dump({"TOY_SECRET": "toy-value"}, fh)
-    elsewhere = os.path.join(linked, "elsewhere.json")
-    with open(elsewhere, "w") as fh:
-        json.dump({"permissions": {"allow": ["Bash(rm:*)"]}}, fh)
-    sandbox.link(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
-    res = drift(linked)
-    want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
+    if not CAN_SYMLINK:
+        UNARMED.append("a frozen file that resolves elsewhere")
+    else:
+        linked = drift_world(tmp, "drift-linked", {"p": ({"frozen": True, "env": {"TOK": "${TOY_SECRET}"}}, None)})
+        os.makedirs(os.path.join(linked, "credentials"))  # the store frozen_drift reads (mcp.load_secrets)
+        with open(os.path.join(linked, "credentials", "secrets.json"), "w") as fh:
+            json.dump({"TOY_SECRET": "toy-value"}, fh)
+        elsewhere = os.path.join(linked, "elsewhere.json")
+        with open(elsewhere, "w") as fh:
+            json.dump({"permissions": {"allow": ["Bash(rm:*)"]}}, fh)
+        sandbox.link(elsewhere, os.path.join(linked, "projects", "p", ".claude", "settings.local.json"))
+        res = drift(linked)
+        want("a frozen file that resolves elsewhere", (res[0], "NOT written: it resolves to" in res[2]), ("FAIL", True))
 
     # The generator's reason for stopping a project can be several lines (the memory invariant's header and one bullet per
     # error); the row stays one line, each of them a `; `-separated part. Seen failing on 3914df9: "a frozen project the
@@ -664,10 +670,13 @@ def instruction_cases(tmp):
          ("WARN", "p:CLAUDE.md:1 BEGIN:other-tool: a tool wrote this block; remove it and switch that tool's setting off"))
     want("6 forge's own two markers", inst(world({"CLAUDE.md": FORGE_OWN})),
          [("PASS", "read 1 instruction file(s) in 1 project(s), no tool-managed block")])
-    linked = inst(world({"CLAUDE.md": OWN + TURBO, "AGENTS.md": ("link", "CLAUDE.md")}))
-    want("7 AGENTS.md linked to a CLAUDE.md with a block", linked, [
-        ("WARN", "p:CLAUDE.md:4 BEGIN:turborepo-agent-rules: " + tfix),
-        ("WARN", "read 1 instruction file(s) in 1 project(s), 1 tool-managed block(s)")])
+    if not CAN_SYMLINK:
+        UNARMED.append("7 AGENTS.md linked to a CLAUDE.md with a block")
+    else:
+        linked = inst(world({"CLAUDE.md": OWN + TURBO, "AGENTS.md": ("link", "CLAUDE.md")}))
+        want("7 AGENTS.md linked to a CLAUDE.md with a block", linked, [
+            ("WARN", "p:CLAUDE.md:4 BEGIN:turborepo-agent-rules: " + tfix),
+            ("WARN", "read 1 instruction file(s) in 1 project(s), 1 tool-managed block(s)")])
     want("8 a block in node_modules, a build dir or a hidden dir does not count",
          inst(world({"CLAUDE.md": OWN, "node_modules/x/AGENTS.md": TURBO, "apps/web/node_modules/y/CLAUDE.md": NEXT,
                      ".claude/worktrees/w/CLAUDE.md": TURBO, "dist/CLAUDE.md": NEXT})),
@@ -1459,8 +1468,11 @@ def secret_store_cases(tmp):
 
     ok = '{"_doc": "toy", "TOY_A": "toy-a", "TOY_B": "toy-b"}'
     want("store only", world("only", ok), [("PASS", "credentials/secrets.json holds 2 key(s)")])
-    want("store and the old link", world("link", ok, "link"),
-         [("PASS", "credentials/secrets.json holds 2 key(s); the old config/secrets.json link is read by nothing")])
+    if not CAN_SYMLINK:
+        UNARMED.append("store and the old link")
+    else:
+        want("store and the old link", world("link", ok, "link"),
+             [("PASS", "credentials/secrets.json holds 2 key(s); the old config/secrets.json link is read by nothing")])
     copy = world("copy", ok, "copy")
     # The copy once held DIFFERENT values than the store, so the row says to compare before deleting. Red before (the
     # first round of this PR): the WARN said "delete config/secrets.json" with no comparison, "compare it with
@@ -1550,6 +1562,21 @@ def integrations_cases(tmp):
           ("SKIP", "NOT RUN, NOT ARMED: consent is off in config/forge.json"),
           ("PASS", "user_hooks row here.py (UserPromptSubmit): %s is there" % present),
           ("PASS", "checked 1: 0 integration(s) on, 1 user_hooks script(s)")])
+    # C5 of PR 364's review: with node off PATH, sync drops the read-injection-scanner row (a security hook) and the doctor said only
+    # SKIP. Red before the change: "node off PATH: the dropped scanner row is a WARN naming the fix = [('SKIP', 'NOT RUN, NOT ARMED:
+    # the hooks/read-injection-scanner.js hook row is not written: node is not on PATH')], want [('WARN', ...)]".
+    # hooks.missing_tool looks a program up through sysutil.find_program (absolute PATH folders only, PR 364's S4).
+    real_find = hooks.sysutil.find_program
+    hooks.sysutil.find_program = lambda t, *a, **k: None if t == "node" else real_find(t, *a, **k)
+    try:
+        got = run("no-node", OFF, [])
+    finally:
+        hooks.sysutil.find_program = real_find
+    want("node off PATH: the dropped scanner row is a WARN naming the fix",
+         [(l[0], "install node" in l[1] and "read-injection-scanner.js" in l[1]) for l in got if "read-injection-scanner" in l[1]],
+         [("WARN", True)])
+    got = run("node-there", OFF, [])
+    want("control: with node on PATH there is no scanner line", [l for l in got if "read-injection-scanner" in l[1]], [])
     got = run("hook-off", OFF, [hook(missing, "gone.py", on=False), hook(present, "here.py")])
     want("a row with \"on\": false is a SKIP, its missing script is not a FAIL",
          ([l for l in got if "gone.py" in l[1]], [l[0] for l in got].count("FAIL")),
@@ -1853,6 +1880,9 @@ def main():
         print("FAIL", msg)
     print("%d failure(s)" % len(failures))
     sandbox.cleanup(failures)
+    if UNARMED and not failures:
+        print("NOT RUN, NOT ARMED: %d case(s) need symbolic links, which this system refuses: %s" % (len(UNARMED), "; ".join(UNARMED)))
+        sys.exit(77)
     sys.exit(1 if failures else 0)
 
 

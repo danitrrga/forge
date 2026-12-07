@@ -862,8 +862,9 @@ def integrations_row():
     else:
         for marker, tool in hooks.ROW_NEEDS.items():
             if hooks.missing_tool(marker):
-                out.append(lib.Result("SKIP", "integrations", "%sthe %s hook row is not written: %s is not on PATH"
-                                      % (NOT_ARMED, marker, tool)))
+                # a security row (the injection scanner) dropped, so a WARN naming the fix, never a SKIP
+                out.append(lib.Result("WARN", "integrations", "the %s hook row is not written, so it is not in force: %s is not on PATH"
+                                      " -- install %s or put it on PATH, then run forge sync --apply --all" % (marker, tool, tool)))
     for ((event, command, _, marker, _, _), on), scope in zip(rows, scopes):
         scripts = hook_scripts(command)
         if not scripts:
@@ -1057,8 +1058,8 @@ def secret_deny_row():
     settings.json (the harness's own refusal of the secret stores, which no hook can stand in for). FAIL naming each
     missing rule and the fix when one is, when the file is not there, unreadable, or holds a `permissions` or `deny`
     of the wrong shape, `null` included (nothing was looked at then, so never a PASS, and `forge sync` leaves that
-    shape alone, so the fix is by hand); PASS saying how many rules it looked at. A root the rules cannot be built
-    for raises ValueError when hooks is imported, which is loud enough: the row never runs then."""
+    shape alone, so the fix is by hand); WARN when the checkout's path cannot be named in a rule (hooks.SECRET_DENY_ERROR: the
+    two rules naming it are skipped, the fix is to move the checkout); PASS saying how many rules it looked at."""
     from forge import hooks  # not at import: it reads config/forge.json
     want = hooks.SECRET_DENY
     where, fix = lib.short(hooks.USER_SETTINGS), "forge sync --apply --all"
@@ -1080,6 +1081,9 @@ def secret_deny_row():
     if missing:
         return lib.Result("FAIL", "secret deny", "%d of %d secret-read deny rules are missing from %s: %s -- %s"
                           % (len(missing), len(want), where, "; ".join(missing), fix))
+    if hooks.SECRET_DENY_ERROR:  # the two rules naming this checkout cannot be written (a ')' in its path): never a PASS
+        return lib.Result("WARN", "secret deny", "looked at %d rule(s), all in permissions.deny of %s, but %s"
+                          % (len(want), where, hooks.SECRET_DENY_ERROR.lstrip("! ")))
     return lib.Result("PASS", "secret deny", "looked at %d rule(s): all are in permissions.deny of %s" % (len(want), where))
 
 
@@ -1310,6 +1314,37 @@ def long_paths_row():
     return lib.Result("PASS", "long paths", "%d repositories stay under %d characters or have core.longpaths on" % (looked, MAX_PATH))
 
 
+def hook_programs_row():
+    """The `hook programs` row: every hook of ~/.claude/settings.json must start. FAIL naming each hook whose program is not an
+    existing file (an exec form's absolute program, such as the interpreter of a deleted virtualenv or of an older Python, or a
+    shell line's first word that no absolute PATH folder holds): Claude Code lets a call through when its hook cannot start
+    (docs/harness-facts.md), and SessionStart cannot repair itself. A PASS says how many hooks it looked at; SKIP when the file
+    holds no hook."""
+    from forge import hooks  # not at import: it reads config/forge.json
+    try:
+        doc = lib.read_owned(hooks.USER_SETTINGS, None)
+    except lib.Unreadable as e:
+        return lib.Result("FAIL", "hook programs", "%s is unreadable, so no hook was looked at: %s" % (lib.short(hooks.USER_SETTINGS), e))
+    found = lib.hook_entries(doc)[0] if doc is not None else []
+    if not found:
+        return lib.Result("SKIP", "hook programs", NOT_ARMED + "%s holds no hook, so no program was looked at" % lib.short(hooks.USER_SETTINGS))
+    missing = []
+    for event, _, _, hook in found:
+        parts = lib.hook_parts(lib.hook_line(hook))
+        if parts is None:
+            try:
+                parts = shlex.split(hook.get("command") or "")
+            except ValueError:
+                parts = []
+        if parts and not sysutil.find_program(parts[0]):
+            missing.append("%s: %s" % (event, parts[0]))
+    if missing:
+        return lib.Result("FAIL", "hook programs", "%d of %d hooks name a program that is not there, so they cannot start and every call "
+                          "goes through unguarded (%s) -- run forge sync --apply --all with the Python you keep (not a virtualenv's), "
+                          "or install the program" % (len(missing), len(found), "; ".join(missing[:5])))
+    return lib.Result("PASS", "hook programs", "%d hooks of %s, each program is a file" % (len(found), lib.short(hooks.USER_SETTINGS)))
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1348,6 +1383,8 @@ CHECKS = [
     ("local plugins", local_plugins_row, ""),
     ("developer mode", devmode_row, ""),
     ("long paths", long_paths_row, ""),
+    # Its failure names the hooks and the fix, so the row's is empty.
+    ("hook programs", hook_programs_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one

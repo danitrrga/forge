@@ -1136,7 +1136,7 @@ def secret_deny_table(mod):
                         ("HOME_STORE_DIRS", ["Read(~/.kube/config)", "Read(~/.docker/config.json)",
                                              "Read(~/.config/gh/hosts.yml)", "Read(~/.supabase/access-token)",
                                              "Read(~/.vercel/auth.json)"]),
-                        ("APPDATA_STORE_DIRS", [GH_WIN, VERCEL_WIN])):
+                        ("APPDATA_STORE_DIRS", [GH_WIN, VERCEL_WIN]), ("AGY_STORES", AGY_MCP), ("AGY_STORES_WORD", AGY_MCP)):
         if hasattr(mod, name):
             t[getattr(mod, name)] = rules
     return t

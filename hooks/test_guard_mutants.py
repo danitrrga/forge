@@ -229,9 +229,9 @@ MUTANTS = {
     "normaliser: a file tool's path not canon()-spelled":
         ('    spellings += [canon(p) for p in spellings]\n', '    pass\n'),
     "normaliser: an NTFS stream kept":
-        ('    names[-1] = names[-1].split(":", 1)[0] or names[-1]', '    names[-1] = names[-1]'),
+        ('n.split(":", 1)[0].rstrip(" .") or n for n in p.split("/")]', 'n.rstrip(" .") or n for n in p.split("/")]'),
     "normaliser: trailing dots kept":
-        ('n if n in (".", "..") else n.rstrip(" .") or n for n in names)', 'n for n in names)'),
+        ('n if n in (".", "..") else n.split(":", 1)[0].rstrip(" .") or n for n in p.split("/")]', 'n if n in (".", "..") else n.split(":", 1)[0] or n for n in p.split("/")]'),
     "normaliser: . and .. not resolved":
         ('    return drive + (posixpath.normpath(p) if p else "")', '    return drive + p'),
     "normaliser: a command's words not canon()-spelled for the stores":
@@ -241,7 +241,7 @@ MUTANTS = {
         ('    shell = next((st.words[st.verb()[0]] for st in stages + extra if nested_shell(st)), None)',
          '    shell = None'),
     "nested shell: cmd not one":
-        ('NESTED_SHELLS = {"powershell", "pwsh", "cmd"}', 'NESTED_SHELLS = {"powershell", "pwsh"}'),
+        ('NESTED_SHELLS = {"powershell", "pwsh", "cmd", "wsl"}', 'NESTED_SHELLS = {"powershell", "pwsh", "wsl"}'),
     "nested shell: %COMSPEC% not one":
         ('(name in NESTED_SHELLS or bool(COMSPEC.match(norm(st.words[at]))))', '(name in NESTED_SHELLS)'),
     "Windows: git config writes not refused in a cmd/PowerShell command":
@@ -253,10 +253,6 @@ MUTANTS = {
         ('args[0] not in GIT_CONFIG_READ or any(a in GIT_CONFIG_WRITE for a in args)', 'args[0] not in GIT_CONFIG_READ'),
     "Windows: the coarse text split only on spaces before canon()":
         ('re.split(r"[\\s(),;=:]+", text)', 're.split(r"\\s+", text)'),
-    "normaliser: a stream stripped from every name, not only the last":
-        ('    names[-1] = names[-1].split(":", 1)[0] or names[-1]  # a stream follows the file\'s name, never a folder\'s\n'
-         '    p = "/".join(n if n in (".", "..") else n.rstrip(" .") or n for n in names)',
-         '    p = "/".join(n if n in (".", "..") else n.split(":", 1)[0].rstrip(" .") or n for n in names)'),
     "harness_paths: an absolute word joined to the cwd before canon()":
         ('    path = canon(os.path.expanduser(word)) if word.startswith("~") else w\n',
          '    path = canon(os.path.expanduser(word) if word.startswith("~") else os.path.join(CWD[0], word))\n'),
@@ -319,11 +315,9 @@ MUTANTS = {
         ('        if reason in ("secret_dump_blocked", "keyring_dump_blocked"):', '        if False:'),
 }
 # A mutant no realistic command tells apart from the real guard goes here, with the reason.
-# The two below are the two halves of one fix (Gemini pass 3), each enough alone: the coarse text is split at `:` before
-# canon(), and canon() strips a stream from the last name only. A Windows name cannot hold a `:`, and a colon in a
-# folder's name never hides a `.git/hooks` after it, so no command tells either half's mutant apart.
-MAY_SURVIVE = {"Windows: the coarse text split only on spaces before canon()",
-               "normaliser: a stream stripped from every name, not only the last"}
+# The mutant below is one half of a fix (Gemini pass 3), enough alone: the coarse text is split at `:` before canon(), and
+# canon() now strips a stream from every name too, so no command tells the split's mutant apart.
+MAY_SURVIVE = {"Windows: the coarse text split only on spaces before canon()"}
 
 
 def place(tmp, label, text):
@@ -380,7 +374,9 @@ def main():
     print("mutants: %d, not applied: %d, survived: %d" % (len(MUTANTS), len(missing), len(survived)))
     for n in missing:
         print("  NOT APPLIED (the code it mutates moved): %s" % n)
-    failed = not MUTANTS or missing or survived
+    # The Windows spellings (S1 to S3 of the PR 364 security review) carry their own file and mutants.
+    spelling = subprocess.run([sys.executable, os.path.join(HERE, "test_guard_windows_spellings.py"), "--mutants"]).returncode
+    failed = not MUTANTS or missing or survived or spelling
     sandbox.cleanup(failed)
     return 1 if failed else 0
 

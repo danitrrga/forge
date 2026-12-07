@@ -690,4 +690,6 @@ for f in failures:
     print("FAIL", f)
 print("%d check(s), %d failure(s)" % (n_cases[0], len(failures)))
 sandbox.cleanup(failed)
+if not CAN_SYMLINK and not failed:
+    sys.exit(77)  # the symlink cases printed their NOT RUN, NOT ARMED line above
 sys.exit(1 if failed else 0)

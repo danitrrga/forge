@@ -39,6 +39,7 @@
 !/hooks/test_ponytail_subagent.py
 !/hooks/test_guard_tool_use.py
 !/hooks/test_guard_mutants.py
+!/hooks/test_guard_windows_spellings.py
 !/hooks/test_consent_guard.py
 !/hooks/test_consent_mutants.py
 !/hooks/test_worktree_guard.py
