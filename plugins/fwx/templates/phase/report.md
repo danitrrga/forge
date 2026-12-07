@@ -1,4 +1,5 @@
 <!-- referent: none, own text: no source has a one-screen report of this shape. The orchestrator fills it from `fwx wave --part-dir <part> --facts` (which reads the runs, the last `evidence` row of `audit.tsv` and the `filed:` stage entries); it is pasted to the owner after a part and is the pull request body at the close, so nothing is saved. At most 40 lines filled. -->
+Parcel: <severity> [<tags>]: <why, from the first line `fwx wave close` prints; a part report before the close: `not computed yet`>
 # Report: <phase folder name>, <part N | all parts>
 
 ## Goal

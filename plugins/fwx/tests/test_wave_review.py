@@ -546,13 +546,7 @@ def case_verdicts(R, S):
     r, v = W.verdicts(R, {"r1-F1": "dismiss", "r1-F2": "note", "r1-F3": "consider", "r1-F4": "dismiss"})
     nxt(S, "no verdict `fix` is done", v, "done")
     S.eq("done: no brief, no ids", (v.get("brief"), v.get("ids")), (None, []))
-    # a protected path ends the flow with the owner, as at d348f8d
-    W = World()
-    W.final_merge(["src/secret/k.py"])
-    four(W, R, sec=True)
-    r, v = W.verdicts(R, {"r1-F1": "dismiss", "r1-F2": "dismiss", "r1-F3": "dismiss", "r1-F4": "dismiss"})
-    nxt(S, "nothing to fix but a protected path: the owner", v, "owner")
-    S.ok("the owner is told the path", "protected path: src/secret/k.py" in (v.get("why") or ""), v.get("why"))
+    # a protected path no longer ends the flow with the owner (12.4 T5): its parcel is critical and the PR waits for him; see case_critical_done
     # large outside items go to file even when the verifier says fix; a small one is fixed
     W = World()
     four(W, R, out=[outside(size="large"), outside(where="src/y.py:2")])
@@ -835,7 +829,255 @@ def case_echoed_path(R, S):
                 subprocess.run(["cmd", "/c", "rmdir", link], capture_output=True)
 
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui]
+
+# ---------------------------------------------------------------------------------------------------- the parcel picks the seats (12.4 T1)
+
+CORE = json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:core": {"floor": "high", "paths": ["src/core/**"], "description": "the core"}}})
+
+
+def parcel_world(files, catalogue=None, **kw):
+    """A World whose pass changes only `files` (each written as `<name>\n`), over a base that holds `catalogue` as .github/tags.json when given."""
+    W = World(**kw)
+    if catalogue:
+        helpers.write(W.S.cwd, ".github/tags.json", catalogue)
+        helpers.git(W.S.cwd, "add", "-A")
+        helpers.git(W.S.cwd, "commit", "-q", "-m", "the catalogue")
+    W.frm = W.S.head()
+    W.more(files)
+    return W
+
+
+def _more(self, files):
+    for f in files:
+        helpers.write(self.S.cwd, f, f + "\n")
+    helpers.git(self.S.cwd, "add", "-A")
+    helpers.git(self.S.cwd, "commit", "-q", "-m", "more " + ",".join(files))
+    self.to = self.S.head()
+
+
+World.more = _more
+
+
+def seats(v):
+    return [(x.get("seat") or x.get("role"), x.get("unit")) for x in v.get("reviewers") or []]
+
+
+def case_seats(R, S):
+    """The parcel of base..head picks the seats: low none; medium one reviewer; high a council (reviewer + council seat); critical, or a
+    security_review, adds the security reviewer. Seen red on the code before it (python3 tests/test_wave_review.py):
+      FAIL: low (README.md only): no seat -> got [('reviewer', 'r1')], want []
+      FAIL: critical (hooks/a.py): the council and the security lens -> got [('reviewer', 'r1')], want [('reviewer', 'r1'), ('council', 'r1-council'), ('security-reviewer', 'r1-sec')]"""
+    W = parcel_world(["README.md"])
+    r, v = W.review(R)
+    S.eq("low: exit", (r.returncode, r.stderr.strip()[:200]), (0, ""))
+    S.eq("low (README.md only): no seat", seats(v), [])
+    S.eq("low: the parcel is in the result", (v.get("parcel") or {}).get("severity"), "low")
+    nxt(S, "low: nothing to launch is done", v, "done")
+    S.eq("low: no brief is written", W.files("briefs"), [])
+    W = parcel_world(["README.md"])
+    r, v = W.review(R, "--security")
+    S.eq("low with --security: only the security reviewer, which was asked for", seats(v), [("security-reviewer", "r1-sec")])
+    W = parcel_world(["n2.txt"])
+    r, v = W.review(R)
+    S.eq("medium: one reviewer", (seats(v), (v.get("parcel") or {}).get("severity")), ([("reviewer", "r1")], "medium"))
+    nxt(S, "medium: launch", v, "launch")
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    r, v = W.review(R)
+    S.eq("high (the repository's own catalogue): reviewer and council seat", seats(v), [("reviewer", "r1"), ("council", "r1-council")])
+    council = next((x["brief"] for x in v.get("reviewers", []) if x.get("seat") == "council"), "")
+    S.ok("high: the council seat has its own brief, written as a reviewer's (criteria and scratch order of r1-council)",
+         os.path.isfile(council) and "C1" in read(council) and "fwx scratch new %s r1-council" % RUN in read(council), council)
+    S.eq("high: the council seat is a reviewer of the standing orders", [x.get("role") for x in v.get("reviewers") or []], ["reviewer", "reviewer"])
+    W = parcel_world(["hooks/a.py"])
+    r, v = W.review(R)
+    S.eq("critical (hooks/a.py): the council and the security lens", seats(v), [("reviewer", "r1"), ("council", "r1-council"), ("security-reviewer", "r1-sec")])
+    S.ok("critical: `security` says the parcel asked for it", "critical" in (v.get("security") or ""), v.get("security"))
+    W = parcel_world(["README.md", "hooks/a.py"])
+    r, v = W.review(R)
+    S.eq("a low file beside a critical one: the highest floor decides", (v.get("parcel") or {}).get("severity"), "critical")
+
+
+def case_seats_rise(R, S):
+    """A parcel that rises between review steps adds only the seats not yet run, over the whole base..head; the seats that ran review
+    the new commits. After a fix round, a critical parcel is reviewed again whole by every seat. Seen red on the code before it:
+      FAIL: a rise to high adds the council seat -> got [('reviewer', 'r2')], want [('reviewer', 'r2'), ('council', 'r2-council')]"""
+    W = parcel_world(["n2.txt"], catalogue=CORE)
+    base = W.frm
+    r, v = W.review(R)
+    S.eq("rise: the first step is one reviewer", seats(v), [("reviewer", "r1")])
+    mid = W.to
+    W.more(["src/core/x.py"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("a rise to high adds the council seat", seats(v), [("reviewer", "r2"), ("council", "r2-council")])
+    by = {(x.get("seat") or x["role"]): read(x["brief"]) for x in v.get("reviewers") or []}
+    S.ok("rise: the seat that ran reviews the new commits only", "%s..%s, the commits of a fix only" % (mid, W.to) in by.get("reviewer", ""), by.get("reviewer", "")[:200])
+    S.ok("rise: the seat that is new reads the whole run from its base", "%s..%s, the whole of this run" % (base, W.to) in by.get("council", ""), by.get("council", "")[:200])
+    S.eq("rise: the parcel is recomputed over base..head, not the pass's commits", (v.get("parcel") or {}).get("severity"), "high")
+    # critical: a second pass after the fixes is whole for every seat
+    W = parcel_world(["hooks/a.py"])
+    base = W.frm
+    W.review(R)
+    first_to = W.to
+    W.step_file("2-findings.json", {"step": "findings", "result": {"next": "fix"}})
+    W.more(["hooks/b.py"])
+    r, v = W.review(R, frm=first_to, to=W.to)
+    S.eq("critical, after a fix: every seat again", seats(v), [("reviewer", "r2"), ("council", "r2-council"), ("security-reviewer", "r2-sec")])
+    S.ok("critical, after a fix: each seat reads the whole run", all("%s..%s, the whole of this run" % (base, W.to) in read(x["brief"]) for x in v.get("reviewers") or []),
+         str([read(x["brief"])[:160] for x in v.get("reviewers") or []]))
+    W = parcel_world(["hooks/a.py"])
+    W.review(R)
+    first_to = W.to
+    W.more(["hooks/b.py"])
+    r, v = W.review(R, frm=first_to, to=W.to)
+    S.eq("critical, control: the second step still has the three seats (council fix O11)", seats(v), [("reviewer", "r2"), ("council", "r2-council"), ("security-reviewer", "r2-sec")])
+    S.ok("critical, control: with no fix round before it the second step reviews the new commits only",
+         bool(v.get("reviewers")) and all("the commits of a fix only" in read(x["brief"]) for x in v.get("reviewers") or []), "")
+
+
+def case_run_seats(R, S):
+    """`fwx wave run` follows the parcel (run.py's review loop): no reviewer worker for a low part, the council and the security lens for a
+    critical one. Seen red on the code before it:
+      FAIL: run, low part (README.md): the workers started -> got ['T1', 'r1'], want ['T1']
+      FAIL: run, critical part (hooks/a.py): the three seats -> got ['T1', 'r1'], want ['T1', 'r1', 'r1-council', 'r1-sec']"""
+    import test_wave_run as wr
+    for label, f, want in (("low part (README.md)", "README.md", ["T1"]),
+                           ("critical part (hooks/a.py)", "hooks/a.py", ["T1", "r1", "r1-council", "r1-sec"])):
+        w = wr.world(tasks=[wp.task("T1", 1, [f])], behave={"files": {"T1": {f: "x\n"}}})
+        try:
+            r = w.run(root=ROOT)
+            m = wr.line_of(r)
+            S.ok("run, %s: done" % label, bool(m) and m.group(2) == "done", "exit %d, out %r, err %r" % (r.returncode, r.stdout[-200:], r.stderr[-300:]))
+            S.eq("run, %s: the workers started" % label if want == ["T1"] else "run, %s: the three seats" % label, wr.units(w), want)
+        finally:
+            wr._cleanup_world(w)
+
+
+
+# ---------------------------------------------------------------------------------------------------- every finding of a council gets a verdict (12.4 T3)
+
+def case_verifier_always(R, S):
+    """For a high or critical parcel the verifier runs whatever the count of findings (no THRESHOLD skip), so every finding reaches the record with a
+    verdict; a medium parcel keeps D10. Seen red on the code before it:
+      FAIL: high parcel, 2 findings: the verifier runs -> next fix: want next 'verify', got 'fix'"""
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]), W.reply("r1-council", []))
+    nxt(S, "high parcel, 2 findings: the verifier runs", v, "verify")
+    W = parcel_world(["n2.txt"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]))
+    nxt(S, "medium parcel, 2 findings (control): the fixer, no verifier", v, "fix")
+    W = parcel_world(["hooks/a.py"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding("F1")]), W.reply("r1-council", []), W.reply("r1-sec", []))
+    nxt(S, "critical parcel, 1 finding: the verifier runs", v, "verify")
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", []), W.reply("r1-council", []))
+    nxt(S, "high parcel, no finding: nothing to verify, done", v, "done")
+
+
+def case_verifier_low(R, S):
+    """The blocker rule of the verifier holds for the parcels that owe a record, and its brief says so (council fix N3). Seen red on 53df866:
+      FAIL: low parcel (a security seat asked for): a high finding the verifier calls consider is accepted -> next relaunch: want next 'done'
+      FAIL: the verifier's brief of a medium parcel names the blocker rule -> missing"""
+    ids = ["r1-F1", "r1-F2", "r1-F3", "r1-F4"]
+    W = parcel_world(["README.md"])
+    W.review(R, "--security")
+    W.find(R, W.reply("r1-sec", [finding(i, severity="high") for i in ("F1", "F2", "F3", "F4")]))
+    r, v = W.verdicts(R, {i: "consider" for i in ids}, severity={i: "high" for i in ids})
+    nxt(S, "low parcel (a security seat asked for): a high finding the verifier calls consider is accepted", v, "done")
+    W = parcel_world(["n2.txt"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", [finding(i, severity="high") for i in ("F1", "F2", "F3", "F4")]))
+    nxt(S, "medium parcel, 4 findings: the verifier runs", v, "verify")
+    text = read(v.get("brief") or "")
+    S.ok("the verifier's brief of a medium parcel names the blocker rule", "blocker" in text and "never `consider`" in text, text[-500:])
+    r, v = W.verdicts(R, {i: "consider" for i in ids}, severity={i: "high" for i in ids})
+    nxt(S, "medium parcel: a high finding called consider is refused", v, "relaunch")
+    W = parcel_world(["README.md"])
+    W.review(R, "--security")
+    r, v = W.find(R, W.reply("r1-sec", [finding(i, severity="high") for i in ("F1", "F2", "F3", "F4")]))
+    S.ok("the verifier's brief of a low parcel does not name it (control)", "never `consider`" not in read(v.get("brief") or ""), "")
+
+
+def case_owner_record(R, S):
+    """A part that ends done with a high finding that is blocker plus consider says at the end of the part that its record cannot pass without the owner
+    (council fix O7). Seen red on 53df866: FAIL: the run's line says the record cannot pass -> got 'run ... done: the gate and the review passed on ...'"""
+    import test_wave_run as wr
+    f = finding("F1", file=".fwx/x.txt", severity="high", line=1)
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "ok", "findings": [f]}}})
+    try:
+        r = w.run(root=ROOT)
+        m = wr.line_of(r)
+        S.ok("owner record: the run is done", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-300:]))
+        S.ok("the run's line says the record cannot pass without the owner, naming the finding",
+             bool(m) and "record cannot pass without the owner" in m.group(3) and "r1-F1" in m.group(3), m.group(3) if m else r.stdout[-300:])
+    finally:
+        wr._cleanup_world(w)
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
+    try:
+        m = wr.line_of(w.run(root=ROOT))
+        S.ok("owner record, control: a clean part says nothing of it", bool(m) and "cannot pass" not in m.group(3), m.group(3) if m else "")
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_record_rows(R, S):
+    """One table maps the findings of review.py onto the record's: severity high to blocker, medium to should, low and none to nit; a verdict fix to fix,
+    consider and note to consider, dismiss to dismiss (with the verifier's reason as why), a large outside item filed to consider. The verifier may not
+    call a high finding consider or note: a blocker is never consider in the record, so the report is rejected and written again. Seen red:
+      FAIL: the record rows of a verified pass: got None, want [{...'r1-F1', 'severity': 'blocker', 'disposition': 'fix'...}]
+      FAIL: a high finding that is `consider`: the report is refused naming the blocker -> next done"""
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2"), finding("F3", severity="low"), finding("F4")]), W.reply("r1-council", []))
+    r, v = W.verdicts(R, {"r1-F1": "fix", "r1-F2": "consider", "r1-F3": "note", "r1-F4": "dismiss"},
+                      severity={"r1-F1": "high", "r1-F2": "medium", "r1-F3": "none", "r1-F4": "none"})
+    S.eq("the record rows of a verified pass", [(x["id"], x["severity"], x["disposition"]) for x in v.get("record") or []],
+         [("r1-F1", "blocker", "fix"), ("r1-F2", "should", "consider"), ("r1-F3", "nit", "consider"), ("r1-F4", "should", "dismiss")])  # a dismissal keeps the reviewer's severity: the verifier's `none` is no scale of the pass
+    S.eq("a dismissal's why is the verifier's reason", [x.get("why") for x in v.get("record") or [] if x["disposition"] == "dismiss"], ["because r1-F4"])
+    S.ok("every row says why", bool(v.get("record")) and all(isinstance(x.get("why"), str) and x["why"].strip() for x in v.get("record") or []), str(v.get("record")))
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]), W.reply("r1-council", []))
+    r, v = W.verdicts(R, {"r1-F1": "consider", "r1-F2": "consider"}, severity={"r1-F1": "high", "r1-F2": "medium"})
+    nxt(S, "a high finding that is `consider`: the report is refused naming the blocker", v, "relaunch")
+    S.ok("a high finding that is `consider`: the reason names the blocker and the id", "blocker" in (v.get("why") or "") and "r1-F1" in (v.get("why") or ""), v.get("why"))
+    r, v = W.verdicts(R, {"r1-F1": "note", "r1-F2": "consider"}, severity={"r1-F1": "high", "r1-F2": "medium"})
+    nxt(S, "a high finding that is `note` is refused as well; the second miss stops the run", v, "stop")
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W.review(R)
+    W.find(R, W.reply("r1", [finding("F1", severity="high"), finding("F2")]), W.reply("r1-council", []))
+    r, v = W.verdicts(R, {"r1-F1": "dismiss", "r1-F2": "consider"}, severity={"r1-F1": "none", "r1-F2": "medium"})
+    nxt(S, "a high finding the verifier dismisses is not a blocker (control): done", v, "done")
+
+
+def case_critical_done(R, S):
+    """Critical work ends `done` with its parcel in the result, so `wave run` goes on to the close and the PR the gate holds for the owner; a diff that edits
+    what its checks run still stops at `owner` (integrate.next_step: the checks it edits cannot vouch for it); the factory is not limited to low-risk work.
+    Seen red on the code before it:
+      FAIL: critical, nothing to fix, a protected path named by the last final merge -> next owner: want next 'done', got 'owner' (protected path: hooks/a.py)
+      FAIL: factory-issue: the offer line no longer limits the factory to low risk -> still says `low risk`"""
+    W = parcel_world(["hooks/a.py"], config={"project": {"protected_paths": ["hooks/**"]}})
+    W.final_merge(["hooks/a.py"])
+    W.review(R)
+    r, v = W.find(R, W.reply("r1", []), W.reply("r1-council", []), W.reply("r1-sec", []))
+    nxt(S, "critical, nothing to fix, a protected path named by the last final merge", v, "done")
+    S.eq("critical: the parcel is in the result", (v.get("parcel") or {}).get("severity"), "critical")
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx.execute import integrate
+    ok = {"ok": True, "merged": ["T1"], "head": "abc", "trusted": [], "locked": [], "conflict": None}
+    S.eq("control: a final merge with no trusted edit goes on to the review", integrate.next_step(ok, True)[0], "review")
+    S.eq("control: a diff that edits what the checks run still stops at the owner", integrate.next_step(dict(ok, trusted=[".claude/fwx.json"]), True)[0], "owner")
+    ex = read(os.path.join(ROOT, "skills", "execute", "references", "executing.md"))
+    S.ok("executing.md no longer tells the orchestrator to ask the owner on a protected path (council fix O8): the run ends done, its PR waits for him",
+         "`protected path`: always ask" not in ex and "protected path" in ex and "waits for the owner" in ex, "still asks")
+    text = read(os.path.join(ROOT, "skills", "factory-issue", "SKILL.md"))
+    S.ok("factory-issue: the offer line no longer limits the factory to low risk", "low risk" not in text, "still says `low risk`")
+    S.ok("factory-issue: says a critical PR waits for the owner's merge", "critical" in text and "owner's merge" in text, text[600:1400])
+
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record]
 V_ = "lib/fwx/execute/review.py"
 R_ = "lib/fwx/execute/report.py"
 W_ = "lib/fwx/commands/wave.py"
@@ -857,8 +1099,6 @@ MUTANTS = [
      "a protected path of the last final merge launches the security reviewer"),
     ("the review reads the default branch's edits as the part's", case_default_merge, V_, "only = own if own !=", "only = None if True or own !=",
      "default merge: the brief restricts the diff to the part's own files"),
-    ("a protected path does not end the flow with the owner", case_verdicts, V_, ') if protected else ("done"', ') if False else ("done"',
-     "nothing to fix but a protected path: the owner"),
 ]
 
 if __name__ == "__main__":

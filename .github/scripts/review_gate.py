@@ -84,8 +84,11 @@ def evaluate_head(prs, catalogue_root=ROOT):
     restrictive class wins), and their collaborator records ordered by created_at (the newest at the head decides)."""
     tags, record, trusted = rules()
     for meta, files, _ in prs:
-        if len(files) != meta["changed_files"]:
-            raise RuntimeError("listed %d of %d changed files" % (len(files), meta["changed_files"]))
+        # A type change (a symlink made a regular file) is listed twice, removed and added, and counted once in changed_files:
+        # compare distinct names. A short listing still refuses, and the merge below folds a repeated name into one file.
+        listed = len({f["filename"] for f in files})
+        if listed != meta["changed_files"]:
+            raise RuntimeError("listed %d of %d changed files" % (listed, meta["changed_files"]))
     head = prs[0][0]["head"]["sha"]
     files = list({f["filename"]: f for _, fs, _ in prs for f in fs}.values())
     labels = list(dict.fromkeys(x["name"] for m, _, _ in prs for x in m.get("labels") or []))

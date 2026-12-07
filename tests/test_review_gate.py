@@ -251,6 +251,20 @@ def suite():
         check(False, "a file listing short of changed_files was accepted")
     except RuntimeError as e:
         check("listed 1 of 5" in str(e), "short listing error: %s" % e)
+    # A symlink turned into a regular file is listed twice (removed + added) and counted once in changed_files. Red line before the
+    # fix (PR 364): RuntimeError "listed 3 of 2 changed files" from evaluate. Control: a truly short listing still raises.
+    tc = files_of("README.md") + [{"filename": "AGENTS.md", "status": "removed", "patch": "@@ -1 +0,0 @@"},
+                                  {"filename": "AGENTS.md", "status": "added", "patch": "@@ -0,0 +1 @@"}]
+    try:
+        st, desc = review_gate.evaluate(dict(meta(tc), changed_files=2), tc, [])
+        check(desc.startswith("medium ") or desc.startswith("low "), "a type change was decided oddly: %s" % desc)
+    except RuntimeError as e:
+        check(False, "a removed+added pair for one name was refused: %s" % e)
+    try:
+        review_gate.evaluate(dict(meta(tc), changed_files=3), tc, [])
+        check(False, "a listing short of changed_files was accepted once duplicates were folded")
+    except RuntimeError as e:
+        check("listed 2 of 3" in str(e), "short listing after a type change: %s" % e)
     try:
         gate([])
         check(False, "a PR with zero changed files was classified (looking at zero is a failure)")

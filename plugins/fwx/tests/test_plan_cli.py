@@ -321,23 +321,23 @@ def chain(label, repo, ph, want_lines, code=0):
 repo, ph = world({"premortem.md": premortem("objections", size="small"), "plan.md": good_plan(), "postmortem.md": postmortem("ok")})
 rows(repo, ph, "premortem", "planning", "postmortem")
 chain("finished at the post-mortem", repo, ph, ["chain: finished (stage postmortem)", "premortem: objections, round 1", "plan: done, 1 task",
-                                                 "postmortem: done, round 1", "size: small, 1 part", "parts (1):", "  01-thing: small, 1 task"])
+                                                 "postmortem: done, round 1", "size: small, 1 part", "parcel: medium []: a.py matches no tag", "parts (1):", "  01-thing: small, 1 task"])
 
 repo, ph = world({"premortem.md": premortem("ok", size="small"), "plan.md": good_plan()})
 rows(repo, ph, "premortem", "planning")
 chain("stage planning, a small plan and no post-mortem", repo, ph, ["chain: finished (stage planning)", "premortem: done, round 1", "plan: done, 1 task",
-                                                                       "postmortem: not run", "size: small, 1 part", "parts (1):", "  01-thing: small, 1 task"])
+                                                                       "postmortem: not run", "size: small, 1 part", "parcel: medium []: a.py matches no tag", "parts (1):", "  01-thing: small, 1 task"])
 
 repo, ph = world({"premortem.md": premortem("ok", size="normal"), "plan.md": plan_of("normal", 1, [task_of(1, 1, ui=True, review="blocking")])})
 rows(repo, ph, "premortem", "planning")
 chain("stage planning, a normal plan and no post-mortem", repo, ph, ["chain: not finished: the stage is planning and the plan is not small, so the post-mortem is owed",
                                                                         "premortem: done, round 1", "plan: done, 1 task", "postmortem: not run",
-                                                                        "size: normal, 1 part", "parts (1):", "  01-thing: normal, 1 task, ui, review blocking"])
+                                                                        "size: normal, 1 part", "parcel: medium [surface:ui]: f1.py matches no tag", "parts (1):", "  01-thing: normal, 1 task, ui, review blocking"])
 
 repo, ph = world()
 rows(repo, ph, "premortem")
 chain("nothing has run", repo, ph, ["chain: not finished: the stage is premortem", "premortem: not run", "plan: not run", "postmortem: not run",
-                                    "size: none", "parts: none"])
+                                    "size: none", "parcel: none (no planned file)", "parts: none"])
 
 repo, ph = world({"premortem.md": premortem("ok"), "plan.md": "---\nnot json\n---\n"})
 rows(repo, ph, "premortem", "planning")
@@ -362,8 +362,39 @@ repo, ph = world({"premortem.md": premortem("ok", size="normal", parts=2),
                   "postmortem.md": postmortem("objections")})
 rows(repo, ph, "premortem", "planning", "postmortem")
 chain("two parts, post-mortem with objections", repo, ph, ["chain: finished (stage postmortem)", "premortem: done, round 1", "plan: done, 3 tasks",
-                                                            "postmortem: objections, round 1", "size: normal, 2 parts", "parts (2):",
+                                                            "postmortem: objections, round 1", "size: normal, 2 parts", "parcel: medium [surface:ui]: f1.py matches no tag", "parts (2):",
                                                             "  01.1-first: small, 1 task", "  01.2-second: normal, 2 tasks, ui, review blocking"])
+
+# the parcel of the planned files (12.4 T4): the highest floor of the files, the tasks' tags and ui, in the default catalogue; the repository's own when it has one on
+# the configured default branch. Seen red on the code before it: FAIL: chain, parcel of a hooks file: stdout has no `parcel:` line
+def one_task_plan(files, tags=None):
+    t = task_of(1, 1)
+    t["files"] = files
+    if tags:
+        t["tags"] = tags
+    return plan_of("small", 1, [t]).replace('"later": []', '"later": [], "security_review": false')
+
+
+for label, files, tag_list, want in (("a hooks file", ["hooks/a.py"], None, "parcel: critical [area:hooks]: hooks/a.py is area:hooks"),
+                                     ("only prose", ["README.md"], None, "parcel: low [area:docs]: README.md is area:docs"),
+                                     ("prose with a planner tag", ["README.md"], ["area:secrets"], "parcel: critical [area:docs, area:secrets]: planner tag area:secrets"),
+                                     ("a folder entry", ["hooks/"], None, "parcel: critical [area:hooks]: hooks/x is area:hooks")):
+    repo, ph = world({"premortem.md": premortem("ok", size="small"), "plan.md": one_task_plan(files, tag_list)})
+    rows(repo, ph, "premortem", "planning")
+    r = run(repo, "status", ph)
+    s.ok("chain, parcel of %s: %s" % (label, want), want in r.stdout.splitlines(), r.stdout)
+cat = json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:core": {"floor": "high", "paths": ["lib/core/**"], "description": "the core"}}})
+repo, ph = world({"premortem.md": premortem("ok", size="small"), "plan.md": one_task_plan(["lib/core/x.py"])},
+                 config=dict(CONFIG, project={"default_branch": "master"}), tracked=True)
+helpers.write(repo, ".github/tags.json", cat)
+helpers.git(repo, "add", "-f", ".github/tags.json")
+helpers.git(repo, "commit", "-q", "-m", "catalogue")
+rows(repo, ph, "premortem", "planning")
+r = run(repo, "status", ph)
+s.ok("chain, the repository's own catalogue on the default branch", "parcel: high [area:core]: lib/core/x.py is area:core" in r.stdout.splitlines(), r.stdout)
+repo2, ph2 = world({"premortem.md": premortem("ok", size="small"), "plan.md": one_task_plan(["lib/core/x.py"])}, config=dict(CONFIG, project={"default_branch": "master"}), tracked=True)
+rows(repo2, ph2, "premortem", "planning")
+s.ok("chain, control: a repository with no catalogue classifies by the default", "parcel: medium []: lib/core/x.py matches no tag" in run(repo2, "status", ph2).stdout.splitlines(), run(repo2, "status", ph2).stdout)
 
 # after the chain: the stage is past it
 repo, ph = world({"premortem.md": premortem("ok"), "plan.md": good_plan(), "postmortem.md": postmortem("ok")})

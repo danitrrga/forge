@@ -21,6 +21,8 @@ name). --worktree-guard writes `worktree_guard: true`. --no-baseline leaves out 
 
 With --framework the project file also gets `framework: true`, `factory: "off"`, the stack's checks and its plugins as `plugins_keep`
 (the plugin is turned on through it). protected_paths and checks_quick need a look at the project, so they are left out.
+With --framework the project's folder also gets `.github/tags.json`, a copy of fwx's default tag catalogue (plugins/fwx/data/tags.default.json)
+that the project edits; a project that already has the file keeps it byte for byte.
 With --framework, after the sync, `forge doctor NAME` runs, then the handover (examples/new-handoff.md, printed and written nowhere)
 is printed for an agent in the project's folder to settle those two; the last line says how to open a session.
 
@@ -145,6 +147,40 @@ def framework_plugins(stack_plugins, forge):
     on = [p for p, enabled in user.items() if enabled is True] if isinstance(user, dict) else []
     common = ((forge.get("skill_keep") or {}).get("common_plugins") or [])
     return list(dict.fromkeys(on + list(stack_plugins) + [p for p in common if isinstance(p, str)]))
+
+
+# The tag catalogue a framework project starts with: fwx's default, copied word for word as the project's own `.github/tags.json` (a
+# configuration file, never code), only when the project has none. The project edits its copy; fwx reads the file from the base branch.
+TAGS_DEFAULT = os.path.join(lib.ROOT, "plugins", "fwx", "data", "tags.default.json")
+TAGS_FILE = os.path.join(".github", "tags.json")
+
+
+def tags_text():
+    """The text of fwx's default catalogue. ValueError, with one line, when it cannot be read or is no JSON object: found before any write."""
+    rel = os.path.relpath(TAGS_DEFAULT, lib.ROOT)
+    try:
+        text = lib.read_text(TAGS_DEFAULT)
+        doc = json.loads(text) if text is not None else None
+    except (lib.Unreadable, ValueError) as e:
+        raise ValueError("%s cannot be read: %s" % (rel, e))
+    if not isinstance(doc, dict):
+        raise ValueError("%s is missing or is not a JSON object" % rel)
+    return text
+
+
+def write_tags(undo, target, text):
+    """`target`/.github/tags.json holds `text`, unless the project already has that file (then it is left as it is, byte for byte). The
+    folder `.github` is made when absent, and rolled back with the rest. True when the file was written."""
+    path = os.path.join(target, TAGS_FILE)
+    if os.path.lexists(path):
+        return False
+    folder = os.path.dirname(path)
+    if not os.path.lexists(folder):
+        os.mkdir(folder)
+        undo.append(("dir", folder))
+        lib.record("mkdir", folder)
+    write_file(undo, folder, os.path.basename(path), text)
+    return True
 
 
 EXPECTED_DOCTOR_FAIL = "instruction files"  # a fresh project has no CLAUDE.md or AGENTS.md, and forge never writes one
@@ -669,6 +705,10 @@ def create(a):
         why = lib.project_error(project) or framework.plan(project, name).error
         if why:
             return refuse(2, "nothing written, --framework would make a project every forge sync refuses: %s" % why)
+        try:
+            tags = tags_text()
+        except ValueError as e:
+            return refuse(2, "nothing written, %s" % e)
     ctx = ask.Context(name, doc, project, dict(stack, name=a.stack))
     try:
         ans, bad = ask.gather(a, ctx, asker)
@@ -718,6 +758,7 @@ def create(a):
     print("  project     config/projects/%s%s" % (key, " (framework on, factory off)" if a.framework else ""))
     if a.framework:
         print("  framework   checks %s; plugins_keep %s" % (", ".join(project["checks"]) or "none", ", ".join(project["plugins_keep"]) or "none"))
+        print("  catalogue   %s, a copy of fwx's default tag catalogue (the project edits it; kept as it is when it exists)" % TAGS_FILE)
         print("              %s are left unarmed: the handover, printed after the run, hands them to an agent" % ", ".join(framework.UNARMED_FIELDS))
     if account:
         for reg_name in account.names:
@@ -804,6 +845,8 @@ def create(a):
                 # project_path in the form config/ is shared in (lib.portable): `~/...`, never this machine's HOME
                 lib.write_text(project_file, lib.dumps(dict(project, project_path=lib.portable(target))) + "\n")
                 print("wrote  %s" % os.path.relpath(project_file, lib.ROOT))
+                if a.framework:
+                    write_tags(undo, target, tags)
                 if (not a.no_baseline and (row or extras)) or lifted:
                     lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\n", mode="keep")  # atomic: when it fails, forge.json is as it was
                     print("wrote  config/forge.json (%s)" % ", ".join(

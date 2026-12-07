@@ -25,8 +25,9 @@ import sys
 SCHEMA = 1
 FILE = os.path.join(".claude", "fwx.json")
 ROLES = ("orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem",
-         "executor", "reviewer", "review-verifier", "security-reviewer", "skill-proposer", "runner")
+         "executor", "reviewer", "council", "review-verifier", "security-reviewer", "skill-proposer", "runner")
 SIZES = ("small", "normal", "big")
+COUNCIL_MODEL = "gemini-4-neon"
 ALIASES = ("sonnet", "opus", "haiku", "fable")  # a Claude Code model is one of these, never a full id
 # The agent `orca worker-start --agent` launches for a role (`agents`, default claude), and the names a model of each may have: Claude
 # Code takes an alias; agy a model id of `agy models` (gemini-... or claude-...); Codex an OpenAI id (gpt-..., o<N>..., codex-...). A
@@ -46,6 +47,7 @@ def _seed():
     models = {r: {z: "sonnet" for z in SIZES} for r in ROLES}
     models["planner"] = {z: "opus" for z in SIZES}
     models["runner"] = {z: "haiku" for z in SIZES}
+    models["council"] = {z: COUNCIL_MODEL for z in SIZES}  # the second family of a high or critical parcel (12.4): Gemini 4 Neon through antigravity
     return models
 
 
@@ -58,7 +60,7 @@ DEFAULTS = {
                 "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}},
     "factory": {"ui_bugs": False},
     "models": _seed(),
-    "agents": {},
+    "agents": {"council": "antigravity"},
     "limits": {"per_project": {}, "default_cap": {"supervised": 3, "unattended": 4}},
     "rounds": 3,
     "critique_rounds_unattended": 2,
@@ -266,6 +268,8 @@ def _check_models(cfg, path):
         for size, name in sizes.items():
             if not isinstance(name, str) or not ok(name):
                 raise _bad(path, "models.%s.%s is %r, not %s, the model of agent %s" % (role, size, name, what, agent))
+            if role == "council" and "haiku" in name.lower():  # a high or critical parcel owes two real reviewers: core.record never counts a Haiku seat
+                raise _bad(path, "models.council.%s is %r: a Haiku model is never a seat of the council (use gemini-4-neon on antigravity, or opus)" % (size, name))
 
 
 def _setup_list(project, path):

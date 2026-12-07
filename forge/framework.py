@@ -46,6 +46,8 @@ import collections
 import json
 import os
 import re
+import subprocess
+import sys
 
 from forge import fwxignore, lib, marketplace, owned
 
@@ -426,6 +428,73 @@ def fields_row(only=None):
         return lib.Result("PASS", "framework fields", "%s: every field it is asked for is set (protected_paths, checks_quick)" % looked)
     return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s; unset: %s (propose them from the project's own files, then set them in "
                       "config/projects/<name>.claude.json)" % (looked, "; ".join("%s: %s" % (n, ", ".join(ks)) for n, ks in unset.items())))
+
+
+def _fwx_tags(plugin_dir, project_path):
+    """(source, tags, globs, None) from `fwx tags list --json` run in the project, or (None, 0, 0, why). forge never imports fwx: its
+    command line is the one door. `why` is the message fwx printed, or says fwx could not be run."""
+    fwx = os.path.join(plugin_dir, "bin", "fwx")
+    if not os.path.isfile(fwx):
+        return None, 0, 0, "NOT RUN: %s is not there" % lib.short(fwx)
+    try:
+        r = subprocess.run([sys.executable, fwx, "tags", "list", "--json"], cwd=project_path, capture_output=True, text=True,
+                           encoding="utf-8", timeout=30,
+                           env=dict(lib.git_env(), NoDefaultCurrentDirectoryInExePath="1"))  # Windows: no git.exe from the project's root
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, 0, 0, "NOT RUN: fwx tags list did not run: %s" % e
+    if r.returncode:
+        lines = r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
+        return None, 0, 0, next((l for l in lines if l.startswith("fwx tags:")), lines[-1])
+    try:
+        doc = json.loads(r.stdout)
+        tags = doc["catalogue"]["tags"]
+        return doc["source"], len(tags), sum(len(t["paths"]) for t in tags.values()), None
+    except (ValueError, KeyError, TypeError) as e:
+        return None, 0, 0, "NOT RUN: fwx tags list --json answered something else (%s)" % e
+
+
+# What fwx says when the project cannot be asked at all: not a fault of its catalogue. Anything else fwx fails with is a FAIL.
+NOT_RUN_REASONS = ("NOT RUN", "is not a commit", "not inside a git working tree", "not in a git repository", "no project.default_branch configured")
+
+
+def tags_row(only=None):
+    """The `framework tags` row: for each project with `framework: true` (just `only`, when given), which tag catalogue fwx reads there
+    (`fwx tags list --json` in the project: its own `.github/tags.json` at the default branch, or fwx's default), how many tags and globs
+    it looked at, and how many `protected_paths` globs forge's project file holds (read there, not from fwx) that fwx counts as `area:protected`. Any
+    failure of fwx that is not a named not-run cause (NOT_RUN_REASONS) is a FAIL naming the project, fwx's reason and the file to edit. A
+    project that could not be asked (no plugin to serve, no fwx, no git, no default branch) is named and not counted: PASS needs one project looked at; none looked at, or no framework project, is a SKIP, NOT RUN,
+    NOT ARMED."""
+    wanted = {n: p for n, p in sorted(lib.projects().items()) if p.get("framework") is True and (only is None or n == only)}
+    if not wanted:
+        why = "%s has framework off" % only if only else "no project has framework: true"
+        return lib.Result("SKIP", "framework tags", lib.NOT_ARMED + "%s, so no catalogue was looked at" % why)
+    looked, bad, skipped = [], [], []
+    for name, prof in wanted.items():
+        pp = prof.get("project_path")
+        p = plan(prof, name)
+        if p.error or not p.on:
+            skipped.append("%s (%s)" % (name, p.error or "framework is off"))
+            continue
+        if not pp or not os.path.isdir(pp):
+            skipped.append("%s (the project folder is not there)" % name)
+            continue
+        source, n_tags, n_globs, why = _fwx_tags(p.path, pp)
+        if why is not None:
+            if any(m in why for m in NOT_RUN_REASONS):
+                skipped.append("%s (%s)" % (name, why))
+            else:
+                bad.append("%s: fwx failed: %s -- fix: edit and commit %s on %s (or delete it to use fwx's default), then run forge doctor %s again"
+                           % (name, why, os.path.join(pp, ".github", "tags.json"), _default_branch(pp) or "the default branch", name))
+            continue
+        protected = len([g for g in (prof.get("protected_paths") or []) if isinstance(g, str)])
+        looked.append("%s: %s, %d tag(s), %d glob(s); %d protected_paths glob(s) in forge's project file, which fwx counts as area:protected" % (
+            name, "its own catalogue (%s)" % source if source != "default" else "fwx's default catalogue", n_tags, n_globs, protected))
+    note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
+    if bad:
+        return lib.Result("FAIL", "framework tags", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(bad)))
+    if not looked:
+        return lib.Result("SKIP", "framework tags", lib.NOT_ARMED + "looked at 0 of %d framework project(s)%s" % (len(wanted), note))
+    return lib.Result("PASS", "framework tags", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(looked)))
 
 
 # -------------------------------------------------------------------------------------- Antigravity (agy) fwx support
