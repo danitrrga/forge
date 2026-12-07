@@ -38,6 +38,9 @@ PROBE = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from forge import sysutil
+if sys.argv[2] == "on" and not sysutil.WINDOWS:  # Windows patched on elsewhere: PATH's folders as POSIX ones (no drive letter)
+    import os
+    sysutil._path_dirs = lambda path=None: [d for d in os.environ["PATH"].split(os.pathsep) if os.path.isabs(d)]
 sysutil.WINDOWS = sys.argv[2] == "on"
 from forge import mcp
 from forge.adapters import agy
