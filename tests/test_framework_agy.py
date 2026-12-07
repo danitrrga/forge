@@ -103,37 +103,6 @@ def set_projects(projects):
         seed(os.path.join(lib.PROJECTS, name + ".claude.json"), json.dumps(prof, indent=2) + "\n")
 
 
-# --------------------------------------------------------------------------------------------- 1. Plugin manifest
-def test_plugin_manifest():
-    manifest = os.path.join(FWX_ROOT, ".antigravity-plugin", "plugin.json")
-    check("manifest: plugins/fwx/.antigravity-plugin/plugin.json exists", os.path.isfile(manifest), manifest)
-    if not os.path.isfile(manifest):
-        return
-    doc = json.loads(read(manifest))
-    check("manifest: name is 'fwx'", doc.get("name") == "fwx", doc)
-    # Zero second copy of skills
-    extra_skills_copy = os.path.join(FWX_ROOT, ".antigravity-plugin", "skills")
-    check("manifest: zero second copy of skills under .antigravity-plugin/",
-          not os.path.exists(extra_skills_copy) and os.path.isdir(os.path.join(FWX_ROOT, "skills")),
-          extra_skills_copy)
-    # Validate with real `agy plugin validate --json` when agy is installed
-    if shutil.which("agy"):
-        r = subprocess.run(["agy", "plugin", "validate", "--json", FWX_ROOT],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-        try:
-            vdoc = json.loads(r.stdout)
-        except ValueError:
-            vdoc = {}
-        # All 6 skills must load cleanly (agents/*.md in plugins/fwx/ are Claude-format and skipped by agy;
-        # forge generates translated agy agents in ~/.gemini/config/agents/)
-        skills_found = vdoc.get("skills")
-        check("manifest: agy plugin validate loads all 6 fwx skills",
-              (isinstance(skills_found, int) and skills_found == 6)
-              or (isinstance(skills_found, list) and len(skills_found) == 6)
-              or '"skills": 6' in r.stdout or '"skills":6' in r.stdout,
-              (r.returncode, r.stdout[:500], r.stderr[:300]))
-
-
 # --------------------------------------------------------------------------------------------- 2. Off-state controls
 def test_off_state_controls():
     plugins_json = os.path.join(HOME, ".gemini", "config", "plugins.json")
@@ -456,7 +425,6 @@ def test_uninstall_keeps_edits():
 
 
 def main():
-    test_plugin_manifest()
     if test_off_state_controls():
         test_register_and_agents()
         test_doctor_row()

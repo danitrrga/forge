@@ -2,7 +2,7 @@
 
 Runs a copy of bin/fwx and lib/fwx/ in a temp dir with its own routes.py and four commands of its own: probe (returns the exit code
 it is given), boom (raises when imported), two-words (`fwx two-words`, a dash on the command line) and `thing new` (an object and a
-verb). tests/test_commands_table.py holds the real table; this file is about the dispatcher.
+verb). lib/fwx/routes.py holds the real table; this file is about the dispatcher.
 
 Controls seen red, each on a copy of bin/fwx changed in one place:
   - a dispatcher that imports every command module of the table before running the one asked for (6 failed):

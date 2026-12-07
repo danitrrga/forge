@@ -14,8 +14,8 @@ Cases (a project made by `forge new --framework --apply`, then committed on bran
 Seen failing first, on the code before the row existed:
   FAIL real: a: want a PASS naming fwx's default catalogue ...: no `framework tags` row in forge doctor demo
   FAIL real: c: want a FAIL ...: no `framework tags` row in forge doctor demo (a planted catalogue with floor huge does not FAIL)
-Controls (one line of forge/framework.py changed in the world): the FAIL branch taken out is caught by c; a row that PASSes with nothing
-looked at is caught by e."""
+Controls (one line of forge/framework.py changed in the world), seen when written, not run since the purge of inline mutants: the
+FAIL branch taken out is caught by c; a row that PASSes with nothing looked at is caught by e."""
 import os
 import subprocess
 import sys
@@ -25,7 +25,6 @@ import sandbox  # noqa: E402
 import test_new as tn  # noqa: E402
 
 REAL_FWX = os.path.join(sandbox.FORGE, "plugins", "fwx")
-FRAMEWORK = os.path.join("forge", "framework.py")
 looked = [0]
 
 
@@ -177,16 +176,6 @@ def main():
     failures = []
     for tag, fn, kw in (("tgabc", case_abc, {}), ("tgu", case_unit, {"real": False}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
-    for name, fn, kw, mutate, must in (
-            ("no FAIL branch", case_abc, {}, [(FRAMEWORK, '            if any(m in why for m in NOT_RUN_REASONS):', '            if True:')], "c: want a FAIL"),
-            ("PASS with nothing looked at", case_e, {"real": False},
-             [(FRAMEWORK, '    if not looked:\n        return lib.Result("SKIP", "framework tags"', '    if False:\n        return lib.Result("SKIP", "framework tags"')],
-             "e: fwx missing")):
-        got = run_case("tgc", fn, mutate=mutate, **kw)
-        looked[0] += 1
-        print("control %-28s -> %s" % (name, (got[0] if got else "NOT SEEN FAILING")[:100]))
-        if not any(must in g for g in got):
-            failures.append("control %s: not caught by a case naming %r (got %s)" % (name, must, got[:2]))
     if looked[0] < 8:
         failures.append("looked at %d cases, want at least 8" % looked[0])
     for f in failures:

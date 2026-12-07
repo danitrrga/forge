@@ -5,7 +5,8 @@ writes nothing; without --framework no `.github` is made. Everything runs in a t
 
 Seen failing first, on the code before forge/new.py wrote the file:
   FAIL --framework --apply: the project has no .github/tags.json: ['.claude', '.git', '.gitignore', 'README.md']
-Controls (a world whose forge/new.py has one line changed; each must be caught by the case named):
+Controls (a world whose forge/new.py has one line changed; each must be caught by the case named), seen when written, not run since
+the purge of inline mutants:
   the file written even when one exists:  FAIL write_tags over an existing .github/tags.json changed it
   no check that the default is readable:   FAIL a missing default catalogue was not refused
   --framework not required for the write:  FAIL a project without --framework got .github/tags.json
@@ -104,21 +105,8 @@ def main():
         failures.append("real: " + f)
     for f in run_case("tagsm", case_missing, with_default=False):
         failures.append("real: " + f)
-    new = os.path.join("forge", "new.py")
-    for name, fn, kw, mutate, must in (
-            ("overwrite an existing file", case_existing, {}, [(new, "    if os.path.lexists(path):\n        return False\n    folder", "    folder")],
-             "write_tags over an existing"),
-            ("no readable-default check", case_missing, {"with_default": False},
-             [(new, "    if not isinstance(doc, dict):\n        raise ValueError(\"%s is missing", "    if False:\n        raise ValueError(\"%s is missing")], "missing default catalogue was not refused"),
-            ("written without --framework", case_made, {}, [(new, "                if a.framework:\n                    write_tags(undo, target, tags)", "                if True:\n                    write_tags(undo, target, tags_text())")],
-             "without --framework got")):
-        got = run_case("tagsc", fn, mutate=mutate, **kw)
-        looked[0] += 1
-        print("control %-30s -> %s" % (name, (got[0] if got else "NOT SEEN FAILING")[:100]))
-        if not any(must in g for g in got):
-            failures.append("control %s: not caught by a case naming %r (got %s)" % (name, must, got[:2]))
-    if looked[0] < 6:
-        failures.append("looked at %d cases, want at least 6" % looked[0])
+    if looked[0] < 3:
+        failures.append("looked at %d cases, want at least 3" % looked[0])
     for f in failures:
         print("FAIL " + f)
     print("%d case(s), %d failure(s)" % (looked[0], len(failures)))

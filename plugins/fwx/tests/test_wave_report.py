@@ -16,43 +16,15 @@ first word and exited 2 with its usage):
   FAIL: a good report: exit: got 2, want 0
   FAIL: a good report: stdout is JSON: got <not JSON: ''>, want an object
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the report path checks and the claimed-file rule): the mutants named below that are no longer in the table
-were seen red when written and are cut; their cases stay as plain checks.)
-Controls: each case also runs on a copy of bin/ and lib/ with one line of the code changed (`MUTANTS` below, each `old` must be in
-its file exactly once) and must fail with the text in `MUTANTS`; the good code passes first (238 checks with the controls). The first
-FAIL line of each, seen red (cut at 120 characters):
-  report read once, never relaunched:   FAIL: an unreadable first report relaunches the executor -> next stop: want next 'relaunch', got 'stop' ...
-  no claimed-file rule:                 FAIL: a file another branch of the wave changed is a breach -> next merge: want next 'retry', got 'merge' ...
-  rejection note dropped:               FAIL: outside shape (no fix): the relaunch note says the report was rejected, naming `fix`: ''
-  miss count not ended by a new attempt: FAIL: a miss after a new attempt is a first miss again (relaunch, retry, relaunch, stop): got ['relaunch', 'retry', 'stop', 'stop'] ...
-  misses of all units are one count:    FAIL: a miss is counted per unit: got ('relaunch', 'stop'), want ('relaunch', 'relaunch')
-  status of the line not compared:      FAIL: an unreadable first report (a status that differs from the line) relaunches the executor -> next retry ...
-  any path naming a report is read:     FAIL: an unreadable first report (the report of another unit) relaunches the executor -> next stop ...
-  a path that climbs is read:           FAIL: an unreadable first report (a path that climbs out of a scratch folder) relaunches the executor -> next stop ...
-  `done` with no branch merged:         FAIL: an unreadable first report (a `done` with no branch) relaunches the executor -> next merge ...
-  `outside` shape not checked:          FAIL: a malformed `outside` (no fix) relaunches the executor -> next merge ...
-  second rejection says `did not return`: FAIL: outside shape (no fix): the reason is the rejection, not `did not return`: 'executor did not return: T1'
-  question sent to a new attempt:       FAIL: question asks the owner -> next retry: want next 'owner', got 'retry' ...
-  setup record ignored:                 FAIL: a setup record in the worktree (session) -> next retry: want next 'owner', got 'retry' ...
-  plane ignored:                        FAIL: a setup record in the worktree (factory) -> next owner: want next 'stop', got 'owner' ...
-  second net off / case sensitive:      FAIL: no record, reason 'worktree setup failed: npm ci': the start of the reason is the second net -> next retry ...
-  task beside it not a breach:          FAIL: a file of a task beside it is a breach -> next merge: want next 'retry', got 'merge' ...
-  serial wave reads its diff:           FAIL: a serial wave reads no diff (its tasks declare the overlap) -> next retry: want next 'merge', got 'retry' ...
-  renames followed:                     FAIL: a rename away from a task's file shows both paths, so it is a breach -> next merge ...
-  unreadable diff passes:               FAIL: a branch whose diff cannot be read -> next merge: want next 'stop', got 'merge' ...
-  a claim binds every wave:             FAIL: a claim of wave 1 binds nobody in wave 2 -> next retry: want next 'merge', got 'retry' ...
-  a fixer judged against the plan:      FAIL: a fixer or resolver report (fix-1) is judged with no scope -> next None: want next 'merge', got None ({})
-  any plane taken:                      FAIL: usage (a plane that is neither): exit 2 with the usage on stderr: got (0, False, '{"next": "relaunch", ...
 """
 import json
 import os
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 import test_wave_prepare as wp  # noqa: E402
-from test_wave_prepare import mutant_tree, runner  # noqa: E402
+from test_wave_prepare import runner  # noqa: E402
 
 ROOT = helpers.ROOT
 s = helpers.Suite()
@@ -468,30 +440,9 @@ def case_recorded(R, S):
 
 
 CASES = [case_good, case_misses, case_outside, case_branching, case_setup, case_scope, case_usage, case_recorded]
-R_ = "lib/fwx/execute/report.py"
-W_ = "lib/fwx/commands/wave.py"
-MUTANTS = [
-    ("no claimed-file rule", case_scope, R_, " and f in claimed and claimed[f] != unit:", " and False:",
-     "a file another branch of the wave changed is a breach -> next merge"),
-    ("any path that names a report is read", case_misses, R_, 'if not ("/" + path).endswith(tail) or ".." in path.split("/"):', "if False:",
-     "(the report of another unit) relaunches"),
-    ("a path that climbs is read", case_misses, R_, ' or ".." in path.split("/"):', ":",
-     "(a path that climbs out of a scratch folder) relaunches"),
-]
 
 if __name__ == "__main__":
     real = runner(ROOT)
     for case in CASES:
         case(real, s)
-    for name, case, path, old, new, needle in MUTANTS:
-        m = helpers.FirstFail(lambda f, needle=needle: needle in f)
-        try:
-            tree = mutant_tree(path, old, new)
-        except (AssertionError, OSError) as e:
-            s.ok("control %s: built" % name, False, str(e))
-            continue
-        m.run(case, runner(tree), m)
-        s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
-        s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails),
-             "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     s.done()

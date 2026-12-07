@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The project is an argument, not a flag: `forge sync [NAME | --all] [--apply]` and `forge uninstall [NAME |
 --integration N] [--apply]`, like `doctor`, `metrics` and `log`. `--project NAME` is cut, not aliased: the parser exits 2 with
-`unrecognized arguments` (no hand-written refusal line: that shim is gone), the same way the removed commands of
-tests/test_command_grammar.py fail with `invalid choice`, and runs nothing. `forge sync NAME` with a name no project has
+`unrecognized arguments` (no hand-written refusal line: that shim is gone), the same way a removed command fails
+with `invalid choice`, and runs nothing. `forge sync NAME` with a name no project has
 refuses (exit 1, the known names) and runs no generator: a misspelled name must never fall through to "everything".
 `cmd_sync` still hands `--project NAME` to the generators of scripts/sync/ (they are machine scripts, not commands).
 

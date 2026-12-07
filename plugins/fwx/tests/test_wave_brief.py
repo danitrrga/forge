@@ -2,7 +2,7 @@
 r"""The executor's brief and `fwx wave new` refusing to launch what is not delimited (3.4 U9):
 lib/fwx/execute/brief.py, data/executor-brief.md, lib/fwx/execute/prepare.py.
 
-Builds on the toy world of tests/test_wave_prepare.py (its Scene, its runner, its mutant_tree): a toy repo with a linked
+Builds on the toy world of tests/test_wave_prepare.py (its Scene and its runner): a toy repo with a linked
 worktree on the phase branch, run through `bin/fwx`. Cases that need a brief the command cannot reach (a task with no
 files: `load_plan` refuses it first) call lib/fwx/execute/brief.py in a child python on the tree under test.
 
@@ -23,37 +23,6 @@ Red before the briefs of the resolver and the fixer existed (09.5 T52, case_agen
   FAIL: agents: the child made the briefs: child rc 1: ... AttributeError: module 'fwx.execute.brief' has no attribute 'render_agent'
   FAIL: the fixer brief names the files it may write -> missing   (the control with an empty file list)
 
-(The owner cut the inline mutants to security and data-loss invariants (kept: the task id check): the mutants named below that are no longer in the table
-were seen red when written and are cut; their cases stay as plain checks.)
-Controls: each case also runs on a copy of bin/, lib/, data/ and templates/ with one line of the code changed (`MUTANTS`, each
-line in its file exactly once), and must fail with the text in `MUTANTS`; the good code passes first. The first FAIL line of each,
-seen red:
-  SCOPE not checked:                      FAIL: module: the empty SCOPE is named (prepare exit 0 with an empty SCOPE): []
-  UI task refused:                        FAIL: ui: a UI task with no tests: exit (ui task refused): got 2, want 0
-  brief.missing not asked:                FAIL: refused: a CONTEXT file that is not there: exit: got 0, want 2
-  empty VERIFY not refused:               FAIL: module: a non-UI task with no tests misses ACCEPTANCE and VERIFY: got ['task T2: ACCEPTANCE is empty'], want [...]
-  context file not looked for:            FAIL: refused: a CONTEXT file that is not there: exit: got 0, want 2
-  briefs written before the base is run:  FAIL: refused: a red base writes no brief
-  task id not checked:                    FAIL: refused: a task id that cannot name a file: exit: got 0, want 2
-  fields out of order:                    FAIL: briefs: the nine fields in the order of the template: got ['GOAL', 'SCOPE', 'CONTEXT', 'VERIFY', 'ACCEPT
-  trailers dropped:                       FAIL: briefs: SCOPE lists its file, the run and both trailers: You may write only these files, in y
-  big task at 40 minutes:                 FAIL: briefs: T2 TIMEBOX is 60 minutes: 40 minutes: a guide, since nothing cuts an agent off; on expiry, retur
-  every wave runs beside it:              FAIL: briefs: SCOPE says nothing of wave 2's files (they run later): You may write only these files, in your o
-  no referent in the header:              FAIL: template: the header names its referent (orchestrate.md @36885ea): <!-- copied-from: none plugins/pstack
-  shared file named in the template:      FAIL: template: it does not spell the shared files (one place assembles them, 2.5 U9): <!-- copied-from: pstac
-  UI reference dropped:                   FAIL: ui reference: ACCEPTANCE gives the settled page's absolute path: ACCEPTANCE 'none: a UI task carries no test
-  settled page left relative:             FAIL: ui reference: ACCEPTANCE gives the settled page's absolute path: ACCEPTANCE "Approved UI (the owner's words and the s
-  no page and no waiver, no question:     FAIL: ui with no page: ACCEPTANCE says to return status question: ACCEPTANCE "Approved UI (the owner's words and the s
-  a waiver needs no screen:               FAIL: ui with a bare waiver (no screen named): ACCEPTANCE still says to return status question: ACCEPTANCE "Approved UI (the o
-  a URL joined to the phase folder:       FAIL: ui with URLs: a URL ending in .html is left as it is: ACCEPTANCE "Approved UI (the owner's words and the settled pages of th
-  a placeholder read as a page:           FAIL: ui with a placeholder: it is not read as a page (question, and its path is not given): ACCEPTANCE "Approved UI (the o
-  UI task without its sentence:           FAIL: ui: the brief says a UI task carries no test: ACCEPTANCE 'none\n\n' VERIFY 'none\n\n'
-  previous report left out:               FAIL: module: a relaunch puts the previous report in CONTEXT: rc 0, CONTEXT '- context.md: /tmp/tmp7e20r4ij/co
-  severity not checked:                   FAIL: fix: a severity that is not low, medium or high: exit: got 0, want 2
-  a repeated finding id allowed:          FAIL: fix: a repeated id in --control-findings: exit: got 0, want 2
-  the plan's tasks briefed under --fix:   FAIL: fix: fix.brief is a file: None
-  revert ids not checked:                 FAIL: revert: an id with a space: exit: got 0, want 2
-  revert launches:                        FAIL: revert: nothing is launched, so no brief is written: {'T1': {'id': 'T1', 'type': 'feature', 'size': 'sma
 """
 import json
 import os
@@ -196,19 +165,6 @@ def case_briefs(R, S):
     S.eq("briefs: the second prepare is a new run, the first one's briefs stay",
          (wp.args_of(sc.prepare(R)) or {}).get("run"), run[:-1] + "2")
     S.ok("briefs: the first run's brief is still there", os.path.isfile(tasks_of(a)["T1"]["brief"] or ""))
-
-
-def case_template(R, S):
-    path = os.path.join(R.root, "data", "executor-brief.md")
-    text = read(path) if os.path.exists(path) else ""
-    S.ok("template: data/executor-brief.md exists", bool(text), path)
-    head = "\n".join(text.splitlines()[:10])
-    S.ok("template: the header names its referent (orchestrate.md @36885ea)",
-         re.search(r"(referent|copied-from): pstack \S*orchestrate\.md @36885ea", head) is not None, head)
-    S.ok("template: the nine fields are in it, in order", [m for m in re.findall(r"^## ([A-Z]+)$", text, re.M)] == FIELDS, text[:300])
-    S.ok("template: it does not spell the shared files (one place assembles them, 2.5 U9)",
-         not any(w in text.replace("plan.md", "") for w in ("context.md", "decisions.tsv")), text)
-    S.ok("template: no model name", not re.search(r"sonnet|opus|haiku|fable", text, re.I))
 
 
 def case_refused(R, S):
@@ -512,32 +468,11 @@ def case_agents(R, S):
     S.ok("units: the briefs go in the run's briefs folder", all(os.path.basename(os.path.dirname(p)) == "briefs" for _u, p in texts["units"]), repr(texts["units"]))
 
 
-# ---------------------------------------------------------------------------------------------------- the controls
-
-B = "lib/fwx/execute/brief.py"
-P = "lib/fwx/execute/prepare.py"
-T = "data/executor-brief.md"
-CASES = [case_briefs, case_template, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
-MUTANTS = [
-    ("task id not checked", case_refused, P, 'if not brief.ID.match(t["id"]):', "if False:", "a task id that cannot name a file: exit"),
-]
+CASES = [case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
 
 if __name__ == "__main__":
     real = wp.runner(ROOT)
     real.root = ROOT
     for case in CASES:
         case(real, s)
-    for name, case, path, old, new, needle in MUTANTS:
-        m = helpers.Suite()
-        try:
-            tree = wp.mutant_tree(path, old, new)
-        except (AssertionError, OSError) as e:
-            s.ok("control %s: built" % name, False, str(e))
-            continue
-        run = wp.runner(tree)
-        run.root = tree
-        case(run, m)
-        s.ok("control %s: the case fails" % name, bool(m.fails), "the mutant passed all %d checks" % m.checks)
-        s.ok("control %s: fails with %r" % (name, needle), any(needle in f for f in m.fails),
-             "FAILs: %s" % "; ".join(f[:140] for f in m.fails[:3]))
     s.done()

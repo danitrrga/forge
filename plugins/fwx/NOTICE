@@ -1,6 +1,5 @@
 Sources of text and code copied or ported into this repo. Each source is one entry (a block with no blank line inside); a file
-that carries a `copied-from: <source> <path> @<commit>` header needs the source and that commit in the same entry, and
-tests/test_notice.py fails when it does not. Sources a file only read for its shape carry a `referent:` header instead; those that
+that carries a `copied-from: <source> <path> @<commit>` header needs the source and that commit in the same entry. Sources a file only read for its shape carry a `referent:` header instead; those that
 also lent text are named below.
 
 marshal-factory, https://github.com/ski043/marshal-factory, commit 999ad209598517a4c826073b5a0edc2a4097a4fa,
@@ -26,7 +25,6 @@ forge, the engine that installs this plugin, commits 2c95776, 59597b2 and 582258
 repository under Apache-2.0 since the import).
   tests/helpers.py                                              from tests/sandbox.py @2c95776
   lib/fwx/config.py (main_checkout)                             from forge/publish.py @59597b2
-  tests/test_readme.py                                          from tests/test_readme.py @582258b
   The repository's own .github/ (ci.yml, checks.yml, zizmor.yml, dependabot.yml, PULL_REQUEST_TEMPLATE.md, ISSUE_TEMPLATE/ticket.yml, from
   repo-kit/files/ @582258b) did not come with the import: forge's .github/ is that same kit and runs fwx's tests as the `fwx` job of checks.yml.
 

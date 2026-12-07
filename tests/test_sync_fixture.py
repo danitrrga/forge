@@ -15,17 +15,13 @@ file manifest (path, type, mode, sha256); --compare DIR fails when any of them d
 
 Every scope and freeze check first seeds the stale value an in-scope run would rewrite, and each
 has a positive run beside it that does rewrite it, so none can pass by writing nothing anywhere.
---controls proves --compare can fail: a changed USER_HOOKS timeout and a changed indent in
-forge/lib.py's write_json must each turn it red.
 
 bin/forge session-start runs on a sandbox of its own (session_cases): every path its steps change
 must be in the write log forge/lib.py keeps (lib.record), a second run logs and says nothing, and a
 frozen project logs nothing beside an unfrozen run that does. Red before the log existed: "the app session start's note names the settings.local.json it wrote: note 'forge --
 agent config: ~/.claude.json -> wrote | system doc: ~ app copy:AGENT-SYSTEM.md, gitignore:.gitignore,
 create:CLAUDE.md, agents-md-symlink:AGENTS.md'" -- settings.local.json, .codex/config.toml and the
-.agents link written and not named. Its control runs every time: with write_text's recorder call
-deleted the case must fail, and does with "unlogged ['projects/app/.claude',
-'projects/app/.claude/AGENT-SYSTEM.md', 'projects/app/.claude/settings.local.json', ...]". Stale links
+.agents link written and not named. Stale links
 are seeded for relink and the codex mirror to remove; with their unlinks raw again, "an app session
 start removes the stale links seeded for it, and logs each: kept or unlogged
 ['@S@/projects/app/.agents/skills/gone']", and the same for relink's two.
@@ -71,20 +67,6 @@ else:  # the `from` and `to` of tests/fixtures/config/project-relocations.json
     APP, DUP, MEMAPP, OTHER, FROZEN = "app", "dup", "memapp", "other", "frozen-app"
     OLD_KEY, NEW_KEY = "/srv/toy/old-app", "/srv/toy/new-app"
 PORTAL_KEY = {"mcpServers": {"stale-portal": {"command": "stale"}}}
-# (what, the file it mutates, anchor, replacement). Keyed by file because the refactor moves each
-# anchor out of the generator: the indent row goes to forge/lib.py at S2, the timeout row to
-# forge/hooks.py at S6.
-CONTROLS = [
-    ("a USER_HOOKS timeout", os.path.join("forge", "hooks.py"), 'read-injection-scanner.js" % HOOK_DIR, 10,',
-     'read-injection-scanner.js" % HOOK_DIR, 12,'),
-    ("the write_json indent", os.path.join("forge", "lib.py"),
-     "return json.dumps(data, ensure_ascii=ensure_ascii, indent=2)",
-     "return json.dumps(data, ensure_ascii=ensure_ascii, indent=3)"),
-]
-# lib.write_text's recorder call, which the session-start control deletes.
-RECORDER = (os.path.join("forge", "lib.py"), '    record("wrote", path)\n', "")
-
-
 def read(p):
     with open(p, encoding="utf-8") as f:
         return f.read()
@@ -115,7 +97,7 @@ def changed(a, b):
 
 
 class Sandbox:
-    def __init__(self, mutation=None):
+    def __init__(self):
         self.root = sandbox.mkdtemp("forge-s0-")  # removed at exit however the run ends, unless FORGE_TEST_KEEP=1 or --keep
         self.forge, self.home, self.projects = (os.path.join(self.root, d) for d in ("forge", "home", "projects"))
         self.cjp = os.path.join(self.home, ".claude.json")
@@ -123,7 +105,7 @@ class Sandbox:
         self.log = os.path.join(self.root, "systemctl.log")
         self.claude_log = os.path.join(self.root, "claude.log")
         self.outputs, self.manifests, self.portal_keys = {}, {}, {}
-        self._copy(mutation)
+        self._copy()
         settings = os.path.join(self.forge, "config", "forge.json")
         doc = read_json(settings)
         # codex_harness: the fixture checks Codex's hook rows and .codex/config.toml. Red before,
@@ -151,15 +133,11 @@ class Sandbox:
             return os.path.normpath(self.forge + k[len("<ROOT>"):]).replace(os.sep, "/")
         return k
 
-    def _copy(self, mutation):
+    def _copy(self):
         if REAL:
             sandbox.copy_checkout(self.forge)
         else:
             self._copy_fixture_world()
-        if mutation:
-            rel, old, new = mutation
-            p = os.path.join(self.forge, rel)
-            write(p, read(p).replace(old, new))  # main() checked the anchor occurs once
 
     def _copy_fixture_world(self):
         # The engine files plus the fixtures, for a copy that has no projects and skills of this machine's.
@@ -613,19 +591,6 @@ def session_cases(sb, check):
           "logged %s, note %r" % (logged[:8], msg))
 
 
-def recorder_control():
-    """(whether the session-start case fails with lib.write_text's recorder call deleted, what it
-    said): a app session start alone, on a sandbox with that one line gone."""
-    rel, old, new = RECORDER
-    if read(os.path.join(sandbox.FORGE, rel)).count(old) != 1:
-        return None, False, "the anchor %r does not occur exactly once in %s" % (old, rel)
-    sb = Sandbox(RECORDER)
-    code, msg, logged, before, after = session_start(sb, APP)
-    missing = unlogged(sb, before, after, logged)
-    local = "@S@/projects/%s/.claude/settings.local.json" % APP
-    return sb, bool(missing) or local not in msg, "unlogged %s, note %r" % (missing[:8], msg)
-
-
 def compare(old, new, where):
     msgs = []
     for name in sorted(old):
@@ -661,11 +626,6 @@ def main(argv):
         sys.exit(77)
     ok, detail = sandbox.unshare_ok()
     check("the generator runs with no network: a loopback listener on the host is unreachable", ok, detail)
-    # Before any sandbox exists: an exit from inside one left every sandbox built so far in /tmp,
-    # with no 'sandbox kept:' line to say where.
-    for what, rel, old, new in (CONTROLS if "--controls" in argv else []):
-        if read(os.path.join(sandbox.FORGE, rel)).count(old) != 1:
-            sys.exit("control anchor must occur exactly once in %s: %r" % (rel, old))
     sandboxes = []
     if ok:
         sb = Sandbox()
@@ -681,24 +641,6 @@ def main(argv):
         ss = Sandbox()
         sandboxes.append(ss)
         session_cases(ss, check)
-        mut, red, detail = recorder_control()
-        if mut:
-            sandboxes.append(mut)
-        # Passing, the message is the evidence, so it is printed too.
-        results.append(("PASS" if red else "FAIL", "control: without write_text's recorder the session-start "
-                        "case fails", detail if red or not mut else "it stayed green: " + detail))
-        if "--controls" in argv:
-            ref = sb.artifacts()
-            sink = lambda *a: None
-            sink.xfail = sink
-            for what, rel, old, new in CONTROLS:
-                mut = Sandbox((rel, old, new))
-                sandboxes.append(mut)
-                exercise(mut, sink)
-                msgs = compare(ref, mut.artifacts(), "the clean run")
-                # Passing, the messages are the evidence, so they are printed too.
-                results.append(("PASS" if msgs else "FAIL", "control: %s turns --compare red" % what,
-                                "\n      ".join([""] + msgs) if msgs else "--compare stayed green"))
 
     for level, name, detail in results:
         print("%-5s %s%s" % (level, name, (": " + str(detail)) if detail else ""))

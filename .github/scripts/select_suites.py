@@ -2,7 +2,7 @@
 """Which of the two long suites of .github/workflows/checks.yml a pull request needs, from the paths it changes.
 
 `fwx` (`forge test fwx`, about 8 minutes) and `suite` (`forge test`, about 12) are most of a CI run. Each runs only when a
-changed path can change what it checks. `engine` (lint, the fresh install and the tests that read the documentation) and
+changed path can change what it checks. `engine` (lint and the fresh install) and
 every job of ci.yml run always. Four rules keep a skipped suite from hiding a break:
 
 1. Only a pull request is ever narrowed: a push to the default branch, a manual run or any other event selects both suites.
@@ -14,21 +14,16 @@ every job of ci.yml run always. Four rules keep a skipped suite from hiding a br
 Usage (what the `changes` job runs):
     select_suites.py --event E --base SHA --head SHA [--github-output FILE]
 It prints one line per changed path, then `fwx=true|false` and `suite=true|false`, and appends the last two to FILE (GITHUB_OUTPUT).
-`--paths-from-stdin` takes the paths from stdin instead of git (tests/test_select_suites.py drives it that way).
+`--paths-from-stdin` takes the paths from stdin instead of git.
 """
 import argparse
 import fnmatch
 import subprocess
 import sys
 
-# SKIP: files no test reads for their content except the ones DOC_READERS runs, and that run no code. Checked by
-# grepping every tests/, hooks/ and scripts/ file for each name, and by running both suites with the copy of the tree
-# the suite is allowed to see (see the PR body).
+# SKIP: files no test reads for their content, and that run no code. Checked by grepping every tests/, hooks/ and scripts/ file
+# for each name.
 SKIP = ("README.md", "AGENTS.md", "docs/assets/*")
-
-# The tests that read those documents (README.md and AGENTS.md by content, every tracked file for an old registry name).
-# checks.yml runs them in the job that always runs; tests/test_select_suites.py checks the two lists agree.
-DOC_READERS = ("tests/test_readme.py", "tests/test_registry_names.py", "tests/test_measure_login.py")
 
 # ROWS: (pattern, fwx, suite, why). First match wins; `*` crosses `/` (fnmatch).
 # What the fwx suite reads outside plugins/fwx: nothing but the runner (a copy of plugins/fwx alone passes every file):
@@ -47,10 +42,8 @@ ROWS = (
     ("forge/sysutil.py", True, True, "read by the fwx suite"),
     ("forge/publish.py", True, True, "read by the fwx suite"),
     ("publish/engine.gitignore", True, True, "read by the fwx suite"),
-    # The engine suite reads docs/ of the plugin: README.md shows plugins/fwx/docs/workflow-tree.svg, which tests/test_publish.py pins by
-    # hash and tests/test_readme.py looks for (a copy of the tree without plugins/fwx fails exactly those two, measured). Every other test
-    # builds a toy plugin (tests/test_test_group.py), except the three folders below.
-    ("plugins/fwx/docs/*", True, True, "an image of the README, pinned by the engine suite"),
+    # README.md shows plugins/fwx/docs/workflow-tree.svg; no suite reads it now (kept as an over-selecting row).
+    ("plugins/fwx/docs/*", True, True, "an image of the README"),
     # The engine suite runs the plugin's code and reads its data: tests/test_review_gate.py and tests/test_tags_catalogue.py import fwx.core,
     # tests/test_framework_tags_row.py runs the real bin/fwx (so every module of lib/ it loads), tests/test_new*.py copy data/tags.default.json.
     ("plugins/fwx/lib/*", True, True, "the plugin's code, run or imported by engine tests"),

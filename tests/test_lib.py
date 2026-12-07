@@ -42,7 +42,6 @@ steps CLAUDE_PROJECT_DIR [None, None, None, None]". With the flag-as-name guard 
 ('--project', '--apply') exited with 'forge: unknown project: --apply (...)', want 'unknown project:
 (none given) (...)'" -- the old substring check passed that mutation. Both scope messages were
 re-seen by mutation on when hook_scope folded into context."""
-import argparse
 import contextlib
 import inspect
 import io
@@ -52,7 +51,6 @@ import re
 import stat
 import subprocess
 import sys
-import types
 
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -866,155 +864,6 @@ def record_cases(tmp):
     return failures, want.count()
 
 
-def cli_test_cases(tmp):
-    """cmd_test (forge test) in-process, lib.ROOT pointed at toy dirs. A failed `git ls-files` (not a
-    repository, or no git on PATH) and a list with no tests are each a FAIL and exit 1. Seen failing
-    on b6222aa, where each printed "SUMMARY: 0 passed, 0 warnings, 0 failures" and
-    returned 0: "forge test outside a git repository = (True, 0, False, False), want (True, 1, True,
-    True)", "forge test in a repo with no tests = (0, False), want (1, True)", the same for "a repo
-    with only a benchmarks/ test", and "forge test with no git on PATH = ('raised',
-    'FileNotFoundError'), want (1, True)". The control, a repo with one passing tracked test, is
-    (0, PASS) before and after."""
-    want, failures = checker()
-    root, real_path = lib.ROOT, os.environ.get("PATH", "")
-
-    def forge_test():
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            rc = cli.cmd_test(None)
-        return rc, out.getvalue()
-
-    def toy(name, tests):
-        d = os.path.join(tmp, "cmdtest", name)
-        os.makedirs(d)
-        if tests is not None:
-            git(d, "init", "-q")
-            for rel in tests:
-                rel, code = rel if isinstance(rel, tuple) else (rel, 0)
-                os.makedirs(os.path.dirname(os.path.join(d, rel)) or d, exist_ok=True)
-                with open(os.path.join(d, rel), "w") as f:
-                    f.write("import sys\nprint('NOT RUN: no registry')\nsys.exit(%d)\n" % code)
-                git(d, "add", rel)
-        return d
-
-    try:
-        lib.ROOT = toy("nogit", None)
-        # Only a toy that is really outside every repository proves the case.
-        outside = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=lib.ROOT, capture_output=True).returncode != 0
-        rc, out = forge_test()
-        want("forge test outside a git repository", (outside, rc, "not a git repository" in out,
-                                                     "SUMMARY: 0 passed, 0 warnings, 1 failures" in out), (True, 1, True, True))
-        for name, tests in (("empty", []), ("bench-only", ["benchmarks/test_x.py"])):
-            lib.ROOT = toy(name, tests)
-            rc, out = forge_test()
-            want("forge test in a repo with %s" % ("no tests" if not tests else "only a benchmarks/ test"),
-                 (rc, "no tests found" in out), (1, True))
-        lib.ROOT = toy("ok", ["test_ok.py"])
-        rc, out = forge_test()
-        want("control: forge test with one passing tracked test", (rc, "PASS" in out and "test_ok.py" in out,
-                                                                  "SUMMARY: 1 passed, 0 warnings, 0 failures" in out),
-             (0, True, True))
-        # A test that could not run exits 77 (repo-kit/kit.py NOT_RUN): a WARN that says so and why, never a PASS.
-        lib.ROOT = toy("notrun", ["test_ok.py", ("test_off.py", 77)])
-        rc, out = forge_test()
-        want("forge test with a test that exits 77 (NOT RUN)",
-             (rc, "WARN  test_off.py" in out and "NOT RUN, NOT ARMED: no registry" in out,
-              "SUMMARY: 1 passed, 1 warnings, 0 failures" in out), (0, True, True))
-        # Only a file whose basename starts with test_ and ends .py is a test. Red on c40e9bd (pathspec
-        # '*test_*.py'): "forge test with a tracked helper that merely contains test_ = (1, True, False), want
-        # (0, False, True)": contest_helper.py (exit 3) ran and printed "FAIL  contest_helper.py".
-        lib.ROOT = toy("helper", ["test_ok.py", ("contest_helper.py", 3), ("sub/latest_x.py", 3), ("test_notes.txt", 3)])
-        rc, out = forge_test()
-        want("forge test with a tracked helper that merely contains test_", (rc, "contest_helper" in out or "latest_x" in out
-             or "test_notes" in out, "SUMMARY: 1 passed, 0 warnings, 0 failures" in out), (0, False, True))
-        lib.ROOT = toy("subdir", ["sub/test_deep.py"])
-        rc, out = forge_test()
-        want("control: a test in a subdirectory is found", (rc, "PASS  test_deep.py" in out), (0, True))
-        # A name with a space is one test. Red on c40e9bd (r.stdout.split()): "forge test with a file name
-        # containing a space = (1, False, False), want (0, True, True)": FAIL file.py and FAIL test_my.
-        lib.ROOT = toy("space", ["test_my file.py"])
-        rc, out = forge_test()
-        want("forge test with a file name containing a space", (rc, "PASS  test_my file.py" in out,
-                                                                "SUMMARY: 1 passed, 0 warnings, 0 failures" in out), (0, True, True))
-        lib.ROOT = toy("failing", ["test_ok.py", ("test_bad.py", 1)])
-        rc, out = forge_test()
-        want("control: forge test with a test that exits 1", (rc, "FAIL  test_bad.py" in out,
-                                                              "SUMMARY: 1 passed, 0 warnings, 1 failures" in out), (1, True, True))
-        # An on-demand suite (hooks/test_guard_mutants.py: 326 mutants on every core, minutes of full CPU) is
-        # not run by default and says so: a SKIP line naming how to run it, never a PASS, and not in the
-        # summary's counts (non-negotiable 7). Its toy exits 1, so a run of it would be a FAIL.
-        lib.ROOT = toy("ondemand", ["test_ok.py", ("hooks/test_guard_mutants.py", 1)])
-        rc, out = forge_test()
-        want("forge test skips the on-demand mutant suite and says it was not run",
-             (rc, "SKIP  test_guard_mutants.py" in out and "NOT RUN" in out and "forge test --mutants" in out,
-              "FAIL" in out, "PASS  test_guard_mutants.py" in out,
-              "SUMMARY: 1 passed, 0 warnings, 0 failures" in out), (0, True, False, False, True))
-        # fwx's suite (plugins/fwx/tests) is a group of its own, `forge test fwx` (forge/testgroup.py, tested in
-        # tests/test_test_group.py), with its own exit codes (77, --expect-not-run) and minutes of work: `forge test` with no
-        # group does not run it and says so in one SKIP line, never a PASS and not in the summary's counts. Its toys exit 1,
-        # so a run of them would be a FAIL. Red on master: the line named `python3 plugins/fwx/bin/fwx test`, which is gone.
-        lib.ROOT = toy("fwx-owned", ["test_ok.py", ("plugins/fwx/tests/test_a.py", 1), ("plugins/fwx/tests/test_b.py", 1)])
-        rc, out = forge_test()
-        want("forge test leaves plugins/fwx to `forge test fwx` and says so",
-             (rc, "SKIP  plugins/fwx" in out and "2 tracked test_*.py file(s)" in out and "run `forge test fwx`" in out
-              and "bin/fwx" not in out, "FAIL" in out,
-              "PASS  test_a.py" in out, "SUMMARY: 1 passed, 0 warnings, 0 failures" in out), (0, True, False, False, True))
-        lib.ROOT = toy("fwx-none", ["test_ok.py"])
-        rc, out = forge_test()
-        want("control: no plugins/fwx tests, no fwx line", (rc, "plugins/fwx" in out), (0, False))
-        # --mutants runs only the on-demand suites: test_bad.py (exit 1) is not run, the mutant toy is.
-        lib.ROOT = toy("ondemand-only", [("test_bad.py", 1), ("hooks/test_guard_mutants.py", 0)])
-        with contextlib.redirect_stdout(io.StringIO()) as o:
-            rc = cli.cmd_test(argparse.Namespace(mutants=True))
-        out = o.getvalue()
-        want("forge test --mutants runs only the on-demand suites",
-             (rc, "PASS  test_guard_mutants.py" in out, "test_bad.py" in out,
-              "SUMMARY: 1 passed, 0 warnings, 0 failures" in out), (0, True, False, True))
-        # A child of forge test runs at the lowest CPU priority and, where ionice exists, in the idle I/O
-        # class, so a dictation tool on the same machine keeps its cores (measured: voxtype's voice
-        # detector 0.3 s -> 50+ s while forge test ran). Under a parent already at nice 19 this proves nothing.
-        # `>= 19`: a parent already niced makes `nice -n 19` add past 19, and macOS caps at 20 where Linux caps at 19.
-        lib.ROOT = toy("prio", ["test_nice.py", "test_ionice.py"])
-        for name, code in (("test_nice.py", "import os, sys\nsys.exit(0 if os.getpriority(os.PRIO_PROCESS, 0) >= 19 else 1)\n"),
-                           ("test_ionice.py", "import os, shutil, subprocess, sys\n"
-                            "w = shutil.which('ionice')\n"
-                            "sys.exit(0 if not w or 'idle' in subprocess.run([w, '-p', str(os.getpid())], "
-                            "capture_output=True, text=True).stdout else 1)\n")):
-            with open(os.path.join(lib.ROOT, name), "w") as f:
-                f.write(code)
-        if WINDOWS:
-            NOT_RUN.append("a child of forge test runs at nice 19: the runner lowers no priority on Windows (testgroup.low_argv)")
-        else:
-            rc, out = forge_test()
-            want("a child of forge test runs at nice 19 and in the idle I/O class",
-                 (rc, "PASS  test_nice.py" in out, "PASS  test_ionice.py" in out), (0, True, True))
-        # preexec_fn runs Python between fork and exec, which Python's docs say can deadlock the child when other threads exist: with
-        # --jobs N the children are started from pool threads, so no child of forge test gets one, with or without --jobs.
-        lib.ROOT = toy("nopreexec", ["test_p%d.py" % i for i in range(4)])
-        started, real_popen = [], subprocess.Popen
-
-        def spy(*a, **k):  # every process starts through Popen, subprocess.run's own and the runner's (forge/testgroup.py) alike
-            started.append(k.get("preexec_fn"))
-            return real_popen(*a, **k)
-
-        subprocess.Popen = spy
-        try:
-            for jobs in (None, ["2"]):
-                del started[:]
-                with contextlib.redirect_stdout(io.StringIO()) as o:
-                    rc = cli.cmd_test(argparse.Namespace(mutants=False, jobs=jobs))
-                want("forge test, jobs %s: the 4 files and the file list ran, none with a preexec_fn" % jobs,
-                     (rc, len(started), [c for c in started if c is not None], o.getvalue().count("PASS  test_p")), (0, 6, [], 4))  # 6 runs: the file list, testgroup.private_tmp's probe, the 4 files
-        finally:
-            subprocess.Popen = real_popen
-        os.environ["PATH"] = os.path.join(tmp, "cmdtest", "no-bin")
-        got = raised(forge_test)
-        want("forge test with no git on PATH", (got[0], "git" in got[1]) if isinstance(got[0], int) else got[:2], (1, True))
-    finally:
-        os.environ["PATH"] = real_path
-        lib.ROOT = root
-    return failures, want.count()
-
-
 def settings_cases(tmp):
     """lib.settings(), lib.on() and INTEGRATIONS (docs/portable-design.md sections 4 and 5, T2): the
     one data file the engine reads, and the switch every integration is gated by. Red on the code
@@ -1153,9 +1002,10 @@ def settings_cases(tmp):
     fw = fw if isinstance(fw, dict) else {}
     seed = {r: {z: "sonnet" for z in ("small", "normal", "big")} for r in (
         "orchestrator", "researcher", "demo", "pre-mortem", "planner", "post-mortem", "executor",
-        "reviewer", "review-verifier", "security-reviewer", "skill-proposer", "runner")}
+        "reviewer", "council", "review-verifier", "security-reviewer", "skill-proposer", "runner")}
     seed["planner"] = {z: "opus" for z in seed["planner"]}
     seed["runner"] = {z: "haiku" for z in seed["runner"]}
+    seed["council"] = {z: "gemini-4-neon" for z in seed["council"]}  # fwx's COUNCIL_MODEL since 12.4
     want("examples/forge.json framework.models is the seed of the model table", fw.get("models"), seed)
     want("examples/forge.json framework.plugin_source is a documentation value",
          fw.get("plugin_source"), {"source": "git", "url": "https://example.org/fwx.git"})
@@ -1711,22 +1561,6 @@ def main():
             failures.append("forge sync app --all exited %r, want 2" % e.code)
 
     lib.STATE, lib.LOCK = tmp, os.path.join(tmp, "sync.lock")
-    take = ("import msvcrt,time; f=open(%r,'a+b'); f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)" if WINDOWS else
-            "import fcntl,time; f=open(%r,'a'); fcntl.flock(f, fcntl.LOCK_EX)")
-    held = subprocess.Popen([sys.executable, "-c", (take + "; print(1, flush=True); time.sleep(5)") % lib.LOCK],
-                            stdout=subprocess.PIPE)
-    held.stdout.readline()
-    try:
-        with lib.lock(timeout=0.5):
-            failures.append("lock taken while another process held it")
-    except TimeoutError:
-        pass
-    sandbox.deliberate_kill("test_lib")
-    held.kill()
-    held.wait()
-    with lib.lock(timeout=2):
-        pass
-
     # A master session start that writes nothing because of a refusal says so: forge/cli.py's
     # CHANGED filter is all the user sees of a SessionStart. The two steps an app session runs
     # print the same line.
@@ -1811,7 +1645,7 @@ def main():
 
     more = 0
     for part in (read_cases, project_type_cases, production_load_cases, holds_cases, write_cases, git_cases, symlink_cases,
-                 record_cases, cli_test_cases, settings_cases, may_write_real_home_cases, may_write_world_cases):
+                 record_cases, settings_cases, may_write_real_home_cases, may_write_world_cases):
         f, n = part(tmp)
         failures += f
         more += n

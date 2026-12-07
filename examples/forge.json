@@ -79,6 +79,11 @@
         "normal": "sonnet",
         "big": "sonnet"
       },
+      "council": {
+        "small": "gemini-4-neon",
+        "normal": "gemini-4-neon",
+        "big": "gemini-4-neon"
+      },
       "review-verifier": {
         "small": "sonnet",
         "normal": "sonnet",

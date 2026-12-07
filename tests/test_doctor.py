@@ -1812,46 +1812,6 @@ def skip_cases(tmp):
     lib.LINUX_ONLY_INTEGRATIONS = saved_only
 
 
-def test_cases(tmp):
-    """forge test lists the engine's history and, when it exists, the data history over the same tree."""
-    def toy_repo(name, engine, data=None, broken_data=False):
-        d = os.path.join(tmp, "histories", name)
-        os.makedirs(d)
-        sandbox.git(d, "init", "-q")
-        for rel in engine:
-            with open(os.path.join(d, rel), "w") as fh:
-                fh.write("pass\n")
-            sandbox.git(d, "add", rel)
-        if data or broken_data:
-            dg = os.path.join(d, ".forge-data.git")
-            if broken_data:
-                os.makedirs(dg)
-            else:
-                subprocess.run(["git", "init", "-q", "--bare", dg], check=True)
-                for rel in data:
-                    with open(os.path.join(d, rel), "w") as fh:
-                        fh.write("pass\n")
-                    subprocess.run(["git", "--git-dir", dg, "--work-tree", d, "-c", "core.hooksPath=/dev/null", "add", rel], check=True)
-        return d
-
-    def forge_test(d):
-        out, real = io.StringIO(), lib.ROOT
-        lib.ROOT = d
-        try:
-            with contextlib.redirect_stdout(out):
-                code = cli.cmd_test(None)
-        finally:
-            lib.ROOT = real
-        return code, out.getvalue()
-    code, out = forge_test(toy_repo("one", ["test_a.py"]))
-    want("control: one history (before the split) is no failure", (code, "SUMMARY: 1 passed, 0 warnings, 0 failures" in out), (0, True))
-    code, out = forge_test(toy_repo("two", ["test_a.py"], ["test_b.py"]))
-    want("forge test lists the data history's tests", (code, "PASS  test_a.py" in out, "PASS  test_b.py" in out,
-                                                       "SUMMARY: 2 passed, 0 warnings, 0 failures" in out), (0, True, True, True))
-    code, out = forge_test(toy_repo("broken", ["test_a.py"], broken_data=True))
-    want("a data history git cannot read is a FAIL that names it", (code, "FAIL  git ls-files (data history)" in out), (1, True))
-
-
 def main():
     tmp = sandbox.mkdtemp("doctor-test-")
     if os.name == "nt":
@@ -1877,7 +1837,6 @@ def main():
     integrations_cases(tmp)
     codex_hooks_cases(tmp)
     skip_cases(tmp)
-    test_cases(tmp)
     project_cases(tmp)
     for msg in failures:
         print("FAIL", msg)

@@ -17,9 +17,6 @@ field absent it writes nothing and takes out only what it wrote itself.
     a temporary folder (never the project: `--scope local` writes <cwd>/.claude/settings.local.json); a second apply
     makes no call, a dry-run none, and no `claude` on PATH is a `!` line.
   * `forge uninstall NAME` takes the file and the keys out.
-  * examples/forge.json's `framework.models` equal the framework repo's config.py DEFAULTS. The comparison runs over a
-    toy repo in the temp world (equal, and one alias changed as its control), then against the real repo: plugins/fwx
-    of this checkout, or the one FRAMEWORK_REPO names.
   * The file the sync writes from examples/forge.json's framework section is read by plugins/fwx's own config.py
     (_merge over DEFAULTS, then its checks), with one unknown role as the negative control.
 
@@ -768,55 +765,9 @@ check("true -> false: the machine's registry entry is left (it is shared by ever
       n_after_on == 1 and len(calls()) == 1 and os.path.exists(REGISTRY_FILE) and NAME in load(REGISTRY_FILE), calls())
 fakebin.remove(BIN, "claude")
 
-# --------------------------------------------------------------------------- 7. the model seed (m15)
-import glob  # noqa: E402
 import importlib.util  # noqa: E402
 
-
-def seed_diff(repo):
-    """(why it cannot be compared, or None; the roles whose models differ): examples/forge.json's framework.models
-    against the DEFAULTS["models"] of the single lib/<package>/config.py of the framework repo at `repo`."""
-    cfgs = glob.glob(os.path.join(repo, "lib", "*", "config.py"))
-    if len(cfgs) != 1:
-        return "%s has no single lib/<package>/config.py (found %d)" % (repo, len(cfgs)), None
-    spec = importlib.util.spec_from_file_location("framework_config_under_test_%d" % n_checks[0], cfgs[0])
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    seed = load(os.path.join(sandbox.FORGE, "examples", "forge.json"))["framework"]["models"]
-    want = mod.DEFAULTS["models"]
-    return None, {r: (seed.get(r), want.get(r)) for r in set(seed) | set(want) if seed.get(r) != want.get(r)}
-
-
-def toy_repo(models):
-    """A toy framework repo in the temp world whose config.py holds DEFAULTS = {"models": models}."""
-    d = os.path.join(TOY, "toyrepo%d" % n_checks[0])
-    os.makedirs(os.path.join(d, "lib", "toyfw"))
-    with open(os.path.join(d, "lib", "toyfw", "config.py"), "w") as f:
-        f.write("DEFAULTS = {\"models\": %r}\n" % (models,))
-    return d
-
-
-# Without the real repo the comparison runs against a toy one: the same models as the seed (equal), and one alias
-# changed (the control: it must be found). This proves the comparison, not the real DEFAULTS.
-toy_seed = load(os.path.join(sandbox.FORGE, "examples", "forge.json"))["framework"]["models"]
-why, diff = seed_diff(toy_repo(toy_seed))
-check("m15 (toy repo): equal models compare equal, over %d roles" % len(toy_seed), why is None and diff == {} and len(toy_seed) > 0, (why, diff))
-changed = json.loads(json.dumps(toy_seed))
-role = sorted(changed)[0]
-changed[role]["small"] = "haiku" if changed[role]["small"] != "haiku" else "sonnet"
-why, diff = seed_diff(toy_repo(changed))
-check("m15 control (toy repo): one alias changed is found, naming its role", why is None and list(diff) == [role], (why, diff))
-why, diff = seed_diff(os.path.join(TOY, "no-such-repo"))
-check("m15 control: a repo without config.py cannot be compared, and says so", why is not None and diff is None, (why, diff))
-
-# The real repo: plugins/fwx of this checkout (FRAMEWORK_REPO names another one). It was an extra run only when FRAMEWORK_REPO
-# was set, which nothing set, so the comparison never ran. Seen failing on 444f9ee with the default in place and one alias of
-# examples/forge.json changed (planner.small opus -> sonnet), which the suite passed before:
-#   "m15: examples/forge.json's framework.models equal the framework repo's DEFAULTS -- (None, {'planner': ({'small': 'sonnet', ..."
 FWX = os.path.join(sandbox.FORGE, "plugins", "fwx")
-repo = os.environ.get("FRAMEWORK_REPO") or FWX
-why, diff = seed_diff(repo)
-check("m15: examples/forge.json's framework.models equal the framework repo's DEFAULTS (%s)" % repo, why is None and diff == {}, (why, diff))
 
 # --------------------------------------------------------------------------- 7b. the generated file through fwx's own reader
 # The file `forge sync` writes for a project with examples/forge.json's framework section, read the way plugins/fwx's

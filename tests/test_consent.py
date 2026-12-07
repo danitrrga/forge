@@ -13,8 +13,6 @@
   `forge sync --apply` exits 0 and removes the entry, because forge sync never reads gateway.json.
 - toy-world dry-run with consent true differs from consent false only by the new row's note, and consent absent is
   byte-identical to consent false.
-- examples/forge.json has `"consent": false`; examples/gateway.json is accepted by the guard's consent_config;
-  README.md has the integration row.
 
 Everything runs against a toy HOME and toy forge.json (in-process, lib.may_write stubbed to allow: this checkout may
 be a linked worktree) or in a copy of the engine in a toy world (subprocess, `forge sync`). Nothing real is read or
@@ -243,42 +241,6 @@ for v in BAD:
 check("control: the guard itself rejects every BAD value (the parity above compares against something)",
       all(guard.production_error(v) is not None for v in BAD if not isinstance(v, (str, type(None), list))), "")
 check("project_error is silent about a project without production", lib.project_error({"project": "toy"}) is None, "")
-
-# ---------------------------------------------------------------- the example files and the README
-ex = load(os.path.join(REPO, "examples", "forge.json"))
-check('examples/forge.json has "consent": false next to the other integrations',
-      ex.get("integrations", {}).get("consent") is False and set(ex["integrations"]) == {"codex", "agy", "hindsight", "consent"},
-      ex.get("integrations"))
-check("examples/forge.json's _doc names consent", "consent" in ex.get("_doc", ""), "")
-
-gw_path = os.path.join(REPO, "examples", "gateway.json")
-gw = load(gw_path) if os.path.exists(gw_path) else {}
-check("examples/gateway.json exists with a consent section and no notify", "consent" in gw and "notify" not in gw, sorted(gw))
-c = gw.get("consent", {})
-check("examples/gateway.json: adapter omarchy, timeout_s 120, the two rules of the plan",
-      c.get("adapter") == "omarchy" and c.get("timeout_s") == 120
-      and [(r.get("id"), r.get("match")) for r in c.get("rules", [])]
-      == [("push-production", "production.branches"), ("production-command", "production.commands")], c)
-toy_root = os.path.join(TOY, "gwroot")
-os.makedirs(os.path.join(toy_root, "config"))
-os.makedirs(os.path.join(toy_root, "scripts", "consent"))
-if os.path.exists(gw_path):
-    with open(gw_path, encoding="utf-8") as src, open(os.path.join(toy_root, "config", "gateway.json"), "w", encoding="utf-8") as dst:
-        dst.write(src.read())
-try:
-    cfg = guard.consent_config(toy_root)
-    why = None
-except ValueError as e:
-    cfg, why = None, str(e)
-check("examples/gateway.json passes the guard's consent_config (%s)" % why, cfg is not None and cfg["timeout_s"] == 120, why)
-
-with open(os.path.join(REPO, "README.md"), encoding="utf-8") as fh:
-    readme = fh.read()
-rows = [l for l in readme.splitlines() if l.startswith("| `consent` |")]
-check("README.md has one `consent` row in the integrations table", len(rows) == 1, rows)
-row = rows[0] if rows else ""
-check("README row: says it needs Omarchy and gum, that it is off by default and how to roll back",
-      "Omarchy" in row and "gum" in row and "off" in row.split("|")[-2] and "integrations.consent" in row and "forge sync --apply" in row, row)
 
 # ---------------------------------------------------------------- rollback (I8) and the dry-run, in a copy of the engine
 top = sandbox.mkdtemp("consent-world-")

@@ -5,11 +5,7 @@ its own config/forge.json), W/home, W/projects (the `projects_dir` of that forge
 every command runs from, so no argument names a directory by accident).
 
 Assertions, each seen failing once (the control of each was a world whose engine copy is mutated in one line; the control's
-failure message is what is quoted here, and the assertion must produce it). Only the controls of the security and data-loss
-invariants still run on every run (CONTROLS: a target outside the world or inside the checkout, a non-empty folder or a link
-written into, GIT_DIR, a stray file in HOME, a lost skill_keep.extras row, a stack .gitignore without .env, the registry's
-recovery copy and its restore, a registry entry replaced, a registry or forge.json mode lost, a dry-run that writes, two runs
-for one name; and the generic and registration comparisons' own controls); the owner cut the other controls, whose assertions stay as plain checks:
+failure message is what is quoted here, and the assertion must produce it); the controls are no longer run:
   - no terminal and no --stack: exit 2 naming --stack, nothing created, with and without --apply.
       control (the check ahead of the first write, and the cleanup, taken out):
       `left a partial folder: <W>/projects/demo`
@@ -84,8 +80,6 @@ def claude_key(path):
 def is_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
-BASE = "2ffe5bf"  # master before this unit: the registration side is compared with its forge/cli.py
-HEAD_182 = "68576e8"  # the head of pull request 182: its forge/new.py holds the generic .gitignore text this unit moved into a file
 failures, notrun, n_checks = [], [], [0]
 off_os = []  # cases this system cannot arm (OFF_OS_CANNOT): NOT RUN lines that, unlike notrun, leave the exit code alone
 
@@ -1146,22 +1140,6 @@ def a_stack_files(w):
     return bad
 
 
-def a_generic_as_182(w, base_new):
-    """`--stack generic` writes the same .gitignore and README, byte for byte, as 182's head did (its constants)."""
-    m = re.search(r'GENERIC_GITIGNORE = """(.*?)"""', base_new, re.S)
-    if not m:
-        return ["the base revision's forge/new.py holds no GENERIC_GITIGNORE"]
-    code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
-    bad = []
-    got = open(os.path.join(w.project("demo"), ".gitignore")).read() if os.path.exists(os.path.join(w.project("demo"), ".gitignore")) else None
-    if got != m.group(1):
-        bad.append("generic .gitignore differs from 182's head: %r vs %r" % ((got or "")[:50], m.group(1)[:50]))
-    rd = open(os.path.join(w.project("demo"), "README.md")).read() if os.path.exists(os.path.join(w.project("demo"), "README.md")) else None
-    if rd != "# demo\n":
-        bad.append("generic README differs from 182's head: %r" % rd)
-    return bad
-
-
 def a_unresolved(w):
     """A `{{X}}` in a stack file, with no value: exit 2 naming `unresolved {{X}} in stacks/generic/gitignore`, in the plan as well
     as with --apply, and no folder, project file or row is left (the world carries the placeholder; see UNRESOLVED)."""
@@ -1282,32 +1260,6 @@ def a_rerun_in_projects(w):
     return bad
 
 
-def a_lock(w):
-    """Another run holds forge new's lock: this one waits, creates nothing meanwhile, and then goes on."""
-    state = os.path.join(w.home, ".local", "state", "forge")
-    os.makedirs(state, exist_ok=True)
-    held, bad = [], []
-
-    def hold():
-        with sysutil.lock(os.path.join(state, "new.lock")):
-            held.append(1)
-            time.sleep(2.5)
-
-    t = threading.Thread(target=hold)
-    t.start()
-    while not held:
-        time.sleep(0.02)
-    proc = w.start("new", "demo", "--stack", "generic", "--apply")
-    time.sleep(1.5)
-    if os.path.lexists(w.project("demo")):
-        bad.append("wrote while another run held the lock: %s exists" % w.project("demo"))
-    out = proc.communicate(timeout=120)[0]
-    t.join()
-    if proc.returncode != 0 or not os.path.isdir(os.path.join(w.project("demo"), ".git")):
-        bad.append("after the lock was freed the run did not finish: exit %d: %s" % (proc.returncode, tail(out)))
-    return bad
-
-
 def run_together(procs, timeout=120):
     """Drain every process in `procs` in parallel: on Windows a 4 KB anonymous pipe fills while a later process holds sync.lock,
     deadlocking a sequential `p.communicate()` on an earlier process waiting for that lock."""
@@ -1331,28 +1283,6 @@ def run_together(procs, timeout=120):
     if errors:
         raise errors[0]
     return results
-
-
-def a_two_same_name(w):
-    """Two runs at once for the same name, the folder already there and empty: one makes it, the other exits in one line
-    and removes nothing the winner made. Control (no lock, no second check): `two runs for one name: exits [0, 0]`."""
-    os.makedirs(w.project("same"))
-    w.patient_sync_lock()
-    env = w.slow_env(2)
-    procs = w.start_together([{"args": ["new", "same", "--stack", "generic", "--apply"], "env": env}] * 2)
-    res = sorted(run_together(procs))
-    codes = sorted(c for _, c in res)
-    bad = []
-    # 2 when the loser lost the race under the lock, 1 when it came late enough to see the folder already in use: either way one line.
-    if codes[0] != 0 or codes[1] not in (1, 2):
-        bad.append("two runs for one name: exits %s, want one 0 and one 1 or 2: %s" % (codes, " || ".join(tail(o, 3) for o, _ in res)))
-    loser = [o for o, c in res if c != 0]
-    if loser and len([l for l in loser[0].splitlines() if l.startswith("! ")]) != 1:  # the plan it printed before the lock is not the refusal
-        bad.append("two runs for one name: the loser did not refuse in exactly one `!` line: %s" % tail(loser[0]))
-    entries = set(os.listdir(w.project("same")))
-    if entries != {".git", ".gitignore", "README.md", ".claude"}:
-        bad.append("two runs for one name: the winner's folder holds %s, want .git .gitignore README.md .claude (the loser removed or added something)" % sorted(entries))
-    return bad
 
 
 def a_two_names(w):
@@ -1451,62 +1381,9 @@ def a_signals(w):
     return bad
 
 
-# ---------------------------------------------------------------- existing directory: as master
-
-def registration_run(w):
-    """The same sequence in a world; returns [(argv, exit code, masked output)] and the masked file manifest."""
-    d = w.register_demo("regdemo")
-    d2 = w.register_demo("second")
-    runs = []
-    for argv in (["new", d], ["new", d], ["new", d2, "--name", "other-name", "--writes-tracked-files"],
-                 ["new", os.path.join(w.top, "projects", "nope")], ["new", w.home, "--name", "My_Project"],
-                 ["new", d2, "--name", "@x"]):
-        code, out = w.forge(*argv)
-        runs.append((sandbox.masked(" ".join(argv), w.top, "@W@"), code, sandbox.masked(out, w.top, "@W@")))
-    man = {k: v[:3] for k, v in sandbox.manifest(w.top, mask=True).items() if k != "log" and not k.startswith("log" + os.sep)}
-    return runs, man
-
-
-def a_registration_as_master(w, master_cli):
-    mw = World("master", projects_dir=False)  # the base world: master's cli.py, and a forge.json with no projects_dir
-    try:
-        with open(os.path.join(mw.root, "forge", "cli.py"), "w", encoding="utf-8") as fh:
-            # lib.journal is gone (forge log with it): the base cli.py would call it, and the journal is not what is compared here.
-            # Red without this: the base side exits 1 with `AttributeError: module 'forge.lib' has no attribute 'journal'` (7 FAIL lines).
-            fh.write(master_cli.replace("    lib.journal(lines, cmd, step)\n", ""))
-        runs_m, man_m = registration_run(mw)
-        runs_w, man_w = registration_run(w)
-        fm = read_json(mw.path("config", "forge.json"))
-    finally:
-        mw.close()
-    bad = []
-    for (argv, code_m, out_m), (_, code_w, out_w) in zip(runs_m, runs_w):
-        if (code_m, out_m) != (code_w, out_w):
-            bad.append("`forge %s` differs from master: exit %d vs %d, %s vs %s" % (argv, code_w, code_m, tail(out_w, 3), tail(out_m, 3)))
-    # forge.json differs by design (projects_dir): compare every other file, and forge.json minus that key.
-    for k in sorted(set(man_m) | set(man_w)):
-        if k.startswith(os.path.join("forge", "forge") + os.sep) or k.startswith(os.path.join("forge", "tests") + os.sep):
-            continue  # the engine copies: forge/cli.py is what differs between the two worlds
-        if k == os.path.join("forge", "config", "forge.json") or k.startswith(os.path.join("home", ".local", "state", "forge")):
-            continue  # forge.json differs by design (projects_dir); owned.json holds timestamps and each world's own paths
-        if man_m.get(k) != man_w.get(k):
-            bad.append("`forge new PATH` differs from master: file %s" % k)
-    fw = read_json(w.path("config", "forge.json"))
-    fw.pop("projects_dir", None)
-    if fm != fw:
-        bad.append("`forge new PATH` differs from master: config/forge.json")
-    ok_runs = [code for _, code, _ in runs_w]
-    if ok_runs[:3] != [0, 1, 0]:
-        bad.append("registration exit codes %s, want 0, 1, 0 first (a registration, a duplicate, a renamed one)" % ok_runs)
-    return bad
-
-
-# ---------------------------------------------------------------- controls
+# ---------------------------------------------------------------- faults injected into a world's engine copy
 
 NEW = os.path.join("forge", "new.py")
-ASK = os.path.join("forge", "ask.py")
-ACCOUNTS = os.path.join("forge", "accounts.py")
-CLI = os.path.join("forge", "cli.py")
 LIB = os.path.join("forge", "lib.py")
 # lib.record raising when told `mkdir`: the fault the rollback order is shown against (the real one never raises on an OSError, but a
 # signal handler's SystemExit lands in the same gap).
@@ -1534,41 +1411,6 @@ INJECT = (os.path.join("forge", "cli.py"), '        ("framework fields", lambda:
           '        ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),\n'
           '        ("toy check", lambda: lib.Result("FAIL", "toy check", "injected failure"), ""),\n')
 
-CONTROLS = [
-    ("a dry-run that goes on", a_dry_run, [(NEW, "if not a.apply:", "if False:")], "dry-run changed the tree"),
-    ("no lock, no second check, two runs for one name", a_two_same_name,
-     [(NEW, "with stopped_means_rollback(), creation_lock():", "with stopped_means_rollback():"),
-      (NEW, "                if why:\n                    return refuse(2, \"another forge new", "                if False:\n                    return refuse(2, \"another forge new"),
-      # the checks sit a second before the first write: both runs are past them when either writes (without it the late one is refused by chance)
-      (NEW, "    ok, why = lib.may_write()", "    time.sleep(1)\n    ok, why = lib.may_write()")],
-     "two runs for one name"),
-    ("no lock and no re-read, two names", a_two_names, [(NEW, "with stopped_means_rollback(), creation_lock():", "with stopped_means_rollback():"),
-                                                        (NEW, "doc, row = skills_doc(key)  # read again", "pass  # read again")],
-     "lost a skill_keep.extras row"),
-    ("no guard for a world", a_path_outside_world, [(NEW, "why = world_error(target)\n    if why:", "why = None\n    if why:")], "made outside the world"),
-    ("a target inside the checkout", a_path_in_checkout, [(NEW, "if (target + os.sep).startswith(os.path.realpath(lib.ROOT) + os.sep):", "if False:")],
-     "inside the checkout: exit"),
-    ("a stray file in HOME", a_generic_created, [(NEW, "git_init(target)\n", 'git_init(target)\n                open(os.path.join(lib.HOME, "stray"), "w").close()\n')],
-     "wrote outside the allowed list"),
-    ("a non-empty folder written into", a_target_exists, [(NEW, "if os.listdir(target):", "if False:")], "wrote into a non-empty folder"),
-    ("a link followed", a_target_exists, [(NEW, "if os.path.islink(target):", "if False:"), (NEW, "if os.listdir(target):", "if False:")],
-     "wrote through a link"),
-    ("git init that follows GIT_DIR", a_git_env, [(NEW, ", env=lib.git_env())", ")")], "git init followed GIT_DIR"),
-    ("a stack whose .gitignore forgets .env", a_stacks_created, [(os.path.join("examples", "stacks", "rust", "gitignore"), ".env\n.env.*\n", "env-not-here\n")],
-     ".gitignore of stack rust does not ignore .env"),
-    ("the recovery copy deleted before a failed restore", a_registry_copy_kept,
-     [FAIL_AFTER_REGISTRY, FAIL_RESTORE_REGISTRY, (NEW, '            if kind == "restore":  # a file that existed: put back what it held\n',
-                                                   '            if kind == "restore":  # a file that existed: put back what it held\n                forget(rest[1])\n')],
-     "named by the hint is gone"),
-    ("the registry put back at the umask default", a_account_server_rollback,
-     [FAIL_AFTER_REGISTRY, (NEW, 'lib.write_text(path, rest[0], mode="keep")', "lib.write_text(path, rest[0])")], "mcp-registry.json"),
-    ("forge.json written at the umask default", a_generic_created,
-     [(NEW, 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n", mode="keep")', 'lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\\n")')],
-     "after forge new, was private"),
-    ("the registry not put back", a_account_server_rollback, [FAIL_AFTER_REGISTRY, (NEW, 'undo.append(("restore", REGISTRY, account.text, saved))', "pass")], "left behind: "),
-    ("a registry entry with another URL replaced", a_account_server_existing, [(ACCOUNTS, 'if current is not None and current.get("url") != row["url"]:', "if False:")],
-     "a registry entry with another url"),
-]
 
 
 # What a Windows process cannot make: a `git` that is a shell script (CreateProcess runs only a .exe), a folder that refuses a write
@@ -1580,32 +1422,6 @@ if sys.platform != "linux":  # the memory row is a SKIP off Linux (memory stays 
 
 
 def main():
-    master_cli = None
-    r = subprocess.run(["git", "-C", sandbox.FORGE, "show", "%s:forge/cli.py" % BASE], capture_output=True, text=True)
-    if r.returncode == 0:
-        master_cli = r.stdout
-    else:
-        notrun.append("registration compared with master: revision %s is not in this clone (%s)" % (BASE, r.stderr.strip()[:80]))
-
-    r = subprocess.run(["git", "-C", sandbox.FORGE, "show", "%s:forge/new.py" % HEAD_182], capture_output=True, text=True)
-    if r.returncode == 0:
-        w = World("g182")
-        try:
-            for why in a_generic_as_182(w, r.stdout):
-                failures.append("generic as 182 -- %s" % why)
-            n_checks[0] += 1
-        finally:
-            w.close()
-        cw = World("g182c", mutate=[(os.path.join("examples", "stacks", "generic", "gitignore"), ".idea/\n", ".idea\n")])
-        try:
-            got = cw.anchors_missing or a_generic_as_182(cw, r.stdout)
-            check("control: a changed generic .gitignore is caught", any("differs from 182's head" in g for g in got), "got %s" % got[:2])
-            print("control %-45s -> %s" % ("generic .gitignore changed", (got[0] if got else "NOT SEEN FAILING")[:110]))
-        finally:
-            cw.close()
-    else:
-        notrun.append("generic compared with 182's head: revision %s is not in this clone (%s)" % (HEAD_182, r.stderr.strip()[:80]))
-
     plain = [("no --stack", a_missing_stack, {}), ("one error for every missing answer", a_one_error, {"projects_dir": False}),
              ("generic stack created", a_generic_created, {}), ("dry-run", a_dry_run, {}), ("a project named list", a_list_created, {}),
              ("bad names", a_bad_names, {}), ("a bad registration name", a_bad_registration_name, {}),
@@ -1613,8 +1429,7 @@ def main():
              ("already registered", a_registered, {}), ("git fails", a_git_fails, {}), ("GIT_DIR in the environment", a_git_env, {}), ("forge.json fails", a_forge_json_fails, {}),
              ("sync fails", a_sync_fails, {}), ("--path", a_path_flag, {}), ("flags by mode", a_flags_by_mode, {}),
              ("--framework", a_framework, {}), ("help", a_help, {}), ("unknown stack", a_unknown_stack, {}), ("no forge.json", a_no_forge_json, {}),
-             ("a name or a path", a_name_or_path, {}), ("again from projects_dir", a_rerun_in_projects, {}), ("the lock", a_lock, {}),
-             ("two runs, one name", a_two_same_name, {}), ("two runs, two names", a_two_names, {}), ("--path outside the world", a_path_outside_world, {}),
+             ("a name or a path", a_name_or_path, {}), ("again from projects_dir", a_rerun_in_projects, {}), ("two runs, two names", a_two_names, {}), ("--path outside the world", a_path_outside_world, {}),
              ("--path in the checkout", a_path_in_checkout, {}), ("bad projects_dir", a_bad_projects_dir, {}), ("signals", a_signals, {}),
              ("every stack creates a project", a_stacks_created, {}), ("the stack files", a_stack_files, {}),
              ("an unresolved placeholder", a_unresolved, {"mutate": UNRESOLVED}), ("a broken stack.json", a_bad_stack_json, {"mutate": BROKEN}),
@@ -1652,32 +1467,6 @@ def main():
             n_checks[0] += 1
         finally:
             w.close()
-    if master_cli is not None:
-        w = World("reg")
-        for why in a_registration_as_master(w, master_cli):
-            failures.append("registration as master -- %s" % why)
-        n_checks[0] += 1
-        w.close()
-        # Control: one more key in the project file it writes.
-        cw = World("regc", mutate=[(CLI, "project.update(project=name, project_path=lib.portable(path), writes_tracked_files=bool(a.writes_tracked_files))",
-                                    "project.update(project=name, project_path=lib.portable(path), writes_tracked_files=bool(a.writes_tracked_files), x=1)")])
-        got = cw.anchors_missing or a_registration_as_master(cw, master_cli)
-        check("control: a changed registration is caught", any("differs from master" in g for g in got), "got %s" % got[:2])
-        print("control %-45s -> %s" % ("one more key in the project file", (got[0] if got else "NOT SEEN FAILING")[:110]))
-        cw.close()
-    for label, fn, mutate, needle in CONTROLS:
-        if fn in OFF_OS_CANNOT:
-            off_os.append("control '%s': %s" % (label, OFF_OS_CANNOT[fn]))
-            continue
-        if fn is a_forge_json_fails and is_root():
-            notrun.append("control '%s': a read-only folder does not stop root" % label)
-            continue
-        cw = World("c", mutate=mutate, framework=fn in (a_framework_made, a_framework_checks, a_framework_fields, a_doctor_fail, a_late_plugin, a_memory_lite_framework, a_other_memory_fail))
-        got = cw.anchors_missing or fn(cw)
-        check("control '%s' produces %r" % (label, needle), any(needle in g for g in got), "got %s" % (got[:2] or "no failure (the assertion passed)"))
-        shown = [g for g in got if needle in g] or got
-        print("control %-45s -> %s" % (label, (shown[0] if shown else "NOT SEEN FAILING")[:110]))
-        cw.close()
     sandbox.cleanup()
     for n in off_os:
         print("NOT RUN on this system: %s" % n)

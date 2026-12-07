@@ -5,7 +5,7 @@
     support_table.py --write    write docs/harness-support.md
     support_table.py --check    exit 0 when docs/harness-support.md is what this prints, 1 (with the diff) when not
 
-A hand edit of the file is a failure of --check (tests/test_readme.py runs it): the adapters are the one source.
+A hand edit of the file is a failure of --check: the adapters are the one source.
 """
 import difflib
 import os

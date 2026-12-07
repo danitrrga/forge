@@ -112,7 +112,7 @@ behind every "built".
    it delegated too little, and that is a signal. Guideline for now.
 9. **Clean by construction.** What the system creates (temporary files, worktrees, toy repositories) it removes
    itself, also when it fails. Anything worth keeping is versioned, never left in a temp directory, and nothing assumes
-   an operating system. Built as tests (`plugins/fwx/tests/test_temp_cleanup.py`).
+   an operating system.
 
 ### Borrowed on purpose
 

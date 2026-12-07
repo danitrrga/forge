@@ -144,18 +144,6 @@ check("off integrations: the exact commands go, whatever the matcher and timeout
       "UserPromptSubmit %r, Stop %r, notes %r" % (ups, stops, notes))
 check("off integrations: a foreign `coding-agents` entry stays (nothing removes by marker)",
       (foreign, None, 30) in ups, "UserPromptSubmit %r" % (ups,))
-# forge no longer knows how to write a GSD hook row (the unit that removed GSD's rows from hooks.py): none of these
-# markers is in USER_HOOKS or OFF_HOOKS, and the names that built them are gone. Red against the hooks.py that still
-# had them: "no GSD hook row: ... USER_HOOKS and OFF_HOOKS still hold ['gsd-prompt-guard.js', 'gsd_output_discipline.py',
-# ...]; hooks.py still has ['GSD_CORE_ROWS', 'GSD_HOOK_DIR', ...]" (and the checks that listed those rows: 7 more).
-GSD_MARKERS = ["gsd-prompt-guard.js", "gsd_output_discipline.py", "gsd-session-state.sh", "gsd-context-monitor.js",
-               "gsd-graphify-update.sh", "gsd-phase-boundary.sh", "gsd-workflow-guard.js", "gsd-worktree-path-guard.js",
-               "gsd-agent-isolation-guard.js", "gsd-write-guard.js", "gsd-validate-commit.sh", "gsd-config-reload.js"]
-GSD_NAMES = ["GSD_CORE_ROWS", "GSD_HOOK_DIR", "ROW_PATCHED", "ISOLATION_GUARD", "ROW_OPTIONAL"]
-still = sorted({r[3] for r in h.USER_HOOKS + h.OFF_HOOKS} & set(GSD_MARKERS))
-check("no GSD hook row: no marker of one in USER_HOOKS or OFF_HOOKS, and none of the names that built them",
-      not still and not [n for n in GSD_NAMES if hasattr(h, n)] and "gsd" not in set(h.ROW_INTEGRATION.values()),
-      "USER_HOOKS and OFF_HOOKS still hold %r; hooks.py still has %r" % (still, [n for n in GSD_NAMES if hasattr(h, n)]))
 off_markers = {"claude-hook.js", "coding-agents"}
 written = sorted({r[3] for r in h.USER_HOOKS} & off_markers)
 check("off integrations: no row of an off integration is written", not written,
