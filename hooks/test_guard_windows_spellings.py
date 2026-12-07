@@ -116,11 +116,44 @@ for cmd in ["cat MCP~1.JSO", "cat ENV~1.PRO", "cat ~/CLAUDE~1.JSO", "echo '{}' >
             "grep -r token AGENTS~1", "cd AGENTS~1 && cat mcp_config.json", "tar cf - AGENTS~1", "cp -r AGENTS~1 /tmp/a",
             "cat CREDEN~1", "ls ~/PROGRA~1", "stat CLAUDE~1", "ls GIT~1", "echo x > CLAUDE~1"]:
     check(cmd, True, "(8.3 shape)")
-# a git revision is no short name, and a plain `ls` of one only names it
-for cmd in ["git log HEAD~1", "git show HEAD~2:hooks/x", "git show HEAD~1:file.py", "git diff HEAD~3 -- src", "git log main~2",
-            "git log HEAD~1..HEAD~3", "git reset --soft HEAD~1", "git rebase -i HEAD~12", "cat ~/notes.txt", "echo ~",
-            "git add CLAUDE~1/x", "git -C GIT~1 status", "git diff A~1..B~3", "cat notes~1x.verylong", "echo a~b.txt"]:
-    check(cmd, False, "")
+# R5, red on 2bce86c (the exception skipped every git argument; run in Git Bash `git -C AGENTS~1 grep --no-index SECRET` printed the
+# secret, `git diff --no-index AGENTS~1/MCP_CO~1.JSO /dev/null` printed the secret file, `git mv -f evil.json CLAUDE~1/SETTIN~1.JSO`
+# deleted .claude/settings.json): a git word is allowed only when it is revision-shaped (git_revision): every `~N` followed by the
+# end, `:`, `..`, `^` or `~`, never `/`, `\` or `.ext`, not an option, and naming nothing on disk. The disk is a table here: AGENTS~1,
+# CLAUDE~1, GIT~1 and CREDEN~1 exist in the project, as on a Windows volume that makes short names.
+DISK_REPO = {G.canon(REPO) + "/" + n for n in ("agents~1", "claude~1", "git~1", "creden~1")}
+real_lexists = getattr(G, "lexists", None)
+G.lexists = lambda p: G.canon(p) in DISK_REPO
+try:
+    for cmd in ["git log HEAD~1", "git show HEAD~2:hooks/x", "git show HEAD~1:README.md", "git show HEAD~1:file.py", "git diff HEAD~3 -- src",
+                "git log main~2", "git log HEAD~1..HEAD~3", "git log A~1..B~3", "git reset --soft HEAD~2", "git rebase -i main~3",
+                "git reset --soft HEAD~1", "git rebase -i HEAD~12", "git log HEAD~1^2", "git show HEAD~1~2", "git log origin/main~2",
+                "cat ~/notes.txt", "echo ~", "cat notes~1x.verylong", "echo a~b.txt"]:
+        check(cmd, False, "(git revision)")
+    for cmd in ["git -C AGENTS~1 grep --no-index SECRET", "git diff --no-index AGENTS~1/MCP_CO~1.JSO /dev/null",
+                "git mv -f evil.json CLAUDE~1/SETTIN~1.JSO", "git grep --no-index SECRET -- AGENTS~1", "git rm -f CLAUDE~1/SETTIN~1.JSO",
+                "git restore --source=HEAD --worktree -- GIT~1/config", "git hash-object -w AGENTS~1/MCP_CO~1.JSO", "git -C CLAUDE~1 status",
+                "git --git-dir=GIT~1 log", "git apply --directory=CLAUDE~1 p.patch", "git add CLAUDE~1/x", "git -C GIT~1 status",
+                "git show HEAD~1:CLAUDE~1/SETTIN~1.JSO", "git log HEAD~1/x", "git log HEAD~1.txt", "git show HEAD~1:AGENTS~1",
+                "git status > CLAUDE~1/SETTIN~1.JSO", "git log AGENTS~1", "git -C . -C AGENTS~1 status"]:
+        check(cmd, True, "(git, not a revision)")
+finally:
+    if real_lexists:
+        G.lexists = real_lexists
+# the real disk, where the volume makes short names
+if os.name == "nt":
+    import ctypes
+    os.makedirs(os.path.join(REPO, ".claude"), exist_ok=True)
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(os.path.join(REPO, ".claude"), buf, len(buf))
+    short = os.path.basename(buf.value) if n else ""
+    if "~" in short:
+        check("git -C %s status" % short, True, "(a real short name)")
+        check("git log HEAD~1", False, "(a real disk)")
+    else:
+        print("NOT RUN, NOT ARMED: the real 8.3 git case, the volume of %s makes no short names" % REPO)
+else:
+    print("NOT RUN, NOT ARMED: the real 8.3 git case (not Windows); the disk table above ran")
 # Codex's commands (the shell rules run on them too), and the file tools
 G.RUN_BY_OTHER_SHELL[0] = True
 try:
@@ -173,12 +206,13 @@ MUTANTS = {
     "S1: a file-tool path with a separator but no extension passes": ('(anywhere or len(parts) > 1 or "." in c)', '(anywhere or "." in c)'),
     "S1: a short name as the last component passes": ("for c in parts if (SHORT_NAME_ANY", "for c in parts[:-1] if (SHORT_NAME_ANY"),
     "R4: a bare component in a shell word passes": ('(anywhere or len(parts) > 1 or "." in c)', '(len(parts) > 1 or "." in c)'),
-    "R3: a redirect target not checked": ("words = [t for _, _, t in st.redirects if t] + (", "words = [] + ("),
+    "R3: a redirect target not checked": ("words = [t for _, _, t in st.redirects if t] + [", "words = [] + ["),
     "R3: a command exempt from the rule": ('            git = not st.raw and st.verb()[1] == "git"', '            git = st.verb()[1] in ("git", "ls", "stat", "test", "[", "du")'),
     "S1: the file tools not checked": ("        hit = windows_shells() and (short_name(path) or short_name(glob))", "        hit = None"),
-    "S1: a git command's arguments checked": ("([] if git else [w for", "([] if False else [w for"),
-    "R2: the agy stores not in the Bash words": ("FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS, AGY_STORES_WORD,", "FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,"),
-    "R2: the agy stores not protected from the file tools": ("    AGY_STORES,\n]", "]"),
+    "R5: a revision word not checked against the disk": ("    return not any(lexists(", "    return True or not any(lexists("),
+    "R5: a `~N` followed by a separator or extension passes": ('rev[m.end():m.end() + 1] in ("", "^", "~")', "True"),
+    "R5: an option is a revision": ('    if word.startswith("-"):\n        return False\n', "    pass\n"),
+    "R5: every git word is exempt": ("not (git and git_revision(x, dirs))", "not git"),
     "S2: `.` and `..` not resolved before the MSYS drive": ("_names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", _names(p)))",
                                                             "_names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", p))"),
     "S2: a stream only from the last name": ("n.split(\":\", 1)[0].rstrip(\" .\") or n for n in p.split(\"/\")]",
