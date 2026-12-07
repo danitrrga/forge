@@ -88,38 +88,24 @@ def canon(path):
     return _names(_MSYS_DRIVE.sub(lambda d: d.group(1) + ":", _names(p)))
 
 
-# An 8.3 short name (`CLAUDE~1`, `MCP~1.JSO`) is another spelling of the long name on a Windows disk that makes them (C:
-# does), and Git Bash opens it. long_spelling() reads the long name from the disk, so every matcher sees both. Only an
-# existing name has a short alias, so a name the disk does not know is left as written: nothing can be read through it.
-SHORT_NAME = re.compile(r"~\d")
+# An 8.3 short name (`CLAUDE~1`, `MCP~1.JSO`) is another spelling of a long name on a Windows disk that makes them (C: does),
+# and Git Bash and cmd open it. No matcher can see through it without the disk, and the disk cannot be asked about a word
+# built at run time (`"$PWD/MCP~1.JSO"`), so on Windows the guard refuses the shape itself: a path component of 1-6 name
+# characters, `~`, digits and optionally `.` and 1-3 characters, when it has an extension or the word has a path separator.
+# A git revision (`HEAD~1`, `main~2`, `HEAD~1:file.py`) is none of these.
+SHORT_NAME = re.compile(r"^[^/\\~]{1,6}~\d+(?:\.[^/\\.]{1,3})?$")
+SHORT_NAME_EXEMPT = {"ls", "stat", "test", "[", "du"}  # name a path without reading it
+SHORT_NAME_HINT = ("Instead, write the long name (`dir /x` or `ls -la` lists it): `.mcp.json`, `.claude`, `.git`, `credentials`, "
+                   "not CLAUDE~1 or MCP~1.JSO.")
 
 
-def get_long_path(path):
-    """GetLongPathNameW of `path`, or None (not Windows, or the path does not exist)."""
-    if os.name != "nt":
-        return None
-    import ctypes
-    fn = ctypes.windll.kernel32.GetLongPathNameW
-    buf = ctypes.create_unicode_buffer(32768)
-    n = fn(path, buf, len(buf))
-    return buf.value if 0 < n < len(buf) else None
-
-
-def long_spelling(word):
-    """canon() of the word with every 8.3 short name in it expanded, resolved against the cwd, or None when it holds
-    none (or none exists). The longest part that exists is expanded; the rest follows as written."""
-    p = canon(os.path.expanduser(word) if word.startswith("~") else word)
-    if not SHORT_NAME.search(p):
-        return None
-    if not (p.startswith("/") or re.match(r"^[a-z]:/", p)):
-        p = canon(os.path.join(CWD[0], p))
-    head, tail = p, []
-    while head and not re.match(r"^[a-z]:$", head):
-        found = get_long_path(head)
-        if found:
-            return canon("/".join([found] + tail))
-        head, _, last = head.rpartition("/")
-        tail.insert(0, last)
+def short_name(word):
+    """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too."""
+    for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=\[\]{}]+", word)):
+        parts = re.split(r"[/\\]", piece)
+        hit = next((c for c in parts if SHORT_NAME.match(c) and (len(parts) > 1 or "." in c)), None)
+        if hit:
+            return hit
     return None
 
 
@@ -170,6 +156,9 @@ FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
 # credentials/, but a `secrets.yaml` or a `secrets.json.bak` beside it is the same kind of file.
 FORGE_CONFIG_SECRETS_PATH = r"/" + _FORGE_NAME + r"/config/secrets"
 FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
+# agy's MCP configs (forge/adapters/agy.py): `<project>/.agents/mcp_config.json` and `~/.gemini/config/mcp_config.json`, and the
+# folder or a glob over it (`.agents`, `.agents/*`, `.gemini/config/*`), which a recursive search reads through.
+AGY_STORES = r"/\.agents/mcp_config\.json|/\.gemini/config/mcp_config\.json|/\.(?:agents|gemini/config)/?$|/\.(?:agents|gemini/config)/\*"
 # Paths the Read/Write/Edit tools may not touch. An env template is not protected: editing
 # it is how a new variable is added.
 PROTECTED_FILES = [
@@ -204,6 +193,9 @@ PROTECTED_FILES = [
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
     r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
     HINDSIGHT_STORE, FORGE_CONFIG_SECRETS_PATH,
+    # agy's MCP configs, resolved secrets in plain text: the two files, and the folders as a Grep reaches them (`path`, `glob`).
+    # `.agents/skills` stays readable. Not ending in `$` for the files, like the other stores (a `.bak` beside one).
+    AGY_STORES,
 ]
 
 # Credential stores whose CONTENT must never reach a transcript, matched against each word of a shell command
@@ -221,6 +213,8 @@ HOME_STORE_DIRS = HOME_WORD + r"/\.(?:kube|docker|config/gh|supabase|vercel)(?:/
 APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata|\$\{env:appdata\}|\$\{?appdata\}?)/(?:github cli|com\.vercel\.cli)(?:/|$)"
 # ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
 HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
+# The same, as a word of a shell command: relative (`.agents`, `.agents/mcp_config.json`) or not.
+AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.agents/mcp_config\.json|\.gemini/config/mcp_config\.json|(?:^|[\s/'\"=])\.agents/?$|(?:^|[\s/'\"=])\.agents/\*|\.gemini/config/?$|\.gemini/config/\*"
 SECRET_FILES = [
     # OpenViking's client config and Hindsight's server/client configs carrying bearer tokens.
     r"ovcli\.conf", r"claude-code\.json", r"gate\.token", r"cp\.env", r"api\.env",
@@ -252,7 +246,7 @@ SECRET_FILES = [
     # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
     # is not refused.
     r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS, HINDSIGHT_STORE,
-    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,
+    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS, AGY_STORES_WORD,
 ]
 STORE_ANY = re.compile("|".join("(?:%s)" % p for p in SECRET_FILES))
 # In forge itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.
@@ -498,7 +492,7 @@ def store_named(stages, cmd, secrets):
     """The first store pattern a stage names outside the metadata exception, or None."""
     pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets
     for st in stages:
-        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w), long_spelling(w))) if x]
+        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w)))]
         # One combined search first (a 10,000-word command stays fast), then the pattern it was, for the message.
         # The project's patterns are searched one by one: a combined regex would renumber their groups.
         if len(pats) == len(SECRET_FILES) and not any(STORE_ANY.search(w) for w in words):
@@ -602,14 +596,6 @@ INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|perl|ruby)$")
 
 
 def harness_word(word, harness):
-    """Whether the word names a harness path, as written or by its 8.3 long name."""
-    if _harness_word(word, harness):
-        return True
-    long = long_spelling(word)
-    return bool(long) and _harness_word(long, harness)
-
-
-def _harness_word(word, harness):
     w = canon(word)
     if FORGE_ABSOLUTE.search(w) or (IN_FORGE and FORGE_RELATIVE.match(w)):
         return True
@@ -840,6 +826,14 @@ def shell_refusal(cmd, secrets, harness):
                 "this would print a credential from the system keyring into the transcript. The keyring is not a "
                 "file, so no path check can catch it. Instead, redirect it straight into a file the rotation tool "
                 "reads (secret-tool lookup ... > \"$T\"), and never into stdout.")
+    if windows_shells():
+        for st in stages + extra:
+            first = st.words[st.command()] if st.command() < len(st.words) else ""
+            hit = next((short_name(x) for x in st.checked() if short_name(x)), None)
+            if hit and (st.raw or program(first) not in SHORT_NAME_EXEMPT):
+                return "short_name", ("this command names `%s`, shaped like a Windows 8.3 short name, which Windows opens as another "
+                                      "spelling of a long name the guard cannot see (a protected file included). %s%s"
+                                      % (hit, SHORT_NAME_HINT, heredoc))
     for st in stages + extra:
         target = written(st, harness)
         if target:
@@ -905,6 +899,10 @@ def evaluate(tool, tool_input, cwd, config):
                                      "Claude Code's Edit or Write tool, or ask the user to make the change." % target)
     # For the file tools the native Read deny rules are the primary control and this is the extra layer.
     for path, glob in opened(tool, tool_input):
+        hit = windows_shells() and (short_name(path) or short_name(glob))
+        if hit:
+            return "short_name", ("this path holds `%s`, shaped like a Windows 8.3 short name, which Windows opens as another "
+                                  "spelling of a long name the guard cannot see. %s" % (hit, SHORT_NAME_HINT))
         spellings = file_tool_paths(path) + (file_tool_paths(os.path.join(path, glob)) if glob else [])
         for pat in PROTECTED_FILES + secrets:
             if any(re.search(pat, p) for p in spellings):

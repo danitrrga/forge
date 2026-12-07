@@ -180,7 +180,7 @@ MUTANTS = {
     "K4: unlink and touch dropped from the write verbs (item 6)":
         ('"rm", "unlink", "touch", "tee",', '"rm", "tee",'),
     "K4: a harness path not matched once normalised (item 6)":
-        ('def _harness_word(word, harness):\n    w = canon(word)', 'def _harness_word(word, harness):\n    w = norm(word)'),
+        ('def harness_word(word, harness):\n    w = canon(word)', 'def harness_word(word, harness):\n    w = norm(word)'),
     "K4: nice -n's value taken as the verb (item 5)":
         ('            i += 2 if w[i] in WRAPPER_VALUES.get(was, ()) else 1', '            i += 1'),
     "K4: the PowerShell and cmd verbs dropped":
@@ -235,7 +235,7 @@ MUTANTS = {
     "normaliser: . and .. not resolved":
         ('    return drive + (posixpath.normpath(p) if p else "")', '    return drive + p'),
     "normaliser: a command's words not canon()-spelled for the stores":
-        ('        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w), long_spelling(w))) if x]',
+        ('        words = [x for w in st.checked() for x in dict.fromkeys((norm(w), canon(w)))]',
          '        words = [norm(w) for w in st.checked()]'),
     "nested shell: not refused":
         ('    shell = next((st.words[st.verb()[0]] for st in stages + extra if nested_shell(st)), None)',
