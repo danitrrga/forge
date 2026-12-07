@@ -51,7 +51,8 @@ def want(label, got, expected):
 def path_with(node):
     d = sandbox.mkdtemp("hooks-node-bin-")
     if node:
-        stub = os.path.join(d, "node.cmd" if os.name == "nt" else "node")
+        # Windows: node.exe, since forge takes only an .exe or .com from PATH (sysutil.find_program); a node.cmd stub is no node.
+        stub = os.path.join(d, "node.exe" if os.name == "nt" else "node")
         with open(stub, "w", encoding="utf-8") as fh:
             fh.write("@echo off\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
         os.chmod(stub, 0o755)

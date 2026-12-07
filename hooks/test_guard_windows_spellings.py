@@ -58,7 +58,7 @@ def msys(path):
 # ---------------------------------------------------------------- S2: canon()
 for given, want in [
     ("/./c/x/y", "c:/x/y"), ("/tmp/../c/x", "c:/x"), ("//./c/x/../y", None), ("/mnt/c/x/y", "c:/x/y"),
-    ("/mnt/C/Users/x", "c:/users/x"), (".claude::$INDEX_ALLOCATION/settings.json", ".claude/settings.json"),
+    ("/mnt/C/Data/x", "c:/data/x"), (".claude::$INDEX_ALLOCATION/settings.json", ".claude/settings.json"),
     ("a/.git::$INDEX_ALLOCATION/config", "a/.git/config"), ("C:\\x\\.mcp.json::$DATA", "c:/x/.mcp.json"),
     ("c:/a:b/c", "c:/a/c"), ("/mnt/data/x", "/mnt/data/x"), ("/mnt/cc/x", "/mnt/cc/x"),
 ]:
