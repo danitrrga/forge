@@ -9,7 +9,8 @@ WHY THIS EXISTS
   gets disabled on the next /clear -- the flapping that once switched a whole stack off in one project.
 
   The fix is declarative: list the skills a project must keep in its skills_keep, and this script
-  keeps those lists complete (the COMMON layer) and free of names no skill answers to.
+  keeps those lists complete (the COMMON layer) and names on a WARN line each name no skill installed here answers to (never
+  pruned: config/ is shared, and another machine may have it).
 
   Project-LOCAL skills (.claude/skills/<name>/) are auto-kept by sync_agent_config.py and
   must NOT be listed here. Only GLOBAL skills (~/.claude/skills) need an entry.
@@ -94,9 +95,9 @@ def check_declared(installed):
 
     Set subtraction in sync_agent_config.py makes a dangling `skills_keep` entry a silent
     no-op, so a renamed or deleted skill used to sit in the projects forever while the
-    SessionStart banner still counted it in "kept-global N". A declared name that is not in ~/.claude/skills is a WARN line,
-    not an exit: config/ is shared by every machine, and a skill one machine lacks (installed on another one only) is not a
-    typo there. It is never pruned either (prune_dangling): pruning it here would undo the other machine's file."""
+    SessionStart banner still counted it in "kept-global N". A declared name (COMMON_SKILLS, an EXTRAS row, a set) that is not in
+    ~/.claude/skills is a WARN line, not an exit: config/ is shared by every machine, and a skill one machine lacks (installed on
+    another one only) is not a typo there. A deleted or renamed skill is taken out of the tables by hand."""
     missing = []
     for name in COMMON_SKILLS:
         if name not in installed:
@@ -105,9 +106,13 @@ def check_declared(installed):
         for name in names:
             if name not in installed:
                 missing.append("EXTRAS[%s] -> %s" % (fn, name))
+    for set_name, names in (SKILL_KEEP.get("sets") or {}).items():
+        for name in names if isinstance(names, list) else []:
+            if isinstance(name, str) and name not in installed:
+                missing.append("sets[%s] -> %s" % (set_name, name))
     if missing:
-        print("WARN declared skill(s) not installed in %s (kept in the projects: installed on another machine, or a typo):\n    %s"
-              % (GLOBAL_SKILLS, "\n    ".join(missing)))
+        print("WARN declared skill(s) not installed in %s (kept in the projects: installed on another machine, or deleted -- then "
+              "take it out of config/forge.json by hand):\n    %s" % (GLOBAL_SKILLS, "\n    ".join(missing)))
     bad = []
     # An opt-out naming something the COMMON layer does not carry is a typo that opts out of
     # nothing, and the name it meant keeps coming back.
@@ -122,18 +127,11 @@ def check_declared(installed):
         sys.exit("! skill_keep.common_opt_out in config/forge.json opts out of nothing:\n    %s" % "\n    ".join(bad))
 
 
-def prune_dangling(d, installed, declared=frozenset()):
-    """Drop skills_keep entries with no skill behind them: not installed here, not declared in config/forge.json and not one of
-    forge's own skills/ (`declared`). A name declared or in forge's skills/ is missing on this machine only, and stays: config/ is
-    shared, and pruning it here would undo the file of the machine that has it."""
-    sk = d.get("skills_keep")
-    if sk is None:
-        return []
-    keep = [s for s in sk if s == "*" or s in installed or s in declared]  # "*" = keep-all wildcard, not a name
-    if keep == sk:
-        return []
-    d["skills_keep"] = keep
-    return ["pruned dangling %s" % sorted(set(sk) - set(keep))]
+def dangling(d, installed):
+    """The skills_keep entries of one project with no skill installed here, sorted. Never pruned: config/ is shared by every machine,
+    and this one cannot tell a skill installed on another machine only from a deleted one, so pruning here would undo the other
+    machine's file. They are named on a WARN line; a deleted skill is taken out of the project by hand."""
+    return sorted({s for s in d.get("skills_keep") or [] if s != "*" and s not in installed})  # "*" = keep-all wildcard, not a name
 
 
 def audit_trim(projects):
@@ -158,7 +156,7 @@ def audit_trim(projects):
 def main():
     installed = installed_skills()
     check_declared(installed)
-    declared = declared_names() | set(skills.skill_dirs(os.path.join(ROOT, "skills")))
+    declared = declared_names()  # named on check_declared's WARN line already
     print("MODE:", "APPLY" if APPLY else "DRY-RUN (pass --apply to write)")
     print("COMMON: %d skills, %d perms, %d env, %d plugins | excluded: %d\n"
           % (len(COMMON_SKILLS), len(COMMON_PERMISSIONS["allow"]),
@@ -183,14 +181,15 @@ def main():
         d = profs[fn]
         notes = []
 
-        # Layer 0: drop names no installed skill answers to (self-heals after a deletion)
-        notes += prune_dangling(d, installed, declared)
-
         # Layers 1-4 (extras, the common baseline, common plugins, the design set's file access): one resolver
         d, layer_notes = skills.resolve_lists(d, SKILL_KEEP, fn)
         notes += layer_notes
 
         seen[fn] = d
+        missing = [n for n in dangling(d, installed) if n not in declared]
+        if missing:
+            print("  WARN %s keeps skill(s) not installed here, kept (installed on another machine, or deleted -- then take it out "
+                  "by hand): %s" % (fn, ", ".join(missing)))
         if not notes:
             print("  = %-38s no change" % fn); continue
         changed += 1

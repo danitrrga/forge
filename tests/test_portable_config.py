@@ -31,7 +31,16 @@ Red on 2bce86c, this file as it is: 14 of 25 checks on Linux, 15 on Windows (the
   FAIL forge new NAME writes ~/dev/Projects/demo -- '<HOME>/dev/Projects/demo'
   FAIL forge init: forge's project_path is <ROOT> -- '<world>/init/forge'
   FAIL forge init: plugin_source is <ROOT>/plugins/fwx -- <world>/init/forge/plugins/fwx
-Negative controls on the finished code, each mutation put back (FAILs it produced):
+The council's round (fix_cases, and the skill keep and forge config checks), red on 8cd6b94, 14 of 49 on Linux, first lines:
+  FAIL H5: the worktree guard refuses a `~name/...` config path -- accepted
+  FAIL H1: <ROOT> in a deny rule is refused, naming the absolute form -- None   (the same for ask, allow_read)
+  FAIL H3: a ~ word beside <ROOT> is expanded -- python3 '~/x.py' '<world>/my forge/y'
+  FAIL H2: the ponytail probe runs an exec form -- toy got no ruleset (exit 127: /bin/sh: 1: [/usr/bin/python3,: not found)
+  FAIL H4: a missing program in a project hook refuses the project on Windows -- None
+  FAIL skill keep --apply: a project's own skill not installed here is never pruned -- ['toy-common']
+  FAIL forge config on a machine missing a declared skill: written and as predicted -- exit 1: forge config: written, but ...
+  Their controls: agy without lib.expand, project_error without either refusal, kept() pruning, sets not warned: each red.
+Negative controls of the first round on the finished code, each mutation put back (FAILs it produced):
   sync_skill_keep reads lib.projects() resolved   -- 3: project_path `~` kept, a `<ROOT>` rule kept, forge's `<ROOT>` kept
   sync's loader without lib.resolved              -- 2: the two worlds write the same files / print the same lines
   resolved_server without lib.expand             -- 1: the two worlds write the same files (home/.claude.json)
@@ -215,11 +224,19 @@ def skill_keep_cases(engine, home, env):
     app_p = os.path.join(engine, "config", "projects", "app.claude.json")
     cfg_p = os.path.join(engine, "config", "forge.json")
     sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-common")
-    app = read_json(app_p)
-    app["skills_keep"] = ["toy-common", "toy-gone"]  # toy-gone: declared nowhere, installed nowhere
-    write_json(app_p, app)
+    # toy-gone: declared nowhere, installed nowhere here (on another machine only, or deleted: this one cannot tell), in tool, a
+    # project with no extras row (an extras row replaces the list whole, which is no prune)
+    tool_p = os.path.join(engine, "config", "projects", "tool.claude.json")
+    tool = read_json(tool_p)
+    tool["skills_keep"] = ["toy-common", "toy-gone"]
+    write_json(tool_p, tool)
+    cfg = read_json(cfg_p)
+    cfg["skill_keep"]["sets"] = {"toyset": ["toy-setgone"]}  # a set no extras row uses, naming a skill not installed here
+    write_json(cfg_p, cfg)
     code, out = run(engine, env, script, "--apply")
     check("skill keep --apply: runs", code == 0, "exit %d: %s" % (code, out))
+    check("skill keep: a project's own skill not installed here is a WARN naming it", "WARN" in out and "toy-gone" in out, out)
+    check("skill keep: a set's skill not installed here is a WARN naming it", "toy-setgone" in out, out)
     with open(app_p, "rb") as fh:
         raw = fh.read()
     app = json.loads(raw)
@@ -229,8 +246,9 @@ def skill_keep_cases(engine, home, env):
     check("skill keep --apply: a `<ROOT>` rule kept", "Bash(python3 <ROOT>/scripts/design/design.py:*)" in app["permissions"]["allow"],
           app["permissions"])
     check("skill keep --apply: the file is LF", b"\r\n" not in raw, b"\r\n" in raw)
-    check("skill keep --apply: a skill declared nowhere and installed nowhere is pruned (control)",
-          "toy-gone" not in app["skills_keep"], app["skills_keep"])
+    tool = read_json(tool_p)
+    check("skill keep --apply: a project's own skill not installed here is never pruned", "toy-gone" in tool["skills_keep"],
+          tool["skills_keep"])
     fj = read_json(os.path.join(engine, "config", "projects", "forge.claude.json"))
     check("skill keep --apply: forge's project_path `<ROOT>` kept", fj.get("project_path") == "<ROOT>", fj.get("project_path"))
     cfg = read_json(cfg_p)
@@ -238,8 +256,6 @@ def skill_keep_cases(engine, home, env):
     # tool takes no common layer, so nothing adds the name back after a prune: what it holds is what the prune left
     cfg["skill_keep"]["common_exclude"] = ["tool.claude.json"]
     write_json(cfg_p, cfg)
-    tool_p = os.path.join(engine, "config", "projects", "tool.claude.json")
-    tool = read_json(tool_p)
     tool["skills_keep"] = ["toy-common", "toy-elsewhere"]
     write_json(tool_p, tool)
     code, out = run(engine, env, script, "--apply")
@@ -247,6 +263,11 @@ def skill_keep_cases(engine, home, env):
           code == 0 and "WARN" in out and "toy-elsewhere" in out, "exit %d: %s" % (code, out))
     tool = read_json(tool_p)
     check("skill keep --apply: a declared skill this machine lacks stays", "toy-elsewhere" in tool["skills_keep"], tool["skills_keep"])
+    # forge config predicts what sync_skill_keep.py leaves (configure.Plan.kept): a declared skill missing here stays in the list.
+    sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-extra")
+    code, out = forge(engine, env, "config", "app", "--on", "skill:toy-extra", "--apply")
+    check("forge config on a machine missing a declared skill: written and as predicted", code == 0 and "written, but" not in out,
+          "exit %d: %s" % (code, out[-700:]))
 
 
 def new_cases(engine, home, env):
@@ -362,11 +383,87 @@ def unit_cases(engine, env):
     check("unit: a path with no token as it is", (got["other"], got["tilde_user"]) == ("/srv/x", "~user/x"), (got["other"], got["tilde_user"]))
 
 
+FIX_PROBE = r"""
+import json, os, sys
+from forge import lib, sysutil, cli
+from forge.adapters import agy
+out = {}
+def err(prof):
+    return lib.project_error(prof)
+# H1: <ROOT> in a deny or ask rule, or in a path rule anywhere, is refused; in a Bash allow rule it is expanded
+out["deny"] = err({"permissions": {"deny": ["Edit(<ROOT>/hooks/**)"]}})
+out["ask"] = err({"permissions": {"ask": ["Bash(<ROOT>/bin/forge:*)"]}})
+out["allow_read"] = err({"permissions": {"allow": ["Read(<ROOT>/design/**)"]}})
+out["allow_bash"] = err({"permissions": {"allow": ["Bash(python3 <ROOT>/x.py:*)"]}})
+out["resolved_read"] = lib.resolved({"permissions": {"allow": ["Read(<ROOT>/design/**)"]}})["permissions"]["allow"]
+# H5: <ROOT> not followed by a separator or the end is no checkout path
+out["sibling"] = [lib.expand("<ROOT>xyz"), lib.expand("<ROOT>xyz/a"), lib.expand("Bash(<ROOT>xyz/a)"), lib.expand("~bob/x")]
+# H3: a ~ word is expanded beside <ROOT> when the command is split (a root with a space)
+out["h3"] = lib.expand_command("python3 ~/x.py <ROOT>/y", root=os.path.join(os.path.dirname(lib.ROOT), "my forge"))
+# K4: agy's own resolver expands the program and its arguments
+out["agy"] = agy._resolve_agy_server("toy", {"command": "<ROOT>/scripts/tools/toy-mcp", "args": ["~/.toy/s.js", "--flag"]}, {}, [])
+# H2: the ponytail probe runs an exec-form identity without a shell
+script = os.path.join(os.environ["TMPDIR"], "toy_ponytail.py")
+with open(script, "w") as fh:
+    fh.write("import json, sys\nev = json.load(sys.stdin)['hook_event_name']\n"
+             "print(json.dumps({'hookSpecificOutput': {'hookEventName': ev, 'additionalContext': 'PONYTAIL MODE ACTIVE'}}))\n")
+out["ponytail"] = cli.ponytail_probe(json.dumps([sys.executable, script]), {"hook_event_name": "SubagentStart"}, "toy", True)
+# H5: the worktree guard reads a config path `~name/...` as no path, as lib.expand leaves it (`~root` names a user on POSIX)
+wg = lib.load_module("toy_worktree_guard", os.path.join(lib.ROOT, "hooks", "worktree_guard.py"))
+try:
+    wg._absolute("~root/x", "toy")
+    out["wg"] = "accepted"
+except ValueError:
+    out["wg"] = "refused"
+# H4: on Windows a project hook's program is never a bare name: an exec form's is resolved, a missing one refuses the project
+sysutil.WINDOWS = True
+out["h4_missing"] = err({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "nosuchprog-toy <ROOT>/x.py"}]}]}})
+out["h4_python"] = err({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 <ROOT>/x.py"}]}]}})
+h = lib.resolved({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3", "args": ["<ROOT>/x.py"]}]}]}})
+out["h4_args"] = h["hooks"]["Stop"][0]["hooks"][0]
+out["root"], out["home"] = lib.ROOT, lib.HOME
+print(json.dumps(out))
+"""
+
+
+def fix_cases(engine, env):
+    """The council's round: H1 (rules), H2 (ponytail probe), H3, H4, H5 and K4 (agy), in the world's engine."""
+    code, out = py(engine, env, FIX_PROBE)
+    try:
+        got = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        check("fix: ran", False, out[-800:])
+        return
+    root, home = got["root"], got["home"]
+    check("H5: the worktree guard refuses a `~name/...` config path", got["wg"] == "refused", got["wg"])
+    for key in ("deny", "ask", "allow_read"):
+        check("H1: <ROOT> in a %s rule is refused, naming the absolute form" % key,
+              isinstance(got[key], str) and "<ROOT>" in got[key] and "absolute" in got[key], got[key])
+    check("H1: <ROOT> in a Bash allow rule is fine (control)", got["allow_bash"] is None, got["allow_bash"])
+    check("H1: a path rule is not expanded, so the refusal sees it", got["resolved_read"] == ["Read(<ROOT>/design/**)"], got["resolved_read"])
+    check("H5: <ROOT> not followed by a separator, and ~name, are left as written",
+          got["sibling"] == ["<ROOT>xyz", "<ROOT>xyz/a", "Bash(<ROOT>xyz/a)", "~bob/x"], got["sibling"])
+    h3 = got["h3"]
+    check("H3: a ~ word beside <ROOT> is expanded", "~/x.py" not in h3 and (home.replace("\\", "/") + "/x.py") in h3.replace("\\", "/"), h3)
+    agy = got["agy"] or {}
+    check("K4: agy expands <ROOT> and ~ in command and args",
+          (agy.get("command"), agy.get("args")) == (os.path.join(root, "scripts", "tools", "toy-mcp"), [os.path.join(home, ".toy", "s.js"), "--flag"]),
+          agy)
+    check("H2: the ponytail probe runs an exec form", got["ponytail"] is None, got["ponytail"])
+    check("H4: a missing program in a project hook refuses the project on Windows",
+          isinstance(got["h4_missing"], str) and "nosuchprog-toy" in got["h4_missing"], got["h4_missing"])
+    check("H4: python3 is the interpreter, never refused (control)", got["h4_python"] is None, got["h4_python"])
+    a = got["h4_args"]
+    check("H4: an exec form's bare python3 becomes the interpreter's path",
+          os.path.isabs(a.get("command", "")) and "<ROOT>" not in json.dumps(a), a)
+
+
 def main():
     top = sandbox.mkdtemp("portable-config-")
     try:
         engine, home, env = same_output(os.path.join(top, "w"))
         unit_cases(engine, env)
+        fix_cases(engine, env)
         doc_cases(engine, home, env)
         framework_cases(engine, env)
         skill_keep_cases(engine, home, env)

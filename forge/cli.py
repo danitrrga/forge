@@ -750,8 +750,9 @@ def ponytail_problem(prof, entries):
 
 def ponytail_probe(command, payload, who, wanted):
     """Run one hook `command` on `payload`: why `who` did (not) get Ponytail's ruleset when it `wanted` (not), or None."""
+    argv, shell = lib.hook_argv(command)  # an exec form (Windows, lib.resolved) is its parts, never a line for a shell
     try:
-        r = subprocess.run(command, shell=True, input=json.dumps(payload), text=True, capture_output=True, timeout=PONYTAIL_TIMEOUT)
+        r = subprocess.run(argv, shell=shell, input=json.dumps(payload), text=True, capture_output=True, timeout=PONYTAIL_TIMEOUT)
     except subprocess.TimeoutExpired:
         return "%s got no answer in %d s" % (who, PONYTAIL_TIMEOUT)
     try:

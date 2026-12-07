@@ -227,7 +227,7 @@ def tilde(p):
 
 
 def _absolute(p, where):
-    p = tilde(p)
+    p = tilde(p) if p == "~" or p.startswith(("~/", "~\\")) else p  # config/ is shared: `~name/...` is no path there (lib.expand)
     if not os.path.isabs(p):
         raise ValueError("%s %r is neither absolute nor ~/..." % (where, p))
     return p

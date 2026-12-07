@@ -321,8 +321,11 @@ def main():
         want("%s: --apply" % label, run(root, env, "--apply")[0], 0)
         want("%s: extras project got from the gsd baseline" % label,
              [n for n in skills_of(root, PLAIN_FILE) if n.startswith("gsd-")], [])
-        want("%s: the union project keeps its held gsd-fast, prunes gsd-gone, gains no baseline" % label,
-             [n for n in skills_of(root, ZZZ) if n.startswith("gsd-")], ["gsd-fast"])
+        # gsd-gone, installed nowhere here, is kept and named on a WARN line: config/ is shared, and another machine may have it
+        # (heal 04, K4). Red on 8cd6b94: "... keeps its held gsd-fast and gsd-gone, gains no baseline = ['gsd-fast'], want
+        # ['gsd-fast', 'gsd-gone']".
+        want("%s: the union project keeps its held gsd-fast and gsd-gone, gains no baseline" % label,
+             [n for n in skills_of(root, ZZZ) if n.startswith("gsd-")], ["gsd-fast", "gsd-gone"])
         want("%s: the union project keeps defuddle" % label, "defuddle" in skills_of(root, ZZZ), True)
         want("%s: the extras row naming an installed gsd-* skill keeps it" % label,
              [n for n in skills_of(root, NAMED) if n.startswith("gsd-")], ["gsd-fast"])

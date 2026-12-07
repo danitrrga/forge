@@ -127,23 +127,34 @@ def projects(skipped=None, raw=False):
 # The data in config/ is shared by every machine, so it names a path under the home folder `~/...` and one under this checkout
 # `<ROOT>/...`, never as one machine spells it. expand() reads a value for this machine, portable() writes a path back in that form.
 ROOT_TOKEN = "<ROOT>"
+# `<ROOT>` names the checkout only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
+# the checkout, so a value holding one is left as written (and refused where a path must be absolute, as the guards refuse it).
+_ROOT_SIBLING = re.compile(re.escape(ROOT_TOKEN) + r"[^/\\\s)'\":*]")
+# The permission rules whose body is a path: Claude Code reads `/x` there relative to the settings file and wants `//x` for an
+# absolute one (sysutil.rule_path), so `<ROOT>` is never expanded into one; project_error refuses it, naming the absolute form.
+PATH_RULE = re.compile(r"^(Read|Edit|Write|MultiEdit|NotebookEdit)\(")
+
+
+def _home_word(value):
+    return value == "~" or value.startswith("~/") or (sysutil.WINDOWS and value.startswith("~\\"))
 
 
 def expand(value):
     """A value of the shared data as this machine reads it: a leading `~` (alone, `~/...`) is HOME and `<ROOT>` is this checkout.
     A value that starts with either is a path, and comes back normalised (os.path.normpath: this system's separators); one that names
     `<ROOT>` further in (a permission rule, `Bash(python3 <ROOT>/x.py:*)`) has it replaced in place, in forward slashes. Anything
-    else, a value that is not a string included, comes back as it is, so data written with absolute paths reads exactly as it did.
-    Applied on read only: what it returns is never written into config/."""
+    else, a value that is not a string included, comes back as it is, so data written with absolute paths reads exactly as it did:
+    `~name/...` (no other user's home is read) and a `<ROOT>` followed by a name (_ROOT_SIBLING) too. Applied on read only: what it
+    returns is never written into config/."""
     if not isinstance(value, str):
         return value
-    if value == "~" or value.startswith("~/") or (sysutil.WINDOWS and value.startswith("~\\")):
+    if _home_word(value):
         return os.path.normpath(HOME + value[1:])
+    if ROOT_TOKEN not in value or _ROOT_SIBLING.search(value):
+        return value
     if value.startswith(ROOT_TOKEN):
         return os.path.normpath(ROOT + value[len(ROOT_TOKEN):])
-    if ROOT_TOKEN in value:
-        return value.replace(ROOT_TOKEN, ROOT.replace("\\", "/"))
-    return value
+    return value.replace(ROOT_TOKEN, ROOT.replace("\\", "/"))
 
 
 def portable(path):
@@ -168,7 +179,8 @@ def expand_command(command, root=None):
     form (hook_command): the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted
     shell line; FileNotFoundError when its program is on no absolute PATH folder. On POSIX, when the root holds whitespace or
     shell-special characters, each word is expanded and shell-quoted so paths stay one argument. A command that does not split as a
-    plain word list (a shell operator, an open quote) is expanded in place, as everywhere else."""
+    plain word list (a shell operator, an open quote) is expanded in place, as everywhere else. Once split, a `~` or `~/...` word is
+    HOME too: no shell reads it any more (an exec form, a quoted word)."""
     root = ROOT if root is None else root
     if ROOT_TOKEN not in command:
         return command
@@ -180,17 +192,48 @@ def expand_command(command, root=None):
         words = None
     if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
         return command.replace(ROOT_TOKEN, root)
-    expanded = [w.replace(ROOT_TOKEN, root) for w in words]
+    expanded = [HOME + w[1:] if _home_word(w) else w.replace(ROOT_TOKEN, root) for w in words]
     if sysutil.WINDOWS:
         return hook_command(*expanded)
     return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
 
 
+def _hook_words(h):
+    """(program, words) of a project hook entry that names `<ROOT>`, else None: its exec form's command and args, or its shell
+    line's words (None too for a line that does not split)."""
+    if not (isinstance(h, dict) and isinstance(h.get("command"), str) and ROOT_TOKEN in h["command"] + str(h.get("args"))):
+        return None
+    if isinstance(h.get("args"), list):
+        return [h["command"]] + [a for a in h["args"] if isinstance(a, str)]
+    try:
+        words = [w.strip("\"'") for w in shlex.split(h["command"], posix=False)]
+    except ValueError:
+        return None
+    return words or None
+
+
+def _hook_program_error(hooks):
+    """Why a project's `hooks` cannot be written on this machine, or None. On Windows a hook naming `<ROOT>` is written in exec form,
+    and its program must be the interpreter (`python3`), an absolute path or a program on an absolute PATH folder: a bare name would
+    be started from the current folder (hooks._expand refuses the same in user_hooks)."""
+    if not sysutil.WINDOWS or not isinstance(hooks, dict):
+        return None
+    for groups in hooks.values():
+        for g in groups if isinstance(groups, list) else []:
+            for h in g.get("hooks") if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []:
+                words = _hook_words(h)
+                prog = words[0] if words else None
+                if prog and prog != "python3" and sysutil.find_program(prog.replace(ROOT_TOKEN, ROOT)) is None:
+                    return ("hooks: `%s` is on no absolute PATH folder, and Windows would start a bare name from the current folder -- "
+                            "install it, or write its full path in the command" % prog)
+    return None
+
+
 def _resolved_hooks(hooks):
-    """A project's `hooks` ({event: [group]}) with each entry's command through expand_command, its fields as hook_fields gives
-    them (an exec form's `args` on Windows). An entry that carries its own `args` has `<ROOT>` and `~` expanded word by word; one
-    whose program cannot be found here keeps the plain replacement (the entry cannot start here either way). A shape it does not
-    know is left as it is, for project_error and the merge to name."""
+    """A project's `hooks` ({event: [group]}) with each entry that names `<ROOT>` expanded as config/forge.json's user_hooks are
+    (expand_command), its fields as hook_fields gives them: an exec form (`command` and `args`) on Windows, its program resolved
+    there, never a bare name. One whose program cannot be found here is left as written, `<ROOT>` and all, for project_error to
+    refuse (_hook_program_error). A shape it does not know is left as it is, for project_error and the merge to name."""
     out = {}
     for event, groups in hooks.items():
         if not isinstance(groups, list):
@@ -204,20 +247,22 @@ def _resolved_hooks(hooks):
             entries = []
             for h in g["hooks"]:
                 if isinstance(h, dict) and isinstance(h.get("command"), str) and ROOT_TOKEN in h["command"] + str(h.get("args")):
-                    if isinstance(h.get("args"), list):
-                        h = dict(h, command=expand(h["command"]), args=[expand(a) for a in h["args"]])
-                    else:
-                        try:
+                    try:
+                        if isinstance(h.get("args"), list):
+                            words = [expand(w) for w in [h["command"]] + h["args"]]
+                            cmd = hook_command(*words) if sysutil.WINDOWS else json.dumps(words, ensure_ascii=False)
+                        else:
                             cmd = expand_command(h["command"])
-                        except FileNotFoundError:
-                            cmd = h["command"].replace(ROOT_TOKEN, ROOT)
-                        fields, kept = hook_fields(cmd), h
-                        h = {}
-                        for k, v in kept.items():  # the entry's own key order, `args` right after `command`
-                            if k == "command":
-                                h.update(fields)
-                            elif k != "args":
-                                h[k] = v
+                    except FileNotFoundError:
+                        entries.append(h)
+                        continue
+                    fields, kept = hook_fields(cmd), h
+                    h = {}
+                    for k, v in kept.items():  # the entry's own key order, `args` right after `command`
+                        if k == "command":
+                            h.update(fields)
+                        elif k != "args":
+                            h[k] = v
                 entries.append(h)
             new_groups.append(dict(g, hooks=entries))
         out[event] = new_groups
@@ -226,9 +271,10 @@ def _resolved_hooks(hooks):
 
 def resolved(prof):
     """A copy of the project `prof` as this machine reads it (expand): `project_path`, the paths of
-    `permissions.additionalDirectories`, the string values of `env`, `<ROOT>` in each `permissions.allow` rule, and the commands of
-    `hooks` (expand_command, as config/forge.json's user_hooks are). A value of another type is left as it is, for project_error to
-    name. Never written back: lib.projects(raw=True) is the files as written."""
+    `permissions.additionalDirectories`, the string values of `env`, `<ROOT>` in each `permissions.allow` rule that is not a path rule
+    (PATH_RULE: project_error refuses one), and the commands of `hooks` (expand_command, as config/forge.json's user_hooks are).
+    `deny` and `ask` are not expanded either: project_error refuses `<ROOT>` there. A value of another type is left as it is, for
+    project_error to name. Never written back: lib.projects(raw=True) is the files as written."""
     if not isinstance(prof, dict):
         return prof
     out = dict(prof)
@@ -239,13 +285,28 @@ def resolved(prof):
     perms = out.get("permissions")
     if isinstance(perms, dict):
         perms = dict(perms)
-        for key in ("allow", "additionalDirectories"):
-            if isinstance(perms.get(key), list):
-                perms[key] = [expand(v) for v in perms[key]]
+        if isinstance(perms.get("allow"), list):
+            perms["allow"] = [v if isinstance(v, str) and PATH_RULE.match(v) else expand(v) for v in perms["allow"]]
+        if isinstance(perms.get("additionalDirectories"), list):
+            perms["additionalDirectories"] = [expand(v) for v in perms["additionalDirectories"]]
         out["permissions"] = perms
     if isinstance(out.get("hooks"), dict):
         out["hooks"] = _resolved_hooks(out["hooks"])
     return out
+
+
+def _rule_error(perms):
+    """Why `permissions` carries a rule forge cannot write on every machine, or None: `<ROOT>` in a deny or ask rule (a rule that
+    matched nothing would let the call through) or in a path rule anywhere (Claude Code reads `/x` there relative to the settings
+    file). Such a rule is written with the absolute path, `//abs/...` in a path rule."""
+    if not isinstance(perms, dict):
+        return None
+    for key in ("allow", "deny", "ask"):
+        for rule in perms.get(key) if isinstance(perms.get(key), list) else []:
+            if isinstance(rule, str) and ROOT_TOKEN in rule and (key != "allow" or PATH_RULE.match(rule)):
+                return ("permissions.%s rule %r names <ROOT>: a deny or ask rule, and a Read/Edit/Write rule anywhere, is written with "
+                        "the absolute path (//abs/... in a path rule), never <ROOT>" % (key, rule))
+    return None
 
 
 # The type of every project field the generator reads, when the field is present: absent is each
@@ -445,7 +506,7 @@ def project_error(prof):
     for guard, on in (("command_guard", prof.get("command_guard") is True), ("worktree_guard", worktree_guard_on(prof))):
         if on and not prof.get("project"):
             return "project is missing, and %s is on (its command names the project)" % guard
-    return None
+    return _rule_error(prof.get("permissions")) or _hook_program_error(prof.get("hooks"))
 
 
 def short(path):
