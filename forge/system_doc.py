@@ -4,9 +4,28 @@ markers around the block, and the rule for a file whose markers are not one comp
 argv, no lib.context and no sys.path edit, so uninstall imports it instead of running the script."""
 import os
 
-from forge import lib
+from forge import lib, sysutil
 
 ROOT_FS = lib.ROOT.replace("\\", "/")  # forward-slash form for doc text
+
+
+def home_form(path):
+    """`path` in forward slashes with HOME written `~`: how the pointer block names a folder. The block lands in files a project or
+    forge's own data history tracks, which every machine shares, so it must read the same wherever HOME is."""
+    p, home = path.replace("\\", "/"), lib.HOME.replace("\\", "/").rstrip("/")
+    pc, hc = (p.lower(), home.lower()) if sysutil.WINDOWS else (p, home)  # Windows names a folder in any case
+    return "~" + p[len(home):] if home and (pc == hc or pc.startswith(hc + "/")) else p
+
+
+ROOT_DOC = home_form(lib.ROOT)  # this checkout as the pointer block names it
+
+
+def doc_text(canon):
+    """The project copy's body from the canonical doc's text: `<ROOT>` is this checkout (forward slashes), so the canonical doc,
+    which every machine shares, names no machine's path."""
+    return canon.replace(lib.ROOT_TOKEN, ROOT_FS)
+
+
 # The canonical doc is the owner's own setup, so it lives in config/. A checkout installed before it moved there still has
 # it in docs/ until the owner moves it, and the engine's code runs at its SessionStart in between: docs/ is read until
 # config/ has the file, so the sync never stops on a missing doc and init never writes an example over the owner's.

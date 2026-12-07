@@ -2186,12 +2186,12 @@ def init_write(integrations, track):
     forge_json["integrations"].update(merged)
     forge_json["codex_harness"] = bool(forge_json["integrations"].get("codex"))
     bundled_fwx = os.path.join(lib.ROOT, "plugins", "fwx")
-    if os.path.isdir(bundled_fwx):
-        forge_json.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": bundled_fwx}
+    if os.path.isdir(bundled_fwx):  # `<ROOT>/plugins/fwx` (lib.portable): config/ is shared by every machine
+        forge_json.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": lib.portable(bundled_fwx)}
     lib.write_text(lib.SETTINGS, lib.dumps(forge_json) + "\n")
     print("wrote  %s" % rel(lib.SETTINGS))
     project = json.loads(example_text("project.claude.json"))
-    project.update(project="forge", project_path=lib.ROOT, writes_tracked_files=False)
+    project.update(project="forge", project_path=lib.portable(lib.ROOT), writes_tracked_files=False)
     put(os.path.join(lib.PROJECTS, "forge.claude.json"), lib.dumps(project) + "\n")
     put(os.path.join(lib.ROOT, "config", "mcp-registry.json"), example_text("mcp-registry.json"))
     put(os.path.join(lib.ROOT, "config", "gateway.json"), example_text("gateway.json"))
@@ -2293,7 +2293,7 @@ def cmd_new(a):
         print(why)
         return 1
     project = json.loads(example_text("project.claude.json"))
-    project.update(project=name, project_path=path, writes_tracked_files=bool(a.writes_tracked_files))
+    project.update(project=name, project_path=lib.portable(path), writes_tracked_files=bool(a.writes_tracked_files))
     lib.write_text(target, lib.dumps(project) + "\n")
     print("wrote  %s" % os.path.relpath(target, lib.ROOT), flush=True)
     return lib.run(["bin/forge", "sync", "--apply", name]).returncode

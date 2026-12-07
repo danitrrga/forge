@@ -298,7 +298,8 @@ def _run(argv, rule):
 
     def load():
         if not read:
-            read.append({pf: lib.read_json(pf) for pf in sorted(projects)})
+            # As lib.projects() reads them: `~` and `<ROOT>` are this machine's paths (lib.resolved), never written back.
+            read.append({pf: lib.resolved(lib.read_json(pf)) for pf in sorted(projects)})
         return read[0]
     for a in adapters.active():
         a.start(ctx, load)

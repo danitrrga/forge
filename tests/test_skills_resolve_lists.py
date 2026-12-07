@@ -33,7 +33,9 @@ TABLE = {
     "common_exclude": ["excl.claude.json"],
     "design_permissions": {"allow": ["Read(d)"], "additionalDirectories": ["/d"]},
 }
-HOME_X = os.path.expanduser("~/x")
+# A common_env value is written as config/forge.json has it (heal 04, E2): `~` stays, lib.resolved reads it as this HOME's.
+# Red on 2bce86c: "FAIL: trimmed env = {'K': '<HOME>/x', 'OFF': 'v'}, want {'K': '~/x', 'OFF': 'v'}" (and the same for opt-out env).
+HOME_X = "~/x"
 
 
 def run(fn, prof, table=TABLE, **kw):
@@ -43,7 +45,7 @@ def run(fn, prof, table=TABLE, **kw):
     return out, notes
 
 
-# a trimmed project: the common skills and permissions are unioned after its own, and env is expanded
+# a trimmed project: the common skills and permissions are unioned after its own, and env is added as written
 out, notes = run("t.claude.json", {"skills_keep": ["mine"], "plugins_keep": ["q"]})
 want("trimmed skills", out["skills_keep"], ["mine", "c1", "c2"])
 want("trimmed plugins", out["plugins_keep"], ["q", "p1"])

@@ -91,7 +91,7 @@ def codex_harness():
     return on("codex") and settings().get("codex_harness") is True
 
 
-def projects(skipped=None):
+def projects(skipped=None, raw=False):
     """{project name: its file's contents} for every config/projects/*.claude.json. A directory that is
     there but cannot be listed raises: glob swallowed the PermissionError and answered "no projects".
     One that is not there has none (a toy checkout, e.g. test_rotate_secret.py's).
@@ -101,7 +101,10 @@ def projects(skipped=None):
     in every session start. Left out is not silent: each one is appended to `skipped` as
     (file name, reason), which session start shows, and the generator names it too ('! could not
     read'). So is one with a field of the wrong type (project_error): a `project_path` of 5 raised
-    TypeError in resolve_project's realpath, in every session start too."""
+    TypeError in resolve_project's realpath, in every session start too.
+
+    Each project comes back resolved (resolved(): `~` and `<ROOT>` as this machine's paths). `raw` gives the files as
+    written, for a writer of config/projects: what it writes back must keep the tokens, never this machine's paths."""
     out = {}
     try:
         names = sorted(os.listdir(PROJECTS))
@@ -115,9 +118,133 @@ def projects(skipped=None):
             except Unreadable as e:
                 why = e.reason
             if why is None:
-                out[n[:-len(".claude.json")]] = prof
+                out[n[:-len(".claude.json")]] = prof if raw else resolved(prof)
             elif skipped is not None:
                 skipped.append((n, why))
+    return out
+
+
+# The data in config/ is shared by every machine, so it names a path under the home folder `~/...` and one under this checkout
+# `<ROOT>/...`, never as one machine spells it. expand() reads a value for this machine, portable() writes a path back in that form.
+ROOT_TOKEN = "<ROOT>"
+
+
+def expand(value):
+    """A value of the shared data as this machine reads it: a leading `~` (alone, `~/...`) is HOME and `<ROOT>` is this checkout.
+    A value that starts with either is a path, and comes back normalised (os.path.normpath: this system's separators); one that names
+    `<ROOT>` further in (a permission rule, `Bash(python3 <ROOT>/x.py:*)`) has it replaced in place, in forward slashes. Anything
+    else, a value that is not a string included, comes back as it is, so data written with absolute paths reads exactly as it did.
+    Applied on read only: what it returns is never written into config/."""
+    if not isinstance(value, str):
+        return value
+    if value == "~" or value.startswith("~/") or (sysutil.WINDOWS and value.startswith("~\\")):
+        return os.path.normpath(HOME + value[1:])
+    if value.startswith(ROOT_TOKEN):
+        return os.path.normpath(ROOT + value[len(ROOT_TOKEN):])
+    if ROOT_TOKEN in value:
+        return value.replace(ROOT_TOKEN, ROOT.replace("\\", "/"))
+    return value
+
+
+def portable(path):
+    """The form a writer of config/ gives the absolute `path`: under this checkout `<ROOT>/...`, else under HOME `~/...` (the
+    checkout first: it is usually under HOME), forward slashes after the token; any other path as it is. expand() of it is the
+    same folder again."""
+    real = os.path.realpath(path)
+    for base, token in ((ROOT, ROOT_TOKEN), (HOME, "~")):
+        base = os.path.realpath(base)
+        try:
+            inside = sysutil.is_inside(real, base)
+        except ValueError:
+            return path
+        if inside:
+            rel = os.path.relpath(real, base)
+            return token if rel == "." else token + "/" + rel.replace("\\", "/")
+    return path
+
+
+def expand_command(command, root=None):
+    """A hook command with `<ROOT>` expanded (`root`, None is this checkout). On Windows a command naming `<ROOT>` becomes an exec
+    form (hook_command): the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted
+    shell line; FileNotFoundError when its program is on no absolute PATH folder. On POSIX, when the root holds whitespace or
+    shell-special characters, each word is expanded and shell-quoted so paths stay one argument. A command that does not split as a
+    plain word list (a shell operator, an open quote) is expanded in place, as everywhere else."""
+    root = ROOT if root is None else root
+    if ROOT_TOKEN not in command:
+        return command
+    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in root):
+        return command.replace(ROOT_TOKEN, root)
+    try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
+    except ValueError:
+        words = None
+    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
+        return command.replace(ROOT_TOKEN, root)
+    expanded = [w.replace(ROOT_TOKEN, root) for w in words]
+    if sysutil.WINDOWS:
+        return hook_command(*expanded)
+    return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
+
+
+def _resolved_hooks(hooks):
+    """A project's `hooks` ({event: [group]}) with each entry's command through expand_command, its fields as hook_fields gives
+    them (an exec form's `args` on Windows). An entry that carries its own `args` has `<ROOT>` and `~` expanded word by word; one
+    whose program cannot be found here keeps the plain replacement (the entry cannot start here either way). A shape it does not
+    know is left as it is, for project_error and the merge to name."""
+    out = {}
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            out[event] = groups
+            continue
+        new_groups = []
+        for g in groups:
+            if not (isinstance(g, dict) and isinstance(g.get("hooks"), list)):
+                new_groups.append(g)
+                continue
+            entries = []
+            for h in g["hooks"]:
+                if isinstance(h, dict) and isinstance(h.get("command"), str) and ROOT_TOKEN in h["command"] + str(h.get("args")):
+                    if isinstance(h.get("args"), list):
+                        h = dict(h, command=expand(h["command"]), args=[expand(a) for a in h["args"]])
+                    else:
+                        try:
+                            cmd = expand_command(h["command"])
+                        except FileNotFoundError:
+                            cmd = h["command"].replace(ROOT_TOKEN, ROOT)
+                        fields, kept = hook_fields(cmd), h
+                        h = {}
+                        for k, v in kept.items():  # the entry's own key order, `args` right after `command`
+                            if k == "command":
+                                h.update(fields)
+                            elif k != "args":
+                                h[k] = v
+                entries.append(h)
+            new_groups.append(dict(g, hooks=entries))
+        out[event] = new_groups
+    return out
+
+
+def resolved(prof):
+    """A copy of the project `prof` as this machine reads it (expand): `project_path`, the paths of
+    `permissions.additionalDirectories`, the string values of `env`, `<ROOT>` in each `permissions.allow` rule, and the commands of
+    `hooks` (expand_command, as config/forge.json's user_hooks are). A value of another type is left as it is, for project_error to
+    name. Never written back: lib.projects(raw=True) is the files as written."""
+    if not isinstance(prof, dict):
+        return prof
+    out = dict(prof)
+    if "project_path" in out:
+        out["project_path"] = expand(out["project_path"])
+    if isinstance(out.get("env"), dict):
+        out["env"] = {k: expand(v) for k, v in out["env"].items()}
+    perms = out.get("permissions")
+    if isinstance(perms, dict):
+        perms = dict(perms)
+        for key in ("allow", "additionalDirectories"):
+            if isinstance(perms.get(key), list):
+                perms[key] = [expand(v) for v in perms[key]]
+        out["permissions"] = perms
+    if isinstance(out.get("hooks"), dict):
+        out["hooks"] = _resolved_hooks(out["hooks"])
     return out
 
 

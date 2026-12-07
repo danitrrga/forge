@@ -404,12 +404,14 @@ def main_world():
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
     # Red on 7b560c1: "FAIL forge.json: framework.plugin_source points at the bundled plugins/fwx directory -- {'source': 'git', 'url': 'https://example.org/fwx.git'}, want {'source': 'directory', 'path': '.../forge/plugins/fwx'}"
     want("the toy checkout carries the bundled plugins/fwx", os.path.isdir(w.path("plugins", "fwx")), True)
+    # In the portable form (lib.portable, heal 04): config/ is shared by every machine, and lib.expand reads `<ROOT>` as this checkout.
+    # Red on 2bce86c: "... plugins/fwx directory -- {'source': 'directory', 'path': '.../forge/plugins/fwx'}, want {..., 'path': '<ROOT>/plugins/fwx'}"
     want("forge.json: framework.plugin_source points at the bundled plugins/fwx directory",
          (fj.get("framework") or {}).get("plugin_source"),
-         {"source": "directory", "path": w.path("plugins", "fwx")})
+         {"source": "directory", "path": "<ROOT>/plugins/fwx"})
     prof = read_json(w.path("config", "projects", "forge.claude.json")) or {}
     want("the checkout's own project", {k: prof.get(k) for k in ("project", "project_path", "servers", "writes_tracked_files")},
-         {"project": "forge", "project_path": w.root, "servers": [], "writes_tracked_files": False})
+         {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable, as plugin_source
     want("the registry is empty", (read_json(w.path("config", "mcp-registry.json")) or {}).get("servers"), {})
     sec = w.path("credentials", "secrets.json")
     want("credentials/secrets.json is `{}`, the user's alone (0600; a user-only ACL on Windows)",

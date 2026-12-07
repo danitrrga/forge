@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""One config for every machine: config/ names a path under the home folder `~/...` and one under the checkout `<ROOT>/...`,
+the engine reads them as this machine's paths (lib.expand, lib.resolved) and never writes a resolved path back.
+
+A desktop-shaped toy world (HOME its own, every project folder made empty at HOME/dev/Projects/<name>, the checkout beside
+HOME as tests/sandbox.py's worlds keep it, the one shape lib.may_write lets a toy HOME write on Windows) is built twice at the
+same place: once with its project files, MCP registry, forge.json and AGENT-SYSTEM.md in the portable form, once with the
+absolute paths that form names. `forge sync --apply --all` must write the same bytes in both (every file under HOME and what it
+writes into the checkout, whose config/ is left out) and print the same lines: the tokens expand to what was written before.
+Then, in the portable world, the writers of config/ keep the tokens:
+  * sync_skill_keep.py --apply leaves `~` (a common_env value, a project_path) and `<ROOT>` (a rule, forge's project_path) as
+    written, in LF; a declared skill this machine lacks is a WARN line, exit 0, and stays; an undeclared one is still pruned;
+  * `forge new PATH` (a folder under HOME) and `forge new NAME` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
+  * `forge init` writes `<ROOT>` as the forge project's project_path and `<ROOT>/plugins/fwx` as the framework's plugin_source;
+  * framework.plugin_source, framework.paths and local_plugins read `<ROOT>` (E4);
+  * the pointer block names a checkout under HOME `~/...`, and `<ROOT>` in AGENT-SYSTEM.md is the checkout in the copy (E10).
+
+Red on 2bce86c, this file as it is: 14 of 25 checks on Linux, 15 on Windows (the LF check), first lines:
+  FAIL sync --apply: the two worlds write the same files -- ... 'forge/~/dev/Projects/tool/.codex/config.toml', ...
+  FAIL sync --apply: the two worlds print the same lines --    claude key: ~/dev/Projects/app
+  FAIL unit: ran -- Traceback (most recent call last):
+  FAIL E10: the pointer names the checkout ~/forge when it is under HOME -- <!-- BEGIN FORGE-SYSTEM-POINTER ...
+  FAIL E10: <ROOT> in AGENT-SYSTEM.md is the checkout in the copy --
+  FAIL E4: framework.plugin_source <ROOT> -- [None, 'framework.plugin_source.path <ROOT>/plugins/toyfw is not absolute (or ~/...)', ...
+  FAIL E4: framework.paths <ROOT> -- {'verdict': '<ROOT>/scripts/design/design.py'}
+  FAIL E4: local_plugins <ROOT> -- [[], ['local_plugins[0] <ROOT>/plugins/toyfw is not absolute (or ~/...)']]
+  FAIL skill keep --apply: common_env `~` kept -- {..., 'MCPORTER_CONFIG': '<HOME>/.config/mcporter/mcporter.json'}
+  FAIL skill keep --apply: the file is LF -- True                                          (Windows only)
+  FAIL skill keep: a declared skill this machine lacks is a WARN, exit 0 -- exit 1: ! declared skill(s) not installed in ...
+  FAIL forge new PATH writes ~/dev/Projects/newp -- '<HOME>/dev/Projects/newp'
+  FAIL forge new NAME writes ~/dev/Projects/demo -- '<HOME>/dev/Projects/demo'
+  FAIL forge init: forge's project_path is <ROOT> -- '<world>/init/forge'
+  FAIL forge init: plugin_source is <ROOT>/plugins/fwx -- <world>/init/forge/plugins/fwx
+Negative controls on the finished code, each mutation put back (FAILs it produced):
+  sync_skill_keep reads lib.projects() resolved   -- 3: project_path `~` kept, a `<ROOT>` rule kept, forge's `<ROOT>` kept
+  sync's loader without lib.resolved              -- 2: the two worlds write the same files / print the same lines
+  resolved_server without lib.expand             -- 1: the two worlds write the same files (home/.claude.json)
+  prune_dangling blind to declared names          -- 1: a declared skill this machine lacks stays
+  system_doc.doc_text returning the text as is    -- 2: the same files (the AGENT-SYSTEM.md copies), <ROOT> in AGENT-SYSTEM.md
+  ROOT_DOC absolute                               -- 1: the pointer names the checkout ~/forge
+  skills._apply_common expanding common_env again -- 1: common_env `~` kept
+  lib.portable returning its argument             -- 5: unit: portable, forge new PATH and NAME, forge init (both)
+"""
+import difflib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+failures, looked = [], [0]
+PROJECTS_REL = os.path.join("dev", "Projects")
+EXTRA_DOC = "\nThe checkout's own settings: <ROOT>/config/forge.json.\n"
+
+
+def check(label, ok, detail=""):
+    looked[0] += 1
+    if not ok:
+        failures.append("%s -- %s" % (label, str(detail)[-1500:]))
+
+
+def read_json(p):
+    with open(p, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def write_json(p, doc):
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(doc, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+
+
+def run(engine, env, *args, cwd=None):
+    r = subprocess.run([sys.executable] + list(args), cwd=cwd or engine, env=env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+    return r.returncode, r.stdout
+
+
+def forge(engine, env, *args, cwd=None):
+    return run(engine, env, os.path.join(engine, "bin", "forge"), *args, cwd=cwd)
+
+
+def py(engine, env, code):
+    return run(engine, env, "-c", "import sys; sys.path.insert(0, %r)\n%s" % (engine, code))
+
+
+def world(top, portable):
+    """The desktop-shaped world at `top`, emptied first: returns (engine, home, env). `portable` writes the tokens, else what
+    they name here."""
+    if os.path.exists(top):
+        sandbox.rmtree(top)
+    home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
+    projects = os.path.join(home, PROJECTS_REL)
+    engine = os.path.join(top, "forge")
+    sandbox.copy_checkout(engine, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
+    os.makedirs(tmp)
+    os.makedirs(projects)
+    sandbox.seed(engine)
+    home_t = "~" if portable else home.replace("\\", "/")
+    root_t = "<ROOT>" if portable else engine.replace("\\", "/")
+    pdir = os.path.join(engine, "config", "projects")
+    for name in sorted(os.listdir(pdir)):
+        p = os.path.join(pdir, name)
+        doc = read_json(p)
+        base = os.path.basename(doc["project_path"])
+        if base == "forge":
+            doc["project_path"] = root_t if portable else engine
+        else:
+            doc["project_path"] = ("~/dev/Projects/" + base) if portable else os.path.join(projects, base)
+            os.makedirs(os.path.join(projects, base), exist_ok=True)
+        if doc.get("project") == "app":
+            doc["servers"] = ["toy-local"]
+            doc["env"] = dict(doc.get("env") or {}, TOY_PATH=home_t + "/.config/toy/toy.json")
+            doc["permissions"] = {"allow": ["Bash(python3 %s/scripts/design/design.py:*)" % root_t],
+                                  "additionalDirectories": [root_t + "/design"]}
+            if not portable:  # what expand gives a leading token: this system's separators
+                doc["env"]["TOY_PATH"] = os.path.normpath(doc["env"]["TOY_PATH"])
+                doc["permissions"]["additionalDirectories"] = [os.path.join(engine, "design")]
+        if doc.get("hooks"):
+            text = json.dumps(doc["hooks"]).replace("/opt/toy-forge", root_t)
+            doc["hooks"] = json.loads(text)
+            if os.name == "nt" and not portable:  # what `python3 <ROOT>/...` is on Windows: the exec form (lib.hook_command)
+                for groups in doc["hooks"].values():
+                    for g in groups:
+                        g["hooks"] = [{"type": h["type"], "command": os.path.abspath(sys.executable).replace("\\", "/"),
+                                       "args": [h["command"].split(" ", 1)[1]], "timeout": h["timeout"]} for h in g["hooks"]]
+        write_json(p, doc)
+    reg_p = os.path.join(engine, "config", "mcp-registry.json")
+    reg = read_json(reg_p)
+    reg["servers"]["toy-local"] = {"type": "stdio", "command": root_t + "/scripts/tools/toy-mcp",
+                                   "args": [home_t + "/.toy/server.js", "--flag"], "env": {}}
+    if not portable:
+        s = reg["servers"]["toy-local"]
+        s["command"], s["args"][0] = os.path.normpath(s["command"]), os.path.normpath(s["args"][0])
+    write_json(reg_p, reg)
+    doc_p = os.path.join(engine, "config", "AGENT-SYSTEM.md")
+    with open(doc_p, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(EXTRA_DOC.replace("<ROOT>", root_t))
+    skill = os.path.join(engine, "skills", "toy-common")
+    os.makedirs(skill)
+    with open(os.path.join(skill, "SKILL.md"), "w", encoding="utf-8") as fh:
+        fh.write("---\nname: toy-common\ndescription: stub\n---\n")
+    os.makedirs(os.path.join(engine, "credentials"))
+    with open(os.path.join(engine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
+        fh.write("{}\n")
+    os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
+    sandbox.installed_settings(home, engine)
+    sandbox.git(engine, "init", "-q")
+    sandbox.git(engine, "add", "-A")
+    sandbox.git(engine, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "world")
+    return engine, home, sandbox.bare_env(home, tmp)
+
+
+def tree(home, engine):
+    """{path: bytes} of every file under HOME and of what sync writes into the checkout (the forge project's own files), less
+    the checkout's config/, credentials/ and .git (their own forms differ on purpose)."""
+    out = {}
+    top = os.path.dirname(engine)
+    skip = {os.path.join(engine, n) for n in ("config", ".git", "credentials")}
+    for base in (home, engine):
+        for d, dirs, files in os.walk(base):
+            dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip and x != ".git"]
+            for n in files:
+                p = os.path.join(d, n)
+                with open(p, "rb") as fh:
+                    out[os.path.relpath(p, top).replace("\\", "/")] = fh.read()
+    return out
+
+
+def project_files(engine):
+    pdir = os.path.join(engine, "config", "projects")
+    out = {}
+    for n in sorted(os.listdir(pdir)):
+        with open(os.path.join(pdir, n), "rb") as fh:
+            out[n] = fh.read()
+    return out
+
+
+def same_output(top):
+    """Builds both worlds at `top` and runs `forge sync --apply --all` in each; returns the portable world (engine, home, env)."""
+    seen = {}
+    for portable in (False, True):
+        engine, home, env = world(top, portable)
+        before = project_files(engine)
+        code, out = forge(engine, env, "sync", "--apply", "--all")
+        seen[portable] = (code, out, tree(home, engine))
+        if portable:
+            check("sync --apply: the project files are not written", project_files(engine) == before,
+                  [n for n in before if project_files(engine).get(n) != before[n]])
+    (c0, o0, t0), (c1, o1, t1) = seen[False], seen[True]
+    check("sync --apply: the portable world exits as the absolute one does", c1 == c0, (c1, o1))
+    check("sync --apply: the absolute world wrote a project's settings (control)",
+          "home/dev/Projects/app/.claude/settings.local.json" in t0, sorted(k for k in t0 if not k.startswith("forge/"))[:20])
+    diff = sorted(k for k in set(t0) | set(t1) if t0.get(k) != t1.get(k))
+    first = next((k for k in diff if k in t0 and k in t1), None)
+    check("sync --apply: the two worlds write the same files",
+          not diff, "only in absolute: %s; only in portable: %s; differ: %s%s" % (
+              [k for k in diff if k not in t1], [k for k in diff if k not in t0], [k for k in diff if k in t0 and k in t1],
+              "" if first is None else "\n" + "\n".join(difflib.unified_diff(
+                  t0[first].decode(errors="replace").splitlines(), t1[first].decode(errors="replace").splitlines(), "absolute", "portable",
+                  lineterm=""))))
+    check("sync --apply: the two worlds print the same lines", o0 == o1,
+          "\n".join(l for l in o1.splitlines() if l not in o0.splitlines())[:1500])
+    slp = t0.get("home/dev/Projects/app/.claude/settings.local.json", b"").decode()
+    check("sync --apply: the absolute world's settings hold the expanded rule (control)",
+          "scripts/design/design.py:*)" in slp and "<ROOT>" not in slp and "~/" not in slp, slp[:600])
+    return engine, home, env
+
+
+def skill_keep_cases(engine, home, env):
+    script = os.path.join(engine, "scripts", "sync", "sync_skill_keep.py")
+    app_p = os.path.join(engine, "config", "projects", "app.claude.json")
+    cfg_p = os.path.join(engine, "config", "forge.json")
+    sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-common")
+    app = read_json(app_p)
+    app["skills_keep"] = ["toy-common", "toy-gone"]  # toy-gone: declared nowhere, installed nowhere
+    write_json(app_p, app)
+    code, out = run(engine, env, script, "--apply")
+    check("skill keep --apply: runs", code == 0, "exit %d: %s" % (code, out))
+    with open(app_p, "rb") as fh:
+        raw = fh.read()
+    app = json.loads(raw)
+    check("skill keep --apply: common_env `~` kept", app.get("env", {}).get("MCPORTER_CONFIG") == "~/.config/mcporter/mcporter.json",
+          app.get("env"))
+    check("skill keep --apply: project_path `~` kept", app.get("project_path") == "~/dev/Projects/app", app.get("project_path"))
+    check("skill keep --apply: a `<ROOT>` rule kept", "Bash(python3 <ROOT>/scripts/design/design.py:*)" in app["permissions"]["allow"],
+          app["permissions"])
+    check("skill keep --apply: the file is LF", b"\r\n" not in raw, b"\r\n" in raw)
+    check("skill keep --apply: a skill declared nowhere and installed nowhere is pruned (control)",
+          "toy-gone" not in app["skills_keep"], app["skills_keep"])
+    fj = read_json(os.path.join(engine, "config", "projects", "forge.claude.json"))
+    check("skill keep --apply: forge's project_path `<ROOT>` kept", fj.get("project_path") == "<ROOT>", fj.get("project_path"))
+    cfg = read_json(cfg_p)
+    cfg["skill_keep"]["common_skills"] = ["toy-common", "toy-elsewhere"]  # declared, installed on another machine only
+    # tool takes no common layer, so nothing adds the name back after a prune: what it holds is what the prune left
+    cfg["skill_keep"]["common_exclude"] = ["tool.claude.json"]
+    write_json(cfg_p, cfg)
+    tool_p = os.path.join(engine, "config", "projects", "tool.claude.json")
+    tool = read_json(tool_p)
+    tool["skills_keep"] = ["toy-common", "toy-elsewhere"]
+    write_json(tool_p, tool)
+    code, out = run(engine, env, script, "--apply")
+    check("skill keep: a declared skill this machine lacks is a WARN, exit 0",
+          code == 0 and "WARN" in out and "toy-elsewhere" in out, "exit %d: %s" % (code, out))
+    tool = read_json(tool_p)
+    check("skill keep --apply: a declared skill this machine lacks stays", "toy-elsewhere" in tool["skills_keep"], tool["skills_keep"])
+
+
+def new_cases(engine, home, env):
+    folder = os.path.join(home, PROJECTS_REL, "newp")
+    os.makedirs(folder)
+    code, out = forge(engine, env, "new", folder)
+    p = os.path.join(engine, "config", "projects", "newp.claude.json")
+    got = read_json(p).get("project_path") if os.path.exists(p) else None
+    check("forge new PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
+    cfg_p = os.path.join(engine, "config", "forge.json")
+    cfg = read_json(cfg_p)
+    cfg["projects_dir"] = "~/dev/Projects"
+    write_json(cfg_p, cfg)
+    cwd = os.path.join(os.path.dirname(home), "cwd")
+    os.makedirs(cwd, exist_ok=True)
+    genv = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+    code, out = forge(engine, genv, "new", "demo", "--stack", "generic", "--apply", cwd=cwd)
+    p = os.path.join(engine, "config", "projects", "demo.claude.json")
+    got = read_json(p).get("project_path") if os.path.exists(p) else None
+    check("forge new NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
+
+
+def framework_cases(engine, env):
+    plug = os.path.join(engine, "plugins", "toyfw")
+    os.makedirs(os.path.join(plug, ".claude-plugin"))
+    write_json(os.path.join(plug, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
+    cfg_p = os.path.join(engine, "config", "forge.json")
+    cfg = read_json(cfg_p)
+    cfg.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": "<ROOT>/plugins/toyfw"}
+    cfg["framework"]["paths"] = {"verdict": "<ROOT>/scripts/design/design.py"}
+    cfg["local_plugins"] = ["<ROOT>/plugins/toyfw"]
+    write_json(cfg_p, cfg)
+    code, out = py(engine, env, "import json\nfrom forge import framework, marketplace\nsrc, why = framework._source()\n"
+                   "doc = framework._document({}, 'toy', %r)\nprint(json.dumps([src and src['path'], why, doc['paths'], "
+                   "marketplace.local_entries()]))" % engine)
+    try:
+        src, why, paths, local = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        src = why = paths = local = None
+    check("E4: framework.plugin_source <ROOT>", src == plug and why is None, [src, why, out[-600:]])
+    check("E4: framework.paths <ROOT>", paths == {"verdict": os.path.join(engine, "scripts", "design", "design.py")}, paths)
+    check("E4: local_plugins <ROOT>", local == [[["toyfw", plug]], []], local)
+
+
+def doc_cases(engine, home, env):
+    """E10. The pointer block, read with HOME the checkout's parent (the desktop's shape: forge under HOME), names the checkout
+    `~/forge`; `<ROOT>` in AGENT-SYSTEM.md is the checkout, in forward slashes, in the project copy sync wrote."""
+    top = os.path.dirname(engine)
+    code, out = py(engine, dict(env, HOME=top, USERPROFILE=top), "\n".join([
+        "import json, os", "from forge import lib",
+        "mod = lib.load_module('toy_sync_system_doc', os.path.join(lib.ROOT, 'scripts', 'sync', 'sync_system_doc.py'))",
+        "print(json.dumps(mod.POINTER))"]))
+    try:
+        pointer = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        pointer = out
+    check("E10: the pointer names the checkout ~/forge when it is under HOME",
+          "(`~/forge`)" in pointer and top.replace("\\", "/") not in pointer, pointer[:800])
+    copy = os.path.join(home, PROJECTS_REL, "app", ".claude", "AGENT-SYSTEM.md")
+    text = open(copy, encoding="utf-8").read() if os.path.exists(copy) else ""
+    check("E10: <ROOT> in AGENT-SYSTEM.md is the checkout in the copy",
+          EXTRA_DOC.replace("<ROOT>", engine.replace("\\", "/")) in text and "<ROOT>" not in text, text[-400:])
+
+
+def init_case(top):
+    """`forge init`'s writer alone (cli.init_write), in an engine copy that holds a plugins/fwx folder."""
+    engine = os.path.join(top, "forge")
+    sandbox.copy_engine(engine)
+    home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
+    for d in (home, tmp, os.path.join(engine, "plugins", "fwx")):
+        os.makedirs(d, exist_ok=True)
+    env = sandbox.bare_env(home, tmp)
+    code, out = py(engine, env, "from forge import cli\ncli.init_write({}, False)")
+    cfg_p = os.path.join(engine, "config", "forge.json")
+    fj_p = os.path.join(engine, "config", "projects", "forge.claude.json")
+    src = read_json(cfg_p).get("framework", {}).get("plugin_source", {}).get("path") if os.path.exists(cfg_p) else None
+    pp = read_json(fj_p).get("project_path") if os.path.exists(fj_p) else None
+    check("forge init: forge's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
+    check("forge init: plugin_source is <ROOT>/plugins/fwx", src == "<ROOT>/plugins/fwx", src)
+
+
+def unit_cases(engine, env):
+    """lib.expand, lib.portable and lib.resolved in the world's engine, HOME the world's."""
+    code, out = py(engine, env, "\n".join([
+        "import json, os", "from forge import lib",
+        "home, root = lib.HOME, lib.ROOT",
+        "prof = {'project_path': '~/dev/Projects/app', 'env': {'A': '~/x', 'B': '${SECRET}', 'C': '/abs'},",
+        "        'permissions': {'allow': ['Bash(python3 <ROOT>/x.py:*)'], 'additionalDirectories': ['<ROOT>/design'], 'deny': ['Read(~/y)']},",
+        "        'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'python3 <ROOT>/hooks/x.py', 'timeout': 5}]}]}}",
+        "r = lib.resolved(prof)",
+        "print(json.dumps({'pp': r['project_path'], 'env': r['env'], 'perms': r['permissions'], 'hook': r['hooks']['Stop'][0]['hooks'][0],",
+        "  'orig': prof['project_path'], 'portable': [lib.portable(os.path.join(home, 'dev', 'x')), lib.portable(os.path.join(root, 'y')),",
+        "  lib.portable(root), lib.portable(home)], 'other': lib.expand('/srv/x'), 'tilde_user': lib.expand('~user/x'),",
+        "  'home': home, 'root': root}))"]))
+    try:
+        got = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        check("unit: ran", False, out[-800:])
+        return
+    home, root = got["home"], got["root"]
+    check("unit: project_path ~", got["pp"] == os.path.join(home, "dev", "Projects", "app"), got["pp"])
+    check("unit: env ~ expanded, a secret and an absolute path as they are",
+          got["env"] == {"A": os.path.join(home, "x"), "B": "${SECRET}", "C": "/abs"}, got["env"])
+    check("unit: a <ROOT> rule, forward slashes", got["perms"]["allow"] == ["Bash(python3 %s/x.py:*)" % root.replace("\\", "/")], got["perms"])
+    check("unit: additionalDirectories <ROOT>", got["perms"]["additionalDirectories"] == [os.path.join(root, "design")], got["perms"])
+    check("unit: a deny rule is not touched", got["perms"]["deny"] == ["Read(~/y)"], got["perms"])
+    hook = got["hook"]
+    words = [hook["command"]] + hook.get("args", [])
+    check("unit: a project hook's <ROOT> expanded", "<ROOT>" not in json.dumps(hook) and any(
+        w.replace("\\", "/").endswith(root.replace("\\", "/") + "/hooks/x.py") for w in " ".join(words).split() + words), hook)
+    check("unit: resolved never changes its argument", got["orig"] == "~/dev/Projects/app", got["orig"])
+    check("unit: portable", got["portable"] == ["~/dev/x", "<ROOT>/y", "<ROOT>", "~"], got["portable"])
+    check("unit: a path with no token as it is", (got["other"], got["tilde_user"]) == ("/srv/x", "~user/x"), (got["other"], got["tilde_user"]))
+
+
+def main():
+    top = sandbox.mkdtemp("portable-config-")
+    try:
+        engine, home, env = same_output(os.path.join(top, "w"))
+        unit_cases(engine, env)
+        doc_cases(engine, home, env)
+        framework_cases(engine, env)
+        skill_keep_cases(engine, home, env)
+        new_cases(engine, home, env)
+        init_case(os.path.join(top, "init"))
+    finally:
+        sandbox.cleanup()
+    for f in failures:
+        print("FAIL", f)
+    print("%d checks, %d failed" % (looked[0], len(failures)))
+    if looked[0] == 0:
+        print("FAIL nothing looked at")
+        return 1
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

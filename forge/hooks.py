@@ -187,26 +187,14 @@ def _expand(command):
     the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. On POSIX
     when ROOT itself holds whitespace or shell-special characters, each word is expanded and shell-quoted so paths stay one
     argument. A command that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as
-    everywhere else."""
-    if "<ROOT>" not in command:
-        return command
-    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in ROOT):
-        return command.replace("<ROOT>", ROOT)
-    try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
-        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
-    except ValueError:
-        words = None
-    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
-        return command.replace("<ROOT>", ROOT)
-    expanded = [w.replace("<ROOT>", ROOT) for w in words]
-    if sysutil.WINDOWS:
-        try:
-            return lib.hook_command(*expanded)
-        except FileNotFoundError:
-            # Never a bare name: Windows would start a program of that name from the current directory.
-            sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
-                     ".com -- install it, or write its full path in the command" % expanded[0])
-    return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
+    everywhere else. The expansion is lib.expand_command, which a project's own `hooks` go through too (lib.resolved)."""
+    try:
+        return lib.expand_command(command, ROOT)
+    except FileNotFoundError:
+        # Never a bare name: Windows would start a program of that name from the current directory.
+        program = shlex.split(command, posix=False)[0].strip("\"'")
+        sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
+                 ".com -- install it, or write its full path in the command" % program.replace("<ROOT>", ROOT))
 
 
 def _split_codex_words(cmd):

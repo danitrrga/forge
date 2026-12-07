@@ -82,6 +82,11 @@ def resolved_server(name, regdef, secrets, errors):
     # `_headers_present`), never configuration: none of them is written to a generated file.
     d = {k: copy.deepcopy(v) for k, v in regdef.items() if not str(k).startswith("_")}
     d.pop("deny_tools", None)
+    # The registry is shared by every machine: `~` and `<ROOT>` in the program and its arguments are this machine's paths.
+    if "command" in d:
+        d["command"] = lib.expand(d["command"])
+    if isinstance(d.get("args"), list):
+        d["args"] = [lib.expand(a) for a in d["args"]]
     # `headers` is resolved exactly like `env`. It was once not resolved at all --
     # the only mention of headers in this file was the no-op pop above -- so a "${VAR}" inside a
     # headers block was written into the generated config verbatim and shipped to the server as a

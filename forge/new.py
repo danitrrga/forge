@@ -801,7 +801,8 @@ def create(a):
                 if project.get("plugins_keep") and "skills_keep" not in project and common:  # trimming with no skills kept hides every global skill
                     project["skills_keep"] = common
                 undo.append(("file", project_file))  # absent until the write: checked above, under the lock
-                lib.write_text(project_file, lib.dumps(project) + "\n")
+                # project_path in the form config/ is shared in (lib.portable): `~/...`, never this machine's HOME
+                lib.write_text(project_file, lib.dumps(dict(project, project_path=lib.portable(target))) + "\n")
                 print("wrote  %s" % os.path.relpath(project_file, lib.ROOT))
                 if (not a.no_baseline and (row or extras)) or lifted:
                     lib.write_text(lib.SETTINGS, lib.dumps(doc) + "\n", mode="keep")  # atomic: when it fails, forge.json is as it was

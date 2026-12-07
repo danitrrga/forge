@@ -40,7 +40,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 
 from forge import lib, owned, sysutil  # noqa: E402
-from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_FS, block_span, marker_error  # noqa: E402
+from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_DOC, block_span, doc_text, home_form, marker_error  # noqa: E402
 # A SessionStart run writes its own project only; a refused --apply is a dry-run.
 CTX = lib.context(sys.argv[1:])
 MIGRATE = "--migrate" in sys.argv[1:]
@@ -63,7 +63,7 @@ POINTER = (
     BEGIN + "\n\n"
     "## Shared agent-config system\n\n"
     "This project's MCP servers, skills, plugins, and memory are governed by a **shared system "
-    "rooted in forge** (`" + ROOT_FS + "`). Generated files here "
+    "rooted in forge** (`" + ROOT_DOC + "`). Generated files here "
     "(`.claude/settings.local.json`, `~/.claude.json`) are **overwritten on every "
     "SessionStart** — do not hand-edit them. `.mcp.json` is NOT one of them: nothing generates "
     "it, so it is yours to maintain and it will never be corrected.\n\n"
@@ -92,13 +92,13 @@ def ui_paragraph(proj_dir, profs):
                 "screenshots to accept) goes on a verdict page, never into a chat question. In this project the command is `"
                 + own.strip() + "`: use it, not forge's `design.py verdict`; this file describes how it is used. End your "
                 "message with the `xdg-open` line it prints.\n")
-    tool = ROOT_FS + "/scripts/design/design.py"
+    tool = ROOT_DOC + "/scripts/design/design.py"
     if not os.path.isfile(os.path.join(ROOT, "scripts", "design", "design.py")):
         return ""
     return ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, changed "
             "screenshots to accept) goes on a verdict page, never into a chat question. If this file names a command for it, "
             "use that; otherwise write `decisions.json` in a folder and run `python3 " + tool + " verdict <folder>` (the format "
-            "is in `" + ROOT_FS + "/design/verdict/README.md`), then end your message with the `xdg-open` line it prints. The owner "
+            "is in `" + ROOT_DOC + "/design/verdict/README.md`), then end your message with the `xdg-open` line it prints. The owner "
             "answers on the page and pastes the JSON that `Copy answers` gives into the chat: never wait on the page; the README says "
             "how to read it.\n")
 
@@ -120,7 +120,7 @@ def profiles_paragraph(proj_dir, profs):
             "\"PROMPT\"` from that folder, never from a project nested inside it, which has its own profiles or none; `run` "
             "prints only that session's final answer. `FORGE_PROFILE` is this session's profile when forge started it with "
             "`forge start @NAME` or `forge run @NAME`; a session started any other way has no such variable.\n"
-            % (names[0], proj_dir))
+            % (names[0], home_form(proj_dir)))
 
 
 def pointer(proj_dir, profs):
@@ -139,7 +139,7 @@ def pointer(proj_dir, profs):
         "**Not in `%s`, a frozen project:** forge writes nothing there, so its files are not "
         "regenerated at SessionStart and a `.claude/AGENT-SYSTEM.md` in it, if any, is a stale "
         "copy. Why, and how to lift it: `_frozen_doc` in `%s/config/projects/%s.claude.json`.\n"
-        % (os.path.normpath(profs[n]["project_path"]), ROOT_FS, n) for n in frozen)
+        % (home_form(os.path.normpath(profs[n]["project_path"])), ROOT_DOC, n) for n in frozen)
     return base[:-len(END)] + "\n" + note + END
 
 
@@ -186,7 +186,7 @@ def ensure_doc_copy(proj_dir, changes):
     if refused:
         changes.append((refused, dst))
         return
-    want = GEN_BANNER + open(CANON, encoding="utf-8").read()
+    want = GEN_BANNER + doc_text(open(CANON, encoding="utf-8").read())
     if lib.holds(dst, want):
         return
     changes.append(("copy", dst))

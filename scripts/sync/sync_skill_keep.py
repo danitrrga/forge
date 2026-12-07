@@ -32,7 +32,7 @@ USAGE
                                                      # (forge doctor's "skill keep" row); never writes
   # then: python scripts/sync/sync_agent_config.py --apply   (propagate to settings.local.json)
 """
-import json, os, sys
+import os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOME = os.path.expanduser("~")
@@ -47,7 +47,7 @@ APPLY = lib.apply_allowed("--apply" in sys.argv)  # a worktree or a copy of forg
 
 # The tables are data, in config/forge.json's skill_keep (docs/portable-design.md section 4); the
 # WHY of each is the `_doc` key beside it there. Order is output (the unions append in list order),
-# so nothing here sorts. `~` in a common_env value is this HOME's, and `@NAME` in an extras row is
+# so nothing here sorts. `~` in a common_env value is written as it is (lib.resolved reads it as this HOME's), and `@NAME` in an extras row is
 # skill_keep.sets[NAME], in place. A missing key is an empty table, which is a stranger's forge.
 SKILL_KEEP = lib.settings().get("skill_keep") or {}
 
@@ -79,20 +79,36 @@ def installed_skills():
     return set(skills.skill_dirs(GLOBAL_SKILLS))  # a stranger who has installed no skill yet: empty
 
 
+def declared_names():
+    """Every skill name config/forge.json declares: COMMON_SKILLS, the EXTRAS rows (their @SETs expanded) and every set."""
+    names = set(COMMON_SKILLS)
+    for row in EXTRAS.values():
+        names.update(row)
+    for row in (SKILL_KEEP.get("sets") or {}).values():
+        names.update(n for n in row if isinstance(n, str))
+    return names
+
+
 def check_declared(installed):
-    """Fail loudly on a skill name this script would write that no longer exists.
+    """Name a skill this script would write that is not installed here, and fail loudly on an opt-out that cannot mean anything.
 
     Set subtraction in sync_agent_config.py makes a dangling `skills_keep` entry a silent
     no-op, so a renamed or deleted skill used to sit in the projects forever while the
-    SessionStart banner still counted it in "kept-global N"."""
-    bad = []
+    SessionStart banner still counted it in "kept-global N". A declared name that is not in ~/.claude/skills is a WARN line,
+    not an exit: config/ is shared by every machine, and a skill one machine lacks (installed on another one only) is not a
+    typo there. It is never pruned either (prune_dangling): pruning it here would undo the other machine's file."""
+    missing = []
     for name in COMMON_SKILLS:
         if name not in installed:
-            bad.append("COMMON_SKILLS -> %s" % name)
+            missing.append("COMMON_SKILLS -> %s" % name)
     for fn, names in EXTRAS.items():
         for name in names:
             if name not in installed:
-                bad.append("EXTRAS[%s] -> %s" % (fn, name))
+                missing.append("EXTRAS[%s] -> %s" % (fn, name))
+    if missing:
+        print("WARN declared skill(s) not installed in %s (kept in the projects: installed on another machine, or a typo):\n    %s"
+              % (GLOBAL_SKILLS, "\n    ".join(missing)))
+    bad = []
     # An opt-out naming something the COMMON layer does not carry is a typo that opts out of
     # nothing, and the name it meant keeps coming back.
     for fn, names in COMMON_OPT_OUT.items():
@@ -103,16 +119,17 @@ def check_declared(installed):
         if not os.path.exists(os.path.join(PROF, fn)):
             bad.append("COMMON_OPT_OUT[%s] -> no such project" % fn)
     if bad:
-        sys.exit("! declared skill(s) not installed in %s:\n    %s"
-                 % (GLOBAL_SKILLS, "\n    ".join(bad)))
+        sys.exit("! skill_keep.common_opt_out in config/forge.json opts out of nothing:\n    %s" % "\n    ".join(bad))
 
 
-def prune_dangling(d, installed):
-    """Drop skills_keep entries with no installed skill behind them."""
+def prune_dangling(d, installed, declared=frozenset()):
+    """Drop skills_keep entries with no skill behind them: not installed here, not declared in config/forge.json and not one of
+    forge's own skills/ (`declared`). A name declared or in forge's skills/ is missing on this machine only, and stays: config/ is
+    shared, and pruning it here would undo the file of the machine that has it."""
     sk = d.get("skills_keep")
     if sk is None:
         return []
-    keep = [s for s in sk if s == "*" or s in installed]  # "*" = keep-all wildcard, not a name
+    keep = [s for s in sk if s == "*" or s in installed or s in declared]  # "*" = keep-all wildcard, not a name
     if keep == sk:
         return []
     d["skills_keep"] = keep
@@ -141,6 +158,7 @@ def audit_trim(projects):
 def main():
     installed = installed_skills()
     check_declared(installed)
+    declared = declared_names() | set(skills.skill_dirs(os.path.join(ROOT, "skills")))
     print("MODE:", "APPLY" if APPLY else "DRY-RUN (pass --apply to write)")
     print("COMMON: %d skills, %d perms, %d env, %d plugins | excluded: %d\n"
           % (len(COMMON_SKILLS), len(COMMON_PERMISSIONS["allow"]),
@@ -156,7 +174,8 @@ def main():
     # one that cannot be read, is not an object or has a field of the wrong type is named and
     # skipped, the rest still run, and the exit is 1 at the end (a '!' line means exit 1).
     skipped = []
-    profs = {name + ".claude.json": d for name, d in lib.projects(skipped).items()}
+    # raw: the files as written. What is written back keeps `~` and `<ROOT>`, never this machine's paths (lib.resolved).
+    profs = {name + ".claude.json": d for name, d in lib.projects(skipped, raw=True).items()}
     for fn, why in sorted(skipped):
         print("! %s unreadable: %s -- skipped" % (fn, why))
     for fn in sorted(profs):
@@ -165,7 +184,7 @@ def main():
         notes = []
 
         # Layer 0: drop names no installed skill answers to (self-heals after a deletion)
-        notes += prune_dangling(d, installed)
+        notes += prune_dangling(d, installed, declared)
 
         # Layers 1-4 (extras, the common baseline, common plugins, the design set's file access): one resolver
         d, layer_notes = skills.resolve_lists(d, SKILL_KEEP, fn)
@@ -176,9 +195,8 @@ def main():
             print("  = %-38s no change" % fn); continue
         changed += 1
         print("  ~ %-38s %s" % (fn, "; ".join(notes)))
-        if APPLY:
-            with open(p, "w", encoding="utf-8") as fh:
-                json.dump(d, fh, ensure_ascii=False, indent=2); fh.write("\n")
+        if APPLY:  # LF on every system (lib.write_text writes the text as given): the file is shared by every machine
+            lib.write_text(p, lib.dumps(d) + "\n", mode="keep")
 
     audit = audit_trim(seen)
     if audit:
