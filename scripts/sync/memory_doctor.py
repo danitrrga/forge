@@ -547,6 +547,9 @@ def main() -> int:
             check(name, "project-path", False, "%s has no project_path in its project file, so its settings.local.json was not "
                   "looked at" % name)
             continue
+        if has_lite and lib.not_here(prof):  # the shared config's project of another machine: no settings here to read
+            note("%s is not on this machine (no folder at %s), so its settings.local.json was not looked at" % (name, short(ppath)))
+            continue
         if has_lite:
             check_project(name, prof)
 

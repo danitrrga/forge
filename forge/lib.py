@@ -1507,6 +1507,19 @@ Result = collections.namedtuple("Result", "level name detail")
 NOT_ARMED = "NOT RUN, NOT ARMED: "  # a check that could not run or has nothing to look at: neither a PASS nor a FAIL
 
 
+def not_here(prof):
+    """Whether the project's folder (its project_path, as projects() expands it) is not on this machine: a project of the shared
+    config that lives on another one. forge sync writes nothing for it and no doctor row reads in it (forge doctor's `projects
+    here` row names it). A project with no project_path is not this case: its readers say so themselves."""
+    pp = prof.get("project_path")
+    return bool(pp) and not os.path.isdir(pp)
+
+
+def not_here_result(row, name):
+    """The doctor row `row`'s SKIP for project `name` when not_here: never a FAIL, since nothing of it is on this machine to read."""
+    return Result("SKIP", row, NOT_ARMED + "%s is not on this machine (no folder at its project_path), so nothing in it was read" % name)
+
+
 @contextlib.contextmanager
 def lock(timeout=60):
     """One sync at a time on this machine, whichever checkout or session starts it. Claude Code

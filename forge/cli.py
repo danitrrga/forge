@@ -618,6 +618,9 @@ def command_guard_smoke(only=None):
     rows = []
     for name, prof in sorted(lib.projects().items()):
         if only in (None, name) and prof.get("command_guard") is True and not prof.get("frozen"):
+            if lib.not_here(prof):
+                rows.append(lib.not_here_result("guard " + name, name))
+                continue
             why = guard_problem(name, prof)
             rows.append(lib.Result("FAIL", "guard " + name, why) if why else lib.Result(
                 "PASS", "guard " + name, "one canonical entry, config ok, `%s` refused, `%s` allowed" % (GUARD_CANARY, GUARD_BENIGN)))
@@ -689,7 +692,9 @@ def worktree_guard_smoke(only=None):
     guarded = [(n, p) for n, p in sorted(lib.projects().items()) if lib.worktree_guard_on(p) and not p.get("frozen")]
     rows = []
     for name, prof in guarded:
-        if only in (None, name):
+        if only in (None, name) and lib.not_here(prof):
+            rows.append(lib.not_here_result("worktree guard " + name, name))
+        elif only in (None, name):
             why = worktree_guard_problem(name, prof)
             rows.append(lib.Result("FAIL", "worktree guard " + name, "%s (%d guarded)" % (why, len(guarded))) if why
                         else lib.Result("PASS", "worktree guard " + name, "one canonical entry; from a toy worktree a Write "
@@ -1222,10 +1227,12 @@ def framework_ignore_row(only=None):
     from forge import framework, fwxignore
     wanted = {n: p for n, p in sorted(lib.projects().items()) if p.get("framework") is True and (only is None or n == only)}
     off = [n for n, p in wanted.items() if p.get("framework_ignore_block") is False]
-    wanted = {n: p for n, p in wanted.items() if n not in off}
+    away = [n for n, p in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
+    wanted = {n: p for n, p in wanted.items() if n not in off and n not in away}
     if not wanted:
-        why = ("framework_ignore_block is false in %s (the project keeps its framework documents out of its git on purpose)" % ", ".join(off)
-               if off else "%s has framework off" % only if only else "no project has framework: true")
+        why = "; ".join((["framework_ignore_block is false in %s (the project keeps its framework documents out of its git on purpose)"
+                          % ", ".join(off)] if off else []) + (["%s not on this machine" % ", ".join(away)] if away else [])) or (
+            "%s has framework off" % only if only else "no project has framework: true")
         return lib.Result("SKIP", "framework ignore", NOT_ARMED + "%s, so no project's ignore rules were looked at" % why)
     looked, bad, skipped = [], [], []
     for name, prof in wanted.items():
@@ -1249,7 +1256,7 @@ def framework_ignore_row(only=None):
             looked.append(name)
             if wrong:
                 bad.append("%s: %s -- %s" % (name, fwxignore._says(wrong), fwxignore.advice(wrong, lib.repo_owns_tracked_files(prof))))
-    skipped += ["%s (framework_ignore_block is false: switched off)" % n for n in off]
+    skipped += ["%s (framework_ignore_block is false: switched off)" % n for n in off] + ["%s (not on this machine)" % n for n in away]
     note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
     if bad:
         return lib.Result("FAIL", "framework ignore", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(bad)))
@@ -1667,7 +1674,14 @@ def project_checks(name, prof, why):
     ]
     if prof.get("frozen"):  # only a frozen project has a drift to report; the row follows skill names
         rows.insert(3, ("frozen drift", lambda: frozen_drift(name), fix["frozen drift"]))
+    if lib.not_here(prof):  # the rows that read in the folder have nothing here to read: a SKIP saying so, never a FAIL
+        rows = [(row, (lambda row=row: lib.not_here_result(row, name)) if row in FOLDER_ROWS else cmd, f) for row, cmd, f in rows]
     return rows
+
+
+# The rows of forge doctor NAME that read inside the project's folder, and so give lib.not_here_result for a project whose folder
+# is not on this machine. The guard and framework rows say it themselves (they also run in the full doctor).
+FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "memory"}
 
 
 # A session start in the project config/forge.json's `session_wait` names waits for the local Hindsight
