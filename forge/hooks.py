@@ -158,9 +158,8 @@ def missing_tool(marker):
 def missing_need(need):
     """`need` (a `user_hooks` row's or a doctor_extra row's `needs`: a program name, or a path with `~` or `<ROOT>`) when this
     machine lacks it, else None. A path (a separator in it) must exist; a name must be in an absolute PATH folder
-    (sysutil.find_program). Lane B's own `~`/`<ROOT>` expansion: lib.expand (lane A) replaces it on merge."""
-    word = need.replace("<ROOT>", ROOT)
-    word = os.path.expanduser(word) if word.startswith("~") else word
+    (sysutil.find_program). `~` and `<ROOT>` as lib.expand reads them."""
+    word = lib.expand(need)
     if "/" in word or "\\" in word:
         return None if os.path.exists(word) else need
     return None if sysutil.find_program(word) else need

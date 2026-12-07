@@ -1179,12 +1179,6 @@ def owned_row():
     return lib.Result("PASS", "owned", "%s%s" % (seen, " (%d file(s) not there: %s)" % (len(absent), ", ".join(absent)) if absent else ""))
 
 
-def _expand_word(word):
-    """`<ROOT>` and a leading `~` of a doctor_extra argv word expanded. Lane B's own: lib.expand (lane A) replaces it on merge."""
-    word = word.replace("<ROOT>", lib.ROOT)
-    return os.path.expanduser(word) if word.startswith("~") else word
-
-
 def doctor_extra_row():
     """config/forge.json's `doctor_extra`: [name, argv, fix] rows, each a command run from ROOT that
     exits 0 when healthy, shown as a row of its own named `name` (the last line of its output, and the
@@ -1209,7 +1203,7 @@ def doctor_extra_row():
         if lacks:
             out.append(lib.Result("SKIP", name, NOT_ARMED + "it needs %s, which is not on this machine, so it was not run" % lacks))
             continue
-        r = lib.run([_expand_word(w) for w in argv], capture=True)
+        r = lib.run([lib.expand(w) for w in argv], capture=True)
         last = ((r.stdout or r.stderr).strip().splitlines() or [""])[-1].strip()
         out.append(lib.Result("PASS", name, last) if r.returncode == 0 else lib.Result("FAIL", name, "%s -- %s" % (last, fix)))
     return out

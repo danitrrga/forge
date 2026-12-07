@@ -87,6 +87,7 @@ def resolved_server(name, regdef, secrets, errors):
         d["command"] = lib.expand(d["command"])
     if isinstance(d.get("args"), list):
         d["args"] = [lib.expand(a) for a in d["args"]]
+    d = cmd_form(d)  # on Windows a batch file (an npm bin) behind cmd /c
     # `headers` is resolved exactly like `env`. It was once not resolved at all --
     # the only mention of headers in this file was the no-op pop above -- so a "${VAR}" inside a
     # headers block was written into the generated config verbatim and shipped to the server as a
@@ -117,10 +118,35 @@ def with_denied_tools(prof, sel, registry):
     return prof
 
 
-def _expand_program(word):
-    """`~` and `<ROOT>` expanded in a registry command. Lane B's own minimal expansion: lib.expand (lane A) replaces it on merge."""
-    word = word.replace("<ROOT>", lib.ROOT)
-    return os.path.expanduser(word) if word.startswith("~") else word
+def windows_shim(prog):
+    """On Windows, the absolute path of the batch file the server command `prog` names when no .exe or .com answers to it, else
+    None (and always None off Windows): an absolute path that is a .cmd or .bat file, or a bare name found as <name>.cmd or
+    <name>.bat in an absolute PATH folder (never the current folder). npm installs every server bin, `npx` included, as such a
+    shim, which Claude Code does not start itself: cmd_form writes it behind `cmd /c`."""
+    if not sysutil.WINDOWS or not isinstance(prog, str) or not prog:
+        return None
+    if os.path.isabs(prog):
+        return prog if prog.lower().endswith((".cmd", ".bat")) and os.path.isfile(prog) else None
+    if "/" in prog or "\\" in prog or sysutil.find_program(prog):
+        return None
+    for d in sysutil._path_dirs():
+        for ext in (".cmd", ".bat"):
+            p = os.path.join(d, prog + ext)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
+def cmd_form(d):
+    """The server `d` (its command and args already expanded) as this machine starts it: on Windows a command that is a batch file
+    (windows_shim) becomes Claude Code's documented native-Windows form, `cmd /c <program> args...`, with cmd.exe and the batch
+    file as absolute paths (a bare name would be looked up in the current folder first). Anything else, and every server off
+    Windows, comes back as it is."""
+    shim = windows_shim(d.get("command"))
+    cmd = sysutil.find_program("cmd") if shim else None
+    if not cmd:
+        return d
+    return dict(d, command=cmd, args=["/c", shim] + (d["args"] if isinstance(d.get("args"), list) else []))
 
 
 def missing_program(regdef):
@@ -132,7 +158,9 @@ def missing_program(regdef):
     cmd = regdef.get("command") if isinstance(regdef, dict) else None
     if not isinstance(cmd, str) or not cmd.strip():
         return None
-    prog = _expand_program(cmd.strip())
+    prog = lib.expand(cmd.strip())  # the expansion resolved_server writes, so the check sees the written command
+    if windows_shim(prog):  # an npm bin or another batch file: written behind cmd /c (cmd_form), when cmd.exe is on PATH
+        return None if sysutil.find_program("cmd") else "its program %s is a batch file and cmd.exe is in no PATH folder" % prog
     if os.path.isabs(prog):
         if not os.path.isfile(prog):
             return "its program %s is not a file on this machine" % prog

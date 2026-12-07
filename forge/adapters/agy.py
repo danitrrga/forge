@@ -448,6 +448,8 @@ def _resolve_agy_server(name, regdef, secrets, errors):
         d["command"] = lib.expand(d["command"])
     if isinstance(d.get("args"), list):
         d["args"] = [lib.expand(a) for a in d["args"]]
+    from forge import mcp
+    d = mcp.cmd_form(d)  # on Windows a batch file (an npm bin) behind cmd /c, as mcp.resolved_server writes it
     srv_errors = []
 
     for scalar in ("command", "cwd", "url", "serverUrl"):
