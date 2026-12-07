@@ -99,7 +99,7 @@ def case_abc(w):
                    % (r or "no `framework tags` row in forge doctor demo (a planted catalogue with floor huge does not FAIL)"))
     # g: bytes that are no UTF-8 crash fwx: any exit that is not a named not-run cause is a FAIL, never a SKIP (rule 4)
     with open(own, "wb") as fh:
-        fh.write(b"ÿ")
+        fh.write(b"\xff")
     git(p, "commit", "-q", "-am", "binary catalogue")
     looked[0] += 1
     r, _ = row(w, "demo")
@@ -149,9 +149,7 @@ def case_unit(w):
 
     def fake(argv, **kw):
         seen.update(kw)
-        return subprocess.CompletedProcess(argv, 2, "", "fwx tags: no project.default_branch configured: say which ref
-usage: fwx tags list [--base REF]
-")
+        return subprocess.CompletedProcess(argv, 2, "", "fwx tags: no project.default_branch configured: say which ref\nusage: fwx tags list [--base REF]\n")
     real = framework.subprocess.run
     framework.subprocess.run = fake
     try:
