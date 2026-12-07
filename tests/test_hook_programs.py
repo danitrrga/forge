@@ -106,9 +106,11 @@ def program_cases():
 
 def write_cases():
     """S6 and S5: may_write() with no install recorded, the account's own HOME, a plain copy (not a linked worktree)."""
-    saved = lib.installed_root, sysutil.real_home, lib.git_dir, lib.ROOT
+    saved = lib.installed_root, sysutil.real_home, lib.git_dir, lib.ROOT, lib.HOME
     lib.installed_root = lambda *a, **k: None
-    sysutil.real_home = lambda: lib.HOME  # HOME is the account's own: not a toy one
+    # HOME is the account's own: not a toy one, and outside the temp dir (a HOME inside it is a throwaway profile, a test's)
+    lib.HOME = os.path.abspath(os.path.join(os.sep, "srv", "account"))
+    sysutil.real_home = lambda: lib.HOME
     lib.git_dir = lambda p: (None, False)
     try:
         lib.ROOT = os.path.join(tempfile.gettempdir(), "a-review-clone")
@@ -117,6 +119,11 @@ def write_cases():
         lib.ROOT = os.path.abspath(os.path.join(os.sep, "srv", "dev", "forge"))  # outside the temp dir
         ok, why = lib.may_write()
         check("may_write from the main checkout, first install (control)", ok, (ok, why))
+        lib.HOME = HOME
+        lib.ROOT = os.path.join(tempfile.gettempdir(), "a-test-world", "forge")
+        ok, why = lib.may_write()
+        check("a throwaway profile (HOME in the temp dir) may install from the temp dir (control)", ok, (ok, why))
+        lib.HOME = os.path.abspath(os.path.join(os.sep, "srv", "account"))
         lib.ROOT = os.path.realpath(os.path.join(tempfile.gettempdir(), "a-review-clone"))
         lib.installed_root = lambda *a, **k: lib.ROOT
         ok, why = lib.may_write()
@@ -139,7 +146,7 @@ def write_cases():
         finally:
             sysutil.WINDOWS, sys.prefix = saved_win, saved_prefix
     finally:
-        lib.installed_root, sysutil.real_home, lib.git_dir, lib.ROOT = saved
+        lib.installed_root, sysutil.real_home, lib.git_dir, lib.ROOT, lib.HOME = saved
 
 
 def doctor_cases(good):

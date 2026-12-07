@@ -1177,8 +1177,10 @@ def may_write():
         # The account's own profile. No install is recorded yet, so the checkout that runs is the first one: a copy in the system
         # temp directory (a clone made to review, a scratch checkout) is not a place to install from, and its hooks would point
         # into a folder the system clears.
+        # A HOME that itself lies in the temp directory is a throwaway profile (a test's), not the account's.
         temp = {os.path.realpath(d) for d in (tempfile.gettempdir(), "/tmp")}
-        if installed is None and any(sysutil.is_inside(ROOT, d) for d in temp):
+        if (installed is None and any(sysutil.is_inside(ROOT, d) for d in temp)
+                and not any(sysutil.is_inside(HOME, d) for d in temp)):
             return False, ("forge: %s lies in the temp directory and no checkout is installed on this machine -- nothing written; "
                            "install from your main checkout" % ROOT)
         # Every hook on Windows is pinned to the Python that wrote it (sysutil.interpreter), and a virtualenv's is deleted with it.
