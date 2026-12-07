@@ -271,8 +271,9 @@ class Plan:
 
     def kept(self):
         """The skills sync_skill_keep.py would leave in the project file's skills_keep given these tables and this file, or None
-        for a project that keeps every global skill. Mirrors that script's layers (extras row, common union, opt-out) and the
-        pruning of what is not installed. commit() compares it with what the script then writes."""
+        for a project that keeps every global skill. Mirrors that script's layers (extras row, common union, opt-out); the script
+        prunes nothing, since a skill not installed here may be installed on another machine that shares config/ (it names it on a
+        WARN line instead). commit() compares it with what the script then writes."""
         sk, sets, common = self.sk(), self.sk().get("sets") or {}, self.sk().get("common_skills") or []
         own, row, opt, excluded = self.proj.get("skills_keep"), self.row(), self.opted_out(), self.excluded()
         if row is not None:
@@ -285,7 +286,7 @@ class Plan:
             names = list(own or [])  # no skills_keep and plugins_keep: the script gives the project the common skills
         if not excluded:
             names = [n for n in names if n not in opt] + [n for n in common if n not in opt]
-        return set(names) & installed_skills()
+        return set(names)
 
     def record(self, op, typ, name, layer="", changed=True, note=""):
         self.items.append({"op": op, "type": typ, "name": name, "layer": layer, "changed": changed, **({"note": note} if note else {})})
@@ -307,7 +308,8 @@ class Plan:
     def need_members_installed(self, set_name):
         missing = sorted(set(self.sk()["sets"][set_name]) - installed_skills())
         if missing:
-            raise Refusal("set '%s' names skills that are not installed (%s): sync_skill_keep.py would stop on them" % (set_name, ", ".join(missing)))
+            raise Refusal("set '%s' names skills that are not installed on this machine (%s): the project would keep them and they would do "
+                          "nothing here. Install them first, or take them out of the set" % (set_name, ", ".join(missing)))
 
     # -- project-level flags
     def set_off(self, name):

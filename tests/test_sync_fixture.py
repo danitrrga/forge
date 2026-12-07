@@ -124,6 +124,15 @@ class Sandbox:
     def pp(self, name):
         return os.path.join(self.projects, name)
 
+    def key(self, k):
+        """A relocation end of config/fixture-world.json as ~/.claude.json holds it here: `~` the toy HOME and `<ROOT>` the copy, as
+        forge's lib.expand reads config/project-relocations.json (heal 04 L1), never two literals compared."""
+        if k == "~" or k.startswith("~/"):
+            return os.path.normpath(self.home + k[1:]).replace(os.sep, "/")
+        if k == "<ROOT>" or k.startswith("<ROOT>/"):
+            return os.path.normpath(self.forge + k[len("<ROOT>"):]).replace(os.sep, "/")
+        return k
+
     def _copy(self):
         if REAL:
             sandbox.copy_checkout(self.forge)
@@ -212,7 +221,7 @@ class Sandbox:
             "numStartups": 3,
             "mcpServers": {"leaky": {"command": "leaky"}},  # user scope: cleared every run
             "projects": {
-                OLD_KEY: {"mcpServers": {"old": {"command": "old"}}},  # relocated to NEW_KEY's old path
+                self.key(OLD_KEY): {"mcpServers": {"old": {"command": "old"}}},  # relocated to NEW_KEY's old path
                 pp(APP): {"allowedTools": [], "mcpServers": {"stale": {"command": "stale"}}},
                 pp(DUP) + "/": {"mcpServers": {"dup": {"command": "dup"}}},
                 pp(FROZEN): PORTAL_KEY,
@@ -346,7 +355,7 @@ def exercise(sb, check):
     check("--apply leaves no *.tmp* file", not tmp, tmp)
     cj = read_json(cjp)
     seeds = {"mode 600": os.stat(cjp).st_mode & 0o777 == 0o600,
-             "relocated": OLD_KEY not in cj["projects"] and NEW_KEY in cj["projects"],
+             "relocated": sb.key(OLD_KEY) not in cj["projects"] and sb.key(NEW_KEY) in cj["projects"],
              "user scope cleared": not cj.get("mcpServers"),
              "duplicate key merged": pp(DUP) + "/" not in cj["projects"],
              "stale server dropped": "stale" not in cj["projects"][pp(APP)]["mcpServers"]}
@@ -422,7 +431,7 @@ def exercise(sb, check):
                 os.makedirs(os.path.dirname(os.path.join(wt, rel)), exist_ok=True)
                 shutil.copy2(os.path.join(sb.forge, rel), os.path.join(wt, rel))
     d = read_json(cjp)
-    d["projects"][OLD_KEY] = {"mcpServers": {"old": {"command": "old"}}}
+    d["projects"][sb.key(OLD_KEY)] = {"mcpServers": {"old": {"command": "old"}}}
     write_json(cjp, d, 0o644)
     before, cj0 = sb.manifest(), read_json(cjp)
     code, out = sb.run("worktree", ["--apply"], checkout=wt)

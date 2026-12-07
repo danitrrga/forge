@@ -235,7 +235,8 @@ def load_relocations(cfg):
             print("  ! %s: relocations[%d] has a `%s` that is %s, not a path -- skipped"
                   % (where, i, bad[0], _kind(item[bad[0]])))
             continue
-        kept.append(item)
+        # `~` and `<ROOT>` as this machine's paths (lib.expand): the file is shared, and a key of ~/.claude.json is absolute.
+        kept.append(dict(item, **{k: lib.expand(item[k]) for k in ("from", "to") if isinstance(item.get(k), str)}))
     return kept
 
 
@@ -298,7 +299,8 @@ def _run(argv, rule):
 
     def load():
         if not read:
-            read.append({pf: lib.read_json(pf) for pf in sorted(projects)})
+            # As lib.projects() reads them: `~` and `<ROOT>` are this machine's paths (lib.resolved), never written back.
+            read.append({pf: lib.resolved(lib.read_json(pf)) for pf in sorted(projects)})
         return read[0]
     for a in adapters.active():
         a.start(ctx, load)
@@ -334,6 +336,14 @@ def _run(argv, rule):
             # keeps the later projects, ~/.claude.json and the user scope; a KeyError took them all.
             print("   ! no project_path -- nothing written for this project\n")
             continue
+        if not os.path.isdir(prof["project_path"]):
+            # A project of the shared config whose folder is not on this machine: nothing for it here, not an error. Written, it
+            # made the folder (lib.write_text makes parents) and a ~/.claude.json key holding its resolved secrets.
+            print("   %s: not on this machine -- nothing written\n" % prof["project_path"])
+            continue
+        sel, left = mcp.runnable(sel, registry)
+        for s, why in left:
+            print("   server %s left out here: %s" % (s, why))
 
         # Each harness of the registry (forge/adapters/), in its order. One that stops the project (Claude's, when its inputs
         # fail) ends it there: no later harness writes for it, and its own lines close the section.

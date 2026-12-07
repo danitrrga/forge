@@ -70,11 +70,14 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, REPO)
 from forge import lib  # noqa: E402
+# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
+lib.LINUX_ONLY_INTEGRATIONS = ()
 
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks  # noqa: E402
+from forge import hooks, sysutil  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 lib.may_write = lambda: (True, "")
@@ -291,9 +294,12 @@ for tag, flag in (("absent", None), ("off", False), ("on", True)):
 check("dry-run: nothing was written by the dry-runs", not os.path.exists(W_SETTINGS), "")
 check("dry-run: consent absent is byte-identical to consent false", outs["absent"] == outs["off"], "absent and off differ")
 check("dry-run: the control has something to compare (the settings.json line is there)", "settings.json" in outs["off"], outs["off"][-400:])
-check("dry-run: with consent true the output holds the new row's note", NOTE in outs["on"], outs["on"][-600:])
-check("dry-run: with consent true the output differs from off only by that note",
-      outs["on"].replace(NOTE, "") == outs["off"], "after taking the note out the outputs still differ")
+if sysutil.LINUX:
+    check("dry-run: with consent true the output holds the new row's note", NOTE in outs["on"], outs["on"][-600:])
+    check("dry-run: with consent true the output differs from off only by that note",
+          outs["on"].replace(NOTE, "") == outs["off"], "after taking the note out the outputs still differ")
+else:  # a child process: off Linux consent is off whatever forge.json says (lib.LINUX_ONLY_INTEGRATIONS)
+    check("dry-run, off Linux: with consent true the output is the output with it off", outs["on"] == outs["off"], outs["on"][-600:])
 
 BROKEN = "{ this is not json"
 with open(GATEWAY, "w", encoding="utf-8") as fh:
@@ -302,7 +308,10 @@ set_consent(True)
 code, out = forge("sync", "--apply", "--all")
 check("rollback: sync --apply with consent on and a broken gateway.json exits 0 (forge never reads gateway.json)", code == 0, out[-600:])
 got = entries(W_SETTINGS) if os.path.exists(W_SETTINGS) else []
-check("rollback: the entry is written, with onFailure block", len(got) == 1 and got[0][2].get("onFailure") == "block", got)
+if sysutil.LINUX:
+    check("rollback: the entry is written, with onFailure block", len(got) == 1 and got[0][2].get("onFailure") == "block", got)
+else:
+    check("rollback, off Linux: no entry is written", got == [], got)
 r = subprocess.run([sys.executable, os.path.join(root, "hooks", "guard_tool_use.py"), "--consent"], cwd=root, env=ENV,
                    input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": proj}),
                    capture_output=True, text=True, timeout=60)

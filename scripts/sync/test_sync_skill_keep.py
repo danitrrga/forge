@@ -296,12 +296,13 @@ def main():
     r = subprocess.run([sys.executable, SCRIPT, "--check"], cwd=root, env=env, capture_output=True, text=True)
     want("@SET: an unknown set", (r.returncode, "NO_SUCH_SET" in r.stdout + r.stderr, "Traceback" in r.stderr), (1, True, False))
 
-    # ~ in a common_env value is this HOME's, as os.path.join(HOME, ...) was.
+    # ~ in a common_env value is written as it is: config/ is shared by every machine, and lib.resolved reads it as this HOME's
+    # (tests/test_portable_config.py). Seen failing on 2bce86c, which expanded it into the file:
+    # "~: written as it is = '<HOME>/toy', want '~/toy'".
     root, env = world(tmp, "tilde", dict({PLAIN_FILE: trimmed()}, **OPT_OUT_PROJECTS),
                       lambda sk: sk["common_env"].update({"TOY_PATH": "~/toy"}))
     want("~: --apply", run(root, env, "--apply")[0], 0)
-    # normpath: expanduser on Windows joins with `/` ("C:\home" + "/toy"), which names the same folder
-    want("~: expanded to the toy HOME", os.path.normpath(env_of(root, PLAIN_FILE).get("TOY_PATH") or ""), os.path.join(env["HOME"], "toy"))
+    want("~: written as it is", env_of(root, PLAIN_FILE).get("TOY_PATH"), "~/toy")
 
     # A gsd-* name is any other name, with integrations.gsd on or off. The extras project (a full replace) holds no gsd-*
     # name afterwards and gets nothing from the disk's gsd-* skills; the union project (no extras row) keeps the gsd-*
@@ -320,14 +321,17 @@ def main():
         want("%s: --apply" % label, run(root, env, "--apply")[0], 0)
         want("%s: extras project got from the gsd baseline" % label,
              [n for n in skills_of(root, PLAIN_FILE) if n.startswith("gsd-")], [])
-        want("%s: the union project keeps its held gsd-fast, prunes gsd-gone, gains no baseline" % label,
-             [n for n in skills_of(root, ZZZ) if n.startswith("gsd-")], ["gsd-fast"])
+        # gsd-gone, installed nowhere here, is kept and named on a WARN line: config/ is shared, and another machine may have it
+        # (heal 04, K4). Red on 8cd6b94: "... keeps its held gsd-fast and gsd-gone, gains no baseline = ['gsd-fast'], want
+        # ['gsd-fast', 'gsd-gone']".
+        want("%s: the union project keeps its held gsd-fast and gsd-gone, gains no baseline" % label,
+             [n for n in skills_of(root, ZZZ) if n.startswith("gsd-")], ["gsd-fast", "gsd-gone"])
         want("%s: the union project keeps defuddle" % label, "defuddle" in skills_of(root, ZZZ), True)
         want("%s: the extras row naming an installed gsd-* skill keeps it" % label,
              [n for n in skills_of(root, NAMED) if n.startswith("gsd-")], ["gsd-fast"])
         want("%s: the keep-all project is untouched" % label, skills_of(root, STAR), ["*"])
         want("%s: --check after the apply" % label, run(root, env, "--check"), (0, "0 project(s) would change."))
-        # An extras row naming a gsd-* skill that is not installed is refused, as any missing name is.
+        # An extras row naming a gsd-* skill that is not installed is named (a WARN line, as any missing name is; exit 1: would change).
         root, env = world(tmp, "gsd-gone-" + label.split()[1], held,
                           lambda sk: sk["extras"].update({NAMED: ["gsd-fast", "gsd-gone"]}), gsd=on)
         code, lines = run_full(root, env, "--check")
@@ -399,7 +403,7 @@ def main():
     want("plugins_keep []: no skills_keep written", skills_or_none(EMPTY), None)
 
     # A skill is a folder with a SKILL.md and a dot folder is none (skills.skill_dirs), as for `forge config`
-    # (configure.kept / installed_skills): a table naming a bare folder or a dot folder is refused as a missing skill.
+    # (configure.kept / installed_skills): a table naming a bare folder or a dot folder is named as a missing skill (a WARN line).
     # Seen failing on 1985429 (installed_skills still counted every folder): "a bare folder and a dot folder
     # in common_skills: --check = (1, False), want (1, True)" (exit 1 is only "would change": no refusal line).
     root, env = world(tmp, "bare-folder", {PLAIN_FILE: trimmed(skills_keep=["defuddle"]), **OPT_OUT_PROJECTS},

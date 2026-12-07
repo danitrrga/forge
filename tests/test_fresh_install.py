@@ -404,12 +404,14 @@ def main_world():
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
     # Red on 7b560c1: "FAIL forge.json: framework.plugin_source points at the bundled plugins/fwx directory -- {'source': 'git', 'url': 'https://example.org/fwx.git'}, want {'source': 'directory', 'path': '.../forge/plugins/fwx'}"
     want("the toy checkout carries the bundled plugins/fwx", os.path.isdir(w.path("plugins", "fwx")), True)
+    # In the portable form (lib.portable, heal 04): config/ is shared by every machine, and lib.expand reads `<ROOT>` as this checkout.
+    # Red on 2bce86c: "... plugins/fwx directory -- {'source': 'directory', 'path': '.../forge/plugins/fwx'}, want {..., 'path': '<ROOT>/plugins/fwx'}"
     want("forge.json: framework.plugin_source points at the bundled plugins/fwx directory",
          (fj.get("framework") or {}).get("plugin_source"),
-         {"source": "directory", "path": w.path("plugins", "fwx")})
+         {"source": "directory", "path": "<ROOT>/plugins/fwx"})
     prof = read_json(w.path("config", "projects", "forge.claude.json")) or {}
     want("the checkout's own project", {k: prof.get(k) for k in ("project", "project_path", "servers", "writes_tracked_files")},
-         {"project": "forge", "project_path": w.root, "servers": [], "writes_tracked_files": False})
+         {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable, as plugin_source
     want("the registry is empty", (read_json(w.path("config", "mcp-registry.json")) or {}).get("servers"), {})
     sec = w.path("credentials", "secrets.json")
     want("credentials/secrets.json is `{}`, the user's alone (0600; a user-only ACL on Windows)",
@@ -548,8 +550,12 @@ def controls(w, before):
     checked, missing = hook_check(w.home, demo_sl)
     target = os.path.join(w.home, HINDSIGHT_HOOK)
     print("control (a), hindsight on: %d hook command(s) checked, missing %s" % (checked, sorted({p for _, p in missing})))
-    check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
-          "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
+    if sysutil.LINUX:
+        check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
+              "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
+    else:  # Hindsight is Linux-only (lib.LINUX_ONLY_INTEGRATIONS): forge writes none of its rows here, so the assertion has nothing to fail on
+        print("NOT RUN, NOT ARMED: control (a), Hindsight is Linux-only and forge writes none of its rows on %s" % sys.platform)
+        check("control (a), off Linux: no Hindsight row is written", not any(os.path.normpath(p) == target for _, p in missing), missing)
     with open(fj_path, "w") as fh:
         fh.write(good_fj)
     with open(dp_path, "w") as fh:

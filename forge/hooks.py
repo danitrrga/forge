@@ -155,6 +155,16 @@ def missing_tool(marker):
     return tool if tool and not sysutil.find_program(tool) else None
 
 
+def missing_need(need):
+    """`need` (a `user_hooks` row's or a doctor_extra row's `needs`: a program name, or a path with `~` or `<ROOT>`) when this
+    machine lacks it, else None. A path (a separator in it) must exist; a name must be in an absolute PATH folder
+    (sysutil.find_program). `~` and `<ROOT>` as lib.expand reads them."""
+    word = lib.expand(need)
+    if "/" in word or "\\" in word:
+        return None if os.path.exists(word) else need
+    return None if sysutil.find_program(word) else need
+
+
 def _integrations(marker):
     """The integrations a row with this marker belongs to, as a tuple (empty: a core row)."""
     names = ROW_INTEGRATION.get(marker, ())
@@ -187,26 +197,14 @@ def _expand(command):
     the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. On POSIX
     when ROOT itself holds whitespace or shell-special characters, each word is expanded and shell-quoted so paths stay one
     argument. A command that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as
-    everywhere else."""
-    if "<ROOT>" not in command:
-        return command
-    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in ROOT):
-        return command.replace("<ROOT>", ROOT)
-    try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
-        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
-    except ValueError:
-        words = None
-    if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
-        return command.replace("<ROOT>", ROOT)
-    expanded = [w.replace("<ROOT>", ROOT) for w in words]
-    if sysutil.WINDOWS:
-        try:
-            return lib.hook_command(*expanded)
-        except FileNotFoundError:
-            # Never a bare name: Windows would start a program of that name from the current directory.
-            sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
-                     ".com -- install it, or write its full path in the command" % expanded[0])
-    return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
+    everywhere else. The expansion is lib.expand_command, which a project's own `hooks` go through too (lib.resolved)."""
+    try:
+        return lib.expand_command(command, ROOT)
+    except FileNotFoundError:
+        # Never a bare name: Windows would start a program of that name from the current directory.
+        program = shlex.split(command, posix=False)[0].strip("\"'")
+        sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
+                 ".com -- install it, or write its full path in the command" % program.replace("<ROOT>", ROOT))
 
 
 def _split_codex_words(cmd):
@@ -262,14 +260,16 @@ def _agent_line(cmd, agent):
     return codex_hook_fields(cmd)["command"] if agent == CODEX else cmd
 
 
-def _config_rows(scopes=None):
+def _config_rows(scopes=None, needs=None):
     """config/forge.json's `user_hooks` as (table row, on) pairs, `<ROOT>` expanded; `on` is False
-    only for "on": false. A row that is not an object with the five keys is an exit 1 with a "!"
+    for "on": false, and for a row whose optional `needs` (a program, or a path, missing_need) this
+    machine lacks: one shared file then keeps a row for the machine that has it, and another takes
+    out only the entry forge wrote (by exact command). A row that is not an object with the five keys is an exit 1 with a "!"
     line: a half-read row would write a hook that cannot start. `scopes`, a list, gets each row's
     optional `scope`, in order: None for a user-scope row, or a SCOPES name for one written per
     project instead (`"scope": "hindsight"`: only into the settings.local.json of the projects that
     use Hindsight, see _PROJECT_CODE_ROWS). A scoped row is Claude's alone: forge writes no
-    per-project Codex hooks."""
+    per-project Codex hooks. `needs`, a list, gets for each row what it needs and lacks here, or None."""
     rows = []
     for i, r in enumerate(lib.settings().get("user_hooks") or []):
         bad = None
@@ -293,12 +293,23 @@ def _config_rows(scopes=None):
                 bad = "has a scope that is not one of %s" % ", ".join(SCOPES)
             if bad is None and r.get("scope") is not None and r["agents"] != [CLAUDE]:
                 bad = 'has a scope and agents other than ["%s"]: codex has no per-project hooks' % CLAUDE
+            if bad is None and r.get("needs") is not None and not (isinstance(r["needs"], str) and r["needs"].strip()):
+                bad = "has a needs that is not a program name or a path"
         if bad:
             sys.exit("! config/forge.json user_hooks[%d] %s" % (i, bad))
-        rows.append(((r["event"], _expand(r["command"]), r["timeout"], r["marker"],
-                      r["matcher"], tuple(r["agents"])), r.get("on") is not False))
+        lacks = missing_need(r["needs"].strip()) if r.get("needs") is not None else None
+        try:
+            command = _expand(r["command"])
+        except SystemExit:
+            if not lacks:
+                raise
+            command = r["command"].replace("<ROOT>", ROOT)  # not written here: only its old entry is taken out, by this command
+        rows.append(((r["event"], command, r["timeout"], r["marker"],
+                      r["matcher"], tuple(r["agents"])), r.get("on") is not False and not lacks))
         if scopes is not None:
             scopes.append(r.get("scope"))
+        if needs is not None:
+            needs.append(lacks)
     return rows
 
 
@@ -310,10 +321,15 @@ def _split():
     live, off, project = [], [], []
     for row in _CODE_ROWS:
         (live if _row_on(row[3]) else off).append(row)
+        names = _integrations(row[3])
+        if names and not any(lib.on(n) for n in names) and any(lib.switched_on(n) for n in names):
+            OFF_WHY[row[1]] = "Linux-only for now, off on %s" % sys.platform
     for row, scope in _PROJECT_CODE_ROWS:
         project.append((row, scope, _row_on(row[3])))
-    scopes = []
-    for (row, on), scope in zip(_config_rows(scopes), scopes):
+    scopes, needs = [], []
+    for (row, on), scope, lacks in zip(_config_rows(scopes, needs), scopes, needs):
+        if lacks:
+            OFF_WHY[row[1]] = "needs %s, not on this machine" % lacks
         if scope:
             project.append((row, scope, on and lib.on(scope)))
         else:
@@ -325,7 +341,9 @@ def _split():
 
 
 # Every row written at user scope, every row whose entries reconcile() takes out of the user-scope
-# files by exact command, and the rows written per project instead (project_hooks).
+# files by exact command, and the rows written per project instead (project_hooks). OFF_WHY: command -> why an off row is off,
+# for a reason other than config/forge.json (this OS, a missing `needs`); reconcile's note says it.
+OFF_WHY = {}
 USER_HOOKS, OFF_HOOKS, PROJECT_ROWS = _split()
 _PER_PROJECT = {row[1] for row, _, _ in PROJECT_ROWS}
 
@@ -570,7 +588,7 @@ def reconcile(doc, agent):
             removed = _strip(hooks, event, groups, lambda c, mc=match_cmds: c in mc)
             if removed:
                 notes.append("dropped %d %s (%s: %s)" % (removed, marker, event, "written per project"
-                                                         if cmd in _PER_PROJECT else "off in config/forge.json"))
+                                                         if cmd in _PER_PROJECT else OFF_WHY.get(cmd, "off in config/forge.json")))
 
     # A marker's entries belong to this agent's rows with that marker. One on an event where none of
     # those rows lives is a row that was deleted or moved: the pass below only visits events that
@@ -693,7 +711,9 @@ def _commit(ctx, path, doc, notes, current, warnings=()):
 
 
 def _not_run(what, integration):
-    """The status line of a writer whose integration is off."""
+    """The status line of a writer whose integration is off: in config/forge.json, or on this OS (lib.LINUX_ONLY_INTEGRATIONS)."""
+    if lib.switched_on(integration):
+        return "   %s -> NOT RUN, NOT ARMED: %s is Linux-only for now, off on %s" % (what, integration, sys.platform)
     return "   %s -> NOT RUN, NOT ARMED: %s is off in config/forge.json" % (what, integration)
 
 

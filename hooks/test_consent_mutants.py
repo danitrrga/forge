@@ -27,12 +27,12 @@ MUTANTS = {
     "consent: clave desconocida aceptada":
         ('    unknown = sorted(set(obj) - set(allowed))\n    if unknown:', '    unknown = sorted(set(obj) - set(allowed))\n    if False:'),
     "consent: adapter fuera de scripts/consent aceptado":
-        ('    if not real.startswith(folder + "/"):', "    if False:"),
+        ('    if not real.startswith(folder + os.sep):', "    if False:"),
     "consent: the adapter's links and .. are not resolved":
         ('    real = os.path.realpath(os.path.join(root, "scripts", "consent", "omarchy") if value == "omarchy"',
          '    real = os.path.abspath(os.path.join(root, "scripts", "consent", "omarchy") if value == "omarchy"'),
     "consent: the adapter folder matched by prefix (scripts/consent-evil passes)":
-        ('    if not real.startswith(folder + "/"):', "    if not real.startswith(folder):"),
+        ('    if not real.startswith(folder + os.sep):', "    if not real.startswith(folder):"),
     "consent: timeout_s not checked":
         ("        if isinstance(t, bool) or not isinstance(t, int) or t <= 0:", "        if False:"),
     "consent: a rule's match not checked":
@@ -45,6 +45,13 @@ MUTANTS = {
         ('        _only_keys("production", value, PRODUCTION_KEYS)', "        pass"),
     "consent: production of the project file not checked":
         ('        err = production_error(prof["production"])', "        err = None"),
+    # E7: project_path read as forge's lib.expand reads it. Each is the negative control of its spelling.
+    "consent: a <ROOT>/... project_path not expanded":
+        ('    if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\\\")):', "    if False:"),
+    "consent: a ~/... project_path not expanded":
+        ('    if p == "~" or p.startswith("~/") or (os.name == "nt" and p.startswith("~\\\\")):', "    if False:"),
+    "consent: a project_path that is not absolute accepted":
+        ("        if not os.path.isabs(pp):", "        if False:"),
     "consent: the shallowest project is the project's":
         ("    return max(inside, key=lambda p: len(p[\"project_path\"])) if inside else None",
          "    return min(inside, key=lambda p: len(p[\"project_path\"])) if inside else None"),

@@ -174,6 +174,29 @@ CONSENT_PROJECTS = [
     ("a sibling with the same name prefix is not the project",
      lambda f: {"a": {"project_path": f + "/p/a", "production": _PROD_BAD}}, "/p/ab", 0, ""),
 ]
+# E7: a project_path may be written `~/...` or `<ROOT>/...` (forge's lib.expand reads both), and the guard reads the
+# project files itself. Red before (the guard realpath'd the text, a folder named `<ROOT>` or `~` under the cwd):
+#   "project_path <ROOT>/...: wanted rc=2 'a.claude.json', got rc=0", the same for `~/...`, and
+#   "a relative project_path is refused: wanted rc=2 'project_path', got rc=0".
+# Controls: the absolute rows above, and a valid production under each spelling (rc 0).
+CONSENT_PROJECTS += [
+    ("project_path <ROOT>/...: invalid production applies",
+     lambda f: {"a": {"project_path": "<ROOT>/p/a", "production": _PROD_BAD}}, "/p/a", 2, "a.claude.json"),
+    ("project_path <ROOT>/...: valid production, nothing refused",
+     lambda f: {"a": {"project_path": "<ROOT>/p/a", "production": _PROD_OK}}, "/p/a", 0, ""),
+    ("project_path <ROOT>/... normalised: a/../a",
+     lambda f: {"a": {"project_path": "<ROOT>/p/b/../a", "production": _PROD_BAD}}, "/p/a", 2, "a.claude.json"),
+    ("project_path <ROOT>/... is not another project's directory",
+     lambda f: {"a": {"project_path": "<ROOT>/p/a", "production": _PROD_BAD}}, "/p/b", 0, ""),
+    ("project_path ~/...: invalid production applies",
+     lambda f: {"a": {"project_path": "~/p/a", "production": _PROD_BAD}}, "/p/a", 2, "a.claude.json", True),
+    ("project_path ~/...: valid production, nothing refused",
+     lambda f: {"a": {"project_path": "~/p/a", "production": _PROD_OK}}, "/p/a", 0, "", True),
+    ("a relative project_path is refused",
+     lambda f: {"a": {"project_path": "p/a", "production": _PROD_BAD}}, "/p/a", 2, "project_path"),
+    ("an unexpandable <ROOT>x project_path is refused",
+     lambda f: {"a": {"project_path": "<ROOT>p/a", "production": _PROD_BAD}}, "/p/a", 2, "project_path"),
+]
 # Control: a hook that does not check the project (mutant "consent: production of the project not checked")
 # fails the invalid rows with "wanted rc=2 'a.claude.json', got rc=0".
 
@@ -266,12 +289,16 @@ def consent_production_row(label, value, want):
     return None
 
 
-def consent_project_row(label, projects_fn, cwd, want, why):
+def consent_project_row(label, projects_fn, cwd, want, why, home=False):
+    """`home`: the guard's HOME is the scratch forge, so a `~/...` project_path lands inside it."""
     f, guard = consent_forge(good_gateway())
     for name, prof in projects_fn(f).items():
         with open(os.path.join(f, "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
             json.dump(dict(prof, project=name), fh)
-    rc, err = run_tool("Bash", {"command": "git status"}, {"CLAUDE_PROJECT_DIR": f}, guard, ["--consent"], cwd=f + cwd)
+    env = {"CLAUDE_PROJECT_DIR": f}
+    if home:
+        env.update(HOME=f, USERPROFILE=f)
+    rc, err = run_tool("Bash", {"command": "git status"}, env, guard, ["--consent"], cwd=f + cwd)
     if rc != want or why.lower() not in err.lower() or (want == 2 and not err.startswith("CONSENT_ERROR:")):
         return "%s: wanted rc=%s %r, got rc=%s %s" % (label, want, why, rc, err.strip()[:120])
     return bad_message(err) if rc == 2 else None
@@ -990,7 +1017,10 @@ def run_inproc(raw, env_extra=None, guard=GUARD, argv=()):
     os.environ.update(FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)
     os.environ.update(env_extra or {})
     old_in, old_err = sys.stdin, sys.stderr
-    sys.stdin, sys.stderr = io.StringIO(raw), io.StringIO()
+    # The guard reads stdin as bytes (`sys.stdin.buffer`, UTF-8). Red before (GUARD_TEST_INPROC=1, the mode of
+    # test_consent_mutants.py, at the head of PR 364): "a call with no arguments read consent_guard.py: ... AttributeError:
+    # '_io.StringIO' object has no attribute 'buffer'", so no mutant could be judged.
+    sys.stdin, sys.stderr = io.TextIOWrapper(io.BytesIO((raw or "").encode("utf-8"))), io.StringIO()
     rc = 0
     try:
         # One module per file: the config cases run CFG_GUARD, whose location is the scratch

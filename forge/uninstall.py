@@ -418,7 +418,7 @@ def _project_files(run, pp):
     if claude_ok and os.path.lexists(copy):
         n += 1
         try:
-            text = _read(system_doc.CANON)
+            text = system_doc.doc_text(_read(system_doc.CANON))
             ours = not os.path.islink(copy) and any(lib.holds(copy, b + text) for b in system_doc.BANNERS)
         except (OSError, UnicodeDecodeError) as e:
             run.fail("%s left in place: %s cannot be read (%s), so the copy cannot be compared" % (lib.short(copy), lib.short(system_doc.CANON), e))

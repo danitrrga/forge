@@ -82,6 +82,12 @@ def resolved_server(name, regdef, secrets, errors):
     # `_headers_present`), never configuration: none of them is written to a generated file.
     d = {k: copy.deepcopy(v) for k, v in regdef.items() if not str(k).startswith("_")}
     d.pop("deny_tools", None)
+    # The registry is shared by every machine: `~` and `<ROOT>` in the program and its arguments are this machine's paths.
+    if "command" in d:
+        d["command"] = lib.expand(d["command"])
+    if isinstance(d.get("args"), list):
+        d["args"] = [lib.expand(a) for a in d["args"]]
+    d = windows_form(d)  # on Windows an absolute program, an npm shim as node plus its script: never a shell, never a bare name
     # `headers` is resolved exactly like `env`. It was once not resolved at all --
     # the only mention of headers in this file was the no-op pop above -- so a "${VAR}" inside a
     # headers block was written into the generated config verbatim and shipped to the server as a
@@ -110,6 +116,124 @@ def with_denied_tools(prof, sel, registry):
     perms = prof.setdefault("permissions", {})
     perms["deny"] = list(dict.fromkeys((perms.get("deny") or []) + deny))
     return prof
+
+
+# npm's cmd-shim (`npx.cmd` and every npm-installed server bin on Windows): its fixed format starts its script as
+# `"%dp0%\<script>" %*` (or `"%~dp0\<script>" %*` before 2019), with node either `%dp0%\node.exe` beside it or node on PATH.
+_NPM_SCRIPT = re.compile(r'"%~?dp0%?\\([^"%]+)"\s+%\*')
+_NPM_NODE = re.compile(r'(?:"_prog=node"|^\s*node\s+"%~?dp0)', re.IGNORECASE | re.MULTILINE)
+
+
+def npm_shim_argv(shim):
+    """([node.exe, script], None) for the npm cmd-shim `shim` (an absolute path), both absolute: the script its fixed format
+    names, node the node.exe beside it or else node on an absolute PATH folder (sysutil.program). (None, why) for a batch
+    file that is no npm shim, or whose script or node is not on this machine. Read, never run: cmd would re-parse every
+    argument (`&`, `%VAR%`), so forge writes the argv the shim would have built, with no shell."""
+    try:
+        with open(shim, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(65536)
+    except OSError as e:
+        return None, "its program %s cannot be read (%s)" % (shim, e.strerror or e)
+    scripts = sorted(set(_NPM_SCRIPT.findall(text)))
+    if len(scripts) != 1 or not _NPM_NODE.search(text):
+        return None, "its program %s is a batch file that is no npm cmd-shim, which Windows does not start without cmd" % shim
+    folder = os.path.dirname(shim)
+    script = os.path.normpath(os.path.join(folder, scripts[0].replace("\\", os.sep)))
+    if not os.path.isfile(script):
+        return None, "its program %s is an npm cmd-shim whose script %s is not on this machine" % (shim, script)
+    node = os.path.join(folder, "node.exe")
+    if not os.path.isfile(node):
+        node = sysutil.find_program("node")
+    if not node:
+        return None, "its program %s is an npm cmd-shim, and node is in no PATH folder on this machine" % shim
+    return [node, script], None
+
+
+def windows_argv(prog):
+    """On Windows, how the server command `prog` (expanded) starts: ([absolute program, leading args...], None), or (None, why).
+    An .exe or .com (an absolute path, or a bare name on an absolute PATH folder) is its absolute path; an npm cmd-shim (an
+    absolute .cmd, or <name>.cmd on PATH) is npm_shim_argv's node and script; anything else is why it cannot start here. A
+    relative path with a separator is relative to the project folder and is not looked at."""
+    if os.path.isabs(prog):
+        if not os.path.isfile(prog):
+            return None, "its program %s is not a file on this machine" % prog
+        if prog.lower().endswith((".exe", ".com")):
+            return [prog], None
+        if prog.lower().endswith(".cmd"):
+            return npm_shim_argv(prog)
+        if prog.lower().endswith(".bat"):
+            return None, "its program %s is a batch file that is no npm cmd-shim, which Windows does not start without cmd" % prog
+        return None, "its program %s is not an .exe, a .com or an npm cmd-shim, so Windows cannot start it" % prog
+    if "/" in prog or "\\" in prog:
+        return [prog], None
+    found = sysutil.find_program(prog)
+    if found:
+        return [found], None
+    for d in sysutil._path_dirs():
+        for ext in (".cmd", ".bat"):
+            p = os.path.join(d, prog + ext)
+            if os.path.isfile(p):
+                return windows_argv(p)
+    return None, "its program %s is not in a PATH folder on this machine" % prog
+
+
+def windows_form(d):
+    """The server `d` (its command and args already expanded, `${VAR}` already substituted where the caller does it) as Windows
+    starts it: its command replaced by windows_argv's program and any leading args (an npm shim's script) put before its own.
+    Off Windows, and for a command windows_argv cannot start (runnable leaves that server out), `d` as it is."""
+    if not sysutil.WINDOWS or not isinstance(d.get("command"), str) or not d["command"].strip():
+        return d
+    argv, _ = windows_argv(d["command"])
+    if argv is None or argv == [d["command"]]:
+        return d
+    return dict(d, command=argv[0], args=argv[1:] + (d["args"] if isinstance(d.get("args"), list) else []))
+
+
+def program_checked(regdef):
+    """Whether missing_program looks at the program of the registry server `regdef` on this machine: one with a command that is a
+    path (absolute after lib.expand), or any command on Windows. A remote server and, off Windows, a bare name are not looked at."""
+    cmd = regdef.get("command") if isinstance(regdef, dict) else None
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    return sysutil.WINDOWS or os.path.isabs(lib.expand(cmd.strip()))
+
+
+def missing_program(regdef):
+    """Why this machine cannot start the registry server `regdef`, or None. A remote server (no `command`) always can. A command
+    that is a path (absolute, or `~/...` and `<ROOT>/...`, lib.expand) must be a file here, and on Windows one Windows starts
+    (windows_argv: an .exe, a .com or an npm cmd-shim). A bare name is never looked at on Linux or macOS: SessionStart inherits
+    Claude Code's launch PATH, which may lack what a shell's has (mise's node), and a server must not vanish there and come back
+    on a manual sync. On Windows a bare name must resolve (windows_argv): it is never written bare. A relative path with a
+    separator is relative to the project folder and not looked at. The arguments are not looked at."""
+    cmd = regdef.get("command") if isinstance(regdef, dict) else None
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None
+    prog = lib.expand(cmd.strip())  # the expansion resolved_server writes, so the check sees the written command
+    if sysutil.WINDOWS:
+        return windows_argv(prog)[1]
+    if os.path.isabs(prog) and not os.path.isfile(prog):
+        return "its program %s is not a file on this machine" % prog
+    return None
+
+
+def off_integration(server):
+    """The integration (lib.INTEGRATION_SERVERS) registry server `server` belongs to when that integration is off here, or None."""
+    return next((n for n, names in lib.INTEGRATION_SERVERS.items() if server in names and not lib.on(n)), None)
+
+
+def runnable(sel, registry):
+    """(the servers of `sel` this machine writes, [(server, why)] for each it leaves out): a server of an integration that is
+    off here (off_integration), or one whose program cannot start here (missing_program). The data stays one registry for
+    every machine; what one machine cannot run is left out of its generated files only."""
+    kept, left = [], []
+    for s in sel:
+        gate = off_integration(s)
+        why = ("its integration %s is off here" % gate) if gate else missing_program(registry.get(s))
+        if why:
+            left.append((s, why))
+        else:
+            kept.append(s)
+    return kept, left
 
 
 def loose_files(paths):

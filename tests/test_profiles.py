@@ -201,7 +201,10 @@ def case_a():
         # Control, a second row made to differ on purpose when a project declares profiles, run once and restored: "FAIL a: a project
         # with `profiles` generates the same as one without -- output of doctor differs".
         rows[label] = [l for l in doc[1].splitlines() if re.match(r"(PASS|FAIL|SKIP|WARN)\s+profiles\s", l)]
-        kept = "\n".join(l for l in doc[1].splitlines() if l not in rows[label] and not l.startswith("SUMMARY"))
+        # The `portable config` row quotes each config value that holds an absolute home path: under Windows' temp folder, which is
+        # in the home, that is every world's own project_path, a name that differs from world to world. It is not compared.
+        portable = [l for l in doc[1].splitlines() if re.match(r"(PASS|FAIL|SKIP|WARN)\s+portable config\s", l)]
+        kept = "\n".join(l for l in doc[1].splitlines() if l not in rows[label] + portable and not l.startswith("SUMMARY"))
         out[label] = {"sync --all (dry-run)": w.forge_cmd(["sync", "--all"]), "sync --apply app": w.forge_cmd(["sync", "--apply", "app"]),
                       "doctor": (doc[0], kept, doc[2]), **w.files("projects")}
         # The one thing a project that declares `profiles` is meant to get that another does not: the paragraph of its AGENTS.md block

@@ -75,7 +75,7 @@ def _error(why):
 
 
 def _source():
-    """(plugin_source with `~` expanded, or None, why not). Only a `directory` source with an absolute path."""
+    """(plugin_source with `~` and `<ROOT>` expanded (lib.expand), or None, why not). Only a `directory` source with an absolute path."""
     section = lib.settings().get("framework")
     src = section.get("plugin_source") if isinstance(section, dict) else None
     if not isinstance(src, dict):
@@ -85,9 +85,9 @@ def _source():
     path = src.get("path")
     if not isinstance(path, str) or not path:
         return None, "framework.plugin_source.path is not a path"
-    path = os.path.expanduser(path)
+    path = os.path.expanduser(lib.expand(path))
     if not os.path.isabs(path):
-        return None, "framework.plugin_source.path %s is not absolute (or ~/...)" % path
+        return None, "framework.plugin_source.path %s is not absolute (or ~/... or <ROOT>/...)" % path
     return dict(src, path=os.path.normpath(path)), None
 
 
@@ -162,7 +162,7 @@ def _document(prof, name, ppath):
             doc[key] = section[key]
     doc["linear"] = linear
     doc["integrations"] = {n: (lib.on(n) if n in lib.INTEGRATIONS else False) for n in INTEGRATIONS}
-    doc["paths"] = table("paths")
+    doc["paths"] = {k: lib.expand(v) for k, v in table("paths").items()}  # `~` and `<ROOT>` as this machine's paths
     return doc
 
 
@@ -471,12 +471,12 @@ def tags_row(only=None):
     looked, bad, skipped = [], [], []
     for name, prof in wanted.items():
         pp = prof.get("project_path")
+        if not pp or not os.path.isdir(pp):  # first: plan runs git in the folder, and a folder that is not here is never asked
+            skipped.append("%s (not on this machine)" % name)
+            continue
         p = plan(prof, name)
         if p.error or not p.on:
             skipped.append("%s (%s)" % (name, p.error or "framework is off"))
-            continue
-        if not pp or not os.path.isdir(pp):
-            skipped.append("%s (the project folder is not there)" % name)
             continue
         source, n_tags, n_globs, why = _fwx_tags(p.path, pp)
         if why is not None:

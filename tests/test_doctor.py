@@ -1755,6 +1755,8 @@ def skip_cases(tmp):
         want("no instruction_files_skip key skips nothing", inst(base, "skipme")[0][0], "WARN")
 
     wait = {"project": "toyproj", "health": "http://127.0.0.1:1/health", "unit": "toy-unit"}
+    # The session wait belongs to Hindsight, which off Linux is off (lib.LINUX_ONLY_INTEGRATIONS): these cases run as on Linux.
+    saved_only, lib.LINUX_ONLY_INTEGRATIONS = lib.LINUX_ONLY_INTEGRATIONS, ()
     with toy_settings(settings_world(tmp, "wait-absent", dict(integrations=dict(OFF, hindsight=True)))):
         want("session_wait with the key absent", getattr(cli, "session_wait", lambda: "no cli.session_wait")(), None)
     with toy_settings(settings_world(tmp, "wait-off", dict(integrations=OFF, session_wait=wait))):
@@ -1807,6 +1809,7 @@ def skip_cases(tmp):
         finally:
             cli.SYNC, lib.resolve_project, lib.projects, lib.lock = saved
         want("a session start with no config/forge.json still exits 0, and says why", (code, "config/forge.json missing" in out.getvalue()), (0, True))
+    lib.LINUX_ONLY_INTEGRATIONS = saved_only
 
 
 def main():

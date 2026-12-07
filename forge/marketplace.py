@@ -106,9 +106,9 @@ def local_entries():
         if not isinstance(item, str) or not item:
             errors.append("local_plugins[%d] in config/forge.json is not a folder (a string)" % i)
             continue
-        folder = os.path.expanduser(item)
+        folder = os.path.expanduser(lib.expand(item))  # `~` and `<ROOT>` (this checkout) as this machine's paths
         if not os.path.isabs(folder):
-            errors.append("local_plugins[%d] %s is not absolute (or ~/...)" % (i, item))
+            errors.append("local_plugins[%d] %s is not absolute (or ~/... or <ROOT>/...)" % (i, item))
             continue
         folder = os.path.normpath(folder)
         if not os.path.isdir(folder):

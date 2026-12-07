@@ -758,7 +758,9 @@ def create(a):
     print("  project     config/projects/%s%s" % (key, " (framework on, factory off)" if a.framework else ""))
     if a.framework:
         print("  framework   checks %s; plugins_keep %s" % (", ".join(project["checks"]) or "none", ", ".join(project["plugins_keep"]) or "none"))
-        print("  catalogue   %s, a copy of fwx's default tag catalogue (the project edits it; kept as it is when it exists)" % TAGS_FILE)
+        # named in forward slashes on every system, as the plan's other lines name a project's files (`.github\tags.json` on Windows)
+        print("  catalogue   %s, a copy of fwx's default tag catalogue (the project edits it; kept as it is when it exists)"
+              % TAGS_FILE.replace(os.sep, "/"))
         print("              %s are left unarmed: the handover, printed after the run, hands them to an agent" % ", ".join(framework.UNARMED_FIELDS))
     if account:
         for reg_name in account.names:
@@ -842,7 +844,8 @@ def create(a):
                 if project.get("plugins_keep") and "skills_keep" not in project and common:  # trimming with no skills kept hides every global skill
                     project["skills_keep"] = common
                 undo.append(("file", project_file))  # absent until the write: checked above, under the lock
-                lib.write_text(project_file, lib.dumps(project) + "\n")
+                # project_path in the form config/ is shared in (lib.portable): `~/...`, never this machine's HOME
+                lib.write_text(project_file, lib.dumps(dict(project, project_path=lib.portable(target))) + "\n")
                 print("wrote  %s" % os.path.relpath(project_file, lib.ROOT))
                 if a.framework:
                     write_tags(undo, target, tags)

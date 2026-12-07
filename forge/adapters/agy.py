@@ -440,9 +440,14 @@ def _resolve_string(val, secrets, errors, server, field):
 def _resolve_agy_server(name, regdef, secrets, errors):
     """Resolve a registry server definition for `.agents/mcp_config.json`, fail-closed on ANY missing `${VAR}`
     across `command`, `args`, `cwd`, `url`, `serverUrl`, `env`, and `headers`. Returns dict or None on error."""
+    from forge import lib  # `~` and `<ROOT>` in the program and its arguments, as mcp.resolved_server expands them
     d = {k: copy.deepcopy(v) for k, v in regdef.items() if not str(k).startswith("_")}
     denied = d.pop("deny_tools", None)
     d.pop("type", None)
+    if "command" in d:
+        d["command"] = lib.expand(d["command"])
+    if isinstance(d.get("args"), list):
+        d["args"] = [lib.expand(a) for a in d["args"]]
     srv_errors = []
 
     for scalar in ("command", "cwd", "url", "serverUrl"):
@@ -481,6 +486,10 @@ def _resolve_agy_server(name, regdef, secrets, errors):
     if srv_errors:
         errors.extend(srv_errors)
         return None
+    # On Windows an absolute program, an npm shim as node plus its script, as resolved_server writes it; after the ${VAR}
+    # substitution, so a secret is one argv word and never a shell's input.
+    from forge import mcp
+    d = mcp.windows_form(d)
     return d
 
 

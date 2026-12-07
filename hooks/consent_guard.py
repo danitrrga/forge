@@ -606,6 +606,17 @@ def consent_adapter(root, value):
     return real
 
 
+def expand_project_path(p, root):
+    """A project_path as forge's lib.expand reads it: `<ROOT>` and `<ROOT>/...` are the forge checkout `root`, `~` and
+    `~/...` this HOME, an expanded path is normalised. Anything else is returned as written (an absolute path unchanged;
+    a value that cannot be expanded stays non-absolute, which consent_config refuses)."""
+    if p == "<ROOT>" or p.startswith(("<ROOT>/", "<ROOT>\\")):
+        return os.path.normpath(root + p[len("<ROOT>"):])
+    if p == "~" or p.startswith("~/") or (os.name == "nt" and p.startswith("~\\")):
+        return os.path.normpath(HOME + p[1:])
+    return p
+
+
 def consent_config(forge_root):
     """The validated consent configuration of the forge at forge_root: {"adapter": real path, "timeout_s",
     "rules", "notify", "projects": [{"file", "project_path", "production"?}, ...]}. ValueError, with the
@@ -672,7 +683,11 @@ def consent_config(forge_root):
         if not (isinstance(prof, dict) and isinstance(prof.get("project_path"), str) and prof["project_path"]):
             raise ValueError("%s has no project_path string, so the guard cannot tell which project it covers or which "
                              "production rules apply" % f)
-        entry = {"file": f, "project_path": os.path.realpath(prof["project_path"])}
+        pp = expand_project_path(prof["project_path"], root)
+        if not os.path.isabs(pp):
+            raise ValueError("%s: project_path %r is neither absolute, ~/... nor <ROOT>/..., so the guard cannot tell which "
+                             "project it covers or which production rules apply" % (f, prof["project_path"]))
+        entry = {"file": f, "project_path": os.path.realpath(pp)}
         if "production" in prof:
             entry["production"] = prof["production"]
         projects.append(entry)

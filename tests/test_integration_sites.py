@@ -67,6 +67,9 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib  # noqa: E402
+# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
+lib.LINUX_ONLY_INTEGRATIONS = ()
 # hooks reads the settings file when it is imported, and this checkout's config/forge.json is private
 # data a stranger's copy lacks (red there before, M1: "! config/forge.json missing -- run bin/forge
 # init" at the import). A toy file with every integration off.
@@ -412,7 +415,10 @@ for label, integrations in (("both off", {}), ("both on", {"codex": True, "hinds
     seed(os.path.join(root, "config", "memory-known-empty.json"), '{"known": {}}')
     code, out = run_script(root, home, DOCTOR)
     shown = {k: k in out for k in ("codex-trust", "codex-untrusted", "hindsight-config")}
-    if integrations:
+    if integrations and not sysutil.LINUX:  # a child process: off Linux Hindsight is off (lib.LINUX_ONLY_INTEGRATIONS), Codex's checks run
+        check("memory_doctor with codex and hindsight on, off Linux: Codex's checks run, Hindsight's not",
+              shown["codex-trust"] and not shown["hindsight-config"], "exit %r, shown %r\n%s" % (code, shown, out))
+    elif integrations:
         check("control, memory_doctor with codex and hindsight on: their checks run, and the missing rendered config FAILs",
               all(shown.values()) and code == 1 and "FAIL" in out and "hindsight-config" in out,
               "exit %r, shown %r\n%s" % (code, shown, out))

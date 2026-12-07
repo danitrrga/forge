@@ -268,6 +268,7 @@ def resolve(project, prof, profile):
             raise fail("unknown skill '%s' (no folder of that name in %s)" % (n, lib.short(SKILLS_DIR)))
     out.setdefault("permissions", {})
     out["env"] = {**out.get("env", {}), **d["env"]}  # the definition's env last: it wins over the common layer's
+    out = lib.resolved(out)  # `~` and `<ROOT>` (a common_env value, the design set's rules) as this machine's paths, as a project's are
     return {"description": d["description"], "color": d["color"], "skills_keep": out["skills_keep"],
             "plugins_keep": out["plugins_keep"], "servers": servers, "permissions": out["permissions"], "env": out["env"]}
 

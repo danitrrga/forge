@@ -34,7 +34,7 @@ DEFAULT_LABEL = "default"  # the label of the project's own lists when a project
 # `lite` is the claude-mem-lite plugin: no server, no integration switch; the answer adds the plugin to plugins_keep (with_memory_plugin),
 # and the generator derives its store from the project's name.
 LITE = "lite"
-MEMORY = {"hindsight": ("hindsight-coding-agents", "hindsight-recall"), LITE: ()}
+MEMORY = {"hindsight": lib.INTEGRATION_SERVERS["hindsight"], LITE: ()}
 NONE = "none"
 
 
@@ -216,7 +216,7 @@ class Context:
 
 def memory_on(m):
     """Whether memory answer `m` may be chosen: an integration only when it is switched on in config/forge.json; the plugin always."""
-    return m == LITE or lib.on(m)
+    return m == LITE or lib.switched_on(m)  # the shared data's word: a project made here may run where Hindsight does
 
 
 def memory_label(m):

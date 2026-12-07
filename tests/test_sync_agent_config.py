@@ -188,9 +188,12 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
             code = "raised %s: %s" % (type(e).__name__, e)
     exit_rule(name, code, out.getvalue())
     out = io.StringIO(sl(out.getvalue()))
-    if globals_:
+    if globals_ and lib.on("hindsight"):
         check(ran == STUBS, "%s: stub(s) %s never ran -- the run went around them"
               % (name, ", ".join(sorted(STUBS - ran))))
+    elif globals_:  # off Linux the Hindsight step does not run (lib.LINUX_ONLY_INTEGRATIONS): it must say so, and reach no stub
+        check(not ran and "hindsight config and runtime check -> NOT RUN" in out.getvalue(),
+              "%s: hindsight off here, stub(s) %s ran or the step did not say NOT RUN" % (name, ", ".join(sorted(ran))))
     return code, out.getvalue(), dirs
 
 
@@ -1185,20 +1188,58 @@ if os.path.exists(REAL_CANON):
 reset_home()
 d27 = os.path.join(TOY, "underscore", "projects", "a")
 repo(d27)
-REG27 = {"servers": {"s1": {"command": "run", "args": ["x"], "env": {"K": "v"}, "deny_tools": ["t"],
+# The command is this Python, a program every machine running the test has: a bare name no PATH folder holds is left out
+# of the project (mcp.runnable), and this case is about the keys of a server that is written.
+REG27 = {"servers": {"s1": {"command": sys.executable, "args": ["x"], "env": {"K": "v"}, "deny_tools": ["t"],
                             "_doc": "a note", "_deny_tools_doc": "why", "_note": "n",
                             "_headers_present": True}}}
 code, out, _ = case("underscore", {"a": {"servers": ["s1"]}}, registry=json.dumps(REG27))
 ent = (json.loads(read(CJ)).get("projects", {}).get(mcp.project_key(d27), {}).get("mcpServers") or {}).get("s1") or {}
 under = sorted(k for k in ent if k.startswith("_"))
-check(code == 0 and not under and ent.get("command") == "run" and ent.get("args") == ["x"]
+check(code == 0 and not under and ent.get("command") == sys.executable and ent.get("args") == ["x"]
       and ent.get("env") == {"K": "v"} and "deny_tools" not in ent,
       "exit %r, '_' keys in the written mcpServers entry: %r, real keys kept %s"
-      % (code, under, ent.get("command") == "run" and ent.get("env") == {"K": "v"}))
+      % (code, under, ent.get("command") == sys.executable and ent.get("env") == {"K": "v"}))
 direct = mcp.resolved_server("s1", REG27["servers"]["s1"], {}, [])
 check(sorted(k for k in direct if k.startswith("_")) == [] and "deny_tools" not in direct
-      and direct.get("command") == "run",
+      and direct.get("command") == sys.executable,
       "resolved_server kept %r" % sorted(k for k in direct if k.startswith("_")))
+
+# 27a. A server this machine cannot start is left out of the project with a plain line, never written (heal 04, E6): a bare
+# program no PATH folder holds, an absolute program that is not a file. A remote server and one whose program is here are
+# written, and the run exits 0. A server of an integration that is off here (hindsight's, off Linux) is left out the same
+# way. Red at 2bce86c ("AttributeError: module 'forge.mcp' has no attribute 'runnable'"; with stand-ins that keep every
+# server): "exit 0, written ['gone', 'ok', 'path-gone', 'remote'], lines [] -- want ['ok', 'remote'] and two lines" and
+# "off Linux, hindsight switched on: kept ['hindsight-coding-agents', 'ok'], left []".
+reset_home()
+d27a = os.path.join(TOY, "unrunnable", "projects", "a")
+repo(d27a)
+REG27A = {"servers": {"ok": {"command": sys.executable, "args": []},
+                      "gone": {"command": "forge-test-no-such-program", "args": []},
+                      "path-gone": {"command": os.path.join(TOY, "no-such-dir", "server.exe"), "args": []},
+                      "remote": {"type": "http", "url": "https://mcp.example.com/mcp"}}}
+code, out, _ = case("unrunnable", {"a": {"servers": ["ok", "gone", "path-gone", "remote"]}}, registry=json.dumps(REG27A))
+written = sorted((json.loads(read(CJ)).get("projects", {}).get(mcp.project_key(d27a), {}).get("mcpServers") or {}))
+lines = [l.strip() for l in out.splitlines() if "left out here" in l]
+# A bare name is never left out on Linux or macOS (SessionStart's PATH is Claude Code's, which may lack what this shell has); on
+# Windows it must resolve, never written bare (heal 04, tests/test_mcp_programs.py). Red on 4a1928f, Linux: "exit 0, written ['ok',
+# 'remote'], lines [...] -- want ['gone', 'ok', 'remote'] and one line".
+want_written, want_lines = (["ok", "remote"], 2) if sysutil.WINDOWS else (["gone", "ok", "remote"], 1)
+check(code == 0 and written == want_written and len(lines) == want_lines and all(l.startswith("server ") for l in lines)
+      and ("forge-test-no-such-program" in lines[0]) == sysutil.WINDOWS and not any(l.lstrip().startswith("!") for l in out.splitlines()),
+      "exit %r, written %r, lines %r -- want %r and %d line(s)" % (code, written, lines, want_written, want_lines))
+_saved_linux = sysutil.LINUX
+try:  # the fixture forge.json switches hindsight on
+    reg_hs = {"hindsight-coding-agents": {"command": sys.executable}, "ok": {"command": sys.executable}}
+    sysutil.LINUX = False
+    kept, left = mcp.runnable(["hindsight-coding-agents", "ok"], reg_hs)
+    check(lib.switched_on("hindsight") and kept == ["ok"] and [s for s, _ in left] == ["hindsight-coding-agents"]
+          and "hindsight" in left[0][1], "off Linux, hindsight switched on: kept %r, left %r" % (kept, left))
+    sysutil.LINUX = True
+    kept, left = mcp.runnable(["hindsight-coding-agents", "ok"], reg_hs)
+    check(kept == ["hindsight-coding-agents", "ok"] and left == [], "on Linux (control): kept %r, left %r" % (kept, left))
+finally:
+    sysutil.LINUX = _saved_linux
 
 # 27b. The .mcp.json approval keys (enabledMcpjsonServers, enableAllProjectMcpServers) belong in
 # a project's settings.local.json, where Claude Code reads them; in ~/.claude.json they did

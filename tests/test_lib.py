@@ -957,6 +957,26 @@ def settings_cases(tmp):
         lib.SETTINGS = put("nokeys.json", "{}")
         want("a file with no integrations key", [lib.on(n) for n in lib.INTEGRATIONS], [False] * len(lib.INTEGRATIONS))
 
+        # Heal 04, E3: the Linux-only integrations are off off Linux whatever the shared file says, and switched_on() is the
+        # file's word (doctor's integrations row tells the two apart). Red at 2bce86c: "AttributeError: module 'forge.lib'
+        # has no attribute 'LINUX_ONLY_INTEGRATIONS'", and with it and switched_on (= on) added, "off Linux, on() of each Linux-only
+        # integration switched on = [True, True], want [False, False]".
+        from forge import sysutil
+        lib.SETTINGS = put("all-on.json", json.dumps({"integrations": {n: True for n in lib.INTEGRATIONS}}))
+        saved = sysutil.LINUX
+        try:
+            only = list(lib.LINUX_ONLY_INTEGRATIONS)
+            want("the Linux-only integrations", sorted(only), ["consent", "hindsight"])
+            sysutil.LINUX = False
+            want("off Linux, on() of each Linux-only integration switched on", [lib.on(n) for n in only], [False] * len(only))
+            want("off Linux, switched_on() of each is the file's true", [lib.switched_on(n) for n in only], [True] * len(only))
+            want("off Linux, on() of the others (control)", [lib.on(n) for n in lib.INTEGRATIONS if n not in only],
+                 [True] * (len(lib.INTEGRATIONS) - len(only)))
+            sysutil.LINUX = True
+            want("on Linux, on() of each Linux-only integration switched on (control)", [lib.on(n) for n in only], [True] * len(only))
+        finally:
+            sysutil.LINUX = saved
+
         for label, text in (("bad JSON", "{not json"), ("a list", "[1]")):
             lib.SETTINGS = put(label.replace(" ", "-") + ".json", text)
             got = exits(lib.settings)

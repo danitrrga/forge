@@ -64,6 +64,9 @@ for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME"):
 os.environ.update(sandbox.GIT_ENV)
 sys.path.insert(0, REPO)
 from forge import lib  # noqa: E402
+# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
+lib.LINUX_ONLY_INTEGRATIONS = ()
 # hooks reads the settings file when it is imported, and this checkout's config/forge.json is
 # private data a stranger's copy lacks (red there before, M1: "! config/forge.json missing -- run
 # bin/forge init" at the import).
