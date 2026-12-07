@@ -9,13 +9,17 @@ own message; a list that is still full after MAX_PAGES pages is `GhError` too, b
 `upsert_comment(pr, marker, body)` edits in place the comment of the PR that carries `marker`, or creates one: it returns
 `"created"`, `"updated"` or `"unchanged"` (the body already is the one asked for). The comments are read page by page.
 
+`is_github(cwd)` says whether the checkout's origin is on github.com, so a caller can SKIP GitHub for another host.
+
 A missing `gh` or a missing login is `GhNotArmed` (a `GhError`): the caller says NOT RUN, NOT ARMED instead of answering with an
 empty list.
 
 Imports only the standard library and fwx.sysutil.
 """
 import json
+import re
 import subprocess
+import urllib.parse
 
 from fwx import sysutil
 
@@ -74,6 +78,24 @@ def pages(path, key=None, cwd=None):
         if len(batch) < PER_PAGE:
             return items
     raise GhError("gh api %s still had a full page after %d pages: the list is truncated" % (path, MAX_PAGES))
+
+
+_SCP = re.compile(r"[^@/:]+@github\.com:", re.IGNORECASE)  # git's scp-like form, user@host:path, which has no scheme
+
+
+def is_github(cwd):
+    """True when the checkout's `origin` is on github.com (https, ssh or scp form); False with no origin or any other host."""
+    r = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True)
+    url = r.stdout.strip()
+    if r.returncode or not url:
+        return False
+    if "://" not in url:
+        return bool(_SCP.match(url))
+    try:
+        u = urllib.parse.urlsplit(url)
+        return u.scheme.lower() in ("https", "ssh") and (u.hostname or "") == "github.com"
+    except ValueError:
+        return False
 
 
 def _pr_number(pr):

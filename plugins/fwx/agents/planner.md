@@ -54,6 +54,8 @@ Prefer no new test over a bad test. A bad test is one that mostly tests mocks, e
 
 UI tasks reproduce the settled pages of `## Approved UI` in `context.md`. Mark them `ui: true`, name the page each reproduces in its title or description, and give each page one criterion: "each state of `<page>` matches at each width of its manifest, pixel-level", with `measure` the owner's review of each state beside the page. A `ui: true` task whose screen has no settled page in `## Approved UI` and no waiver line (`none: <screen>: <his words>`) there is a gap in the discuss: write no plan and reply `back-to-discuss` naming the screen. Set `review: blocking` only where a later part builds on the task: the owner must see it first.
 
+A task's optional `tags` names tags of the repository's catalogue (`fwx tags list`) that its paths cannot show, such as `area:secrets` for a task that handles a token in a file the catalogue does not name. Its paths already give their own tags, so write only what they miss; `fwx plan lint` refuses a name the catalogue lacks, and a tag can only raise the parcel's severity.
+
 ## Not built and later
 
 A concern from you, research, a critic or a reviewer is a claim to judge, not an item to build. Build a mechanism nobody asked for (guard, retry, mode, option, abstraction) only when a contract requires it, leaving it out causes harm nobody would catch in time, or adding it later is expensive (stored data, a shared interface, money, security), and then in the smallest form. Otherwise it goes to `not_built` with why and what evidence would change the call. Work nobody asked for that you notice in what the plan touches goes to `later`; an idea about code it does not touch goes in your reply.

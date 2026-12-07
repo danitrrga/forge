@@ -20,7 +20,8 @@
       "size": "small|normal|big",
       "ui": false,
       "firefox": false,
-      "review": "blocking|async"
+      "review": "blocking|async",
+      "tags": []
     }
   ],
   "not_built": [{"what": "<something raised and left out>", "why": "<the reason>"}],
