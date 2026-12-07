@@ -101,9 +101,55 @@ SHORT_NAME_HINT = ("Instead, write the long name (`dir /x` or `ls -la` lists it)
                    "not CLAUDE~1 or MCP~1.JSO.")
 
 
+def get_long_path(path):
+    """GetLongPathNameW of `path`, or None (not Windows, or no such path). Asked about the OS's own folders only (os_prefixes)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+    return buf.value if 0 < n < len(buf) else None
+
+
+def os_prefixes(env=None):
+    """[(short form, long form)] of the OS's own folders that the environment names in a short spelling (a profile folder of a
+    long or spaced user name is `D:/Accounts/RUNNER~1`, and so is its TEMP), each as `c:/...` and as MSYS's `/c/...`, lowercase, longest
+    first. The OS sets those variables, the agent does not; GetLongPathNameW is asked about those values and nothing else. A folder
+    that has no long form is left out: its short name stays refused."""
+    env = os.environ if env is None else env
+    vals = [env.get(k) for k in ("USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA")]
+    vals.append((env.get("HOMEDRIVE") or "") + (env.get("HOMEPATH") or ""))
+    out = {}
+    for v in vals:
+        if not v or "~" not in v or not re.match(r"^[A-Za-z]:", v):
+            continue
+        short, long = norm(v).rstrip("/"), get_long_path(v)
+        if not long or norm(long).rstrip("/") == short:
+            continue
+        long = norm(long).rstrip("/")
+        out[short] = long
+        out["/" + short[0] + short[2:]] = "/" + long[0] + long[2:]
+    return sorted(out.items(), key=lambda kv: -len(kv[0]))
+
+
+OS_PREFIXES = os_prefixes()
+
+
+def expand_os_prefixes(word):
+    """The word with a short spelling of one of the OS's own folders (OS_PREFIXES) written in its long form, so that only what
+    follows it is judged: `D:/Accounts/RUNNER~1/AppData/Local/Temp/x.json` passes and `D:/Accounts/RUNNER~1/proj/CLAUDE~1/x` does not."""
+    if not OS_PREFIXES or "~" not in word:
+        return word
+    w = word.replace("\\", "/")
+    for short, long in OS_PREFIXES:
+        w = re.sub(r"(?<![\w/~.:-])" + re.escape(short) + r"(?=/|$|[\s'\"),;])", lambda m: long, w, flags=re.I)
+    return w
+
+
 def short_name(word, anywhere=False):
     """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too.
     `anywhere`: any such component (a shell command's words); else only one with an extension, or in a word with a separator."""
+    word = expand_os_prefixes(word)
     for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=:\[\]{}]+", word)):
         parts = re.split(r"[/\\]", piece)
         hit = next((c for c in parts if (SHORT_NAME_ANY if anywhere else SHORT_NAME).match(c)

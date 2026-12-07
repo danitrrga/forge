@@ -177,6 +177,43 @@ if os.name != "nt":
     if refused("cat ./MCP~1.JSO") and refused("cat ./MCP~1.JSO")[0] == "short_name":
         fails.append("the 8.3 rule fired off Windows")
 
+# ---------------------------------------------------------------- the OS's own folders in short form
+# Red on 2ebb4c9 in CI (windows-latest, tests/test_adapter_agy.py): "hook did not allow benign probe (got {'decision': 'deny', 'reason':
+# '... this path holds `RUNNER~1`, shaped like a Windows 8.3 short name ...'})": the runner's profile and TEMP are D:/Accounts/RUNNER~1/....
+# The guard writes a short spelling of USERPROFILE, TEMP, TMP, LOCALAPPDATA, APPDATA and HOMEDRIVE+HOMEPATH (read from the environment at its
+# start; GetLongPathNameW is asked about those values only) in its long form before the shape rule, so only what follows is judged. A fake
+# environment and a fake GetLongPathNameW stand in for the runner here, on every system; this laptop's own TEMP is long, so the runner's case
+# is reproduced by the fake only.
+FAKE_ENV = {"USERPROFILE": r"D:\Accounts\LONGNA~1", "TEMP": r"D:\Accounts\LONGNA~1\AppData\Local\Temp"}
+FAKE_LONG = {"d:/accounts/longna~1": "D:/Accounts/longname", "d:/accounts/longna~1/appdata/local/temp": "D:/Accounts/longname/AppData/Local/Temp"}
+real_long, real_prefixes = G.get_long_path, G.OS_PREFIXES
+G.get_long_path = lambda p: FAKE_LONG.get(p.replace("\\", "/").lower())
+os.environ["FORGE_GUARD_WINDOWS"] = "1"
+try:
+    G.OS_PREFIXES = G.os_prefixes(FAKE_ENV)
+    looked[0] += 1
+    if len(G.OS_PREFIXES) != 4:
+        fails.append("the fake environment yields %r, want 4 short prefixes" % (G.OS_PREFIXES,))
+    for cmd in ["cat D:/Accounts/LONGNA~1/AppData/Local/Temp/x.json", "cat /d/Accounts/LONGNA~1/AppData/Local/Temp/x.json",
+                "cat 'D:/Accounts/LONGNA~1/notes.txt'", "echo x > D:/Accounts/LONGNA~1/AppData/Local/Temp/out.txt"]:
+        check(cmd, False, "(the OS's own folder, short)")
+    for cmd in ["cat D:/Accounts/LONGNA~1/proj/CLAUDE~1/x", "cat D:/Accounts/LONGNA~1/AppData/Local/Temp/MCP~1.JSO", "cat D:/Accounts/OTHERU~1/x.json",
+                "cat /d/Accounts/LONGNA~1/proj/AGENTS~1"]:
+        check(cmd, True, "(a short component after the prefix, or another user's)")
+    for tool, ti, block in [("Read", {"file_path": r"D:\Accounts\LONGNA~1\AppData\Local\Temp\x.json"}, False),
+                            ("Read", {"file_path": r"D:\Accounts\LONGNA~1\proj\CLAUDE~1\x.json"}, True)]:
+        looked[0] += 1
+        if bool(G.evaluate(tool, ti, REPO, ([], []))) != block:
+            fails.append("%s %r: %s" % (tool, ti, "SHOULD BLOCK but allowed" if block else "SHOULD ALLOW but refused"))
+    G.get_long_path = lambda p: None
+    G.OS_PREFIXES = G.os_prefixes(FAKE_ENV)
+    looked[0] += 1
+    if G.OS_PREFIXES != []:
+        fails.append("a folder GetLongPathNameW cannot expand left a prefix: %r" % (G.OS_PREFIXES,))
+    check("cat D:/Accounts/LONGNA~1/AppData/Local/Temp/x.json", True, "(a folder with no long form stays refused)")
+finally:
+    G.get_long_path, G.OS_PREFIXES = real_long, real_prefixes
+
 # ---------------------------------------------------------------- R2: agy's MCP configs
 # Red before (probe recheck4.py on the merged head): `Grep path=<project>/.agents`, `Grep glob=".agents/*"` and `grep -r token .agents`
 # all exited 0; the two files themselves are named in forge/adapters/agy.py as holding resolved secrets.
@@ -213,6 +250,7 @@ MUTANTS = {
     "R5: a `~N` followed by a separator or extension passes": ('rev[m.end():m.end() + 1] in ("", "^", "~")', "True"),
     "R5: an option is a revision": ('    if word.startswith("-"):\n        return False\n', "    pass\n"),
     "R5: every git word is exempt": ("not (git and git_revision(x, dirs))", "not git"),
+    "OS: the OS's own folders not written in their long form": ("    word = expand_os_prefixes(word)", "    word = word"),
     "S2: `.` and `..` not resolved before the MSYS drive": ("_names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", _names(p)))",
                                                             "_names(_MSYS_DRIVE.sub(lambda d: d.group(1) + \":\", p))"),
     "S2: a stream only from the last name": ("n.split(\":\", 1)[0].rstrip(\" .\") or n for n in p.split(\"/\")]",
