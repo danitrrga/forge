@@ -178,7 +178,7 @@ def main():
     for tag, fn, kw in (("tgabc", case_abc, {}), ("tgu", case_unit, {"real": False}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
     for name, fn, kw, mutate, must in (
-            ("no FAIL branch", case_abc, {}, [(FRAMEWORK, '            if "tags.json" in why:', '            if False:')], "c: want a FAIL"),
+            ("no FAIL branch", case_abc, {}, [(FRAMEWORK, '            if any(m in why for m in NOT_RUN_REASONS):', '            if True:')], "c: want a FAIL"),
             ("PASS with nothing looked at", case_e, {"real": False},
              [(FRAMEWORK, '    if not looked:\n        return lib.Result("SKIP", "framework tags"', '    if False:\n        return lib.Result("SKIP", "framework tags"')],
              "e: fwx missing")):
