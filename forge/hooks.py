@@ -383,11 +383,12 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 # reach it, being a sibling of the directory and not a file in it.
 
 
-def secret_deny(root, windows=False):
+def secret_deny(root, windows=False, agy=False):
     """SECRET_DENY for the checkout at `root`, on Windows (`windows` true) or elsewhere. Pure: nothing is read from
     the machine. The two rules derived from `root` are written in sysutil.rule_path's form for the platform, and Windows
     adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. ValueError for a root that
-    form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none."""
+    form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none.
+    `agy` (the integration is on) adds agy's two MCP configs, which hold resolved secrets like `.mcp.json` does."""
     base = sysutil.rule_path(root, windows).rstrip("/")
     return [
         "Read(%s/credentials/**)" % base,
@@ -418,7 +419,12 @@ def secret_deny(root, windows=False):
         "Read(~/.ssh/id_ed25519)",
         "Read(~/.ssh/id_ecdsa)",
         "Read(~/.ssh/id_dsa)",
-    ] + (WINDOWS_STORES if windows else [])
+    ] + (AGY_STORES if agy else []) + (WINDOWS_STORES if windows else [])
+
+
+# agy's MCP configs with the servers' resolved secrets: the project's and the global one (forge/adapters/agy.py). Only while the agy
+# integration is on, so the default list, and every dry-run, stay as they were.
+AGY_STORES = ["Read(//**/.agents/mcp_config.json)", "Read(~/.gemini/config/mcp_config.json)"]
 
 
 # The same CLIs' stores where Windows keeps them, under %APPDATA% (`~/` is %USERPROFILE%; the default APPDATA is
@@ -429,20 +435,19 @@ WINDOWS_STORES = [
 ]
 
 
-def _secret_deny_soft(root, windows):
+def _secret_deny_soft(root, windows, agy=False):
     """(rules, error): secret_deny(root), or, for a root the rule form cannot name (a ')' in the path ends a rule early), the
     list without its two root rules and a one-line `!` message naming the path and the fix. Import must never crash."""
     try:
-        return secret_deny(root, windows), None
+        return secret_deny(root, windows, agy), None
     except ValueError as e:
         rest = secret_deny("/x", False)[2:]  # the rules that do not name the checkout
-        if windows:
-            rest += WINDOWS_STORES
+        rest += (AGY_STORES if agy else []) + (WINDOWS_STORES if windows else [])
         return rest, ("! secret deny: the checkout %s cannot be named in a deny rule (%s), so its credentials/ and config/secrets* "
                       "are not denied to Read -- move the checkout to a path without it" % (root, e))
 
 
-_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt")  # resolved, as sync.forge_deny resolves it
+_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt", lib.on("agy"))  # resolved, as sync.forge_deny resolves it
 SECRET_DENY = _soft[0]
 SECRET_DENY_ERROR = _soft[1]  # a `!` line when the checkout's path cannot be named in a rule, else None
 
