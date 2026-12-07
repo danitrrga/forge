@@ -548,8 +548,12 @@ def controls(w, before):
     checked, missing = hook_check(w.home, demo_sl)
     target = os.path.join(w.home, HINDSIGHT_HOOK)
     print("control (a), hindsight on: %d hook command(s) checked, missing %s" % (checked, sorted({p for _, p in missing})))
-    check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
-          "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
+    if sysutil.LINUX:
+        check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
+              "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
+    else:  # Hindsight is Linux-only (lib.LINUX_ONLY_INTEGRATIONS): forge writes none of its rows here, so the assertion has nothing to fail on
+        print("NOT RUN, NOT ARMED: control (a), Hindsight is Linux-only and forge writes none of its rows on %s" % sys.platform)
+        check("control (a), off Linux: no Hindsight row is written", not any(os.path.normpath(p) == target for _, p in missing), missing)
     with open(fj_path, "w") as fh:
         fh.write(good_fj)
     with open(dp_path, "w") as fh:

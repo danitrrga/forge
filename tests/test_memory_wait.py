@@ -26,6 +26,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import cli, lib  # noqa: E402
+# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
+lib.LINUX_ONLY_INTEGRATIONS = ()
 import sandbox  # noqa: E402
 
 failures = []

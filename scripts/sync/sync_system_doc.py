@@ -357,8 +357,9 @@ def migrate_files(proj_dir, changes):
 
 def main():
     """Returns the exit code by forge/sync.py agent_config's rule: 1 exactly when a line printed
-    here starts with '!' (a project left out, a project missing on disk, one that raised), and the
-    other projects still run. It once returned None, so every one of those exited 0."""
+    here starts with '!' (a project left out, one that raised), and the other projects still run. It once
+    returned None, so every one of those exited 0. A project whose folder is not on this machine is a plain line, not an
+    error: one config serves every machine (heal 04, E6)."""
     if not os.path.exists(CANON):
         sys.exit("! canonical doc missing: %s" % CANON)
     print("MODE:", "APPLY" if CTX.apply else "DRY-RUN (pass --apply to write)")
@@ -374,8 +375,7 @@ def main():
             continue
         proj_dir = os.path.normpath(prof["project_path"])
         if not os.path.isdir(proj_dir):
-            print("  ! %s missing on disk -- skipping" % proj_dir)
-            failed = True
+            print("  %s: not on this machine -- nothing written" % proj_dir)
             continue
         changes = []
         if prof.get("frozen"):  # nothing written at all

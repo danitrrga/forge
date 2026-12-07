@@ -112,6 +112,53 @@ def with_denied_tools(prof, sel, registry):
     return prof
 
 
+def _expand_program(word):
+    """`~` and `<ROOT>` expanded in a registry command. Lane B's own minimal expansion: lib.expand (lane A) replaces it on merge."""
+    word = word.replace("<ROOT>", lib.ROOT)
+    return os.path.expanduser(word) if word.startswith("~") else word
+
+
+def missing_program(regdef):
+    """Why this machine cannot start the registry server `regdef`, or None. A remote server (no `command`) always can. A command
+    that is an absolute path must be a file, and on Windows an .exe or .com (a shebang script or a .cmd does not start as a
+    program there); a bare name must be in an absolute PATH folder (sysutil.find_program, so on Windows an npm bin, a .cmd, is
+    not one: Claude Code does not start it); a relative path is relative to the project folder and not looked at. The
+    arguments are not looked at: a server whose script argument is missing is still written, and fails to start where it runs."""
+    cmd = regdef.get("command") if isinstance(regdef, dict) else None
+    if not isinstance(cmd, str) or not cmd.strip():
+        return None
+    prog = _expand_program(cmd.strip())
+    if os.path.isabs(prog):
+        if not os.path.isfile(prog):
+            return "its program %s is not a file on this machine" % prog
+        if sysutil.WINDOWS and not prog.lower().endswith((".exe", ".com")):
+            return "its program %s is not an .exe or .com, so Windows cannot start it" % prog
+        return None
+    if "/" in prog or "\\" in prog:
+        return None
+    return None if sysutil.find_program(prog) else "its program %s is not in a PATH folder on this machine" % prog
+
+
+def off_integration(server):
+    """The integration (lib.INTEGRATION_SERVERS) registry server `server` belongs to when that integration is off here, or None."""
+    return next((n for n, names in lib.INTEGRATION_SERVERS.items() if server in names and not lib.on(n)), None)
+
+
+def runnable(sel, registry):
+    """(the servers of `sel` this machine writes, [(server, why)] for each it leaves out): a server of an integration that is
+    off here (off_integration), or one whose program cannot start here (missing_program). The data stays one registry for
+    every machine; what one machine cannot run is left out of its generated files only."""
+    kept, left = [], []
+    for s in sel:
+        gate = off_integration(s)
+        why = ("its integration %s is off here" % gate) if gate else missing_program(registry.get(s))
+        if why:
+            left.append((s, why))
+        else:
+            kept.append(s)
+    return kept, left
+
+
 def loose_files(paths):
     """The `paths` that are regular files group or others can read: the secret-bearing files whose
     mode a run corrects even when their content is current. A symlink is never one -- os.chmod

@@ -53,7 +53,7 @@ CAN_LINK = sandbox._sysutil().can_symlink()  # the sync that builds each world l
 TOP = sandbox.mkdtemp("uninstall-test-")
 sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
 sys.path.insert(0, sandbox.FORGE)
-from forge import lib, owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
+from forge import lib, owned, sysutil, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
 
 failures, n_checks = [], [0]
 USER_HOOK = "node /opt/toy/mine.js"
@@ -383,9 +383,14 @@ check("dry-run: says how many claims and by-construction items it looked at -- %
       seen is not None and seen[0] > 0 and seen[1] > 0, out)
 
 # Refusals.
-code, out = w.forge("uninstall", "--integration", "hindsight", "--apply")
-check("--integration hindsight while on: refused, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-      code == 1 and "! hindsight is on in config/forge.json: set it false first" in out, out)
+# Hindsight is Linux-only (lib.LINUX_ONLY_INTEGRATIONS): off Linux forge never writes it, so its cases do not run there.
+HS_HERE = sysutil.LINUX
+if HS_HERE:
+    code, out = w.forge("uninstall", "--integration", "hindsight", "--apply")
+    check("--integration hindsight while on: refused, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
+          code == 1 and "! hindsight is on in config/forge.json: set it false first" in out, out)
+else:
+    print("NOT RUN, NOT ARMED: the --integration hindsight cases: Hindsight is Linux-only, forge writes none of it on %s" % sys.platform)
 code, out = w.forge("uninstall", "app", "--apply")
 check("NAME of a live project: refused, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 2)), code == 1 and "!" in out, out)
 diff = sorted(k for k in set(before) | set(w.manifest()) if before.get(k) != w.manifest().get(k))
@@ -415,26 +420,27 @@ def rows_under(path, markers):
             if any(m in lib.hook_text(h) for g in (doc.get("hooks") or {}).get(HS_EVENT[m], []) for h in g.get("hooks", []))]
 
 
-# Seen red with the doctor's row moved from SessionStart to Stop in forge/hooks.py (the old all-events search still found it):
-#   "FAIL control: Hindsight's two rows and the doctor's row were written before, each under its event -- (['claude-hook.js', 'claude-stop-hook.js'], [])"
-rows_before = (rows_under(w.slp, HS_ROWS), rows_under(w.settings, ("memory_doctor.py",)))
-w.set_integration("hindsight", False)
-code, out = w.forge("uninstall", "--integration", "hindsight", "--apply")
-check("--integration hindsight, off: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 4)), code == 0, out)
-check("control: hindsight has claims in three files at least -- %s" % sorted(mine), len(mine) >= 3)
-check("--integration hindsight: every hindsight claim is gone -- %s" % claims_left(w, mine)[:6], not claims_left(w, mine))
-check("control: Hindsight's two rows and the doctor's row were written before, each under its event -- %s" % (rows_before,),
-      rows_before == (list(HS_ROWS), ["memory_doctor.py"]))
-check("--integration hindsight: its two rows and the doctor's row go -- app has %s, user settings %s"
-      % (rows_in(w.slp, HS_ROWS), rows_in(w.settings, ("memory_doctor.py",))),
-      not rows_in(w.slp, HS_ROWS) and not rows_in(w.settings, ("memory_doctor.py",)), out)
-left = claims_left(w, rest)
-check("--integration hindsight: every other claim stays -- %d of %d"
-      % (len(left), sum(len(v) for v in rest.values())), len(left) == sum(len(v) for v in rest.values()), left)
-check("--integration hindsight: its claims leave the record, the others stay",
-      not any(c["owner"] == "hindsight" for cs in load(w.registry)["claims"].values() for c in cs)
-      and any(c["owner"] == "codex" for cs in load(w.registry)["claims"].values() for c in cs))
-w.set_integration("hindsight", True)
+if HS_HERE:
+    # Seen red with the doctor's row moved from SessionStart to Stop in forge/hooks.py (the old all-events search still found it):
+    #   "FAIL control: Hindsight's two rows and the doctor's row were written before, each under its event -- (['claude-hook.js', 'claude-stop-hook.js'], [])"
+    rows_before = (rows_under(w.slp, HS_ROWS), rows_under(w.settings, ("memory_doctor.py",)))
+    w.set_integration("hindsight", False)
+    code, out = w.forge("uninstall", "--integration", "hindsight", "--apply")
+    check("--integration hindsight, off: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 4)), code == 0, out)
+    check("control: hindsight has claims in three files at least -- %s" % sorted(mine), len(mine) >= 3)
+    check("--integration hindsight: every hindsight claim is gone -- %s" % claims_left(w, mine)[:6], not claims_left(w, mine))
+    check("control: Hindsight's two rows and the doctor's row were written before, each under its event -- %s" % (rows_before,),
+          rows_before == (list(HS_ROWS), ["memory_doctor.py"]))
+    check("--integration hindsight: its two rows and the doctor's row go -- app has %s, user settings %s"
+          % (rows_in(w.slp, HS_ROWS), rows_in(w.settings, ("memory_doctor.py",))),
+          not rows_in(w.slp, HS_ROWS) and not rows_in(w.settings, ("memory_doctor.py",)), out)
+    left = claims_left(w, rest)
+    check("--integration hindsight: every other claim stays -- %d of %d"
+          % (len(left), sum(len(v) for v in rest.values())), len(left) == sum(len(v) for v in rest.values()), left)
+    check("--integration hindsight: its claims leave the record, the others stay",
+          not any(c["owner"] == "hindsight" for cs in load(w.registry)["claims"].values() for c in cs)
+          and any(c["owner"] == "codex" for cs in load(w.registry)["claims"].values() for c in cs))
+    w.set_integration("hindsight", True)
 
 # The whole uninstall.
 reg = load(w.registry)["claims"]

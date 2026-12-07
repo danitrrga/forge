@@ -65,7 +65,9 @@ def windows_rows():
     try:
         sysutil.WINDOWS = True
         importlib.reload(hooks)
-        return {row[3]: row for row in hooks.USER_HOOKS}
+        # The rows written, and every integration's code row written or not (off Linux the consent and Hindsight rows are not:
+        # lib.LINUX_ONLY_INTEGRATIONS): the form is what is checked.
+        return {row[3]: row for row in [r for r in hooks._CODE_ROWS if hooks._integrations(r[3])] + list(hooks.USER_HOOKS)}
     finally:
         sysutil.WINDOWS = saved
         importlib.reload(hooks)
@@ -171,7 +173,8 @@ def add_secret_server(engine):
     reg = os.path.join(engine, "config", "mcp-registry.json")
     with open(reg, encoding="utf-8") as fh:
         doc = json.load(fh)
-    doc["servers"]["toy-secret"] = {"type": "stdio", "command": "toy-secret", "args": [], "env": {"TOKEN": "${%s}" % MISSING}}
+    # The command is this Python, which the machine has: a program no PATH folder holds is left out (mcp.runnable), before its secrets are read.
+    doc["servers"]["toy-secret"] = {"type": "stdio", "command": sys.executable, "args": [], "env": {"TOKEN": "${%s}" % MISSING}}
     with open(reg, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
     app = os.path.join(engine, "config", "projects", "app.claude.json")
@@ -264,9 +267,75 @@ def world():
           read(cj2)[:500] if os.path.exists(cj2) else "")
 
 
+def linux_only_and_absent(engine):
+    """The fixture config with consent and Hindsight switched on, the `app` project on Hindsight's server (its program this
+    Python, so the server can start anywhere), and the `other` project's folder gone from this machine."""
+    cfg = os.path.join(engine, "config", "forge.json")
+    with open(cfg, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["integrations"].update(consent=True, hindsight=True)
+    with open(cfg, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+    reg = os.path.join(engine, "config", "mcp-registry.json")
+    with open(reg, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["servers"]["hindsight-coding-agents"] = {"type": "stdio", "command": sys.executable, "args": [], "env": {}}
+    with open(reg, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+    for name, change in (("app", lambda d: d.update(servers=["hindsight-coding-agents"])), ("other", None)):
+        p = os.path.join(engine, "config", "projects", name + ".claude.json")
+        with open(p, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if change:
+            change(doc)
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh, indent=2)
+        else:
+            shutil.rmtree(doc["project_path"])
+
+
+def machine_cases():
+    """What this machine runs (heal 04, E3 and E6), in a world whose shared config switches on consent and Hindsight and names a
+    project whose folder is not here. Off Linux, `forge sync --apply --all` writes neither Linux-only integration (no consent
+    row, no Hindsight row, server or config), exits 0, and writes nothing for the absent project; on Linux the two
+    integrations are written (the control). The absent project is one plain line and nothing written on every system.
+    Red at 2bce86c on Windows: "off Linux: no consent or Hindsight row, server or config, exit 0 -- exit 1, consent row True,
+    memory_doctor row True, coding-agents rows True, server True, config True", "off Linux: the hindsight step says it is
+    Linux-only" and "the absent project: one plain line, no folder, no ~/.claude.json key -- line False, folder True, key
+    True" (the sync made the absent project's folder)."""
+    top = os.path.join(TOY, "w-machine")
+    engine, env, paths = test_adapters.world(top, None, edit=linux_only_and_absent)
+    code, out = test_adapters.forge(engine, env, "sync", "--apply", "--all")
+    home = env["HOME"]
+    user = read(os.path.join(home, ".claude", "settings.json")) if os.path.exists(os.path.join(home, ".claude", "settings.json")) else ""
+    cj = json.loads(read(os.path.join(home, ".claude.json"))) if os.path.exists(os.path.join(home, ".claude.json")) else {}
+    keys = cj.get("projects") or {}
+    app = next(p for p in paths if os.path.basename(p) == "app")
+    other = os.path.join(os.path.dirname(app), "other")
+    slp = os.path.join(app, ".claude", "settings.local.json")
+    local = read(slp) if os.path.exists(slp) else ""
+    server = "hindsight-coding-agents" in ((keys.get(os.path.normpath(app).replace("\\", "/")) or {}).get("mcpServers") or {})
+    got = {"consent row": "guard_tool_use.py" in user and "--consent" in user, "memory_doctor row": "memory_doctor.py" in user,
+           "coding-agents rows": "claude-hook.js" in local, "server": server,
+           "config": os.path.exists(os.path.join(home, ".hindsight", "coding-agent.json"))}
+    if sysutil.LINUX:
+        check("on Linux (control): the consent row, the Hindsight rows and its server are written",
+              all(got[k] for k in ("consent row", "memory_doctor row", "coding-agents rows", "server")), (got, out[-1500:]))
+    else:
+        check("off Linux: no consent or Hindsight row, server or config, exit 0", code == 0 and not any(got.values()),
+              "exit %r, %s\n%s" % (code, ", ".join("%s %r" % kv for kv in got.items()),
+                                    "\n".join(l for l in out.splitlines() if l.lstrip().startswith("!")) or out[-2500:]))
+        check("off Linux: the hindsight step says it is Linux-only", "hindsight is Linux-only for now" in out, out[-1500:])
+    said = any(l.strip() == "%s: not on this machine -- nothing written" % other for l in out.splitlines())
+    keyed = any(os.path.normcase(os.path.normpath(k)) == os.path.normcase(os.path.normpath(other)) for k in keys)
+    check("the absent project: one plain line, no folder, no ~/.claude.json key", said and not os.path.exists(other) and not keyed,
+          "line %r, folder %r, key %r\n%s" % (said, os.path.exists(other), keyed, out[-2500:]))
+
+
 def main():
     rendering()
     world()
+    machine_cases()
     sandbox.cleanup(failed=bool(failures))
 
 

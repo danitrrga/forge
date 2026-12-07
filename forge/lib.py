@@ -34,6 +34,13 @@ try:
     INTEGRATIONS = adapters.integrations() + ("hindsight", "consent")
 except adapters.base.Refused as _e:
     sys.exit("! %s -- fix or remove the adapter file" % _e)
+# The integrations the engine runs on Linux only for now (the README: they "stay Linux-only for now"): off Linux on() answers
+# False for each whatever config/forge.json says, so one shared file can keep them on for a Linux machine while another OS writes
+# none of their rows, servers or config, and takes out only what forge wrote (the off path of each). switched_on() is the file's word.
+LINUX_ONLY_INTEGRATIONS = ("hindsight", "consent")
+# The registry servers an integration means (forge/ask.py MEMORY reads it): a project's `servers` entry of one is left out while
+# the integration is off (mcp.runnable).
+INTEGRATION_SERVERS = {"hindsight": ("hindsight-coding-agents", "hindsight-recall")}
 
 
 @functools.lru_cache(maxsize=None)
@@ -62,14 +69,20 @@ def settings():
 settings.cache_clear = _settings.cache_clear
 
 
-def on(name):
-    """Whether the integration `name` is switched on: the key is the JSON true, and anything else,
+def switched_on(name):
+    """Whether config/forge.json switches the integration `name` on: the key is the JSON true, and anything else,
     absent included, is off. A name that is not in INTEGRATIONS is a ValueError, so a typo in a
     caller does not read as a quiet off."""
     if name not in INTEGRATIONS:
         raise ValueError("unknown integration %r (one of %s)" % (name, ", ".join(INTEGRATIONS)))
     table = settings().get("integrations")
     return isinstance(table, dict) and table.get(name) is True
+
+
+def on(name):
+    """Whether the integration `name` is on on this machine: switched on (switched_on) and, for one of
+    LINUX_ONLY_INTEGRATIONS, this is Linux."""
+    return switched_on(name) and (sysutil.LINUX or name not in LINUX_ONLY_INTEGRATIONS)
 
 
 def common_skills_for(fn, skill_keep):

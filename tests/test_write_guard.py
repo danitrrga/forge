@@ -346,10 +346,10 @@ def main():
     refused("sync_system_doc.py --apply from a copy", "scripts/sync/sync_system_doc.py", "--apply")
     install(copy)
     rc, out = run("scripts/sync/sync_system_doc.py", "--apply")
-    # Exit 1: every project but forge's and app's names a directory left missing on purpose, and
-    # each is a "! <dir> missing on disk -- skipping" line (forge/sync.py agent_config's exit rule,
-    # which sync_system_doc.py keeps; it exited 0 before).
-    if rc != 1 or not os.path.exists(doc):
+    # Exit 0: every project but forge's and app's names a directory left missing on purpose, and each is a plain
+    # "<dir>: not on this machine -- nothing written" line (heal 04, E6; it was a "! <dir> missing on disk -- skipping"
+    # line and exit 1).
+    if rc != 0 or not os.path.exists(doc):
         failures.append("control: sync_system_doc.py --apply with the copy installed did not write %s: %s"
                         % (doc, tail(out)))
 
