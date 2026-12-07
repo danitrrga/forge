@@ -1297,7 +1297,8 @@ def project_cases(tmp):
     rows = rows_of(lines)
     levels = {k: v[0] for k, v in rows.items()}
     want("a healthy project's rows", levels, {"project": "PASS", "generated": "PASS", "skill names": "PASS",
-                                              "project roots": "PASS", "instruction files": "PASS", "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
+                                              "project roots": "PASS", "instruction files": "PASS", "agents md": "PASS",
+                                              "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
                                               "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP",
                                               "powershell deny": "PASS" if sys.platform == "win32" else "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
     want("a healthy project's memory row", "memory" in rows, True)

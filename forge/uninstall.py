@@ -42,10 +42,32 @@ CACHE = os.path.join(lib.HOME, ".cache", "forge")
 # Each harness's user-scope skill folder (forge/adapters/), off or on: an uninstall takes forge's links out of every one.
 SKILL_DIRS = adapters.skill_dirs(only_active=False)
 SLP = os.path.join(".claude", "settings.local.json")
+# Antigravity's JSON files that forge writes whole: left as {} by an uninstall they go, never its antigravity-cli/settings.json.
+AGY_EMPTY_FILES = tuple(os.path.join(lib.HOME, ".gemini", "config", n) for n in ("skills.json", "hooks.json", "plugins.json"))
+AGY_MCP_TAIL = os.sep + os.path.join(".agents", "mcp_config.json")
 
 
 def _inside(p, d):
     return sysutil.is_inside(p, d)
+
+
+def _is_link_or_junction(p):
+    """A symlink or, on Windows, an NTFS directory junction (os.path.islink is False for one)."""
+    return os.path.islink(p) or getattr(os.path, "isjunction", lambda q: False)(p)
+
+
+def _clean_path(pp, *rel):
+    """Whether `pp`/rel... is reached through no link or junction (not at any step below pp) and its real path lies inside pp's:
+    only then may uninstall list or remove what is under it, since a link would send it outside the project."""
+    p = pp
+    for part in rel:
+        p = os.path.join(p, part)
+        if _is_link_or_junction(p):
+            return False
+    try:
+        return sysutil.is_inside(os.path.realpath(p), os.path.realpath(pp))
+    except ValueError:
+        return False
 
 
 def _session_start(entry):
@@ -158,7 +180,8 @@ class Run:
             if f["kind"] != "delete" and (f["doc"] is None or (lib.dumps(f["doc"]) if f["kind"] == "json" else f["doc"]) == f["was"]):
                 continue  # not changed by this run
             # Left empty by this run: a settings.local.json or ~/.codex/hooks.json at {}, a text file with nothing in it.
-            emptied = (f["doc"] == {} and (path.endswith(os.sep + SLP) or path == CODEX_HOOKS) if f["kind"] == "json"
+            emptied = (f["doc"] == {} and (path.endswith(os.sep + SLP) or path == CODEX_HOOKS or path in AGY_EMPTY_FILES
+                                           or path.endswith(AGY_MCP_TAIL)) if f["kind"] == "json"
                        else f["kind"] == "text" and not f["doc"].strip())
             if f["kind"] == "delete" or (emptied and not os.path.islink(path)):  # an emptied link is written through
                 if os.path.lexists(path):
@@ -319,6 +342,22 @@ def _claims(run, chosen):
     return handled
 
 
+def _agents_links(run, pp, forge_skills):
+    """Queue the forge-owned links of <pp>/.agents/skills not already queued, never through a link or junction at .agents or
+    .agents/skills (a link there leads outside the project, and what is listed there is not the project's). Returns how many."""
+    d = os.path.join(pp, ".agents", "skills")
+    if not os.path.isdir(d) or not _clean_path(pp, ".agents", "skills"):
+        return 0
+    links = [os.path.join(d, x) for x in sorted(os.listdir(d))
+             if os.path.join(d, x) not in run.files
+             and skills.is_forge_agents_link(os.path.join(d, x), x, forge_skills)]
+    for p in links:
+        run.delete(p)
+    if links:
+        run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
+    return len(links)
+
+
 def _by_construction(run, scope):
     """What forge made that needs no claim, in scope. Returns how many items it found."""
     n = 0
@@ -340,17 +379,7 @@ def _by_construction(run, scope):
     # directories/files and foreign symlinks untouched.
     if scope.has("whole", "codex", "project") or (scope.integration == "agy" and not lib.on("codex")):
         for pp in scope.ppaths:
-            d = os.path.join(pp, ".agents", "skills")
-            if not os.path.isdir(d) or os.path.islink(d):
-                continue
-            links = [os.path.join(d, x) for x in sorted(os.listdir(d))
-                     if os.path.join(d, x) not in run.files
-                     and skills.is_forge_agents_link(os.path.join(d, x), x, forge_skills)]
-            for p in links:
-                run.delete(p)
-            if links:
-                run.say("   %s -> %s %d link(s) into forge's skills/" % (lib.short(d), run.verb("remove"), len(links)))
-            n += len(links)
+            n += _agents_links(run, pp, forge_skills)
     for pp in scope.ppaths:
         if not scope.has("whole", "project"):
             continue
@@ -371,8 +400,11 @@ def _project_files(run, pp):
     """A project's guard entries, its copy of AGENT-SYSTEM.md and its pointer block. Returns how many it found."""
     n = 0
     slp = os.path.join(pp, SLP)
+    claude_ok = _clean_path(pp, ".claude")
+    if not claude_ok and os.path.lexists(os.path.join(pp, ".claude")):
+        run.say("  ! %s is a link or leads outside the project, left alone: nothing under it is read or removed" % lib.short(os.path.join(pp, ".claude")))
     try:
-        doc = run.json(slp)
+        doc = run.json(slp) if claude_ok else None
     except lib.Unreadable as e:
         run.fail("%s could not be read (%s): its guard entries are left in place" % (lib.short(slp), e.reason))
         doc = None
@@ -383,7 +415,7 @@ def _project_files(run, pp):
             run.say("   %s -> %s %d guard entry(ies)" % (lib.short(slp), run.verb("remove"), k))
         n += k
     copy = os.path.join(pp, ".claude", "AGENT-SYSTEM.md")
-    if os.path.lexists(copy):
+    if claude_ok and os.path.lexists(copy):
         n += 1
         try:
             text = _read(system_doc.CANON)
@@ -396,22 +428,24 @@ def _project_files(run, pp):
                 run.say("   %s -> %s" % (lib.short(copy), run.verb("remove")))
             else:
                 run.say("  ! %s is not the copy forge writes, left in place" % lib.short(copy))
-    md = os.path.join(pp, "CLAUDE.md")
-    try:
-        text = None if os.path.islink(md) else run.text(md)
-    except lib.Unreadable:
-        text = None
-    if text is not None and system_doc.has_marker(text):
-        n += 1
-        if system_doc.marker_error(text):  # forge writes exactly one pair
-            run.say("  ! %s: the markers are not one BEGIN then one END, left in place" % lib.short(md))
-        else:
-            b, e = system_doc.block_span(text)[:2]
-            head, tail = text[:b].rstrip("\n"), text[e:].lstrip("\n")
-            new = head + ("\n\n" if head and tail else "\n" if head else "") + tail
-            run.set_text(md, new)
-            run.say("   %s -> %s the pointer block%s" % (lib.short(md), run.verb("remove"),
-                                                       "; the file is left empty and goes" if not new.strip() else ""))
+    for fname in ("AGENTS.md", "CLAUDE.md"):
+        md = os.path.join(pp, fname)
+        try:
+            text = None if _is_link_or_junction(md) or not _clean_path(pp, fname) else run.text(md)
+        except lib.Unreadable:
+            text = None
+        if text is not None and system_doc.has_marker(text):
+            n += 1
+            if system_doc.marker_error(text):  # forge writes exactly one pair
+                run.say("  ! %s: the markers are not one BEGIN then one END, left in place" % lib.short(md))
+            else:
+                b, e = system_doc.block_span(text)[:2]
+                nl = "\r\n" if "\r\n" in text else "\n"  # the file's own line end, so a CRLF file stays CRLF throughout
+                head, tail = text[:b].rstrip("\r\n"), text[e:].lstrip("\r\n")
+                new = head + (nl * 2 if head and tail else nl if head else "") + tail
+                run.set_text(md, new)
+                run.say("   %s -> %s the pointer block%s" % (lib.short(md), run.verb("remove"),
+                                                           "; the file is left empty and goes" if not new.strip() else ""))
     return n
 
 

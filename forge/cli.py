@@ -302,6 +302,200 @@ def instruction_file_blocks(only=None):
     return lib.Result("PASS", "instruction files", count + ", no tool-managed block")
 
 
+# agy's AGENTS.md truncation cap (docs/harness-facts.md: cut falls between 23,500 and 29,000 bytes, consistent with 24,000).
+AGENTS_MD_MAX_BYTES = 24000
+# Files that silently drop AGENTS.md in Claude Code when present in the project or any ancestor up to the drive root.
+SHADOW_FILES = ("CLAUDE.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md"))
+# Stub include directives pointing at CLAUDE.md (either Claude Code's @path or agy's @[label](path)).
+# Backslashes are folded to `/` first (_unfenced), so `@.\CLAUDE.md` matches too.
+_CLAUDE_TARGET = r"(?:\./)?(?:\.claude/)?CLAUDE(?:\.local)?\.md"
+STUB_CLAUDE_RE = re.compile(r"(?im)^\s*(?:@%s|@\[[^\]]*\]\(%s\))\s*$" % (_CLAUDE_TARGET, _CLAUDE_TARGET))
+# Bytes of one file read to look for include lines, and the most one doctor run reads in all.
+INCLUDE_READ_CAP = AGENTS_MD_MAX_BYTES + 1
+# Local include lines in AGENTS.md: Claude Code `@path`, agy `@[label](path)`.
+AGENTS_INCLUDE_CLAUDE_RE = re.compile(r"^\s*@([^\s\[\]()]+)\s*$")
+AGENTS_INCLUDE_AGY_RE = re.compile(r"^\s*@\[[^\]]*\]\(([^)]+)\)\s*$")
+
+
+def _unfenced(text):
+    """`text` without its fenced code blocks (``` or ~~~, closed by the same character, at least as long): an `@` line in an
+    example is not a directive. An unclosed fence runs to the end, as in CommonMark."""
+    out, fence = [], None
+    for line in text.splitlines():
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+                continue
+            out.append(line)
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip().strip(fence[0]):
+            fence = None
+    return chr(10).join(out)
+
+
+def _ancestors(path):
+    """Every directory from `path` up to the filesystem or drive root, inclusive, in order."""
+    out = []
+    d = os.path.abspath(path)
+    while True:
+        out.append(d)
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return out
+
+
+def _shadow_files(pp):
+    """Paths of any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in `pp` or any ancestor up to
+    the filesystem/drive root (excluding user-scope ~/.claude/CLAUDE.md, checked separately)."""
+    found, seen_dirs, seen_files = [], set(), set()
+    for start in (os.path.abspath(pp), os.path.realpath(pp)):
+        for d in _ancestors(start):
+            key = sysutil.canonical(d)
+            if key in seen_dirs:
+                continue
+            seen_dirs.add(key)
+            for rel in SHADOW_FILES:
+                if rel == os.path.join(".claude", "CLAUDE.md") and sysutil.same(d, lib.HOME):
+                    continue
+                cand = os.path.join(d, rel)
+                if os.path.lexists(cand):
+                    ck = sysutil.canonical(cand)
+                    if ck not in seen_files:
+                        seen_files.add(ck)
+                        found.append(cand)
+    return found
+
+
+def _agents_stub_reason(agents_path):
+    """Why `agents_path` is a symlink or stub pointing to CLAUDE.md, or None."""
+    if os.path.islink(agents_path):
+        target = os.readlink(agents_path)
+        if os.path.basename(target).lower() == "claude.md" or "claude.md" in target.lower():
+            return "symlink to %s" % target
+        return None
+    if not os.path.isfile(agents_path):
+        return None
+    try:
+        with open(agents_path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    m = STUB_CLAUDE_RE.search(_unfenced(text).replace("\\", "/"))
+    if m:
+        return "stub pointing to CLAUDE.md (%s)" % m.group(0).strip()
+    return None
+
+
+def _include_targets(base_dir, text):
+    """Unique resolved target paths referenced by `@path` or `@[label](path)` lines in `text`."""
+    targets, seen = [], set()
+    for line in _unfenced(text).splitlines():
+        m = AGENTS_INCLUDE_AGY_RE.match(line) or AGENTS_INCLUDE_CLAUDE_RE.match(line)
+        if not m:
+            continue
+        raw = m.group(1).strip()
+        if not raw or "://" in raw:
+            continue
+        cand = os.path.normpath(os.path.join(base_dir, os.path.expanduser(raw)))
+        try:
+            key = sysutil.canonical(cand)
+        except ValueError:  # `@layer:base` on Windows names an alternate data stream: not a file path
+            continue
+        if key not in seen:
+            seen.add(key)
+            targets.append(cand)
+    return targets
+
+
+def _expanded_agents_bytes(agents_path, root=None):
+    """Total byte size of `agents_path` plus every unique existing file it includes. A file counts once by its real
+    path (so an alias link or a directory-link cycle adds nothing, and so do `@AGENTS.local.md` and
+    `@[local](AGENTS.local.md)` together), an include whose real path lies outside `root` (default: the folder
+    of `agents_path`) is not followed, and only INCLUDE_READ_CAP bytes of a file are read to look for includes."""
+    visited = set()
+    root = os.path.realpath(root or os.path.dirname(os.path.abspath(agents_path)))
+
+    def measure(path, depth):
+        real = os.path.realpath(path)
+        try:
+            key = sysutil.canonical(real)
+            if key in visited or depth > 5 or not os.path.isfile(real) or (depth and not sysutil.is_inside(real, root)):
+                return 0
+        except ValueError:
+            return 0
+        visited.add(key)
+        try:
+            with open(real, "rb") as fh:
+                raw = fh.read(INCLUDE_READ_CAP)
+            total = os.path.getsize(real)
+        except OSError:
+            return 0
+        text = raw.decode("utf-8", errors="replace")
+        for target in _include_targets(os.path.dirname(real), text):
+            total += measure(target, depth + 1)
+        return total
+
+    return measure(agents_path, 0)
+
+
+def agents_md_row(only=None):
+    """The `agents md` row (C2: nothing silently disables AGENTS.md):
+    - Shadow check: FAILs on any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in a managed
+      project or any ancestor up to the filesystem/drive root (docs/harness-facts.md).
+    - User-scope ~/.claude/CLAUDE.md: WARNs (unproven live whether it drops project AGENTS.md).
+    - Stub check: FAILs if AGENTS.md is a symlink or stub pointing to CLAUDE.md.
+    - Size check: FAILs if AGENTS.md expanded with its unique local includes exceeds
+      AGENTS_MD_MAX_BYTES (24,000 bytes, agy's truncation cap).
+    Frozen projects are skipped (SKIP when named by `only`). Checking zero live projects when
+    live projects exist is a FAIL (Rule 4)."""
+    profs = lib.projects()
+    if only and profs.get(only, {}).get("frozen"):
+        return lib.Result("SKIP", "agents md", "%s: frozen, forge does not read it" % only)
+    targets = [(n, p) for n, p in sorted(profs.items()) if only in (None, n) and not p.get("frozen")]
+    if not targets:
+        return lib.Result("SKIP", "agents md", NOT_ARMED + "no live project to check")
+    fails, warns, checked, agents_count, unread = [], [], 0, 0, []
+    for name, prof in targets:
+        pp = prof.get("project_path")
+        if not pp or not os.path.isdir(pp):
+            unread.append(name)
+            continue
+        checked += 1
+        for shadow in _shadow_files(pp):
+            fails.append("%s: %s shadows AGENTS.md in Claude Code -- run `forge sync --migrate --apply %s` or remove/rename %s"
+                         % (name, lib.short(shadow), name, lib.short(shadow)))
+        ag = os.path.join(pp, "AGENTS.md")
+        if os.path.lexists(ag):
+            agents_count += 1
+            stub = _agents_stub_reason(ag)
+            if stub:
+                fails.append("%s: %s is a %s -- replace with a real AGENTS.md (`forge sync --migrate --apply %s`)"
+                             % (name, lib.short(ag), stub, name))
+            elif os.path.isfile(ag):
+                size = _expanded_agents_bytes(ag, pp)
+                if size > AGENTS_MD_MAX_BYTES:
+                    fails.append("%s: %s expanded size is %d bytes (cap %d bytes; agy truncates past ~24,000 bytes) -- trim AGENTS.md or AGENTS.local.md"
+                                 % (name, lib.short(ag), size, AGENTS_MD_MAX_BYTES))
+    user_claude = os.path.join(lib.HOME, ".claude", "CLAUDE.md")
+    if os.path.lexists(user_claude):
+        warns.append("%s exists (unproven live whether user-scope ~/.claude/CLAUDE.md shadows project AGENTS.md; rename or remove it if AGENTS.md stops loading)"
+                     % lib.short(user_claude))
+    if not checked:
+        return lib.Result("FAIL", "agents md", "checked 0 project(s) (missing directory: %s), and a check that saw nothing is not a pass"
+                          % ", ".join(unread))
+    if fails:
+        return [lib.Result("FAIL", "agents md", f) for f in fails] + [lib.Result("WARN", "agents md", w) for w in warns]
+    note = "; missing directory: %s" % ", ".join(unread) if unread else ""
+    summary = "checked %d project(s) (%d AGENTS.md file(s)), no shadow, stub or oversize file%s" % (checked, agents_count, note)
+    if warns:
+        return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("WARN" if unread else "PASS", "agents md", summary)]
+    if unread:
+        return lib.Result("WARN", "agents md", summary)
+    return lib.Result("PASS", "agents md", summary)
+
+
 # The smoke check of docs/command-guard-design.md ("Tests"): for every project with
 # `"command_guard": true`, the guard is wired, its config parses, and the wired command refuses a
 # canary and allows a harmless command.
@@ -1117,6 +1311,7 @@ CHECKS = [
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
     ("frozen drift", frozen_drift, "forge writes nothing there, and Claude Code rewrites the file itself (approvals, permissions); lift `frozen` in the project file to bring it back to the generator's output"),
     ("instruction files", instruction_file_blocks, "forge never writes in a project: the change is in that project's repo"),
+    ("agents md", agents_md_row, ""),
     ("command guard", command_guard_smoke, "forge sync --apply NAME; if the entry is there, hooks/guard_tool_use.py itself does not refuse"),
     ("worktree guard", worktree_guard_smoke, "forge sync --apply NAME; if the entry is there, hooks/worktree_guard.py itself does not refuse"),
     ("ponytail", ponytail_row, "the project's hooks run hooks/ponytail_subagent.py once under SubagentStart and once under UserPromptSubmit (and once under SessionStart for the reviewer workers of `fwx wave run`); a probe that fails names Ponytail's install (claude plugin install ponytail@ponytail)"),
@@ -1211,6 +1406,7 @@ def project_checks(name, prof, why):
         ("skill names", lambda: skill_name_clashes(name), fix["skill names"]),
         ("project roots", lambda: nested_project_roots(name), fix["project roots"]),
         ("instruction files", lambda: instruction_file_blocks(name), fix["instruction files"]),
+        ("agents md", lambda: agents_md_row(name), ""),
         ("command guard", lambda: command_guard_smoke(name), fix["command guard"]),
         ("worktree guard", lambda: worktree_guard_smoke(name), fix["worktree guard"]),
         ("ponytail", lambda: ponytail_row(name), fix["ponytail"]),
@@ -1343,7 +1539,8 @@ def cmd_sync(a):
         if a.project not in known and a.project not in lib.unreadable_projects(skipped):
             print("! forge sync: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(known))))
             return 1
-    return run_steps("sync", SYNC, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
+    steps = [("system doc migration", "scripts/sync/sync_system_doc.py", "--apply", ["--migrate"])] if getattr(a, "migrate", False) else SYNC
+    return run_steps("sync", steps, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
 
 
 def cmd_skills(a):
@@ -2110,6 +2307,7 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync", help="regenerate every project's config")
     s.add_argument("--apply", action="store_true", help="write (needs NAME or --all); without it, only show what would change")
+    s.add_argument("--migrate", action="store_true", help="migrate CLAUDE.md / CLAUDE.local.md to AGENTS.md / AGENTS.local.md (dry-run unless --apply)")
     scope = s.add_mutually_exclusive_group()
     scope.add_argument("project", nargs="?", help="this project only, no user-scope files")
     scope.add_argument("--all", action="store_true", help="every project and the user-scope files, even inside a session")

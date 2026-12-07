@@ -24,9 +24,9 @@ import sys
 # SKIP: files no test reads for their content except the ones DOC_READERS runs, and that run no code. Checked by
 # grepping every tests/, hooks/ and scripts/ file for each name, and by running both suites with the copy of the tree
 # the suite is allowed to see (see the PR body).
-SKIP = ("README.md", "CLAUDE.md", "docs/assets/*")
+SKIP = ("README.md", "AGENTS.md", "docs/assets/*")
 
-# The tests that read those documents (README.md and CLAUDE.md by content, every tracked file for an old registry name).
+# The tests that read those documents (README.md and AGENTS.md by content, every tracked file for an old registry name).
 # checks.yml runs them in the job that always runs; tests/test_select_suites.py checks the two lists agree.
 DOC_READERS = ("tests/test_readme.py", "tests/test_registry_names.py", "tests/test_measure_login.py")
 

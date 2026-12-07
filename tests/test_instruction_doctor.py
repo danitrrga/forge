@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Phase 10 part 8 (T3): Doctor checks enforcing C2 ("Nothing silently disables AGENTS.md").
+
+Checks:
+  1. `agents md` is registered in `cli.CHECKS` and `cli.project_checks`.
+  2. Shadow check: walks the project directory AND every ancestor up to the filesystem/drive root,
+     FAILing on any `CLAUDE.md`, `CLAUDE.local.md`, or `.claude/CLAUDE.md` (naming the exact file
+     and how to fix) and PASSing once removed (control).
+  3. User-scope `~/.claude/CLAUDE.md`: reports a WARN noting it is unproven live whether it shadows
+     project AGENTS.md; PASSes once removed.
+  4. Stub check: FAILs when `AGENTS.md` is a symlink pointing to `CLAUDE.md` or contains a stub
+     include (`@CLAUDE.md`, `@./CLAUDE.md`, `@[...](CLAUDE.md)`); PASSes when replaced with real
+     content (and does not false-positive on prose mentioning `` `CLAUDE.md` ``).
+  5. Size check: FAILs when `AGENTS.md` expanded with its unique local include(s) exceeds
+     `AGENTS_MD_MAX_BYTES` (24,000 bytes, agy's truncation cap); counts each unique included file
+     once even when both `@AGENTS.local.md` and `@[local](AGENTS.local.md)` appear; handles include
+     cycles and missing local files cleanly; PASSes once trimmed to <= 24,000 bytes.
+  6. Frozen projects SKIP when named (`only`), skipped in full run; missing directory with live
+     projects FAILs (looking at zero is a failure).
+
+Red-first output before implementation (recorded on base 2c951cf):
+  FAIL cli.agents_md_row exists -- None
+  FAIL `agents md` is registered in cli.CHECKS -- ['skill refs', ..., 'long paths']
+  2 checks, 2 failed
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+TOY = sandbox.mkdtemp("instruction-doctor-test-")
+HOME = os.path.join(TOY, "home")
+os.makedirs(HOME)
+sandbox.set_home(HOME)
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+    os.environ.pop(var, None)
+
+sys.path.insert(0, sandbox.FORGE)
+from forge import cli, lib, sysutil  # noqa: E402
+
+assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+
+failures, n_checks = [], [0]
+
+
+def check(label, ok, detail=""):
+    n_checks[0] += 1
+    if not ok:
+        failures.append(label)
+        print("FAIL", label, "--", str(detail)[:600])
+
+
+def write(p, text):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+def write_json(p, doc):
+    write(p, json.dumps(doc, indent=2) + "\n")
+
+
+def remove_if(p):
+    if os.path.lexists(p):
+        os.unlink(p)
+
+
+def lines(*parts):
+    """The lines joined, one newline after each (an `@name.md` line built here is not read as an address by forge lint)."""
+    return "\n".join(parts) + "\n"
+
+
+def read_bytes(p):
+    with open(p, "rb") as fh:
+        return fh.read()
+
+
+def link_dir(target, link):
+    """A directory link: a symlink, or on Windows an NTFS junction (no privilege needed, os.path.islink() is False for it)."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(os.path.abspath(target), link)
+    else:
+        os.symlink(target, link)
+
+
+def as_list(res):
+    return res if isinstance(res, list) else [res]
+
+
+def levels_and_text(res):
+    rows = as_list(res)
+    return [r.level for r in rows], "\n".join(r.detail for r in rows)
+
+
+def main():
+    row_fn = getattr(cli, "agents_md_row", None)
+    check("cli.agents_md_row exists", callable(row_fn), row_fn)
+    check("`agents md` is registered in cli.CHECKS",
+          any(name == "agents md" and cmd is row_fn for name, cmd, _ in cli.CHECKS),
+          [name for name, _, _ in cli.CHECKS])
+    if not callable(row_fn):
+        print("%d checks, %d failed" % (n_checks[0], len(failures)))
+        sandbox.cleanup(bool(failures))
+        sys.exit(1)
+
+    real_projects = lib.PROJECTS
+    try:
+        pdir = os.path.join(TOY, "cfg-projects")
+        os.makedirs(pdir)
+        lib.PROJECTS = pdir
+
+        # Build nested tree: TOY/tree/mid/leaf/app
+        tree = os.path.join(TOY, "tree")
+        mid = os.path.join(tree, "mid")
+        leaf = os.path.join(mid, "leaf")
+        app = os.path.join(leaf, "app")
+        os.makedirs(app)
+        write_json(os.path.join(pdir, "app.claude.json"), {"project": "app", "project_path": app})
+        write(os.path.join(app, "AGENTS.md"), "\n".join([
+            "# app", "", "Mentions `CLAUDE.md` in prose only.", "", "@AGENTS.local.md", "@[local](AGENTS.local.md)", "",
+        ]))
+
+        # Registered in project_checks
+        pchecks = [n for n, _, _ in cli.project_checks("app", {"project_path": app}, None)]
+        check("`agents md` is in cli.project_checks", "agents md" in pchecks, pchecks)
+
+        # Ancestor walk reaches filesystem/drive root
+        anc_fn = getattr(cli, "_ancestors", None)
+        check("_ancestors helper exists and reaches filesystem/drive root",
+              callable(anc_fn) and len(anc_fn(app)) >= 4 and os.path.dirname(anc_fn(app)[-1]) == anc_fn(app)[-1],
+              anc_fn(app) if callable(anc_fn) else None)
+
+        # Clean baseline PASS (also tests prose mention of `CLAUDE.md` is not a false positive and missing local include is OK)
+        lv, txt = levels_and_text(row_fn())
+        check("clean project PASSes (all)", lv == ["PASS"] and "1 project" in txt, (lv, txt))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("clean project PASSes (scoped)", lv == ["PASS"] and "1 project" in txt, (lv, txt))
+
+        # --- Shadow checks: project dir AND every ancestor
+        shadow_targets = [
+            ("project CLAUDE.md", os.path.join(app, "CLAUDE.md")),
+            ("project CLAUDE.local.md", os.path.join(app, "CLAUDE.local.md")),
+            ("project .claude/CLAUDE.md", os.path.join(app, ".claude", "CLAUDE.md")),
+            ("parent CLAUDE.md", os.path.join(leaf, "CLAUDE.md")),
+            ("grandparent CLAUDE.local.md", os.path.join(mid, "CLAUDE.local.md")),
+            ("grandparent .claude/CLAUDE.md", os.path.join(mid, ".claude", "CLAUDE.md")),
+            ("great-grandparent CLAUDE.md", os.path.join(tree, "CLAUDE.md")),
+        ]
+        for label, path in shadow_targets:
+            write(path, "# shadow\n")
+            lv, txt = levels_and_text(row_fn("app"))
+            check("shadow FAIL on %s (names file)" % label,
+                  "FAIL" in lv and os.path.basename(path) in txt and (path in txt or lib.short(path) in txt),
+                  (lv, txt))
+            remove_if(path)
+            lv2, txt2 = levels_and_text(row_fn("app"))
+            check("control PASS after removing %s" % label, lv2 == ["PASS"], (lv2, txt2))
+
+        # --- User-scope ~/.claude/CLAUDE.md -> WARN (unproven live) + control PASS
+        user_claude = os.path.join(HOME, ".claude", "CLAUDE.md")
+        write(user_claude, "# user global claude\n")
+        lv, txt = levels_and_text(row_fn("app"))
+        check("~/.claude/CLAUDE.md produces WARN noting unproven live",
+              "WARN" in lv and "FAIL" not in lv and "CLAUDE.md" in txt and "unproven" in txt.lower(),
+              (lv, txt))
+        remove_if(user_claude)
+        lv2, txt2 = levels_and_text(row_fn("app"))
+        check("control PASS after removing ~/.claude/CLAUDE.md", lv2 == ["PASS"], (lv2, txt2))
+
+        # --- Stub checks
+        ag = os.path.join(app, "AGENTS.md")
+        clean_ag = "\n".join(["# app", "", "@AGENTS.local.md", "@[local](AGENTS.local.md)", ""])
+        for label, body in (
+            ("@CLAUDE.md stub", "@CLAUDE.md\n"),
+            ("@./CLAUDE.md stub", "# wrapper\n@./CLAUDE.md\n"),
+            ("@[claude](CLAUDE.md) stub", "@[claude](CLAUDE.md)\n"),
+        ):
+            write(ag, body)
+            lv, txt = levels_and_text(row_fn("app"))
+            check("stub FAIL on %s" % label, "FAIL" in lv and "AGENTS.md" in txt and "CLAUDE.md" in txt, (lv, txt))
+            write(ag, clean_ag)
+            lv2, txt2 = levels_and_text(row_fn("app"))
+            check("control PASS after replacing %s" % label, lv2 == ["PASS"], (lv2, txt2))
+
+        if sysutil.can_symlink():
+            remove_if(ag)
+            os.symlink("CLAUDE.md", ag)
+            lv, txt = levels_and_text(row_fn("app"))
+            check("stub FAIL on AGENTS.md -> CLAUDE.md symlink",
+                  "FAIL" in lv and "AGENTS.md" in txt and "symlink" in txt.lower(), (lv, txt))
+            remove_if(ag)
+            write(ag, clean_ag)
+            lv2, txt2 = levels_and_text(row_fn("app"))
+            check("control PASS after replacing symlink", lv2 == ["PASS"], (lv2, txt2))
+
+        # --- Size checks (cap = 24,000 bytes)
+        cap = getattr(cli, "AGENTS_MD_MAX_BYTES", 24000)
+        check("AGENTS_MD_MAX_BYTES is 24000", cap == 24000, cap)
+
+        write(ag, "a" * (cap + 1))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("size FAIL when AGENTS.md alone is cap+1 bytes",
+              "FAIL" in lv and str(cap + 1) in txt and str(cap) in txt, (lv, txt))
+
+        write(ag, "a" * cap)
+        lv, txt = levels_and_text(row_fn("app"))
+        check("control PASS when AGENTS.md alone is exactly cap bytes", lv == ["PASS"], (lv, txt))
+
+        # Expanded size with BOTH include syntaxes pointing to AGENTS.local.md (must count AGENTS.local.md ONCE!)
+        header = "@AGENTS.local.md\n@[local](AGENTS.local.md)\n"
+        ag_body = header + ("x" * (12000 - len(header)))
+        write(ag, ag_body)
+        loc = os.path.join(app, "AGENTS.local.md")
+        write(loc, "y" * 12001)  # 12000 + 12001 = 24001 > 24000 -> FAIL
+        lv, txt = levels_and_text(row_fn("app"))
+        check("size FAIL when expanded AGENTS.md + AGENTS.local.md is cap+1 bytes",
+              "FAIL" in lv and "24001" in txt, (lv, txt))
+
+        write(loc, "y" * 11500)  # 12000 + 11500 = 23500 <= 24000 (would be 35000 if double-counted!) -> PASS
+        lv, txt = levels_and_text(row_fn("app"))
+        check("control PASS when expanded size is 23500 bytes (AGENTS.local.md counted once, not twice)",
+              lv == ["PASS"], (lv, txt))
+
+        # Include cycle must terminate cleanly and count each file once
+        write(loc, "@AGENTS.md\n" + "y" * 100)
+        lv, txt = levels_and_text(row_fn("app"))
+        check("include cycle terminates and PASSes under cap", lv == ["PASS"], (lv, txt))
+        remove_if(loc)
+        write(ag, clean_ag)
+
+        # --- Council round of part 8 (SF3, B3, SF1, SF4); each seen failing on 6f088c5, quoted per check.
+        # SF3: an @CLAUDE.md inside a code fence is an example, not a stub. Red: "FAIL fenced @CLAUDE.md is not a stub -- (['FAIL'], ...stub pointing to CLAUDE.md"
+        write(ag, lines("# app", "", "```markdown", "@CLAUDE.md", "```", "", "~~~", "@CLAUDE.md", "~~~"))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("fenced @CLAUDE.md is not a stub", lv == ["PASS"], (lv, txt))
+        # Negative control: after the fence closes, the same line is a stub again.
+        write(ag, lines("# app", "```", "@CLAUDE.md", "```", "@CLAUDE.md"))
+        lv, txt = levels_and_text(row_fn("app"))
+        check("an @CLAUDE.md after a closed fence is still a stub", "FAIL" in lv, (lv, txt))
+        # Red: "FAIL stub FAIL on @.\CLAUDE.md -- (['PASS'], ...)" (and the same for the other three)
+        for label, body in (("@.\\CLAUDE.md", "@.\\CLAUDE.md\n"), ("@.claude/CLAUDE.md", "@.claude/CLAUDE.md\n"),
+                            ("@CLAUDE.local.md", "@CLAUDE.local.md\n"), ("@[x](.claude/CLAUDE.md)", "@[x](.claude/CLAUDE.md)\n")):
+            write(ag, body)
+            lv, txt = levels_and_text(row_fn("app"))
+            check("stub FAIL on %s" % label, "FAIL" in lv and "AGENTS.md" in txt, (lv, txt))
+        # B3: `@layer:base` (CSS) names an alternate data stream on Windows and crashed the row.
+        # Red on win32: "FAIL @layer:base outside a fence does not crash the row -- (['CRASH'], \"crashed: ValueError: '...\layer:base' names an alternate data stream\")"
+        for label, body in (("outside a fence", lines("# app", "@layer:base", "@foo:bar", "@file.md:10")),
+                            ("inside a fence", "# app\n```css\n@layer:base\n```\n")):
+            write(ag, body)
+            try:
+                lv, txt = levels_and_text(row_fn("app"))
+            except ValueError as e:
+                lv, txt = ["CRASH"], "crashed: ValueError: %s" % e
+            check("@layer:base %s does not crash the row" % label, lv == ["PASS"], (lv, txt))
+        # SF1: each file counts once by real path, includes stay inside the project, only a prefix of a file is read.
+        write(ag, lines("# app", "@AGENTS.local.md") + "a" * 100)
+        size_alone = len(read_bytes(ag))
+        if sysutil.can_symlink():
+            os.symlink("AGENTS.md", os.path.join(app, "AGENTS.local.md"))
+            # Red: "FAIL a symlink alias of AGENTS.md is not counted twice -- (2x, x)"
+            check("a symlink alias of AGENTS.md is not counted twice",
+                  cli._expanded_agents_bytes(ag, app) == size_alone, (cli._expanded_agents_bytes(ag, app), size_alone))
+            remove_if(os.path.join(app, "AGENTS.local.md"))
+        else:
+            print("NOT RUN, NOT ARMED: a symlink alias of AGENTS.md (no symlink here; Windows needs Developer Mode)")
+        write(ag, "# app\n@sub/AGENTS.md\n" + "a" * 100)
+        size_alone = len(read_bytes(ag))
+        link_dir(app, os.path.join(app, "sub"))  # sub -> app: a directory link cycle
+        # Red: "FAIL a directory link cycle does not multiply the size -- (6x, x)"
+        check("a directory link cycle does not multiply the size",
+              cli._expanded_agents_bytes(ag, app) == size_alone, (cli._expanded_agents_bytes(ag, app), size_alone))
+        (os.rmdir if sys.platform == "win32" else os.unlink)(os.path.join(app, "sub"))  # a junction goes with rmdir, a symlink with unlink; the target stays
+        check("the cycle link's target is still there", os.path.isfile(ag))
+        outside = os.path.join(TOY, "outside-include.md")
+        write(outside, "o" * 5000)
+        write(ag, "# app\n@../../../../outside-include.md\n@%s\n" % outside.replace("\\", "/"))
+        # Red: "FAIL an include outside the project is not followed -- (10000+, own size)"
+        check("an include outside the project is not followed",
+              cli._expanded_agents_bytes(ag, app) == len(read_bytes(ag)), (cli._expanded_agents_bytes(ag, app), len(read_bytes(ag))))
+        # Control: an include inside the project is still counted.
+        write(os.path.join(app, "inner.md"), "i" * 77)
+        write(ag, lines("# app", "@inner.md"))
+        check("an include inside the project is counted", cli._expanded_agents_bytes(ag, app) == len(read_bytes(ag)) + 77,
+              cli._expanded_agents_bytes(ag, app))
+        # Cap: an include line past the first INCLUDE_READ_CAP bytes of a file is never read.
+        write(os.path.join(app, "tiny.md"), "t" * 10)
+        write(ag, lines("# app", "a" * (cli.INCLUDE_READ_CAP + 50), "@tiny.md"))
+        check("only a bounded prefix of a file is read for includes",
+              cli._expanded_agents_bytes(ag, app) == len(read_bytes(ag)), (cli._expanded_agents_bytes(ag, app), len(read_bytes(ag))))
+        remove_if(os.path.join(app, "inner.md"))
+        remove_if(os.path.join(app, "tiny.md"))
+        write(ag, clean_ag)
+
+        # SF4: a user-scope CLAUDE.md WARN plus a project whose directory is missing: the summary row is a WARN, not a PASS.
+        # Red: "FAIL summary row is WARN when a directory is missing next to a user CLAUDE.md -- (['WARN', 'PASS'], ...)"
+        write_json(os.path.join(pdir, "ghost.claude.json"), {"project": "ghost", "project_path": os.path.join(TOY, "no-ghost")})
+        write(user_claude, "# user global claude\n")
+        lv, txt = levels_and_text(row_fn())
+        check("summary row is WARN when a directory is missing next to a user CLAUDE.md",
+              lv == ["WARN", "WARN"] and "missing directory: ghost" in txt, (lv, txt))
+        remove_if(user_claude)
+        os.remove(os.path.join(pdir, "ghost.claude.json"))
+
+        # --- Frozen and missing-dir cases
+        fz = os.path.join(TOY, "frozen-proj")
+        os.makedirs(fz)
+        write(os.path.join(fz, "CLAUDE.md"), "# frozen shadow ignored\n")
+        write_json(os.path.join(pdir, "fz.claude.json"), {"project": "fz", "project_path": fz, "frozen": True})
+        lv, txt = levels_and_text(row_fn("fz"))
+        check("frozen project SKIPs when named", lv == ["SKIP"], (lv, txt))
+        lv, txt = levels_and_text(row_fn())
+        check("frozen project skipped in full run (app still PASSes)", lv == ["PASS"] and "1 project" in txt, (lv, txt))
+
+        # Live project with missing dir only -> FAIL (looking at zero is a failure)
+        os.remove(os.path.join(pdir, "app.claude.json"))
+        os.remove(os.path.join(pdir, "fz.claude.json"))
+        write_json(os.path.join(pdir, "gone.claude.json"), {"project": "gone", "project_path": os.path.join(TOY, "no-such-dir")})
+        lv, txt = levels_and_text(row_fn())
+        check("live project with missing dir FAILs (checked 0)", lv == ["FAIL"] and "0" in txt, (lv, txt))
+    finally:
+        lib.PROJECTS = real_projects
+
+    print("%d checks, %d failed" % (n_checks[0], len(failures)))
+    sandbox.cleanup(bool(failures))
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

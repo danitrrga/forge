@@ -204,12 +204,12 @@ def case_a():
         kept = "\n".join(l for l in doc[1].splitlines() if l not in rows[label] and not l.startswith("SUMMARY"))
         out[label] = {"sync --all (dry-run)": w.forge_cmd(["sync", "--all"]), "sync --apply app": w.forge_cmd(["sync", "--apply", "app"]),
                       "doctor": (doc[0], kept, doc[2]), **w.files("projects")}
-        # The one thing a project that declares `profiles` is meant to get that another does not: the paragraph of its CLAUDE.md block
+        # The one thing a project that declares `profiles` is meant to get that another does not: the paragraph of its AGENTS.md block
         # that says how to hand a task to another profile (scripts/sync/sync_system_doc.py, 4.3 U11; tests/test_system_doc.py checks
         # its text). It is cut out here, and its presence is asserted below, so that nothing else in that file may differ.
-        md = out[label].get("projects/app/CLAUDE.md", b"")
+        md = out[label].get("projects/app/AGENTS.md", b"")
         paragraph[label] = PARAGRAPH.search(md) is not None
-        out[label]["projects/app/CLAUDE.md"] = PARAGRAPH.sub(b"", md)
+        out[label]["projects/app/AGENTS.md"] = PARAGRAPH.sub(b"", md)
 
     def differs(label):
         a, b = out["plain"], out[label]
