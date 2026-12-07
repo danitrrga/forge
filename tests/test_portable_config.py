@@ -593,6 +593,78 @@ def fix_cases(engine, env):
           os.path.isabs(a.get("command", "")) and "<ROOT>" not in json.dumps(a), a)
 
 
+ABSENT_ROWS = ("skill names", "project roots", "instruction files", "agents md", "guard ghost", "worktree guard ghost",
+               "framework ignore", "memory")
+
+
+def doctor_lines(out):
+    """{row name: [(level, detail)]} of a `forge doctor` output (lib.report's `LEVEL  name  detail` lines)."""
+    rows = {}
+    for line in out.splitlines():
+        level = line[:4].strip()
+        if level in ("PASS", "WARN", "FAIL", "SKIP"):
+            rest = line[6:]
+            name, detail = rest[:22].strip(), rest[23:]
+            rows.setdefault(name, []).append((level, detail))
+    return rows
+
+
+def absent_cases(engine, home, env):
+    """L4: a registered project whose folder is not on this machine (the shared config's other machine's) is a SKIP saying so in
+    every doctor row that reads inside its folder, in `forge doctor` and `forge doctor NAME`, never a FAIL; a project whose folder
+    is here but whose settings.local.json is missing still FAILs its guard row (control).
+    Red on 59049a5, 13 of 76 checks on Linux (`forge doctor ghost`, the full doctor's guard rows, memory_doctor.py), first lines:
+      FAIL L4: forge doctor ghost has no FAIL -- ['skill names', 'project roots', 'instruction files', 'agents md', 'guard ghost',
+           'worktree guard ghost', 'framework ignore', 'memory']
+      FAIL L4: forge doctor: guard ghost is a SKIP saying it is not on this machine -- [('FAIL', '...ghost/.claude/settings.local.json
+           cannot be read (FileNotFoundError) -- forge sync --apply NAME; ...')]"""
+    pdir = os.path.join(engine, "config", "projects")
+    ghost, bare = os.path.join(pdir, "ghost.claude.json"), os.path.join(pdir, "bare.claude.json")
+    common = {"command_guard": True, "worktree_guard": True, "framework": True, "plugins_keep": ["claude-mem-lite@sdsrss"]}
+    write_json(ghost, dict(common, project="ghost", project_path="~/dev/Projects/ghost"))
+    write_json(bare, {"project": "bare", "project_path": "~/dev/Projects/bare", "command_guard": True})
+    bare_dir = os.path.join(home, PROJECTS_REL, "bare")
+    os.makedirs(bare_dir, exist_ok=True)
+    try:
+        code, out = forge(engine, env, "doctor", "ghost")
+        rows = doctor_lines(out)
+        check("L4: forge doctor ghost ran its rows", "project" in rows, out[-1500:])
+        check("L4: forge doctor ghost has no FAIL", not any(l == "FAIL" for rs in rows.values() for l, _ in rs),
+              sorted(n for n, rs in rows.items() if any(l == "FAIL" for l, _ in rs)))
+        # Off Linux the memory row is Linux-only (forge doctor's own SKIP); on Windows the powershell deny row reads the settings file.
+        for name in ABSENT_ROWS + (("powershell deny",) if os.name == "nt" else ()):
+            got = rows.get(name, [])
+            linux_only = not sys.platform.startswith("linux") and name == "memory"
+            check("L4: forge doctor ghost: %s is a SKIP saying it is not on this machine" % name,
+                  bool(got) and all(l == "SKIP" and (linux_only or "ghost" in d and "not on this machine" in d) for l, d in got), got)
+        code, out = forge(engine, env, "doctor")
+        rows = doctor_lines(out)
+        check("L4: forge doctor: no FAIL names ghost",
+              not any(l == "FAIL" and "ghost" in n + d for n, rs in rows.items() for l, d in rs),
+              [(n, l, d[:200]) for n, rs in rows.items() for l, d in rs if l == "FAIL" and "ghost" in n + d])
+        for name in ("guard ghost", "worktree guard ghost"):
+            got = rows.get(name, [])
+            check("L4: forge doctor: %s is a SKIP saying it is not on this machine" % name,
+                  bool(got) and all(l == "SKIP" and "not on this machine" in d for l, d in got), got)
+        code, out = run(engine, env, os.path.join(engine, "scripts", "sync", "memory_doctor.py"), "--project", "ghost", "--verbose")
+        # The toy world's machine checks (no Hindsight server) fail on their own; only ghost's lines are this case's.
+        ghost_fails = [l for l in out.splitlines() if l.lstrip().startswith("FAIL") and "ghost/" in l]
+        check("L4: memory_doctor.py (the full doctor's memory row) has no FAIL of ghost, and says it is not on this machine",
+              not ghost_fails and "ghost is not on this machine" in out, "exit %d: %s" % (code, ghost_fails or out[-800:]))
+        # Control, green before and after: a folder that is here with no settings file is a real fault.
+        got = rows.get("guard bare", [])
+        check("L4 control: forge doctor: guard bare (folder here, no settings.local.json) still FAILs",
+              bool(got) and all(l == "FAIL" and "cannot be read (FileNotFoundError)" in d for l, d in got), got)
+        code, out = forge(engine, env, "doctor", "bare")
+        got = doctor_lines(out).get("guard bare", [])
+        check("L4 control: forge doctor bare: the guard row still FAILs, exit 1",
+              code == 1 and bool(got) and all(l == "FAIL" and "cannot be read (FileNotFoundError)" in d for l, d in got), [code, got])
+    finally:
+        for p in (ghost, bare):
+            os.remove(p)
+        shutil.rmtree(bare_dir, ignore_errors=True)
+
+
 def main():
     top = sandbox.mkdtemp("portable-config-")
     try:
@@ -600,6 +672,7 @@ def main():
         unit_cases(engine, env)
         fix_cases(engine, env)
         final_cases(engine, env, home)
+        absent_cases(engine, home, env)
         doc_cases(engine, home, env)
         framework_cases(engine, env)
         skill_keep_cases(engine, home, env)
