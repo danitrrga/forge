@@ -55,9 +55,15 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 CWD = [PROJECT]
 
 
+# The OS's own folders the environment names in a short spelling, as (short, long) pairs: set by os_prefixes() below.
+OS_PREFIXES = []
+
+
 def norm(text):
-    """How every word and path is compared: lowercase, with `\\` as `/`."""
-    return text.lower().replace("\\", "/")
+    """How every word and path is compared: lowercase, with `\\` as `/`, and a short spelling of the OS's own folders
+    (OS_PREFIXES) in its long form, so every matcher sees the paths it knows."""
+    t = text.lower().replace("\\", "/")
+    return expand_os_prefixes(t) if OS_PREFIXES and "~" in t else t
 
 
 _DEVICE = re.compile(r"^//[?.]/(unc/)?")
@@ -92,13 +98,14 @@ def canon(path):
 # and Git Bash and cmd open it. No matcher can see through it without the disk, and the disk cannot be asked about a word
 # built at run time (`"$PWD/MCP~1.JSO"`), so on Windows the guard refuses the shape itself, in a shell command's words (redirect
 # targets and the code in a word included) with no exemption: a path component of 1-6 characters, `~`, digits and optionally `.`
-# and 1-3 characters, with or without an extension or a separator. The one exception is the arguments of a `git` command, whose
-# revisions (`HEAD~1`, `main~2`, `HEAD~1:file.py`, `A~1..B~3`) are the same shape, but only a word that is revision-shaped (git_revision). The file
+# and 1-3 characters, with or without an extension or a separator. A git command's arguments are no exception: a revision is
+# written `HEAD~~`, `HEAD^` or as a hash (a `~` with no digit is not 8.3-shaped). The file
 # tools keep the narrower rule (an extension or a separator), their paths being whole paths.
 SHORT_NAME = re.compile(r"^[^/\\~]{1,6}~\d+(?:\.[^/\\.]{1,3})?$")
 SHORT_NAME_ANY = re.compile(r"^[^~/\\\s]{1,6}~\d+(?:\.[^/\\\s]{1,3})?$")
 SHORT_NAME_HINT = ("Instead, write the long name (`dir /x` or `ls -la` lists it): `.mcp.json`, `.claude`, `.git`, `credentials`, "
-                   "not CLAUDE~1 or MCP~1.JSO.")
+                   "not CLAUDE~1 or MCP~1.JSO. For a git revision, `HEAD~1` is written `HEAD~~` (one `~` per step back, no digit), `HEAD^` or a "
+                   "commit hash.")
 
 
 def get_long_path(path):
@@ -121,14 +128,15 @@ def os_prefixes(env=None):
     vals.append((env.get("HOMEDRIVE") or "") + (env.get("HOMEPATH") or ""))
     out = {}
     for v in vals:
-        if not v or "~" not in v or not re.match(r"^[A-Za-z]:", v):
+        if not v or "~" not in v or not re.match(r"^(?:[A-Za-z]:|/)", v):
             continue
-        short, long = norm(v).rstrip("/"), get_long_path(v)
-        if not long or norm(long).rstrip("/") == short:
+        short, long = v.lower().replace("\\", "/").rstrip("/"), get_long_path(v)
+        if not long or long.lower().replace("\\", "/").rstrip("/") == short:
             continue
-        long = norm(long).rstrip("/")
+        long = long.lower().replace("\\", "/").rstrip("/")
         out[short] = long
-        out["/" + short[0] + short[2:]] = "/" + long[0] + long[2:]
+        if short[1:2] == ":":  # and MSYS's spelling of a drive
+            out["/" + short[0] + short[2:]] = "/" + long[0] + long[2:]
     return sorted(out.items(), key=lambda kv: -len(kv[0]))
 
 
@@ -150,41 +158,13 @@ def short_name(word, anywhere=False):
     """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too.
     `anywhere`: any such component (a shell command's words); else only one with an extension, or in a word with a separator."""
     word = expand_os_prefixes(word)
-    for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=:\[\]{}]+", word)):
+    for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=:^\[\]{}]+|\.\.+", word)):
         parts = re.split(r"[/\\]", piece)
         hit = next((c for c in parts if (SHORT_NAME_ANY if anywhere else SHORT_NAME).match(c)
                     and (anywhere or len(parts) > 1 or "." in c)), None)
         if hit:
             return hit
     return None
-
-
-def lexists(path):
-    return os.path.lexists(path)  # a seam: the suite fakes the disk of a Windows volume that makes short names
-
-
-def git_dirs(st):
-    """The directories a git command's names are looked up in: the cwd, and each `-C DIR` after it."""
-    dirs, w = [CWD[0]], st.words
-    for i, a in enumerate(w[:-1]):
-        if a == "-C":
-            dirs.append(os.path.join(dirs[-1], w[i + 1]))
-    return dirs
-
-
-def git_revision(word, dirs):
-    """Whether a word of a git command is a revision, the one place `~N` is not a short name (HEAD~1, A~1..B~3, HEAD~1:file.py):
-    not an option; each `~N` is followed by the end, `:`, `..`, `^` or `~`, never `/`, a backslash or `.ext`; the part after the first `:` is a
-    path, judged as any other word; and the revision names nothing on disk (a revision never does, AGENTS~1 does on Windows)."""
-    if word.startswith("-"):
-        return False
-    rev, colon, path = word.partition(":")
-    if colon and short_name(path, True):
-        return False
-    for m in re.finditer(r"~\d+", rev):
-        if not (rev[m.end():m.end() + 2] == ".." or rev[m.end():m.end() + 1] in ("", "^", "~")):
-            return False
-    return not any(lexists(os.path.join(d, piece)) for piece in re.split(r"\.\.\.?|\^+", rev) if "~" in piece for d in dirs)
 
 
 def is_forge(project):
@@ -906,10 +886,8 @@ def shell_refusal(cmd, secrets, harness):
                 "reads (secret-tool lookup ... > \"$T\"), and never into stdout.")
     if windows_shells():
         for st in stages + extra:
-            git = not st.raw and st.verb()[1] == "git"
-            dirs = git_dirs(st) if git else []
             words = [t for _, _, t in st.redirects if t] + [w for i, w in enumerate(st.words) if i not in st.messages]
-            hit = next((short_name(x, True) for x in words if short_name(x, True) and not (git and git_revision(x, dirs))), None)
+            hit = next((short_name(x, True) for x in words if short_name(x, True)), None)
             if hit:
                 return "short_name", ("this command names `%s`, shaped like a Windows 8.3 short name, which Windows opens as another "
                                       "spelling of a long name the guard cannot see (a protected file included). %s%s"
