@@ -51,7 +51,8 @@ def want(label, got, expected):
 def path_with(node):
     d = sandbox.mkdtemp("hooks-node-bin-")
     if node:
-        stub = os.path.join(d, "node.cmd" if os.name == "nt" else "node")
+        # Windows: node.exe, since forge takes only an .exe or .com from PATH (sysutil.find_program); a node.cmd stub is no node.
+        stub = os.path.join(d, "node.exe" if os.name == "nt" else "node")
         with open(stub, "w", encoding="utf-8") as fh:
             fh.write("@echo off\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
         os.chmod(stub, 0o755)
@@ -75,8 +76,9 @@ def case(node):
     label = "with node" if node else "without node"
     want("%s: the scanner row is written" % label, written, node)
     want("%s: the scanner row is among those taken out by exact command" % label, taken_out, not node)
-    skip = [r for r in rows if r.level == "SKIP" and MARKER in r.detail and "node" in r.detail and "NOT RUN, NOT ARMED" in r.detail]
-    want("%s: doctor names the row in a SKIP" % label, bool(skip), not node)
+    # C5 of PR 364's review: a dropped security row is a WARN naming the fix, not a SKIP (red: "doctor names the row in a WARN = False").
+    skip = [r for r in rows if r.level == "WARN" and MARKER in r.detail and "install node" in r.detail]
+    want("%s: doctor names the row in a WARN" % label, bool(skip), not node)
     lines = out.getvalue().splitlines()
     for tool in ("node", "agy"):
         want("init preflight prints a %s line (%s)" % (tool, label), any(l.split()[1:2] == [tool] for l in lines if l.split()), True)

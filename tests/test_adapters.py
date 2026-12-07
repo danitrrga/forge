@@ -135,7 +135,7 @@ def main():
 
     code, out = py(engine, env, "sys.argv[1:] = []\nimport runpy\nrunpy.run_path('scripts/dev/support_table.py', run_name='__main__')")
     check("the support table (docs/harness-support.md's source) gains the toy's column",
-          "| Claude Code | Codex | Toy |" in out and "no: the toy harness runs no hooks" in out, out)
+          "| Claude Code | Codex | Antigravity | Toy |" in out and "no: the toy harness runs no hooks" in out, out)
 
     code, out = forge(engine, env, "doctor")
     check("forge doctor lists the toy row", any(l.startswith("PASS  toy files") for l in out.splitlines()), out)
@@ -173,7 +173,7 @@ def listed(engine, name):
     with open(p, encoding="utf-8") as fh:
         text = fh.read()
     with open(p, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text.replace('ADAPTERS = ("claude", "codex")', 'ADAPTERS = ("claude", "codex", "%s")' % name))
+        fh.write(text.replace('ADAPTERS = ("claude", "codex", "agy")', 'ADAPTERS = ("claude", "codex", "agy", "%s")' % name))
 
 
 def put(engine, name, text, listed_too=False):

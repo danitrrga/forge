@@ -63,12 +63,19 @@ def main():
     real = sysutil.real_home()
     want("sysutil.real_home() ignores this process's toy USERPROFILE and HOME", sysutil.canonical(real) != sysutil.canonical(HOME), True)
 
-    # 1. the account's own profile as HOME
+    # 1. the account's own profile as HOME. The checkout is in the temp directory here, which with no install recorded is no place
+    # to install from (PR 364 S6; red before: (True, '')), so the case runs from a checkout outside it, as the installed one is.
     lib.HOME = real
+    verdict_temp = verdict()
+    want("the account's own profile as HOME, from a checkout in the temp dir with no install recorded",
+         (verdict_temp[0], "temp directory" in verdict_temp[1]), (False, True))
+    world_root = lib.ROOT
+    lib.ROOT = os.path.join(real, "dev", "forge")
     want("the account's own profile as HOME", verdict(), (True, ""))
     if sysutil.WINDOWS:
         lib.HOME = real.upper()
         want("the own profile spelled in another case", verdict(), (True, ""))
+    lib.ROOT = world_root
 
     # 2. the toy world (control): its home is a temporary folder, so it writes, on every system
     lib.HOME = HOME

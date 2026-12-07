@@ -3,7 +3,7 @@
 # CodeRabbit reviews a PR only when someone asks for it with the review comment command on that PR:
 # `auto_review.enabled: false` below, and no label or description keyword that would start one. Its review
 # is optional and never a required check: the merge gate is the status `Review gate`
-# (.github/workflows/review-gate.yml, tags in .github/tags.json), and CLAUDE.md ("Branches and CI") says
+# (.github/workflows/review-gate.yml, tags in .github/tags.json), and AGENTS.md ("Branches and CI") says
 # who reviews and who merges. Strictness follows risk only through the review text per path
 # (`path_instructions`) and the approval limit below.
 #
@@ -42,7 +42,7 @@ reviews:
     drafts: false
     auto_incremental_review: true
     auto_pause_after_reviewed_commits: 0
-    # Dependabot's PRs get no review from it: they follow the tags like any PR (CLAUDE.md).
+    # Dependabot's PRs get no review from it: they follow the tags like any PR (AGENTS.md).
     ignore_usernames:
       - "dependabot[bot]"
 
@@ -52,7 +52,7 @@ reviews:
   path_instructions:
     - path: "**"
       instructions: |
-        Nothing personal in an engine file (CLAUDE.md, rule 5): flag a person's name, a home path
+        Nothing personal in an engine file (AGENTS.md, rule 5): flag a person's name, a home path
         (/home/<user>), an email address outside example.com/example.org/example.test, an IP outside
         192.0.2.0/24 and 198.51.100.0/24, a project's name, or the date of a decision, in code,
         comments, tests, docs and fixtures. Flag a value read from or copied out of credentials/.
@@ -60,7 +60,7 @@ reviews:
       instructions: |
         Security guards. Treat a path where the guard allows by default, swallows an exception, or
         skips on a missing input as a defect. A changed rule needs a test that fails without it
-        (CLAUDE.md, rule 3); say so when the negative control is missing.
+        (AGENTS.md, rule 3); say so when the negative control is missing.
     - path: ".github/**"
       instructions: |
         CI is the merge gate. Every action pinned by commit hash, least-privilege `permissions`, no
@@ -75,7 +75,7 @@ reviews:
         world (tests/sandbox.py), never against the real HOME.
     - path: "tests/**"
       instructions: |
-        A test never seen to fail is not evidence (CLAUDE.md, rule 3). Flag a new check with no
+        A test never seen to fail is not evidence (AGENTS.md, rule 3). Flag a new check with no
         negative control, a check that passes when it looked at zero things, and a test that leaves
         a temp dir behind.
 

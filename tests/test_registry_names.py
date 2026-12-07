@@ -97,6 +97,7 @@ if "--at" in sys.argv:
 
 # 1. The scan over every tracked file, and its control.
 files = tracked(ROOT)
+no_links = False
 not_run = None if files is not None else "%s is no git checkout, so the tracked files were not scanned" % ROOT
 if files is not None:
     hits, looked = scan(ROOT, files)
@@ -130,14 +131,19 @@ try:
         except SystemExit as e:
             got = "exit %r" % (e.code,)
         check("old folder only: lib.projects() reads no projects and does not exit", got == {}, "%s" % (got,))
-        os.symlink("profiles", new_dir)
-        check("link: lib.projects() reads through it", list(lib.projects()) == ["demo"], repr(lib.projects()))
+        if lib.sysutil.can_symlink():
+            os.symlink("profiles", new_dir)
+            check("link: lib.projects() reads through it", list(lib.projects()) == ["demo"], repr(lib.projects()))
+        else:
+            no_links = True
     finally:
         lib.PROJECTS = real
 finally:
     sandbox.cleanup()
 
 print("%d check(s), %d failure(s)" % (n_checks[0], len(failures)))
+if no_links:
+    not_run = (not_run + "; " if not_run else "") + "the link case needs symbolic links, which this system refuses"
 if not failures and not_run:
     # Neither a pass nor a fail (rule 4): forge test shows the last line as a WARN.
     print("NOT RUN, NOT ARMED: " + not_run)

@@ -7,7 +7,7 @@ import importlib
 
 from forge.adapters import base
 
-ADAPTERS = ("claude", "codex")
+ADAPTERS = ("claude", "codex", "agy")
 
 
 @functools.lru_cache(maxsize=None)

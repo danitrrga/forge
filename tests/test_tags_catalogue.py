@@ -37,7 +37,7 @@ def check(cond, label):
 
 
 # Globs that may match nothing today, each with why: a file that is ignored or not yet there, and must be classed if committed.
-ABSENT_OK = {"**/AGENTS.md": "CLAUDE.md is renamed AGENTS.md later",
+ABSENT_OK = {"**/CLAUDE.md": "renamed AGENTS.md (phase 10 part 8); classed if a project commits one",
              "**/AGENTS.local.md": "CLAUDE.local.md is renamed later",
              "**/CLAUDE.local.md": "ignored: private, classed if ever committed",
              "**/.claude/**": "ignored in the engine (generated settings), classed if ever committed",

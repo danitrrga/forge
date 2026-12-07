@@ -84,6 +84,9 @@ r = helpers.fwx(repo, "audit", os.path.join(repo, "nope"))
 s.ok("fwx audit of a folder with no audit.tsv: exit 1 naming it", r.returncode == 1 and "audit.tsv" in r.stderr, r.stderr[-200:])
 
 helpers.write(repo, "notes.txt", "changed\n")
+# A file staged for another commit stays staged and out of this one. Red before `commit --only` (run on 41a752c): the commit also
+# held notes.txt, "FAIL: fwx docs commit adds the .md and .tsv files and the demo/ pages of .fwx/, nothing else".
+helpers.git(repo, "add", "notes.txt")
 WHO = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "false"}
 r = helpers.fwx(repo, "docs", "commit", "-m", "docs: a phase", env=WHO)
@@ -93,7 +96,8 @@ s.eq("fwx docs commit adds the .md and .tsv files and the demo/ pages of .fwx/, 
      sorted(files), [".fwx/milestones/v1/phases/01-a/audit.tsv", ".fwx/milestones/v1/phases/01-a/context.md",
                      ".fwx/milestones/v1/phases/01-a/demo/page.html"])
 s.eq("fwx docs commit: the message", helpers.git(repo, "log", "-1", "--format=%s").strip(), "docs: a phase")
-s.ok("fwx docs commit leaves another changed file uncommitted", "notes.txt" in helpers.git(repo, "status", "--porcelain"))
+s.ok("fwx docs commit leaves another changed file uncommitted, and still staged", "M  notes.txt" in helpers.git(repo, "status", "--porcelain"),
+     helpers.git(repo, "status", "--porcelain"))
 r = helpers.fwx(repo, "docs", "commit", "-m", "again", env=WHO)
 s.ok("fwx docs commit with nothing new: exit 0, says so, no commit", r.returncode == 0 and "nothing" in r.stdout
      and helpers.git(repo, "log", "-1", "--format=%s").strip() == "docs: a phase", r.stdout + r.stderr)

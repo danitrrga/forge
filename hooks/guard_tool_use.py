@@ -61,25 +61,52 @@ def norm(text):
 
 
 _DEVICE = re.compile(r"^//[?.]/(unc/)?")
-_MSYS_DRIVE = re.compile(r"^/{1,2}([a-z])(?=/|$)")
+# MSYS's `/c/` and `//c/`, and WSL's `/mnt/c/`, are the drive `c:`.
+_MSYS_DRIVE = re.compile(r"^/{1,2}(?:mnt/)?([a-z])(?=/|$)")
+
+
+def _names(p):
+    """p with each name's NTFS stream (`:$DATA`, `::$INDEX_ALLOCATION`, any `:name`; a drive's colon is not one) and its
+    trailing dots and spaces dropped, and `.`, `..` and doubled separators resolved."""
+    drive, p = (p[:2], p[2:]) if re.match(r"^[a-z]:", p) else ("", p)
+    names = [n if n in (".", "..") else n.split(":", 1)[0].rstrip(" .") or n for n in p.split("/")]
+    p = "/".join(names)
+    return drive + (posixpath.normpath(p) if p else "")
 
 
 def canon(path):
     """The one spelling of a path that every path matcher compares, after norm(); the guard's copy of the rules of
     forge/sysutil.py canonical(), which it cannot import (forge.lib needs fcntl): the device prefixes `\\\\?\\` and
-    `\\\\.\\` and their UNC forms dropped, MSYS's `/c/` and `//c/` read as `c:/`, an NTFS stream (`::$DATA`, `:name`)
-    and each name's trailing dots and spaces dropped (Windows drops them), `.`, `..` and doubled separators resolved."""
+    `\\\\.\\` and their UNC forms dropped, MSYS's `/c/` and `//c/` and WSL's `/mnt/c/` read as `c:/` (after `.` and `..`
+    are resolved, so `/./c/` and `/tmp/../c/` are too), an NTFS stream (`::$DATA`, `:name`) and each name's trailing dots
+    and spaces dropped (Windows drops them; a stream can follow a folder too, `.claude::$INDEX_ALLOCATION/x`), `.`, `..`
+    and doubled separators resolved."""
     p = norm(path)
     m = _DEVICE.match(p)
     if m:
-        p = ("//" if m.group(1) else "") + p[m.end():]
-    else:
-        p = _MSYS_DRIVE.sub(lambda d: d.group(1) + ":", p)
-    drive, p = (p[:2], p[2:]) if re.match(r"^[a-z]:", p) else ("", p)
-    names = p.split("/")
-    names[-1] = names[-1].split(":", 1)[0] or names[-1]  # a stream follows the file's name, never a folder's
-    p = "/".join(n if n in (".", "..") else n.rstrip(" .") or n for n in names)
-    return drive + (posixpath.normpath(p) if p else "")
+        return _names(("//" if m.group(1) else "") + p[m.end():])
+    return _names(_MSYS_DRIVE.sub(lambda d: d.group(1) + ":", _names(p)))
+
+
+# An 8.3 short name (`CLAUDE~1`, `MCP~1.JSO`) is another spelling of a long name on a Windows disk that makes them (C: does),
+# and Git Bash and cmd open it. No matcher can see through it without the disk, and the disk cannot be asked about a word
+# built at run time (`"$PWD/MCP~1.JSO"`), so on Windows the guard refuses the shape itself: a path component of 1-6 name
+# characters, `~`, digits and optionally `.` and 1-3 characters, when it has an extension or the word has a path separator.
+# A git revision (`HEAD~1`, `main~2`, `HEAD~1:file.py`) is none of these.
+SHORT_NAME = re.compile(r"^[^/\\~]{1,6}~\d+(?:\.[^/\\.]{1,3})?$")
+SHORT_NAME_EXEMPT = {"ls", "stat", "test", "[", "du"}  # name a path without reading it
+SHORT_NAME_HINT = ("Instead, write the long name (`dir /x` or `ls -la` lists it): `.mcp.json`, `.claude`, `.git`, `credentials`, "
+                   "not CLAUDE~1 or MCP~1.JSO.")
+
+
+def short_name(word):
+    """The 8.3-shaped component of a word, or None. Code inside a word (`open("CLAUDE~1/x.json")`) is read by its pieces too."""
+    for piece in dict.fromkeys([word] + re.split(r"[\s'\"(),;=\[\]{}]+", word)):
+        parts = re.split(r"[/\\]", piece)
+        hit = next((c for c in parts if SHORT_NAME.match(c) and (len(parts) > 1 or "." in c)), None)
+        if hit:
+            return hit
+    return None
 
 
 def is_forge(project):
@@ -129,10 +156,16 @@ FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
 # credentials/, but a `secrets.yaml` or a `secrets.json.bak` beside it is the same kind of file.
 FORGE_CONFIG_SECRETS_PATH = r"/" + _FORGE_NAME + r"/config/secrets"
 FORGE_CONFIG_SECRETS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/config/secrets"
+# The folders that hold agy's and Codex's MCP configs (the files are named above; `.codex/` itself is protected for the file tools, but
+# not as the bare folder a Grep `path` names), and a glob over them (`.agents`, `.agents/*`, `.gemini/config/*`),
+# which a recursive search reads through. `.agents/skills` stays readable.
+AGY_STORES = r"/\.(?:agents|gemini/config|codex)/?$|/\.(?:agents|gemini/config|codex)/\*"
 # Paths the Read/Write/Edit tools may not touch. An env template is not protected: editing
 # it is how a new variable is added.
 PROTECTED_FILES = [
     r"/\.mcp\.json", r"/\.gemini/settings\.json",
+    # Antigravity's MCP configs, written with every ${VAR} resolved (per project, and the global one).
+    r"/\.agents/mcp_config\.json", r"/\.gemini/config/mcp_config\.json",
     r"/\.bashrc", r"/\.bash_profile", r"/\.profile", r"/\.zshrc", r"/profile\.ps1",
     r"\.ssh/", r"\.env(?:\.(?!(?:[^/]*\.)?" + ENV_TEMPLATE + r"$)|$)", r"\.envrc\b", r"credentials\.json",
     # `.env_prod`, `.env2`, `.env-prod`: an env file with another separator, where the name starts.
@@ -161,6 +194,8 @@ PROTECTED_FILES = [
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
     r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
     HINDSIGHT_STORE, FORGE_CONFIG_SECRETS_PATH,
+    # agy's config folders as a Grep reaches them (`path`, `glob`).
+    AGY_STORES,
 ]
 
 # Credential stores whose CONTENT must never reach a transcript, matched against each word of a shell command
@@ -175,9 +210,11 @@ SSH_KEYS = (r"id_rsa\b", r"id_ed25519\b", r"(?<!\w)id_ecdsa\b", r"(?<!\w)id_dsa\
 STORE_DIRS = r"(?:^|/)\.(?:ssh|aws)(?:/|$)"
 HOME_STORE_DIRS = HOME_WORD + r"/\.(?:kube|docker|config/gh|supabase|vercel)(?:/|$)"
 # The same CLIs' stores on Windows, under %APPDATA% as a command writes it.
-APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata)/(?:github cli|com\.vercel\.cli)(?:/|$)"
+APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata|\$\{env:appdata\}|\$\{?appdata\}?)/(?:github cli|com\.vercel\.cli)(?:/|$)"
 # ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
 HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
+# The same, as a word of a shell command: relative (`.agents`, `.agents/mcp_config.json`) or not.
+AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.(?:agents|codex)/?$|(?:^|[\s/'\"=])\.(?:agents|codex)/\*|\.gemini/config/?$|\.gemini/config/\*"
 SECRET_FILES = [
     # OpenViking's client config and Hindsight's server/client configs carrying bearer tokens.
     r"ovcli\.conf", r"claude-code\.json", r"gate\.token", r"cp\.env", r"api\.env",
@@ -196,7 +233,7 @@ SECRET_FILES = [
     r"\.envrc\b", r"\.secrets\b",
     r"credentials\.json", *SSH_KEYS, r"\.pem\b",
     # .mcp.json, .codex/config.toml, and common user-level CLI credential stores carry live tokens.
-    r"\.mcp\.json", r"\.codex[\\/]config\.toml",
+    r"\.mcp\.json", r"\.codex[\\/]config\.toml", r"\.agents/mcp_config\.json", r"\.gemini/config/mcp_config\.json",
     r"\.config/gh/hosts\.yml", r"\.npmrc\b", r"com\.vercel\.cli/(?:data/)?auth\.json", r"github cli/hosts\.yml",
     r"\.git-credentials\b", r"\.supabase/access-token\b", r"\.vercel/auth\.json",
     r"supabase/\.temp/",
@@ -209,7 +246,7 @@ SECRET_FILES = [
     # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
     # is not refused.
     r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS, HINDSIGHT_STORE,
-    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,
+    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS, AGY_STORES_WORD,
 ]
 STORE_ANY = re.compile("|".join("(?:%s)" % p for p in SECRET_FILES))
 # In forge itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.
@@ -540,7 +577,8 @@ def hook_bypass(st):
 # stay allowed, so the change is a diff in the transcript.
 HARNESS = re.compile(
     r"(?:^|/)\.claude/settings[^/]*\.json$|(?:^|/)\.claude/hooks(?:/|$)|(?:^|/)\.git/(?:hooks(?:/|$)|config$)"
-    r"|(?:^|/)\.husky(?:/|$)|(?:^|/)\.?lefthook[^/]*\.ya?ml$|(?:^|/)\.(?:claude|git|husky)/?$|(?:^|/)\.codex/hooks\.json$")
+    r"|(?:^|/)\.husky(?:/|$)|(?:^|/)\.?lefthook[^/]*\.ya?ml$|(?:^|/)\.(?:claude|git|husky)/?$|(?:^|/)\.codex/hooks\.json$"
+    r"|(?:^|/)\.gemini/config/hooks\.json$|(?:^|/)\.gemini/antigravity-cli/settings\.json$")
 FORGE_HARNESS = r"(?:hooks|config/guard|scripts/consent)(?:/|$)|config/gateway\.json$"
 FORGE_RELATIVE = re.compile(r"^(?:\./)?(?:" + FORGE_HARNESS + ")")
 FORGE_ABSOLUTE = re.compile("|".join(re.escape(p) + "/(?:" + FORGE_HARNESS + ")" for p in dict.fromkeys(
@@ -788,6 +826,14 @@ def shell_refusal(cmd, secrets, harness):
                 "this would print a credential from the system keyring into the transcript. The keyring is not a "
                 "file, so no path check can catch it. Instead, redirect it straight into a file the rotation tool "
                 "reads (secret-tool lookup ... > \"$T\"), and never into stdout.")
+    if windows_shells():
+        for st in stages + extra:
+            first = st.words[st.command()] if st.command() < len(st.words) else ""
+            hit = next((short_name(x) for x in st.checked() if short_name(x)), None)
+            if hit and (st.raw or program(first) not in SHORT_NAME_EXEMPT):
+                return "short_name", ("this command names `%s`, shaped like a Windows 8.3 short name, which Windows opens as another "
+                                      "spelling of a long name the guard cannot see (a protected file included). %s%s"
+                                      % (hit, SHORT_NAME_HINT, heredoc))
     for st in stages + extra:
         target = written(st, harness)
         if target:
@@ -812,8 +858,8 @@ def shell_refusal(cmd, secrets, harness):
     return None
 
 
-# PowerShell and cmd as a stage's command (through wrappers, any path, with .exe), and cmd by %COMSPEC%.
-NESTED_SHELLS = {"powershell", "pwsh", "cmd"}
+# PowerShell, cmd and wsl as a stage's command (through wrappers, any path, with .exe), and cmd by %COMSPEC%.
+NESTED_SHELLS = {"powershell", "pwsh", "cmd", "wsl"}
 COMSPEC = re.compile(r"^(?:%comspec%|\$env:comspec|\$\{env:comspec\})$")
 
 
@@ -853,6 +899,10 @@ def evaluate(tool, tool_input, cwd, config):
                                      "Claude Code's Edit or Write tool, or ask the user to make the change." % target)
     # For the file tools the native Read deny rules are the primary control and this is the extra layer.
     for path, glob in opened(tool, tool_input):
+        hit = windows_shells() and (short_name(path) or short_name(glob))
+        if hit:
+            return "short_name", ("this path holds `%s`, shaped like a Windows 8.3 short name, which Windows opens as another "
+                                  "spelling of a long name the guard cannot see. %s" % (hit, SHORT_NAME_HINT))
         spellings = file_tool_paths(path) + (file_tool_paths(os.path.join(path, glob)) if glob else [])
         for pat in PROTECTED_FILES + secrets:
             if any(re.search(pat, p) for p in spellings):

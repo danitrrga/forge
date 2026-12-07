@@ -2,30 +2,35 @@
 """Sync the canonical agent-system doc into every managed project + wire a pointer.
 
 WHY
-  Claude Code keeps breaking the shared config system through amnesia / editing the
-  wrong (generated) file. The cure is one canonical explainer, present and current in every
-  project, referenced from each project's CLAUDE.md so the agent reads it only when it's about
-  to touch config.
-
-  AGENTS.md is a symlink to CLAUDE.md, so Codex CLI reads the same rules Claude Code does; the
-  WHY is in ensure_agents_md().
+  Agents keep breaking the shared config system through amnesia / editing the wrong (generated)
+  file. The cure is one canonical explainer, present and current in every project, referenced from
+  each project's real AGENTS.md so Claude Code, agy and Codex read the same rules without needing
+  a symbolic link.
 
 WHAT IT DOES (idempotent, dry-run by default)
   Canonical doc: forge/config/AGENT-SYSTEM.md
   For each managed project (derived from config/projects/*.claude.json project_path):
     1. copy the doc -> <project>/.claude/AGENT-SYSTEM.md  (with a GENERATED banner)
-    2. ensure <project>/.gitignore ignores .claude/AGENT-SYSTEM.md
-    3. ensure <project>/CLAUDE.md exists and contains the pointer block
+    2. ensure <project>/.gitignore ignores .claude/AGENT-SYSTEM.md (and AGENTS.local.md when
+       present or migrating)
+    3. ensure <project>/AGENTS.md exists as a real file and contains the pointer block
        (replaced between stable markers -> never touches the rest of the file)
-    4. make <project>/AGENTS.md a symlink to CLAUDE.md
 
-  What it creates and could not recognise afterwards is recorded in the ownership record (forge/owned.py,
-  part "system-doc"): the ignore line of step 2 and the link of step 4, each only when this run made it.
+  With `--migrate`, also migrates a managed project from the old CLAUDE.md layout:
+    - unlinks an old `AGENTS.md -> CLAUDE.md` symlink cleanly (and releases its ownership claim);
+    - renames `CLAUDE.md` -> `AGENTS.md` and `CLAUDE.local.md` -> `AGENTS.local.md` without
+      clobbering an existing target (refuses and names both if a conflict exists);
+    - writes the local-include lines (`@AGENTS.local.md` and `@[local](AGENTS.local.md)`) once;
+    - ensures `AGENTS.local.md` is git-ignored in git repositories.
+
+  What it creates and could not recognise afterwards is recorded in the ownership record
+  (forge/owned.py, part "system-doc"): the ignore line(s) of step 2, only when this run made them.
   The copy and the pointer block are recognisable by their content and markers, and need no claim.
 
 USAGE
   python scripts/sync/sync_system_doc.py            # dry-run (prints what would change)
   python scripts/sync/sync_system_doc.py --apply     # write
+  python scripts/sync/sync_system_doc.py --migrate [--apply]  # migrate CLAUDE.md -> AGENTS.md
 
 Runs from `forge session-start`, scoped to the session's own project.
 """
@@ -33,19 +38,23 @@ import os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-import functools  # noqa: E402
 
 from forge import lib, owned, sysutil  # noqa: E402
 from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_FS, block_span, marker_error  # noqa: E402
 # A SessionStart run writes its own project only; a refused --apply is a dry-run.
 CTX = lib.context(sys.argv[1:])
+MIGRATE = "--migrate" in sys.argv[1:]
 PART = "system-doc"  # this script's share of the ownership record's claims on a file
-LINK_VALUE = "symlink:CLAUDE.md"
+DOC_ENTRY = ".claude/AGENT-SYSTEM.md"
+LOCAL_FILE = "AGENTS.local.md"
+INCLUDE_CLAUDE = "@AGENTS.local.md"
+INCLUDE_AGY = "@[local](AGENTS.local.md)"
+INCLUDES = (INCLUDE_CLAUDE, INCLUDE_AGY)
 
 # La linea en blanco tras BEGIN no es cosmetica. `gsd-tools
 # generate-claude-md` normaliza el fichero dejando un renglon vacio entre el
 # marcador y el encabezado; este guion lo escribia sin el. Los dos corren en cada
-# SessionStart, asi que se lo quitaban y se lo ponian por turnos y CLAUDE.md
+# SessionStart, asi que se lo quitaban y se lo ponian por turnos y el fichero
 # aparecia sucio en `git status` para siempre. Un fichero permanentemente sucio
 # ensena a la gente a no mirar `git status`, que es exactamente el modo de fallo
 # que el .gitignore de otro proyecto lleva documentando: no da error,
@@ -115,9 +124,9 @@ def profiles_paragraph(proj_dir, profs):
 
 
 def pointer(proj_dir, profs):
-    """POINTER, plus a note when a frozen project lies below proj_dir. Claude Code loads a parent
-    directory's CLAUDE.md in every session below it, so every session of a frozen project reads the dev
-    project's ~/dev/CLAUDE.md, whose "overwritten on every SessionStart" and AGENT-SYSTEM.md
+    """POINTER, plus a note when a frozen project lies below proj_dir. Harnesses load a parent
+    directory's AGENTS.md in every session below it, so every session of a frozen project reads the dev
+    project's ~/dev/AGENTS.md, whose "overwritten on every SessionStart" and AGENT-SYSTEM.md
     pointer are false for a frozen project: forge writes nothing there (a study of that project,
     section 1.3 point 3; plan step 4)."""
     frozen = sorted(n for n, p in profs.items() if p.get("frozen") and p.get("project_path")
@@ -147,11 +156,36 @@ def read_projects():
 
 
 def _read(p):
-    return open(p, encoding="utf-8").read() if os.path.exists(p) else None
+    return open(p, encoding="utf-8", newline="").read() if os.path.exists(p) else None
+
+
+def _is_link(path):
+    """A symlink or, on Windows, an NTFS directory junction (os.path.islink is False for one)."""
+    return os.path.islink(path) or getattr(os.path, "isjunction", lambda p: False)(path)
+
+
+def doc_copy_refused(proj_dir):
+    """Why the doc copy is not written, or None. lib.write_text writes the real path, so a `.claude` that is a link or junction,
+    or a copy that is a symlink, would write a file outside the project: refused unless the real path stays inside it."""
+    claude = os.path.join(proj_dir, ".claude")
+    dst = os.path.join(claude, "AGENT-SYSTEM.md")
+    for p in (claude, dst):
+        if _is_link(p):
+            return "SKIP-doc(%s is a link, which forge does not write through)" % os.path.relpath(p, proj_dir).replace(os.sep, "/")
+    try:
+        if not sysutil.is_inside(os.path.realpath(dst), os.path.realpath(proj_dir)):
+            return "SKIP-doc(.claude resolves outside the project)"
+    except ValueError:
+        return "SKIP-doc(the path names an alternate data stream)"
+    return None
 
 
 def ensure_doc_copy(proj_dir, changes):
     dst = os.path.join(proj_dir, ".claude", "AGENT-SYSTEM.md")
+    refused = doc_copy_refused(proj_dir)
+    if refused:
+        changes.append((refused, dst))
+        return
     want = GEN_BANNER + open(CANON, encoding="utf-8").read()
     if lib.holds(dst, want):
         return
@@ -160,8 +194,8 @@ def ensure_doc_copy(proj_dir, changes):
         lib.write_text(dst, want)
 
 
-def ensure_gitignore(proj_dir, changes):
-    """Whether the doc may be written: git ignores it, or there is no git. Two of the managed
+def ensure_gitignore(proj_dir, changes, entry=DOC_ENTRY):
+    """Whether `entry` may be written: git ignores it, or there is no git. Two of the managed
     directories are not checkouts -- ~/dev, which is where the omarchy repair agent runs, and
     a second plain project directory -- and a .gitignore there is a file no git will ever read. A
     .gitignore that is a symlink is not written through, and git does not read one: unless git
@@ -169,8 +203,8 @@ def ensure_gitignore(proj_dir, changes):
     if not lib.in_git_repo(proj_dir):
         return True
     gi = os.path.join(proj_dir, ".gitignore")
-    ignored, suffix = lib.ensure_ignored(CTX.apply, proj_dir, ".claude/AGENT-SYSTEM.md", False)
-    owned.claim_ignore_line(CTX.apply, proj_dir, ".claude/AGENT-SYSTEM.md", suffix, False, PART, "core")
+    ignored, suffix = lib.ensure_ignored(CTX.apply, proj_dir, entry, False)
+    owned.claim_ignore_line(CTX.apply, proj_dir, entry, suffix, False, PART, "core")
     if not ignored:
         changes.append(("SKIP-gitignore(a symlink, which git does not read)", gi))
     elif suffix:
@@ -178,39 +212,53 @@ def ensure_gitignore(proj_dir, changes):
     return ignored
 
 
-def claude_md_refused(proj_dir):
-    """Why CLAUDE.md is not written, or None. lib.write_text writes a symlink's target, so a
-    CLAUDE.md -> AGENTS.md put the pointer block into the user's real AGENTS.md; ensure_agents_md
-    then found forge's markers there, took the file for forge's and replaced it with a link to
-    CLAUDE.md -- CLAUDE.md -> AGENTS.md -> CLAUDE.md, the user's rules gone and neither file
-    readable, while the dry-run said SKIP-agents-md(non-forge content) (found in an attack round).
-    A hard link to AGENTS.md is the same file without a symlink: the temp-and-rename
-    write split the pair. Either way neither step runs, as a symlinked .gitignore is refused.
-    AGENTS.md -> CLAUDE.md is also one file under two names, and it is the layout this script
-    makes, so an AGENTS.md link is not a reason."""
-    claude_md, agents = os.path.join(proj_dir, "CLAUDE.md"), os.path.join(proj_dir, "AGENTS.md")
-    if os.path.islink(claude_md):
-        return "SKIP-claude-md(a symlink, which forge does not write through)"
-    if os.path.isfile(claude_md) and os.path.isfile(agents) and not os.path.islink(agents) \
-            and os.path.samefile(claude_md, agents):
-        return "SKIP-claude-md(the same file as AGENTS.md)"
+def agents_md_refused(proj_dir):
+    """Why AGENTS.md is not written, or None. lib.write_text writes a symlink's target, so a
+    symlinked AGENTS.md (such as an unmigrated AGENTS.md -> CLAUDE.md or a foreign link) or a hard
+    link to CLAUDE.md is refused rather than writing through the link or splitting the pair."""
+    agents, claude_md = os.path.join(proj_dir, "AGENTS.md"), os.path.join(proj_dir, "CLAUDE.md")
+    if os.path.islink(agents):
+        return "SKIP-agents-md(a symlink, which forge does not write through)"
+    if os.path.isfile(agents) and os.path.isfile(claude_md) and not os.path.islink(claude_md) \
+            and os.path.samefile(agents, claude_md):
+        return "SKIP-agents-md(the same file as CLAUDE.md)"
     return None
 
 
 class MarkerError(ValueError):
-    """CLAUDE.md holds a BEGIN or END marker that is not one complete ordered pair."""
+    """AGENTS.md holds a BEGIN or END marker that is not one complete ordered pair."""
 
 
-def ensure_pointer(proj_dir, fname, changes, text):
+class MigrateError(ValueError):
+    """A project's CLAUDE.md / AGENTS.md state cannot be migrated without clobbering a file."""
+
+
+def _missing_includes(text):
+    lines = {l.strip() for l in text.splitlines()}
+    return [inc for inc in INCLUDES if inc not in lines]
+
+
+def _append_includes(text):
+    missing = _missing_includes(text)
+    if not missing:
+        return text
+    sep = "" if text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+    return text + sep + "\n".join(missing) + "\n"
+
+
+def ensure_pointer(proj_dir, fname, changes, text, initial=None, add_includes=False):
     p = os.path.join(proj_dir, fname)
-    cur = _read(p)
+    cur = initial if initial is not None else _read(p)
     why = marker_error(cur) if cur is not None else None
     if why:
         raise MarkerError("%s: %s" % (fname, why))
     if cur is None:
-        # create a minimal file that is just the pointer
+        # create a minimal file that is just the pointer (plus includes when migrating)
         changes.append(("create", p))
         new = text + "\n"
+        if add_includes:
+            changes.append(("add-includes", p))
+            new = _append_includes(new)
         if CTX.apply:
             lib.write_text(p, new)
         return
@@ -219,107 +267,92 @@ def ensure_pointer(proj_dir, fname, changes, text):
         pre = cur[: span[0]]
         post = cur[span[1]:]
         new = pre + text + post  # replace the managed block exactly, keep the rest
-        if new == cur:
+        changed = False
+        if new != cur:
+            changes.append(("update-pointer", p))
+            changed = True
+        if add_includes and _missing_includes(new):
+            changes.append(("add-includes", p))
+            new = _append_includes(new)
+            changed = True
+        if not changed:
             return
-        changes.append(("update-pointer", p))
         if CTX.apply:
             lib.write_text(p, new)
         return
-    else:
-        # append the pointer block at the end, preserving existing content
-        changes.append(("append-pointer", p))
-        sep = "" if cur.endswith("\n\n") else ("\n" if cur.endswith("\n") else "\n\n")
-        new = cur + sep + "\n" + text + "\n"
-        if CTX.apply:
-            lib.write_text(p, new)
+    # append the pointer block at the end, preserving existing content
+    changes.append(("append-pointer", p))
+    sep = "" if cur.endswith("\n\n") else ("\n" if cur.endswith("\n") else "\n\n")
+    new = cur + sep + "\n" + text + "\n"
+    if add_includes and _missing_includes(new):
+        changes.append(("add-includes", p))
+        new = _append_includes(new)
+    if CTX.apply:
+        lib.write_text(p, new)
 
 
-def claim_link(p, created):
-    """The ownership record of the AGENTS.md link at `p`, kind `file`, whose value is LINK_VALUE. `created` is
-    True when this run made the link, and it is claimed; None when the right link was already there, which
-    may be the user's own, so it is claimed only if an earlier run claimed it; False when AGENTS.md is
-    something forge leaves alone, and a claim of it goes. Nothing for a dry-run."""
-    held = created is True or (created is None and owned.previous(p, PART)[0] != [])
-    owned.record(p, [owned.claim("file", [], LINK_VALUE, "core")] if held else [], CTX.apply, PART)
-
-
-# The item a project's line carries when this machine may not make a symbolic link (Windows with Developer Mode off): the link is
-# not made, the line says how to allow it, and the other projects still run. No comma: the line's items are split on ", ".
-NO_LINK = "SKIP-agents-md(not linked: turn on Developer Mode in Settings > System > For developers)"
-
-
-@functools.lru_cache(maxsize=None)
-def can_link():
-    """sysutil.can_symlink(), found once per run."""
-    return sysutil.can_symlink()
-
-
-def _link(p, changes):
-    """AGENTS.md -> CLAUDE.md through lib.replace_symlink; False, with NO_LINK on the line, when Windows refuses the link."""
-    try:
-        lib.replace_symlink("CLAUDE.md", p)
-    except sysutil.SymlinkError:
-        changes[-1] = (NO_LINK, p)
-        return False
-    return True
-
-
-def ensure_agents_md(proj_dir, changes):
-    """AGENTS.md is a SYMLINK to CLAUDE.md, not a copy -- the precedent
-    another project already set after living with the alternative:
-    "Ahora es un enlace simbolico de 9 bytes a CLAUDE.md: se sigue, no puede divergir, y no
-    hay duplicado que ignorar" (it's followed, can't diverge, no duplicate to ignore). Codex
-    reads repository AGENTS.md as its durable-rules file the way Claude Code reads CLAUDE.md
-    (confirmed via the bundled openai-docs reference) -- a symlink means both
-    agents see identical rules always, with no regeneration step and nothing to keep in sync.
-
-    SAFETY: only replaces an AGENTS.md that is absent, already the right symlink, or a real
-    file recognizably forge-owned (contains BOTH the BEGIN and END pointer
-    markers -- true of every stale hand-copy found on this machine except one: a Next.js project's
-    AGENTS.md carries a Next.js-tool-injected compatibility warning with no such markers, and
-    is deliberately left alone -- overwriting a build tool's own file destroys content this
-    system did not create and cannot recreate. That skip is reported in `changes` like every
-    other action, not silently.
-
-    FIXED by adversarial haiku testing, which found the check originally required
-    only BEGIN, not both markers -- a plain-text mention of the marker string (e.g. in
-    documentation explaining how this generator works, or a code example) would have been
-    enough to make real non-forge content look "forge-owned" and get destroyed. Requiring
-    BOTH markers matches ensure_pointer()'s own, stricter block-replace condition, and a
-    document merely discussing the marker in prose is exceedingly unlikely to also contain
-    the exact END string.
-
-    Also fixed the same pass: a symlink is never created pointing at a CLAUDE.md that does
-    not exist (would silently leave Codex with nothing to read), and the file-replace uses a
-    temp-symlink + os.replace swap instead of remove-then-symlink, so a crash or a
-    concurrent writer between the two steps can never leave AGENTS.md simply missing."""
-    p = os.path.join(proj_dir, "AGENTS.md")
+def migrate_files(proj_dir, changes):
+    """Migrate a managed project's CLAUDE.md -> AGENTS.md and CLAUDE.local.md -> AGENTS.local.md.
+    Unlinks an old forge `AGENTS.md -> CLAUDE.md` symlink cleanly before renaming. Refuses
+    (MigrateError) if both real files exist or if a foreign symlink would be clobbered. Returns
+    the text AGENTS.md will hold in dry-run (None when AGENTS.md on disk should be read directly)."""
     claude_md = os.path.join(proj_dir, "CLAUDE.md")
-    if not os.path.exists(claude_md):
-        changes.append(("SKIP-agents-md(no CLAUDE.md to point at)", p))
-        return
-    if os.path.islink(p):
-        if os.readlink(p) == "CLAUDE.md":
-            claim_link(p, None)
-            return
-        if not can_link():
-            changes.append((NO_LINK, p))
-            return
-        changes.append(("agents-md-relink", p))
-        if CTX.apply and _link(p, changes):
-            claim_link(p, True)
-        return
-    cur = _read(p)
-    if cur is not None and not block_span(cur):
-        changes.append(("SKIP-agents-md(non-forge content)", p))
-        claim_link(p, False)
-        return
-    if not can_link():
-        changes.append((NO_LINK, p))
-        return
-    changes.append(("agents-md-symlink", p))
-    if CTX.apply and _link(p, changes):
-        claim_link(p, True)
+    agents_md = os.path.join(proj_dir, "AGENTS.md")
+    claude_local = os.path.join(proj_dir, "CLAUDE.local.md")
+    agents_local = os.path.join(proj_dir, "AGENTS.local.md")
+
+    old_agents_link = False
+    if os.path.islink(agents_md):
+        target = os.readlink(agents_md)
+        if target == "CLAUDE.md":
+            old_agents_link = True
+        else:
+            raise MigrateError("AGENTS.md is a symlink to %s; resolve by hand before migrating" % target)
+    if os.path.islink(claude_md):
+        raise MigrateError("CLAUDE.md is a symlink; resolve by hand before migrating")
+    if os.path.lexists(claude_md) and os.path.lexists(agents_md) and not old_agents_link:
+        raise MigrateError("both CLAUDE.md and AGENTS.md exist; merge them by hand so AGENTS.md is not clobbered")
+    if os.path.islink(claude_local):
+        raise MigrateError("CLAUDE.local.md is a symlink; resolve by hand before migrating")
+    if os.path.lexists(claude_local) and os.path.lexists(agents_local):
+        raise MigrateError("both CLAUDE.local.md and AGENTS.local.md exist; merge them by hand so AGENTS.local.md is not clobbered")
+
+    # The rename of CLAUDE.local.md is only safe when git will ignore AGENTS.local.md afterwards: a symlinked .gitignore is not
+    # written through and git does not read it, so refuse before anything is renamed.
+    if os.path.lexists(claude_local) and lib.in_git_repo(proj_dir) and os.path.islink(os.path.join(proj_dir, ".gitignore"))             and not lib.git_ignores(proj_dir, LOCAL_FILE):
+        raise MigrateError(".gitignore is a symlink, which git does not read and forge does not write through, so AGENTS.local.md "
+                           "would be left un-ignored; make .gitignore a real file before migrating")
+
+    src_check = claude_md if os.path.lexists(claude_md) else (agents_md if os.path.isfile(agents_md) and not old_agents_link else None)
+    if src_check is not None:
+        why = marker_error(_read(src_check) or "")
+        if why:
+            raise MarkerError("%s: %s" % (os.path.basename(src_check), why))
+
+    if old_agents_link:
+        changes.append(("unlink-agents-symlink", agents_md))
+        if CTX.apply:
+            lib.unlink(agents_md)
+            owned.record(agents_md, [], True, PART)
+
+    initial = None
+    if os.path.lexists(claude_md):
+        changes.append(("rename-claude-md", agents_md))
+        if CTX.apply:
+            os.replace(claude_md, agents_md)
+            lib.record("wrote", agents_md)
+            lib.record("unlink", claude_md)
+        else:
+            initial = _read(claude_md)
+
+    if os.path.lexists(claude_local):
+        changes.append(("rename-claude-local", agents_local))
+        if CTX.apply:
+            os.replace(claude_local, agents_local)
+            lib.record("wrote", agents_local)
+            lib.record("unlink", claude_local)
+
+    return initial
 
 
 def main():
@@ -350,39 +383,55 @@ def main():
             continue
         try:
             if lib.repo_owns_tracked_files(prof):
-                # Forge writes nothing git tracks here: no pointer block in CLAUDE.md, no AGENTS.md
-                # symlink and no .gitignore line. The doc copy is still written, but only where the
-                # repo's own ignore rules already cover it: a project whose
-                # CLAUDE.md and AGENTS.md are versioned and owned by the repo -- with AGENTS.md the
-                # canonical file, the symlink this script makes would have replaced it with a link
-                # to CLAUDE.md.
-                idle = "up to date (repo-owned: CLAUDE.md, AGENTS.md, .gitignore left alone)"
-                if lib.git_ignores(proj_dir, ".claude/AGENT-SYSTEM.md"):
+                # Forge writes nothing git tracks here: no pointer block in AGENTS.md and no
+                # .gitignore line. The doc copy is still written, but only where the repo's own
+                # ignore rules already cover it.
+                idle = "up to date (repo-owned: AGENTS.md, .gitignore left alone)"
+                if not MIGRATE:
+                    if lib.git_ignores(proj_dir, DOC_ENTRY):
+                        ensure_doc_copy(proj_dir, changes)
+                    else:
+                        changes.append(("SKIP-doc(repo-owned .gitignore does not ignore it)",
+                                        os.path.join(proj_dir, ".claude", "AGENT-SYSTEM.md")))
+            elif MIGRATE:
+                idle = "up to date"
+                initial = migrate_files(proj_dir, changes)
+                ignore = []
+                if ensure_gitignore(proj_dir, ignore, DOC_ENTRY):
                     ensure_doc_copy(proj_dir, changes)
-                else:
-                    changes.append(("SKIP-doc(repo-owned .gitignore does not ignore it)",
-                                    os.path.join(proj_dir, ".claude", "AGENT-SYSTEM.md")))
+                    ensure_gitignore(proj_dir, ignore, LOCAL_FILE)
+                changes += ignore
+                ensure_pointer(proj_dir, "AGENTS.md", changes, pointer(proj_dir, profs),
+                               initial=initial, add_includes=True)
+                agents_path = os.path.join(proj_dir, "AGENTS.md")
+                if CTX.apply and not os.path.islink(agents_path) and owned.previous(agents_path, PART)[0]:
+                    owned.record(agents_path, [], True, PART)  # a stale claim on what was once a link
             else:
                 idle = "up to date"
                 # The ignore line first, so the doc never exists un-ignored; reported in the old order.
                 ignore = []
-                if ensure_gitignore(proj_dir, ignore):
+                if ensure_gitignore(proj_dir, ignore, DOC_ENTRY):
                     ensure_doc_copy(proj_dir, changes)
+                    if os.path.lexists(os.path.join(proj_dir, LOCAL_FILE)):
+                        ensure_gitignore(proj_dir, ignore, LOCAL_FILE)
                 changes += ignore
-                refused = claude_md_refused(proj_dir)
+                refused = agents_md_refused(proj_dir)
                 if refused:
-                    changes.append((refused, os.path.join(proj_dir, "CLAUDE.md")))
+                    changes.append((refused, os.path.join(proj_dir, "AGENTS.md")))
                 else:
-                    ensure_pointer(proj_dir, "CLAUDE.md", changes, pointer(proj_dir, profs))
-                    ensure_agents_md(proj_dir, changes)
-        except MarkerError as e:
-            print("  ! %-20s %s -- left as it is, fix the markers by hand" % (tag, e))
+                    ensure_pointer(proj_dir, "AGENTS.md", changes, pointer(proj_dir, profs))
+                    agents_path = os.path.join(proj_dir, "AGENTS.md")
+                    if CTX.apply and owned.previous(agents_path, PART)[0]:
+                        owned.record(agents_path, [], True, PART)
+        except (MarkerError, MigrateError) as e:
+            suffix = " -- left as it is, fix the markers by hand" if isinstance(e, MarkerError) else ""
+            print("  ! %-20s %s%s" % (tag, e, suffix))
             failed = True
             continue
         except Exception as e:
-            # Adversarial testing: none of these four had a try/except, so a
+            # Adversarial testing: none of these had a try/except, so a
             # permission error, a mid-write race, or any other exception on ONE project
-            # aborted the whole 15-project run with a traceback -- projects sorted after the
+            # aborted the whole run with a traceback -- projects sorted after the
             # failing one never got touched. One project's filesystem trouble should not
             # block every other project's sync.
             print("  ! %-20s ERROR: %s -- skipped, other projects unaffected" % (tag, e))

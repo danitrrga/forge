@@ -701,56 +701,161 @@ def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(),
     return "   would write " + summary
 
 
+# Capability gap for harnesses (Codex, agy) whose global skills cannot be hidden per project:
+# common_skills live globally and each project's extras are symlinked into .agents/skills/,
+# so common_opt_out and common_exclude cannot hide a global skill from a single project.
+from forge import adapters as _adapters  # noqa: E402
+SHARED_SKILL_GAP = _adapters.get("codex").CAPABILITIES["skills"]
+
+
+def skill_trim_gaps(skill_keep=None):
+    """Projects whose common_opt_out (on a common skill) or common_exclude cannot be enforced in
+    harnesses without per-project global-skill hiding (Codex, agy): returns
+    {"common_opt_out": {project_file: [skills]}, "common_exclude": [project_file]}."""
+    sk = (lib.settings().get("skill_keep") or {}) if skill_keep is None else (skill_keep or {})
+    common = set(sk.get("common_skills") or [])
+    opt_out = {}
+    for fn, names in sorted((sk.get("common_opt_out") or {}).items()):
+        hit = sorted(n for n in (names or []) if n in common)
+        if hit:
+            opt_out[fn] = hit
+    exclude = sorted(sk.get("common_exclude") or [])
+    return {"common_opt_out": opt_out, "common_exclude": exclude}
+
+
 def _agents_link(name):
-    """The target of our link .agents/skills/<name>: relative, so a clone of the repo anywhere
-    still resolves. The create check and the prune check both ask this, so they cannot drift."""
+    """The target of our link .agents/skills/<name> for a project's own skill: relative, so a clone
+    of the repo anywhere still resolves. The create check and the prune check both ask this, so they
+    cannot drift."""
     return os.path.join("..", "..", ".claude", "skills", name)
 
 
+def _extra_link(name, forge_skills=None):
+    """The target of our link .agents/skills/<name> for a skill_keep extra: the skill in forge's skills/."""
+    return os.path.join(forge_skills or os.path.join(lib.ROOT, "skills"), name)
+
+
+def is_forge_agents_link(link, name=None, forge_skills=None):
+    """Whether `link` (in <project>/.agents/skills/<name>) is a symlink forge owns: either the
+    relative link to the project's own .claude/skills/<name> (_agents_link), or a link whose target
+    lies strictly inside forge's skills/ (a skill_keep extra). Real directories, regular files and
+    foreign symlinks are never forge's."""
+    if not os.path.islink(link):
+        return False
+    name = name or os.path.basename(link)
+    try:
+        raw = os.readlink(link)
+    except OSError:
+        return False
+    if raw == _agents_link(name) or os.path.normpath(raw) == os.path.normpath(_agents_link(name)):
+        return True
+    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    try:
+        target = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(link), raw)
+        return sysutil.is_inside(target, root) and not sysutil.same(target, root)
+    except (OSError, ValueError):
+        return False
+
+
+def _is_link_or_junction(path):
+    """True when `path` is a symbolic link or a Windows directory junction."""
+    isjunction = getattr(os.path, "isjunction", None)
+    return os.path.islink(path) or (callable(isjunction) and isjunction(path))
+
+
+def agents_skills_dir(ppath):
+    """Return `(dst, error)` for `<ppath>/.agents/skills`, refusing any symlink or junction at `.agents`
+    or `.agents/skills`, any non-directory there, or any resolved path outside `os.path.realpath(ppath)`.
+    `error` is None when safe (whether the directory exists yet or not); otherwise a short reason string."""
+    real_pp = os.path.realpath(ppath)
+    agents = os.path.join(ppath, ".agents")
+    dst = os.path.join(agents, "skills")
+    for sub, where in ((".agents", agents), (os.path.join(".agents", "skills"), dst)):
+        if not os.path.lexists(where):
+            continue
+        if _is_link_or_junction(where):
+            return dst, "%s is a symlink or junction" % sub
+        if not os.path.isdir(where):
+            return dst, "%s is not a directory" % sub
+        expected = os.path.join(real_pp, sub)
+        if not sysutil.same(where, expected) or not sysutil.is_inside(where, real_pp):
+            return dst, "%s resolves outside the project (%s)" % (sub, lib.short(os.path.realpath(where)))
+    expected_dst = os.path.join(real_pp, ".agents", "skills")
+    if not sysutil.same(dst, expected_dst) or not sysutil.is_inside(dst, real_pp):
+        return dst, ".agents/skills resolves outside the project (%s)" % lib.short(os.path.realpath(dst))
+    return dst, None
+
+
+def forge_agents_links(ppath, forge_skills=None):
+    """Return `(link_names, error)` of forge-owned symlinks inside `<ppath>/.agents/skills`, refusing
+    symlinks/junctions or escapes at `.agents` or `.agents/skills` via `agents_skills_dir`. Shared by
+    `mirror_for_codex` and `codex.uninstall`."""
+    dst, err = agents_skills_dir(ppath)
+    if err is not None:
+        return [], err
+    if not os.path.isdir(dst):
+        return [], None
+    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    return [x for x in sorted(os.listdir(dst)) if is_forge_agents_link(os.path.join(dst, x), x, root)], None
+
+
+def project_extra_skills(prof, skill_keep=None, forge_skills=None):
+    """The global skills in forge's skills/ that `prof` keeps beyond skill_keep.common_skills
+    (and beyond its own .claude/skills/), to symlink into <project>/.agents/skills/.
+    Untrimmed projects (no skills_keep key) get none; skills_keep ["*"] keeps every non-common
+    forge skill."""
+    keep = prof.get("skills_keep")
+    if not keep:
+        return []
+    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    available = set(skill_dirs(root))
+    if not available:
+        return []
+    sk = (lib.settings().get("skill_keep") or {}) if skill_keep is None else (skill_keep or {})
+    common = set(sk.get("common_skills") or [])
+    ppath = prof.get("project_path")
+    own = set(skill_dirs(os.path.join(ppath, ".claude", "skills"))) if ppath else set()
+    if "*" in keep:
+        return sorted(available - common - own)
+    return sorted(s for s in set(keep) if s not in common and s not in own and s in available)
+
+
 def mirror_for_codex(ctx, prof):
-    """Make a project's OWN skills visible to Codex, not just to Claude Code.
+    """Make a project's OWN skills and its skill_keep EXTRAS visible to Codex (and agy), not just
+    to Claude Code.
 
-    Project-local skills live in <project>/.claude/skills -- the vendored design skills in
-    a design-heavy project, a Tauri app's skills, a framework's skills, an interface set. Claude Code
-    reads that directory natively. Codex never looks there. Measured with
-    `codex debug prompt-input` (renders the model-visible prompt with no model call) run in
-    such a project: the eight vendored design skills appeared in NO skill root, while the ~/.codex/skills
-    mirror of forge's global skills appeared in full. The project half was silently missing in
-    all six projects that have one -- 156 skills.
+    Project-local skills live in <project>/.claude/skills; global skills beyond common_skills
+    selected in `prof["skills_keep"]` live in <forge>/skills/. Both are linked into
+    <project>/.agents/skills/<name> as real symbolic links via sysutil.symlink on every OS (no
+    copies, no junctions; on Windows without Developer Mode, sysutil.SymlinkError is reported
+    cleanly without crashing unrelated steps).
 
-    Codex's project-level skill roots, both confirmed by the same command after planting one
-    symlink in each: <project>/.codex/skills and <project>/.agents/skills. Symlinks are
-    followed, so one link per skill is enough and the skill text is never copied.
-
-    `.agents/skills` is the one used here, not .codex/skills: .codex/ carries real secrets
-    (lib.ensure_ignored() git-ignores it), and `.agents/skills` is the cross-agent convention
-    Kaneo shipped, which is where one project's own `.agents/skills` came from before a
-    deletion sweep removed it as a duplicate of the vendored copies -- correct about the
-    duplication, and the reason Codex went blind.
-
-    Non-destructive and idempotent, same contract as relink_skills.py: only CREATES and
-    REPOINTS links, and PRUNES a link of ours whose skill is gone. A real directory or file in
-    .agents/skills is never touched -- if a project ever keeps a real skill there, it stays.
+    Non-destructive and idempotent, same contract as relink_skills.py: only CREATES and REPOINTS
+    symlinks, and PRUNES a link of ours whose skill is gone or dropped from skills_keep. An unowned
+    real directory or regular file in .agents/skills is NEVER replaced -- it stays untouched and is
+    named in the output.
     """
     ppath = prof["project_path"]  # sync.py skips a project without one before calling this
     src = os.path.join(ppath, ".claude", "skills")
-    if not os.path.isdir(src):
-        return ""
     # A skill is a directory holding a SKILL.md. This skips the loose notes that sit beside
     # them (README-VENDOR-POLICY.md, AUDIT-SYNTHESIS.md) and any
     # half-made directory that would show up in Codex's listing as a broken entry.
-    names = sorted(
-        d for d in os.listdir(src)
-        if not d.startswith(".")
-        and os.path.isfile(os.path.join(src, d, "SKILL.md"))
-    )
-    dst = os.path.join(ppath, ".agents", "skills")
-    # A file where a directory must be: no link could be made, so none is promised in a dry-run,
-    # no .gitignore line is added for them, and --apply does not raise out of the run.
-    for sub in (".agents", os.path.join(".agents", "skills")):
-        where = os.path.join(ppath, sub)
-        if names and os.path.lexists(where) and not os.path.isdir(where):
-            return "   ! codex sees project skills -> %s NOT linked (%s is not a directory)" % (lib.short(dst), sub)
+    own = sorted(skill_dirs(src)) if os.path.isdir(src) else []
+    forge_skills = os.path.join(lib.ROOT, "skills")
+    extras = project_extra_skills(prof, forge_skills=forge_skills)
+    # {name: (link target string, resolved source path for sysutil.same)}
+    wanted = {name: (_agents_link(name), os.path.join(src, name)) for name in own}
+    for name in extras:
+        target = _extra_link(name, forge_skills)
+        wanted[name] = (target, target)
+
+    dst, dst_err = agents_skills_dir(ppath)
+    if dst_err is not None:
+        if wanted or "symlink or junction" in dst_err or "outside" in dst_err:
+            return "   ! codex sees project skills -> %s NOT linked (%s)" % (lib.short(dst), dst_err)
+        return ""
+    if not wanted and not os.path.isdir(dst):
+        return ""
     # These links are a generated artifact, regenerated every SessionStart, and the
     # Claude/Codex duality they serve is one machine's setup -- a teammate cloning the repo
     # neither needs them nor should meet them in a diff. So .agents/ is git-ignored the same
@@ -761,18 +866,20 @@ def mirror_for_codex(ctx, prof):
     # later stops getting the line. Asked once, before any link: where git would not ignore
     # them, none is made.
     gi = ""
-    if names and not lib.gitignore_has(ppath, ".agents/") and not lib.git_tracks(ppath, ".agents"):
+    if wanted and not lib.gitignore_has(ppath, ".agents/") and not lib.git_tracks(ppath, ".agents"):
         ignored, gi = lib.ensure_ignored(ctx.apply, ppath, ".agents/", lib.repo_owns_tracked_files(prof))
         if not ignored:
             return "   ! codex sees project skills -> %s NOT linked%s" % (lib.short(dst), gi)
-    owned.claim_ignore_line(ctx.apply, ppath, ".agents/", gi, lib.repo_owns_tracked_files(prof), "skills",
-                            prof.get("project") or "")
-    created, repointed, pruned = [], [], []
-    existing = set(os.listdir(dst)) if os.path.isdir(dst) else set()
+    if wanted or os.path.isdir(dst):
+        owned.claim_ignore_line(ctx.apply, ppath, ".agents/", gi, lib.repo_owns_tracked_files(prof), "skills",
+                                prof.get("project") or "")
+    created, repointed, pruned, blocked, failed = [], [], [], [], []
+    dev_mode_err = None
+    existing = set(os.listdir(dst)) if (os.path.isdir(dst) and not os.path.islink(dst)) else set()
 
-    for name in names:
+    for name in sorted(wanted):
+        want, resolve_want = wanted[name]
         link = os.path.join(dst, name)
-        want = _agents_link(name)  # .agents/skills/x -> ../../.claude/skills/x
         if os.path.islink(link):
             if os.readlink(link) == want:
                 continue
@@ -781,37 +888,57 @@ def mirror_for_codex(ctx, prof):
             # with absolute links straight to the copilot sources; .claude/skills/<name> there
             # links to those same directories, so repointing would churn thirteen correct links
             # (three now) to say the same thing a different way.
-            if os.path.exists(link) and sysutil.same(link, os.path.join(src, name)):
+            if os.path.exists(link) and sysutil.same(link, resolve_want):
                 continue
             if not ctx.apply:
                 repointed.append(name)
                 continue
-            lib.replace_symlink(want, link)
-            repointed.append(name)
+            try:
+                lib.replace_symlink(want, link)
+                repointed.append(name)
+            except sysutil.SymlinkError as e:
+                dev_mode_err = str(e)
+                break
+            except OSError as e:
+                failed.append("%s (%s)" % (name, e.strerror or e))
             continue
-        if os.path.exists(link):
-            continue  # a real dir or file -- someone else's, leave it
+        if os.path.lexists(link):
+            # An unowned real directory or regular file -- someone else's, leave it untouched and name it.
+            blocked.append(name)
+            continue
         if not ctx.apply:
             created.append(name)
             continue
-        if not os.path.isdir(dst):
-            os.makedirs(dst)
-        lib.symlink(want, link)
-        created.append(name)
+        try:
+            if not os.path.isdir(dst):
+                os.makedirs(dst, exist_ok=True)
+            lib.symlink(want, link)
+            created.append(name)
+        except sysutil.SymlinkError as e:
+            dev_mode_err = str(e)
+            break
+        except OSError as e:
+            failed.append("%s (%s)" % (name, e.strerror or e))
 
-    # Prune only OUR links: a symlink into ../../.claude/skills whose target is gone.
+    # Prune only OUR links: a symlink into ../../.claude/skills or forge's skills/ that is no longer wanted.
     for name in sorted(existing):
+        if name in wanted:
+            continue
         link = os.path.join(dst, name)
-        if not os.path.islink(link):
-            continue
-        if os.readlink(link) != _agents_link(name):
-            continue
-        if name in names:
+        if not is_forge_agents_link(link, name, forge_skills):
             continue
         if ctx.apply:
-            lib.unlink(link)
+            try:
+                lib.unlink(link)
+            except OSError as e:
+                failed.append("%s (%s)" % (name, e.strerror or e))
+                continue
         pruned.append(name)
 
+    if dev_mode_err is not None:
+        return "   ! codex sees project skills -> %s NOT linked (%s)" % (lib.short(dst), dev_mode_err)
+    if not wanted and not pruned and not blocked and not failed:
+        return ""
     parts = []
     if created:
         parts.append("+%d" % len(created))
@@ -820,12 +947,17 @@ def mirror_for_codex(ctx, prof):
     if pruned:
         parts.append("-%d" % len(pruned))
     state = " ".join(parts) if parts else "already current"
-    return "   codex sees project skills -> %s (%d skill(s)%s)%s%s" % (
-        lib.short(dst), len(names),
+    blocked_note = (" | unowned, left alone: %s" % ", ".join(blocked)) if blocked else ""
+    line = "   codex sees project skills -> %s (%d skill(s)%s)%s%s%s" % (
+        lib.short(dst), len(wanted),
         "" if state == "already current" else ", " + state,
         gi,
+        blocked_note,
         "" if ctx.apply or (state == "already current" and not gi) else "  [dry-run]",
     )
+    if failed:
+        return line + "\n   ! codex sees project skills -> FAILED: " + ", ".join(failed)
+    return line
 
 
 # ---- the layers every project's lists start from (config/forge.json skill_keep) -------------------------------------

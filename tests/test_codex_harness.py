@@ -177,7 +177,7 @@ def load_hooks():
 # 1. codex_harness true: the rows are written. Which rows is the table's own business (the targets that
 # name codex); the test asks the module for them, so a row added later is covered.
 h = world(harness=True)
-want_cmds = sorted({r[1] for r in h.USER_HOOKS if "codex" in r[5]})
+want_cmds = sorted({h.codex_hook_fields(r[1])["command"] for r in h.USER_HOOKS if "codex" in r[5]})
 claude_only = {r[1] for r in h.USER_HOOKS if "codex" not in r[5]}
 check("control: the table holds Codex rows (the read scanner, the two Hindsight ones, the user_hooks row) and Claude-only ones",
       len(want_cmds) >= 4 and any("codex-hook.js" in c for c in want_cmds) and any("codex_row.py" in c for c in want_cmds)
@@ -227,7 +227,7 @@ doc["hooks"].setdefault("UserPromptSubmit", []).append(group("node /opt/herdr/no
 doc["hooks"].setdefault("Stop", []).append(group("node /other/codex-stop-hook.js", 60))
 seed(h.CODEX_HOOKS, json.dumps(doc))
 h = world(harness=False, user_hooks=[TOY_ROW, CLAUDE_ROW])
-want_cmds_false = {r[1] for r in h.USER_HOOKS if "codex" in r[5]}
+want_cmds_false = {h.codex_hook_fields(r[1])["command"] for r in h.USER_HOOKS if "codex" in r[5]}
 check("control: the same table, with the switch false, still lists the Codex rows (it is the writer that is gated)",
       set(want_cmds) == want_cmds_false, "%r" % (sorted(want_cmds_false),))
 dry_before = open(h.CODEX_HOOKS, "rb").read()
@@ -317,9 +317,13 @@ def generate(name, apply=True, prepare=None, servers=("toy-a", "toy-b"), env=Non
     return code, out.getvalue(), project
 
 
+CAN_SYMLINK = lib.sysutil.can_symlink()
+
+
 def prep(project):
     repo(project)
-    seed(os.path.join(project, ".claude", "skills", "s1", "SKILL.md"), "x")
+    if CAN_SYMLINK:
+        seed(os.path.join(project, ".claude", "skills", "s1", "SKILL.md"), "x")
 
 
 def toml_of(project):
@@ -338,8 +342,9 @@ t = toml_of(proj)
 check("codex_harness true: exit 0, .codex/config.toml holds both servers (control: written before the switch too)",
       code == 0 and t is not None and sorted(t.get("mcp_servers", {})) == ["toy-a", "toy-b"],
       "exit %r, servers %r\n%s" % (code, sorted((t or {}).get("mcp_servers", {})), out))
-check("codex_harness true: the .agents/skills link is made",
-      os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
+if CAN_SYMLINK:
+    check("codex_harness true: the .agents/skills link is made",
+          os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
 
 # 7. false (and absent, "yes", 1): no config.toml is created, the skills link and AGENTS.md's world stay.
 for label, value in (("false", False), ("absent", "absent"), ('"yes"', "yes"), ("1", 1)):
@@ -348,8 +353,9 @@ for label, value in (("false", False), ("absent", "absent"), ('"yes"', "yes"), (
     check("codex_harness %s: exit 0, no .codex/config.toml is created" % label,
           code == 0 and not os.path.exists(os.path.join(proj, ".codex", "config.toml")),
           "exit %r, .codex/config.toml exists %s\n%s" % (code, os.path.exists(os.path.join(proj, ".codex", "config.toml")), out))
-    check("codex_harness %s: the .agents/skills link is made all the same" % label,
-          os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
+    if CAN_SYMLINK:
+        check("codex_harness %s: the .agents/skills link is made all the same" % label,
+              os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
     check("codex_harness %s: the line says no MCP server is written for Codex" % label,
           any("codex_harness off" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 
@@ -388,8 +394,9 @@ check("true -> false, apply: the user's comments and text are kept as written",
       and "toy-a" not in text and "toy-b" not in text and "a.js" not in text, text)
 check("true -> false, apply: the file keeps mode 600 and no .bak is left holding what forge wrote",
       privmode.is_private(cfg_path) and not os.path.exists(cfg_path + ".bak"), privmode.desc(cfg_path))
-check("true -> false, apply: the .agents/skills link is still there",
-      os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
+if CAN_SYMLINK:
+    check("true -> false, apply: the .agents/skills link is still there",
+          os.path.islink(os.path.join(proj, ".agents", "skills", "s1")), "")
 before = open(cfg_path, "rb").read()
 code, out, proj = generate("mcp-switch", apply=True, prepare=prep)
 check("true -> false, a second apply leaves the bytes and says none of forge's is in it",
@@ -428,11 +435,12 @@ def planted(project):
     os.symlink(os.path.join("..", "tracked.toml"), os.path.join(project, ".codex", "config.toml"))
 
 
-code, out, proj = generate("mcp-link", prepare=planted)
-check("false, .codex/config.toml is a link: the target is untouched and the line says NOT changed",
-      read(os.path.join(proj, "tracked.toml")) == '[mcp_servers.toy-a]\ncommand = "node"\n'
-      and os.path.islink(os.path.join(proj, ".codex", "config.toml"))
-      and any("NOT changed" in l for l in mcp_line(out)), "exit %r, lines %r" % (code, mcp_line(out)))
+if CAN_SYMLINK:
+    code, out, proj = generate("mcp-link", prepare=planted)
+    check("false, .codex/config.toml is a link: the target is untouched and the line says NOT changed",
+          read(os.path.join(proj, "tracked.toml")) == '[mcp_servers.toy-a]\ncommand = "node"\n'
+          and os.path.islink(os.path.join(proj, ".codex", "config.toml"))
+          and any("NOT changed" in l for l in mcp_line(out)), "exit %r, lines %r" % (code, mcp_line(out)))
 
 # 9b. The text edit itself, on a file written the way a person writes one: bare and quoted keys, spaced
 # headers, a trailing comment, a comment above the table that follows a dropped one, a name that is not a
@@ -640,10 +648,11 @@ def linked_bak(project):
     os.symlink(os.path.join("..", "elsewhere.toml"), os.path.join(project, ".codex", "config.toml.bak"))
 
 
-code, out, proj = fresh(linked_bak)
-check("false, a .bak that is a link: the link and its target stay, the line says so",
-      os.path.islink(bak_of(proj)) and read(os.path.join(proj, "elsewhere.toml")) == '[mcp_servers.toy-a]\ncommand = "node"\n'
-      and any(".bak left alone" in l and "link" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
+if CAN_SYMLINK:
+    code, out, proj = fresh(linked_bak)
+    check("false, a .bak that is a link: the link and its target stay, the line says so",
+          os.path.islink(bak_of(proj)) and read(os.path.join(proj, "elsewhere.toml")) == '[mcp_servers.toy-a]\ncommand = "node"\n'
+          and any(".bak left alone" in l and "link" in l for l in mcp_line(out)), "lines %r" % (mcp_line(out),))
 
 # 12f. A config.toml that is a link: its target keeps the policy, and so does a .bak beside the link.
 
@@ -656,10 +665,13 @@ def linked_config(project):
     seed(os.path.join(project, ".codex", "config.toml.bak"), '[mcp_servers.toy-a]\ncommand = "node"\n')
 
 
-code, out, proj = fresh(linked_config)
-check("false, .codex/config.toml is a link: the target keeps its policy, the .bak stays, the line says NOT changed",
-      read(os.path.join(proj, "tracked.toml")) == PT and os.path.exists(bak_of(proj))
-      and any("NOT changed" in l for l in mcp_line(out)), "exit %r, lines %r" % (code, mcp_line(out)))
+if CAN_SYMLINK:
+    code, out, proj = fresh(linked_config)
+    check("false, .codex/config.toml is a link: the target keeps its policy, the .bak stays, the line says NOT changed",
+          read(os.path.join(proj, "tracked.toml")) == PT and os.path.exists(bak_of(proj))
+          and any("NOT changed" in l for l in mcp_line(out)), "exit %r, lines %r" % (code, mcp_line(out)))
+else:
+    print("NOT RUN, NOT ARMED: symlink cases in test_codex_harness (this system refuses symbolic links)")
 
 # 12g. A file that does not parse keeps its policy and its .bak.
 code, out, proj = fresh(with_config("[shell_environment_policy\nbroken", '[mcp_servers.toy-a]\ncommand = "node"\n'))
@@ -678,4 +690,6 @@ for f in failures:
     print("FAIL", f)
 print("%d check(s), %d failure(s)" % (n_cases[0], len(failures)))
 sandbox.cleanup(failed)
+if not CAN_SYMLINK and not failed:
+    sys.exit(77)  # the symlink cases printed their NOT RUN, NOT ARMED line above
 sys.exit(1 if failed else 0)

@@ -36,6 +36,8 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from forge import lib  # noqa: E402
+CAN_SYMLINK = lib.sysutil.can_symlink()
+UNARMED = []  # the sections a system that refuses symbolic links did not run (Windows without Developer Mode)
 # The settings every case runs on are the fixture's, never this machine's config/forge.json: a copy_engine
 # copy has none (red there before, M1: "! config/forge.json missing -- run bin/forge init" at the import
 # of forge.hooks).
@@ -449,25 +451,28 @@ del seen[:]  # both were loose before these runs; they are chmodded, not written
 # Red on 1e34c0f: "a linked hindsight config and a 644 .bak beside its target: .bak 644, link kept
 # True, dry-run '   config -> ~/.hindsight/coding-agent.json (already current)', apply '   config
 # -> ~/.hindsight/coding-agent.json (already current)'".
-elsewhere = os.path.join(TOY, "hindsight-real", "coding-agent.json")
-os.makedirs(os.path.dirname(elsewhere))
-os.rename(target, elsewhere)
-os.rename(target + ".bak", elsewhere + ".bak")
-os.symlink(elsewhere, target)
-privmode.chmod(elsewhere + ".bak", 0o644)
-before = read(elsewhere)
-run_ctx = run_ctx._replace(apply=False)
-dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-dry_bak = mode_of(elsewhere + ".bak")
-run_ctx = run_ctx._replace(apply=True)
-line = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-check(dry == "   would chmod 600 %s.bak (content current)" % sl(elsewhere) and dry_bak == 0o644
-      and line == "   config -> ~/.hindsight/coding-agent.json (content current, chmod 600 coding-agent.json.bak)"
-      and mode_of(elsewhere + ".bak") == 0o600 and mode_of(elsewhere) == 0o600
-      and os.path.islink(target) and read(elsewhere) == before,
-      "a linked hindsight config and a 644 .bak beside its target: .bak %o, link kept %s, dry-run %r, apply %r"
-      % (mode_of(elsewhere + ".bak"), os.path.islink(target), dry, line))
-del seen[:]
+if CAN_SYMLINK:
+    elsewhere = os.path.join(TOY, "hindsight-real", "coding-agent.json")
+    os.makedirs(os.path.dirname(elsewhere))
+    os.rename(target, elsewhere)
+    os.rename(target + ".bak", elsewhere + ".bak")
+    os.symlink(elsewhere, target)
+    privmode.chmod(elsewhere + ".bak", 0o644)
+    before = read(elsewhere)
+    run_ctx = run_ctx._replace(apply=False)
+    dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
+    dry_bak = mode_of(elsewhere + ".bak")
+    run_ctx = run_ctx._replace(apply=True)
+    line = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
+    check(dry == "   would chmod 600 %s.bak (content current)" % sl(elsewhere) and dry_bak == 0o644
+          and line == "   config -> ~/.hindsight/coding-agent.json (content current, chmod 600 coding-agent.json.bak)"
+          and mode_of(elsewhere + ".bak") == 0o600 and mode_of(elsewhere) == 0o600
+          and os.path.islink(target) and read(elsewhere) == before,
+          "a linked hindsight config and a 644 .bak beside its target: .bak %o, link kept %s, dry-run %r, apply %r"
+          % (mode_of(elsewhere + ".bak"), os.path.islink(target), dry, line))
+    del seen[:]
+else:
+    UNARMED.append('a linked hindsight config')
 memory.ROOT = real_root
 os.chmod, os.replace = real_chmod, real_replace
 
@@ -532,14 +537,17 @@ check(code == 0 and code2 == 0 and dry_bak == 0o644 and mode_of(CJ + ".bak") == 
       "a current 600 ~/.claude.json beside a 644 .bak: .bak %o, dry-run %r, apply %r, current dry %s, apply %s"
       % (mode_of(CJ + ".bak"), said(dry), said(out), current in dry.splitlines(), current in out.splitlines()))
 os.unlink(CJ + ".bak")
-victim = os.path.join(TOY, "cjbak-victim")
-seed(victim, "someone else's")
-privmode.chmod(victim, 0o644)
-os.symlink(victim, CJ + ".bak")
-code, out, _ = case("cjbak-link", {"a": {"project_path": d}})
-check(code == 0 and os.path.islink(CJ + ".bak") and mode_of(victim) == 0o644 and not said(out),
-      "a ~/.claude.json.bak that is a link: exit %r, link kept %s, its target %o, lines %r"
-      % (code, os.path.islink(CJ + ".bak"), mode_of(victim), said(out)))
+if CAN_SYMLINK:
+    victim = os.path.join(TOY, "cjbak-victim")
+    seed(victim, "someone else's")
+    privmode.chmod(victim, 0o644)
+    os.symlink(victim, CJ + ".bak")
+    code, out, _ = case("cjbak-link", {"a": {"project_path": d}})
+    check(code == 0 and os.path.islink(CJ + ".bak") and mode_of(victim) == 0o644 and not said(out),
+          "a ~/.claude.json.bak that is a link: exit %r, link kept %s, its target %o, lines %r"
+          % (code, os.path.islink(CJ + ".bak"), mode_of(victim), said(out)))
+else:
+    UNARMED.append('a ~/.claude.json.bak that is a link')
 # The file's own mode line, which nothing asserted before simplify-3 T3 folded its two
 # chmod-and-print blocks into one loop: a 644 ~/.claude.json is named exactly, "would " on a
 # dry-run only, and ends 600. A characterization: green on 1e34c0f and after. Control: with
@@ -547,7 +555,8 @@ check(code == 0 and os.path.islink(CJ + ".bak") and mode_of(victim) == 0o644 and
 # "a 644 ~/.claude.json: mode 600 after the dry-run, 600 after apply, dry-run ['chmod 600
 # ~/.claude.json (it carries resolved secrets)'], apply []" (the flipped dry-run had already
 # chmodded it).
-os.unlink(CJ + ".bak")
+if os.path.lexists(CJ + ".bak"):  # the linked .bak of the block above, absent where links are refused
+    os.unlink(CJ + ".bak")
 privmode.chmod(CJ, 0o644)
 said = lambda o: [l for l in o.splitlines() if "chmod" in l and ".claude.json" in l]  # noqa: E731
 run_ctx = run_ctx._replace(apply=False)
@@ -564,60 +573,69 @@ check(code == 0 and code2 == 0 and dry_mode == 0o644 and mode_of(CJ) == 0o600
 # 7. ... and only where git ignores it. Git never reads a .gitignore that is a symlink, wherever it
 # points (git 2.55: "warning: unable to access '.gitignore': Too many levels of symbolic links"),
 # so a line in its target proves nothing, and the target is never written through.
-for label, target in (("outside the project", os.path.join(TOY, "elsewhere.gitignore")), ("inside it", "sub/gitignore")):
-    reset_home()
-    name = "gi-link-" + label.split()[0]
-    d = os.path.join(TOY, name, "projects", "a")
-    repo(d)
-    real = target if os.path.isabs(target) else os.path.join(d, target)
-    seed(real, "")
-    os.symlink(target, os.path.join(d, ".gitignore"))
-    code, out, _ = case(name, {"a": {}})
-    toml = os.path.join(d, ".codex", "config.toml")
-    ignored = subprocess.run(["git", "-C", d, "check-ignore", "-q", ".codex/config.toml"], capture_output=True).returncode == 0
-    check(not os.path.lexists(toml) and "NOT written" in out,
-          "a .gitignore symlinked %s: .codex/config.toml %s (git ignores it: %s)"
-          % (label, "written" if os.path.lexists(toml) else "not written, but no 'NOT written' line", ignored))
-    check(read(real) == "", "the .gitignore symlinked %s was written through: %r" % (label, read(real)))
+if CAN_SYMLINK:
+    for label, target in (("outside the project", os.path.join(TOY, "elsewhere.gitignore")), ("inside it", "sub/gitignore")):
+        reset_home()
+        name = "gi-link-" + label.split()[0]
+        d = os.path.join(TOY, name, "projects", "a")
+        repo(d)
+        real = target if os.path.isabs(target) else os.path.join(d, target)
+        seed(real, "")
+        os.symlink(target, os.path.join(d, ".gitignore"))
+        code, out, _ = case(name, {"a": {}})
+        toml = os.path.join(d, ".codex", "config.toml")
+        ignored = subprocess.run(["git", "-C", d, "check-ignore", "-q", ".codex/config.toml"], capture_output=True).returncode == 0
+        check(not os.path.lexists(toml) and "NOT written" in out,
+              "a .gitignore symlinked %s: .codex/config.toml %s (git ignores it: %s)"
+              % (label, "written" if os.path.lexists(toml) else "not written, but no 'NOT written' line", ignored))
+        check(read(real) == "", "the .gitignore symlinked %s was written through: %r" % (label, read(real)))
+else:
+    UNARMED.append('a .gitignore that is a symlink')
 
 # 8. lib.write_text and symlinks, one policy: a path that is a link has its target replaced and
 # the link kept (scripts/tools/rotate_secret.py does the same); a .bak that is a link is never
 # copied, chmodded or written through -- its target is someone else's file.
 reset_home()
-real_f, link = os.path.join(HOME, "real.json"), os.path.join(HOME, "link.json")
-seed(real_f, "old")
-os.symlink("real.json", link)
-lib.write_text(link, "new", mode=0o600, backup=True)
-check(os.path.islink(link) and read(real_f) == "new" and mode_of(real_f) == 0o600,
-      "writing a symlinked path: link kept %s, target %r at %o" % (os.path.islink(link), read(real_f), mode_of(real_f)))
-victim, p = os.path.join(TOY, "victim"), os.path.join(HOME, "p.json")
-seed(victim, "someone else's")
-privmode.chmod(victim, 0o644)
-seed(p, "a")
-os.symlink(victim, p + ".bak")
-lib.write_text(p, "b", mode=0o600, backup=True)
-check(mode_of(victim) == 0o644 and read(victim) == "someone else's" and os.path.islink(p + ".bak"),
-      "a .bak symlinked to another file: that file %r at %o, link kept %s"
-      % (read(victim), mode_of(victim), os.path.islink(p + ".bak")))
+if CAN_SYMLINK:
+    real_f, link = os.path.join(HOME, "real.json"), os.path.join(HOME, "link.json")
+    seed(real_f, "old")
+    os.symlink("real.json", link)
+    lib.write_text(link, "new", mode=0o600, backup=True)
+    check(os.path.islink(link) and read(real_f) == "new" and mode_of(real_f) == 0o600,
+          "writing a symlinked path: link kept %s, target %r at %o" % (os.path.islink(link), read(real_f), mode_of(real_f)))
+    victim, p = os.path.join(TOY, "victim"), os.path.join(HOME, "p.json")
+    seed(victim, "someone else's")
+    privmode.chmod(victim, 0o644)
+    seed(p, "a")
+    os.symlink(victim, p + ".bak")
+    lib.write_text(p, "b", mode=0o600, backup=True)
+    check(mode_of(victim) == 0o644 and read(victim) == "someone else's" and os.path.islink(p + ".bak"),
+          "a .bak symlinked to another file: that file %r at %o, link kept %s"
+          % (read(victim), mode_of(victim), os.path.islink(p + ".bak")))
+else:
+    UNARMED.append('write_text through a symlink and a linked .bak')
 # That policy would let a planted link send a project's resolved secrets anywhere, a tracked
 # file included (a `.codex/` ignore line does not even match a .codex that is a link), so the
 # secret writer refuses a config.toml that does not resolve to <project>/.codex/config.toml.
-for label, rel, to in (("config.toml", os.path.join(".codex", "config.toml"), os.path.join("..", "tracked.toml")),
-                       (".codex", ".codex", "shared")):
-    reset_home()
-    name = "codex-link-" + label.strip(".").replace(".", "-")
-    d = os.path.join(TOY, name, "projects", "a")
-    repo(d)
-    seed(os.path.join(d, "tracked.toml"), "x = 1\n")
-    os.makedirs(os.path.join(d, "shared"))
-    os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
-    os.symlink(to, os.path.join(d, rel))
-    code, out, _ = case(name, {"a": {}})
-    check(read(os.path.join(d, "tracked.toml")) == "x = 1\n" and not os.listdir(os.path.join(d, "shared"))
-          and os.path.islink(os.path.join(d, rel)) and "NOT written" in out,
-          "a %s that is a symlink: tracked.toml %r, shared/ %r, link kept %s, output %r"
-          % (label, read(os.path.join(d, "tracked.toml")), os.listdir(os.path.join(d, "shared")),
-             os.path.islink(os.path.join(d, rel)), [l for l in out.splitlines() if "codex mcp" in l]))
+if CAN_SYMLINK:
+    for label, rel, to in (("config.toml", os.path.join(".codex", "config.toml"), os.path.join("..", "tracked.toml")),
+                           (".codex", ".codex", "shared")):
+        reset_home()
+        name = "codex-link-" + label.strip(".").replace(".", "-")
+        d = os.path.join(TOY, name, "projects", "a")
+        repo(d)
+        seed(os.path.join(d, "tracked.toml"), "x = 1\n")
+        os.makedirs(os.path.join(d, "shared"))
+        os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+        os.symlink(to, os.path.join(d, rel))
+        code, out, _ = case(name, {"a": {}})
+        check(read(os.path.join(d, "tracked.toml")) == "x = 1\n" and not os.listdir(os.path.join(d, "shared"))
+              and os.path.islink(os.path.join(d, rel)) and "NOT written" in out,
+              "a %s that is a symlink: tracked.toml %r, shared/ %r, link kept %s, output %r"
+              % (label, read(os.path.join(d, "tracked.toml")), os.listdir(os.path.join(d, "shared")),
+                 os.path.islink(os.path.join(d, rel)), [l for l in out.splitlines() if "codex mcp" in l]))
+else:
+    UNARMED.append('a config.toml or .codex that is a symlink')
 
 # 9. A .gitignore that cannot be read (not UTF-8, a directory) is that project's error, reported,
 # with nothing written under .codex/ or .agents/; it used to abort the run before the next project.
@@ -662,6 +680,9 @@ for label, env in (("null", None), ("a list", ["x"])):
 # repo-owned the mirror used to ask only after making the links: they were created un-ignored and
 # reported as a count with a SKIPPED suffix. Beside it, a plain .gitignore gets the line and links.
 for label, link in (("a symlinked .gitignore", True), ("a plain .gitignore", False)):
+    if not CAN_SYMLINK:  # the plain case links .agents/skills itself
+        UNARMED.append('the .agents/skills mirror (a link) with a plain or linked .gitignore')
+        continue
     reset_home()
     name = "mirror-gi-" + ("link" if link else "plain")
     d = os.path.join(TOY, name, "projects", "a")
@@ -1399,32 +1420,35 @@ for name in (".ssh/id_ed25519.pub", ".ssh/id_rsa.pub", ".ssh/known_hosts", ".ssh
 #   FAIL settings.local.json with secrets through symlinked settings.local.json (apply): exit 0, leak.txt '{..."env": {"K": "fake-secret"}...}', ...
 #   FAIL settings.local.json with secrets through symlinked .claude (dry-run): exit 0, ...
 #   FAIL settings.local.json with secrets through symlinked .claude (apply): exit 0, ... escape_dir ['settings.local.json'], ...
-for label, rel, to in (("settings.local.json", os.path.join(".claude", "settings.local.json"), os.path.join("..", "leak.txt")),
-                       (".claude", ".claude", os.path.join("..", "escape_dir"))):
-    reset_home()
-    name = "sl-link-" + label.strip(".").replace(".", "-")
-    d = os.path.join(TOY, name, "projects", "a")
-    leak = os.path.join(d, "leak.txt")
-    escape = os.path.join(TOY, name, "projects", "escape_dir")
-    seed(leak, "{}\n")
-    os.makedirs(escape)
-    os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
-    os.symlink(to, os.path.join(d, rel))
-    for apply in (False, True):
-        run_ctx = run_ctx._replace(apply=apply)
-        code, out, _ = case(name + ("-apply" if apply else "-dry"),
-                            {"a": {"project_path": d, "env": {"K": "${K}"}}}, secrets={"K": "fake-secret"})
-        run_ctx = run_ctx._replace(apply=True)
-        said = [l for l in out.splitlines() if "overrides ->" in l]
-        check(code == 1 and read(leak) == "{}\n" and not os.listdir(escape)
-              and os.path.islink(os.path.join(d, rel))
-              and len(said) == 1 and said[0].lstrip().startswith("! overrides ->")
-              and "NOT written: it resolves to" in said[0],
-              "settings.local.json with secrets through symlinked %s (%s): exit %r, leak.txt %r, "
-              "escape_dir %r, link kept %s, lines %r"
-              % (label, "apply" if apply else "dry-run", code, read(leak), os.listdir(escape),
-                 os.path.islink(os.path.join(d, rel)), said))
+if CAN_SYMLINK:
+    for label, rel, to in (("settings.local.json", os.path.join(".claude", "settings.local.json"), os.path.join("..", "leak.txt")),
+                           (".claude", ".claude", os.path.join("..", "escape_dir"))):
+        reset_home()
+        name = "sl-link-" + label.strip(".").replace(".", "-")
+        d = os.path.join(TOY, name, "projects", "a")
+        leak = os.path.join(d, "leak.txt")
+        escape = os.path.join(TOY, name, "projects", "escape_dir")
+        seed(leak, "{}\n")
+        os.makedirs(escape)
+        os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+        os.symlink(to, os.path.join(d, rel))
+        for apply in (False, True):
+            run_ctx = run_ctx._replace(apply=apply)
+            code, out, _ = case(name + ("-apply" if apply else "-dry"),
+                                {"a": {"project_path": d, "env": {"K": "${K}"}}}, secrets={"K": "fake-secret"})
+            run_ctx = run_ctx._replace(apply=True)
+            said = [l for l in out.splitlines() if "overrides ->" in l]
+            check(code == 1 and read(leak) == "{}\n" and not os.listdir(escape)
+                  and os.path.islink(os.path.join(d, rel))
+                  and len(said) == 1 and said[0].lstrip().startswith("! overrides ->")
+                  and "NOT written: it resolves to" in said[0],
+                  "settings.local.json with secrets through symlinked %s (%s): exit %r, leak.txt %r, "
+                  "escape_dir %r, link kept %s, lines %r"
+                  % (label, "apply" if apply else "dry-run", code, read(leak), os.listdir(escape),
+                     os.path.islink(os.path.join(d, rel)), said))
 
+else:
+    UNARMED.append('settings.local.json with secrets through a symlink')
 # Negative controls for case 30: (a) a normal settings.local.json with secrets is still written at
 # 0600; (b) a deliberately symlinked .claude with NO secrets (from_secrets == 0) is still written.
 os.umask(0o022)
@@ -1436,22 +1460,28 @@ check(code == 0 and os.path.isfile(slp) and not os.path.islink(slp) and mode_of(
       "normal settings.local.json with secret: exit %r, mode %s, env %r"
       % (code, mode_of(slp) and "%o" % mode_of(slp), json.loads(read(slp)).get("env") if os.path.exists(slp) else None))
 
-reset_home()
-d = os.path.join(TOY, "sl-link-nosecret", "projects", "a")
-shared = os.path.join(TOY, "sl-link-nosecret", "projects", "shared_claude")
-os.makedirs(shared)
-os.makedirs(d, exist_ok=True)
-os.symlink(os.path.join("..", "shared_claude"), os.path.join(d, ".claude"))
-code, out, _ = case("sl-link-nosecret", {"a": {"project_path": d, "env": {"PLAIN": "hello"}}})
-target_slp = os.path.join(shared, "settings.local.json")
-check(code == 0 and os.path.islink(os.path.join(d, ".claude")) and os.path.exists(target_slp)
-      and json.loads(read(target_slp)).get("env") == {"PLAIN": "hello"} and "NOT written" not in out,
-      "symlinked .claude with no secrets: exit %r, link kept %s, target exists %s, output %r"
-      % (code, os.path.islink(os.path.join(d, ".claude")), os.path.exists(target_slp),
-         [l for l in out.splitlines() if "overrides ->" in l]))
+if CAN_SYMLINK:
+    reset_home()
+    d = os.path.join(TOY, "sl-link-nosecret", "projects", "a")
+    shared = os.path.join(TOY, "sl-link-nosecret", "projects", "shared_claude")
+    os.makedirs(shared)
+    os.makedirs(d, exist_ok=True)
+    os.symlink(os.path.join("..", "shared_claude"), os.path.join(d, ".claude"))
+    code, out, _ = case("sl-link-nosecret", {"a": {"project_path": d, "env": {"PLAIN": "hello"}}})
+    target_slp = os.path.join(shared, "settings.local.json")
+    check(code == 0 and os.path.islink(os.path.join(d, ".claude")) and os.path.exists(target_slp)
+          and json.loads(read(target_slp)).get("env") == {"PLAIN": "hello"} and "NOT written" not in out,
+          "symlinked .claude with no secrets: exit %r, link kept %s, target exists %s, output %r"
+          % (code, os.path.islink(os.path.join(d, ".claude")), os.path.exists(target_slp),
+             [l for l in out.splitlines() if "overrides ->" in l]))
+else:
+    UNARMED.append('a symlinked .claude with no secrets')
 
 for msg in failures:
     print("FAIL", msg)
 print("%d failure(s) over %d checks" % (len(failures), n_cases))
 sandbox.cleanup(failures)  # a failing run keeps its toy world and prints `kept:` with its path
+if UNARMED and not failures:
+    print("NOT RUN, NOT ARMED: %d section(s) need symbolic links, which this system refuses: %s" % (len(UNARMED), "; ".join(UNARMED)))
+    sys.exit(77)
 sys.exit(1 if failures else 0)
