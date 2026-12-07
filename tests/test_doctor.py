@@ -1299,7 +1299,7 @@ def project_cases(tmp):
     want("a healthy project's rows", levels, {"project": "PASS", "generated": "PASS", "skill names": "PASS",
                                               "project roots": "PASS", "instruction files": "PASS", "agents md": "PASS",
                                               "command guard": "PASS", "worktree guard": "PASS", "ponytail": "PASS",
-                                              "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP",
+                                              "profiles": "SKIP", "framework ignore": "SKIP", "framework fields": "SKIP", "framework tags": "SKIP",
                                               "powershell deny": "PASS" if sys.platform == "win32" else "SKIP", "memory": levels.get("memory", "(none)")})  # profiles and the framework rows: SKIP, a project with none of either
     want("a healthy project's memory row", "memory" in rows, True)
     want("a healthy project has no hindsight row", "hindsight" in rows, False)

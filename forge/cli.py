@@ -1242,6 +1242,12 @@ def framework_fields_row(only=None):
     return framework.fields_row(only)
 
 
+def framework_tags_row(only=None):
+    """The `framework tags` row: forge/framework.py tags_row."""
+    from forge import framework
+    return framework.tags_row(only)
+
+
 def local_plugins_row():
     """The `local plugins` row: every folder of config/forge.json `local_plugins` is registered in the machine's marketplace
     registry at its path (forge/marketplace.py); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
@@ -1332,6 +1338,8 @@ CHECKS = [
     ("framework ignore", framework_ignore_row, ""),
     # Its detail names the unset fields, so the row's fix is empty.
     ("framework fields", framework_fields_row, ""),
+    # Its failures name the file to edit, so the row's fix is empty.
+    ("framework tags", framework_tags_row, ""),
     # Its failures carry their own cause (project/profile: why), so the row's fix is empty.
     ("profiles", profiles.doctor_row, ""),
     # config/forge.json's `doctor_extra` rows, each with the fix it names; the row's own fix is empty.
@@ -1413,6 +1421,7 @@ def project_checks(name, prof, why):
         ("profiles", lambda: profiles.doctor_row(name), fix["profiles"]),
         ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
+        ("framework tags", lambda: framework_tags_row(name), fix["framework tags"]),
         ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
         ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
          "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
