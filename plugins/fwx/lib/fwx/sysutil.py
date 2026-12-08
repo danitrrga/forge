@@ -137,6 +137,29 @@ def pid_alive(pid):
     return not _zombie(pid)
 
 
+def process_started(pid):
+    """When a live process started (seconds since the epoch, to the second), or None when it cannot be read."""
+    if WINDOWS:
+        k32 = _kernel32()
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            k32.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+            if not k32.GetProcessTimes(h, *[ctypes.byref(t) for t in times]):
+                return None
+            return ((times[0].dwHighDateTime << 32 | times[0].dwLowDateTime) - 116444736000000000) / 1e7
+        finally:
+            k32.CloseHandle(h)
+    r = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    m = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", r.stdout.strip())  # [[dd-]hh:]mm:ss
+    if not m:
+        return None
+    d, h, mi, sec = (int(x or 0) for x in m.groups())
+    return time.time() - (((d * 24 + h) * 60 + mi) * 60 + sec)
+
+
 def _zombie(pid):
     try:
         with open("/proc/%d/stat" % pid, "rb") as f:

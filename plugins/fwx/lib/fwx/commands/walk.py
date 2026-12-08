@@ -239,6 +239,12 @@ def _probe(run, app, limit):
     _ab(run, probe, ["close"])
 
 
+def _ours(pid, pid_file):
+    """Whether the process started no later than its pid file was written (the daemon writes it): a reused pid starts after."""
+    started = sysutil.process_started(pid)
+    return started is not None and started <= os.path.getmtime(pid_file) + 2
+
+
 def _stop_run(run_dir):
     """Everything `stop` does for one run; the down.json it wrote."""
     run = _read(os.path.join(run_dir, "run.json"))
@@ -255,6 +261,8 @@ def _stop_run(run_dir):
                 pid = int(f.read().strip())
         except (OSError, ValueError):
             pid = None
+        if pid and sysutil.pid_alive(pid) and not _ours(pid, os.path.join(sock, name + ".pid")):
+            pid = None  # the pid was reused: a process that started after its pid file was written is not this run's daemon
         if pid and sysutil.pid_alive(pid):
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -396,7 +404,9 @@ FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 
 
 def _origin(url):
-    """(host, port) of an http(s) url, or None."""
+    """(host, port) of an http(s) url, or None. A backslash is refused: urlsplit keeps it in the authority, a browser reads it as /."""
+    if "\\" in url:
+        return None
     try:
         parts = urlsplit(url if "://" in url else "http://" + url)
         return (parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme)) if parts.scheme in ("http", "https") else None
@@ -438,9 +448,10 @@ def _vet(run, session, args):
         raise Usage("diff %s is refused: it reaches urls and paths the walk did not check" % (sub[0] if sub else ""))
     if verb == "wait" and "--download" in rest:
         raise Usage("wait --download is refused: its path would be the caller's")
-    if verb in ("open", "pushstate") or (verb in ("vitals", "a11y") and sub and not sub[0].startswith("-")) or (verb == "tab" and sub == ["new"] and rest[1:2]):
-        url = rest[1] if verb == "tab" else (sub[0] if sub else "")
-        if not _same_app(run, url) and not (verb == "pushstate" and url.startswith("/") and not url.startswith("//")):
+    plain = [a for a in rest if not a.startswith("-")]
+    urls = {"open": rest[:1] or [""], "pushstate": rest[:1] or [""], "tab": rest[1:2] if sub == ["new"] else [], "vitals": plain, "a11y": plain}
+    for url in urls.get(verb, []):
+        if not _same_app(run, url) and not (verb == "pushstate" and url.startswith("/") and not url.startswith("//") and "\\" not in url):
             raise Usage("%s %s is refused: the walk tests the app at %s only" % (verb, url, run["url"]))
     if verb == "tab" and sub and not (sub[0] in ("list", "close", "new") or re.fullmatch(r"t?\d+", sub[0])):
         raise Usage("tab %s is not a tab command of %s" % (sub[0], VERSION))
