@@ -1270,6 +1270,25 @@ def commit_long_cases():
     got = [any("--pathspec-from-file=-" in l for l in lines if " %s " % c in l) for c in ("add", "commit")]
     want("long list: add and commit read the paths from stdin", got, [True, True])
     want("long list: no git command line holds the paths", [len(l) for l in lines if len(l) > 2000], [])
+    # Non-ASCII paths: git reads the stdin pathspec as UTF-8 and writes paths as UTF-8, whatever the locale's code page
+    # (cp1252 on Windows); one name is outside cp1252, and the UTF-8 of U+015D holds 0x9D, a byte cp1252 cannot decode.
+    # forge runs here without the sandbox's PYTHONUTF8=1, as a user's shell runs it. Only a code page that is not UTF-8
+    # shows the fault, so it is red on Windows and passes either way on a UTF-8 Linux. Red before the change, on
+    # Windows: "non-ASCII named paths = exit = (1, '... publish.py", line 249, in nul_list ... AttributeError: 'NoneType'
+    # object has no attribute 'split''), want (0, '')" (cp1252 could not decode git's output) and "non-ASCII named paths:
+    # in the data commit = [the 1000 notes of the commit before], want [...]"; with git read and written as UTF-8 but the
+    # note printed in cp1252: "UnicodeEncodeError: 'charmap' codec can't encode character 'ŝ'", after the commit.
+    uni = ["notes/ñ.md", "notes/日本.md", "notes/ŝ.md"]
+    for n in uni:
+        write(root, n, "x\n")
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "-m", "non-ascii"] + uni, cwd=root,
+                       env={k: v for k, v in ENV.items() if k != "PYTHONUTF8"}, capture_output=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    want("non-ASCII named paths = exit", (r.returncode, r.stderr.decode("utf-8", "replace")[-200:] if r.returncode else ""), (0, ""))
+    r = subprocess.run(["git", "--git-dir", os.path.join(root, ".forge-data.git"), "--work-tree", root, "-c", "core.quotePath=false",
+                        "show", "-z", "--name-only", "--format=", "HEAD"], cwd=root, env=ENV, capture_output=True, timeout=60)
+    want("non-ASCII named paths: in the data commit", sorted(n for n in r.stdout.decode("utf-8", "replace").split("\0") if n),
+         sorted(uni))
 
 
 # --- 5c. forge commit and the layout of `.fwx/`

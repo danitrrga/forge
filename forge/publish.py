@@ -406,12 +406,15 @@ def history(data, literal=True):
 
 
 def run(argv, stdin=None):
-    return subprocess.run(argv, cwd=lib.ROOT, input=stdin, capture_output=True, text=True)
+    # UTF-8 both ways, never the locale's code page (cp1252 on Windows): git writes paths and reads a pathspec file as UTF-8.
+    # surrogateescape keeps a path that is not UTF-8 (Linux allows any bytes) the same str that os.path gets.
+    return subprocess.run(argv, cwd=lib.ROOT, input=stdin, capture_output=True, encoding="utf-8", errors="surrogateescape")
 
 
 def pathspec_stdin(paths):
     """(the argv tail, the stdin) that hand `paths` to git through --pathspec-from-file, NUL-separated, never on the command
-    line: Windows' limit is 32,767 characters and a list of 27,390 paths ended in WinError 206 (DTC-175)."""
+    line: Windows' limit is 32,767 characters and a list of 27,390 paths ended in WinError 206 (DTC-175).
+    --pathspec-from-file needs git 2.25 or newer."""
     return ["--pathspec-from-file=-", "--pathspec-file-nul"], "".join(p + "\0" for p in paths)
 
 
@@ -503,6 +506,9 @@ def commit_side(name, data, paths, msg):
 
 
 def cmd_commit(a):
+    # A path the output's code page cannot spell (cp1252 into a pipe on Windows) is escaped, not a crash after the commit.
+    for stream in (sys.stdout, sys.stderr):
+        getattr(stream, "reconfigure", lambda **k: None)(errors="backslashreplace")
     if not a.paths and not a.all:
         print("forge commit: name the paths to commit, or pass --all for every change", file=sys.stderr)
         return 2
