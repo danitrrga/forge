@@ -519,7 +519,7 @@ with World() as w:
         refused("%s --json an other port" % verb, verb, "--json", other)
     # r2c-3: a scheme-less target is an url too; the value of a flag is not. Red at b9cb2f8: each form below ran (exit 0, 1 new call), and
     # `a11y --selector a.btn` was refused
-    for host in ("127.0.0.1:%d" % (w.port + 1), "127.0.0.1:%d/v" % (w.port + 1), "localhost:%d" % (w.port + 1), "[::1]:%d" % (w.port + 1), "10.0.0.5",
+    for host in ("127.0.0.1:%d" % (w.port + 1), "127.0.0.1:%d/v" % (w.port + 1), "localhost:%d" % (w.port + 1), "[::1]:%d" % (w.port + 1), "192.0.2.5",
                  "intranet", "HTTP:/x", "http:/127.0.0.1:%d/" % (w.port + 1), "http:127.0.0.1:%d" % (w.port + 1)):
         refused("vitals %s" % host, "vitals", host)
         refused("a11y --json %s" % host, "a11y", "--json", host)
