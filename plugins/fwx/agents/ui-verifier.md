@@ -28,7 +28,7 @@ Your browser is `fwx walk browser --run <run_dir> <session> <verb> [args]`: your
 
 For each finding, repeat its steps exactly, at the width and theme its `Screen` and `steps` name (else the walk's own, 1309x818, light); capture and Read the result. A change the finding says was lost or kept counts only after `reload`, not after a message on screen. Then one verdict:
 
-- `CONFIRMED`: you saw it too (a `bug`, `console`, `layout` or other `observed` finding). Score the severity a user would feel (`blocker`, `major`, `minor`, `cosmetic`), whatever the walker gave.
+- `CONFIRMED`: you saw it too (a `bug`, `console`, `layout` or other `observed` finding). Score the severity a user would feel (`high`: it blocks the task or loses data; `medium`; `low`: cosmetic), whatever the walker gave.
 - `PLAUSIBLE`: a `judgement` you see as the walker describes, with nothing approved saying otherwise.
 - `CONTRADICTED`: a `judgement` whose implied fix would undo the approved demo or a line of `## Decisions`, found as the `reference` of the finding's screen in the tramo's object (quote the line in `evidence`). It is not fixed; the owner sees it. A finding you followed exactly and could not reproduce, however often the walker saw it, is not contradicted: it is `UNVERIFIED`.
 - `UNVERIFIED`: you could not settle it: it did not happen when you followed the steps (say what you saw instead, and repeat it as often as the walker did, since once is not disproof of "seen 1 of 6"), or the automation failed and you could not tell. It is kept in the file with its reason and never turned into a fix.
