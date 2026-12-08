@@ -25,7 +25,7 @@ You walk one tramo (one to four screens used together) of a local app seeded wit
 A finding:
 
 ```
-### F<n> · <type> · <blocker|major|minor|cosmetic>
+### F<n> · <type> · <high|medium|low>
 - Screen: <url> (width <px>, <light|dark>)
 - Kind: observed | judgement
 - Expected: <what a user, or the reference, says should be there>
@@ -34,9 +34,9 @@ A finding:
 - Evidence: <capture paths under shots/; for drift, the reference and the capture; the failing request or error text for console, errors and network>
 ```
 
-`type` is one of `bug`, `broken-expectation`, `unclear`, `inconsistency`, `hierarchy`, `layout`, `motion`, `drift`, `console`. Severity is what a user feels: `blocker` cannot finish the task, `major` finishes with difficulty or a wrong result, `minor` is noticed but does not slow the task, `cosmetic` is only how it looks. No pixel values in a finding, `drift` included: say what you see. No findings is a valid walk.
+`type` is one of `bug`, `broken-expectation`, `unclear`, `inconsistency`, `hierarchy`, `layout`, `motion`, `drift`, `console`. Severity is what a user feels: `high` cannot finish the task or loses data, `medium` finishes with difficulty or a wrong result, `low` is noticed but does not slow the task, or is only how it looks. No pixel values in a finding, `drift` included: say what you see. No findings is a valid walk.
 
-End the file with "Covered" (each screen and state, width, theme), "Not covered" (what you did not reach, and why), "Tooling" and "Outside". Your reply is three lines: the count by severity with each number before its word (`1 blocker, 0 major, 2 minor`), the findings file path, and the finding a user would hit first.
+End the file with "Covered" (each screen and state, width, theme), "Not covered" (what you did not reach, and why), "Tooling" and "Outside". Your reply is three lines: the count by severity with each number before its word (`1 high, 0 medium, 2 low`), the findings file path, and the finding a user would hit first.
 
 ## Axis `breaker`
 

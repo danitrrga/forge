@@ -160,11 +160,17 @@ def process_started(pid):
         return boot + ticks / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, AttributeError):
         pass
-    ps = find_program("ps")  # macOS has no /proc
-    if not ps:
+    return _ps_started(pid)
+
+
+def _ps_started(pid):
+    """The start of a process from `ps` (macOS has no /proc), or None when ps cannot run or says nothing."""
+    ps = find_program("ps")
+    try:
+        r = subprocess.run([ps, "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace") if ps else None
+    except OSError:
         return None
-    r = subprocess.run([ps, "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    m = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", r.stdout.strip())  # [[dd-]hh:]mm:ss
+    m = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", r.stdout.strip()) if r else None  # [[dd-]hh:]mm:ss
     if not m:
         return None
     d, h, mi, sec = (int(x or 0) for x in m.groups())

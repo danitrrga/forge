@@ -606,6 +606,8 @@ s.ok("no verified file: exit %d, want 1" % r.returncode, r.returncode == 1, out(
 #   FAIL: converge takes the verifier's severity 'major': exit 1 (fwx walk: fix.json would not pass finding_problems: finding 1: severity 'major' is not one of low, medium, high)
 AGENTS = os.path.join(ROOT, "agents")
 prescribed = re.findall(r"`(\w+)`", re.search(r"Score the severity[^(]*\(([^)]*)\)", open(os.path.join(AGENTS, "ui-verifier.md"), encoding="utf-8").read()).group(1))
+walker = re.search(r"### F<n> · <type> · <([\w|]+)>", open(os.path.join(AGENTS, "ui-walker.md"), encoding="utf-8").read()).group(1).split("|")
+s.eq("ui-walker.md writes the verifier's severities", walker, prescribed)  # red before: ['blocker', 'major', 'minor', 'cosmetic'] != ['high', 'medium', 'low']
 s.ok("ui-verifier.md names its severities", len(prescribed) >= 3, str(prescribed))
 for sev in prescribed:
     d, r = converge({"verified-a.json": [row("T1-1", "CONFIRMED", severity=sev)]})

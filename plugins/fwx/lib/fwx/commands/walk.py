@@ -230,9 +230,10 @@ def _probe(run, app, limit):
 
 
 def _ours(pid, pid_file):
-    """Whether the process started no later than its pid file was written (the daemon writes it): a reused pid starts after."""
+    """Whether the process started no later than its pid file was written (the daemon writes it): a reused pid starts after. None when
+    its start cannot be read."""
     started = sysutil.process_started(pid)
-    return started is not None and started <= os.path.getmtime(pid_file) + 2
+    return None if started is None else started <= os.path.getmtime(pid_file) + 2
 
 
 def _stop_run(run_dir):
@@ -251,15 +252,18 @@ def _stop_run(run_dir):
                 pid = int(f.read().strip())
         except (OSError, ValueError):
             pid = None
-        if pid and sysutil.pid_alive(pid) and not _ours(pid, os.path.join(sock, name + ".pid")):
-            pid = None  # the pid was reused: a process that started after its pid file was written is not this run's daemon
-        if pid and sysutil.pid_alive(pid):
+        mine = _ours(pid, os.path.join(sock, name + ".pid")) if pid and sysutil.pid_alive(pid) else False
+        if mine is None:
+            sys.stderr.write("fwx walk: could not verify the pid %d of the session %s, so it was not ended\n" % (pid, name))
+            left.append(name)
+            continue
+        if mine:
             try:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
             _wait(lambda: not sysutil.pid_alive(pid), 5)
-        (left if pid and sysutil.pid_alive(pid) else closed).append(name)
+        (left if mine and sysutil.pid_alive(pid) else closed).append(name)
     _rm(sock)
     _rm(os.path.join(run_dir, "profiles"))
     _rm(os.path.join(run_dir, "login.json"))
@@ -391,7 +395,7 @@ def _vet(run, session, args):
         raise Usage("%s %s is refused: only %s of it is walked" % (verb, (sub or [""])[0], ", ".join(SUBVERBS[verb])))
     if verb == "wait" and "--download" in rest:
         raise Usage("wait --download is refused: its path would be the caller's")
-    plain = [a for a in rest if not a.startswith("-")]
+    plain = [a for a in rest if not a.startswith("-") and (re.search(r"://|\\|[\w-]\.[A-Za-z]{2,}(:\d+)?(/|\Z)", a) or a.startswith("//"))]  # looks like an url, not a flag's value
     urls = {"open": rest[:1] or [""], "pushstate": rest[:1] or [""], "tab": rest[1:2] if sub == ["new"] else [], "vitals": plain, "a11y": plain}
     for url in urls.get(verb, []):
         if not _same_app(run, url) and not (verb == "pushstate" and url.startswith("/") and not url.startswith("//") and "\\" not in url):
