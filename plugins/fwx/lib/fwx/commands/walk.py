@@ -11,6 +11,10 @@ socket folder, `<run>/profiles` and `<run>/login.json`, runs `down`, waits for t
 {sessions_closed, sessions_left, app_answers}; exit 1 when a session is left or the app still answers. `stop --dir D` does that for
 each run under D/ui-walk/ with a run.json and no down.json.
 
+`browser [--run R] SESSION VERB...` is the walkers' one way to the driver: it pins the session (`<run>-SESSION`), socket folder, profile and
+cwd, opens a session on its first call (profile, login cookies, the app's url, viewport 1309x818, `<run>/sessions/SESSION.json`), lets
+through what the allow-list below names, and chooses the path of every capture. Exit 2 and nothing run for a refusal or no live run.
+
 Every call of the driver runs with AGENT_BROWSER_SOCKET_DIR (a short folder of the system temp dir, so a Unix socket path stays under
 108 bytes, and apart from ~/.agent-browser, which Orca uses), AGENT_BROWSER_SESSION, cwd `<run>`, and none of the caller's AGENT_BROWSER_*
 variables. A second `start` of a part and round reuses its folder: fix.json, contradicted.json, shots/ and downloads/ stay; verified-*,
@@ -34,7 +38,8 @@ from fwx import config, sysutil
 
 VERSION = "agent-browser 0.43.0"  # the version Orca bundles; any other is a NOT RUN
 LOCAL = ("127.0.0.1", "localhost", "::1")
-USAGE = "usage: fwx walk start --dir D --part N --round K [--repo P] | fwx walk stop (--run R | --dir D)\n"
+USAGE = ("usage: fwx walk start --dir D --part N --round K [--repo P] | fwx walk stop (--run R | --dir D)\n"
+         "       fwx walk browser --run R SESSION VERB [ARGS...]\n")
 MOVED = re.compile(r"(verified-.*\.json|rechecked-.*\.json|findings-.*\.md)\Z")
 DROPPED = ("run.json", "down.json", "login.json", "sessions", "profiles")
 NO_CHROME = ("Failed to launch Chrome", "Auto-launch failed")
@@ -198,6 +203,16 @@ def _login_cookies(run_dir, declared):
     return cookies
 
 
+def _set_cookies(run, session, cookies):
+    for c in cookies:
+        args = ["cookies", "set", c["name"], c["value"], "--url", run["url"]]
+        if isinstance(c.get("expires"), (int, float)) and c["expires"] > 0:  # a storage state writes -1 for a session cookie
+            args += ["--expires", str(int(c["expires"]))]
+        rc, out, err = _ab(run, session, args)
+        if rc != 0:
+            raise Failed("cookie %s was refused: %s" % (c["name"], err or out))
+
+
 def _probe(run, app, limit):
     """One session that opens, logs in with the cookies of login.json, sees the ready text and closes. `--domain` and `--path` are
     refused by agent-browser on 127.0.0.1 (`Invalid cookie fields`), so every cookie is set for the app's url."""
@@ -208,13 +223,7 @@ def _probe(run, app, limit):
         if any(m in out + err for m in NO_CHROME):
             raise NotRun("agent-browser found no Chrome: install Google Chrome or Chromium, or run %s install (Chrome for Testing)" % run["binary"])
         raise Failed("the probe session did not open: %s" % (err or out))
-    for c in cookies:
-        args = ["cookies", "set", c["name"], c["value"], "--url", run["url"]]
-        if isinstance(c.get("expires"), (int, float)) and c["expires"] > 0:  # a storage state writes -1 for a session cookie
-            args += ["--expires", str(int(c["expires"]))]
-        rc, out, err = _ab(run, probe, args)
-        if rc != 0:
-            raise Failed("cookie %s was refused: %s" % (c["name"], err or out))
+    _set_cookies(run, probe, cookies)
     rc, out, err = _ab(run, probe, ["open", run["url"]])
     if rc != 0:
         raise Failed("the probe could not open %s: %s" % (run["url"], err or out))
@@ -328,13 +337,195 @@ def _stop(argv):
     return 1 if bad else 0
 
 
+# ---- browser: the allow-list of agent-browser 0.43.0 -------------------------------------------------------------------------------
+# Every verb of `agent-browser --help` at that version: allowed (None) or refused with its reason. A verb the help does not list is refused.
+BROWSER_VERBS = {
+    **dict.fromkeys(("click", "dblclick", "type", "fill", "press", "keyboard", "hover", "focus", "check", "uncheck", "select", "drag", "scroll",
+                     "scrollintoview", "wait", "snapshot", "eval", "back", "forward", "reload", "get", "is", "find", "mouse", "storage",
+                     "console", "errors", "highlight", "set", "network", "tab", "diff", "open", "pushstate", "vitals", "a11y", "upload",
+                     "download", "screenshot", "pdf")),
+    "cookies": "the login is set by the wrapper alone",
+    "state": "the login is set by the wrapper alone",
+    "close": "stop owns the daemons",
+    "connect": "it would leave the run's browser for another one",
+    "session": "stop owns the daemons",
+    "install": "an install belongs to the toolchain, not to a walk",
+    "doctor": "it cleans daemon files, and Orca shares ~/.agent-browser",
+    "record": "recordings are not built",
+    "clipboard": "not_built: in a headless Chrome on the owner's desktop the clipboard may be his system one, unproven, so a read could take what he copied",
+    "read": "it fetches a url the walk did not check",
+    "batch": "its quoted commands would skip these checks",
+    "trace": "it writes a file wherever the path says; not built",
+    "profiler": "it writes a file wherever the path says; not built",
+    "inspect": "it opens DevTools outside the run's browser",
+    "stream": "it opens a port outside the run",
+    "webmcp": "not built",
+    "flow": "it saves into the user's agent-browser folder",
+    "react": "not built",
+    "removeinitscript": "not built",
+    "auth": "the login is set by the wrapper alone",
+    "plugin": "a plugin runs code of its own",
+    "confirm": "not built",
+    "deny": "not built",
+    "mcp": "not built",
+    "chat": "it sends the page to a model",
+    "dashboard": "it opens a server outside the run",
+    "upgrade": "an upgrade belongs to the toolchain",
+    "profiles": "it lists the owner's Chrome profiles",
+    "skills": "not built",
+}
+BROWSER_FLAGS = {  # each would leave the run's daemon, profile or browser, or write where it likes
+    "--session": "the session is the wrapper's", "--profile": "the profile is the wrapper's", "--headed": "a walk is headless",
+    "--cdp": "it would leave the run's browser", "--executable-path": "it would leave the run's browser", "--extension": "it would load code of its own",
+    "--state": "the login is set by the wrapper alone", "--proxy": "it would route the app's traffic elsewhere", "--config": "it would read a config of its own",
+    "--namespace": "the socket folder is the wrapper's", "--restore": "state is not restored", "--restore-save": "state is not restored",
+    "--session-name": "the session is the wrapper's", "--auto-connect": "it would leave the run's browser", "--provider": "it would leave the machine",
+    "-p": "it would leave the machine", "--engine": "it would leave the run's browser", "--init-script": "it would run code of its own",
+    "--args": "it would change how the browser launches", "--download-path": "downloads go to <run>/downloads", "--screenshot-dir": "captures go to <run>/shots",
+    "--headers": "the app is walked as a user", "--cdp-headers": "it would leave the run's browser", "--action-policy": "it would read a policy of its own",
+    "--enable": "not built", "--ca-cert": "it would change what the browser trusts", "--allow-file-access": "it would read local files",
+}
+CAPTURE = {"screenshot": ("png", ("--full", "--annotate", "--json")), "pdf": ("pdf", ("--json",))}
+SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+
+
+def _origin(url):
+    """(host, port) of an http(s) url, or None."""
+    try:
+        parts = urlsplit(url if "://" in url else "http://" + url)
+        return (parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme)) if parts.scheme in ("http", "https") else None
+    except ValueError:
+        return None
+
+
+def _same_app(run, url):
+    return _origin(url) is not None and _origin(url) == _origin(run["url"])
+
+
+def _next_name(folder, prefix):
+    """`prefix-k` with k the next free number among the files of folder, whatever their extension."""
+    taken = [int(m.group(1)) for n in (os.listdir(folder) if os.path.isdir(folder) else []) for m in [re.match(re.escape(prefix) + r"-(\d+)(\.|\Z)", n)] if m]
+    return "%s-%d" % (prefix, max(taken, default=0) + 1)
+
+
+def _vet(run, session, args):
+    """(argv for the driver, the capture path or None) or Usage with the reason of the refusal."""
+    for a in args:
+        flag = a.split("=", 1)[0]
+        if flag in BROWSER_FLAGS:
+            raise Usage("%s is refused: %s" % (flag, BROWSER_FLAGS[flag]))
+    verb, rest = args[0], args[1:]
+    if verb.startswith("-"):
+        raise Usage("the verb comes first, before any flag")
+    if verb not in BROWSER_VERBS:
+        raise Usage("%s is not a verb of %s" % (verb, VERSION))
+    if BROWSER_VERBS[verb]:
+        raise Usage("%s is refused: %s" % (verb, BROWSER_VERBS[verb]))
+    sub, run_dir = rest[:1], run["run_dir"]
+    if verb == "get" and sub == ["cdp-url"]:
+        raise Usage("get cdp-url is refused: it hands out the debugging endpoint of the run's browser")
+    if verb == "set" and sub not in (["viewport"], ["device"], ["media"], ["offline"], ["geo"]):
+        raise Usage("set %s is refused: only viewport, device, media, offline and geo are walked" % (sub[0] if sub else ""))
+    if verb == "network" and sub not in (["route"], ["unroute"], ["requests"]):
+        raise Usage("network %s is refused: a har file would land wherever its path says" % (sub[0] if sub else ""))
+    if verb == "diff" and sub != ["snapshot"]:
+        raise Usage("diff %s is refused: it reaches urls and paths the walk did not check" % (sub[0] if sub else ""))
+    if verb == "wait" and "--download" in rest:
+        raise Usage("wait --download is refused: its path would be the caller's")
+    if verb in ("open", "pushstate") or (verb in ("vitals", "a11y") and sub and not sub[0].startswith("-")) or (verb == "tab" and sub == ["new"] and rest[1:2]):
+        url = rest[1] if verb == "tab" else (sub[0] if sub else "")
+        if not _same_app(run, url) and not (verb == "pushstate" and url.startswith("/") and not url.startswith("//")):
+            raise Usage("%s %s is refused: the walk tests the app at %s only" % (verb, url, run["url"]))
+    if verb == "tab" and sub and not (sub[0] in ("list", "close", "new") or re.fullmatch(r"t?\d+", sub[0])):
+        raise Usage("tab %s is not a tab command of %s" % (sub[0], VERSION))
+    if verb == "upload":
+        files = [a for a in rest[1:] if not a.startswith("-")]
+        for f in files:
+            full = os.path.realpath(os.path.join(run_dir, f))
+            if f.startswith("~") or os.path.commonpath([full, run_dir]) != run_dir:
+                raise Usage("upload %s is refused: only a file under %s may be sent to the app" % (f, run_dir))
+        if not files:
+            raise Usage("upload needs a selector and a file under %s" % run_dir)
+    if verb == "download":
+        if len(rest) not in (1, 2) or (len(rest) == 2 and not FILE_NAME.match(rest[1])):
+            raise Usage("download SELECTOR [NAME]: the file lands in %s, NAME is a bare file name" % os.path.join(run_dir, "downloads"))
+        folder = os.path.join(run_dir, "downloads")
+        os.makedirs(folder, exist_ok=True)
+        return [verb, rest[0], os.path.join(folder, rest[1] if len(rest) == 2 else _next_name(folder, session) + ".download")], None
+    if verb in CAPTURE:
+        ext, flags = CAPTURE[verb]
+        extra = [a for a in rest if a not in flags]
+        if extra:
+            raise Usage("%s takes only %s: the path is chosen by the wrapper (%s), got %r" % (verb, ", ".join(flags), os.path.join(run_dir, "shots"), extra[0]))
+        folder = os.path.join(run_dir, "shots")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "%s.%s" % (_next_name(folder, session), ext))
+        return [verb, path] + rest, path
+    return args, None
+
+
+def _begin(run, name, full):
+    """The first call of a session: its profile, the login cookies, the app's url, the viewport, and sessions/NAME.json."""
+    profile = os.path.join(run["run_dir"], "profiles", name)
+    rc, out, err = _ab(run, full, ["--profile", profile, "open", "about:blank"])
+    if rc != 0:
+        raise Failed("the session %s did not open: %s" % (name, err or out))
+    _set_cookies(run, full, _login_cookies(run["run_dir"], False))
+    for args in (["open", run["url"]], ["set", "viewport", "1309", "818"]):
+        rc, out, err = _ab(run, full, args)
+        if rc != 0:
+            raise Failed("%s failed for the session %s: %s" % (" ".join(args[:2]), name, err or out))
+    os.makedirs(os.path.join(run["run_dir"], "sessions"), exist_ok=True)
+    _write(os.path.join(run["run_dir"], "sessions", name + ".json"), {"session": name, "driver_session": full, "profile": profile, "url": run["url"]})
+
+
+def _browser(argv):
+    argv = list(argv)
+    if argv[:1] != ["--run"] or len(argv) < 2:
+        raise Usage("no run: fwx walk browser --run R SESSION VERB...")
+    run_dir = os.path.realpath(argv[1])
+    name, args = (argv[2] if len(argv) > 2 else ""), argv[3:]
+    run = _read(os.path.join(run_dir, "run.json"))
+    if not isinstance(run, dict) or not run.get("armed"):
+        raise Usage("%s has no armed run (fwx walk start)" % run_dir)
+    if os.path.exists(os.path.join(run_dir, "down.json")):
+        raise Usage("the run %s is down" % run_dir)
+    if not SESSION.match(name) or not args:
+        raise Usage("SESSION is letters, digits, - and _; VERB follows it")
+    run["run_dir"] = run_dir
+    final, path = _vet(run, name, args)
+    full = "%s-%s" % (os.path.basename(run_dir), name)
+    if not os.path.exists(os.path.join(run_dir, "sessions", name + ".json")):
+        _begin(run, name, full)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BROWSER_")}
+    env.update(AGENT_BROWSER_SOCKET_DIR=_socket_dir(run_dir), AGENT_BROWSER_SESSION=full)
+    try:
+        r = subprocess.run([run["binary"]] + final, cwd=run_dir, env=env, capture_output=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Failed("the driver did not answer: %s" % e)
+    sys.stdout.flush()
+    sys.stdout.buffer.write(r.stdout)
+    sys.stdout.buffer.flush()
+    sys.stderr.flush()
+    sys.stderr.buffer.write(r.stderr)
+    sys.stderr.buffer.flush()
+    if r.returncode == 0 and path:
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            raise Failed("the driver said it saved %s, and the file is %s" % (path, "empty" if os.path.exists(path) else "missing"))
+        print(path)
+    return r.returncode
+
+
 def main(argv):
     try:
         if argv[:1] == ["start"]:
             return _start(argv[1:])
         if argv[:1] == ["stop"]:
             return _stop(argv[1:])
-        raise Usage("start or stop")
+        if argv[:1] == ["browser"]:
+            return _browser(argv[1:])
+        raise Usage("start, stop or browser")
     except NotRun as e:
         print("NOT RUN, NOT ARMED: %s" % e)
         return 77
