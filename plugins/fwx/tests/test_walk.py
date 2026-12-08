@@ -393,6 +393,16 @@ try:
 finally:
     sysutil.find_program = real_find
 
+# r3s-2: a truncated /proc stat line is an unknown start, not an IndexError. Red before: IndexError: list index out of range
+if not sysutil.WINDOWS:
+    import io
+    sysutil.open, sysutil.find_program = (lambda *a, **k: io.BytesIO(b"1 (x) S")), (lambda name, path=None: None)
+    try:
+        s.eq("a truncated stat line: the start is unknown", sysutil.process_started(os.getpid()), None)
+    finally:
+        del sysutil.open
+        sysutil.find_program = real_find
+
 # a `down` that leaves the app up: stop says so and exits 1
 with World(app_run={"down": "true", "ready_timeout_s": 4 * SCALE}) as w:
     s.eq("start before the stop that cannot stop", w.start().returncode, 0)
@@ -490,7 +500,7 @@ with World() as w:
                  ("console",), ("errors",), ("network", "requests"), ("scroll", "down", "300"), ("wait", "--text", READY), ("set", "viewport", "390", "844"),
                  ("set", "media", "dark"), ("set", "device", "iPhone 14"), ("tab", "list"), ("tab", "2"), ("tab", "close"), ("tab", "new", w.url + "x"),
                  ("open", w.url + "other"), ("reload",), ("back",), ("snapshot", "-i"), ("find", "role", "button", "click"), ("press", "Tab"),
-                 ("a11y", "--selector", "main"), ("a11y", "--tags", "wcag2a"), ("vitals", "--json", w.url + "x")):
+                 ("a11y", "--selector", "main"), ("a11y", "--selector", "a.btn"), ("a11y", "--selector", "#nav.item"), ("a11y", "--selector", "div.content"), ("a11y", "--selector", "#main.nav"), ("vitals", "127.0.0.1:%d" % w.port), ("a11y", "--tags", "wcag2a"), ("vitals", "--json", w.url + "x")):
         passes(" ".join(args), *args)
     inside = os.path.join(w.run_dir, "fixture.txt")
     helpers.write(w.run_dir, "fixture.txt", "x\n")
@@ -507,6 +517,12 @@ with World() as w:
     refused("pushstate with a backslash", "pushstate", "/\\127.0.0.1:%d/" % (w.port + 1))
     for verb in ("vitals", "a11y"):
         refused("%s --json an other port" % verb, verb, "--json", other)
+    # r2c-3: a scheme-less target is an url too; the value of a flag is not. Red at b9cb2f8: each form below ran (exit 0, 1 new call), and
+    # `a11y --selector a.btn` was refused
+    for host in ("127.0.0.1:%d" % (w.port + 1), "127.0.0.1:%d/v" % (w.port + 1), "localhost:%d" % (w.port + 1), "[::1]:%d" % (w.port + 1), "10.0.0.5",
+                 "intranet", "HTTP:/x", "http:/127.0.0.1:%d/" % (w.port + 1), "http:127.0.0.1:%d" % (w.port + 1)):
+        refused("vitals %s" % host, "vitals", host)
+        refused("a11y --json %s" % host, "a11y", "--json", host)
     refused("tab new https://example.com", "tab", "new", "https://example.com")
     for flag, val in (("--session", "x"), ("--profile", "/x"), ("--headed", None), ("--cdp", "9222"), ("--executable-path", "/x"), ("--extension", "/x"),
                       ("--state", "/x"), ("--proxy", "http://x"), ("--profile=/x", None)):
