@@ -402,6 +402,25 @@ finally:
         sleeper.wait()
     w.finish()
 
+# a pid file older than its process (the pid was reused) is not the run's daemon: stop leaves that process alone.
+# Red before the check (r1-S4): FAIL: a live process that started after its pid file was written was ended by stop
+w = World(env={"FAKE_AB_CLOSE_LEAVES": "1"})
+sleeper = None
+try:
+    s.eq("start before the stale pid file", w.start().returncode, 0)
+    sock = (w.json("run.json") or {}).get("socket_dir")
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    stale = helpers.write(sock, "w8.pid", str(sleeper.pid))
+    os.utime(stale, (time.time() - 120, time.time() - 120))
+    r = w.stop()
+    s.ok("a live process that started after its pid file was written was ended by stop", sleeper.poll() is None and sysutil.pid_alive(sleeper.pid))
+    s.eq("stop with a stale pid file: exit %d, want 0" % r.returncode, r.returncode, 0)
+finally:
+    if sleeper is not None:
+        sleeper.kill()
+        sleeper.wait()
+    w.finish()
+
 # a `down` that leaves the app up: stop says so and exits 1
 w = World(app_run={"down": "true", "ready_timeout_s": 4 * SCALE})
 try:
@@ -520,6 +539,11 @@ try:
     refused("open https://example.com", "open", "https://example.com")
     refused("open another port", "open", other)
     refused("open with the app's host as the user name", "open", "http://127.0.0.1:%d@example.com/" % w.port)
+    # r1-S1/S2, red before: FAIL: open with a backslash in the authority ran: exit 0, 0 new calls ...; vitals --json an other port ran
+    refused("open with a backslash in the authority", "open", "http://127.0.0.1:%d\\@127.0.0.1:%d/" % (w.port + 1, w.port))
+    refused("pushstate with a backslash", "pushstate", "/\\127.0.0.1:%d/" % (w.port + 1))
+    for verb in ("vitals", "a11y"):
+        refused("%s --json an other port" % verb, verb, "--json", other)
     refused("tab new https://example.com", "tab", "new", "https://example.com")
     for flag, val in (("--session", "x"), ("--profile", "/x"), ("--headed", None), ("--cdp", "9222"), ("--executable-path", "/x"), ("--extension", "/x"),
                       ("--state", "/x"), ("--proxy", "http://x"), ("--profile=/x", None)):
@@ -625,5 +649,22 @@ s.ok("a repeated id: exit %d" % r.returncode, r.returncode == 1 and "T1-7" in ou
 d, r = converge({})
 s.ok("no verified file: exit %d, want 1" % r.returncode, r.returncode == 1, out(r))
 
+# r1-F1: every severity the verifier's agent file prescribes is one converge takes. Red before ui-verifier.md named low, medium, high:
+#   FAIL: converge takes the verifier's severity 'major': exit 1 (fwx walk: fix.json would not pass finding_problems: finding 1: severity 'major' is not one of low, medium, high)
+AGENTS = os.path.join(ROOT, "agents")
+prescribed = re.findall(r"`(\w+)`", re.search(r"Score the severity[^(]*\(([^)]*)\)", open(os.path.join(AGENTS, "ui-verifier.md"), encoding="utf-8").read()).group(1))
+s.ok("ui-verifier.md names its severities", len(prescribed) >= 3, str(prescribed))
+for sev in prescribed:
+    d, r = converge({"verified-a.json": [row("T1-1", "CONFIRMED", severity=sev)]})
+    s.ok("converge takes the verifier's severity %r: exit %d" % (sev, r.returncode), r.returncode == 0, out(r))
+
+# r1-F2: each `fwx model ROLE SIZE` of the orchestrator's reference runs. Red before: FAIL: `fwx model ui-verifier normal` exits 2 (fwx model: unknown role 'ui-verifier' ...)
+ref = open(os.path.join(ROOT, "skills", "execute", "references", "ui-walk.md"), encoding="utf-8").read()
+cmds = re.findall(r"`fwx model ([\w-]+) ([\w|]+)`", ref)
+s.ok("ui-walk.md names its model commands", len(cmds) >= 3, str(cmds))
+for role, sizes in cmds:
+    for size in sizes.split("|"):
+        r = helpers.fwx(helpers.toy_repo(), "model", role, size)
+        s.ok("`fwx model %s %s` exits %d, want 0: %s" % (role, size, r.returncode, out(r)[:120]), r.returncode == 0)
 
 s.done()
