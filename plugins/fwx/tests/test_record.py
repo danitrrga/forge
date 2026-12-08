@@ -101,7 +101,7 @@ MODEL_ROWS = [
     ("gemini-4-neon-high", ("google", "gemini", "4-neon")), ("Gemini-2.5-Pro", ("google", "gemini", "2.5-pro")),
     ("gemini-2.5-flash-preview-05-20", ("google", "gemini", "2.5-flash")),
     ("gpt-5", ("openai", "openai", "gpt-5")), ("gpt-5-codex", ("openai", "openai", "gpt-5-codex")),
-    ("gpt-5.1-2025-11-13", ("openai", "openai", "gpt-5.1")), ("codex", ("openai", "openai", "codex")),
+    ("gpt-5.1-20011101", ("openai", "openai", "gpt-5.1")), ("codex", ("openai", "openai", "codex")),
     ("o3", ("openai", "openai", "o3")), ("o4-mini", ("openai", "openai", "o4-mini")),
     ("mystery-1", None), ("", None), (None, None), (3, None),
 ]
