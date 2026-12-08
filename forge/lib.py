@@ -360,7 +360,7 @@ PROJECT_FIELDS = {
     "linear_project": str,
     # Fields the framework's plugin reads from .claude/fwx.json (forge/framework.py writes them): `checks_quick` the
     # build commands `fwx wave` runs, `default_branch_protected` where `.fwx/` lives, `ui_image` the factory's UI image,
-    # `app_run` how the UI walk starts and stops the app. The shapes of the two objects are in APP_RUN_KEYS and UI_IMAGE_KEYS,
+    # `app_run` how the UI walk starts and stops the app. The shapes of the two objects are in APP_RUN_FIELDS and UI_IMAGE_KEYS,
     # checked by _object_error.
     "checks_quick": (list, str), "default_branch_protected": bool, "ui_image": dict, "app_run": dict,
     # Shell commands (e.g. ["npm ci"]) the framework runs inside each worktree it makes, before any check runs there: a
@@ -383,7 +383,7 @@ REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
 # float, never a bool. `url` is the base address the walk appends each screen's path to; `ready` is a text only the logged-in app shows,
 # `ready_timeout_s` the seconds the walk waits for it; `login`, when set, is the command that signs a demo session in. No `container`:
 # the walk runs in none.
-APP_RUN_KEYS = (("up", str, True, False), ("run", str, True, True), ("down", str, True, False), ("url", str, True, False),
+APP_RUN_FIELDS = (("up", str, True, False), ("run", str, True, True), ("down", str, True, False), ("url", str, True, False),
                 ("login", str, False, False), ("ready", str, False, False), ("ready_timeout_s", float, False, True))
 # The keys of the `ui_image` object field: (key, type, required, may be empty). 00-division.md 3.4.
 UI_IMAGE_KEYS = (("dockerfile", str, True, False), ("expect", str, True, False))
@@ -520,7 +520,7 @@ def project_error(prof):
         return "worktree_setup has an empty command"
     if "check_timeout_s" in prof and (isinstance(prof["check_timeout_s"], bool) or not 0 < prof["check_timeout_s"] <= 7 * 24 * 3600):
         return "check_timeout_s is not a positive whole number of seconds, at most 604800 (7 days)"
-    for field, keys in (("app_run", APP_RUN_KEYS), ("ui_image", UI_IMAGE_KEYS)):
+    for field, keys in (("app_run", APP_RUN_FIELDS), ("ui_image", UI_IMAGE_KEYS)):
         if field in prof:
             why = _object_error(field, prof[field], keys)
             if why:
