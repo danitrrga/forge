@@ -353,6 +353,7 @@ BROWSER_VERBS = ("click", "dblclick", "type", "fill", "press", "keyboard", "hove
 BROWSER_FLAGS = ("--session", "--profile", "--headed", "--cdp", "--executable-path", "--extension", "--state", "--proxy", "--config", "--namespace",
                  "--restore", "--restore-save", "--session-name", "--auto-connect", "--provider", "-p", "--engine", "--init-script", "--args",
                  "--download-path", "--screenshot-dir", "--headers", "--cdp-headers", "--action-policy", "--enable", "--ca-cert", "--allow-file-access")
+VALUE_FLAGS = ("--selector", "--tags")  # the flags of a11y and vitals that take a value
 SUBVERBS = {"set": ("viewport", "device", "media", "offline", "geo"), "network": ("route", "unroute", "requests"), "diff": ("snapshot",)}
 CAPTURE = {"screenshot": ("png", ("--full", "--annotate", "--json")), "pdf": ("pdf", ("--json",))}
 SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
@@ -395,7 +396,7 @@ def _vet(run, session, args):
         raise Usage("%s %s is refused: only %s of it is walked" % (verb, (sub or [""])[0], ", ".join(SUBVERBS[verb])))
     if verb == "wait" and "--download" in rest:
         raise Usage("wait --download is refused: its path would be the caller's")
-    plain = [a for a in rest if not a.startswith("-") and (re.search(r"://|\\|[\w-]\.[A-Za-z]{2,}(:\d+)?(/|\Z)", a) or a.startswith("//"))]  # looks like an url, not a flag's value
+    plain = [a for a, before in zip(rest, [""] + rest) if not a.startswith("-") and before not in VALUE_FLAGS]  # every other argument is an url
     urls = {"open": rest[:1] or [""], "pushstate": rest[:1] or [""], "tab": rest[1:2] if sub == ["new"] else [], "vitals": plain, "a11y": plain}
     for url in urls.get(verb, []):
         if not _same_app(run, url) and not (verb == "pushstate" and url.startswith("/") and not url.startswith("//") and "\\" not in url):

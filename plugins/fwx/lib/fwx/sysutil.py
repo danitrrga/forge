@@ -158,7 +158,7 @@ def process_started(pid):
         with open("/proc/stat", "rb") as f:
             boot = int(re.search(rb"^btime (\d+)", f.read(), re.M).group(1))
         return boot + ticks / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, IndexError, AttributeError):
         pass
     return _ps_started(pid)
 
