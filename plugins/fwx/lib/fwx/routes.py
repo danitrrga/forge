@@ -51,6 +51,7 @@ ROWS = [
     ("walk start", None, "walk", ["start"], "start the app and a headless browser for a part's walk, and arm the run: --dir D --part N --round K [--repo P]"),
     ("walk stop", None, "walk", ["stop"], "close a run's browser sessions, remove its login and profiles and stop the app: --run R | --dir D"),
     ("walk browser", None, "walk", ["browser"], "drive the run's headless browser as one session, through the agent-browser verbs a walk may use: --run R SESSION VERB [ARGS...]"),
+    ("walk converge", None, "walk", ["converge"], "turn the verifiers' verified-*.json of a run into fix.json (for fwx wave run --fix) and contradicted.json: --run R"),
     # a project's GitHub and Linear state
     # the waves of a part and the checkout an agent writes in
     ("wave", "wave summary", "wave", ["summary"], "did a run's gate pass (the default of `wave`): --run R [--part-dir D]; --part-dir D --facts: what a finished part left"),

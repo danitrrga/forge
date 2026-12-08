@@ -11,6 +11,11 @@ socket folder, `<run>/profiles` and `<run>/login.json`, runs `down`, waits for t
 {sessions_closed, sessions_left, app_answers}; exit 1 when a session is left or the app still answers. `stop --dir D` does that for
 each run under D/ui-walk/ with a run.json and no down.json.
 
+`converge --run R` reads every verified-*.json of the run (rows {id, verdict, claim, screen, steps, expected, evidence, file, line,
+severity}) and writes fix.json, the CONFIRMED and PLAUSIBLE rows as the findings `fwx wave run --fix` takes (the expected result and steps
+join the claim, evidence is one string, line 0 when none), and contradicted.json, the CONTRADICTED rows whole; UNVERIFIED rows are dropped.
+It prints {fix, contradicted, dropped}; exit 1, nothing written, for a kept row with no file, an unknown verdict or a repeated id.
+
 `browser [--run R] SESSION VERB...` is the walkers' one way to the driver: it pins the session (`<run>-SESSION`), socket folder, profile and
 cwd, opens a session on its first call (profile, login cookies, the app's url, viewport 1309x818, `<run>/sessions/SESSION.json`), lets
 through what the allow-list below names, and chooses the path of every capture. Exit 2 and nothing run for a refusal or no live run.
@@ -517,6 +522,55 @@ def _browser(argv):
     return r.returncode
 
 
+VERDICTS = ("CONFIRMED", "PLAUSIBLE", "CONTRADICTED", "UNVERIFIED")
+
+
+def _text(v):
+    return "\n".join(str(x) for x in v) if isinstance(v, list) else str(v if v is not None else "")
+
+
+def _converge(argv):
+    o = _opts(argv, ("--run",))
+    if "--run" not in o:
+        raise Usage("fwx walk converge --run R")
+    run_dir = os.path.realpath(o["--run"])
+    names = sorted(n for n in os.listdir(run_dir) if re.match(r"verified-.*\.json\Z", n))
+    if not names:
+        raise Failed("no verified-*.json in %s" % run_dir)
+    fix, contradicted, dropped, seen = [], [], 0, {}
+    for name in names:
+        rows = _read(os.path.join(run_dir, name))
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            raise Failed("%s is not a list of rows" % name)
+        for r in rows:
+            rid = r.get("id")
+            if rid in seen:
+                raise Failed("the id %s is in %s and in %s" % (rid, seen[rid], name))
+            seen[rid] = name
+            verdict = r.get("verdict")
+            if verdict not in VERDICTS:
+                raise Failed("%s: row %s has the verdict %r, not one of %s" % (name, rid, verdict, ", ".join(VERDICTS)))
+            if verdict == "UNVERIFIED":
+                dropped += 1
+            elif verdict == "CONTRADICTED":
+                contradicted.append(r)
+            else:
+                if not (isinstance(r.get("file"), str) and r["file"].strip()):
+                    raise Failed("%s: row %s names no file" % (name, rid))
+                claim = "%s\nExpected: %s\nSteps:\n%s" % (_text(r.get("claim")), _text(r.get("expected")), _text(r.get("steps")))
+                line = r.get("line")
+                fix.append({"id": rid, "file": r["file"], "line": line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else 0,
+                            "claim": claim, "evidence": _text(r.get("evidence")), "severity": r.get("severity")})
+    from fwx.execute import brief
+    problems = brief.finding_problems(fix)
+    if problems:
+        raise Failed("fix.json would not pass finding_problems: " + "; ".join(problems))
+    _write(os.path.join(run_dir, "fix.json"), fix)
+    _write(os.path.join(run_dir, "contradicted.json"), contradicted)
+    print(json.dumps({"fix": len(fix), "contradicted": len(contradicted), "dropped": dropped}))
+    return 0
+
+
 def main(argv):
     try:
         if argv[:1] == ["start"]:
@@ -525,7 +579,9 @@ def main(argv):
             return _stop(argv[1:])
         if argv[:1] == ["browser"]:
             return _browser(argv[1:])
-        raise Usage("start, stop or browser")
+        if argv[:1] == ["converge"]:
+            return _converge(argv[1:])
+        raise Usage("start, stop, browser or converge")
     except NotRun as e:
         print("NOT RUN, NOT ARMED: %s" % e)
         return 77
