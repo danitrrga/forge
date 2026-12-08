@@ -569,5 +569,61 @@ try:
 finally:
     w.finish()
 
+# ---- converge: the verifiers' rows into fix.json and contradicted.json ----------------------------------------------------------
+
+from fwx.execute import brief  # noqa: E402
+
+
+def row(id, verdict, **kw):
+    r = {"id": id, "verdict": verdict, "claim": "claim " + id, "screen": "home", "steps": ["open /", "click Save"],
+         "expected": "a toast", "evidence": ["shots/w1-1.png", "no toast"], "file": "src/app.js", "line": 12, "severity": "medium"}
+    r.update(kw)
+    return r
+
+
+def converge(rows_by_file):
+    d = helpers.mkdtemp("fwx-walk-conv-")
+    for name, rows in rows_by_file.items():
+        _write(os.path.join(d, name), rows)
+    return d, helpers.fwx(d, "walk", "converge", "--run", d)
+
+
+def _write(path, data):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+def load(d, name):
+    with open(os.path.join(d, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+d, r = converge({"verified-a.json": [row("T1-1", "CONFIRMED"), row("T1-2", "PLAUSIBLE", line=None, file="src/b.js"),
+                                     row("T1-3", "CONTRADICTED", file=None), row("T1-5", "UNVERIFIED")],
+                 "verified-b.json": [row("T2-1", "CONFIRMED", severity="high")]})
+s.eq("converge: exit %d, want 0" % r.returncode, r.returncode, 0)
+fix = load(d, "fix.json") if os.path.exists(os.path.join(d, "fix.json")) else []
+ids = [f.get("id") for f in fix]
+s.ok("fix.json lacks T1-2 (PLAUSIBLE)", "T1-2" in ids, str(ids))
+s.ok("fix.json holds the CONFIRMED rows and nothing else", sorted(ids) == ["T1-1", "T1-2", "T2-1"], str(ids))
+s.eq("finding_problems: %s" % brief.finding_problems(fix), brief.finding_problems(fix), [])
+one = next((f for f in fix if f.get("id") == "T1-2"), {})
+s.eq("line is 0 when the verifier gave none", one.get("line"), 0)
+s.ok("claim carries the expected result and the steps", all(x in str(one.get("claim")) for x in ("claim T1-2", "a toast", "open /", "click Save")), str(one))
+s.ok("evidence is one string", one.get("evidence") == "shots/w1-1.png\nno toast", repr(one.get("evidence")))
+con = load(d, "contradicted.json") if os.path.exists(os.path.join(d, "contradicted.json")) else []
+s.eq("contradicted.json holds the row whole", con, [row("T1-3", "CONTRADICTED", file=None)])
+s.ok("counts printed", all(x in r.stdout for x in ('"fix": 3', '"contradicted": 1', '"dropped": 1')), r.stdout)
+
+d, r = converge({"verified-a.json": [row("T1-4", "CONFIRMED", file=None)]})
+s.ok("converge exit %d with T1-4 naming no file" % r.returncode, r.returncode == 1 and "T1-4" in out(r) and "verified-a.json" in out(r), out(r))
+s.ok("nothing written after a refusal", not os.path.exists(os.path.join(d, "fix.json")))
+d, r = converge({"verified-a.json": [row("T1-6", "MAYBE")]})
+s.ok("a verdict outside the four: exit %d" % r.returncode, r.returncode == 1 and "T1-6" in out(r), out(r))
+d, r = converge({"verified-a.json": [row("T1-7", "CONFIRMED")], "verified-b.json": [row("T1-7", "PLAUSIBLE")]})
+s.ok("a repeated id: exit %d" % r.returncode, r.returncode == 1 and "T1-7" in out(r) and "verified-" in out(r), out(r))
+d, r = converge({})
+s.ok("no verified file: exit %d, want 1" % r.returncode, r.returncode == 1, out(r))
+
 
 s.done()
