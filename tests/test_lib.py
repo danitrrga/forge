@@ -1015,10 +1015,12 @@ def settings_cases(tmp):
          ({"on": False, "per_project": {}, "ram_min_free_gb": 0}, 3, 2, {}))
     # The factory's thresholds and the weekly improvement's switches went with fwx's keys for them, which nothing read.
     want("examples/forge.json framework has no factory or weekly table", (fw.get("factory"), fw.get("weekly")), (None, None))
-    # The UI walk (fwx PRs #350, #351) is deleted and with it what only it read: the agent_browser integration, the app_run project field,
-    # the walk's config table and roles. No engine, plugin or doc file (not a test, not the benchmarks) names one of them any more. Red on
-    # master: "no engine file still names a deleted UI-walk leftover: want [], got ['README.md: agent_browser', 'forge/cli.py: agent_browser', ...]".
-    gone_words = re.compile(r"agent_browser|agent-browser|\bapp_run\b|APP_RUN_KEYS|\bUI walk\b|ui-walker|ui-verifier|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
+    # The UI walk (fwx PRs #350, #351) was deleted and is rebuilt: the names it rebuilds (`app_run`, `UI walk`, `ui-walker`, `ui-verifier`,
+    # `agent-browser`) may appear again, and `agent_browser` only as the integration switch that stays gone. What only the old walk's
+    # plumbing used stays banned, and `demo-state.json` too: the new walk's login file is login.json. Red with the new code and row,
+    # the old guard: "no engine file still names a deleted UI-walk leftover: want [], got ['examples/toolchain.json: agent-browser',
+    # 'forge/framework.py: app_run', 'forge/lib.py: app_run', ...]".
+    gone_words = re.compile(r"integrations\.agent_browser|APP_RUN_KEYS|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
     named = []
     for top in ("README.md", "bin", "forge", "scripts", "hooks", "examples", os.path.join("plugins", "fwx")):
         start = os.path.join(REPO, top)
@@ -1034,8 +1036,10 @@ def settings_cases(tmp):
                     continue
                 named += ["%s: %s" % (os.path.relpath(path, REPO), m) for m in sorted(set(gone_words.findall(text)))]
     want("no engine file still names a deleted UI-walk leftover", named, [])
-    want("CONTROL: the leftover pattern catches each word", [bool(gone_words.search(w)) for w in (
-        "integrations.agent_browser", "agent-browser open", "prof.get(\"app_run\")", "the UI walk starts", "RETIRED_ROLES", "_drop_retired(cfg)")], [True] * 6)
+    want("CONTROL: the leftover pattern catches each banned word", [bool(gone_words.search(w)) for w in (
+        "integrations.agent_browser", "APP_RUN_KEYS", "RETIRED_ROLES", "_drop_retired(cfg)", "walk selftest", "demo-state.json")], [True] * 6)
+    want("CONTROL: the leftover pattern no longer bans the rebuilt names", [bool(gone_words.search(w)) for w in (
+        "app_run", "the UI walk starts", "ui-walker", "ui-verifier", "agent-browser open", "agent_browser alone")], [False] * 6)
     want("examples/forge.json skill_keep tables are empty",
          {k: v for k, v in theirs.get("skill_keep", {}).items()
           if not k.startswith("_") and any(v.values() if isinstance(v, dict) else v)}, {})

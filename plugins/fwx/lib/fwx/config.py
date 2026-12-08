@@ -57,7 +57,7 @@ DEFAULTS = {
     "project": {"name": None, "main_checkout": None, "linear_project": None, "default_branch": None,
                 "factory_branch": "factory", "checks": [], "protected_paths": [],
                 "production": {"branches": [], "commands": []}, "verdict_command": None, "ui": False,
-                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}},
+                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}, "app_run": None},
     "factory": {"ui_bugs": False},
     "models": _seed(),
     "agents": {"council": "antigravity"},
