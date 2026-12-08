@@ -9,22 +9,13 @@ Seen red before the code existed (commands/walk.py and its route absent, so ever
   FAIL: no driver: exit 2, want 77
   FAIL: agent-browser 0.42.0 armed a run: exit 2, want 77
   FAIL: a start of the toy app: exit 2, want 0
-Controls, each a mutant of the finished code seen red (first FAIL line shown):
-  - the version is not compared:            FAIL: agent-browser 0.42.0 armed a run: exit 0, want 77
-  - Orca's resources/ folder is searched:   FAIL: the resources/ agent-browser ran
-  - no binary exits 1, not 77:              FAIL: no driver: exit 1, want 77
-  - `ready` is waited for before the cookies are set:   FAIL: ready waited before the last cookie set
-  - a cookie is set with --domain:          FAIL: cookies set with --domain 127.0.0.1
-  - AGENT_BROWSER_SOCKET_DIR is left unset: FAIL: AGENT_BROWSER_SOCKET_DIR not set: the daemon would share ~/.agent-browser with Orca
-  - `up` runs in the current folder:        FAIL: up ran in <cwd>, not <repo>
-  - a failed launch is ignored:             FAIL: armed: true with no browser
-  - an app with `run` set is started:       FAIL: up ran for an app_run.run app
-  - NOT RUN exits 0:                        FAIL: NOT RUN exit 0, want 77
-  - stop closes by session name in the default folder:   FAIL: a daemon outside the run's socket folder was closed
-  - stop keeps the login:                   FAIL: login.json left in the phase folder
-  - stop skips the answer check:            FAIL: stop exit 0 while :<port> answers
-  - start empties the folder:               FAIL: fix.json gone after the second start
-  - start keeps sessions/:                  FAIL: sessions/w1.json of the first walk still there
+Controls, each a one-line mutant of commands/walk.py seen red (the first FAIL line):
+  - the version is not compared (`rc == 0` only):   FAIL: agent-browser 0.42.0 armed a run: exit 0, want 77
+  - stop leaves login.json:                         FAIL: login.json left in the phase folder
+  - AGENT_BROWSER_SOCKET_DIR is left unset:         FAIL: AGENT_BROWSER_SOCKET_DIR not set: the daemon would share ~/.agent-browser with Orca
+  - a cookie is set with --domain:                  FAIL: cookies set with --domain 127.0.0.1
+  - NOT RUN returns 0:                              FAIL: no driver: exit 0, want 77
+The other checks were seen failing only as the first, red run above (no command at all); none has a mutant of its own.
 """
 import json
 import os
@@ -376,7 +367,7 @@ try:
     s.eq("stop exit %d, want 0" % r.returncode, r.returncode, 0)
     closes = [c for c in w.calls()[before:] if c["argv"] == ["close"]]
     s.eq("stop runs close for each session with a daemon file", sorted(c["env"]["AGENT_BROWSER_SESSION"] for c in closes), ["w1", "w2"])
-    s.ok("every close runs in the run's socket folder", all(same(c["env"]["AGENT_BROWSER_SOCKET_DIR"], sock) for c in closes), str(closes))
+    s.ok("every close runs in the run's socket folder", bool(closes) and all(same(c["env"].get("AGENT_BROWSER_SOCKET_DIR", "?"), sock) for c in closes), str(closes))
     s.ok("a daemon outside the run's socket folder was closed", os.path.exists(os.path.join(other, "w1.pid")), str(os.listdir(other)))
     s.ok("the socket folder is gone", not os.path.exists(sock))
     s.ok("profiles/ is gone", not os.path.exists(os.path.join(w.run_dir, "profiles")))
