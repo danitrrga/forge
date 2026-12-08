@@ -152,6 +152,8 @@ def _document(prof, name, ppath):
     }
     if prof.get("worktree_setup"):  # written only when set: a project without it leaves the file as it was (fwx reads the empty list)
         doc["project"]["worktree_setup"] = list(prof["worktree_setup"])
+    if "app_run" in prof:  # likewise: only a project with a screen to walk names one
+        doc["project"]["app_run"] = copy.deepcopy(prof["app_run"])
     if "check_timeout_s" in prof:  # likewise: without it the file is as it was and fwx applies its default (1200 s)
         doc["project"]["check_timeout_s"] = prof["check_timeout_s"]
     if prof.get("repos"):  # likewise: a workspace without nested repos leaves the file as it was
