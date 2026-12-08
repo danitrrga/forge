@@ -150,12 +150,18 @@ def _driver():
     raise NotRun("no %s (found: %s): run forge toolchain --fix, or install %s on PATH" % (VERSION, ", ".join(tried) or "none", VERSION))
 
 
+def _env(run_dir, session):
+    """The driver's environment: none of the caller's AGENT_BROWSER_*; the run's socket folder and session; and the empty config of that
+    folder as the only one, so no ~/.agent-browser/config.json or ./agent-browser.json sets what BROWSER_FLAGS refuses."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BROWSER_")}
+    sock = _socket_dir(run_dir)
+    env.update(AGENT_BROWSER_SOCKET_DIR=sock, AGENT_BROWSER_SESSION=session, AGENT_BROWSER_CONFIG=os.path.join(sock, "config.json"))
+    return env
+
+
 def _ab(run, session, args, timeout=60):
     """The driver for the session `session` (its whole name, `<run>-<name>`) of the run: its socket folder, session name and cwd, none of the caller's AGENT_BROWSER_*."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BROWSER_")}
-    env["AGENT_BROWSER_SOCKET_DIR"] = _socket_dir(run["run_dir"])
-    env["AGENT_BROWSER_SESSION"] = session
-    return _run([run["binary"]] + args, timeout=timeout, cwd=run["run_dir"], env=env)
+    return _run([run["binary"]] + args, timeout=timeout, cwd=run["run_dir"], env=_env(run["run_dir"], session))
 
 
 def _app(cwd):
@@ -250,8 +256,12 @@ def _stop_run(run_dir):
         try:
             with open(os.path.join(sock, name + ".pid"), encoding="utf-8") as f:
                 pid = int(f.read().strip())
+        except FileNotFoundError:
+            pid = None  # `close` ended the daemon and it removed its file
         except (OSError, ValueError):
-            pid = None
+            sys.stderr.write("fwx walk: could not read the pid file of the session %s, so it was not ended\n" % name)
+            left.append(name)
+            continue
         mine = _ours(pid, os.path.join(sock, name + ".pid")) if pid and sysutil.pid_alive(pid) else False
         if mine is None:
             sys.stderr.write("fwx walk: could not verify the pid %d of the session %s, so it was not ended\n" % (pid, name))
@@ -304,6 +314,7 @@ def _start(argv):
     sock = _socket_dir(run_dir)
     _rm(sock)
     os.makedirs(sock, mode=0o700)
+    _write(os.path.join(sock, "config.json"), {})
     run = {"armed": False, "run_dir": run_dir, "repo": repo, "url": url, "binary": binary, "version": version, "socket_dir": sock,
            "capacity": config.cap(cfg, "reviewer")}
     _write(os.path.join(run_dir, "run.json"), run)  # before `up`, so `stop --dir` finds a start that was cut off
@@ -462,10 +473,8 @@ def _browser(argv):
     full = "%s-%s" % (os.path.basename(run_dir), name)
     if not os.path.exists(os.path.join(run_dir, "sessions", name + ".json")):
         _begin(run, name, full)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BROWSER_")}
-    env.update(AGENT_BROWSER_SOCKET_DIR=_socket_dir(run_dir), AGENT_BROWSER_SESSION=full)
     try:
-        r = subprocess.run([run["binary"]] + final, cwd=run_dir, env=env, capture_output=True, timeout=600)
+        r = subprocess.run([run["binary"]] + final, cwd=run_dir, env=_env(run_dir, full), capture_output=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Failed("the driver did not answer: %s" % e)
     for stream, data in ((sys.stdout, r.stdout), (sys.stderr, r.stderr)):
