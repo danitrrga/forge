@@ -362,6 +362,37 @@ for stale in (False, True):
             sleeper.kill()
             sleeper.wait()
 
+# a pid whose start cannot be read is neither killed nor counted closed (r2c-2). Red before: FAIL: stop with an unreadable start: exit 0,
+# sessions_left [], want 1 and ['w9']
+from fwx.commands import walk as walk_cmd  # noqa: E402
+import tempfile  # noqa: E402
+with World(env={"FAKE_AB_CLOSE_LEAVES": "1"}) as w:
+    s.eq("start before the unreadable start", w.start().returncode, 0)
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    real, env0, tmp0 = sysutil.process_started, dict(os.environ), tempfile.tempdir
+    try:
+        helpers.write((w.json("run.json") or {}).get("socket_dir"), "w9.pid", str(sleeper.pid))
+        sysutil.process_started, tempfile.tempdir = (lambda pid: None), w.tmp
+        os.environ.update(w.env)  # the in-process stop reads the same PATH and temp dir as the subprocess ones
+        rc = walk_cmd.main(["stop", "--run", w.run_dir])
+        s.eq("stop with an unreadable start: exit %d, want 1; sessions_left %s" % (rc, (w.json("down.json") or {}).get("sessions_left")),
+             (rc, [x for x in (w.json("down.json") or {}).get("sessions_left", []) if x == "w9"], sleeper.poll()), (1, ["w9"], None))
+    finally:
+        sysutil.process_started, tempfile.tempdir = real, tmp0
+        os.environ.clear()
+        os.environ.update(env0)
+        sleeper.kill()
+        sleeper.wait()
+
+# r2s-1: the ps fallback of process_started answers None when ps cannot run, and never raises. Red before: AttributeError: module
+# 'fwx.sysutil' has no attribute '_ps_started'
+real_find = sysutil.find_program
+sysutil.find_program = lambda name, path=None: os.path.join(w.tmp, "no-such-ps")
+try:
+    s.eq("no ps to run: the start is unknown", sysutil._ps_started(os.getpid()), None)
+finally:
+    sysutil.find_program = real_find
+
 # a `down` that leaves the app up: stop says so and exits 1
 with World(app_run={"down": "true", "ready_timeout_s": 4 * SCALE}) as w:
     s.eq("start before the stop that cannot stop", w.start().returncode, 0)
@@ -458,7 +489,8 @@ with World() as w:
     for args in (("click", "@e1"), ("fill", "@e2", "hello"), ("get", "box", "@e3"), ("get", "title"), ("is", "visible", "#x"), ("eval", "document.title"),
                  ("console",), ("errors",), ("network", "requests"), ("scroll", "down", "300"), ("wait", "--text", READY), ("set", "viewport", "390", "844"),
                  ("set", "media", "dark"), ("set", "device", "iPhone 14"), ("tab", "list"), ("tab", "2"), ("tab", "close"), ("tab", "new", w.url + "x"),
-                 ("open", w.url + "other"), ("reload",), ("back",), ("snapshot", "-i"), ("find", "role", "button", "click"), ("press", "Tab")):
+                 ("open", w.url + "other"), ("reload",), ("back",), ("snapshot", "-i"), ("find", "role", "button", "click"), ("press", "Tab"),
+                 ("a11y", "--selector", "main"), ("a11y", "--tags", "wcag2a"), ("vitals", "--json", w.url + "x")):
         passes(" ".join(args), *args)
     inside = os.path.join(w.run_dir, "fixture.txt")
     helpers.write(w.run_dir, "fixture.txt", "x\n")
