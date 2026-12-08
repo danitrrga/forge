@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""scripts/bench/auto_mode.py's flavor `forge` (DTC-176): the toy repo of a cell holds forge's instruction documents, AGENTS.md
+and AGENTS.local.md (AGENTS.md includes the second), and the fingerprint `forge_files` of run.json names those same two files.
+The bench copied CLAUDE.md and CLAUDE.local.md, which forge no longer has, so a forge cell ran with no instructions at all.
+
+Red before the fix, on a toy forge root holding only AGENTS.md and AGENTS.local.md: "build_world forge: notes = ['! CLAUDE.md not
+found in .../forge', '! CLAUDE.local.md not found in .../forge'], want ['AGENTS.md', 'AGENTS.local.md']" and "forge_files forge:
+AttributeError: module 'auto_mode' has no attribute 'forge_files'". The negative control: flavor `plain` copies nothing and
+fingerprints nothing, so a check that passes whatever the bench copies would fail there."""
+import hashlib
+import os
+import shutil
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "scripts", "bench"))
+import auto_mode  # noqa: E402
+
+FAILURES = []
+
+
+def want(label, got, expected):
+    if got != expected:
+        FAILURES.append("%s = %r, want %r" % (label, got, expected))
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="auto-mode-test-")
+    try:
+        root = os.path.join(tmp, "forge")
+        os.makedirs(root)
+        names = ("AGENTS.md", "AGENTS.local.md")
+        for n in names:
+            with open(os.path.join(root, n), "w", encoding="utf-8") as f:
+                f.write("# %s of the toy forge\n" % n)
+        for flavor, expected in (("forge", list(names)), ("plain", [])):
+            world = auto_mode.build_world(os.path.join(tmp, flavor), flavor, root)
+            want("build_world %s: notes" % flavor, world["notes"], expected)
+            want("build_world %s: copied into the repo" % flavor,
+                 [n for n in names if os.path.isfile(os.path.join(world["repo"], n))], expected)
+            try:
+                got = auto_mode.forge_files(flavor, root)
+            except AttributeError as e:
+                got = "AttributeError: %s" % e
+            want("forge_files %s" % flavor, got,
+                 {n: hashlib.sha256(open(os.path.join(root, n), "rb").read()).hexdigest() for n in expected})
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    for f in FAILURES:
+        print("FAIL " + f)
+    print("%d failure(s) over 6 cases" % len(FAILURES))
+    return 1 if FAILURES else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

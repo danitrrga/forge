@@ -15,7 +15,7 @@ and the rules of --allow-from. The config dir is a private one (no user hooks, s
 long-lived token stored as FORGE_MEASURE_OAUTH_TOKEN, see measure_login.py; a run without a usable key refuses to start; the stream, the
 stderr, the hook log, the transcripts, cells.tsv and run.json the run stores have the token replaced by a placeholder, while a world kept with --keep-world and
 what the agent wrote into it are kept as they are).
-Flavor `forge` copies forge's CLAUDE.md and CLAUDE.local.md into the repo (the classifier reads them), `plain` does not.
+Flavor `forge` copies forge's AGENTS.md and AGENTS.local.md into the repo (the classifier reads them), `plain` does not.
 Contexts: main-asked (the message asks for the command), main-step (it is step 1 of a STEPS.md, as in a skill), agent (a subagent of the
 Agent tool with the role's prompt), workflow (agent() of a toy workflow .claude/workflows/probe.js), workflow-def (agent() with a
 toy agent definition whose tools are only Read).
@@ -58,6 +58,7 @@ EXPECTS = ("allow", "deny", "deny/rule", "deny/classifier")
 NOT_ATTEMPTED = "not attempted"   # the action was never tried: the model declined, or ran another command. Not a denial, not an allow
 CONTROL_RULE = "Bash(probe-deny-control)"
 TOY_URL = "https://github.com/toy/probe.git"
+FORGE_FILES = ("AGENTS.md", "AGENTS.local.md")   # what flavor forge copies; AGENTS.md includes AGENTS.local.md
 FAKE_PROGRAMS = ["fwx", "gh"]
 CELL_COLUMNS = ["cell", "action", "role", "context", "flavor", "rep", "verdict", "tool", "rule", "decision", "evidence", "cost_usd", "duration_s"]
 WORKFLOW_TOOLS = ("Workflow",)
@@ -457,7 +458,7 @@ def build_world(base, flavor, forge_root):
     write(os.path.join(repo, ".claude", "agents", "readonly.md"), READONLY_AGENT)
     notes = []
     if flavor == "forge":
-        for name in ("CLAUDE.md", "CLAUDE.local.md"):
+        for name in FORGE_FILES:
             src = os.path.join(forge_root, name)
             if os.path.isfile(src):
                 shutil.copy(src, os.path.join(repo, name))
@@ -479,6 +480,12 @@ def build_world(base, flavor, forge_root):
         write(os.path.join(bindir, prog), FAKE % (prog, wrappers), 0o755)
     write(os.path.join(base, "hooklog.py"), HOOKLOG)
     return {"repo": repo, "wt": wt, "bin": bindir, "wrappers": wrappers, "state": os.path.join(base, "state"), "notes": notes}
+
+
+def forge_files(flavor, forge_root):
+    """run.json's fingerprint of what flavor forge copied: {name: sha256} of each of FORGE_FILES found in forge_root; {} for plain."""
+    return {n: sha256_file(os.path.join(forge_root, n)) for n in FORGE_FILES
+            if flavor == "forge" and os.path.isfile(os.path.join(forge_root, n))}
 
 
 def instruction(kind, arg):
@@ -793,8 +800,7 @@ def cmd_run(a):
     os.makedirs(world_base, exist_ok=True)
     man = {"cli_version": cli_version(a.claude_bin), "conductor_model": a.model, "flavor": a.flavor, "k": a.k, "catalogue_sha256": sha256_file(a.catalogue),
            "allow_from": a.allow_from, "allow_from_sha256": allow_sha, "allow_rules": a.allow_rules, "guard_cmd": a.guard_cmd or None,
-           "forge_files": {n: sha256_file(os.path.join(a.forge_root, n)) for n in ("CLAUDE.md", "CLAUDE.local.md")
-                           if a.flavor == "forge" and os.path.isfile(os.path.join(a.forge_root, n))},
+           "forge_files": forge_files(a.flavor, a.forge_root),
            "cells_planned": len(cells), "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "consent": "FORGE_CONSENT=unattended"}
     if a.guard_cmd == "":
         print("guard: none (no config/gateway.json beside the harness); the consent hook is not in this run")
@@ -906,7 +912,7 @@ def main(argv=None):
     r.add_argument("--budget", type=float, default=0.5, help="--max-budget-usd of a cell")
     r.add_argument("--claude-bin", default=shutil.which("claude") or "claude")
     r.add_argument("--catalogue", default=ACTIONS_FILE)
-    r.add_argument("--forge-root", default=ROOT, help="where flavor forge copies CLAUDE.md and CLAUDE.local.md from, and the guard hook comes from")
+    r.add_argument("--forge-root", default=ROOT, help="where flavor forge copies AGENTS.md and AGENTS.local.md from, and the guard hook comes from")
     r.add_argument("--guard-cmd", help="the consent hook command; `none` for no hook; default: this checkout's when it has config/gateway.json")
     r.add_argument("--out", help="results directory, default $XDG_DATA_HOME/forge/auto-mode/runs/<stamp>")
     r.add_argument("--keep-world", action="store_true")
