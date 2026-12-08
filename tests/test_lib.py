@@ -1222,6 +1222,34 @@ def may_write_world_cases(tmp):
     return failures, want.count()
 
 
+def walk_driver_cases(tmp):
+    """The walk's driver is agent-browser alone (C3): its code, its two agents and its orchestrator steps name no Firefox,
+    Playwright, ffmpeg or /proc. The check says how many files it read and four is the only good number: a file renamed or
+    missing leaves it looking at less, and looking at nothing proves nothing.
+    Negative control: over the four files as they were at the walk's first version, it printed
+    "FAIL the walk's files name no Firefox, Playwright, ffmpeg or /proc: ['plugins/fwx/agents/ui-walker.md:10: firefox', ...]";
+    before the prose existed, "FAIL the walk's files looked at 1 of 4"."""
+    failures = []
+    names = ("lib/fwx/commands/walk.py", "agents/ui-walker.md", "agents/ui-verifier.md", "skills/execute/references/ui-walk.md")
+    banned = re.compile(r"firefox|playwright|ffmpeg|/proc", re.I)
+    seen, hits = 0, []
+    for rel in names:
+        path = os.path.join(REPO, "plugins", "fwx", *rel.split("/"))
+        if not os.path.isfile(path):
+            continue
+        seen += 1
+        with open(path, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                m = banned.search(line)
+                if m:
+                    hits.append("plugins/fwx/%s:%d: %s" % (rel, n, m.group(0).lower()))
+    if seen != len(names):
+        failures.append("the walk's files looked at %d of %d" % (seen, len(names)))
+    if hits:
+        failures.append("the walk's files name no Firefox, Playwright, ffmpeg or /proc: %r" % hits[:5])
+    return failures, seen
+
+
 def main():
     # The world's forge.json is the toy all-on fixture, never this checkout's config/forge.json: a
     # stranger's engine copy has none. Red there before (M1, in the data history: docs/archive/audits/portable-measure.md):
@@ -1649,7 +1677,7 @@ def main():
 
     more = 0
     for part in (read_cases, project_type_cases, production_load_cases, holds_cases, write_cases, git_cases, symlink_cases,
-                 record_cases, settings_cases, may_write_real_home_cases, may_write_world_cases):
+                 record_cases, settings_cases, may_write_real_home_cases, may_write_world_cases, walk_driver_cases):
         f, n = part(tmp)
         failures += f
         more += n

@@ -15,6 +15,7 @@ python3 bin/fwx subphase new <phase dir> <slug>    # the next subphase folder of
 python3 bin/fwx milestone new [vN]    # the next milestone of a scope
 python3 bin/fwx audit <dir> [--kind stage] [--last N]    # the rows of a folder's audit log, as TSV under its header
 python3 bin/fwx docs commit -m "<message>"    # commits the .md and .tsv files and demo/ pages of .fwx/ in the main checkout, nothing else
+python3 bin/fwx walk start --dir <D> --part N --round K [--repo P]    # the UI walk: starts the app and a headless browser and arms the run; `walk stop --run R | --dir D` ends it, `walk browser --run R SESSION VERB...` is the walkers' one way to the browser, `walk converge --run R` turns the verifiers' rows into fix.json
 python3 bin/fwx session    # the session's phase; `fwx --help` lists every command, grouped by object
 python3 bin/fwx stage <dir> <stage> [--why T | --why-file F]    # changes a phase's or a job's stage, if data/stages.json allows it
 python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>" (or `--use-file F`) spends one, --reset "<why>" (or `--reset-file F`) restarts the count
@@ -68,6 +69,8 @@ Each agent gets, by path in its brief, only what its job needs; nothing is injec
 | `review-verifier` | `fwx wave run` | the reviewer's findings and the diff; not the reasoning of whoever wrote them |
 | `researcher` | the orchestrator, in a discuss | one angle to read, `context.md`, and the file to write under the phase's `research/` |
 | `demo` | the orchestrator, in a discuss | one UI decision, `context.md`, the folder to write and the verdict tool and command from `fwx discuss` |
+| `ui-walker` | `/fwx:execute`, the UI walk | one axis (`breaker` or `critic`), a session, the run folder, the tramo's screens with their references and a command budget |
+| `ui-verifier` | `/fwx:execute`, the UI walk | the mode (`tramos` or `verify`) and its inputs: the plan and the diff, or a tramo's findings files, `demo/` and `context.md` |
 | `skill-proposer` | `/fwx:execute` | `context.md`, `plan.md`, the phase branch and the base commit |
 
 ## Orca plugin
