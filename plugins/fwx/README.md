@@ -143,6 +143,7 @@ The `project` table:
 - `project.production` (`{"branches": [], "commands": []}`): the branches a merge ships to users from and the commands that deploy; a deploy runs only through the consent window.
 - `project.verdict_command` (default none): the command the demo agent runs to show a UI change in the app.
 - `project.ui` (`false`): whether the project has a screen; `fwx discuss` reports it.
+- `project.app_run` (default none): how the UI walk starts and stops the app, an object of `up`, `run`, `down` and `url` (strings), and optionally `login` (the command that signs a demo session in), `ready` (a text only the logged-in app shows) and `ready_timeout_s` (the seconds to wait for it, a positive number).
 - `project.worktree_setup` (`[]`): the shell commands `fwx wave setup` runs in each new worktree, before any check.
 - `project.check_timeout_s` (`1200`): above.
 - `project.repos` (`{}`): the git repositories nested in the workspace's folder, each its own repository and no submodule: a table of a name to an entry with a `path` (relative to the workspace, a folder inside it) and, for that repository only, any of `checks`, `checks_quick`, `worktree_setup`, `protected_paths` and `default_branch`. An entry's key replaces the workspace's value and a key it leaves out is the default, never the workspace's: a plugin must not run the workspace's checks or setup. Every other `project` key stays the workspace's. A path outside the workspace or that is not a folder is a `ConfigError` naming the key. Run fwx in such a repository, or in a worktree of it, and the workspace is its home: `.claude/fwx.json`, `.fwx/` and everything fwx writes under `<workspace>/.git/fwx` (`config.fwx_dir`) stay at the workspace, while `config.repo_checkout` is the repository itself. A repository with a `.claude/fwx.json` of its own is its own project and is never re-homed.
@@ -174,6 +175,7 @@ The plugin's `bin/fwx` is on `PATH` only inside Claude's Bash tool, so the skill
 `python3 <clone>/plugins/fwx/bin/fwx` from a clone of the repository. fwx needs Python 3.11 or newer.
 `fwx wave run` also needs the Orca app and its command line (`orca` on `PATH`, at least the version `orca/orca-plugin.json` names under `engines`) because
 every agent of a part is an Orca worker, and refuses with a line that says so when it is missing; discuss, plan and the mortems do not need Orca.
+The UI walk needs agent-browser 0.43.0 (forge's toolchain row installs it, or any install of that version on `PATH`).
 
 ## Contributing
 
