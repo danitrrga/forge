@@ -1,39 +1,15 @@
-"""A fake `agent-browser` for test_walk.py: the commands `fwx walk start` and `stop` send, with the answers 0.43.0 gave in a live probe.
-
-Probed on Windows 11 with Orca's copy of the binary (`agent-browser 0.43.0`), one session, a fresh `--profile`, a short
-`AGENT_BROWSER_SOCKET_DIR`, cwd with no agent-browser.json. Text output starts with a check mark; `--json` answers
-`{"success":..,"data":..,"error":..}`. What the real tool printed (rc in brackets):
-  --version                                  `agent-browser 0.43.0` [0]
-  --profile P open <url>  (cold)             stdout `✓ ` and `  <url>`, stderr `[agent-browser] launched browser` [0]; the socket folder then
-                                             holds <session>.{config,engine,pid,port,stream,target,version}; <session>.pid is the daemon's pid
-  --profile P open about:blank               the same, so a session can launch before its cookies
-  cookies set N V --url U                    `✓ Done` [0]; also with --expires <unix seconds>, --httpOnly, --secure, --sameSite Lax,
-                                             --http-only and --same-site (the camelCase spellings are legacy, still accepted)
-  cookies set N V --domain D --path /        `CDP error (Network.setCookies): Invalid cookie fields` [1] on 127.0.0.1, with or without
-                                             --expires or --url (research/headless-probe.md rows 19-22)
-  open <url>  (the session is running)       `✓ ` and `  <url>` [0]
-  wait --text T [--timeout MS]               `T` [0]; the text missing: `Wait timed out after 1500ms` [1] (--json: success false, error)
-  get text body                              the page's text [0]
-  close                                      `✓ Browser closed` [0]
-  open with AGENT_BROWSER_EXECUTABLE_PATH set to a missing file: stderr `✗ Auto-launch failed: Failed to launch Chrome at "<path>": The
-                                             system cannot find the file specified. (os error 2)` [1], and the session's daemon files stay
-  set viewport 1309 818                      `✓ Done` [0]
-  screenshot <path>                          writes the file, `✓ Screenshot saved to <path>` [0]
-  screenshot [--full]  (no path)             writes into ~/.agent-browser/tmp/screenshots/screenshot-<ms>.png and says so [0]
-  tab list / tab new / tab close             `→ [t1] about:blank - about:blank` (the active tab starts with an arrow) / `about:blank` / `✓ Tab [t2] closed` [0]
-  snapshot (blank page)                      `(empty page)` [0]
-  <anything else, e.g. doctor-x>             `Unknown command: <it>` [1]
-Verbs of the 0.43.0 --help that were not probed are accepted and answer `✓ Done` (their real text is not known); `pdf <path>` also
-writes its file and says `✓ PDF saved to <path>` (a guess).
-
-The fake keeps its state in the socket folder it is given (the default folder, when the variable is unset, is FAKE_AB_DEFAULT_DIR: the
-stand-in for ~/.agent-browser, which Orca uses): <session>.pid, <session>.cookies and <session>.page. A page is what an http GET with
-the stored cookies answered, so a toy app that shows its ready text only with a cookie works. Every call is a JSON line of
-FAKE_AB_LOG: {argv, env (the AGENT_BROWSER_* variables), cwd}.
-  FAKE_AB_VERSION         the version printed by --version (default 0.43.0)
-  FAKE_AB_NO_CHROME=1     `open` fails as above
-  FAKE_AB_CLOSE_LEAVES=1  `close` answers `✓ Browser closed` and leaves the daemon files
-  FAKE_AB_NO_SHOT=1       `screenshot` and `pdf` answer as if they saved, and write nothing
+"""A fake `agent-browser` for test_walk.py, answering as 0.43.0 did in a live probe (Windows 11, Orca's copy, one session, a fresh
+`--profile`, a short AGENT_BROWSER_SOCKET_DIR). Text output starts with a check mark; `--json` answers {success, data, error}.
+  --version `agent-browser 0.43.0`; open <url> `✓ ` and `  <url>` (a cold one: stderr `[agent-browser] launched browser`, and the socket
+  folder holds <session>.pid, the daemon's pid); cookies set N V --url U [--expires S] `✓ Done`, with --domain/--path `CDP error
+  (Network.setCookies): Invalid cookie fields` [1]; wait --text T [--timeout MS] `T`, else `Wait timed out after MSms` [1]; close `✓ Browser
+  closed`; open with a missing Chrome: `✗ Auto-launch failed: Failed to launch Chrome at ...` [1], the daemon files staying; screenshot
+  <path> writes it and says `✓ Screenshot saved to <path>` (no path: into ~/.agent-browser/tmp/screenshots); tab list/new/close; snapshot
+  of a blank page `(empty page)`. Any other verb answers `✓ Done` (its real text was not probed; `pdf <path>` also writes its file).
+State is kept in the socket folder (the default, FAKE_AB_DEFAULT_DIR, stands for ~/.agent-browser, which Orca uses): <session>.pid,
+.cookies and .page (what an http GET with the stored cookies answered, so a toy app can show its ready text only with a cookie). Every
+call is a JSON line of FAKE_AB_LOG: {argv, env (the AGENT_BROWSER_* variables), cwd}. FAKE_AB_VERSION sets the version; FAKE_AB_NO_CHROME=1
+fails `open`; FAKE_AB_CLOSE_LEAVES=1 makes `close` leave the daemon files; FAKE_AB_NO_SHOT=1 makes captures write nothing.
 """
 import json
 import os
@@ -46,12 +22,6 @@ OK = "✓"
 NO_CHROME = '✗ Auto-launch failed: Failed to launch Chrome at "%s": The system cannot find the file specified. (os error 2)'
 COOKIE_FLAGS_WITH_VALUE = ("--url", "--expires", "--sameSite", "--same-site")
 COOKIE_FLAGS_ALONE = ("--httpOnly", "--http-only", "--secure")
-# the verbs of `agent-browser --help` 0.43.0 that are not modelled: accepted, `✓ Done`
-ACCEPTED = ("read", "click", "dblclick", "type", "fill", "press", "keyboard", "hover", "focus", "check", "uncheck", "select", "drag", "upload",
-            "download", "scroll", "scrollintoview", "eval", "connect", "back", "forward", "reload", "get", "is", "find", "mouse", "network",
-            "cookies", "storage", "diff", "trace", "profiler", "record", "console", "errors", "highlight", "inspect", "clipboard", "stream",
-            "webmcp", "flow", "react", "vitals", "a11y", "pushstate", "removeinitscript", "batch", "auth", "plugin", "confirm", "deny", "session",
-            "mcp", "chat", "dashboard", "install", "upgrade", "doctor", "profiles", "skills", "state")
 
 
 def _out(text, as_json, data=None):
@@ -194,10 +164,6 @@ def main(argv):
         return _cookies_set(rest[1:], as_json, state)
     if verb == "wait":
         return _wait(rest, as_json, state)
-    if verb == "set" and rest[:1] == ["viewport"] and len(rest) == 3:
-        return _out(OK + " Done", as_json)
-    if verb == "set" and rest[:1] in (["device"], ["media"], ["offline"], ["geo"], ["headers"], ["credentials"]):
-        return _out(OK + " Done", as_json)
     if verb == "screenshot":
         return _capture(rest, as_json, "png", "Screenshot")
     if verb == "pdf" and rest:
@@ -206,15 +172,11 @@ def main(argv):
         return _tab(rest, as_json)
     if verb == "snapshot":
         return _out("(empty page)", as_json)
-    if verb in ACCEPTED:
-        return _out(OK + " Done", as_json)
-    if verb == "close":
-        if os.environ.get("FAKE_AB_CLOSE_LEAVES") != "1":
-            for path in state.values():
-                if os.path.exists(path):
-                    os.remove(path)
-        return _out(OK + " Browser closed", as_json)
-    return _fail("Unknown command: %s" % " ".join(args), as_json, rc=1)
+    if verb == "close" and os.environ.get("FAKE_AB_CLOSE_LEAVES") != "1":
+        for path in state.values():
+            if os.path.exists(path):
+                os.remove(path)
+    return _out(OK + (" Browser closed" if verb == "close" else " Done"), as_json)
 
 
 if __name__ == "__main__":

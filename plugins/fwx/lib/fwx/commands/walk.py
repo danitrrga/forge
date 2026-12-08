@@ -1,29 +1,19 @@
-"""The UI walk's app and its browser: fwx walk start --dir D --part N --round K [--repo P]; fwx walk stop (--run R | --dir D).
+"""The UI walk's app and its browser, through agent-browser 0.43.0 (the version Orca bundles, installed by forge's toolchain) in a headless
+Chrome of its own: fwx walk start --dir D --part N --round K [--repo P]; stop (--run R | --dir D); browser --run R SESSION VERB...;
+converge --run R. ui-walk.md (execute/references) is the user of each.
 
-A walk drives the project's app in a headless Chrome of its own, through agent-browser 0.43.0 (the version Orca bundles, installed by
-forge's toolchain). `start` runs `project.app_run.up` in the checkout `--repo` names (default: the current repository), waits for the
-app, opens one probe session with the demo login `up` left in `<run>/login.json`, sees the `ready` text, closes it and writes
-`<D>/ui-walk/<part>-<round>/run.json`: {armed, run_dir, repo, url, binary, version, socket_dir, capacity}. Exit 0 armed; 77 a NOT RUN
-(no driver of that version, no Chrome, no `app_run`, `app_run.run` set, the factory container), printed as `NOT RUN, NOT ARMED: ...`
-and never exit 0; 2 a usage error or an url that is not local or already answers; 1 any other failure, with the app brought down.
-`stop` closes every session that has a daemon file in the run's socket folder, ends a daemon pid that outlives `close`, removes the
-socket folder, `<run>/profiles` and `<run>/login.json`, runs `down`, waits for the url to stop answering and writes down.json
-{sessions_closed, sessions_left, app_answers}; exit 1 when a session is left or the app still answers. `stop --dir D` does that for
-each run under D/ui-walk/ with a run.json and no down.json.
-
-`converge --run R` reads every verified-*.json of the run (rows {id, verdict, claim, screen, steps, expected, evidence, file, line,
-severity}) and writes fix.json, the CONFIRMED and PLAUSIBLE rows as the findings `fwx wave run --fix` takes (the expected result and steps
-join the claim, evidence is one string, line 0 when none), and contradicted.json, the CONTRADICTED rows whole; UNVERIFIED rows are dropped.
-It prints {fix, contradicted, dropped}; exit 1, nothing written, for a kept row with no file, an unknown verdict or a repeated id.
-
-`browser [--run R] SESSION VERB...` is the walkers' one way to the driver: it pins the session (`<run>-SESSION`), socket folder, profile and
-cwd, opens a session on its first call (profile, login cookies, the app's url, viewport 1309x818, `<run>/sessions/SESSION.json`), lets
-through what the allow-list below names, and chooses the path of every capture. Exit 2 and nothing run for a refusal or no live run.
-
-Every call of the driver runs with AGENT_BROWSER_SOCKET_DIR (a short folder of the system temp dir, so a Unix socket path stays under
-108 bytes, and apart from ~/.agent-browser, which Orca uses), AGENT_BROWSER_SESSION, cwd `<run>`, and none of the caller's AGENT_BROWSER_*
-variables. A second `start` of a part and round reuses its folder: fix.json, contradicted.json, shots/ and downloads/ stay; verified-*,
-rechecked-* and findings-* go to earlier/; run.json, down.json, login.json, sessions/ and profiles/ go.
+`start` runs `project.app_run.up` in --repo (default: the current repository), waits for the app, opens one probe session with the demo
+login `up` left in `<run>/login.json`, sees the `ready` text, closes it and writes `<D>/ui-walk/<part>-<round>/run.json`. Exit 0 armed; 77 a
+NOT RUN (printed `NOT RUN, NOT ARMED: ...`, never 0); 2 a usage error or an url that is not local or already answers; 1 any other failure,
+with the app brought down. `stop` closes every session with a daemon file in the run's socket folder, ends a daemon pid that outlives `close`
+(only one older than its pid file), removes the socket folder, profiles/ and login.json, runs `down`, writes down.json; exit 1 when a session
+is left or the app still answers. `converge` turns the CONFIRMED and PLAUSIBLE rows of every verified-*.json into fix.json (the findings
+`fwx wave run --fix` takes) and the CONTRADICTED rows, whole, into contradicted.json; UNVERIFIED rows are dropped; exit 1, nothing written, for
+a kept row with no file, an unknown verdict or a repeated id. `browser` is the walkers' one way to the driver: it pins session (`<run>-SESSION`),
+socket folder (a short folder of the temp dir, so a Unix socket path stays under 108 bytes, apart from ~/.agent-browser, which Orca uses),
+profile and cwd, opens a session on its first call, lets through what the allow-list below names and chooses the path of every capture; exit 2
+and nothing run for a refusal. A second `start` of a part and round keeps fix.json, contradicted.json, shots/ and downloads/, moves verified-*,
+rechecked-* and findings-* to earlier/ and removes the rest.
 """
 import hashlib
 import json
@@ -351,53 +341,15 @@ def _stop(argv):
 
 
 # ---- browser: the allow-list of agent-browser 0.43.0 -------------------------------------------------------------------------------
-# Every verb of `agent-browser --help` at that version: allowed (None) or refused with its reason. A verb the help does not list is refused.
-BROWSER_VERBS = {
-    **dict.fromkeys(("click", "dblclick", "type", "fill", "press", "keyboard", "hover", "focus", "check", "uncheck", "select", "drag", "scroll",
-                     "scrollintoview", "wait", "snapshot", "eval", "back", "forward", "reload", "get", "is", "find", "mouse", "storage",
-                     "console", "errors", "highlight", "set", "network", "tab", "diff", "open", "pushstate", "vitals", "a11y", "upload",
-                     "download", "screenshot", "pdf")),
-    "cookies": "the login is set by the wrapper alone",
-    "state": "the login is set by the wrapper alone",
-    "close": "stop owns the daemons",
-    "connect": "it would leave the run's browser for another one",
-    "session": "stop owns the daemons",
-    "install": "an install belongs to the toolchain, not to a walk",
-    "doctor": "it cleans daemon files, and Orca shares ~/.agent-browser",
-    "record": "recordings are not built",
-    "clipboard": "not_built: in a headless Chrome on the owner's desktop the clipboard may be his system one, unproven, so a read could take what he copied",
-    "read": "it fetches a url the walk did not check",
-    "batch": "its quoted commands would skip these checks",
-    "trace": "it writes a file wherever the path says; not built",
-    "profiler": "it writes a file wherever the path says; not built",
-    "inspect": "it opens DevTools outside the run's browser",
-    "stream": "it opens a port outside the run",
-    "webmcp": "not built",
-    "flow": "it saves into the user's agent-browser folder",
-    "react": "not built",
-    "removeinitscript": "not built",
-    "auth": "the login is set by the wrapper alone",
-    "plugin": "a plugin runs code of its own",
-    "confirm": "not built",
-    "deny": "not built",
-    "mcp": "not built",
-    "chat": "it sends the page to a model",
-    "dashboard": "it opens a server outside the run",
-    "upgrade": "an upgrade belongs to the toolchain",
-    "profiles": "it lists the owner's Chrome profiles",
-    "skills": "not built",
-}
-BROWSER_FLAGS = {  # each would leave the run's daemon, profile or browser, or write where it likes
-    "--session": "the session is the wrapper's", "--profile": "the profile is the wrapper's", "--headed": "a walk is headless",
-    "--cdp": "it would leave the run's browser", "--executable-path": "it would leave the run's browser", "--extension": "it would load code of its own",
-    "--state": "the login is set by the wrapper alone", "--proxy": "it would route the app's traffic elsewhere", "--config": "it would read a config of its own",
-    "--namespace": "the socket folder is the wrapper's", "--restore": "state is not restored", "--restore-save": "state is not restored",
-    "--session-name": "the session is the wrapper's", "--auto-connect": "it would leave the run's browser", "--provider": "it would leave the machine",
-    "-p": "it would leave the machine", "--engine": "it would leave the run's browser", "--init-script": "it would run code of its own",
-    "--args": "it would change how the browser launches", "--download-path": "downloads go to <run>/downloads", "--screenshot-dir": "captures go to <run>/shots",
-    "--headers": "the app is walked as a user", "--cdp-headers": "it would leave the run's browser", "--action-policy": "it would read a policy of its own",
-    "--enable": "not built", "--ca-cert": "it would change what the browser trusts", "--allow-file-access": "it would read local files",
-}
+# What a walk uses; every other verb of `agent-browser --help` (cookies, state, close, connect, session, install, doctor, record, clipboard,
+# read, batch, trace, ... ) would leave the run, write where it likes or set the login, and is refused.
+BROWSER_VERBS = ("click", "dblclick", "type", "fill", "press", "keyboard", "hover", "focus", "check", "uncheck", "select", "drag", "scroll",
+                 "scrollintoview", "wait", "snapshot", "eval", "back", "forward", "reload", "get", "is", "find", "mouse", "storage", "console",
+                 "errors", "highlight", "set", "network", "tab", "diff", "open", "pushstate", "vitals", "a11y", "upload", "download", "screenshot", "pdf")
+BROWSER_FLAGS = ("--session", "--profile", "--headed", "--cdp", "--executable-path", "--extension", "--state", "--proxy", "--config", "--namespace",
+                 "--restore", "--restore-save", "--session-name", "--auto-connect", "--provider", "-p", "--engine", "--init-script", "--args",
+                 "--download-path", "--screenshot-dir", "--headers", "--cdp-headers", "--action-policy", "--enable", "--ca-cert", "--allow-file-access")
+SUBVERBS = {"set": ("viewport", "device", "media", "offline", "geo"), "network": ("route", "unroute", "requests"), "diff": ("snapshot",)}
 CAPTURE = {"screenshot": ("png", ("--full", "--annotate", "--json")), "pdf": ("pdf", ("--json",))}
 SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -427,25 +379,16 @@ def _next_name(folder, prefix):
 def _vet(run, session, args):
     """(argv for the driver, the capture path or None) or Usage with the reason of the refusal."""
     for a in args:
-        flag = a.split("=", 1)[0]
-        if flag in BROWSER_FLAGS:
-            raise Usage("%s is refused: %s" % (flag, BROWSER_FLAGS[flag]))
+        if a.split("=", 1)[0] in BROWSER_FLAGS:
+            raise Usage("%s is refused: it would leave the run's daemon, profile or browser, or write where it likes" % a.split("=", 1)[0])
     verb, rest = args[0], args[1:]
-    if verb.startswith("-"):
-        raise Usage("the verb comes first, before any flag")
     if verb not in BROWSER_VERBS:
-        raise Usage("%s is not a verb of %s" % (verb, VERSION))
-    if BROWSER_VERBS[verb]:
-        raise Usage("%s is refused: %s" % (verb, BROWSER_VERBS[verb]))
+        raise Usage("%s is refused: a walk does not use it (the verbs of %s that it does are in the allow-list of walk.py)" % (verb, VERSION))
     sub, run_dir = rest[:1], run["run_dir"]
     if verb == "get" and sub == ["cdp-url"]:
         raise Usage("get cdp-url is refused: it hands out the debugging endpoint of the run's browser")
-    if verb == "set" and sub not in (["viewport"], ["device"], ["media"], ["offline"], ["geo"]):
-        raise Usage("set %s is refused: only viewport, device, media, offline and geo are walked" % (sub[0] if sub else ""))
-    if verb == "network" and sub not in (["route"], ["unroute"], ["requests"]):
-        raise Usage("network %s is refused: a har file would land wherever its path says" % (sub[0] if sub else ""))
-    if verb == "diff" and sub != ["snapshot"]:
-        raise Usage("diff %s is refused: it reaches urls and paths the walk did not check" % (sub[0] if sub else ""))
+    if verb in SUBVERBS and (sub or [""])[0] not in SUBVERBS[verb]:
+        raise Usage("%s %s is refused: only %s of it is walked" % (verb, (sub or [""])[0], ", ".join(SUBVERBS[verb])))
     if verb == "wait" and "--download" in rest:
         raise Usage("wait --download is refused: its path would be the caller's")
     plain = [a for a in rest if not a.startswith("-")]
@@ -520,12 +463,10 @@ def _browser(argv):
         r = subprocess.run([run["binary"]] + final, cwd=run_dir, env=env, capture_output=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Failed("the driver did not answer: %s" % e)
-    sys.stdout.flush()
-    sys.stdout.buffer.write(r.stdout)
-    sys.stdout.buffer.flush()
-    sys.stderr.flush()
-    sys.stderr.buffer.write(r.stderr)
-    sys.stderr.buffer.flush()
+    for stream, data in ((sys.stdout, r.stdout), (sys.stderr, r.stderr)):
+        stream.flush()
+        stream.buffer.write(data)
+        stream.buffer.flush()
     if r.returncode == 0 and path:
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             raise Failed("the driver said it saved %s, and the file is %s" % (path, "empty" if os.path.exists(path) else "missing"))

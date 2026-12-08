@@ -1,21 +1,12 @@
 #!/usr/bin/env python3
-"""`fwx walk start` and `fwx walk stop` (commands/walk.py), on a toy local app and the fake agent-browser (fake_agent_browser.py).
+"""`fwx walk` (commands/walk.py) on a toy local app (python's http.server, started by `app_run.up` in the checkout `--repo` names; its page
+shows the ready text only with the cookie `up` leaves in FWX_WALK_STATE) and the fake agent-browser (fake_agent_browser.py), each program alone
+on a PATH of the test's own folders; nothing reads the real home, Orca or a real browser.
 
-The app is python's http.server, started by `app_run.up` in the checkout `--repo` names: its page shows the ready text only with the
-cookie that `up` leaves in FWX_WALK_STATE. Every program lives alone on a PATH of the test's own folders. Nothing reads the real home,
-Orca or a real browser; the fake's answers are the ones a live probe of agent-browser 0.43.0 saw (see its docstring).
-
-Seen red before the code existed (commands/walk.py and its route absent, so every `fwx walk` is "unknown command"; the first lines):
-  FAIL: no driver: exit 2, want 77
-  FAIL: agent-browser 0.42.0 armed a run: exit 2, want 77
-  FAIL: a start of the toy app: exit 2, want 0
-Controls, each a one-line mutant of commands/walk.py seen red (the first FAIL line):
-  - the version is not compared (`rc == 0` only):   FAIL: agent-browser 0.42.0 armed a run: exit 0, want 77
-  - stop leaves login.json:                         FAIL: login.json left in the phase folder
-  - AGENT_BROWSER_SOCKET_DIR is left unset:         FAIL: AGENT_BROWSER_SOCKET_DIR not set: the daemon would share ~/.agent-browser with Orca
-  - a cookie is set with --domain:                  FAIL: cookies set with --domain 127.0.0.1
-  - NOT RUN returns 0:                              FAIL: no driver: exit 0, want 77
-The other checks were seen failing only as the first, red run above (no command at all); none has a mutant of its own.
+Seen red before the code existed (every `fwx walk` was "unknown command"): `FAIL: no driver: exit 2, want 77`, `FAIL: a start of the toy
+app: exit 2, want 0`. One-line mutants of walk.py seen red: the version not compared (`FAIL: agent-browser 0.42.0 armed a run: exit 0, want
+77`); stop leaving login.json (`FAIL: login.json left in the phase folder`); AGENT_BROWSER_SOCKET_DIR unset (`FAIL: AGENT_BROWSER_SOCKET_DIR not
+set: ...`); a cookie set with --domain (`FAIL: cookies set with --domain 127.0.0.1`); NOT RUN returning 0 (`FAIL: no driver: exit 0, want 77`).
 """
 import json
 import os
@@ -166,12 +157,19 @@ class World:
         except (OSError, ValueError):
             return None
 
-    def finish(self):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
         quit_app(self.url)
 
 
 def out(r):
     return r.stdout + r.stderr
+
+
+def up_cwd(w):
+    return open(os.path.join(w.state, "up-cwd.txt"), encoding="utf-8").read().strip() if w.count("up-count") else None
 
 
 def same(a, b):
@@ -180,66 +178,52 @@ def same(a, b):
 
 # ---- finding the driver (D14, C3) ---------------------------------------------------------------------------------------------
 
-w = World(path=helpers.git_tools(helpers.mkdtemp("fwx-walk-empty-")))
-try:
+with World(path=helpers.git_tools(helpers.mkdtemp("fwx-walk-empty-"))) as w:
     r = w.start()
     s.eq("no driver: exit %d, want 77" % r.returncode, r.returncode, 77)
     s.ok("no driver: the line names the fix", NO_DRIVER % "none" in out(r), out(r))
     s.eq("no driver: up never ran", w.count("up-count"), 0)
-finally:
-    w.finish()
 
 old_dir = helpers.mkdtemp("fwx-walk-old-")
 fake_ab(old_dir, version="0.42.0")
-w = World(path=old_dir + os.pathsep + helpers.git_tools(helpers.mkdtemp("fwx-walk-git-")))
-try:
+with World(path=old_dir + os.pathsep + helpers.git_tools(helpers.mkdtemp("fwx-walk-git-"))) as w:
     r = w.start()
     s.eq("agent-browser 0.42.0 armed a run: exit %d, want 77" % r.returncode, r.returncode, 77)
     s.ok("0.42.0: the line says what was found", "(found: " in out(r) and "0.42.0" in out(r) and "no agent-browser 0.43.0" in out(r), out(r))
     s.eq("0.42.0: up never ran", w.count("up-count"), 0)
-finally:
-    w.finish()
 
 home = helpers.mkdtemp("fwx-walk-home-")
 ran = os.path.join(home, "ran")
 for rel in ("Programs/orca/resources", "orca/resources", "Orca/resources", ".local/share/orca/resources", "opt/Orca/resources"):
     for name in ("agent-browser-win32-x64", "agent-browser-linux-x64", "agent-browser-darwin-arm64"):
         helpers.stub(os.path.join(home, rel), name, "open(%r, 'a').write('x')\nprint('agent-browser 0.43.0')\n" % ran)
-w = World(path=helpers.git_tools(helpers.mkdtemp("fwx-walk-empty-")),
-          env={"HOME": home, "USERPROFILE": home, "LOCALAPPDATA": home, "APPDATA": home, "XDG_DATA_HOME": home})
-try:
+with World(path=helpers.git_tools(helpers.mkdtemp("fwx-walk-empty-")), env={"HOME": home, "USERPROFILE": home, "LOCALAPPDATA": home, "APPDATA": home, "XDG_DATA_HOME": home}) as w:
     r = w.start()
     s.ok("the resources/ agent-browser ran", not os.path.exists(ran), "Orca's install folder was searched")
     s.eq("Orca's resources/ present, nothing on PATH: exit %d, want 77" % r.returncode, r.returncode, 77)
-finally:
-    w.finish()
 
 mise_dir = helpers.mkdtemp("fwx-walk-mise-")
 pinned = fake_ab(helpers.mkdtemp("fwx-walk-pinned-"))
 helpers.stub(mise_dir, "mise", "import sys\nsys.exit(3) if sys.argv[1:] != ['which', 'agent-browser'] else print(%r)\n" % pinned)
 path_dir = helpers.mkdtemp("fwx-walk-pathab-")
 fake_ab(path_dir, version="0.42.0")
-w = World(path=mise_dir + os.pathsep + path_dir + os.pathsep + helpers.git_tools(helpers.mkdtemp("fwx-walk-git-")))
-try:
+with World(path=mise_dir + os.pathsep + path_dir + os.pathsep + helpers.git_tools(helpers.mkdtemp("fwx-walk-git-"))) as w:
     r = w.start()
     run = w.json("run.json") or {}
     s.eq("mise's pinned agent-browser is the driver: exit %d, want 0" % r.returncode, r.returncode, 0)
     s.ok("run.json records the pinned binary and its version", same(run.get("binary", "?"), pinned) and run.get("version") == "agent-browser 0.43.0", str(run))
     w.stop()
-finally:
-    w.finish()
 
 # ---- start: the order of the probe, the isolation, the repo ------------------------------------------------------------------
 
 wt = helpers.add_worktree(helpers.toy_repo(), "work")  # another checkout than the one the command runs in
-w = World(env={"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "AGENT_BROWSER_PROFILE": "evil"})
-try:
+with World(env={"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "AGENT_BROWSER_PROFILE": "evil"}) as w:
     r = w.start("--repo", wt)
     s.eq("a start of the toy app: exit %d, want 0" % r.returncode, r.returncode, 0)
     run = w.json("run.json") or {}
     s.ok("run.json: armed, with its fields", run.get("armed") is True and all(k in run for k in ("run_dir", "repo", "url", "binary", "version", "socket_dir", "capacity")), str(run))
     s.ok("run.json: the repo is the one --repo named", same(run.get("repo", "?"), wt), str(run))
-    cwd_up = open(os.path.join(w.state, "up-cwd.txt"), encoding="utf-8").read().strip() if w.count("up-count") else None
+    cwd_up = up_cwd(w)
     s.ok("up ran in %s, not %s" % (cwd_up, wt), cwd_up is not None and same(cwd_up, wt), "up ran in %r, want %r" % (cwd_up, wt))
     s.eq("up ran once", w.count("up-count"), 1)
     login = os.path.join(w.run_dir, "login.json")
@@ -278,17 +262,12 @@ try:
     s.eq("the default agent-browser folder gets nothing", os.listdir(w.default_dir), [])
     s.ok("login.json holds the cookies `up` wrote", os.path.exists(login))
     w.stop()
-finally:
-    w.finish()
 
-w = World()
-try:
+with World() as w:
     r = w.start()
-    cwd_up = open(os.path.join(w.state, "up-cwd.txt"), encoding="utf-8").read().strip() if w.count("up-count") else None
+    cwd_up = up_cwd(w)
     s.ok("without --repo up runs in the current repository", cwd_up is not None and same(cwd_up, w.repo), "got %r, want %r" % (cwd_up, w.repo))
     w.stop()
-finally:
-    w.finish()
 
 # an app that answers before `up`, an url that is not local: exit 2 and `up` never runs
 w = World()
@@ -306,32 +285,19 @@ finally:
         squat.kill()
     squat.wait()
 
-w = World(app_run={"url": "http://example.com/"})
-r = w.start()
-s.eq("an url that is not local: exit %d, want 2" % r.returncode, r.returncode, 2)
-s.eq("an url that is not local: up never ran", w.count("up-count"), 0)
+# ---- an url that is not local is exit 2, NOT RUN is exit 77, never 0 (D5, D8); `up` never runs ---------------------------------------
+for label, kw, needles, code in (
+        ("an url that is not local", {"app_run": {"url": "http://example.com/"}}, (), 2),
+        ("the factory container", {"env": {"FWX_FACTORY_CONTAINER": "1"}}, ("NOT RUN, NOT ARMED",), 77),
+        ("no app_run", {"with_app_run": False}, ("NOT RUN, NOT ARMED", "app_run"), 77),
+        ("app_run.run set", {"app_run": {"run": "rig run --"}}, ("NOT RUN, NOT ARMED", "app_run.run", "ports"), 77)):
+    w = World(**kw)
+    r = w.start()
+    s.eq("%s: exit %d, want %d" % (label, r.returncode, code), r.returncode, code)
+    s.ok("%s: the line holds %s" % (label, needles), all(n in out(r) for n in needles), out(r))
+    s.eq("%s: up never ran" % label, w.count("up-count"), 0)
 
-# ---- NOT RUN is exit 77, never 0 (D5, D8) ------------------------------------------------------------------------------------
-
-w = World(env={"FWX_FACTORY_CONTAINER": "1"})
-r = w.start()
-s.eq("NOT RUN exit 0, want 77: in the factory container, got %d" % r.returncode, r.returncode, 77)
-s.ok("the factory container says NOT RUN, NOT ARMED", "NOT RUN, NOT ARMED" in out(r), out(r))
-s.eq("the factory container: up never ran", w.count("up-count"), 0)
-
-w = World(with_app_run=False)
-r = w.start()
-s.eq("NOT RUN exit 0, want 77: no app_run, got %d" % r.returncode, r.returncode, 77)
-s.ok("no app_run says NOT RUN, NOT ARMED and names app_run", "NOT RUN, NOT ARMED" in out(r) and "app_run" in out(r), out(r))
-
-w = World(app_run={"run": "rig run --"})
-r = w.start()
-s.eq("NOT RUN exit 0, want 77: app_run.run set, got %d" % r.returncode, r.returncode, 77)
-s.ok("app_run.run: the line names it and the ports", "NOT RUN, NOT ARMED" in out(r) and "app_run.run" in out(r) and "ports" in out(r), out(r))
-s.eq("up ran for an app_run.run app", w.count("up-count"), 0)
-
-w = World(env={"FAKE_AB_NO_CHROME": "1"})
-try:
+with World(env={"FAKE_AB_NO_CHROME": "1"}) as w:
     r = w.start()
     s.eq("no Chrome: exit %d, want 77" % r.returncode, r.returncode, 77)
     s.ok("no Chrome: the line names the install", re.search(re.escape(NO_CHROME % "@@").replace("@@", ".+"), out(r)) is not None, out(r))
@@ -341,22 +307,16 @@ try:
     s.ok("no Chrome: nothing answers on the app's port", not answers(w.url))
     s.ok("no Chrome: no login.json, no socket folder left", not os.path.exists(os.path.join(w.run_dir, "login.json"))
          and not any(n.startswith("fwxw-") for n in os.listdir(w.tmp)), str(os.listdir(w.tmp)))
-finally:
-    w.finish()
 
-w = World(env={"TOY_NO_LOGIN": "1"})
-try:
+with World(env={"TOY_NO_LOGIN": "1"}) as w:
     r = w.start()
     s.eq("a login that leaves no cookie: exit %d, want 1" % r.returncode, r.returncode, 1)
     s.ok("a failed start brings the app down", not answers(w.url) and w.count("down-count") == 1)
-finally:
-    w.finish()
 
 # ---- stop --------------------------------------------------------------------------------------------------------------------
 
-w = World()
 other = helpers.mkdtemp("fwx-walk-orca-daemons-")  # stands for ~/.agent-browser, which Orca uses
-try:
+with World() as w:
     s.eq("start before stop", w.start().returncode, 0)
     run = w.json("run.json") or {}
     sock = run.get("socket_dir", "")
@@ -378,62 +338,39 @@ try:
     s.ok("stop exit 0 while :%d answers" % w.port, not answers(w.url))
     s.eq("down.json", w.json("down.json"), {"sessions_closed": ["w1", "w2"], "sessions_left": [], "app_answers": False})
     s.eq("down ran once", w.count("down-count"), 1)
-finally:
-    w.finish()
 
-# a daemon `close` does not end is ended by its pid, then forgotten
-w = World(env={"FAKE_AB_CLOSE_LEAVES": "1"})
-sleeper = None
-try:
-    s.eq("start before stop (daemon that outlives close)", w.start().returncode, 0)
-    sock = (w.json("run.json") or {}).get("socket_dir") or helpers.mkdtemp("fwx-walk-nosock-")
-    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    helpers.write(sock, "w9.pid", str(sleeper.pid))
-    r = w.stop()
-    end = time.monotonic() + 10 * SCALE
-    while sysutil.pid_alive(sleeper.pid) and sleeper.poll() is None and time.monotonic() < end:
-        time.sleep(0.1)
-    s.ok("a daemon pid still alive after close is ended", sleeper.poll() is not None, "pid %d alive" % sleeper.pid)
-    s.eq("that stop exits 0 once the daemon is ended", r.returncode, 0)
-finally:
-    if sleeper is not None and sleeper.poll() is None:
-        sleeper.kill()
-    if sleeper is not None:
-        sleeper.wait()
-    w.finish()
-
-# a pid file older than its process (the pid was reused) is not the run's daemon: stop leaves that process alone.
-# Red before the check (r1-S4): FAIL: a live process that started after its pid file was written was ended by stop
-w = World(env={"FAKE_AB_CLOSE_LEAVES": "1"})
-sleeper = None
-try:
-    s.eq("start before the stale pid file", w.start().returncode, 0)
-    sock = (w.json("run.json") or {}).get("socket_dir")
-    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    stale = helpers.write(sock, "w8.pid", str(sleeper.pid))
-    os.utime(stale, (time.time() - 120, time.time() - 120))
-    r = w.stop()
-    s.ok("a live process that started after its pid file was written was ended by stop", sleeper.poll() is None and sysutil.pid_alive(sleeper.pid))
-    s.eq("stop with a stale pid file: exit %d, want 0" % r.returncode, r.returncode, 0)
-finally:
-    if sleeper is not None:
-        sleeper.kill()
-        sleeper.wait()
-    w.finish()
+# a daemon `close` does not end is ended by its pid, then forgotten; a pid file older than its process (the pid was reused) is not the
+# run's daemon, and stop leaves that process alone. Red before the check (r1-S4): FAIL: a live process that started after its pid file was
+# written was ended by stop
+for stale in (False, True):
+    with World(env={"FAKE_AB_CLOSE_LEAVES": "1"}) as w:
+        s.eq("start before stop (stale %s)" % stale, w.start().returncode, 0)
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        try:
+            pid_file = helpers.write((w.json("run.json") or {}).get("socket_dir"), "w9.pid", str(sleeper.pid))
+            if stale:
+                os.utime(pid_file, (time.time() - 120, time.time() - 120))
+            r = w.stop()
+            try:
+                sleeper.wait(timeout=2 * SCALE)
+            except subprocess.TimeoutExpired:
+                pass
+            s.eq("a process %s its pid file is %s by stop" % ("older than" if stale else "no younger than", "left alone" if stale else "ended"),
+                 sleeper.poll() is None, stale)
+            s.eq("stop exit %d, want 0" % r.returncode, r.returncode, 0)
+        finally:
+            sleeper.kill()
+            sleeper.wait()
 
 # a `down` that leaves the app up: stop says so and exits 1
-w = World(app_run={"down": "true", "ready_timeout_s": 4 * SCALE})
-try:
+with World(app_run={"down": "true", "ready_timeout_s": 4 * SCALE}) as w:
     s.eq("start before the stop that cannot stop", w.start().returncode, 0)
     r = w.stop()
     s.eq("stop exit 0 while :%d answers: exit %d, want 1" % (w.port, r.returncode), r.returncode, 1)
     s.eq("down.json says the app answers", (w.json("down.json") or {}).get("app_answers"), True)
-finally:
-    w.finish()
 
 # stop --dir: every run under <dir>/ui-walk/ with a run.json and no down.json, and no other
-w = World()
-try:
+with World() as w:
     s.eq("start before stop --dir", w.start().returncode, 0)
     done = os.path.join(w.phase, "ui-walk", "9-1")
     helpers.write(done, "run.json", json.dumps({"armed": True, "run_dir": done, "repo": w.repo, "url": w.url, "socket_dir": "x"}))
@@ -442,14 +379,11 @@ try:
     s.eq("stop --dir exit %d, want 0" % r.returncode, r.returncode, 0)
     s.ok("stop --dir stopped the open run", w.json("down.json") is not None and not answers(w.url))
     s.eq("stop --dir left the run that had a down.json alone", json.load(open(os.path.join(done, "down.json"), encoding="utf-8")).get("marker"), 1)
-finally:
-    w.finish()
 
 # ---- the recheck contract ----------------------------------------------------------------------------------------------------
 
-w = World()
 wt2 = helpers.add_worktree(helpers.toy_repo(), "fixed")
-try:
+with World() as w:
     s.eq("first start", w.start().returncode, 0)
     for rel in ("fix.json", "contradicted.json", "shots/w1-1.png", "downloads/x.txt", "verified-t1.json", "rechecked-t1.json", "findings-w1.md",
                 "sessions/w1.json", "profiles/w1/Default", "notes.txt"):
@@ -471,16 +405,13 @@ try:
     s.ok("the recheck serves the checkout it was given", same(run.get("repo", "?"), wt2), str(run))
     s.ok("the recheck's login.json is the new walk's", here("login.json"))
     w.stop()
-finally:
-    w.finish()
 
 # ---- walk browser ------------------------------------------------------------------------------------------------------------
 
 EVIL = {"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "AGENT_BROWSER_PROFILE": "evil", "AGENT_BROWSER_SOCKET_DIR": "/nowhere"}
 ls = lambda d: sorted(os.listdir(d)) if os.path.isdir(d) else []
 size = lambda f: os.path.getsize(f) if os.path.exists(f) else 0
-w = World()
-try:
+with World() as w:
     r = w.browser("w1", "snapshot", run=False)
     s.eq("walk browser with no run: exit %d, want 2" % r.returncode, r.returncode, 2)
     s.eq("walk browser: a run that was never started: exit 2", w.browser("w1", "snapshot").returncode, 2)
@@ -581,17 +512,12 @@ try:
     r = w.browser("w1", "screenshot")
     s.ok("shots/w1-1.png overwritten by the recheck", rd(first) == before and before is not None and os.path.exists(os.path.join(shots, "w1-4.png")), out(r) + str(sorted(ls(shots))))
     w.stop()
-finally:
-    w.finish()
 
-w = World(env={"FAKE_AB_NO_SHOT": "1"})
-try:
+with World(env={"FAKE_AB_NO_SHOT": "1"}) as w:
     s.eq("start before the empty capture", w.start().returncode, 0)
     r = w.browser("w1", "screenshot")
     s.eq("a capture that left no file: exit %d, want 1" % r.returncode, r.returncode, 1)
     w.stop()
-finally:
-    w.finish()
 
 # ---- converge: the verifiers' rows into fix.json and contradicted.json ----------------------------------------------------------
 
@@ -608,13 +534,8 @@ def row(id, verdict, **kw):
 def converge(rows_by_file):
     d = helpers.mkdtemp("fwx-walk-conv-")
     for name, rows in rows_by_file.items():
-        _write(os.path.join(d, name), rows)
+        helpers.write(d, name, json.dumps(rows))
     return d, helpers.fwx(d, "walk", "converge", "--run", d)
-
-
-def _write(path, data):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f)
 
 
 def load(d, name):
