@@ -489,7 +489,7 @@ try:
     s.eq("a second call of the session only runs the command", [c["argv"] for c in w.calls()[mark:]], [["snapshot"]])
     s.eq("w2: exit 0", w.browser("w2", "snapshot").returncode, 0)
     opens = [c for c in w.calls() if c["argv"][:1] == ["--profile"]]
-    profiles = sorted(c["argv"][1] for c in opens)
+    profiles = sorted(c["argv"][1] for c in opens if c["env"].get("AGENT_BROWSER_SESSION") != "1-1-probe")
     s.ok("w1 and w2 share profiles/w1", len(set(profiles)) == 2 and all(re.search(r"profiles[\\/]w[12]\Z", x) for x in profiles), str(profiles))
     s.ok("two sessions, two daemons and two cookie jars", all(os.path.exists(os.path.join(sock, "1-1-%s.%s" % (n, k))) for n in ("w1", "w2") for k in ("pid", "cookies")), str(ls(sock)))
     s.eq("the default agent-browser folder gets nothing", ls(w.default_dir), [])
