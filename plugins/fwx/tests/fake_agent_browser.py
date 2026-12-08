@@ -143,6 +143,9 @@ def main(argv):
     if log:
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "env": {k: v for k, v in os.environ.items() if k.startswith("AGENT_BROWSER_")}}) + "\n")
+    cfg = os.environ.get("AGENT_BROWSER_CONFIG")
+    if cfg and not os.path.isfile(cfg):  # as the real tool: a missing --config file is an error
+        return _fail("config file not found: %s" % cfg, False)
     args, as_json, profile = list(argv), False, None
     while args and args[0] in ("--json", "--profile"):
         if args[0] == "--json":

@@ -136,6 +136,13 @@ class World:
     def browser(self, session, *args, run=True, env=None):
         return self.walk("browser", *(("--run", self.run_dir) if run else ()), session, *args, env=env)
 
+    def config_text(self, sock):
+        try:
+            with open(os.path.join(sock, "config.json"), encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return None
+
     def calls(self):
         try:
             with open(self.log, encoding="utf-8") as f:
@@ -238,9 +245,14 @@ with World(env={"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "A
     s.ok("AGENT_BROWSER_SOCKET_DIR not set: the daemon would share ~/.agent-browser with Orca",
          bool(probe_env_ok) and all(same(c["env"].get("AGENT_BROWSER_SOCKET_DIR", "?"), sock) for c in probe_env_ok), str(probe_env_ok[:1]))
     s.ok("every call: session <run>-probe, nothing of the caller's AGENT_BROWSER_*",
-         bool(probe_env_ok) and all(set(c["env"]) == {"AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_SESSION"} and c["env"]["AGENT_BROWSER_SESSION"] == "1-1-probe"
+         bool(probe_env_ok) and all(set(c["env"]) == {"AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_SESSION", "AGENT_BROWSER_CONFIG"} and c["env"]["AGENT_BROWSER_SESSION"] == "1-1-probe"
                                     for c in probe_env_ok), str(probe_env_ok[:2]))
     s.ok("every call runs with the run folder as cwd", bool(probe_env_ok) and all(same(c["cwd"], w.run_dir) for c in probe_env_ok), str(probe_env_ok[:1]))
+    # s6-1: config discovery is off, the one config being an empty {} in the socket folder. Red at 37aaa3a: FAIL: every call: session
+    # <run>-probe, nothing of the caller's AGENT_BROWSER_* (the env held no AGENT_BROWSER_CONFIG)
+    s.ok("every call loads only the empty config of the socket folder", all(same(c["env"].get("AGENT_BROWSER_CONFIG", "?"), os.path.join(sock, "config.json"))
+                                                                         for c in probe_env_ok), str(probe_env_ok[:1]))
+    s.ok("that config is an empty object", w.config_text(sock) == "{}", w.config_text(sock))
     argvs = [c["argv"] for c in probe_env_ok]
     first = argvs[0] if argvs else []
     s.ok("the first call opens the session with --profile <run>/profiles/probe",
@@ -403,6 +415,13 @@ if not sysutil.WINDOWS:
         del sysutil.open
         sysutil.find_program = real_find
 
+# s6-4: a pid file that is there and unreadable is a session left, not closed. Red before: FAIL: stop with an unreadable pid file: exit 0, want 1
+with World(env={"FAKE_AB_CLOSE_LEAVES": "1"}) as w:
+    s.eq("start before the unreadable pid file", w.start().returncode, 0)
+    helpers.write((w.json("run.json") or {}).get("socket_dir"), "w9.pid", "not a pid")
+    r = w.stop()
+    s.ok("stop with an unreadable pid file: exit %d, want 1" % r.returncode, r.returncode == 1 and "w9" in (w.json("down.json") or {}).get("sessions_left", []), out(r))
+
 # a `down` that leaves the app up: stop says so and exits 1
 with World(app_run={"down": "true", "ready_timeout_s": 4 * SCALE}) as w:
     s.eq("start before the stop that cannot stop", w.start().returncode, 0)
@@ -465,7 +484,7 @@ with World() as w:
     mine = [c for c in w.calls()[mark:]]
     s.ok("snapshot ran without AGENT_BROWSER_SOCKET_DIR", bool(mine) and all(same(c["env"].get("AGENT_BROWSER_SOCKET_DIR", "?"), sock) for c in mine), str(mine[:1]))
     s.ok("every call: session 1-1-w1, nothing of the caller's AGENT_BROWSER_*",
-         bool(mine) and all(c["env"].get("AGENT_BROWSER_SESSION") == "1-1-w1" and set(c["env"]) == {"AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_SESSION"} for c in mine), str(mine[:1]))
+         bool(mine) and all(c["env"].get("AGENT_BROWSER_SESSION") == "1-1-w1" and set(c["env"]) == {"AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_SESSION", "AGENT_BROWSER_CONFIG"} for c in mine), str(mine[:1]))
     s.ok("every call runs with the run folder as cwd", bool(mine) and all(same(c["cwd"], w.run_dir) for c in mine), str(mine[:1]))
     argvs = [c["argv"] for c in mine]
     s.eq("the first call of a session: profile, cookies, the app's url, the viewport, then the command",
