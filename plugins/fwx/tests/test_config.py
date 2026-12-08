@@ -495,4 +495,15 @@ put(ws2, {"schema": 1, "project": {"repos": None}})
 cfg, _ = load(ws2)
 s.eq('"repos": null is normalized to {}', cfg["project"].get("repos", "<absent>") if isinstance(cfg, dict) else cfg, {})
 
+# --- project.app_run: how the UI walk starts and stops the app; None by default, and a file's object is loaded unchanged.
+# Seen red on config.py without the key: FAIL: DEFAULTS project.app_run is None: missing
+tdir = helpers.toy_repo()
+cfg, _ = load(tdir)
+s.eq("DEFAULTS project.app_run is None", cfg["project"].get("app_run", "missing") if isinstance(cfg, dict) else cfg, None)
+APP = {"up": "make up", "run": "", "down": "make down", "url": "http://localhost:3000", "login": "make login",
+       "ready": "Dashboard", "ready_timeout_s": 45}
+put(tdir, {"schema": 1, "project": {"app_run": APP}})
+cfg, _ = load(tdir)
+s.eq("a file's project.app_run is loaded unchanged", cfg["project"].get("app_run", "missing") if isinstance(cfg, dict) else cfg, APP)
+
 s.done()
