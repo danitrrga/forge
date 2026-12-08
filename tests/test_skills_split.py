@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 2 of docs/toolchain-design.md: `forge sync` syncs projects only, `forge skills` owns the skill links,
+"""Step 2 of docs/toolchain-design.md (in the data history): `forge sync` syncs projects only, `forge skills` owns the skill links,
 and session start checks and tells without fixing.
 
 1. `forge sync --all` runs agent config and system doc and nothing else; `forge skills` runs online skills and

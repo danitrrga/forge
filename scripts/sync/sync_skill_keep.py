@@ -15,7 +15,7 @@ WHY THIS EXISTS
   Project-LOCAL skills (.claude/skills/<name>/) are auto-kept by sync_agent_config.py and
   must NOT be listed here. Only GLOBAL skills (~/.claude/skills) need an entry.
 
-THE LAYERS (the tables named below are config/forge.json skill_keep, see docs/portable-design.md)
+THE LAYERS (the tables named below are config/forge.json skill_keep, see docs/portable-design.md (in the data history))
   1. EXTRAS           -- per-project skills_keep, a full replace for the projects listed in it (a project
                          with no row keeps the names it holds).
   2. COMMON_*         -- the capability baseline that belongs in EVERY project:
@@ -46,7 +46,7 @@ if CHECK and "--apply" in sys.argv:
     sys.exit("! --check never writes: drop --apply (or drop --check to write)")
 APPLY = lib.apply_allowed("--apply" in sys.argv)  # a worktree or a copy of forge writes nothing
 
-# The tables are data, in config/forge.json's skill_keep (docs/portable-design.md section 4); the
+# The tables are data, in config/forge.json's skill_keep (in the data history: docs/portable-design.md section 4); the
 # WHY of each is the `_doc` key beside it there. Order is output (the unions append in list order),
 # so nothing here sorts. `~` in a common_env value is written as it is (lib.resolved reads it as this HOME's), and `@NAME` in an extras row is
 # skill_keep.sets[NAME], in place. A missing key is an empty table, which is a stranger's forge.

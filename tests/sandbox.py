@@ -301,7 +301,7 @@ DATA_GIT = ".forge-data.git"
 
 def histories():
     """The git argv prefix of each history that owns this checkout's files: `.git`, and after the
-    split (docs/portable-design.md section 11) `.forge-data.git` over the same work tree. Before the
+    split (in the data history: docs/portable-design.md section 11) `.forge-data.git` over the same work tree. Before the
     split there is one. A prefix goes before the subcommand."""
     out = [["-C", FORGE]]
     if os.path.isdir(os.path.join(FORGE, DATA_GIT)):
@@ -367,7 +367,7 @@ SPARE = {"benchmarks", "docs", "plugins", "tests"}
 def copy_engine(dst, trees=()):
     """The engine files only, as they are on disk: what git tracks (`ls-files -c`) less what
     publish/engine.gitignore leaves out (`ls-files -c -i --exclude-from=...`), which is what a
-    stranger's checkout holds (docs/portable-design.md section 10), less the SPARE trees not named in
+    stranger's checkout holds (in the data history: docs/portable-design.md section 10), less the SPARE trees not named in
     `trees`. No config/forge.json, no projects, no skills/. Not a git repo: a suite that needs one runs
     `git init` itself. Where there is no publish/engine.gitignore (a checkout that is already an engine, after
     the split, or a copy of one that a suite is running in) every tracked file is an engine file:

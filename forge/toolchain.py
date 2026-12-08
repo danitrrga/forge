@@ -5,7 +5,7 @@ moment, and mise keeps every node and python in its own prefix, so the next `lat
 (twice: 14 packages gone the second time). mise's own `npm:` and
 `pipx:` tools live in a per-package directory that holds no node or python version, and
 `python.default_packages_file` is applied inside `mise install python@X`, so forge writes two files and asks
-mise (docs/toolchain-design.md, with the measurements):
+mise (in the data history: docs/toolchain-design.md, with the measurements):
 
   ~/.config/mise/conf.d/forge.toml   the manifest's `tools`, one line each: mise reads conf.d, so forge owns
                                      one whole file and never merges into the user's config.toml

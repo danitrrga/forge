@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 3a of docs/toolchain-design.md: `forge lock` records, in config/forge.lock.json, the versions mise does not
+"""Step 3a of docs/toolchain-design.md (in the data history): `forge lock` records, in config/forge.lock.json, the versions mise does not
 install (Claude Code plugins, outside skills, the npx MCP packages), and `forge update --check [--md]`
 (was `forge versions`) prints those and the mise tool pins together, for release notes.
 

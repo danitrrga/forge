@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T4 of docs/portable-design.md: forge/hooks.py reads config/forge.json. An integration that is off
+"""T4 of docs/portable-design.md (in the data history): forge/hooks.py reads config/forge.json. An integration that is off
 drops forge's own entries from the user-scope files (by exact command, never by marker), `user_hooks`
 rows come from the file and follow the code's rows, `user_settings` come from the file, and the codex
 writer says NOT RUN, NOT ARMED.

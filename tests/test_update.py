@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 6 of docs/toolchain-design.md: `forge update [NAME... | --all] [--apply]` (forge/update.py) moves the
+"""Step 6 of docs/toolchain-design.md (in the data history): `forge update [NAME... | --all] [--apply]` (forge/update.py) moves the
 `track: latest` entries of config/toolchain.json, then installs, relinks and relocks.
 
 The world is a toy under /tmp and nothing of this machine is reachable (DTC-57: `forge toolchain --fix` in a toy world

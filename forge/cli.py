@@ -57,7 +57,7 @@ SYNC = [
     ("agent config", "scripts/sync/sync_agent_config.py", "--apply", []),
     ("system doc", "scripts/sync/sync_system_doc.py", "--apply", []),
 ]
-# forge skills: the user-scope steps, run on their own (docs/toolchain-design.md section 5). The skill links come
+# forge skills: the user-scope steps, run on their own (in the data history: docs/toolchain-design.md section 5). The skill links come
 # last: they link what the two steps before them wrote, and the first apply of a newly shipped skill linked none of
 # it while the links ran first.
 SKILLS = [
@@ -499,7 +499,7 @@ def agents_md_row(only=None):
     return lib.Result("PASS", "agents md", summary)
 
 
-# The smoke check of docs/command-guard-design.md ("Tests"): for every project with
+# The smoke check of docs/command-guard-design.md (in the data history) ("Tests"): for every project with
 # `"command_guard": true`, the guard is wired, its config parses, and the wired command refuses a
 # canary and allows a harmless command.
 GUARD_KEYS = {"_doc", "secret_paths", "harness_paths"}
@@ -705,7 +705,7 @@ def worktree_guard_smoke(only=None):
     if only:
         return lib.Result("PASS", "worktree guard", "%s does not turn it on, or is frozen" % only)
     # A project that asks for the guard and is frozen is configured and checked by nothing: a FAIL. No
-    # project asking for it is a stranger's legitimate zero, a SKIP (docs/portable-design.md section 6).
+    # project asking for it is a stranger's legitimate zero, a SKIP (in the data history: docs/portable-design.md section 6).
     frozen = [n for n, p in sorted(lib.projects().items()) if lib.worktree_guard_on(p) and p.get("frozen")]
     if frozen:
         return lib.Result("FAIL", "worktree guard", "checked 0 projects: %s turn(s) it on but frozen, so forge wires "
@@ -1853,7 +1853,7 @@ def written(lines):
 
 
 def check_and_tell():
-    """What a session start says about the machine, and fixes nothing (docs/toolchain-design.md section 5): one
+    """What a session start says about the machine, and fixes nothing (in the data history: docs/toolchain-design.md section 5): one
     note for a failing `toolchain` row. Every session says it, whatever its project: a python that lost its
     libraries breaks them all."""
     notes = []
@@ -2313,7 +2313,7 @@ def cmd_metrics(a):
     return r.returncode
 
 
-# --- forge init and forge new (docs/portable-design.md section 6): what a new checkout and a new project
+# --- forge init and forge new (in the data history: docs/portable-design.md section 6): what a new checkout and a new project
 # need before the generators have anything to read. Both only create: a file that is already there is kept.
 EXAMPLES = os.path.join(lib.ROOT, "examples")
 KEBAB = new_cmd.KEBAB

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 3b of docs/toolchain-design.md: online skills are `skills` entries in config/toolchain.json, each naming an
+"""Step 3b of docs/toolchain-design.md (in the data history): online skills are `skills` entries in config/toolchain.json, each naming an
 `http:` tool (the archive of a repository at a commit, with a checksum) and a path inside it. `forge skills`
 copies that path out of the mise install into skills/<name> and writes NOTICE.md from the entry, so a copy is
 byte-identical to the archive plus one generated file, and a newcomer's `forge init` rebuilds it from the manifest.

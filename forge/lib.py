@@ -26,7 +26,7 @@ PROJECTS = os.path.join(ROOT, "config", "projects")
 # wrote ~/.codex/hooks.json regardless, so the two could read and write different files.
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 SETTINGS = os.path.join(ROOT, "config", "forge.json")
-# The names `on()` accepts: what a stranger's forge may switch off (docs/portable-design.md section 5): the optional harnesses of
+# The names `on()` accepts: what a stranger's forge may switch off (in the data history: docs/portable-design.md section 5): the optional harnesses of
 # the adapter registry (forge/adapters/), then the two that are not harnesses. `consent` is the consent window
 # (hooks/guard_tool_use.py --consent): absent counts as off, so adding it leaves the generated output unchanged until
 # config/forge.json turns it on.
@@ -58,7 +58,7 @@ def _settings(path):
 
 
 def settings():
-    """config/forge.json, the one data file the engine reads (docs/portable-design.md section 4),
+    """config/forge.json, the one data file the engine reads (in the data history: docs/portable-design.md section 4),
     parsed once per path. Missing or unreadable is an exit 1 with a `!` line, never {}: an engine
     that read {} would switch every integration off and write from nothing. Each caller gets its own
     copy, so one that expands a table in place does not hand the next an expanded one. Not expanded
@@ -1107,7 +1107,7 @@ def ensure_ignored(apply, ppath, entry, repo_owned):
     if repo_owned or os.path.islink(gi):
         # The repo owns its .gitignore. Its own ignore rules decide; when they do not cover the
         # generated path, a repo-owned project gets the line in .git/info/exclude (local, never
-        # tracked: docs/portable-design.md section 5), and one that cannot get it is not written
+        # tracked: docs/portable-design.md (in the data history) section 5), and one that cannot get it is not written
         # at all rather than left to show up in git.
         # A .gitignore that is a symlink is never written through either (adversarial testing found it:
         # one pointing outside the project would edit a file elsewhere), and git

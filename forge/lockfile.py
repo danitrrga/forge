@@ -1,4 +1,4 @@
-"""config/forge.lock.json: the versions forge ships that mise does not install (docs/toolchain-design.md section 4).
+"""config/forge.lock.json: the versions forge ships that mise does not install (in the data history: docs/toolchain-design.md section 4).
 
 `forge lock` reads what is on this machine and writes the file; `forge update --check [--md]` prints it next to the
 pins of config/toolchain.json, for release notes. A release is a commit of both, so a newcomer gets the versions

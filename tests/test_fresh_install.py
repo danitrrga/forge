@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T9 of docs/portable-design.md (sections 6 and 10, point 3): what a stranger gets from `forge init` and
+"""T9 of docs/portable-design.md (in the data history) (sections 6 and 10, point 3): what a stranger gets from `forge init` and
 `forge new`, run in a world the way a stranger has it.
 
 The world is W/forge (an engine-only copy: sandbox.copy_engine, `git init`, one commit), W/home (the HOME
@@ -460,14 +460,14 @@ def main_world():
     pending = cli.pending_writes(out.splitlines())
     check("a second `forge sync --all` dry-run exits 0 with no pending write", code == 0 and pending == 0,
           "exit %d, %d pending: %s" % (code, pending, tail(out, 12)))
-    # The two user-scope steps left forge sync for forge skills (docs/toolchain-design.md section 5).
+    # The two user-scope steps left forge sync for forge skills (in the data history: docs/toolchain-design.md section 5).
     # Control: ("online skills", "scripts/sync/materialise_skills.py", None, "--apply", []) put into cli.SYNC makes it
     # FAIL: "FAIL forge sync --all runs neither of them -- ... == forge: online skills == | NOT RUN, NOT ARMED ...";
     # restored, exit 0.
     check("forge sync --all runs neither of them", "skill links" not in out and "online skills" not in out, tail(out, 12))
     code, out = w.forge("skills")
     check("forge skills exits 0", code == 0, "exit %d: %s" % (code, tail(out, 12)))
-    # docs/portable-design.md section 10 says the relink line reads NOT RUN, NOT ARMED; the code (T5) prints a SKIP line.
+    # docs/portable-design.md (in the data history) section 10 says the relink line reads NOT RUN, NOT ARMED; the code (T5) prints a SKIP line.
     check("the relink step says SKIP, with nothing to link", "relink_skills: SKIP -- skills/ holds no skill, so there is nothing to link" in out, tail(out, 12))
     # Control: a ("gsd runtime", ...) step put back into cli.SKILLS gives "111 check(s), 2 failure(s)": "FAIL forge skills
     # has no gsd runtime step" and "FAIL forge skills with gsd on has no gsd runtime step and no '!' line".
