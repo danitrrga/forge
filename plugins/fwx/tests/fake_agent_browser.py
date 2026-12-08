@@ -1,6 +1,6 @@
 """A fake `agent-browser` for test_walk.py: the commands `fwx walk start` and `stop` send, with the answers 0.43.0 gave in a live probe.
 
-Probed 2026-12-08 on Windows 11 with Orca's copy of the binary (`agent-browser 0.43.0`), one session, a fresh `--profile`, a short
+Probed on Windows 11 with Orca's copy of the binary (`agent-browser 0.43.0`), one session, a fresh `--profile`, a short
 `AGENT_BROWSER_SOCKET_DIR`, cwd with no agent-browser.json. Text output starts with a check mark; `--json` answers
 `{"success":..,"data":..,"error":..}`. What the real tool printed (rc in brackets):
   --version                                  `agent-browser 0.43.0` [0]
