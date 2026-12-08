@@ -2687,7 +2687,7 @@ def build_parser():
     c = sub.add_parser("commit", help="commit each changed path to the history that owns it")
     c.add_argument("-m", "--message", required=True)
     c.add_argument("paths", nargs="*", help="only these paths")
-    c.add_argument("--all", action="store_true", help="every change, when no path is named")
+    c.add_argument("--all", action="store_true", help="every change the two statuses show, when no path is named (a new data file goes in only when named)")
     c.set_defaults(fn=lambda a: _publish().cmd_commit(a))
     i = sub.add_parser("init", help="first run for a new checkout: its data, sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")

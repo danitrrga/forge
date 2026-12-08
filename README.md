@@ -430,7 +430,8 @@ variable and the others do not. It replaces itself with `claude`, passes every a
 table exits 2; no `claude` on PATH exits 127.
 
 `forge commit` stages each changed path in the history that owns it: a path the engine's `.gitignore` does not
-ignore goes to the engine history, every other path to your data history when you have one (`--track`).
+ignore goes to the engine history, every other path to your data history when you have one (`--track`). `--all`
+takes what the two statuses show: a new file of the data history goes in only when you name it or a folder holding it.
 
 ## Requirements
 
