@@ -152,7 +152,18 @@ def process_started(pid):
             return ((times[0].dwHighDateTime << 32 | times[0].dwLowDateTime) - 116444736000000000) / 1e7
         finally:
             k32.CloseHandle(h)
-    r = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:  # Linux: the start in clock ticks after boot, no program needed
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            ticks = int(f.read().rsplit(b")", 1)[1].split()[19])
+        with open("/proc/stat", "rb") as f:
+            boot = int(re.search(rb"^btime (\d+)", f.read(), re.M).group(1))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, AttributeError):
+        pass
+    ps = find_program("ps")  # macOS has no /proc
+    if not ps:
+        return None
+    r = subprocess.run([ps, "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     m = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", r.stdout.strip())  # [[dd-]hh:]mm:ss
     if not m:
         return None
