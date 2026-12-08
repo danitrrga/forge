@@ -17,7 +17,14 @@ Probed on Windows 11 with Orca's copy of the binary (`agent-browser 0.43.0`), on
   close                                      `✓ Browser closed` [0]
   open with AGENT_BROWSER_EXECUTABLE_PATH set to a missing file: stderr `✗ Auto-launch failed: Failed to launch Chrome at "<path>": The
                                              system cannot find the file specified. (os error 2)` [1], and the session's daemon files stay
-Not probed, so not faked: any other verb answers `Unknown command` [2].
+  set viewport 1309 818                      `✓ Done` [0]
+  screenshot <path>                          writes the file, `✓ Screenshot saved to <path>` [0]
+  screenshot [--full]  (no path)             writes into ~/.agent-browser/tmp/screenshots/screenshot-<ms>.png and says so [0]
+  tab list / tab new / tab close             `→ [t1] about:blank - about:blank` (the active tab starts with an arrow) / `about:blank` / `✓ Tab [t2] closed` [0]
+  snapshot (blank page)                      `(empty page)` [0]
+  <anything else, e.g. doctor-x>             `Unknown command: <it>` [1]
+Verbs of the 0.43.0 --help that were not probed are accepted and answer `✓ Done` (their real text is not known); `pdf <path>` also
+writes its file and says `✓ PDF saved to <path>` (a guess).
 
 The fake keeps its state in the socket folder it is given (the default folder, when the variable is unset, is FAKE_AB_DEFAULT_DIR: the
 stand-in for ~/.agent-browser, which Orca uses): <session>.pid, <session>.cookies and <session>.page. A page is what an http GET with
@@ -26,6 +33,7 @@ FAKE_AB_LOG: {argv, env (the AGENT_BROWSER_* variables), cwd}.
   FAKE_AB_VERSION         the version printed by --version (default 0.43.0)
   FAKE_AB_NO_CHROME=1     `open` fails as above
   FAKE_AB_CLOSE_LEAVES=1  `close` answers `✓ Browser closed` and leaves the daemon files
+  FAKE_AB_NO_SHOT=1       `screenshot` and `pdf` answer as if they saved, and write nothing
 """
 import json
 import os
@@ -38,6 +46,12 @@ OK = "✓"
 NO_CHROME = '✗ Auto-launch failed: Failed to launch Chrome at "%s": The system cannot find the file specified. (os error 2)'
 COOKIE_FLAGS_WITH_VALUE = ("--url", "--expires", "--sameSite", "--same-site")
 COOKIE_FLAGS_ALONE = ("--httpOnly", "--http-only", "--secure")
+# the verbs of `agent-browser --help` 0.43.0 that are not modelled: accepted, `✓ Done`
+ACCEPTED = ("read", "click", "dblclick", "type", "fill", "press", "keyboard", "hover", "focus", "check", "uncheck", "select", "drag", "upload",
+            "download", "scroll", "scrollintoview", "eval", "connect", "back", "forward", "reload", "get", "is", "find", "mouse", "network",
+            "cookies", "storage", "diff", "trace", "profiler", "record", "console", "errors", "highlight", "inspect", "clipboard", "stream",
+            "webmcp", "flow", "react", "vitals", "a11y", "pushstate", "removeinitscript", "batch", "auth", "plugin", "confirm", "deny", "session",
+            "mcp", "chat", "dashboard", "install", "upgrade", "doctor", "profiles", "skills", "state")
 
 
 def _out(text, as_json, data=None):
@@ -134,6 +148,24 @@ def _wait(args, as_json, state):
         time.sleep(0.05)
 
 
+def _capture(rest, as_json, ext, label):
+    pos = [a for a in rest if not a.startswith("--")]
+    path = pos[0] if pos else os.path.join(os.environ["FAKE_AB_DEFAULT_DIR"], "tmp", "screenshots", "screenshot-%d.%s" % (time.time_ns() // 1000000, ext))
+    if os.environ.get("FAKE_AB_NO_SHOT") != "1":
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"PNG fake " + str(time.time_ns()).encode())  # a different file each call
+    return _out("%s %s saved to %s" % (OK, label, path), as_json)
+
+
+def _tab(rest, as_json):
+    if rest[:1] == ["new"]:
+        return _out(rest[1] if len(rest) > 1 else "about:blank", as_json)
+    if rest[:1] == ["close"]:
+        return _out("%s Tab [t2] closed" % OK, as_json)
+    return _out("→ [t1] about:blank - about:blank", as_json)
+
+
 def main(argv):
     sock = os.environ.get("AGENT_BROWSER_SOCKET_DIR") or os.environ["FAKE_AB_DEFAULT_DIR"]
     session = os.environ.get("AGENT_BROWSER_SESSION", "default")
@@ -162,13 +194,27 @@ def main(argv):
         return _cookies_set(rest[1:], as_json, state)
     if verb == "wait":
         return _wait(rest, as_json, state)
+    if verb == "set" and rest[:1] == ["viewport"] and len(rest) == 3:
+        return _out(OK + " Done", as_json)
+    if verb == "set" and rest[:1] in (["device"], ["media"], ["offline"], ["geo"], ["headers"], ["credentials"]):
+        return _out(OK + " Done", as_json)
+    if verb == "screenshot":
+        return _capture(rest, as_json, "png", "Screenshot")
+    if verb == "pdf" and rest:
+        return _capture(rest, as_json, "pdf", "PDF")
+    if verb == "tab":
+        return _tab(rest, as_json)
+    if verb == "snapshot":
+        return _out("(empty page)", as_json)
+    if verb in ACCEPTED:
+        return _out(OK + " Done", as_json)
     if verb == "close":
         if os.environ.get("FAKE_AB_CLOSE_LEAVES") != "1":
             for path in state.values():
                 if os.path.exists(path):
                     os.remove(path)
         return _out(OK + " Browser closed", as_json)
-    return _fail("Unknown command: %s" % " ".join(args), as_json, rc=2)
+    return _fail("Unknown command: %s" % " ".join(args), as_json, rc=1)
 
 
 if __name__ == "__main__":

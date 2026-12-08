@@ -142,6 +142,9 @@ class World:
     def stop(self):
         return self.walk("stop", "--run", self.run_dir)
 
+    def browser(self, session, *args, run=True, env=None):
+        return self.walk("browser", *(("--run", self.run_dir) if run else ()), session, *args, env=env)
+
     def calls(self):
         try:
             with open(self.log, encoding="utf-8") as f:
@@ -451,5 +454,120 @@ try:
     w.stop()
 finally:
     w.finish()
+
+# ---- walk browser ------------------------------------------------------------------------------------------------------------
+
+EVIL = {"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "AGENT_BROWSER_PROFILE": "evil", "AGENT_BROWSER_SOCKET_DIR": "/nowhere"}
+ls = lambda d: sorted(os.listdir(d)) if os.path.isdir(d) else []
+size = lambda f: os.path.getsize(f) if os.path.exists(f) else 0
+w = World()
+try:
+    r = w.browser("w1", "snapshot", run=False)
+    s.eq("walk browser with no run: exit %d, want 2" % r.returncode, r.returncode, 2)
+    s.eq("walk browser: a run that was never started: exit 2", w.browser("w1", "snapshot").returncode, 2)
+    s.eq("start before walk browser", w.start().returncode, 0)
+    sock = (w.json("run.json") or {}).get("socket_dir", "")
+    mark = len(w.calls())
+    r = w.browser("w1", "snapshot", env=EVIL)
+    s.eq("snapshot: exit %d, want 0" % r.returncode, r.returncode, 0)
+    s.eq("snapshot's output passes through unchanged", r.stdout, "(empty page)\n")
+    mine = [c for c in w.calls()[mark:]]
+    s.ok("snapshot ran without AGENT_BROWSER_SOCKET_DIR", bool(mine) and all(same(c["env"].get("AGENT_BROWSER_SOCKET_DIR", "?"), sock) for c in mine), str(mine[:1]))
+    s.ok("every call: session 1-1-w1, nothing of the caller's AGENT_BROWSER_*",
+         bool(mine) and all(c["env"].get("AGENT_BROWSER_SESSION") == "1-1-w1" and set(c["env"]) == {"AGENT_BROWSER_SOCKET_DIR", "AGENT_BROWSER_SESSION"} for c in mine), str(mine[:1]))
+    s.ok("every call runs with the run folder as cwd", bool(mine) and all(same(c["cwd"], w.run_dir) for c in mine), str(mine[:1]))
+    argvs = [c["argv"] for c in mine]
+    s.eq("the first call of a session: profile, cookies, the app's url, the viewport, then the command",
+         [a[2:] if a[:1] == ["--profile"] else a for a in argvs],
+         [["open", "about:blank"], ["cookies", "set", "sess", "abc", "--url", w.url], ["cookies", "set", "keep", "k1", "--url", w.url,
+          "--expires", (argvs[2][-1] if len(argvs) > 2 and argvs[2] else "")], ["open", w.url], ["set", "viewport", "1309", "818"], ["snapshot"]])
+    s.ok("the first call opens --profile <run>/profiles/w1", bool(argvs) and argvs[0][:1] == ["--profile"] and same(argvs[0][1], os.path.join(w.run_dir, "profiles", "w1")), str(argvs[:1]))
+    rec = w.json("sessions/w1.json")
+    s.ok("sessions/w1.json records the session", isinstance(rec, dict) and rec.get("session") == "w1", str(rec))
+    mark = len(w.calls())
+    s.eq("a second call: exit 0", w.browser("w1", "snapshot").returncode, 0)
+    s.eq("a second call of the session only runs the command", [c["argv"] for c in w.calls()[mark:]], [["snapshot"]])
+    s.eq("w2: exit 0", w.browser("w2", "snapshot").returncode, 0)
+    opens = [c for c in w.calls() if c["argv"][:1] == ["--profile"]]
+    profiles = sorted(c["argv"][1] for c in opens)
+    s.ok("w1 and w2 share profiles/w1", len(set(profiles)) == 2 and all(re.search(r"profiles[\\/]w[12]\Z", x) for x in profiles), str(profiles))
+    s.ok("two sessions, two daemons and two cookie jars", all(os.path.exists(os.path.join(sock, "1-1-%s.%s" % (n, k))) for n in ("w1", "w2") for k in ("pid", "cookies")), str(ls(sock)))
+    s.eq("the default agent-browser folder gets nothing", ls(w.default_dir), [])
+
+    # D4: what a walker needs passes; what leaves the app, the run or the machine is refused with exit 2 and nothing run
+    def refused(label, *args, session="w1"):
+        before = len(w.calls())
+        r = w.browser(session, *args)
+        s.ok("%s ran" % label, r.returncode == 2 and len(w.calls()) == before, "exit %d, %d new calls: %s" % (r.returncode, len(w.calls()) - before, out(r)))
+
+    def passes(label, *args):
+        r = w.browser("w1", *args)
+        s.ok("%s refused" % label, r.returncode == 0, "exit %d: %s" % (r.returncode, out(r)))
+
+    other = "http://127.0.0.1:%d/" % (w.port + 1)
+    for args in (("click", "@e1"), ("fill", "@e2", "hello"), ("get", "box", "@e3"), ("get", "title"), ("is", "visible", "#x"), ("eval", "document.title"),
+                 ("console",), ("errors",), ("network", "requests"), ("scroll", "down", "300"), ("wait", "--text", READY), ("set", "viewport", "390", "844"),
+                 ("set", "media", "dark"), ("set", "device", "iPhone 14"), ("tab", "list"), ("tab", "2"), ("tab", "close"), ("tab", "new", w.url + "x"),
+                 ("open", w.url + "other"), ("reload",), ("back",), ("snapshot", "-i"), ("find", "role", "button", "click"), ("press", "Tab")):
+        passes(" ".join(args), *args)
+    inside = os.path.join(w.run_dir, "fixture.txt")
+    helpers.write(w.run_dir, "fixture.txt", "x\n")
+    passes("upload @e5 <run>/fixture.txt", "upload", "@e5", inside)
+    passes("download @e6 into the run", "download", "@e6")
+    dl = ([c["argv"] for c in w.calls() if c["argv"][:1] == ["download"]] or [[]])[-1]
+    s.ok("download's path is under <run>/downloads", len(dl) == 3 and same(os.path.dirname(dl[2]), os.path.join(w.run_dir, "downloads")), str(dl))
+
+    refused("open https://example.com", "open", "https://example.com")
+    refused("open another port", "open", other)
+    refused("open with the app's host as the user name", "open", "http://127.0.0.1:%d@example.com/" % w.port)
+    refused("tab new https://example.com", "tab", "new", "https://example.com")
+    for flag, val in (("--session", "x"), ("--profile", "/x"), ("--headed", None), ("--cdp", "9222"), ("--executable-path", "/x"), ("--extension", "/x"),
+                      ("--state", "/x"), ("--proxy", "http://x"), ("--profile=/x", None)):
+        refused("snapshot %s" % flag, "snapshot", flag, *([val] if val else []))
+    refused("a flag before the verb", "--session", "x", "snapshot")
+    for verb in (("cookies", "get"), ("state", "save", "/x"), ("close",), ("connect", "9222"), ("session", "list"), ("install",), ("doctor",),
+                 ("record", "start", "/x"), ("clipboard", "read"), ("set", "headers", "{}"), ("set", "credentials", "u", "p"), ("read", w.url),
+                 ("batch", "open https://example.com"), ("frobnicate",), ("get", "cdp-url"), ("network", "har", "start", "/x")):
+        refused(" ".join(verb), *verb)
+    refused("upload ~/notes.txt", "upload", "@e5", "~/notes.txt")
+    refused("upload from outside the run", "upload", "@e5", helpers.write(helpers.mkdtemp("fwx-walk-elsewhere-"), "n.txt", "x"))
+    refused("upload next to the run through ..", "upload", "@e5", os.path.join(w.run_dir, "..", "n.txt"))
+    refused("download to a path", "download", "@e6", "/x/y")
+
+    # captures: the wrapper chooses the path, under <run>/shots, numbered per session
+    shots = os.path.join(w.run_dir, "shots")
+    refused("a screenshot path from the caller (capture written outside <run>/shots)", "screenshot", os.path.join(w.tmp, "mine.png"))
+    refused("a pdf path from the caller", "pdf", os.path.join(w.tmp, "mine.pdf"))
+    r = w.browser("w1", "screenshot")
+    first = os.path.join(shots, "w1-1.png")
+    s.eq("screenshot: exit %d, want 0" % r.returncode, r.returncode, 0)
+    s.ok("screenshot: the wrapper prints the path written", same(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "?", first), out(r))
+    s.ok("capture written outside <run>/shots", size(first) > 0 and ls(w.default_dir) == [] and ls(shots) == ["w1-1.png"], str(ls(shots)))
+    r = w.browser("w1", "screenshot", "--full", "--annotate")
+    s.ok("--full and --annotate pass", r.returncode == 0 and os.path.exists(os.path.join(shots, "w1-2.png")), out(r))
+    r = w.browser("w1", "pdf")
+    s.ok("pdf: <run>/shots/w1-3.pdf", r.returncode == 0 and size(os.path.join(shots, "w1-3.pdf")) > 0, out(r))
+    r = w.browser("w2", "screenshot")
+    s.ok("another session numbers its own: shots/w2-1.png", r.returncode == 0 and os.path.exists(os.path.join(shots, "w2-1.png")), out(r))
+    rd = lambda f: open(f, "rb").read() if os.path.exists(f) else None
+    before = rd(first)
+    s.eq("stop of the first walk", w.stop().returncode, 0)
+    s.eq("walk browser after stop: exit 2", w.browser("w1", "snapshot").returncode, 2)
+    s.eq("the recheck's start", w.start().returncode, 0)
+    r = w.browser("w1", "screenshot")
+    s.ok("shots/w1-1.png overwritten by the recheck", rd(first) == before and before is not None and os.path.exists(os.path.join(shots, "w1-4.png")), out(r) + str(sorted(ls(shots))))
+    w.stop()
+finally:
+    w.finish()
+
+w = World(env={"FAKE_AB_NO_SHOT": "1"})
+try:
+    s.eq("start before the empty capture", w.start().returncode, 0)
+    r = w.browser("w1", "screenshot")
+    s.eq("a capture that left no file: exit %d, want 1" % r.returncode, r.returncode, 1)
+    w.stop()
+finally:
+    w.finish()
+
 
 s.done()
