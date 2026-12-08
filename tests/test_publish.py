@@ -683,7 +683,8 @@ def commit_cases():
     root = toy("overlay", overlay=True)
     write(root, "config/projects/a.claude.json", "{}\n")
     write(root, "notes.txt", "n\n")
-    code, out = forge(root, "commit", "--all", "-m", "seed")
+    # The seed names the root: --all takes no untracked data file (DTC-175, below), naming a path does.
+    code, out = forge(root, "commit", "-m", "seed", ".")
     want("seed = exit", code, 0)
     git_out(root, "config", "core.hooksPath", "githooks")
     # forge/ and its packages (forge/adapters/): every .py file under it.
@@ -697,6 +698,10 @@ def commit_cases():
          [f for f in files_of(root, data=True) if f.startswith((".git/", ".forge-data.git/"))], [])
     want("seed: a second run has nothing to commit = exit", forge(root, "commit", "--all", "-m", "again")[0], 0)
     # The routing: one change in each history, and a new file outside the allowlist.
+    # --all commits what the two statuses show (the data history's hides its untracked files, status.showUntrackedFiles=no)
+    # and leaves a new data file out, counted in a note: on a real checkout it swept in every untracked file the engine
+    # ignores (27,390 paths on one machine, a `git add` too long for Windows' command line). Red before the change (DTC-175):
+    # "mixed: data files = ['config/projects/a.claude.json', 'notes/new.md'], want ['config/projects/a.claude.json']".
     e0, d0 = head(root), head(root, data=True)
     write(root, "forge/extra.py", "X = 1\n")
     write(root, "config/projects/a.claude.json", '{"a": 1}\n')
@@ -704,14 +709,21 @@ def commit_cases():
     code, out = forge(root, "commit", "--all", "-m", "mixed change")
     want("mixed change = exit", code, 0)
     want("mixed: engine files", files_of(root), ["forge/extra.py"])
-    want("mixed: data files", files_of(root, data=True), ["config/projects/a.claude.json", "notes/new.md"])
+    want("mixed: data files", files_of(root, data=True), ["config/projects/a.claude.json"])
     want("mixed: both histories grew by one", (g(root, "rev-list", "--count", e0 + "..HEAD")[1].strip(),
                                                g(root, "rev-list", "--count", d0 + "..HEAD", data=True)[1].strip()), ("1", "1"))
     want("mixed: one message", (g(root, "log", "-1", "--format=%s")[1].strip(), g(root, "log", "-1", "--format=%s", data=True)[1].strip()),
          ("mixed change", "mixed change"))
     has("mixed: both hashes", out, head(root)[:7], head(root, data=True)[:7])
-    has("mixed: the private-by-default line", out, "notes/new.md went to the private history; to publish it, add !/notes/new.md to .gitignore")
+    has("mixed: the new data file is counted, not committed", out,
+        "note: --all left out 1 untracked file(s) of the private history; name a path to commit a new file")
     lacks("mixed: a tracked data file is not announced", out, "config/projects/a.claude.json went")
+    want("mixed: only the new data file is left", dirty(root), ([], ["?? notes/new.md"]))
+    # Named, the new file goes in, with the private-by-default line.
+    code, out = forge(root, "commit", "-m", "new note", "notes/new.md")
+    want("a new data file named = exit", code, 0)
+    want("a new data file named: data files", files_of(root, data=True), ["notes/new.md"])
+    has("mixed: the private-by-default line", out, "notes/new.md went to the private history; to publish it, add !/notes/new.md to .gitignore")
     want("mixed: nothing left in either", dirty(root), ([], []))
     # Named paths narrow the set.
     write(root, "forge/extra.py", "X = 2\n")
@@ -751,7 +763,7 @@ def commit_cases():
     root = toy("overlay-noexclude", overlay=True)
     write(root, ".forge-data.git/info/exclude", "/bin\n/forge\n/githooks\n/.gitignore\n")
     write(root, "n.txt", "n\n")
-    code, out = forge(root, "commit", "--all", "-m", "seed")
+    code, out = forge(root, "commit", "-m", "seed", ".")
     want("no exclude lines: data files", files_of(root, data=True), ["n.txt"])
     # Without a second history it is plain add and commit.
     root = toy("single")
@@ -793,7 +805,7 @@ def commit_edge_cases():
     write(root, "config/p.json", "{}\n")
     write(root, "keep.txt", "k\n")
     write(root, "notes.txt", "n\n")
-    want("edge: seed = exit", forge(root, "commit", "--all", "-m", "seed")[0], 0)
+    want("edge: seed = exit", forge(root, "commit", "-m", "seed", ".")[0], 0)
     # E1-4: a path both histories track, then deleted. The ignore hint tells users to un-ignore it.
     with open(os.path.join(root, ".gitignore"), "a") as f:
         f.write("!/config/\n!/config/p.json\n")
@@ -829,7 +841,7 @@ def hook_cases():
         want("githooks/%s is an executable file" % name, os.path.isfile(p) and os.access(p, os.X_OK), True)
     root = toy("hooks", overlay=True)
     write(root, "config/projects/a.claude.json", "{}\n")
-    code, out = forge(root, "commit", "--all", "-m", "seed")
+    code, out = forge(root, "commit", "-m", "seed", ".")
     want("hooks: seed = exit", code, 0)
     git_out(root, "config", "core.hooksPath", "githooks")
     if os.path.isdir(os.path.join(root, "githooks")):
@@ -1235,22 +1247,67 @@ def push_scope_cases():
     lacks("a tip git cannot list", out, "PASS", "no new commit")
 
 
+def commit_long_cases():
+    """A commit of many paths hands them to `git add` and `git commit` through --pathspec-from-file on stdin, never on the
+    command line: Windows' limit is 32,767 characters and a list of 27,390 paths ended in WinError 206 (DTC-175). The trace
+    case is red on every system, the commit itself only where the line is too long. Red before the change: "long list: add
+    and commit read the paths from stdin = [False, False], want [True, True]" and, in WSL, "long list: no git command line
+    holds the paths = [100073, 100088], want []"; on Windows also "long list = exit = 1, want 0" with "FileNotFoundError:
+    [WinError 206] The filename or extension is too long"."""
+    root = toy("long", overlay=True)
+    want("long list: seed = exit", forge(root, "commit", "-m", "seed", ".")[0], 0)
+    names = ["notes/a-folder-with-a-rather-long-name-to-fill-the-line/file-%04d-with-some-padding-in-its-name.txt" % i
+             for i in range(1000)]
+    for n in names:
+        write(root, n, "x\n")
+    trace = os.path.join(TMP, "long-trace.txt")
+    code, out = run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "-m", "many", "notes"], root,
+                    env=dict(ENV, GIT_TRACE=trace))
+    want("long list = exit", code, 0)
+    want("long list: every file in the data commit", len(files_of(root, data=True)), len(names))
+    lines = [l for l in (open(trace, errors="replace").read().splitlines() if os.path.exists(trace) else [])
+             if "built-in: git " in l and any(" %s " % c in l for c in ("add", "commit"))]
+    got = [any("--pathspec-from-file=-" in l for l in lines if " %s " % c in l) for c in ("add", "commit")]
+    want("long list: add and commit read the paths from stdin", got, [True, True])
+    want("long list: no git command line holds the paths", [len(l) for l in lines if len(l) > 2000], [])
+    # Non-ASCII paths: git reads the stdin pathspec as UTF-8 and writes paths as UTF-8, whatever the locale's code page
+    # (cp1252 on Windows); one name is outside cp1252, and the UTF-8 of U+015D holds 0x9D, a byte cp1252 cannot decode.
+    # forge runs here without the sandbox's PYTHONUTF8=1, as a user's shell runs it. Only a code page that is not UTF-8
+    # shows the fault, so it is red on Windows and passes either way on a UTF-8 Linux. Red before the change, on
+    # Windows: "non-ASCII named paths = exit = (1, '... publish.py", line 249, in nul_list ... AttributeError: 'NoneType'
+    # object has no attribute 'split''), want (0, '')" (cp1252 could not decode git's output) and "non-ASCII named paths:
+    # in the data commit = [the 1000 notes of the commit before], want [...]"; with git read and written as UTF-8 but the
+    # note printed in cp1252: "UnicodeEncodeError: 'charmap' codec can't encode character 'ŝ'", after the commit.
+    uni = ["notes/ñ.md", "notes/日本.md", "notes/ŝ.md"]
+    for n in uni:
+        write(root, n, "x\n")
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "-m", "non-ascii"] + uni, cwd=root,
+                       env={k: v for k, v in ENV.items() if k != "PYTHONUTF8"}, capture_output=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    want("non-ASCII named paths = exit", (r.returncode, r.stderr.decode("utf-8", "replace")[-200:] if r.returncode else ""), (0, ""))
+    r = subprocess.run(["git", "--git-dir", os.path.join(root, ".forge-data.git"), "--work-tree", root, "-c", "core.quotePath=false",
+                        "show", "-z", "--name-only", "--format=", "HEAD"], cwd=root, env=ENV, capture_output=True, timeout=60)
+    want("non-ASCII named paths: in the data commit", sorted(n for n in r.stdout.decode("utf-8", "replace").split("\0") if n),
+         sorted(uni))
+
+
 # --- 5c. forge commit and the layout of `.fwx/`
 def layout_cases():
     # Red before the change, at 56a196a, each message from the unchecked code:
     #  "layout: a bad path = exit: got 0, want 2" (`forge commit -m m .fwx/Notes.md` commits it to the private history);
-    # checking `a.paths` instead of the routed paths: "layout: --all with a bad path = exit: got 0, want 2" (paths are empty);
+    # checking `a.paths` instead of the routed paths: "layout: --all with a bad path = exit: got 0, want 2" (paths are empty;
+    # the root is named now, since --all takes no untracked data file);
     # checking the deleted paths too: "layout: a rename to lowercase = exit: got 2, want 0" on `.fwx/PROJECT.md`.
     root = toy("layout", overlay=True, fwx_lib=True)
     write(root, ".fwx/project.md", "p\n")
     write(root, "notes.txt", "n\n")
-    want("layout: seed = exit", forge(root, "commit", "--all", "-m", "seed")[0], 0)
+    want("layout: seed = exit", forge(root, "commit", "-m", "seed", ".")[0], 0)
     e0, d0 = head(root), head(root, data=True)
     # A plain file name is not a file of the root: the check names it and neither history moves.
     write(root, ".fwx/Notes.md", "x\n")
     write(root, "notes.txt", "changed\n")
     for label, argv in (("a bad path", ["commit", "-m", "m", ".fwx/Notes.md"]), ("the folder holding it", ["commit", "-m", "m", ".fwx"]),
-                        ("--all with it changed", ["commit", "--all", "-m", "m"])):
+                        ("the root with it changed", ["commit", "-m", "m", "."])):
         code, out = forge(root, *argv)
         want("layout: %s = exit" % label, code, 2)
         has("layout: %s" % label, out, ".fwx/Notes.md: upper-case letter or space in a name; belongs in")
@@ -1262,7 +1319,7 @@ def layout_cases():
     for n in names:
         write(root, n, "x\n")
     for seed in ("1", "2", "3"):
-        code, out = run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "--all", "-m", "m"], root, env=dict(ENV, PYTHONHASHSEED=seed))
+        code, out = run([sys.executable, os.path.join(root, "bin", "forge"), "commit", "-m", "m", "."], root, env=dict(ENV, PYTHONHASHSEED=seed))
         got = [l.split(": ", 1)[0] for l in out.splitlines() if l.startswith(".fwx/Bad")]
         want("layout: the refusal lines are sorted (PYTHONHASHSEED=%s)" % seed, got, sorted(names))
     for n in names:
@@ -1293,7 +1350,7 @@ def layout_cases():
     # Without the plugin's lib the commit goes on and says the check did not run.
     root = toy("layout-nolib", overlay=True)
     write(root, ".fwx/Notes.md", "x\n")
-    code, out = forge(root, "commit", "--all", "-m", "no lib")
+    code, out = forge(root, "commit", "-m", "no lib", ".")
     want("layout without the plugin's lib = exit", code, 0)
     has("layout without the plugin's lib", out, "NOT RUN, NOT ARMED: fwx layout check (")
     want("layout without the plugin's lib: committed", files_of(root, data=True), [".fwx/Notes.md"])
@@ -1310,7 +1367,7 @@ def layout_cases():
     # Nothing under .fwx/ changed: no line about the check at all.
     root = toy("layout-none", overlay=True)
     write(root, "notes.txt", "n\n")
-    code, out = forge(root, "commit", "--all", "-m", "none")
+    code, out = forge(root, "commit", "-m", "none", ".")
     lacks("layout, nothing under .fwx/", out, "NOT ARMED", "layout")
 
 
@@ -1327,6 +1384,7 @@ def main():
     root_cases()
     commit_cases()
     commit_edge_cases()
+    commit_long_cases()
     layout_cases()
     hook_cases()
     push_scope_cases()

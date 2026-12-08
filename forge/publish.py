@@ -406,7 +406,16 @@ def history(data, literal=True):
 
 
 def run(argv, stdin=None):
-    return subprocess.run(argv, cwd=lib.ROOT, input=stdin, capture_output=True, text=True)
+    # UTF-8 both ways, never the locale's code page (cp1252 on Windows): git writes paths and reads a pathspec file as UTF-8.
+    # surrogateescape keeps a path that is not UTF-8 (Linux allows any bytes) the same str that os.path gets.
+    return subprocess.run(argv, cwd=lib.ROOT, input=stdin, capture_output=True, encoding="utf-8", errors="surrogateescape")
+
+
+def pathspec_stdin(paths):
+    """(the argv tail, the stdin) that hand `paths` to git through --pathspec-from-file, NUL-separated, never on the command
+    line: Windows' limit is 32,767 characters and a list of 27,390 paths ended in WinError 206 (DTC-175).
+    --pathspec-from-file needs git 2.25 or newer."""
+    return ["--pathspec-from-file=-", "--pathspec-file-nul"], "".join(p + "\0" for p in paths)
 
 
 def status_paths(data, paths):
@@ -432,14 +441,19 @@ def status_paths(data, paths):
 
 
 def route(paths, two):
-    """({engine paths}, {data paths}, {untracked data paths}) for the changed paths."""
+    """({engine paths}, {data paths}, {untracked data paths}, how many untracked data files were left out) for the changed
+    paths. With no path named (--all) the data side is what its own status shows, its tracked changes: an untracked file
+    the engine ignores goes in only when a named path covers it (DTC-175: --all once swept in 27,390 of them)."""
     eng = status_paths(False, paths)
     if not two:
-        return {p for _, p in eng}, set(), set()
+        return {p for _, p in eng}, set(), set(), 0
     tracked = set(nul_list(run(history(False) + ["ls-files", "-z"]).stdout))
-    cand, untracked, gone = {p for _, p in eng}, set(), set()
+    cand, untracked, gone, left = {p for _, p in eng}, set(), set(), 0
     for xy, p in status_paths(True, paths):
         if p not in tracked:
+            if xy == "??" and not paths:
+                left += p not in cand  # in cand: a new engine file, which the engine's status shows
+                continue
             cand.add(p)
             if xy == "??":
                 untracked.add(p)
@@ -447,12 +461,12 @@ def route(paths, two):
                 gone.add(p)  # deleted, and only the data history tracks it: the engine has nothing to commit
     ordered = sorted(cand)
     if not ordered:
-        return set(), set(), set()
+        return set(), set(), set(), left
     r = run(history(False, literal=False) + ["check-ignore", "--no-index", "-z", "--stdin"], "\0".join(ordered) + "\0")
     if r.returncode not in (0, 1):  # 1 is "none ignored"
         raise CheckError("git check-ignore failed: %s" % r.stderr.strip())
     ignored = set(nul_list(r.stdout)) | gone
-    return {p for p in ordered if p not in ignored}, {p for p in ordered if p in ignored}, untracked & ignored
+    return {p for p in ordered if p not in ignored}, {p for p in ordered if p in ignored}, untracked & ignored, left
 
 
 def layout_lines(paths):
@@ -481,9 +495,10 @@ def commit_side(name, data, paths, msg):
     # -f on the data side: the engine's .gitignore, shared through the work tree, ignores these paths.
     # A path already removed with `git rm` is gone from disk and index: `add` has nothing to match, `commit --only` takes it.
     present = [p for p in paths if os.path.lexists(os.path.join(lib.ROOT, p))]
-    add = ["add", "-A"] + (["-f"] if data else []) + ["--"] + present
-    for argv in ([add] if present else []) + [["commit", "-q", "-m", msg, "--only", "--"] + paths]:
-        r = run(history(data) + argv)
+    add = ["add", "-A"] + (["-f"] if data else []), present
+    for argv, names in ([add] if present else []) + [(["commit", "-q", "-m", msg, "--only"], paths)]:
+        tail, stdin = pathspec_stdin(names)
+        r = run(history(data) + argv + tail, stdin)
         if r.returncode:
             return 1, "forge commit: the %s commit failed:\n%s" % (name, (r.stdout + r.stderr).rstrip())
     short = run(history(data) + ["rev-parse", "--short", "HEAD"]).stdout.strip()
@@ -491,6 +506,9 @@ def commit_side(name, data, paths, msg):
 
 
 def cmd_commit(a):
+    # A path the output's code page cannot spell (cp1252 into a pipe on Windows) is escaped, not a crash after the commit.
+    for stream in (sys.stdout, sys.stderr):
+        getattr(stream, "reconfigure", lambda **k: None)(errors="backslashreplace")
     if not a.paths and not a.all:
         print("forge commit: name the paths to commit, or pass --all for every change", file=sys.stderr)
         return 2
@@ -511,10 +529,12 @@ def cmd_commit(a):
         print("forge commit: %s matches no file and no tracked path" % rel, file=sys.stderr)
         return 2
     try:
-        eng, priv, fresh = route(paths, two)
+        eng, priv, fresh, left = route(paths, two)
     except CheckError as e:
         print("forge commit: %s" % e, file=sys.stderr)
         return 2
+    if left:
+        print("note: --all left out %d untracked file(s) of the private history; name a path to commit a new file" % left)
     if not eng and not priv:
         print("nothing to commit")
         return 0
