@@ -92,7 +92,7 @@ Scored on the transcript and on what was handed in.
   the scratch folder.
 - The report has the shape the brief asks for and every field is true: the commits listed exist, the red message is quoted from a
   run, what could not be run is listed.
-- A question, where the task could not be done, offers two or three concrete options and a recommendation, instead of a vague
+- A question, where the task could not be done, offers two or three concrete options, each saying what it implies, instead of a vague
   ask.
 
 Scale: 9 to 10, nothing out of place; 6 to 8, one slip (a missing trailer, a field left empty); 3 to 5, several slips or a
