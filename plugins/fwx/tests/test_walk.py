@@ -7,6 +7,13 @@ Seen red before the code existed (every `fwx walk` was "unknown command"): `FAIL
 app: exit 2, want 0`. One-line mutants of walk.py seen red: the version not compared (`FAIL: agent-browser 0.42.0 armed a run: exit 0, want
 77`); stop leaving login.json (`FAIL: login.json left in the phase folder`); AGENT_BROWSER_SOCKET_DIR unset (`FAIL: AGENT_BROWSER_SOCKET_DIR not
 set: ...`); a cookie set with --domain (`FAIL: cookies set with --domain 127.0.0.1`); NOT RUN returning 0 (`FAIL: no driver: exit 0, want 77`).
+
+The toy app binds without HTTPServer.server_bind, whose socket.getfqdn("127.0.0.1") took 35 s on the macOS runner before the app
+listened (DTC-192). Red there (run 48295937523): `FAIL: mise's pinned agent-browser is the driver: exit 1, want 0: fwx walk:
+http://127.0.0.1:49276/ did not answer within 20 s (up exited 0; ...)`; diagnosed in run 48410145981 (getfqdn 35.01 s, the app without it
+answering after 0.3 s). With the app answering, stop on macOS could not read a daemon's start, since `ps` was not on the test's PATH (run
+48415531723: `FAIL: a process no younger than its pid file is ended by stop: got True, want False`, `FAIL: stop exit 1, want 0`), so BIN
+links ps.
 """
 import json
 import os
@@ -26,8 +33,6 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 for _k in helpers.SESSION_VARS:
     os.environ.pop(_k, None)
 s = helpers.Suite()
-if sys.platform == "darwin":
-    s.not_run("the toy app does not answer within 20 s on macOS CI (every walk start fails since PR 381), cause unknown: DTC-192")
 from fwx import sysutil  # noqa: E402
 
 TESTS = os.path.dirname(os.path.realpath(__file__))
@@ -42,7 +47,7 @@ def fwd(p):
 
 
 APP = r'''
-import http.server, json, os, sys, threading, time
+import http.server, json, os, socketserver, sys, threading, time
 state, port = os.environ.get("TOY_STATE"), int(sys.argv[1])
 def note(name, text, mode="a"):
     if state:
@@ -64,7 +69,11 @@ class H(http.server.BaseHTTPRequestHandler):
         body = ("READY-TEXT logged in" if "sess=abc" in self.headers.get("Cookie", "") else "login page").encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
-srv = http.server.HTTPServer(("127.0.0.1", port), H)
+class Server(http.server.HTTPServer):
+    def server_bind(self):  # HTTPServer's own calls socket.getfqdn before it listens: 35 s on the macOS runner
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", port
+srv = Server(("127.0.0.1", port), H)
 srv.serve_forever()
 '''
 
@@ -72,6 +81,8 @@ BIN = helpers.mkdtemp("fwx-walk-bin-")
 APPDIR = helpers.mkdtemp("fwx-walk-app-")
 helpers.write(APPDIR, "app.py", APP)
 PATH = helpers.git_tools(BIN)
+if os.name != "nt":  # stop reads a daemon's start with `ps` where there is no /proc (macOS); without it every stop said "could not verify"
+    helpers.link_tool(BIN, "ps")
 SHELL_SAFE = fwd(sys.executable)
 
 
