@@ -2,6 +2,7 @@
 
   list --label L [--json]       the issues of the project with the neutral label L (state with its type, labels, updatedAt)
   list --waiting [--json]       the issues waiting for the owner, and how many; --json is {"count": N, "issues": [...]}
+  list --open [--json]          the open issues of the project, labelled or not: state type not completed or canceled
   comment ISSUE --kind K        stdin is the body; the comment starts with `<!-- fwx:K -->`; a repeat creates nothing
   label ISSUE +L -L ...         add and remove neutral labels (never `factory` or `review` off, never a label that is not ours)
   new --template T              stdin is JSON: one issue {title, context, expected, ...} or a list of them; the keys are
@@ -24,6 +25,7 @@ from fwx import config, linear
 
 USAGE = ("usage: fwx linear [--project NAME] list --label L [--json]\n"
          "       fwx linear [--project NAME] list --waiting [--json]\n"
+         "       fwx linear [--project NAME] list --open [--json]\n"
          "       fwx linear [--project NAME] comment ISSUE --kind K   (body on stdin)\n"
          "       fwx linear [--project NAME] label ISSUE +LABEL -LABEL ...\n"
          "       fwx linear [--project NAME] new --template T         (JSON on stdin: one issue or a list)\n")
@@ -107,6 +109,11 @@ def run(client, sub, args):
         else:
             print("%d waiting" % len(issues))
             show(issues, False)
+    elif sub == "open":
+        as_json = take_flag(args, "--json")
+        if args:
+            raise Usage("list --open takes only --json")
+        show(client.open(), as_json)
     elif sub == "comment":
         kind = take_value(args, "--kind")
         if not kind or len(args) != 1:
@@ -148,7 +155,7 @@ def main(argv):
             sys.stdout.write(USAGE)
             return 0
         sub = args.pop(0)
-        if sub not in ("list", "waiting", "comment", "label", "create"):
+        if sub not in ("list", "waiting", "open", "comment", "label", "create"):
             raise Usage("unknown subcommand %r" % sub)
         try:
             cfg = config.load()
