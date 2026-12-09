@@ -455,6 +455,19 @@ s.ok("brief upper-case project file: names PROJECT.md, not project.md", "- PROJE
 # the files of each step
 t = brief("premortem files", repo, ph, "premortem").stdout
 s.ok("brief premortem: no earlier result listed", "premortem.md:" not in t and "plan.md:" not in t, t)
+# the premortem reads the milestone and runs the two listings; the plan and postmortem briefs stay as they were
+# Seen red before the code: FAIL: premortem brief reads the milestone: 'milestone.md:' is not in the ## Read lines
+ms = os.path.join(repo, ".fwx", "milestones", "v1", "milestone.md")
+helpers.write(repo, ".fwx/milestones/v1/milestone.md", "# milestone\n")
+tm = brief("premortem milestone", repo, ph, "premortem").stdout
+read = re.search(r"## Read\n(.*?)(?=\n## |\Z)", tm, re.S).group(1)
+s.ok("premortem brief reads the milestone: 'milestone.md:' is in the ## Read lines", "- milestone.md: %s" % ms in read, read)
+s.ok("premortem brief reads the milestone: names `fwx phase list --json`", "`fwx phase list --json`" in read, read)
+s.ok("premortem brief reads the milestone: names `fwx linear list --open --json`", "`fwx linear list --open --json`" in read, read)
+for step in ("plan", "postmortem"):
+    other = brief("%s no milestone" % step, repo, ph, step).stdout
+    s.ok("brief %s: does not read the milestone" % step, "milestone.md" not in other and "fwx phase list" not in other
+         and "fwx linear list" not in other, other)
 t = brief("plan files", repo, ph, "plan").stdout
 s.ok("brief plan: lists premortem.md", "- premortem.md: %s" % os.path.join(ph, "premortem.md") in t, t)
 s.ok("brief plan: lists the last postmortem.md", os.path.join(ph, "postmortem.md") in t, t)
