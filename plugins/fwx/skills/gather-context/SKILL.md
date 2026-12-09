@@ -1,6 +1,6 @@
 ---
 name: gather-context
-description: Investigate the codebase and the whole project around a theme the owner presents or is discussing, with researchers on separate angles, and return a brief that marks what was checked against the code and what was not. Use when a theme is presented or the owner asks to know more about an area before deciding.
+description: "Investigate a theme across code and project with researchers on separate angles; return a brief marking what was checked. Use when the owner presents a theme or wants an area known before deciding."
 argument-hint: "[phase folder, when one is bound]"
 ---
 <!-- referent: cursor/plugins pstack/skills/how/SKILL.md and pstack/skills/why/SKILL.md @b7b93c36be9b (read-only explorer; answer from the record, mark inferences), in words of its own -->
