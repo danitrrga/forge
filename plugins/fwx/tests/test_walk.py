@@ -217,7 +217,7 @@ fake_ab(path_dir, version="0.42.0")
 with World(path=mise_dir + os.pathsep + path_dir + os.pathsep + helpers.git_tools(helpers.mkdtemp("fwx-walk-git-"))) as w:
     r = w.start()
     run = w.json("run.json") or {}
-    s.eq("mise's pinned agent-browser is the driver: exit %d, want 0" % r.returncode, r.returncode, 0)
+    s.eq("mise's pinned agent-browser is the driver: exit %d, want 0: %s" % (r.returncode, out(r)[-600:]), r.returncode, 0)
     s.ok("run.json records the pinned binary and its version", same(run.get("binary", "?"), pinned) and run.get("version") == "agent-browser 0.43.0", str(run))
     w.stop()
 
