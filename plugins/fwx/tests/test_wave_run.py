@@ -726,8 +726,11 @@ def case_resume(root, S):
 
 
 def journal_units(w, verb="report"):
-    """The units of the `wave <verb>` steps in the journal of the world's run, in the order they were made."""
-    steps = w.state(w.runs()[0])["steps"] if w.runs() else []
+    """The units of the `wave <verb>` steps in the journal of the world's run, in the order they were made (none while state.json is being replaced: Windows refuses the read)."""
+    try:
+        steps = w.state(w.runs()[0])["steps"] if w.runs() else []
+    except (OSError, ValueError):
+        return []
     return [x["words"][x["words"].index("--unit") + 1] for x in steps if x["words"][:2] == ["wave", verb] and "--unit" in x["words"]]
 
 
@@ -752,6 +755,36 @@ def case_resume_order(root, S):
     S.ok("resume order: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     S.eq("resume order: no worker the state already held is started again", units(w), ["T1", "T2", "r1"])
     S.eq("resume order: each report is in the journal once, in the order the first run made them", journal_units(w), ["T2", "T1"])
+
+
+def case_report_kept(root, S):
+    """A run's reports outlive its worktrees (DTC-190): each worker's report.json is copied into the run's folder (`runs/<R>/reports/<unit>/report.json`)
+    when the worker is released, before the cleanup removes its worktree, so a run cut during the review keeps the reviewers' evidence. Here the
+    executor settles (its report is kept as it settles) and the reviewer runs past its limit (kept as it is stopped); the run ends failed.
+    Seen red on the code before the fix: FAIL: report kept: r1's report.json is in the run's folder, as the reviewer wrote it: got None, want {...}"""
+    finding = {"id": "f1", "severity": "blocker", "where": "src/a.py:1", "what": "kept"}
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "later", "findings": [finding]}}})
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("report kept: the run ends failed, the reviewer past its limit", bool(m) and m.group(2) == "failed" and "r1 ran past its limit" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    if not m:
+        return
+    run = m.group(1)
+    wts = {x["unit"]: x["worktree"] for x in w.starts()}
+    S.ok("report kept: the cleanup removed the reviewer's worktree", bool(wts.get("r1")) and not os.path.exists(wts["r1"]), "worktrees %r" % wts)
+
+    def kept(unit):
+        try:
+            with open(os.path.join(w.common, "fwx", "runs", run, "reports", unit, "report.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+    got = kept("r1")
+    S.eq("report kept: r1's report.json is in the run's folder, as the reviewer wrote it", got and got.get("findings"), [finding])
+    S.eq("report kept: T1's report.json is in the run's folder", (kept("T1") or {}).get("status"), "done")
+    S.eq("report kept: the state names where each was kept", sorted(os.path.relpath(x["report"], os.path.join(w.common, "fwx", "runs", run)).replace(os.sep, "/")
+                                                                 for x in w.state(run)["workers"].values() if x.get("report")),
+         ["reports/T1/report.json", "reports/r1/report.json"])
 
 
 def case_lock(root, S):
@@ -1489,7 +1522,7 @@ def case_stall_notice(root, S):
 
 
 CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
-         case_one_run, case_list_order, case_resume, case_resume_order, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
+         case_one_run, case_list_order, case_resume, case_resume_order, case_report_kept, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_stall_notice,
          case_nested, case_nested_resume, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
 

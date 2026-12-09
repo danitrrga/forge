@@ -40,7 +40,8 @@ result is read from it; a wave's `wave report` calls are matched by their unit, 
 run and `--resume`, and a lock on the branch (`lock_branch`, held until the process ends) closes the gap before the first record is written. A settled
 worker that cannot be released after RELEASE_TRIES keeps its slot: the run ends failed and starts nobody beside it. Whatever the ending, the run removes
 every worktree it made that holds no unmerged or uncommitted work and whose worker was released (execute/cleanup.py, which never forces) and names the
-rest in `kept` with the reason. A run that ends failed or needs-owner (not a fenced one, which resumes) also writes its reason as a `stage` row of the part's audit log
+rest in `kept` with the reason; each worker's report.json was copied into the run's folder (`reports/<unit>/report.json`) as it was released, so a failed or
+cut run keeps its reviewers' evidence. A run that ends failed or needs-owner (not a fenced one, which resumes) also writes its reason as a `stage` row of the part's audit log
 (`record_end`; the stage stays the part's own), because state.json is not committed and a retake elsewhere reads the branch. It ends with one line, `run <R> <done|failed|needs-owner>: <why>`; the details are
 `fwx wave --run R --json`.
 
@@ -64,7 +65,7 @@ import time
 from fwx import config, state as audit, sysutil
 from fwx.core import stages, tags
 from fwx.execute import cleanup, orca
-from fwx.execute.base import WaveError, out
+from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
 
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
@@ -532,9 +533,10 @@ class Run:
         return rec
 
     def release(self, rec, state=None):
-        """Stop (unless settled) and release a worker once; never raises: what could not be released is in the state."""
+        """Stop (unless settled) and release a worker once; never raises: what could not be released is in the state. Its report is kept first."""
         if rec["released"] or not rec["dispatch"]:
             return
+        self.keep_report(rec)
         try:
             if state is None:
                 try:
@@ -546,6 +548,25 @@ class Run:
         except orca.OrcaError as e:
             self.st.setdefault("release_errors", []).append("%s: %s" % (rec["dispatch"], e))
         self.save()
+
+    def keep_report(self, rec):
+        """Copy the worker's report.json into the run's folder, `reports/<unit>[-<attempt>]/report.json` (named as its worktree is), and name it in `rec["report"]`:
+        the cleanup removes the worktree, and a failed or cut run must keep its reviewers' evidence (DTC-190). Never raises; a copy that fails is in the state."""
+        src = os.path.join(rec["worktree"], AGENT_DIR, self.run, rec["unit"], "report.json")
+        name = os.path.basename(rec["worktree"])[len(self.run) + 1:] or rec["unit"]
+        dest = os.path.join(self.folder, "reports", name, "report.json")
+        try:
+            if os.path.islink(src) or not os.path.isfile(src):
+                return
+            with open(src, "rb") as f:
+                data = f.read()
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest + ".tmp", "wb") as f:
+                f.write(data)
+            sysutil.replace(dest + ".tmp", dest)
+            rec["report"] = dest
+        except OSError as e:
+            self.st.setdefault("report_errors", []).append("%s: %s" % (src, e))
 
     def settle(self, rec, state=None):
         """Release a settled worker before its slot is used again: retried a few times, and when it will not go the run ends failed, since a worker
