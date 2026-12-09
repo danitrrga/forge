@@ -4,7 +4,7 @@
 Checks:
   1. `agents md` is registered in `cli.CHECKS` and `cli.project_checks`.
   2. Shadow check: walks the project directory AND every ancestor up to the filesystem/drive root,
-     FAILing on any `CLAUDE.md`, `CLAUDE.local.md`, or `.claude/CLAUDE.md` (naming the exact file
+     WARNing on any `CLAUDE.md`, `CLAUDE.local.md`, or `.claude/CLAUDE.md` (naming the exact file
      and how to fix) and PASSing once removed (control).
   3. User-scope `~/.claude/CLAUDE.md`: reports a WARN noting it is unproven live whether it shadows
      project AGENTS.md; PASSes once removed.
