@@ -1,7 +1,7 @@
 ---
 name: execute
 description: "Carries one phase from execution by parts through review to its close. Use only when the owner types /fwx:execute (after /fwx:premortem), to continue a phase, or `retake <KEY>` for a returned job."
-argument-hint: "[v1 8.1 | retake <KEY>]"
+argument-hint: "[v1 --phase 8.1 | retake <KEY>]"
 disable-model-invocation: true
 ---
 <!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) and pause-safely.md @36885ea (the cut: nothing irreversible, all on disk, the first action on resuming) -->
@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 The owner typed `/fwx:execute`, so the stop of `/fwx:premortem` is passed. You carry one phase from here to its close, alone: no agent reads a playbook, and the owner is asked only at the gates below. Read `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` first: its rules (Who speaks, Agents, Stages, Questions, Ownership and Back to the discuss) are cited by name below.
 
-Your argument is `$ARGUMENTS`: nothing ("continue"), a phase (`v1 8`, or `v1 8.1` for a part) or `retake <KEY>`.
+Your argument is `$ARGUMENTS`: nothing ("continue"), a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part) or `retake <KEY>`.
 
 ## Rules
 

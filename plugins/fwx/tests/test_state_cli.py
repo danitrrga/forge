@@ -579,25 +579,26 @@ s.ok("phase find v1 9: `no phase 9 in v1`", "no phase 9 in v1" in r.stderr and "
 for q in (["alpha"], ["ui"], ["wide"], ["03-alpha"], ["v2", "alpha"], ["3", "4"], ["v1"]):
     r = find(*q)
     clean("phase find %s (not a number, a milestone or a path)" % " ".join(q), r, 1)
-    s.ok("phase find %s: names the forms that work" % " ".join(q), "a phase number" in r.stderr and "v1 8.1" in r.stderr, r.stderr)
+    s.ok("phase find %s: names the forms that work" % " ".join(q), "a phase number" in r.stderr and "v1 --phase 8.1" in r.stderr, r.stderr)
 clean("phase find v9 1", find("v9", "1"), 1)
 s.ok("phase find v9 1: no milestone v9", "no milestone v9" in find("v9", "1").stderr, find("v9", "1").stderr)
 clean("phase find 13.9 (a part that is not there)", find("v2", "13.9"), 1)
 
 # ---- one form, decimal milestones ---------------------------------------------------------------------------------------------
-# The owner types one form, `v1 8.1` (the milestone optional); `v1 --phase 8` was a second way to say `v1 8` and is gone. A
+# The form shown is one, `v1 --phase 8.1` (the milestone always, `.1` only for a part); `v1 8.1` is still read, never shown. A
 # milestone may be a version with a dot, `v1.102`, ordered as a version (v1.9 < v1.10 < v1.102 < v2), not as a decimal; typed, it
 # keeps its `v`, since a bare `1.102` is part 102 of phase 1. `V1` is read as `v1`.
-# Seen red before the change: FAIL: phase find v1 --phase 8 is refused: exit code: got 0, want 2
-#   FAIL: phase find 3 4: the refusal names the one form, `v1 8.1`
+# Seen red before the change: FAIL: phase find 3 4: the refusal names the one form, `v1 --phase 8.1`
 #   FAIL: decimal milestones: phase find v1.102 2: exit code: got 1, want 0
 #   FAIL: decimal milestones: the current milestone is v1.102 (version order): stdout: got '', want '<.fwx>/milestones/v1.102/phases/02-dec'
-clean("phase find v1 --phase 8 is refused", find("v1", "--phase", "8"), 2)
+clean("phase find v1 --phase 8", find("v1", "--phase", "8"), 0, v1_gamma)
+clean("phase find v2 --phase 13.2", find("v2", "--phase", "13.2"), 0, v2_part)
+clean("phase find --phase 8 (no milestone) is refused", find("--phase", "8"), 1)
 r = find("3", "4")
-s.ok("phase find 3 4: the refusal names the one form, `v1 8.1`", "v1 8.1" in r.stderr and "--phase" not in r.stderr, r.stderr)
+s.ok("phase find 3 4: the refusal names the one form, `v1 --phase 8.1`", "`v1 --phase 8.1`" in r.stderr, r.stderr)
 # The milestone is always typed, even with one milestone: a bare number is refused and the refusal shows it with the current one.
 # Seen red: FAIL: phase find 3 (no milestone) is refused: exit code: got 0, want 1
-for q, shown in ((["3"], "v2 3"), (["13.2"], "v2 13.2")):
+for q, shown in ((["3"], "v2 --phase 3"), (["13.2"], "v2 --phase 13.2")):
     r = find(*q)
     clean("phase find %s (no milestone) is refused" % q[0], r, 1)
     s.ok("phase find %s: the refusal shows `%s`" % (q[0], shown), "`%s`" % shown in r.stderr, r.stderr)
@@ -612,7 +613,7 @@ os.makedirs(nine)
 s.eq("decimal milestones: listed in version order", state.milestones(os.path.join(dm, ".fwx")), ["v1", "v1.9", "v1.10", "v1.102"])
 s.eq("decimal milestones: the current milestone is v1.102 (version order)", state.current_milestone(os.path.join(dm, ".fwx")), "v1.102")
 r = find("2", cwd=dm)
-s.ok("decimal milestones: a bare 2 is refused with `v1.102 2`", r.returncode == 1 and "`v1.102 2`" in r.stderr, r.stderr)
+s.ok("decimal milestones: a bare 2 is refused with `v1.102 --phase 2`", r.returncode == 1 and "`v1.102 --phase 2`" in r.stderr, r.stderr)
 clean("decimal milestones: phase find v1.102 2", find("v1.102", "2", cwd=dm), 0, dec)
 clean("decimal milestones: phase find v1.9 2", find("v1.9", "2", cwd=dm), 0, nine)
 clean("decimal milestones: phase find v1.102 2.1 (a part)", find("v1.102", "2.1", cwd=dm), 0, os.path.join(dec, "02.1-part"))

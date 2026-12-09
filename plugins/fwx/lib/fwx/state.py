@@ -294,7 +294,7 @@ def resolve(cwd=None, session=None):
 
 _FOLDER = re.compile(r"(subprojects/[^/]+/)?milestones/v\d+(\.\d+)?/phases/\d+(\.\d+)*-[^/]+(/\d+\.\d+-[^/]+)?\Z")  # a phase folder or a part folder, under .fwx/
 _NUMBER = re.compile(r"\d+(\.\d+)?\Z")
-FIND_FORMS = "a milestone and a phase number, as in `v1 8.1` (`.1` only for a part); nothing is the bound phase"
+FIND_FORMS = "a milestone and a phase number, as in `v1 --phase 8.1` (`.1` only for a part); nothing is the bound phase"
 
 
 def _open_list(scope, milestone):
@@ -305,8 +305,8 @@ def _open_list(scope, milestone):
 
 def find_phase(query, cwd=None, session=None):
     """The phase or part folders (Paths, one when it is unambiguous) that `query` names, in the session's scope (its bound
-    subproject, else the root). `query` is a list of words, as typed: nothing (the bound phase, else the only open one), `vM N`
-    (phase N of milestone vM, `vM` as `v1` or `v1.102`, `V1` read as `v1`; N compared as an integer, so `3` and `03` agree), `vM N.K`
+    subproject, else the root). `query` is a list of words, as typed: nothing (the bound phase, else the only open one), `vM --phase N`
+    (shown; `vM N` is read too: phase N of milestone vM, `vM` as `v1` or `v1.102`, `V1` read as `v1`; N compared as an integer, so `3` and `03` agree), `vM --phase N.K`
     (the part `N.K-*` inside phase N), or one path of a phase or part folder (what a skill passes another). The milestone is
     always named, even with one milestone: a bare `N` is refused with the form to type. Part of a slug is no form.
     StateError says what failed and what would work."""
@@ -319,7 +319,7 @@ def find_phase(query, cwd=None, session=None):
         if rel.startswith("..") or not _FOLDER.match(rel) or not os.path.isdir(p):
             raise StateError("%s is not a phase or part folder of %s (%s)" % (p, root, FIND_FORMS))
         return [Path(p)]
-    words = " ".join(query).split()
+    words = [w for w in " ".join(query).split() if w != "--phase"]  # `v1 --phase 8` is the form shown; `v1 8` is read too
     if not words:
         found = resolve(cwd, session)["phase_dir"]
         if found:
@@ -332,7 +332,7 @@ def find_phase(query, cwd=None, session=None):
         raise StateError("%r is not a phase: a slug is not a phase number. Use %s" % (" ".join(query), FIND_FORMS))
     if milestone is None:  # one form: the milestone is always typed, even with a single milestone
         current = current_milestone(scope)
-        raise StateError("name the milestone too, as in `%s %s`" % (current, words[0]) if current
+        raise StateError("name the milestone too, as in `%s --phase %s`" % (current, words[0]) if current
                          else "no phase %s: %s has no milestone" % (words[0], scope))
     if milestone not in milestones(scope):
         raise StateError("no milestone %s in %s (it has %s)" % (milestone, scope, ", ".join(milestones(scope)) or "none"))

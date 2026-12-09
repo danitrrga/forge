@@ -126,7 +126,7 @@ def cmd_list(a):
 
 
 def cmd_find(a):
-    query = [w for w in a.query if w]
+    query = [w for w in a.query + [x for v in a.phase for x in v.split()] if w]
     found = state.find_phase(query, session=state.session_id(a.session))
     words = " ".join(query)
     if len(found) > 1:
@@ -242,8 +242,9 @@ def parser():
     sp = add("list", cmd_list, "the milestones and phases of a scope, with each phase's stage")
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--subproject")
-    sp = add("find", cmd_find, "the folder of a phase or part by its number, as in v1 8.1")
+    sp = add("find", cmd_find, "the folder of a phase or part by its number, as in v1 --phase 8.1")
     sp.add_argument("query", nargs="*", metavar="QUERY")
+    sp.add_argument("--phase", action="append", default=[], metavar="N")
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--session")
     sp = add("use", cmd_use, "bind the session to a phase folder, a subproject or the root")
