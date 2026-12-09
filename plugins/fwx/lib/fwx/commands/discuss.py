@@ -167,7 +167,7 @@ def text(d):
 
 def main(argv):
     args = list(argv)
-    as_json, phase = False, None
+    as_json, words = False, []
     if not args or args.pop(0) != "start":
         sys.stderr.write(USAGE)
         return 2
@@ -176,9 +176,12 @@ def main(argv):
         if a == "--json":
             as_json = True
         elif a == "--phase" and args:
-            phase = args.pop(0)
+            phase = [args.pop(0)]
+            while args and not args[0].startswith("--"):
+                phase.append(args.pop(0))
+            words += phase
         elif a.startswith("--phase="):
-            phase = a[len("--phase="):]
+            words.append(a[len("--phase="):])
         else:
             sys.stderr.write("fwx discuss: unknown argument %r\n%s" % (a, USAGE))
             return 2
@@ -187,7 +190,7 @@ def main(argv):
         if not cfg["framework"]:
             sys.stdout.write("fwx discuss: the framework is off for this project (framework: false in .claude/fwx.json)\n")
             return 1
-        d = build(cfg, session=state.session_id(), phase=phase)
+        d = build(cfg, session=state.session_id(), phase=" ".join(words) or None)
     except (config.ConfigError, state.StateError, Refused) as e:
         sys.stderr.write("fwx discuss: %s\n" % e)
         return 2
