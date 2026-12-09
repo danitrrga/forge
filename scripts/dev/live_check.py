@@ -480,8 +480,8 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
         _check_audit_lf(os.path.join(part_fail, "audit.tsv"), "failing-check control", failures)
         if fail_run:
             st_fail = _check_teardown(repo, wt_fail, "phase-02-fail", fail_run, "failing-check control", failures)
-            if st_fail and st_fail.get("state") == "done":
-                failures.append("failing-check control: state.json state is 'done'")
+            if st_fail and st_fail.get("state") not in ("failed", "needs-owner"):
+                failures.append("failing-check control: state.json state is %r, want 'failed' or 'needs-owner'" % st_fail.get("state"))
 
         # 3. Foreign agy / Orca PIDs still alive
         dead_foreign = [pid for pid in foreign_before if not sysutil.pid_alive(pid)]
