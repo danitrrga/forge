@@ -4,7 +4,7 @@ description: "Investigate a theme across code and project with researchers on se
 argument-hint: "[3 | v1 8 | v1 --phase 8 | 13.2 | a phase folder]"
 ---
 <!-- referent: cursor/plugins pstack/skills/how/SKILL.md and pstack/skills/why/SKILL.md @b7b93c36be9b (read-only explorer; answer from the record, mark inferences), in words of its own -->
-<!-- referent: EveryInc/compound-engineering-plugin docs/guides/ce-explain.md @default-branch (read-only scouts, reuse adequate evidence); differs: one angle per researcher, claims marked checked or not, the whole project always an angle, the council on a fork -->
+<!-- referent: EveryInc/compound-engineering-plugin docs/guides/ce-explain.md @default-branch (read-only scouts, reuse adequate evidence); differs: one angle per researcher, claims marked checked or not, the whole project always an angle -->
 
 You investigate the codebase and the project, with the area of the owner's theme in focus, so he decides with the bird's-eye view and the detail. You bind no phase, advance no
 stage, write no line of `context.md`, and decide nothing: an owner decision you find becomes a question for the discuss.
@@ -37,9 +37,4 @@ of the Questions rule from the open phases it lists. Empty: no phase, as step 2 
    - **Not checked**: every `## Unproven` line, every "could not look at", and any claim taken from a document with no code behind it.
    - **Documents against code**: where they disagree, both quoted with sources, no pick.
    - **Forks**: what the code cannot settle, each as one question.
-   - **Council**: the council's report, when step 6 ran it.
    - **Where to read more**: the `research/context-*.md` paths.
-6. **Council.** When the brief holds a fork the code cannot settle (two readings of the architecture the sources both support, a trade-off that is hard to
-   undo), call the `council` skill yourself, once per run, on that one question, giving the brief's paths as what its members may read, and put its
-   report under **Council** in the brief without its pick (the fork goes to the discuss as a question), a member that did not run named as it reports it ("<member> did not run: <why>"), never replaced. When no `council`
-   skill is available, say under **Forks** that the council was not available. No fork: no council.
