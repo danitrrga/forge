@@ -226,7 +226,16 @@ def case_waiting(s, root, repo, bare):
     s.eq("waiting --json: the issues, all of this project", sorted(i["identifier"] for i in got["issues"]), ["TOY-4", "TOY-5"])
     s.ok("waiting --json: updatedAt on each", all(i.get("updatedAt") for i in got["issues"]), "got %r" % got)
     r = cli(root, repo, f, "list", "--waiting")
-    s.ok("waiting: the text says how many", r.returncode == 0 and r.stdout.startswith("2 waiting"), "stdout %r" % r.stdout)
+    # The text names the project and the team of the workspace the key reached, and a key into a workspace without the
+    # project is exit 2, not `0 waiting`. Seen red before the code:
+    #   FAIL: waiting names its project and team: stdout '2 waiting\n...' (no project, no team)
+    #   FAIL: a key into a workspace without the project: exit 0, stdout '0 waiting\n', want exit 2
+    s.ok("waiting names its project and team", r.returncode == 0 and r.stdout.startswith("2 waiting in toy-project (team TOY)\n"),
+         "stdout %r" % r.stdout)
+    r = cli(root, bare, f, "--project", "nosuch-project", "list", "--waiting")
+    s.ok("a key into a workspace without the project: exit 2, says so",
+         r.returncode == 2 and "Linear has no project named 'nosuch-project'" in r.stderr and "0 waiting" not in r.stdout,
+         "exit %d stdout %r stderr %r" % (r.returncode, r.stdout, r.stderr))
     f.close()
 
 
