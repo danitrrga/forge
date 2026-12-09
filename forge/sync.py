@@ -295,12 +295,20 @@ def _run(argv, rule):
     # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below. Keyed and
     # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks,
     # so the lines of an unreadable project file print where they always did (after Claude's relocations file).
-    read = []
+    read, shared_refused = [], {}
 
     def load():
         if not read:
-            # As lib.projects() reads them: `~` and `<ROOT>` are this machine's paths (lib.resolved), never written back.
-            read.append({pf: lib.resolved(lib.read_json(pf)) for pf in sorted(projects)})
+            # As lib.projects() reads them: `~` and `<ROOT>` are this machine's paths (lib.resolved), never written back, and the
+            # fields of a project's shared file are added (a refused shared file is named below, where the project is checked).
+            docs = {}
+            for pf in sorted(projects):
+                prof = lib.read_json(pf)
+                merged, why = lib.with_shared(prof) if lib.project_error(prof) is None else (prof, None)
+                if why:
+                    shared_refused[pf] = why
+                docs[pf] = lib.resolved(merged)
+            read.append(docs)
         return read[0]
     for a in adapters.active():
         a.start(ctx, load)
@@ -311,6 +319,7 @@ def _run(argv, rule):
         if not ctx.wants(name):
             continue
         bad = lib.project_error(prof)
+        bad = bad or shared_refused.get(pf)
         if bad:
             # Checked before anything reads the project, `frozen` included ("false" is truthy): a
             # wrong type raised in whichever component met it first and took every later project,
