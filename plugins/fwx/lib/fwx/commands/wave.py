@@ -231,7 +231,7 @@ def do_run(argv):
         return 2
     for k in kept:
         say("kept %s: %s" % (k["worktree"], k["why"]))
-    print(line)
+    run_mod.write_line(sys.stdout, line)
     return {"done": 0, "failed": 1, "needs-owner": 3}[status]
 
 

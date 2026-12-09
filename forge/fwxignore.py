@@ -15,6 +15,9 @@ negates:
     !/.fwx/**/demo/**/*.html the demo pages (demo/settled/<name>.html included), the last of what fwx commits
                              (plugins/fwx/skills/execute/SKILL.md); any other file there (logs, screenshots)
                              stays as the project's rules have them
+    /.fwx/**/ui-walk/        a UI walk's run folders (findings, earlier/, scratch, downloads) stay out of git, as
+                             `fwx docs commit` skips them; after the `!` lines, because git cannot re-include a file
+                             under an ignored directory
     /.claude/<plugin>.json   generated; it used to be one claimed line of its own, which the block folds in
     /.claude/worktrees/      where the framework creates its worktrees
     # END FORGE-FWX

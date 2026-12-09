@@ -82,8 +82,17 @@ ASK = ("\nThis run has an orchestrator. A blocking question or a blocker is aske
 
 def progress(line):
     """One plain line of what the run is doing, on stdout and flushed at once: the owner watches the run scroll by in its terminal."""
-    sys.stdout.write(" ".join(str(line).split()) + "\n")
-    sys.stdout.flush()
+    write_line(sys.stdout, " ".join(str(line).split()))
+
+
+def write_line(stream, text):
+    """`text` and a newline on `stream`, flushed. A detached run on Windows writes the locale code page: a character it has none for is replaced, not fatal."""
+    try:
+        stream.write(text + "\n")
+    except UnicodeEncodeError:
+        enc = getattr(stream, "encoding", None) or "ascii"
+        stream.write((text + "\n").encode(enc, "replace").decode(enc))
+    stream.flush()
 
 
 class Fenced(Exception):

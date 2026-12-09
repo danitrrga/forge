@@ -419,7 +419,7 @@ def append_row(path, columns, values):
     header = "\t".join(cols)
     try:
         with open(path, "rb") as f:
-            first = f.readline().decode("utf-8", "replace").rstrip("\n")
+            first = f.readline().decode("utf-8", "replace").rstrip("\r\n")
     except FileNotFoundError:
         first = ""
     except OSError as e:
@@ -458,6 +458,7 @@ def read_rows(path):
             lines = f.read().split("\n")
     except FileNotFoundError:
         return []
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in lines]  # a CRLF checkout reads like an LF one
     cols = lines[0].split("\t") if lines and lines[0] else []
     rows = []
     for line in lines[1:]:
