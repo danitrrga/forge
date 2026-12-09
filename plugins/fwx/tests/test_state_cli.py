@@ -674,6 +674,40 @@ clean("heal new: the session's subproject picks the scope", st(hh, "heal", "new"
 clean("heal new --subproject", st(hh, "heal", "new", "other", "--subproject", "web", session="s-x"), 0,
       os.path.join(hh, ".fwx", "subprojects", "web", "milestones", "v1", "heal", "02-other"))
 
+# ---- a phase the pre-mortem sent back leaves as `cancelled` (the route of the wayfinder skill) -----------------------------
+# `phase remove` refuses a phase holding premortem.md or plan.md, so Wayfinder's plain-Claude and heal outcomes run
+# `fwx stage <dir> cancelled --why <reason>`, then `fwx session attach --root`, then `fwx heal new`. The folder stays as history.
+# Seen red against the wrong routes, walked on this toy tree:
+#   `phase remove` in the stage row's place: FAIL: wayfinder route: stage cancelled: exit code: got 1, want 0
+#     (stderr: holds premortem.md: the discuss already closed, so the phase is kept, not cancelled)
+#   `session attach --root` left out: FAIL: wayfinder route: the session is unbound: got <the cancelled phase>, want None
+wf = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
+st(wf, "phase", "new", "sized", session="s-wf")
+wfp = os.path.join(wf, ".fwx", "milestones", "v1", "phases", "01-sized")
+helpers.write(wfp, "premortem.md", "x\n")
+helpers.write(wfp, "plan.md", "x\n")
+audit(wfp, "stage", "premortem", sha="e" * 40)
+audit(wfp, "stage", "discuss", sha="e" * 40)
+wf_files = sorted(os.listdir(wfp))
+r = st(wf, "stage", wfp, "cancelled", "--why", "wayfinder: plain Claude: a one-line fix", session="s-wf")
+clean("wayfinder route: stage cancelled", r, 0)
+s.ok("wayfinder route: prints discuss -> cancelled", "discuss -> cancelled" in r.stdout, r.stdout)
+s.ok("wayfinder route: the folder and its files stay", set(wf_files) <= set(ls(wfp)) and {"premortem.md", "plan.md"} <= set(ls(wfp)), repr(ls(wfp)))
+s.ok("wayfinder route: the reason is in audit.tsv", "wayfinder: plain Claude: a one-line fix" in (read(os.path.join(wfp, "audit.tsv")) or b"").decode("utf-8"))
+clean("wayfinder route: session attach --root", st(wf, "session", "attach", "--root", session="s-wf"), 0)
+s.eq("wayfinder route: the session is unbound", (js(st(wf, "session", "--json", session="s-wf").stdout)).get("phase_dir"), None)
+r = st(wf, "session", session="s-wf")
+s.ok("wayfinder route: session gives no open phase", "01-sized" not in r.stdout + r.stderr, r.stdout + r.stderr)
+got = js(st(wf, "phase", "list", "--json", session="s-wf").stdout)
+s.eq("wayfinder route: phase list no longer gives it as open",
+     [(p["name"], p["stage"], p["open"]) for m in got.get("milestones", []) for p in m["phases"]], [("01-sized", "cancelled", False)])
+lines, looked = layout.check(os.path.join(wf, ".fwx"), [os.path.relpath(os.path.join(d, n), os.path.join(wf, ".fwx"))
+                                                        for d, _, ns in os.walk(os.path.join(wf, ".fwx")) for n in ns])
+s.eq("wayfinder route: the layout check accepts the tree", lines, [])
+s.ok("wayfinder route: the layout check looked at files", looked >= 4, "looked at %d" % looked)
+clean("wayfinder route: heal new beside it", st(wf, "heal", "new", "tidy", session="s-wf"), 0,
+      os.path.join(wf, ".fwx", "milestones", "v1", "heal", "01-tidy"))
+
 # ---- outside a git repository: exit 2 -------------------------------------------------------------------------------
 nogit = helpers.mkdtemp_nogit()
 for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"], ["heal", "new", "x"]):
