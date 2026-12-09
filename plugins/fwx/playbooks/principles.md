@@ -14,7 +14,7 @@ Put each fix at the strongest layer that works. There are four layers, strongest
 3. **`prose`.** Only for judgment. pstack: "Nothing fails when an agent skips them."
 4. **`skill`.** Last, and only when the mistake has happened twice and no layer above covers it. pstack: "A class counts once it has happened twice."
 
-The order is the owner's. A proposal at `check`, `prose` or `skill` names each stronger layer and why it did not work. A rule is deleted once its mistake can no longer happen. Guideline: the proposal reviewer lowers each proposal to its highest layer.
+The order is the owner's. A fix at `check`, `prose` or `skill` names each stronger layer and why it did not work. A rule is deleted once its mistake can no longer happen. Guideline: the reviewer of a fix moves it up to the strongest layer that works.
 
 ## Rules of the system
 
