@@ -4,6 +4,8 @@
 Seen red before the skills were cut (the first FAIL lines):
   FAIL: execute: description is 269 characters, over 200
   (and premortem 209, catch-up 287, gather-context 309)
+Invocation table, seen red before catch-up carried the flag:
+  FAIL: catch-up: model-invocable, the table says owner-only
 Negative controls, in this file: a 201-character description in a fixture fails, a 200-character one passes, an empty
 skills folder fails with `0 skills read`, a missing description fails.
 """
@@ -16,6 +18,21 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 
 MAX = 200
+
+# skill -> True when only the owner starts it (`disable-model-invocation: true`); a new skill folder must be added here
+OWNER_ONLY = {
+    "catch-up": True,
+    "discuss": True,
+    "execute": True,
+    "factory-issue": True,
+    "premortem": True,
+    "gather-context": False,
+}
+
+
+def owner_only(text):
+    m = re.match(r"---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    return bool(m) and any(l.strip() == "disable-model-invocation: true" for l in m.group(1).splitlines())
 
 
 def description(text):
@@ -43,7 +60,13 @@ def check(skills_dir):
             continue
         read += 1
         with open(path, encoding="utf-8", newline="") as f:
-            d = description(f.read())
+            text = f.read()
+        d = description(text)
+        if name not in OWNER_ONLY:
+            problems.append("%s: not in the invocation table" % name)
+        elif owner_only(text) != OWNER_ONLY[name]:
+            want = "owner-only" if OWNER_ONLY[name] else "model-invocable"
+            problems.append("%s: %s, the table says %s" % (name, "model-invocable" if OWNER_ONLY[name] else "owner-only", want))
         if not d:
             problems.append("%s: no description" % name)
         elif len(d) > MAX:
@@ -63,8 +86,8 @@ for label, body, want in (
     ("no description", "name: a", "no description"),
 ):
     d = os.path.join(tmp, label.replace(" ", "-"))
-    os.makedirs(os.path.join(d, "a"))
-    with open(os.path.join(d, "a", "SKILL.md"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(d, "gather-context"))
+    with open(os.path.join(d, "gather-context", "SKILL.md"), "w", encoding="utf-8") as f:
         f.write("---\n%s\n---\nbody\n" % body)
     probs, n = check(d)
     s.ok("fixture %s read" % label, n == 1, str(n))
@@ -72,6 +95,12 @@ for label, body, want in (
         s.ok("fixture %s fails" % label, any(want in p for p in probs), repr(probs))
     else:
         s.eq("fixture %s passes" % label, probs, [])
+toy = os.path.join(tmp, "toy")
+os.makedirs(os.path.join(toy, "toy-skill"))
+with open(os.path.join(toy, "toy-skill", "SKILL.md"), "w", encoding="utf-8") as f:
+    f.write("---\nname: toy-skill\ndescription: x\n---\nbody\n")
+probs, n = check(toy)
+s.ok("a skill folder outside the table fails", any("not in the invocation table" in p for p in probs), repr(probs))
 empty = os.path.join(tmp, "empty")
 os.makedirs(empty)
 probs, n = check(empty)
