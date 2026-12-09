@@ -564,7 +564,7 @@ for q, want in (("v2 03", v2_alpha), ("v2 3", v2_alpha), ("v2 8", v2_beta), ("v1
                 ("v2 13", v2_wide), ("v2 13.2", v2_part), (v2_beta, v2_beta), (v2_part, v2_part)):
     r = find(*q.split(" ")) if q not in (v2_beta, v2_part) else find(q)
     clean("phase find %s" % os.path.basename(q), r, 0, want)
-# the milestone of a bare number is the current one (v2), a milestone word names another
+# the milestone word is always typed and names the milestone, the current one (v2) or another
 s.eq("phase find v2 3 is phase 3 of v2", find("v2", "3").stdout.strip(), v2_alpha)
 # a heal folder is never a phase: 04 is the heal folder's number, 05 is a closed phase (a closed phase is still a phase)
 r = find("v2", "4")
@@ -591,6 +591,8 @@ clean("phase find 13.9 (a part that is not there)", find("v2", "13.9"), 1)
 # Seen red before the change: FAIL: phase find 3 4: the refusal names the one form, `v1 --phase 8.1`
 #   FAIL: decimal milestones: phase find v1.102 2: exit code: got 1, want 0
 #   FAIL: decimal milestones: the current milestone is v1.102 (version order): stdout: got '', want '<.fwx>/milestones/v1.102/phases/02-dec'
+#   FAIL: decimal milestones: the layout check takes a v1.102 milestone's files: got (['milestones/v1.102/milestone.md: ... is not a file or
+#   folder of the root; belongs in research/milestones/v1.102/milestone.md, or milestones/vN/', ...], 2), want ([], 2)
 clean("phase find v1 --phase 8", find("v1", "--phase", "8"), 0, v1_gamma)
 clean("phase find v2 --phase 13.2", find("v2", "--phase", "13.2"), 0, v2_part)
 clean("phase find --phase 8 (no milestone) is refused", find("--phase", "8"), 1)
