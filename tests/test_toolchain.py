@@ -3,7 +3,7 @@
 mise installs it. Twice a mise update moved `latest` node and python, and the global npm and pip packages
 stayed with the old versions. mise's own `npm:` and `pipx:` tools live in a
 per-package directory that holds no node or python version, and `python.default_packages_file` is applied
-inside `mise install python@X`, so forge now writes two files and asks mise (docs/toolchain-design.md).
+inside `mise install python@X`, so forge now writes two files and asks mise (in the data history: docs/toolchain-design.md).
 
 Written first and run against the code that did not yet have forge/toolchain.py (the previous npm/pip
 build): "ImportError: cannot import name 'toolchain' from 'forge'". Each mutation of the new module then fails

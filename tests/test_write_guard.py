@@ -376,7 +376,7 @@ def main():
                 refused("forge new --apply from a copy", NEW, *new_args, "--apply", code=1, cover=True)
                 install(copy)
                 rc, out, real_moved = run_covered(NEW, *new_args, "--apply")
-                # The extras table is config/forge.json skill_keep.extras (T3 of docs/portable-design.md).
+                # The extras table is config/forge.json skill_keep.extras (T3 of docs/portable-design.md (in the data history)).
                 with open(os.path.join(copy, "config", "forge.json"), encoding="utf-8") as f:
                     extras = '"%s.claude.json"' % NAME in f.read()
                 if real_moved or not (os.path.exists(want) and extras and os.path.isdir(os.path.join(projects, NAME))):

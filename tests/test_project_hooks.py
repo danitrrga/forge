@@ -29,7 +29,7 @@ Round 8 cases (case 8b), seen failing on a00252c, 7 of 34 red:
   group hooks a string / hook entry a string / group a string -- AttributeError: 'str' object has no
     attribute 'get'
   group null -- AttributeError: 'NoneType' object has no attribute 'get'
-Case 10 (`command_guard`, T2 of docs/command-guard-design.md), seen failing on df813da, 17 of 92 red:
+Case 10 (`command_guard`, T2 of docs/command-guard-design.md (in the data history)), seen failing on df813da, 17 of 92 red:
   guard on: exactly the canonical entry -- PreToolUse was None
   guard on: the line says so -- the line ends "perms allow 2)", no ", command guard on"
   guard on over the legacy entry: another event's copy goes -- the argument-less entry stayed in PostToolUse
@@ -237,7 +237,7 @@ check("well-formed file: nothing is reported as not merged", err is None and "no
 #    hooked-app.claude.json, the shape of the one a real project had (this case read that project, private data
 #    a copy_engine copy lacks: red there before, M1: "FileNotFoundError: .../config/projects/
 #    hooked-app.claude.json" at test_project_hooks.py:242). Its guard moved to the `command_guard` line (T4 of
-#    docs/command-guard-design.md), so its `hooks` block holds the audit and the tracker only. Over
+#    docs/command-guard-design.md (in the data history)), so its `hooks` block holds the audit and the tracker only. Over
 #    a file as it was before T4 (the argument-less guard, the audit and tracker, the two
 #    refreshers) the run swaps the guard for the canonical entry and touches nothing else.
 #    Seen failing on 56eb61d with the project moved and this case unchanged:
@@ -286,7 +286,7 @@ settled = read(p)
 skills.write_settings_local(APPLY, hooked_project)
 check("fixture project, again: byte-identical", read(p) == settled, "the second run changed the file")
 
-# 10. `command_guard` (T2 of docs/command-guard-design.md): a project's "command_guard": true makes
+# 10. `command_guard` (T2 of docs/command-guard-design.md (in the data history)): a project's "command_guard": true makes
 #     write_settings_local own the guard's PreToolUse entry -- exactly one, canonical, with the
 #     project's name in --project -- and every other entry that runs forge's hooks/guard_tool_use.py
 #     goes, in every event. Without the line they all go (except what the project's own `hooks`

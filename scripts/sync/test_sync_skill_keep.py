@@ -29,7 +29,7 @@ dry-run: the stray .json is not a project = ['  ~ notes.json   gsd baseline +[..
 byte-identical by --apply = '{\\n  \\"skills_keep\\": [...', want '{\\"skills_keep\\":
 [\\"gsd-fast\\"]}\\n'" (the stray file was rewritten with the COMMON perms and env).
 
-T3 of docs/portable-design.md: the tables are config/forge.json's skill_keep, so every
+T3 of docs/portable-design.md (in the data history): the tables are config/forge.json's skill_keep, so every
 world is a toy forge.json (this checkout's with one table edited) instead of a patched copy of the
 script, and six more worlds cover what only the file can say. Seen failing on 947b2e4, where the
 tables were still code and the toy file was ignored: "no extras row: the project is only unioned = (False,
@@ -260,7 +260,7 @@ def main():
             want("bad projects: %s is left byte-identical by --apply" % fn, fh.read(), text)
     want("bad projects: --apply still wrote the good project", "toy-common" in skills_of(root, PLAIN_FILE), True)
 
-    # T3 (docs/portable-design.md section 4): the tables are config/forge.json's skill_keep, not code.
+    # T3 (in the data history: docs/portable-design.md section 4): the tables are config/forge.json's skill_keep, not code.
     def line_of(lines, fn):
         return ([l for l in lines if fn in l] or [""])[0].strip()
 

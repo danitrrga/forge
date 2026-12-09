@@ -4,7 +4,7 @@ Each entry names an `http:` tool of the same file (the archive of a repository a
 mise downloads and verifies) and a path inside that archive. The skill is copied out of the mise install into
 skills/<name>, byte for byte, and NOTICE.md is generated beside it from the entry (repository, commit, path, and
 the licence text out of the archive), so a copy stays "installed unchanged" and a new checkout rebuilds it from the
-manifest instead of git carrying it (docs/toolchain-design.md section 3, G).
+manifest instead of git carrying it (in the data history: docs/toolchain-design.md section 3, G).
 
   {"name": "grilling", "source": "http:some-skills", "path": "skills/productivity/grilling",
    "repo": "https://github.com/owner/some-skills", "license_file": "LICENSE", "why": "..."}

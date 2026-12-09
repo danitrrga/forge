@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T5 of docs/portable-design.md: the call sites outside forge/hooks.py read config/forge.json.
+"""T5 of docs/portable-design.md (in the data history): the call sites outside forge/hooks.py read config/forge.json.
 Codex off writes no `.codex/`, no `.agents/` links and no ignore line, and relinks no
 $CODEX_HOME/skills; Hindsight off runs neither its config writer nor its runtime check, and
 memory_doctor does not check what is off; relink_skills with no `skills/` or with none in it says

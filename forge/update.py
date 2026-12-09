@@ -1,4 +1,4 @@
-"""forge update: move the entries of config/toolchain.json that follow upstream (docs/toolchain-design.md sections 4, 5).
+"""forge update: move the entries of config/toolchain.json that follow upstream (in the data history: docs/toolchain-design.md sections 4, 5).
 
 Every entry is pinned to an exact version; `track` says whether this command may move it (`latest`, the default) or
 leaves it (`frozen`, the why says why). What "latest" means depends on the entry:
@@ -10,7 +10,7 @@ leaves it (`frozen`, the why says why). What "latest" means depends on the entry
                 repository (`git ls-remote REPO HEAD`), its archive downloaded for the new sha256 and read for
                 the path of every skill that names it, so a skill that moved upstream is held, not broken
   pip library   the newest release on PyPI, only when it has a wheel for the python minor the manifest pins
-                (a library that would not install leaves a new python with none: docs/toolchain-design.md section 5)
+                (a library that would not install leaves a new python with none: docs/toolchain-design.md (in the data history) section 5)
 
 `forge update --check [--md]` asks upstream nothing: it prints the pins of the manifest and the lock as they are, for release
 notes (lockfile.cmd_versions; it was `forge versions`). A dry-run prints one line per entry and writes nothing. --apply writes config/toolchain.json and then runs what makes

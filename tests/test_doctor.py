@@ -36,7 +36,7 @@ FAIL: "a seeded clash = ('FAIL', ...)". --check always exiting 0: "--check on a 
 row = (None, 'OSError: unreadable', ...)". The fix text not appended: "the WARN row's line =
 ['WARN', 'w', 'a clash'], want [..., 'a clash -- rename it']".
 
-4. The command guard smoke check (T3 of docs/command-guard-design.md). Seen failing on the
+4. The command guard smoke check (T3 of docs/command-guard-design.md (in the data history)). Seen failing on the
 code before it (20 cases): "no project turns the guard on = (['raised'], 'AttributeError'), want
 (['PASS'], 'command guard')", "the entry removed = (['raised'], False), want (['FAIL'], True)",
 "doctor over a guard with no entry = (0, None, False, False), want (1, None, True, True)". Each mutation
@@ -117,7 +117,7 @@ unfrozen projects compared "an unfrozen project is not compared = ('WARN', ..., 
 2 frozen project(s)')"; the sizes dropped "p: enabledMcpjsonServers (? on disk, ? from forge)"; the recorder not
 restored "lib.write_json is back after the call = '<lambda>', want 'write_json'".
 
-10. T6 of docs/portable-design.md: the doctor reads config/forge.json. Each case below runs on a
+10. T6 of docs/portable-design.md (in the data history): the doctor reads config/forge.json. Each case below runs on a
 toy forge.json (`settings_world`, `toy_settings`), never the real one. Seen failing on the code before it
 (Sonnet 5.5), as the cases printed it:
   doctor_extra: "a toy doctor_extra row appears = [] ... want ['PASS toy', 'FAIL bad']", "no doctor_extra key adds
@@ -208,7 +208,7 @@ def keep_world(tmp):
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
     sandbox.mini_root(root, SCRIPT)
     os.makedirs(os.path.join(root, "config", "projects"))
-    # The skill tables live in config/forge.json (T3 of docs/portable-design.md): a toy root without it exits 1.
+    # The skill tables live in config/forge.json (T3 of docs/portable-design.md (in the data history)): a toy root without it exits 1.
     shutil.copy(os.path.join(FIXTURES, "forge.json"), os.path.join(root, "config", "forge.json"))
     for f in glob.glob(os.path.join(FIXTURES, "projects", "*.claude.json")):
         with open(f, encoding="utf-8") as fh:
@@ -714,7 +714,7 @@ def instruction_cases(tmp):
 
 
 # A stand-in for hooks/guard_tool_use.py: forge's real guard does not refuse `cat ~/.npmrc` until T1
-# of docs/command-guard-design.md merges, and what is under test is the check, not the guard. It
+# of docs/command-guard-design.md (in the data history) merges, and what is under test is the check, not the guard. It
 # refuses (exit 2) only a Bash command naming ~/.npmrc, and only when CLAUDE_PROJECT_DIR is set, so
 # a check that forgets the variable gets 0 for the canary and fails.
 STUB_GUARD = """import json, os, sys
@@ -918,7 +918,7 @@ def wtguard_world(tmp, name, entry="canonical", guard=STUB_WT_GUARD, value=True,
 def wtguard_cases(tmp):
     tmp = os.path.join(tmp, "wt")
     # No project asks for it: a stranger's legitimate zero, a SKIP that says NOT RUN, NOT ARMED (T9 of
-    # docs/portable-design.md; red before: "(['FAIL'], 'worktree guard', True)"). One that asks for it and is frozen
+    # docs/portable-design.md (in the data history); red before: "(['FAIL'], 'worktree guard', True)"). One that asks for it and is frozen
     # is configured and checked by nothing, and stays a FAIL (below, "a frozen project is not checked").
     off = os.path.join(tmp, "off")
     os.makedirs(os.path.join(off, "config", "projects"))
@@ -1595,7 +1595,7 @@ def integrations_cases(tmp):
         want("through the doctor: a missing hook script exits 1, with no fix suffix", (code, err, "-- python3" in " ".join(lines),
                                                                                     lines[0].startswith("SKIP")), (1, None, False, True))
     # Nothing configured (everything off, no user_hooks row) is a stranger's legitimate zero: a SKIP (T9 of
-    # docs/portable-design.md; red before: "('FAIL', 'checked 0: every integration is off ...')"). Fail at 0
+    # docs/portable-design.md (in the data history); red before: "('FAIL', 'checked 0: every integration is off ...')"). Fail at 0
     # (non-negotiable 7) stays where something is configured: a row that names no script, nothing to check it by.
     got = run("zero", OFF, [])
     want("an integrations row with nothing configured is a SKIP", at(got, -1), (

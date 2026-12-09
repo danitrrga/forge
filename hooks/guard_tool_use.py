@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """guard_tool_use.py — PreToolUse security guard, the core every guarded project shares
-(docs/command-guard-design.md). Exit 2 + one stderr line refuses the tool call.
+(in the data history: docs/command-guard-design.md). Exit 2 + one stderr line refuses the tool call.
 
 Reads the PreToolUse payload on stdin as UTF-8: Claude Code's and Codex's (tool_name, tool_input, cwd), or agy's
 (toolCall: {name, args}, cwd), which it answers on stdout ({"decision": "deny"}); a payload it cannot read, and a crash,
@@ -977,7 +977,7 @@ def evaluate(tool, tool_input, cwd, config):
 # (relative to the project root, or ~/...). Each entry carries its reason, which the next
 # reader cannot derive. A file that does not parse, or carries an unknown key, refuses every
 # call with its path in the message: a guard that silently drops its parameters looks
-# exactly like one that applied them. docs/command-guard-design.md, "Parameters".
+# exactly like one that applied them. docs/command-guard-design.md (in the data history), "Parameters".
 CONFIG_DIR = os.path.join(FORGE, "config", "guard")
 CONFIG_KEYS = {"_doc", "secret_paths", "harness_paths"}
 ENTRY_KEYS = {"secret_paths": ("pattern", "why"), "harness_paths": ("path", "why")}
