@@ -63,7 +63,7 @@ Each agent gets, by path in its brief, only what its job needs; nothing is injec
 | Role | Launched by | What its brief gives |
 | --- | --- | --- |
 | `planner` | `/fwx:premortem` | the phase folder: `context.md` (its `## Decisions` and `## Assumptions`) and any critique, via `fwx plan brief` |
-| `pre-mortem` | `/fwx:premortem` | `context.md` of the phase, its `## Decisions` and `## Assumptions` included |
+| `pre-mortem` | `/fwx:premortem` | `context.md` of the phase, its `## Decisions` and `## Assumptions` included, `project.md`, the milestone, the open phases (`fwx phase list --json`) and the open issues (`fwx linear list --open --json`) |
 | `post-mortem` | `/fwx:premortem` | the plan, `context.md`; on a returned job also `git diff` of the branch |
 | `executor` | `fwx wave run` | one task of the plan: its files, tests and limits, with `context.md` and `plan.md` |
 | `fixer` | `fwx wave run` | the findings to fix (one commit each) or the red check or gate to fix, with the plan's files as its scope |

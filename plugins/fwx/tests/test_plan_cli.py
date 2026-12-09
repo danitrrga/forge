@@ -249,6 +249,21 @@ rows(repo, ph, "premortem")
 d = status("premortem back-to-discuss with no Verdict section", repo, ph, "premortem", "back-to-discuss", first="back-to-discuss")
 s.eq("premortem back-to-discuss with no Verdict section: the bare word", d.get("reason"), "back-to-discuss")
 
+# a value reason (13.4): two sentences, what the phase repeats and what to merge, reach the status whole; `open issues not read` under
+# `## Unproven` lints. Pin of a passing contract; negative control: plan_step._why cut to the first sentence printed
+#   FAIL: premortem back-to-discuss value reason: got 'back-to-discuss: the phase repeats 12-parcel-tags.', want both sentences
+VALUE = "the phase repeats 12-parcel-tags. Merge its second part into 12-parcel-tags."
+repo, ph = world({"premortem.md": front({"verdict": "back-to-discuss", "size_tag": "small", "parts": 1, "round": 1},
+                                        "## Verdict\n%s\n\n## Failure reasons\n- the phase repeats an open phase / evidence: phase list\n\n"
+                                        "## Size\nsmall, 1 part.\n\n## Unproven\n- open issues not read: LINEAR_API_KEY is not set\n" % VALUE)})
+rows(repo, ph, "premortem")
+lint = run(repo, "plan", "lint", ph)
+s.ok("premortem value reason: no lint error names premortem.md", "premortem.md" not in (lint.stdout + lint.stderr), lint.stdout + lint.stderr)
+d = status("premortem back-to-discuss value reason", repo, ph, "premortem", "back-to-discuss", first="back-to-discuss")
+s.eq("premortem back-to-discuss value reason", d.get("reason"), "back-to-discuss: " + VALUE)
+d = status("premortem unattended back-to-discuss value reason", repo, ph, "premortem", "needs-owner", "--unattended")
+s.ok("premortem unattended back-to-discuss value reason: both sentences", VALUE in d.get("reason", ""), d.get("reason", ""))
+
 # the cap of unattended rounds: objections in round 1 go to the planner, in round 2 to the owner
 repo, ph = world({"postmortem.md": postmortem("objections", rnd=1)})
 rows(repo, ph, "postmortem")
