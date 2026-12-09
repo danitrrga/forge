@@ -34,7 +34,7 @@ AUDIT_KINDS = ("evidence", "stage", "round")
 CLOSED_STAGES = ("closed", "cancelled")
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-_MILESTONE = re.compile(r"v(\d+)\Z")
+_MILESTONE = re.compile(r"v\d+(\.\d+)?\Z")  # v1, or a version with a dot: v1.102
 _PHASE = re.compile(r"\d+(\.\d+)*-.+\Z")  # NN-slug, NN.M-slug, NN.M.K-slug
 _SUBPHASE = re.compile(r"\d+\.\d+-.+\Z")  # NN.M-slug inside a phase
 _STAGE_WORD = re.compile(r"[a-z][a-z-]*(\s|\Z)")
@@ -42,7 +42,7 @@ _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _FORMULA = "=+-@\""
 _SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
 # `.fwx/[subprojects/<name>/]milestones/vN/phases/NN-slug`: the only folders `phase remove` and `subphase new` act on
-_PHASE_PATH = re.compile(r"(^|/)" + re.escape(PLAN_DIR) + r"/(subprojects/[^/]+/)?milestones/v\d+/phases/\d+(\.\d+)*-[^/]+\Z")
+_PHASE_PATH = re.compile(r"(^|/)" + re.escape(PLAN_DIR) + r"/(subprojects/[^/]+/)?milestones/v\d+(\.\d+)?/phases/\d+(\.\d+)*-[^/]+\Z")
 _SCOPE_PATH = re.compile(r"(^|/)" + re.escape(PLAN_DIR) + r"(/subprojects/[^/]+)?\Z")
 _TEMPLATES = Path(__file__).resolve().parents[2] / "templates"
 _TEMPLATE_NOTE = re.compile(r"<!-- (referent|copied-from)\b.*-->\s*\Z")
@@ -119,8 +119,13 @@ def scope_root(root, subproject=None):
 
 
 def milestones(scope):
-    """The `vN` folders of `<scope>/milestones/`, in numeric order (v2 before v10)."""
-    return sorted(_dirs(os.path.join(str(scope), "milestones"), _MILESTONE), key=lambda n: int(n[1:]))
+    """The `vN` and `vN.M` folders of `<scope>/milestones/`, in version order (v2 before v10, v1.9 before v1.10 before v2)."""
+    return sorted(_dirs(os.path.join(str(scope), "milestones"), _MILESTONE), key=_version)
+
+
+def _version(name):
+    """The numbers of a milestone name as a tuple: `v1.102` is (1, 102)."""
+    return tuple(int(n) for n in name[1:].split("."))
 
 
 def current_milestone(scope):
@@ -133,7 +138,7 @@ def phases(scope, milestone):
     """The phase folders of a milestone, as Paths, in numeric tuple order. The pattern takes `NN-slug`, `NN.M-slug` and
     `NN.M.K-slug`: the last two only come from the 4.1 converter, but a milestone may hold them."""
     if not _MILESTONE.match(milestone):
-        raise StateError("bad milestone name %r: vN" % (milestone,))
+        raise StateError("bad milestone name %r: vN or vN.M" % (milestone,))
     parent = Path(scope) / "milestones" / milestone / "phases"
     return [parent / n for n in sorted(_dirs(str(parent), _PHASE), key=_num_key)]
 
@@ -287,10 +292,9 @@ def resolve(cwd=None, session=None):
             "paths": {k: str(v) for k, v in phase_paths(phase).items()} if phase else {}}
 
 
-_FOLDER = re.compile(r"(subprojects/[^/]+/)?milestones/v\d+/phases/\d+(\.\d+)*-[^/]+(/\d+\.\d+-[^/]+)?\Z")  # a phase folder or a part folder, under .fwx/
+_FOLDER = re.compile(r"(subprojects/[^/]+/)?milestones/v\d+(\.\d+)?/phases/\d+(\.\d+)*-[^/]+(/\d+\.\d+-[^/]+)?\Z")  # a phase folder or a part folder, under .fwx/
 _NUMBER = re.compile(r"\d+(\.\d+)?\Z")
-FIND_FORMS = ("a phase number (`3` or `03`), `v1 8` or `v1 --phase 8` (a phase of another milestone), `13.2` (a part), "
-              "or the path of a phase or part folder; nothing is the bound phase")
+FIND_FORMS = "a milestone and a phase number, as in `v1 --phase 8.1` (`.1` only for a part); nothing is the bound phase"
 
 
 def _open_list(scope, milestone):
@@ -301,10 +305,11 @@ def _open_list(scope, milestone):
 
 def find_phase(query, cwd=None, session=None):
     """The phase or part folders (Paths, one when it is unambiguous) that `query` names, in the session's scope (its bound
-    subproject, else the root). `query` is a list of words, as typed: nothing (the bound phase, else the only open one), `N`
-    (compared as an integer with the folder's number, so `3` and `03` agree; the current milestone), `vM N` (a phase of
-    that milestone; `--phase` between them is ignored), `N.K` (the part `N.K-*` inside phase N), or one path of a phase or part
-    folder. Part of a slug is no form. StateError says what failed and what would work."""
+    subproject, else the root). `query` is a list of words, as typed: nothing (the bound phase, else the only open one), `vM --phase N`
+    (shown; `vM N` is read too: phase N of milestone vM, `vM` as `v1` or `v1.102`, `V1` read as `v1`; N compared as an integer, so `3` and `03` agree), `vM --phase N.K`
+    (the part `N.K-*` inside phase N), or one path of a phase or part folder (what a skill passes another). The milestone is
+    always named, even with one milestone: a bare `N` is refused with the form to type. Part of a slug is no form.
+    StateError says what failed and what would work."""
     root = plan_root(cwd)
     bound = read_session(cwd, session)
     scope = scope_root(root, bound["subproject"] if bound else None)
@@ -314,23 +319,22 @@ def find_phase(query, cwd=None, session=None):
         if rel.startswith("..") or not _FOLDER.match(rel) or not os.path.isdir(p):
             raise StateError("%s is not a phase or part folder of %s (%s)" % (p, root, FIND_FORMS))
         return [Path(p)]
-    words = " ".join(query).split()
-    words = [w for w in words if w != "--phase"]
+    words = [w for w in " ".join(query).split() if w != "--phase"]  # `v1 --phase 8` is the form shown; `v1 8` is read too
     if not words:
         found = resolve(cwd, session)["phase_dir"]
         if found:
             return [Path(found)]
         raise StateError("no phase is bound to this session and %s (name one: %s)" % (_open_list(scope, current_milestone(scope)), FIND_FORMS))
     milestone = None
-    if _MILESTONE.match(words[0]):
-        milestone, words = words[0], words[1:]
+    if _MILESTONE.match(words[0].lower()):
+        milestone, words = words[0].lower(), words[1:]
     if len(words) != 1 or not _NUMBER.match(words[0]):
         raise StateError("%r is not a phase: a slug is not a phase number. Use %s" % (" ".join(query), FIND_FORMS))
-    if milestone is None:
-        milestone = current_milestone(scope)
-        if milestone is None:
-            raise StateError("no phase %s: %s has no milestone" % (words[0], scope))
-    elif milestone not in milestones(scope):
+    if milestone is None:  # one form: the milestone is always typed, even with a single milestone
+        current = current_milestone(scope)
+        raise StateError("name the milestone too, as in `%s --phase %s`; open: %s" % (current, words[0], _open_list(scope, current)) if current
+                         else "no phase %s: %s has no milestone" % (words[0], scope))
+    if milestone not in milestones(scope):
         raise StateError("no milestone %s in %s (it has %s)" % (milestone, scope, ", ".join(milestones(scope)) or "none"))
     number = tuple(int(n) for n in words[0].split("."))
     pool = phases(scope, milestone)
@@ -568,14 +572,14 @@ def _check_phase_dir(phase_dir, what):
 
 
 def new_milestone(scope, name=None):
-    """Make `<scope>/milestones/vN/` with its milestone.md and return it. `name` is `vN`, default the next number after
+    """Make `<scope>/milestones/vN/` with its milestone.md and return it. `name` is `vN` or `vN.M`, default the next whole number after
     the highest (v1 in an empty scope); one that exists is refused. `scope` is `.fwx` or `.fwx/subprojects/<name>`."""
     scope = _check_scope(scope)
     if name is not None and not _MILESTONE.match(name):
-        raise StateError("bad milestone name %r: vN" % (name,))
+        raise StateError("bad milestone name %r: vN or vN.M" % (name,))
     text = _read_template("milestone.md")
     if name is None:
-        name = "v%d" % (max((int(m[1:]) for m in milestones(scope)), default=0) + 1)
+        name = "v%d" % (max((_version(m)[0] for m in milestones(scope)), default=0) + 1)
     d = scope / "milestones" / name
     os.makedirs(str(d.parent), exist_ok=True)
     try:
@@ -594,7 +598,7 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
     subproject. `milestone` defaults to the highest and must exist."""
     _check_slug(slug)
     if milestone is not None and not _MILESTONE.match(milestone):
-        raise StateError("bad milestone name %r: vN" % (milestone,))
+        raise StateError("bad milestone name %r: vN or vN.M" % (milestone,))
     bound = read_session(cwd, session)
     if subproject is None and bound:
         subproject = bound["subproject"]
@@ -632,7 +636,7 @@ def new_heal(slug, subproject=None, milestone=None, cwd=None, session=None):
     `new_phase` chooses it. Unlike a phase it makes no `.fwx/` and no milestone: with none to put it in it is refused."""
     _check_slug(slug)
     if milestone is not None and not _MILESTONE.match(milestone):
-        raise StateError("bad milestone name %r: vN" % (milestone,))
+        raise StateError("bad milestone name %r: vN or vN.M" % (milestone,))
     bound = read_session(cwd, session)
     if subproject is None and bound:
         subproject = bound["subproject"]

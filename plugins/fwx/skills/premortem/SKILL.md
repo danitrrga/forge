@@ -1,7 +1,7 @@
 ---
 name: premortem
 description: "Closes the discussion and runs the checks before any code: freeze, pre-mortem, plan and post-mortem in turn, then a hard stop for the owner. Use only when the owner types /fwx:premortem."
-argument-hint: "[3 | v1 8 | v1 --phase 8 | 13.2] [model: <name>] [--unattended]"
+argument-hint: "[v1 --phase 8.1] [model: <name>]"
 disable-model-invocation: true
 ---
 <!-- referent: pstack plugins/pstack/skills/thermos/SKILL.md @36885ea (one agent per step, waited for) and plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) -->
@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 The owner typed `/fwx:premortem`: that is his sign-off of the discuss. Carry the phase from here to the stop alone, with `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` (read it first: who speaks, agents, stages, questions, ownership, back to the discuss). You write no code, and the owner is asked nothing until the stop.
 
-Your argument is `$ARGUMENTS`: nothing or a phase number (`3`, `v1 8`, `v1 --phase 8`, `13.2`), and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
+Your argument is `$ARGUMENTS`: nothing or a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part), and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
 
 ## Where you are
 

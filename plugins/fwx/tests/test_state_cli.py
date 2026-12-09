@@ -560,42 +560,96 @@ def find(*args, session="sess-1", cwd=ff):
     return st(cwd, "phase", "find", *args, session=session)
 
 
-for q, want in (("03", v2_alpha), ("3", v2_alpha), ("8", v2_beta), ("v1 8", v1_gamma), ("v1 --phase 8", v1_gamma), ("v1 08", v1_gamma),
-                ("13", v2_wide), ("13.2", v2_part), (v2_beta, v2_beta), (v2_part, v2_part)):
+for q, want in (("v2 03", v2_alpha), ("v2 3", v2_alpha), ("v2 8", v2_beta), ("v1 8", v1_gamma), ("v1 08", v1_gamma),
+                ("v2 13", v2_wide), ("v2 13.2", v2_part), (v2_beta, v2_beta), (v2_part, v2_part)):
     r = find(*q.split(" ")) if q not in (v2_beta, v2_part) else find(q)
     clean("phase find %s" % os.path.basename(q), r, 0, want)
-# the milestone of a bare number is the current one (v2), a milestone word names another
+# the milestone word is always typed and names the milestone, the current one (v2) or another
 s.eq("phase find v2 3 is phase 3 of v2", find("v2", "3").stdout.strip(), v2_alpha)
 # a heal folder is never a phase: 04 is the heal folder's number, 05 is a closed phase (a closed phase is still a phase)
-r = find("4")
+r = find("v2", "4")
 clean("phase find 4 (a heal folder's number)", r, 1)
 s.ok("phase find 4: says `no phase 4 in v2` and lists the open phases", "no phase 4 in v2" in r.stderr and "v2/03-alpha" in r.stderr
      and "v2/08-beta" in r.stderr and "v2/13-wide" in r.stderr and "v2/05-done" not in r.stderr, r.stderr)
 s.ok("phase find 4: the open phase lists its stage", "[discuss]" in r.stderr and "[premortem]" in r.stderr, r.stderr)
-clean("phase find 5 (a closed phase)", find("5"), 0, os.path.join(fx, "milestones", "v2", "phases", "05-done"))
+clean("phase find 5 (a closed phase)", find("v2", "5"), 0, os.path.join(fx, "milestones", "v2", "phases", "05-done"))
 r = find("v1", "9")
 clean("phase find v1 9", r, 1)
 s.ok("phase find v1 9: `no phase 9 in v1`", "no phase 9 in v1" in r.stderr and "v1/08-gamma" in r.stderr, r.stderr)
 for q in (["alpha"], ["ui"], ["wide"], ["03-alpha"], ["v2", "alpha"], ["3", "4"], ["v1"]):
     r = find(*q)
     clean("phase find %s (not a number, a milestone or a path)" % " ".join(q), r, 1)
-    s.ok("phase find %s: names the forms that work" % " ".join(q), "a phase number" in r.stderr and "v1 8" in r.stderr and "13.2" in r.stderr, r.stderr)
+    s.ok("phase find %s: names the forms that work" % " ".join(q), "a phase number" in r.stderr and "v1 --phase 8.1" in r.stderr, r.stderr)
 clean("phase find v9 1", find("v9", "1"), 1)
 s.ok("phase find v9 1: no milestone v9", "no milestone v9" in find("v9", "1").stderr, find("v9", "1").stderr)
-clean("phase find 13.9 (a part that is not there)", find("13.9"), 1)
+clean("phase find 13.9 (a part that is not there)", find("v2", "13.9"), 1)
+
+# ---- one form, decimal milestones ---------------------------------------------------------------------------------------------
+# The form shown is one, `v1 --phase 8.1` (the milestone always, `.1` only for a part); `v1 8.1` is still read, never shown. A
+# milestone may be a version with a dot, `v1.102`, ordered as a version (v1.9 < v1.10 < v1.102 < v2), not as a decimal; typed, it
+# keeps its `v`, since a bare `1.102` is part 102 of phase 1. `V1` is read as `v1`.
+# Seen red before the change: FAIL: phase find 3 4: the refusal names the one form, `v1 --phase 8.1`
+#   FAIL: decimal milestones: phase find v1.102 2: exit code: got 1, want 0
+#   FAIL: decimal milestones: the current milestone is v1.102 (version order): stdout: got '', want '<.fwx>/milestones/v1.102/phases/02-dec'
+#   FAIL: decimal milestones: the layout check takes a v1.102 milestone's files: got (['milestones/v1.102/milestone.md: ... is not a file or
+#   folder of the root; belongs in research/milestones/v1.102/milestone.md, or milestones/vN/', ...], 2), want ([], 2)
+clean("phase find v1 --phase 8", find("v1", "--phase", "8"), 0, v1_gamma)
+clean("phase find v2 --phase 13.2", find("v2", "--phase", "13.2"), 0, v2_part)
+clean("phase find --phase 8 (no milestone) is refused", find("--phase", "8"), 1)
+r = find("3", "4")
+s.ok("phase find 3 4: the refusal names the one form, `v1 --phase 8.1`", "`v1 --phase 8.1`" in r.stderr, r.stderr)
+# The milestone is always typed, even with one milestone: a bare number is refused and the refusal shows it with the current one.
+# Seen red: FAIL: phase find 3 (no milestone) is refused: exit code: got 0, want 1
+for q, shown in ((["3"], "v2 --phase 3"), (["13.2"], "v2 --phase 13.2")):
+    r = find(*q)
+    clean("phase find %s (no milestone) is refused" % q[0], r, 1)
+    s.ok("phase find %s: the refusal shows `%s`" % (q[0], shown), "`%s`" % shown in r.stderr, r.stderr)
+    # the skills ask the numbered question from the open phases the refusal lists (review o-3).
+    # Seen red: FAIL: phase find 3: the refusal lists the open phases
+    s.ok("phase find %s: the refusal lists the open phases" % q[0], "v2/03-alpha [discuss]" in r.stderr and "v2/05-done" not in r.stderr, r.stderr)
+clean("phase find V1 8 (an upper-case V)", find("V1", "8"), 0, v1_gamma)
+dm = os.path.realpath(helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"}))
+for name in ("v1.9", "v1.10", "v1.102", "v1"):
+    os.makedirs(os.path.join(dm, ".fwx", "milestones", name, "phases"))
+dec = os.path.join(dm, ".fwx", "milestones", "v1.102", "phases", "02-dec")
+os.makedirs(os.path.join(dec, "02.1-part"))
+nine = os.path.join(dm, ".fwx", "milestones", "v1.9", "phases", "02-nine")
+os.makedirs(nine)
+s.eq("decimal milestones: listed in version order", state.milestones(os.path.join(dm, ".fwx")), ["v1", "v1.9", "v1.10", "v1.102"])
+s.eq("decimal milestones: the current milestone is v1.102 (version order)", state.current_milestone(os.path.join(dm, ".fwx")), "v1.102")
+r = find("2", cwd=dm)
+s.ok("decimal milestones: a bare 2 is refused with `v1.102 --phase 2`", r.returncode == 1 and "`v1.102 --phase 2`" in r.stderr, r.stderr)
+clean("decimal milestones: phase find v1.102 2", find("v1.102", "2", cwd=dm), 0, dec)
+clean("decimal milestones: phase find v1.9 2", find("v1.9", "2", cwd=dm), 0, nine)
+clean("decimal milestones: phase find v1.102 2.1 (a part)", find("v1.102", "2.1", cwd=dm), 0, os.path.join(dec, "02.1-part"))
+clean("decimal milestones: phase find of the folder path", find(dec, cwd=dm), 0, dec)
+clean("decimal milestones: no milestone v1.5", find("v1.5", "2", cwd=dm), 1)
+for bad in ("v1.", "v.1", "v1.2.3", "v1..2"):
+    clean("decimal milestones: %s is no milestone" % bad, find(bad, "2", cwd=dm), 1)
+clean("decimal milestones: milestone new v1.103", st(dm, "milestone", "new", "v1.103"), 0, os.path.join(dm, ".fwx", "milestones", "v1.103"))
+clean("decimal milestones: milestone new (the next whole number after v1.103)", st(dm, "milestone", "new"), 0,
+      os.path.join(dm, ".fwx", "milestones", "v2"))
+clean("decimal milestones: phase new in v1.102", st(dm, "phase", "new", "next", "--milestone", "v1.102", session="s-dec"), 0,
+      os.path.join(dm, ".fwx", "milestones", "v1.102", "phases", "03-next"))
+clean("decimal milestones: phase remove in v1.102", st(dm, "phase", "remove", os.path.join(dm, ".fwx", "milestones", "v1.102", "phases", "03-next"),
+                                                       session="s-dec"), 0)
+lines, looked = layout.check(os.path.join(dm, ".fwx"), ["milestones/v1.102/milestone.md", "milestones/v1.102/phases/02-dec/context.md"])
+s.eq("decimal milestones: the layout check takes a v1.102 milestone's files", (lines, looked), ([], 2))
+lines, looked = layout.check(os.path.join(dm, ".fwx"), ["milestones/v1.2.3/milestone.md"])
+s.eq("decimal milestones: the layout check refuses v1.2.3 (negative control)", (len(lines), looked), (1, 1))
 # /fwx:execute N finds the folder, then must bind it before `session --json` describes its parts (r1-F1). With several open phases and
 # none bound, session --json says nothing of the found phase (negative control); after `session attach <found>` it lists the found phase's parts.
 # Seen red when the skill skipped the attach: FAIL: session --json without attach: exit code: got 1, no subphases of 13-wide
 for sid in ("s-exec", "s-exec2"):
     r = st(ff, "session", "--json", session=sid)
     s.eq("session --json without attach (%s): exit 1, no phase_dir" % sid, (r.returncode, json.loads(r.stdout or "{}").get("phase_dir")), (1, None))
-    clean("attach the found phase (%s)" % sid, st(ff, "session", "attach", find("13", session=sid).stdout.strip(), session=sid), 0)
+    clean("attach the found phase (%s)" % sid, st(ff, "session", "attach", find("v2", "13", session=sid).stdout.strip(), session=sid), 0)
     d = json.loads(st(ff, "session", "--json", session=sid).stdout)
     s.eq("session --json after find + attach (%s): the found phase's parts" % sid, (d["phase_dir"], [os.path.basename(x) for x in d["subphases"]]),
          (v2_wide, ["13.2-ui"]))
 # The part form (`/fwx:execute 13.2`): find prints the part folder, which attach refuses; the skill binds the parent phase (r2-F1).
 # Seen red: FAIL: execute skill says to attach the parent phase of a part folder: no `parent phase` in the Where you are step
-part_found = find("13.2", session="s-part").stdout.strip()
+part_found = find("v2", "13.2", session="s-part").stdout.strip()
 r = st(ff, "session", "attach", part_found, session="s-part")
 s.ok("attach of a part folder is refused (why the skill binds its parent)", r.returncode == 1 and "not a phase folder" in r.stderr, r.stderr)
 clean("attach the parent phase of the part", st(ff, "session", "attach", os.path.dirname(part_found), session="s-part"), 0)
@@ -616,8 +670,8 @@ os.makedirs(solo_phase)
 clean("phase find with nothing: the only open phase", find(cwd=solo), 0, solo_phase)
 # the scope is the session's: bound to a subproject, 3 is that subproject's phase 3
 st(ff, "session", "attach", "--subproject", "web", session="sess-web")
-clean("phase find 3 in a subproject's session", find("3", session="sess-web"), 0, web_phase)
-clean("phase find 8 in a subproject's session", find("8", session="sess-web"), 1)
+clean("phase find 3 in a subproject's session", find("v1", "3", session="sess-web"), 0, web_phase)
+clean("phase find 8 in a subproject's session", find("v1", "8", session="sess-web"), 1)
 # --json: {query, phase_dir, matches}
 j = js(find("--json", "v1", "8").stdout)
 s.eq("phase find --json", j, {"query": "v1 8", "phase_dir": v1_gamma, "matches": [v1_gamma]})
