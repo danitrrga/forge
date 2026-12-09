@@ -51,6 +51,7 @@ if not _has_data(FORGE):
     if _main and _has_data(_main):
         DATA_ROOT = _main
 DENY = os.path.join(DATA_ROOT, "config", "publish-deny.txt")
+ALLOWLIST = os.path.join(DATA_ROOT, "publish", "engine.gitignore")
 HAVE_DATA = _has_data(DATA_ROOT)
 
 
@@ -159,7 +160,7 @@ def toy(name, overlay=False, deny=False, hooks=False, fwx_lib=False):
         shutil.copytree(os.path.join(FORGE, "plugins", "fwx", "lib"), os.path.join(root, "plugins", "fwx", "lib"),
                         ignore=shutil.ignore_patterns("__pycache__"))
     if deny and os.path.exists(DENY):
-        write(root, "config/publish-deny.txt", open(DENY).read())
+        write(root, "config/publish-deny.txt", open(DENY, "rb").read())
     git_out(root, "init", "-q")
     if overlay:
         write(root, ".gitignore", "/*\n!/bin/\n!/forge/\n!/githooks/\n!/.gitignore\n/.forge-data.git\n__pycache__/\n")
@@ -556,7 +557,7 @@ def own_files_cases():
             if not os.path.exists(os.path.join(FORGE, rel)):
                 failures.append("%s does not exist" % rel)
                 return
-            write(root, rel, open(os.path.join(FORGE, rel)).read())
+            write(root, rel, open(os.path.join(FORGE, rel), "rb").read())
         git_out(root, "add", "forge/publish.py", "tests/test_publish.py")
         code, out = forge(root, "lint", "--staged")
         want("forge/publish.py and tests/test_publish.py, %s list = exit" % ("both" if deny else "public"), code, 0)
