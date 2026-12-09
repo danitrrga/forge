@@ -187,6 +187,10 @@ def main():
         shared = shared or {}
         d, layer_notes = skills.resolve_lists({**d, **shared}, SKILL_KEEP, fn)
         d = {k: v for k, v in d.items() if k not in shared}
+        # A key the shared file sets is the team's, whole: the layers cannot be written into it, so a note about it would never go
+        # away. Only a change to what the project file itself holds is a change.
+        if shared and d == profs[fn]:
+            layer_notes = []
         notes += layer_notes
 
         seen[fn] = d

@@ -895,6 +895,16 @@ def a_shared(w):
     if "not on this machine" not in out:
         bad.append("shared project whose folder is away: want 'not on this machine' for it as for a plain one: %s" % tail(out, 6))
     os.rename(away, d)
+    # r2-F2: a shared skills_keep without the member's common skill (SHARED_DOC lists toy-common, which hid this) must converge: the shared
+    # file owns the list, so sync_skill_keep reports no change on the second run and --check passes.
+    # Seen failing first: `~ team.claude.json skills +['toy-common']` on both runs, --check exit 1
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, skills_keep=["other"]), fh)
+    script = os.path.join(w.root, "scripts", "sync", "sync_skill_keep.py")
+    for flag in ("--apply", "--apply", "--check"):
+        r = subprocess.run([sys.executable, script, flag], cwd=w.cwd, env=w.env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        if "team.claude.json" in r.stdout and "skills +" in r.stdout or (flag == "--check" and r.returncode != 0):
+            bad.append("shared skills_keep without the common skill, sync_skill_keep %s does not converge (exit %d): %s" % (flag, r.returncode, tail(r.stdout, 4)))
     return bad
 
 
