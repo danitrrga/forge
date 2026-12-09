@@ -153,7 +153,7 @@ def _cmdlines(pids):
 
 
 def describe_dead(dead, cmdlines):
-    short = {pid: re.sub(r'--mcp-config "(?:[^"\]|\.)*"', "--mcp-config ...", cmdlines.get(pid) or "") for pid in dead}
+    short = {pid: re.sub(r'--mcp-config "(?:[^"\\]|\\.)*"', "--mcp-config ...", cmdlines.get(pid) or "") for pid in dead}
     return ["%d: %s" % (pid, short[pid] or "(command line unknown)") for pid in dead]
 
 
