@@ -6,6 +6,8 @@ Seen red before the skills were cut (the first FAIL lines):
   (and premortem 209, catch-up 287, gather-context 309)
 Invocation table, seen red before catch-up carried the flag:
   FAIL: catch-up: model-invocable, the table says owner-only
+Table entry without a skill, seen red before the heal skill existed:
+  FAIL: heal: in the invocation table, has a skill folder: no skills/heal/SKILL.md
 Negative controls, in this file: a 201-character description in a fixture fails, a 200-character one passes, an empty
 skills folder fails with `0 skills read`, a missing description fails.
 """
@@ -24,6 +26,7 @@ OWNER_ONLY = {
     "catch-up": True,
     "discuss": True,
     "execute": True,
+    "heal": True,
     "factory-issue": True,
     "premortem": True,
     "gather-context": False,
@@ -124,4 +127,7 @@ print("%d skills read" % n)
 s.ok("skills read", n > 0, "0 skills read")
 for p in probs:
     s.ok(p, False)
+for name in sorted(OWNER_ONLY):
+    s.ok("%s: in the invocation table, has a skill folder" % name,
+         os.path.isfile(os.path.join(helpers.ROOT, "skills", name, "SKILL.md")), "no skills/%s/SKILL.md" % name)
 s.done()
