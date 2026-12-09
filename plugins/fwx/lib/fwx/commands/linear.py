@@ -1,10 +1,12 @@
-"""Read and write the Linear issues of this project: fwx linear [--project NAME] {list|list --waiting|comment|label|new} ...
+"""Read and write the Linear issues of this project: fwx linear [--project NAME] {list|list --waiting|comment|label|close|new} ...
 
   list --label L [--json]       the issues of the project with the neutral label L (state with its type, labels, updatedAt)
   list --waiting [--json]       the issues waiting for the owner, and how many; --json is {"count": N, "issues": [...]}
-  list --open [--json]          the open issues of the project, labelled or not: state type not completed or canceled
+  list --open [--json]          the open issues of the project, labelled or not: state type not completed, canceled or duplicate
   comment ISSUE --kind K        stdin is the body; the comment starts with `<!-- fwx:K -->`; a repeat creates nothing
   label ISSUE +L -L ...         add and remove neutral labels (never `factory` or `review` off, never a label that is not ours)
+  close ISSUE                   move the issue to its team's completed state; --canceled to a canceled one, --duplicate-of KEY
+                                by a duplicate relation to KEY (Linear then closes it into the team's Duplicate state); one line, `already closed` is a no-op
   new --template T              stdin is JSON: one issue {title, context, expected, ...} or a list of them; the keys are
                                 the ones lib/fwx/linear.py lists in FIELDS plus `title` and `labels`, and an issue gets
                                 exactly the neutral labels it names (none if it names none: `factory` is set apart)
@@ -28,6 +30,7 @@ USAGE = ("usage: fwx linear [--project NAME] list --label L [--json]\n"
          "       fwx linear [--project NAME] list --open [--json]\n"
          "       fwx linear [--project NAME] comment ISSUE --kind K   (body on stdin)\n"
          "       fwx linear [--project NAME] label ISSUE +LABEL -LABEL ...\n"
+         "       fwx linear [--project NAME] close ISSUE [--canceled | --duplicate-of KEY]\n"
          "       fwx linear [--project NAME] new --template T         (JSON on stdin: one issue or a list)\n")
 KEY = "LINEAR_API_KEY"
 ENDPOINT = "FWX_LINEAR_ENDPOINT"
@@ -127,6 +130,18 @@ def run(client, sub, args):
         remove = [a[1:] for a in args[1:] if a[0] == "-"]
         got = client.label(args[0], add, remove)
         print("%s: added %s, removed %s" % (args[0], ", ".join(got["added"]) or "none", ", ".join(got["removed"]) or "none"))
+    elif sub == "close":
+        canceled, dup = take_flag(args, "--canceled"), take_value(args, "--duplicate-of")
+        if len(args) != 1 or (canceled and dup):
+            raise Usage("close needs ISSUE and at most one of --canceled or --duplicate-of KEY")
+        got = client.close(args[0], canceled=canceled, duplicate_of=dup)
+        if not got["changed"]:
+            print("%s already closed: %s%s" % (got["identifier"], got["state"],
+                                              "; no duplicate link made" if got["duplicate_of"] else ""))
+        elif got["duplicate_of"]:
+            print("%s closed: duplicate of %s (%s)" % (got["identifier"], got["duplicate_of"], got["state"]))
+        else:
+            print("%s closed: %s" % (got["identifier"], got["state"]))
     elif sub == "create":
         template = take_value(args, "--template")
         if not template or args:
@@ -155,7 +170,7 @@ def main(argv):
             sys.stdout.write(USAGE)
             return 0
         sub = args.pop(0)
-        if sub not in ("list", "waiting", "open", "comment", "label", "create"):
+        if sub not in ("list", "waiting", "open", "comment", "label", "close", "create"):
             raise Usage("unknown subcommand %r" % sub)
         try:
             cfg = config.load()
