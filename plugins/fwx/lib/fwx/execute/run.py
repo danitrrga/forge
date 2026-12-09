@@ -517,12 +517,9 @@ class Run:
         worktree = os.path.join(self.main, ".claude", "worktrees", "%s-%s" % (self.run, name))
         branch = "worktree-%s-%s" % (self.run, name) if job.branch else None
         spec = self.spec(job, k)
-        if any(x["path"] == os.path.realpath(worktree) for x in self.st["worktrees"]) and os.path.isdir(worktree):
-            self.adopt(worktree, job, branch)  # a run cut while Orca started this worker: the worktree is there, its worker was never recorded
-        else:
-            orca.make_worktree(self.repo, worktree, job.head, branch)
-            self.st["worktrees"].append({"path": os.path.realpath(worktree), "branch": branch, "role": job.role, "unit": job.unit})
-            self.save()
+        orca.make_worktree(self.repo, worktree, job.head, branch)
+        self.st["worktrees"].append({"path": os.path.realpath(worktree), "branch": branch, "role": job.role, "unit": job.unit})
+        self.save()
         orca.prepare_worker(self.main, worktree, job.role, self.run, job.unit)
         rec = {"unit": job.unit, "role": job.role, "worktree": os.path.realpath(worktree), "dispatch": None, "state": None, "released": False,
                "line": None, "started": time.time(), "idle_since": None, "agent": None, "model": None}
@@ -542,19 +539,6 @@ class Run:
         self.st["workers"][key] = rec
         self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
-
-    def adopt(self, worktree, job, branch):
-        """A worktree this run made and recorded, for a launch whose worker the state never recorded (the run was cut between the two): it is used again
-        when it is still as made (at the job's head, on its branch, nothing uncommitted or untracked); otherwise the run ends needs-owner and it is kept."""
-        head = out(worktree, "rev-parse", "HEAD")
-        at = out(self.repo, "rev-parse", "%s^{commit}" % job.head)
-        on = out(worktree, "symbolic-ref", "--short", "-q", "HEAD")
-        dirty = out(worktree, "status", "--porcelain", "--untracked-files=all")
-        why = ("it is at %s, not at %s" % (head, at) if head is None or head != at else "it is on %s, not on %s" % (on, branch) if on != branch
-               else "it holds uncommitted or untracked files" if dirty != "" else None)
-        if why:
-            raise Stop("needs-owner", "the run was cut while Orca started %s, after its worktree %s was made: %s, so it is kept and not used again" % (job.unit, worktree, why))
-        self.note("worktree of %s adopted: the run was cut while Orca started it" % job.unit)
 
     def release(self, rec, state=None):
         """Stop (unless settled) and release a worker once, then keep its report (after the stop, so nothing it writes is missed; its worktree is still there);

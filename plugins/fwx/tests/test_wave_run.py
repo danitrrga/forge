@@ -755,7 +755,7 @@ def case_resume_order(root, S):
     helpers.write(w.dir, "go-T2", "")
     wait_for(lambda: journal_units(w) == ["T2"] or p.poll() is not None)
     helpers.write(w.dir, "go-T1", "")
-    wait_for(lambda: recorded(w, "r1") or p.poll() is not None)
+    wait_for(lambda: recorded(w, "r1") or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach r1 on Windows
     S.eq("resume order: the first run's reports came T2 then T1, and it was cut during the review", (journal_units(w), units(w), p.poll()), (["T2", "T1"], ["T1", "T2", "r1"], None))
     kill_group(p)
     run = w.runs()[0] if w.runs() else ""
@@ -807,7 +807,7 @@ def case_resume_retry(root, S):
     p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
     wait_for(lambda: journal_units(w) == ["T2", "T2"] or p.poll() is not None)
     helpers.write(w.dir, "go-T1", "")
-    wait_for(lambda: recorded(w, "r1") or p.poll() is not None)
+    wait_for(lambda: recorded(w, "r1") or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach r1 on Windows
     S.eq("resume retry: the first run's reports came T2 (retry), T2, then T1, and it was cut during the review", (journal_units(w), units(w), p.poll()),
          (["T2", "T2", "T1"], ["T1", "T2", "T2", "r1"], None))
     kill_group(p)
@@ -825,13 +825,13 @@ def case_resume_retry(root, S):
 def case_resume_retry_mirror(root, S):
     """The mirror of case_resume_retry (DTC-190, second review): the task replayed out of order is the one that retried. T2 reports first, then T1 reports a retry
     (its reply held back by the fake's `reply_delay`), its `wave fix`, its second attempt. On resume T1's report and its `wave fix` are both found past T2's report.
-    The cut waits for r1 in the run's state, not in the fake's log: cut between the two, the resume met r1's worktree already made (case_resume_cut_start).
+    The cut waits for r1 in the run's state, not in the fake's log: cut between the two, the resume met r1's worktree already made and failed closed (case_resume_cut_start).
     Seen red on the code before the one rule: FAIL: resume retry mirror: the resumed run goes on to done: got '... failed: the journal of run ... has `wave report`
       at step 0 and the run now makes `wave fix`: it cannot be resumed'"""
     w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])],
               behave={"units": {"T1": [{"mode": "failed-report", "reply_delay": 1.0 * T}, "ok"], "T2": "ok", "r1": "later"}})
     p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T), FWX_RUN_IDLE_S=str(4 * T))
-    wait_for(lambda: recorded(w, "r1") or p.poll() is not None)
+    wait_for(lambda: recorded(w, "r1") or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach r1 on Windows
     S.eq("resume retry mirror: the first run's reports came T2, T1 (retry), T1, and it was cut during the review", (journal_units(w), units(w), p.poll()),
          (["T2", "T1", "T1"], ["T1", "T2", "T1", "r1"], None))
     kill_group(p)
@@ -846,43 +846,23 @@ def case_resume_retry_mirror(root, S):
 
 
 def case_resume_cut_start(root, S):
-    """A run cut while Orca starts a worker (its worktree made and recorded in the state, the worker not yet) is resumed: the resume uses that worktree
-    again instead of making it a second time, for an executor (on its branch) and for a reviewer (detached). The fake's `start_hang` holds the start, so
-    the cut always falls there. A worktree changed since it was made is not used again: the run ends needs-owner and the worktree and its files stay.
-    Seen red on the code before the fix: FAIL: cut start: the resume is cut while Orca starts r1: units [] (the resume ended at once, as the control's FAIL
-      shows: got '... run 01-alpha-<sha>-1 failed: git worktree add .../.claude/worktrees/01-alpha-<sha>-1-T1 failed: fatal: a branch named
-      'worktree-01-alpha-<sha>-1-T1' already exists (1 worktree kept)')"""
-    def cut(w, unit, *flags):
-        p = start_run(w, root, *flags, FWX_RUN_LIMIT_S=str(60 * T))
-        got = wait_for(lambda: os.path.exists(os.path.join(w.dir, "hung-" + unit)) or p.poll() is not None)
-        alive = p.poll() is None
-        kill_group(p)
-        return bool(got) and alive
-
-    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {}, "start_hang": ["T1", "r1"]})
-    S.ok("cut start: the first run is cut while Orca starts T1", cut(w, "T1"), "units %r" % units(w))
+    """A run cut while Orca starts a worker (its worktree made and recorded in the state, the worker not yet) fails closed on resume: Orca may have started
+    that worker already (its output goes to ignored paths, so the worktree reads clean), and the run cannot see the old run's dispatches, so the resume does
+    not reuse the worktree and starts no second worker: it ends failed and the owner decides (its cleanup then removes the worktree as any failed run's does,
+    which keeps one only when it is dirty). The fake's `start_hang` holds the start, so the cut always falls there.
+    Seen red against an adopting launch (the first commit of this change): FAIL: cut start: the resume fails closed on T1's worktree: got 'run 01-alpha-<sha>-1 done: ...'"""
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {}, "start_hang": ["T1"]})
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
+    got = wait_for(lambda: os.path.exists(os.path.join(w.dir, "hung-T1")) or p.poll() is not None)
+    S.ok("cut start: the first run is cut while Orca starts T1", bool(got) and p.poll() is None, "units %r" % units(w))
+    kill_group(p)
     run = w.runs()[0] if w.runs() else ""
     st = w.state(run) if run else {}
     S.eq("cut start: T1's worktree is made and recorded, no worker is", (sorted(x["unit"] for x in st.get("worktrees", [])), sorted(st.get("workers", {}))), (["T1"], []))
-    S.ok("cut start: the resume is cut while Orca starts r1", cut(w, "r1", "--resume", run), "units %r" % units(w))
     r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
     m = line_of(r)
-    S.ok("cut start: the resume cut at r1's start goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("cut start: each worker was started once", units(w), ["T1", "r1"])
-    S.eq("cut start: one worktree each for T1 and r1", sorted(x["unit"] for x in w.state(run).get("worktrees", [])) if run else None, ["T1", "r1"])
-
-    # negative control: a worktree with a file in it since it was made is neither used nor removed
-    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {}, "start_hang": ["T1"]})
-    S.ok("cut start, changed: the first run is cut while Orca starts T1", cut(w, "T1"), "units %r" % units(w))
-    run = w.runs()[0] if w.runs() else ""
-    with open(os.path.join(w.dir, "hung-T1"), encoding="utf-8") as f:
-        wt = f.read()
-    helpers.write(wt, "stray.txt", "work\n")
-    r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
-    m = line_of(r)
-    S.ok("cut start, changed: the resume ends needs-owner, naming the files", bool(m) and m.group(2) == "needs-owner" and "uncommitted or untracked" in m.group(3),
-         "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.ok("cut start, changed: the worktree and its file are kept, no worker started", os.path.isfile(os.path.join(wt, "stray.txt")) and units(w) == [], "units %r" % units(w))
+    S.ok("cut start: the resume fails closed on T1's worktree", bool(m) and m.group(2) == "failed" and "already exists" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("cut start: no worker started", units(w), [])
 
 
 def case_replay_merge_fence(root, S):
