@@ -45,7 +45,7 @@ Only after his yes, and only through fwx's commands. A phase holds `premortem.md
 - **Several phases**: `fwx phase new <slug> --milestone <vN>` for each, and write in each `context.md` its **Question**, the one decision or investigation it resolves, sized to one session. Then `fwx session attach <phase>` for the one the discuss goes on with.
 - **A milestone**: `fwx milestone new`, then fill its `milestone.md` as the map (below), then `fwx phase new <slug> --milestone <vN>` for the first tickets you can state sharply, then `fwx session attach <phase>`.
 
-From a heal, make the phase or phases but do not attach the session: the heal goes on in it. Say each phase is opened for a later discuss.
+From a heal, make the phase or phases but do not attach the session to them: `fwx phase new` binds it by itself, so after the last one run `fwx session attach --root` (`--subproject S`) to give it back, and the heal goes on in it. Say each phase is opened for a later discuss.
 
 ## The map
 
