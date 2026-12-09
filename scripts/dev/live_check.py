@@ -158,9 +158,10 @@ def describe_dead(dead, cmdlines):
 
 
 def control_failure(rc, status, last_line):
-    """The failing-check control is void only when it ends `done`; `needs-owner` is the gate refusing, which counts."""
-    if rc == 0 or status == "done":
-        return "failing-check control VOID: ended done or exit 0 (exit %d, line %r) despite sys.exit(1) check" % (rc, last_line)
+    """The failing-check control must end `failed` (or `needs-owner`, the gate refusing) with a non-zero exit: no result line at all is a
+    crash, which proves nothing about the check gating."""
+    if status not in ("failed", "needs-owner") or rc == 0:
+        return "failing-check control VOID: expected status failed or needs-owner and a non-zero exit (exit %d, status %r, line %r)" % (rc, status, last_line)
     return None
 
 

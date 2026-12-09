@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/dev/live_check.py decides two things without a live run: whether the failing-check control counts as
-failed (any end but `done` does: `needs-owner` is the gate refusing) and how a dead pre-existing process is named.
+failed (`failed`, or `needs-owner` the gate refusing, with a result line) and how a dead pre-existing process is named.
 
 Seen failing first:
   - control_failure(1, "needs-owner", ...): AttributeError: module 'live_check' has no attribute 'control_failure'
@@ -23,7 +23,10 @@ def check(name, got, want):
 
 check("failed ends the control well", live_check.control_failure(1, "failed", "x"), None)
 check("needs-owner ends the control well", live_check.control_failure(1, "needs-owner", "x"), None)
-check("no result line ends it well when the exit is non-zero", live_check.control_failure(1, None, "x"), None)
+# a wave that crashes at launch (exit 127, a traceback) prints no result line: that is no proof the check gating is armed
+# Seen failing first: no result line, exit 1: got None, want True (the control passed)
+check("no result line is void", bool(live_check.control_failure(1, None, "x")), True)
+check("any other status is void", bool(live_check.control_failure(1, "blocked", "x")), True)
 # negative controls: the check can fail
 check("done is void", bool(live_check.control_failure(0, "done", "x")), True)
 check("done with a non-zero exit is void", bool(live_check.control_failure(1, "done", "x")), True)
