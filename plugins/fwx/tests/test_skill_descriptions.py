@@ -106,6 +106,18 @@ os.makedirs(empty)
 probs, n = check(empty)
 s.ok("an empty skills folder fails", n == 0 and any("0 skills read" in p for p in probs), repr(probs))
 
+# no text asks the agent for a recommendation: the README states the rule too
+def asks_recommendation(text):
+    return re.search(r"recommendation with its reason", text) is not None
+
+
+s.ok("negative control: the old README line is caught",
+     asks_recommendation("the options, what each one implies and a recommendation with its reason, and you decide"))
+with open(os.path.join(os.path.dirname(os.path.dirname(helpers.ROOT)), "README.md"), encoding="utf-8") as f:
+    readme = f.read()
+s.ok("the README asks for no recommendation with its reason", not asks_recommendation(readme),
+     "README.md still says 'a recommendation with its reason'")
+
 # the real skills
 probs, n = check(os.path.join(helpers.ROOT, "skills"))
 print("%d skills read" % n)
