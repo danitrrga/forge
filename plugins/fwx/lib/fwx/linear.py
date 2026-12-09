@@ -82,6 +82,10 @@ M_COMMENT = "mutation($input: CommentCreateInput!) { commentCreate(input: $input
 M_UPDATE = "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }"
 M_CREATE = "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id identifier url } } }"
 M_LABEL = "mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { issueLabel { id } } }"
+Q_CLOSE = "query($id: String!) { issue(id: $id) { id identifier project { name } state { name type } team { id } } }"
+Q_STATES = ("query($team: ID!, $type: String!) { workflowStates(first: 50, filter: { team: { id: { eq: $team } }, "
+            "type: { eq: $type } }) { nodes { id name type position } } }")
+M_RELATE = "mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }"
 
 
 class LinearError(Exception):
@@ -406,6 +410,47 @@ class Client:
             change["removedLabelIds"] = [self._label_id(n) for n in remove]
         self._gql(M_UPDATE, {"id": ref["id"], "input": change})
         return {"added": add, "removed": remove, "kept": kept}
+
+    def close(self, ident, canceled=False, duplicate_of=None):
+        """Move an issue of this project to its team's `completed` state ("Done" first, else the lowest position), or with
+        `canceled` or `duplicate_of` to a `canceled` one ("Canceled" first; "Duplicate" first for a duplicate, as Linear's
+        own UI does). `duplicate_of` (another issue of this project) is also related to the issue as a `duplicate` relation,
+        under an id derived from the pair so a replay converges. An issue already completed or canceled is left alone
+        (`changed` False). Never deletes or archives. Returns {identifier, state, changed, duplicate_of}."""
+        _check_ident(ident)
+        if duplicate_of is not None:
+            _check_ident(duplicate_of)
+        node = _dig(self._gql(Q_CLOSE, {"id": ident}), "issue")
+        if node is None:
+            raise LinearError("no issue %s" % ident, "not_found")
+        self._mine(node)
+        if duplicate_of is not None:
+            if duplicate_of.upper() == node["identifier"].upper():
+                raise LinearError("%s cannot be a duplicate of itself" % node["identifier"], "usage")
+            other = self._ref(duplicate_of)
+        state = node.get("state") or {}
+        if state.get("type") in CLOSED:
+            return {"identifier": node["identifier"], "state": state.get("name"), "changed": False, "duplicate_of": None}
+        kind = "canceled" if canceled or duplicate_of is not None else "completed"
+        team = (node.get("team") or {}).get("id")
+        if not team:
+            raise LinearError("%s has no team" % node["identifier"], "not_found")
+        states = _dig(self._gql(Q_STATES, {"team": team, "type": kind}), "workflowStates", "nodes")
+        first = "Duplicate" if duplicate_of is not None else "Done" if kind == "completed" else "Canceled"
+        states = sorted(states, key=lambda n: (n.get("name") != first, n.get("position") or 0))
+        if not states:
+            raise LinearError("the team of %s has no workflow state of type %s" % (node["identifier"], kind), "not_found")
+        if duplicate_of is not None:
+            rid = comment_id("duplicate", node["identifier"], other["identifier"])
+            try:
+                self._gql(M_RELATE, {"input": {"id": rid, "issueId": node["id"], "relatedIssueId": other["id"],
+                                               "type": "duplicate"}})
+            except LinearError as e:
+                if e.code != "conflict":
+                    raise
+        self._gql(M_UPDATE, {"id": node["id"], "input": {"stateId": states[0]["id"]}})
+        return {"identifier": node["identifier"], "state": states[0]["name"], "changed": True,
+                "duplicate_of": other["identifier"] if duplicate_of is not None else None}
 
     def sync_labels(self, names, apply=False):
         """Which of the neutral `names` (catalogue tags and `sev:` labels) Linear lacks in this project's team or the

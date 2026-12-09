@@ -43,6 +43,7 @@ ROWS = [
     ("linear new", "linear create", "linear", ["create"], "create issues from JSON on stdin: --template T"),
     ("linear comment", None, "linear", ["comment"], "comment on an issue, the body on stdin: ISSUE --kind K"),
     ("linear label", None, "linear", ["label"], "add and remove neutral labels: ISSUE +L -L ..."),
+    ("linear close", None, "linear", ["close"], "close an issue (done, or --canceled, or --duplicate-of KEY): ISSUE"),
     # the parcel of a change: its tags and severity, and its review record
     ("tags list", None, "tags", ["list"], "the tag catalogue in force and where it came from: [--base REF] [--json]"),
     ("tags check", None, "tags", ["check"], "the parcel of base...HEAD, `<severity> [<tags>]: <why>`: [--base REF] [--phase DIR] [--labels a,b] [--json]"),
