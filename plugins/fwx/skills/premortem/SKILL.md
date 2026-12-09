@@ -1,7 +1,7 @@
 ---
 name: premortem
 description: "Closes the discussion and runs the checks before any code: freeze, pre-mortem, plan and post-mortem in turn, then a hard stop for the owner. Use only when the owner types /fwx:premortem."
-argument-hint: "[phase folder] [model: <name>] [--unattended]"
+argument-hint: "[3 | v1 8 | v1 --phase 8 | 13.2] [model: <name>] [--unattended]"
 disable-model-invocation: true
 ---
 <!-- referent: pstack plugins/pstack/skills/thermos/SKILL.md @36885ea (one agent per step, waited for) and plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) -->
@@ -9,11 +9,11 @@ disable-model-invocation: true
 
 The owner typed `/fwx:premortem`: that is his sign-off of the discuss. Carry the phase from here to the stop alone, with `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` (read it first: who speaks, agents, stages, questions, ownership, back to the discuss). You write no code, and the owner is asked nothing until the stop.
 
-Your argument is `$ARGUMENTS`: a phase folder (absolute path) or empty, and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
+Your argument is `$ARGUMENTS`: nothing or a phase number (`3`, `v1 8`, `v1 --phase 8`, `13.2`), and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
 
 ## Where you are
 
-Run `fwx session --json`; a path in `$ARGUMENTS` is the phase. With no path and exactly one open phase, that is it; with none or several, list `candidates` as a numbered question. Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
+Take `model: <name>` and `--unattended` out of `$ARGUMENTS`, then run `fwx phase find <the rest>`: the folder it prints is the phase. Exit 1 (no such phase, or none bound and several open): ask the numbered question of the Questions rule from the open phases it lists on stderr. Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
 
 - `discuss` (or none): step 1. `premortem`: step 2. `planning`: step 3. `postmortem`: step 4.
 - The chain is finished (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says how to tell): step 5, the stop again.

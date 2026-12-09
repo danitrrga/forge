@@ -1,7 +1,7 @@
 ---
 name: execute
 description: "Carries one phase from execution by parts through review to its close. Use only when the owner types /fwx:execute (after /fwx:premortem), to continue a phase, or `retake <KEY>` for a returned job."
-argument-hint: "[phase folder | retake <KEY>]"
+argument-hint: "[3 | v1 8 | v1 --phase 8 | 13.2 | retake <KEY>]"
 disable-model-invocation: true
 ---
 <!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) and pause-safely.md @36885ea (the cut: nothing irreversible, all on disk, the first action on resuming) -->
@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 The owner typed `/fwx:execute`, so the stop of `/fwx:premortem` is passed. You carry one phase from here to its close, alone: no agent reads a playbook, and the owner is asked only at the gates below. Read `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` first: its rules (Who speaks, Agents, Stages, Questions, Ownership and Back to the discuss) are cited by name below.
 
-Your argument is `$ARGUMENTS`: a phase folder (absolute path), `retake <KEY>`, or empty for "continue".
+Your argument is `$ARGUMENTS`: nothing ("continue"), a phase number (`3`, `v1 8`, `v1 --phase 8`, `13.2`) or `retake <KEY>`.
 
 ## Rules
 
@@ -22,7 +22,7 @@ Each stage's reference below says what to do there; these three hold in all of t
 
 ## Where you are
 
-With `retake <KEY>`, follow `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/factory-return.md` and stop here. Run `fwx session --json`; a path in `$ARGUMENTS` is the phase. With no path and exactly one open phase, that is it; with none or several, list `candidates` as a numbered question. You own the resume point: read the trail, redo nothing. Read the last `stage` rows of the phase's `audit.tsv` and of each subphase's (`fwx audit <folder> --kind stage --last 4`; `part_stages` of `fwx session --json` names each part's last), then `context.md` and the frontmatter of `plan.md` if it exists; with a branch in the last `executing` row, also `git log <default_branch>..<branch>` and `git worktree list` (paths read from it, never typed). Go by the last stage, and read only the file its row names (under `${CLAUDE_PLUGIN_ROOT}/skills/execute/`):
+With `retake <KEY>`, follow `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/factory-return.md` and stop here. Run `fwx phase find <the rest of $ARGUMENTS>`: the folder it prints is the phase. Exit 1 (no such phase, or none bound and several open): ask the numbered question of the Questions rule from the open phases it lists on stderr. Then run `fwx session --json`. You own the resume point: read the trail, redo nothing. Read the last `stage` rows of the phase's `audit.tsv` and of each subphase's (`fwx audit <folder> --kind stage --last 4`; `part_stages` of `fwx session --json` names each part's last), then `context.md` and the frontmatter of `plan.md` if it exists; with a branch in the last `executing` row, also `git log <default_branch>..<branch>` and `git worktree list` (paths read from it, never typed). Go by the last stage, and read only the file its row names (under `${CLAUDE_PLUGIN_ROOT}/skills/execute/`):
 
 | Last stage | Read | Notes |
 |---|---|---|
