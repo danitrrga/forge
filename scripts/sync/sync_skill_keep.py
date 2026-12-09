@@ -181,8 +181,12 @@ def main():
         d = profs[fn]
         notes = []
 
-        # Layers 1-4 (extras, the common baseline, common plugins, the design set's file access): one resolver
-        d, layer_notes = skills.resolve_lists(d, SKILL_KEEP, fn)
+        # Layers 1-4 (extras, the common baseline, common plugins, the design set's file access): one resolver. A project with a
+        # shared file is resolved with the fields that file sets (they have one home, there), and only the others are written back.
+        shared, _ = lib.shared_fields(d) if "shared" in d else (None, None)
+        shared = shared or {}
+        d, layer_notes = skills.resolve_lists({**d, **shared}, SKILL_KEEP, fn)
+        d = {k: v for k, v in d.items() if k not in shared}
         notes += layer_notes
 
         seen[fn] = d
