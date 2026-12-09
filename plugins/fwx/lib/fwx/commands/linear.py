@@ -2,11 +2,11 @@
 
   list --label L [--json]       the issues of the project with the neutral label L (state with its type, labels, updatedAt)
   list --waiting [--json]       the issues waiting for the owner, and how many; --json is {"count": N, "issues": [...]}
-  list --open [--json]          the open issues of the project, labelled or not: state type not completed or canceled
+  list --open [--json]          the open issues of the project, labelled or not: state type not completed, canceled or duplicate
   comment ISSUE --kind K        stdin is the body; the comment starts with `<!-- fwx:K -->`; a repeat creates nothing
   label ISSUE +L -L ...         add and remove neutral labels (never `factory` or `review` off, never a label that is not ours)
   close ISSUE                   move the issue to its team's completed state; --canceled to a canceled one, --duplicate-of KEY
-                                to a canceled one with a duplicate relation to KEY; one line, `already closed` is a no-op
+                                by a duplicate relation to KEY (Linear then closes it into the team's Duplicate state); one line, `already closed` is a no-op
   new --template T              stdin is JSON: one issue {title, context, expected, ...} or a list of them; the keys are
                                 the ones lib/fwx/linear.py lists in FIELDS plus `title` and `labels`, and an issue gets
                                 exactly the neutral labels it names (none if it names none: `factory` is set apart)
@@ -136,9 +136,10 @@ def run(client, sub, args):
             raise Usage("close needs ISSUE and at most one of --canceled or --duplicate-of KEY")
         got = client.close(args[0], canceled=canceled, duplicate_of=dup)
         if not got["changed"]:
-            print("%s already closed: %s" % (got["identifier"], got["state"]))
+            print("%s already closed: %s%s" % (got["identifier"], got["state"],
+                                              "; no duplicate link made" if got["duplicate_of"] else ""))
         elif got["duplicate_of"]:
-            print("%s closed: duplicate of %s" % (got["identifier"], got["duplicate_of"]))
+            print("%s closed: duplicate of %s (%s)" % (got["identifier"], got["duplicate_of"], got["state"]))
         else:
             print("%s closed: %s" % (got["identifier"], got["state"]))
     elif sub == "create":
