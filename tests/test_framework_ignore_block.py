@@ -10,6 +10,7 @@ block at the END of the project's .gitignore (a negation only works after the ru
     !/.fwx/**/*.md
     !/.fwx/**/*.tsv
     !/.fwx/**/demo/**/*.html
+    /.fwx/**/ui-walk/
     /.claude/<plugin>.json
     /.claude/worktrees/
     # END FORGE-FWX
@@ -264,7 +265,7 @@ def block(prefix="", name=NAME, tag=""):
     """The block as forge writes it; `tag` (the project's place, "sub/") only in the exclude file of a repository."""
     t = " " + tag if tag else ""
     keep = ["!/%s.fwx/**/%s" % (prefix, pat) for pat in ("*.md", "*.tsv", "demo/**/*.html")]
-    return (["# BEGIN FORGE-FWX%s (managed by forge, do not edit inside)" % t] + keep
+    return (["# BEGIN FORGE-FWX%s (managed by forge, do not edit inside)" % t] + keep + ["/%s.fwx/**/ui-walk/" % prefix]
             + ["/%s.claude/%s.json" % (prefix, name), "/%s.claude/worktrees/" % prefix, "# END FORGE-FWX%s" % t])
 
 
@@ -1302,6 +1303,11 @@ check("9: framework false: .gitignore byte-identical, no block line", text(gi(p)
 #    '.fwx/milestones/v1/phases/01-x/demo/a.html', '.fwx/milestones/v1/phases/01-x/demo/settled/page.html'], shown beyond it: []"
 # and on a152e31 (research/**, durable/**, demo/** re-included whole folders):
 #   "19: a project's own rules still hide what fwx never commits -- shown: ['.fwx/durable/secret.key', '.fwx/research/.env', ...]"
+# and on 2161715 (DTC-191: the block un-ignored `.fwx/**/*.md` under a UI walk's ui-walk/ folders, which `fwx docs commit` skips; the
+# block now re-ignores `/.fwx/**/ui-walk/` after its un-ignore lines, the order that makes it hold, since git cannot re-include a
+# file under an ignored directory):
+#   "19: under an ignore-everything rule git shows exactly what fwx commits -- hidden: [], shown beyond it:
+#    ['.fwx/milestones/v1/phases/01-x/ui-walk/1-1/demo/page.html', '.../ui-walk/1-1/earlier/notes.md', '.../ui-walk/1-1/findings-T1-breaker.md', ...]"
 SKILL = os.path.join(sandbox.FORGE, "plugins", "fwx", "skills", "execute", "SKILL.md")
 m = re.search(r'`fwx docs commit -m "<message>"`', text(SKILL) or "")
 check("19: execute/SKILL.md commits .fwx/ with `fwx docs commit`", m is not None, SKILL)
@@ -1312,7 +1318,9 @@ COMMITTED = [".fwx/project.md", ".fwx/adr/0001-x.md", ".fwx/milestones/v1/milest
              ".fwx/factory/KEY-1/plan.md", PH + "context.md", PH + "audit.tsv", PH + "research/r.md", PH + "demo/a.html",
              PH + "demo/3/index.html", PH + "demo/settled/page.html"]
 NOT_COMMITTED = [".fwx/tree.excalidraw", ".fwx/progress.spec.json", ".fwx/durable/x.key", PH + "research/chart.png",
-                 PH + "demo/x.png", PH + "demo/demo-state.json", PH + "demo/run.log"]
+                 PH + "demo/x.png", PH + "demo/demo-state.json", PH + "demo/run.log",
+                 PH + "ui-walk/1-1/findings-T1-breaker.md", PH + "ui-walk/1-1/earlier/notes.md", PH + "ui-walk/1-1/scratch.tsv",
+                 PH + "ui-walk/1-1/demo/page.html"]
 
 
 def fwx_commits(p):
