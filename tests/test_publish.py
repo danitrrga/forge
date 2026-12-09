@@ -730,6 +730,7 @@ def commit_cases():
     has("mixed: one private-by-default line for two new files", out,
         "note: 2 new file(s) went to the private history; to publish one, add its line to .gitignore, as !/notes/new.md "
         "(under an ignored directory, !/notes/ and /notes/* first)")
+    want("mixed: the note is one line", sum(1 for x in out.splitlines() if x.startswith("note:")), 1)
     # review o-1: almost every private file is nested, and `!/<path>` alone re-includes nothing under `/*`. Red before:
     #   FAIL mixed: one private-by-default line for two new files: output lacks '... as !/notes/new.md (under an ignored directory ...'
     # A top-level file needs no directory clause.
@@ -738,7 +739,6 @@ def commit_cases():
     want("a new top-level data file = exit", code, 0)
     has("a top-level file: its line", out, "note: 1 new file(s) went to the private history; to publish one, add its line to .gitignore, as !/top.md")
     lacks("a top-level file: no directory clause", out, "under an ignored directory")
-    want("mixed: the note is one line", sum(1 for x in out.splitlines() if x.startswith("note:")), 1)
     want("mixed: nothing left in either", dirty(root), ([], []))
     # Named paths narrow the set.
     write(root, "forge/extra.py", "X = 2\n")
