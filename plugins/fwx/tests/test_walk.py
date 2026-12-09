@@ -113,7 +113,8 @@ class World:
         self.tmp = helpers.mkdtemp("fwx-walk-tmp-")
         self.phase = helpers.mkdtemp("fwx-walk-phase-")
         self.log = os.path.join(self.state, "ab.log")
-        app = {"up": "%s %s %d >/dev/null 2>&1 &" % (shlex.quote(SHELL_SAFE), shlex.quote(fwd(os.path.join(APPDIR, "app.py"))), self.port),
+        app = {"up": "%s %s %d >%s 2>&1 &" % (shlex.quote(SHELL_SAFE), shlex.quote(fwd(os.path.join(APPDIR, "app.py"))), self.port,
+                                                    shlex.quote(fwd(os.path.join(self.state, "app.log")))),
                "down": "%s -c %s" % (shlex.quote(SHELL_SAFE), shlex.quote("import urllib.request; urllib.request.urlopen('%s__quit').read()" % self.url)),
                "run": "", "url": self.url, "login": "demo user", "ready": READY, "ready_timeout_s": 20 * SCALE}
         app.update(app_run or {})
@@ -217,7 +218,7 @@ fake_ab(path_dir, version="0.42.0")
 with World(path=mise_dir + os.pathsep + path_dir + os.pathsep + helpers.git_tools(helpers.mkdtemp("fwx-walk-git-"))) as w:
     r = w.start()
     run = w.json("run.json") or {}
-    s.eq("mise's pinned agent-browser is the driver: exit %d, want 0: %s" % (r.returncode, out(r)[-600:]), r.returncode, 0)
+    s.eq("mise's pinned agent-browser is the driver: exit %d, want 0: %s %s" % (r.returncode, out(r)[-600:], (open(os.path.join(w.state, "app.log"), encoding="utf-8", errors="replace").read()[-800:] if os.path.exists(os.path.join(w.state, "app.log")) else "no app.log")), r.returncode, 0)
     s.ok("run.json records the pinned binary and its version", same(run.get("binary", "?"), pinned) and run.get("version") == "agent-browser 0.43.0", str(run))
     w.stop()
 
