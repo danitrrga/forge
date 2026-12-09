@@ -18,15 +18,15 @@ A phase and a milestone have a name (its folder's slug and the milestone's title
 
 ## Start
 
-Run `fwx discuss --json`. Exit 1 means the framework is off: size the topic in words, create nothing, run no `fwx` command, and stop. Otherwise take the phase from `bound.phase_dir` and the brief of gather-context from the chat. With no phase bound, say so and stop: the discuss makes it first.
+Run `fwx discuss --json`. Exit 1 means the framework is off: size the topic in words, create nothing, run no `fwx` command, and stop. Otherwise the topic is `$ARGUMENTS` and the brief of gather-context is in the chat. The phase is the folder the caller names in its arguments (the discuss does); with no phase named (a heal calls it so, or any agent unsure of a task's size) there is none to size, and you never take one from the session's binding, which may hold an unrelated phase. Where a step below drops, cancels or sizes "the phase", with no phase named there is nothing to drop and the options that make one create it.
 
 ## Size
 
 Read the topic and the brief, then ask the owner one question with these options, each saying what it implies. State no pick line and no ranking; the owner decides:
 
-1. **Plain Claude.** One session holds it and it needs no plan. Implies: the phase is dropped and you do the work now, with no pre-mortem, plan or wave.
-2. **A heal.** It is maintenance only: a fix, a deletion, a refactor, tests or docs. Implies: a heal folder with its own plan and status, and the phase is dropped; it never adds a feature, a command, a field or a flow.
-3. **This phase.** One phase holds it. Implies: the discuss goes on in the phase it has.
+1. **Plain Claude.** One session holds it and it needs no plan. Implies: the phase, if there is one, is dropped and you do the work now, with no pre-mortem, plan or wave.
+2. **A heal.** It is maintenance only: a fix, a deletion, a refactor, tests or docs. Implies: a heal folder with its own plan and status, and the phase, if there is one, is dropped; it never adds a feature, a command, a field or a flow.
+3. **This phase.** One phase holds it. Implies: the discuss goes on in the phase it has, or, with no phase named, in one made now.
 4. **Several phases.** The way is clear but it needs more than one session. Implies: each phase is made with the question it answers in its `context.md`; the discuss goes on with the first.
 5. **A milestone.** It is too big for phases to chart yet: there is fog. Implies: a milestone whose `milestone.md` is the map, and phases made one at a time as the fog clears.
 
@@ -39,7 +39,7 @@ Only after his yes, and only through fwx's commands. A phase holds `premortem.md
 - **Plain Claude**, phase without those files: `fwx phase remove <phase>`, then do the work.
 - **Plain Claude**, phase holding one of them: `fwx stage <phase> cancelled --why "wayfinder: plain Claude: <reason>"`, then `fwx session attach --root` (or `--subproject S`), since a session left bound to a cancelled phase still resolves to it; then do the work.
 - **A heal**, the same removal or the same stage, then `fwx session attach --root` (`--subproject S`) in the stage case, then `fwx heal new <slug>` (the heal skill's steps 5 to 7 follow).
-- **This phase**: nothing; hand back to the discuss.
+- **This phase**: nothing when a phase is named, hand back to the discuss; with none named, `fwx phase new <slug>`, then `fwx session attach <phase>`.
 - **Several phases**: `fwx phase new <slug> --milestone <vN>` for each, and write in each `context.md` its **Question**, the one decision or investigation it resolves, sized to one session. Then `fwx session attach <phase>` for the one the discuss goes on with.
 - **A milestone**: `fwx milestone new`, then fill its `milestone.md` as the map (below), then `fwx phase new <slug> --milestone <vN>` for the first tickets you can state sharply, then `fwx session attach <phase>`.
 

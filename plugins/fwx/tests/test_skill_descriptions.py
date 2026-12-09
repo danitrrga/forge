@@ -125,6 +125,30 @@ with open(os.path.join(os.path.dirname(os.path.dirname(helpers.ROOT)), "README.m
 s.ok("the README asks for no recommendation with its reason", not asks_recommendation(readme),
      "README.md still says 'a recommendation with its reason'")
 
+# wayfinder takes its phase from the caller, never from the session binding: a heal binds none, and a session may still
+# hold an unrelated phase (r1-F1).
+# Seen red before the fix:
+#   FAIL: wayfinder: does not size the phase the session is bound to: skills/wayfinder/SKILL.md reads bound.phase_dir
+#   FAIL: wayfinder: handles a call with no phase (from a heal): no 'no phase named' rule in skills/wayfinder/SKILL.md
+def skill(name):
+    with open(os.path.join(helpers.ROOT, "skills", name, "SKILL.md"), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def reads_binding(text):
+    return "bound.phase_dir" in text
+
+
+def has_no_phase_rule(text):
+    return "no phase named" in text
+
+
+s.ok("negative control: a Start that reads the binding is caught", reads_binding("take the phase from `bound.phase_dir`"))
+s.ok("wayfinder: does not size the phase the session is bound to", not reads_binding(skill("wayfinder")),
+     "skills/wayfinder/SKILL.md reads bound.phase_dir")
+s.ok("wayfinder: handles a call with no phase (from a heal)", has_no_phase_rule(skill("wayfinder")),
+     "no 'no phase named' rule in skills/wayfinder/SKILL.md")
+
 # the real skills
 probs, n = check(os.path.join(helpers.ROOT, "skills"))
 print("%d skills read" % n)
