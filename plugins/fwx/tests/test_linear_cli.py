@@ -127,7 +127,11 @@ class Fake:
             nodes = [{"id": p["id"], "name": v["name"], "teams": {"nodes": p["teams"]}}] if p else []
             return {"data": {"projects": {"nodes": nodes}}}
         if "issues(" in query:
-            hits = [i for i in self.issues.values() if i["project"] == v["project"] and set(i["labels"]) & set(v["labels"])]
+            hits = [i for i in self.issues.values() if i["project"] == v["project"]]
+            if "labels" in v:
+                hits = [i for i in hits if set(i["labels"]) & set(v["labels"])]
+            if "closed" in v:  # list --open: the state types that are not open, asked for as a nin filter
+                hits = [i for i in hits if i["state"]["type"] not in v["closed"]]
             return {"data": {"issues": {"nodes": [self.node(i, query) for i in hits], "pageInfo": {"hasNextPage": False}}}}
         if "issue(" in query:
             issue = self.find(v["id"])
@@ -222,6 +226,41 @@ def case_waiting(s, root, repo, bare):
     s.ok("waiting --json: updatedAt on each", all(i.get("updatedAt") for i in got["issues"]), "got %r" % got)
     r = cli(root, repo, f, "list", "--waiting")
     s.ok("waiting: the text says how many", r.returncode == 0 and r.stdout.startswith("2 waiting"), "stdout %r" % r.stdout)
+    f.close()
+
+
+def case_open(s, root, repo, bare):
+    # `list --open` is every issue of the project whose state is not completed or canceled, labelled or not.
+    # Seen red before the code: FAIL: list --open: exit 0: got 2, want 0 (stderr: `list needs --label L and takes nothing else`)
+    f = Fake()
+    f.add_issue("TOY-1", labels=["factory"], state=("In Progress", "started"))
+    f.add_issue("TOY-2", state=("Backlog", "backlog"))
+    f.add_issue("TOY-3", labels=["review"], state=("Done", "completed"))
+    f.add_issue("TOY-4", state=("Canceled", "canceled"))
+    f.add_issue("TOY-5", state=("Todo", "unstarted"))
+    f.add_issue("OTH-1", project="other-project", state=("Todo", "unstarted"))
+    r = cli(root, repo, f, "list", "--open")
+    s.eq("list --open: exit 0", r.returncode, 0)
+    shown = [l.split()[0] for l in r.stdout.splitlines() if l.strip()]
+    s.eq("list --open: the open issues of the project, labelled or not", sorted(shown), ["TOY-1", "TOY-2", "TOY-5"])
+    r = cli(root, repo, f, "list", "--open", "--json")
+    s.eq("list --open --json: exit 0", r.returncode, 0)
+    try:
+        got = json.loads(r.stdout)
+    except ValueError as e:
+        s.ok("list --open --json is not JSON", False, str(e))
+        got = []
+    s.eq("list --open --json: the identifiers", sorted(i["identifier"] for i in got), ["TOY-1", "TOY-2", "TOY-5"])
+    s.eq("list --open --json: the state types", sorted(i["state"]["type"] for i in got), ["backlog", "started", "unstarted"])
+    before = len(f.requests)
+    for args in (["list", "--open", "--label", "factory"], ["list", "--label", "factory", "--open"], ["list", "--open", "extra"],
+                 ["list", "--open", "--waiting"]):
+        r = cli(root, repo, f, *args)
+        s.eq("%s: exit 2" % " ".join(args), r.returncode, 2)
+    s.eq("the refused forms made no request", len(f.requests), before)
+    r = cli(root, repo, f, "list", "--open", key=None)
+    s.ok("list --open without a key: exit 2 with the key line", r.returncode == 2 and r.stderr.startswith("LINEAR_API_KEY is not set: "),
+         "exit %d stderr %r" % (r.returncode, r.stderr))
     f.close()
 
 
@@ -388,7 +427,7 @@ def case_failures(s, root, repo, bare):
     s.ok("fwx lists linear", any(l.split()[:2] == ["fwx", "linear"] for l in r.stdout.splitlines()), "stdout %r" % r.stdout)
 
 
-CASES = [case_list, case_waiting, case_comment, case_create, case_label, case_no_key, case_endpoint, case_project,
+CASES = [case_list, case_waiting, case_open, case_comment, case_create, case_label, case_no_key, case_endpoint, case_project,
          case_failures]
 
 
