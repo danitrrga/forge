@@ -39,6 +39,7 @@ ROWS = [
     # Linear
     ("linear list", None, "linear", ["list"], "the issues of the project with a label: [--project NAME] --label L [--json]"),
     ("linear list --waiting", "linear waiting", "linear", ["waiting"], "the issues waiting for the owner, and how many: [--json]"),
+    ("linear list --open", None, "linear", ["open"], "the open issues of the project, labelled or not (state not completed or canceled): [--json]"),
     ("linear new", "linear create", "linear", ["create"], "create issues from JSON on stdin: --template T"),
     ("linear comment", None, "linear", ["comment"], "comment on an issue, the body on stdin: ISSUE --kind K"),
     ("linear label", None, "linear", ["label"], "add and remove neutral labels: ISSUE +L -L ..."),
