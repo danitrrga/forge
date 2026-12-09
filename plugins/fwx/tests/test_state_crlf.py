@@ -19,7 +19,7 @@ tmp = helpers.mkdtemp("fwx-crlf-")
 path = os.path.join(tmp, "audit.tsv")
 HEADER = "\t".join(state.AUDIT_COLUMNS)
 with open(path, "wb") as f:
-    f.write((HEADER + "\r\n2026-01-01T00:00:00Z\tnote\t\tfirst\t\r\n").encode())
+    f.write((HEADER + "\r\n2001/01/01 00:00\tnote\t\tfirst\t\r\n").encode())
 
 try:
     state.append_audit(tmp, "round", "second")
