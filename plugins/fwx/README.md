@@ -180,6 +180,9 @@ claude plugin install fwx@fwx
 
 The plugin's `bin/fwx` is on `PATH` only inside Claude's Bash tool, so the skills' bare `fwx` works there; in a plain terminal run
 `python3 <clone>/plugins/fwx/bin/fwx` from a clone of the repository. fwx needs Python 3.11 or newer.
+On Windows it also needs Git for Windows (a project's checks and worktree setup run in its Bash), and the bare `fwx` of the skills
+needs `python` or `py` on `PATH` (`bin/fwx.cmd` tries `python`, then `py -3`, and exits 1 saying so when neither runs Python 3);
+a run exits 0 only when both Git for Windows and one of them are there.
 `fwx wave run` also needs the Orca app and its command line (`orca` on `PATH`, at least the version `orca/orca-plugin.json` names under `engines`) because
 every agent of a part is an Orca worker, and refuses with a line that says so when it is missing; discuss, plan and the mortems do not need Orca.
 The UI walk needs agent-browser 0.43.0 (forge's toolchain row installs it, or any install of that version on `PATH`).
