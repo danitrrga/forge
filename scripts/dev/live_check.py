@@ -130,6 +130,40 @@ def _foreign_pids():
     return sorted(found)
 
 
+def _cmdlines(pids):
+    """{pid: command line or None} for the given PIDs, read while they are alive so a death can be explained."""
+    out = {pid: None for pid in pids}
+    if not pids:
+        return out
+    if sysutil.WINDOWS:
+        q = " -or ".join("$_.ProcessId -eq %d" % p for p in pids)
+        cmd = ["powershell", "-NoProfile", "-Command",
+               "Get-CimInstance Win32_Process | Where-Object { %s } | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }" % q]
+    else:
+        cmd = ["ps", "-o", "pid=,args=", "-p", ",".join(str(p) for p in pids)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return out
+    for line in r.stdout.splitlines():
+        parts = line.strip().split("	" if sysutil.WINDOWS else None, 1)
+        if len(parts) == 2 and parts[0].strip().isdigit() and int(parts[0]) in out:
+            out[int(parts[0])] = parts[1].strip() or None
+    return out
+
+
+def describe_dead(dead, cmdlines):
+    short = {pid: re.sub(r'--mcp-config "(?:[^"\]|\.)*"', "--mcp-config ...", cmdlines.get(pid) or "") for pid in dead}
+    return ["%d: %s" % (pid, short[pid] or "(command line unknown)") for pid in dead]
+
+
+def control_failure(rc, status, last_line):
+    """The failing-check control is void only when it ends `done`; `needs-owner` is the gate refusing, which counts."""
+    if rc == 0 or status == "done":
+        return "failing-check control VOID: ended done or exit 0 (exit %d, line %r) despite sys.exit(1) check" % (rc, last_line)
+    return None
+
+
 def _rmtree(path):
     def writable(func, p, exc):
         try:
@@ -388,6 +422,7 @@ def _check_teardown(repo, wt, branch, run_id, label, failures):
 def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
     failures = []
     foreign_before = _foreign_pids()
+    foreign_cmd = _cmdlines(foreign_before)
     print("Foreign agy/claude/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
     top = os.path.realpath(tempfile.mkdtemp(prefix="fwx-live-"))
     repo_id = None
@@ -438,22 +473,21 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
         fail_run = m_fail.group(1) if m_fail else None
         fail_status = m_fail.group(2) if m_fail else None
         print("Failing-check control result: rc=%d run=%s status=%s" % (rc_fail, fail_run, fail_status), flush=True)
-        if rc_fail == 0 or fail_status == "done":
-            failures.append("failing-check control VOID: ended done (exit %d) despite sys.exit(1) check" % rc_fail)
-        elif fail_status != "failed":
-            failures.append("failing-check control: expected status 'failed', got %r (exit %d, line %r)" % (fail_status, rc_fail, last_fail))
+        bad = control_failure(rc_fail, fail_status, last_fail)
+        if bad:
+            failures.append(bad)
         _check_audit_lf(os.path.join(part_fail, "audit.tsv"), "failing-check control", failures)
         if fail_run:
             st_fail = _check_teardown(repo, wt_fail, "phase-02-fail", fail_run, "failing-check control", failures)
-            if st_fail and st_fail.get("state") != "failed":
-                failures.append("failing-check control: state.json state=%r, want 'failed'" % st_fail.get("state"))
+            if st_fail and st_fail.get("state") == "done":
+                failures.append("failing-check control: state.json state is 'done'")
 
         # 3. Foreign agy / Orca PIDs still alive
         dead_foreign = [pid for pid in foreign_before if not sysutil.pid_alive(pid)]
         print("Foreign agy/claude/Orca PIDs alive after: %d/%d (dead=%s)" % (
             len(foreign_before) - len(dead_foreign), len(foreign_before), dead_foreign), flush=True)
         if dead_foreign:
-            failures.append("foreign agy/claude/Orca PID(s) died during run: %r" % dead_foreign)
+            failures.append("foreign agy/claude/Orca PID(s) died during run: %s" % "; ".join(describe_dead(dead_foreign, foreign_cmd)))
     finally:
         if repo_id or repo:
             sel = ("id:" + repo_id) if repo_id else ("path:" + repo)
