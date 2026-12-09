@@ -624,9 +624,59 @@ s.eq("phase find --json", j, {"query": "v1 8", "phase_dir": v1_gamma, "matches":
 s.eq("phase find --json of nothing, a bound phase", js(find("--json", session="sess-bound").stdout),
      {"query": "", "phase_dir": v2_beta, "matches": [v2_beta]})
 
+# ---- heal new: the next heal folder of the current milestone ---------------------------------------------------------
+# Seen red before `heal new` existed (a command that is not there exits 2):
+#   FAIL: heal new: exit code: got 2, want 0
+#   FAIL: heal new: stdout: got '', want '<toy>/.fwx/milestones/v1/heal/08-tidy-up'
+#   FAIL: heal new numbers apart from phases: ['.fwx', '.fwx\milestones', ...
+# and with the number taken from `phases/` (here 03) instead of from `heal/` (here 07 is the highest):
+#   FAIL: heal new numbers apart from phases: got the phases' next number
+hh = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
+st(hh, "phase", "new", "alpha", session="s-h")
+st(hh, "phase", "new", "beta", session="s-h")
+hroot = os.path.join(hh, ".fwx", "milestones", "v1")
+helpers.write(hroot, "heal/07-dep-sweep/plan.md", "x\n")
+before = tree(hh)
+for label, args in (("a bad slug", ["tidy up"]), ("an upper-case slug", ["Tidy"]), ("a missing milestone", ["tidy-up", "--milestone", "v9"])):
+    clean("heal new: %s" % label, st(hh, "heal", "new", *args, session="s-h"), 1)
+s.eq("heal new: a refusal makes nothing", tree(hh), before)
+r = st(hh, "heal", "new", "tidy-up", session="s-h")
+clean("heal new", r, 0, os.path.join(hroot, "heal", "08-tidy-up"))
+s.ok("heal new numbers apart from phases", os.path.isdir(os.path.join(hroot, "heal", "08-tidy-up")), repr(tree(hh)))
+hd = os.path.join(hroot, "heal", "08-tidy-up")
+s.eq("heal new: the folder holds plan.md and status.md", sorted(os.listdir(hd)) if os.path.isdir(hd) else None, ["plan.md", "status.md"])
+for f, heads in (("plan.md", ("## Purpose", "## Extent", "## Growth")), ("status.md", ())):
+    text = (read(os.path.join(hd, f)) or b"").decode("utf-8")
+    s.ok("heal new: %s has no referent line" % f, "<!-- referent" not in text and "<!-- copied-from" not in text, text[:120])
+    for h in heads:
+        s.ok("heal new: plan.md has %s" % h, h in text, text[:200])
+s.ok("heal new: plan.md says maintenance and optimization only", "maintenance and optimization only" in (read(os.path.join(hd, "plan.md")) or b"").decode("utf-8"))
+clean("heal new: a second call", st(hh, "heal", "new", "again", session="s-h"), 0, os.path.join(hroot, "heal", "09-again"))
+s.eq("heal new: the phases are as they were", sorted(os.listdir(os.path.join(hroot, "phases"))), ["01-alpha", "02-beta"])
+s.eq("heal new: the session still names its phase", (session_file(hh, "s-h") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/01-alpha")
+lines, looked = layout.check(os.path.join(hh, ".fwx"), [os.path.relpath(os.path.join(d, n), os.path.join(hh, ".fwx"))
+                                                        for d, _, ns in os.walk(os.path.join(hh, ".fwx")) for n in ns])
+s.eq("heal new: the layout check accepts the made tree", lines, [])
+s.ok("heal new: the layout check looked at the heal files", looked >= 5, "looked at %d" % looked)
+# a second milestone: --milestone picks it, the default is the highest
+st(hh, "milestone", "new", session="s-h")
+clean("heal new: the default milestone is the highest", st(hh, "heal", "new", "second", session="s-h"), 0,
+      os.path.join(hh, ".fwx", "milestones", "v2", "heal", "01-second"))
+clean("heal new: --milestone", st(hh, "heal", "new", "old", "--milestone", "v1", session="s-h"), 0, os.path.join(hroot, "heal", "10-old"))
+# no .fwx at all: refused, nothing made
+hn = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
+clean("heal new: no .fwx", st(hn, "heal", "new", "tidy-up"), 1)
+s.ok("heal new: no .fwx: nothing made", not os.path.exists(os.path.join(hn, ".fwx")))
+# the session's subproject picks the scope
+st(hh, "phase", "new", "login", "--subproject", "web", session="s-w")
+clean("heal new: the session's subproject picks the scope", st(hh, "heal", "new", "tidy-up", session="s-w"), 0,
+      os.path.join(hh, ".fwx", "subprojects", "web", "milestones", "v1", "heal", "01-tidy-up"))
+clean("heal new --subproject", st(hh, "heal", "new", "other", "--subproject", "web", session="s-x"), 0,
+      os.path.join(hh, ".fwx", "subprojects", "web", "milestones", "v1", "heal", "02-other"))
+
 # ---- outside a git repository: exit 2 -------------------------------------------------------------------------------
 nogit = helpers.mkdtemp_nogit()
-for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"]):
+for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"], ["heal", "new", "x"]):
     r = st(nogit, *args)
     clean("outside a repository: %s" % " ".join(args), r, 2)
     s.ok("outside a repository: %s names git" % args[0], "git" in r.stderr.lower(), r.stderr)
