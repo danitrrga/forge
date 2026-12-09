@@ -754,6 +754,35 @@ def symlink_cases(tmp):
     got = raised(lib.replace_symlink, "x", real_dir)
     want("replace_symlink over a real directory", (got[:2], os.path.isdir(os.path.join(real_dir, "kept")), leftovers()),
          (("raised", "PermissionError" if WINDOWS else "IsADirectoryError"), True, []))
+
+    # DTC-174: Windows refuses the rename onto an existing link with FileExistsError (WinError 183) as well as
+    # PermissionError (WinError 5), and the fallback caught only the second, so `forge skills --apply` repointed no
+    # link. The refusal is injected on the first os.replace with sysutil.WINDOWS forced on, so this runs on every
+    # system. Red before the fix: "replace_symlink, rename refused with WinError 183 = (('raised',
+    # 'FileExistsError'), 'new', []), want (None, 'other', [])".
+    real_replace, real_windows = os.replace, lib.sysutil.WINDOWS
+
+    def refuse_once(*a, **k):
+        os.replace = real_replace
+        raise FileExistsError(17, "Cannot create a file when that file already exists", a[0], 183, a[1])
+    for label, path, make in (("rename refused with WinError 183", link, lambda p: real_symlink("new", p)),
+                              ("over a real directory, rename refused with WinError 183", real_dir, None)):
+        if make:
+            if os.path.lexists(path):
+                os.unlink(path)
+            make(path)
+        os.replace, lib.sysutil.WINDOWS = refuse_once, True
+        try:
+            got = raised(lib.replace_symlink, "other", path)
+        finally:
+            os.replace, lib.sysutil.WINDOWS = real_replace, real_windows
+        if make:
+            want("replace_symlink, %s" % label, (got if got is None else got[:2], target(), leftovers()),
+                 (None, "other", []))
+        else:
+            # The negative control: a real directory is still refused, the error passed on and the directory kept.
+            want("replace_symlink %s" % label, (got[:2], os.path.isdir(os.path.join(real_dir, "kept")), leftovers()),
+                 (("raised", "FileExistsError"), True, []))
     return failures, want.count()
 
 

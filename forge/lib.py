@@ -927,9 +927,10 @@ def replace_symlink(target, link):
     try:
         try:
             os.replace(tmp, link)
-        except PermissionError:
-            # Windows renames nothing onto an existing directory link ("Access is denied"): there the old link goes first, so
-            # it is absent for that moment. A real directory still refuses, as above.
+        except (PermissionError, FileExistsError):
+            # Windows renames nothing onto an existing directory link ("Access is denied", WinError 5, or "Cannot create a
+            # file when that file already exists", WinError 183, DTC-174): there the old link goes first, so it is absent
+            # for that moment. A real directory still refuses, as above.
             if not (sysutil.WINDOWS and os.path.islink(link)):
                 raise
             os.unlink(link)
