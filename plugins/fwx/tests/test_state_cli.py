@@ -593,6 +593,15 @@ for sid in ("s-exec", "s-exec2"):
     d = json.loads(st(ff, "session", "--json", session=sid).stdout)
     s.eq("session --json after find + attach (%s): the found phase's parts" % sid, (d["phase_dir"], [os.path.basename(x) for x in d["subphases"]]),
          (v2_wide, ["13.2-ui"]))
+# The part form (`/fwx:execute 13.2`): find prints the part folder, which attach refuses; the skill binds the parent phase (r2-F1).
+# Seen red: FAIL: execute skill says to attach the parent phase of a part folder: no `parent phase` in the Where you are step
+part_found = find("13.2", session="s-part").stdout.strip()
+r = st(ff, "session", "attach", part_found, session="s-part")
+s.ok("attach of a part folder is refused (why the skill binds its parent)", r.returncode == 1 and "not a phase folder" in r.stderr, r.stderr)
+clean("attach the parent phase of the part", st(ff, "session", "attach", os.path.dirname(part_found), session="s-part"), 0)
+s.eq("session --json after attaching the part's parent", json.loads(st(ff, "session", "--json", session="s-part").stdout)["phase_dir"], v2_wide)
+skill_text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "execute", "SKILL.md"), encoding="utf-8").read()
+s.ok("execute skill says to attach the parent phase of a part folder", "parent phase" in skill_text.split("## Start")[0], "no `parent phase` in the Where you are step")
 clean("phase find of a folder that is no phase", find(os.path.join(fx, "milestones", "v2", "heal", "04-sweep")), 1)
 clean("phase find of a path outside .fwx", find(ff), 1)
 # nothing: the bound phase, else the one open phase, else the open phases
