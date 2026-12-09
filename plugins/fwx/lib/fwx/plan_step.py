@@ -173,6 +173,11 @@ def _plans(d):
 def _step_files(d, step, paths):
     """What the step reads besides the common files: the earlier results."""
     out = []
+    if step == "premortem":
+        milestone = state.milestone_file(os.path.dirname(os.path.dirname(str(d))))
+        if _exists(milestone):
+            out.append("- milestone.md: %s" % milestone)
+        out.append("- run `fwx phase list --json` (the phases of the milestone) and `fwx linear list --open --json` (the open issues)")
     if step in ("plan", "postmortem") and _exists(paths["premortem"]):
         out.append("- premortem.md: %s" % paths["premortem"])
     if step == "postmortem":
