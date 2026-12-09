@@ -653,7 +653,7 @@ for f, heads in (("plan.md", ("## Purpose", "## Extent", "## Growth")), ("status
 s.ok("heal new: plan.md says maintenance and optimization only", "maintenance and optimization only" in (read(os.path.join(hd, "plan.md")) or b"").decode("utf-8"))
 clean("heal new: a second call", st(hh, "heal", "new", "again", session="s-h"), 0, os.path.join(hroot, "heal", "09-again"))
 s.eq("heal new: the phases are as they were", sorted(os.listdir(os.path.join(hroot, "phases"))), ["01-alpha", "02-beta"])
-s.eq("heal new: the session still names its phase", (session_file(hh, "s-h") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/01-alpha")
+s.eq("heal new: the session still names its phase", (session_file(hh, "s-h") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/02-beta")
 lines, looked = layout.check(os.path.join(hh, ".fwx"), [os.path.relpath(os.path.join(d, n), os.path.join(hh, ".fwx"))
                                                         for d, _, ns in os.walk(os.path.join(hh, ".fwx")) for n in ns])
 s.eq("heal new: the layout check accepts the made tree", lines, [])

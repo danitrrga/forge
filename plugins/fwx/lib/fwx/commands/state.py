@@ -160,6 +160,11 @@ def cmd_new_phase(a):
     return 0
 
 
+def cmd_new_heal(a):
+    print(state.new_heal(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session))
+    return 0
+
+
 def cmd_new_subphase(a):
     print(state.new_subphase(a.phase_dir, a.slug))
     return 0
@@ -249,6 +254,11 @@ def parser():
     g.add_argument("--root", action="store_true")
     sp.add_argument("--session")
     sp = add("new-phase", cmd_new_phase, "make the next phase folder and bind the session to it")
+    sp.add_argument("slug")
+    sp.add_argument("--subproject")
+    sp.add_argument("--milestone")
+    sp.add_argument("--session")
+    sp = add("new-heal", cmd_new_heal, "make the next heal folder of the current milestone")
     sp.add_argument("slug")
     sp.add_argument("--subproject")
     sp.add_argument("--milestone")

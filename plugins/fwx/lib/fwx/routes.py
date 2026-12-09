@@ -27,6 +27,7 @@ ROWS = [
     ("phase find", None, "state", ["find"], "the folder of a phase or part by its number, as GSD names it: [nothing | N | vM N | vM --phase N | N.K | PATH] [--json]"),
     ("phase new", "state new-phase", "state", ["new-phase"], "make the next phase folder and bind the session to it"),
     ("phase remove", "state cancel", "state", ["cancel"], "delete a phase whose discuss was cancelled, and nothing else"),
+    ("heal new", None, "state", ["new-heal"], "make the next heal folder (maintenance and optimization only) of the current milestone: <slug> [--milestone vN] [--subproject S]"),
     ("subphase new", "state new-subphase", "state", ["new-subphase"], "make the next subphase folder of a phase"),
     ("milestone new", "state new-milestone", "state", ["new-milestone"], "make the next milestone (or vN) of a scope"),
     ("audit", None, "state", ["audit"], "the rows of a folder's audit log, as TSV under its header: <dir> [--kind K] [--last N]"),
