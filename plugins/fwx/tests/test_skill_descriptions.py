@@ -126,10 +126,12 @@ s.ok("the README asks for no recommendation with its reason", not asks_recommend
      "README.md still says 'a recommendation with its reason'")
 
 # wayfinder takes its phase from the caller, never from the session binding: a heal binds none, and a session may still
-# hold an unrelated phase (r1-F1).
+# hold an unrelated phase (r1-F1). The discuss cancels a re-entered phase by stage, as `phase remove` refuses one holding
+# premortem.md or plan.md (r1-O1).
 # Seen red before the fix:
 #   FAIL: wayfinder: does not size the phase the session is bound to: skills/wayfinder/SKILL.md reads bound.phase_dir
 #   FAIL: wayfinder: handles a call with no phase (from a heal): no 'no phase named' rule in skills/wayfinder/SKILL.md
+#   FAIL: discuss: cancel of a phase holding premortem.md or plan.md goes by stage cancelled: no `fwx stage <phase> cancelled` in skills/discuss/SKILL.md
 def skill(name):
     with open(os.path.join(helpers.ROOT, "skills", name, "SKILL.md"), encoding="utf-8", newline="") as f:
         return f.read()
@@ -143,11 +145,19 @@ def has_no_phase_rule(text):
     return "no phase named" in text
 
 
+def cancels_by_stage(text):
+    return "fwx stage <phase> cancelled" in text and "session attach --root" in text
+
+
 s.ok("negative control: a Start that reads the binding is caught", reads_binding("take the phase from `bound.phase_dir`"))
 s.ok("wayfinder: does not size the phase the session is bound to", not reads_binding(skill("wayfinder")),
      "skills/wayfinder/SKILL.md reads bound.phase_dir")
 s.ok("wayfinder: handles a call with no phase (from a heal)", has_no_phase_rule(skill("wayfinder")),
      "no 'no phase named' rule in skills/wayfinder/SKILL.md")
+s.ok("negative control: a cancel by phase remove alone is caught", not cancels_by_stage("then `fwx phase remove <phase>`"))
+s.ok("discuss: cancel of a phase holding premortem.md or plan.md goes by stage cancelled", cancels_by_stage(skill("discuss")),
+     "no `fwx stage <phase> cancelled` in skills/discuss/SKILL.md")
+
 
 # the real skills
 probs, n = check(os.path.join(helpers.ROOT, "skills"))
