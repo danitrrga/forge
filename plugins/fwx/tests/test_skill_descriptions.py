@@ -169,6 +169,31 @@ s.ok("negative control: a cancel by phase remove alone is caught", not cancels_b
 s.ok("discuss: cancel of a phase holding premortem.md or plan.md goes by stage cancelled", cancels_by_stage(skill("discuss")),
      "no `fwx stage <phase> cancelled` in skills/discuss/SKILL.md")
 
+# o3-2: re-entry calls Wayfinder with the phase folder beside the reason, since Wayfinder takes its phase only from its
+# arguments and a call without one is a heal's (nothing to cancel).
+# Seen red before the fix:
+#   FAIL: reentry: passes the phase folder to wayfinder: no 'with the phase folder' on the wayfinder line of skills/discuss/references/reentry.md
+def passes_folder(text):
+    return any("fwx:wayfinder" in ln and "phase folder" in ln for ln in text.splitlines())
+
+
+with open(os.path.join(helpers.ROOT, "skills", "discuss", "references", "reentry.md"), encoding="utf-8", newline="") as f:
+    reentry = f.read()
+s.ok("negative control: a wayfinder call with only the reason is caught",
+     not passes_folder("runs the `fwx:wayfinder` skill with that reason before the rounds"))
+s.ok("reentry: passes the phase folder to wayfinder", passes_folder(reentry),
+     "no 'phase folder' on the wayfinder line of skills/discuss/references/reentry.md")
+# o3-3: from a heal's growth step the new phase is opened for a later discuss, the session stays with the heal.
+# Seen red before the fix:
+#   FAIL: wayfinder: from a heal does not attach the session: no 'from a heal ... do not attach' rule in skills/wayfinder/SKILL.md
+def heal_keeps_session(text):
+    return re.search(r"from a heal[^\n]*(do not|never) attach", text, re.I) is not None
+
+
+s.ok("negative control: a Make it that attaches from a heal is caught", not heal_keeps_session("then `fwx session attach <phase>`"))
+s.ok("wayfinder: from a heal does not attach the session", heal_keeps_session(skill("wayfinder")),
+     "no 'from a heal ... do not attach' rule in skills/wayfinder/SKILL.md")
+
 
 # the real skills
 probs, n = check(os.path.join(helpers.ROOT, "skills"))
