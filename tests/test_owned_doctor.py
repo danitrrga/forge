@@ -80,7 +80,8 @@ lib.write_json(slp, d)
 r, level, detail = row()
 check("a hand edit: WARN naming the file and the at -- %r" % (r,),
       level == "WARN" and lib.short(slp) in detail and at in detail, r)
-check("a hand edit: the WARN names no value -- %r" % (r,), "99" not in detail, r)
+# the folder of the toy HOME is random and can hold "99": look at the detail without it
+check("a hand edit: the WARN names no value -- %r" % (r,), "99" not in detail.replace(lib.short(slp), "").replace(slp, "").replace(TOY, ""), r)
 
 # 3. A hook under a matcher the project declared: PASS when unedited.
 # (a fresh project and record: the edited entry of case 2 would stay beside the new one)
