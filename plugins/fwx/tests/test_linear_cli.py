@@ -41,6 +41,7 @@ class Fake:
 
     def __init__(self):
         self.requests, self.issues, self.comment_ids, self.created, self.n = [], {}, set(), {}, 0
+        self.more = False  # the issues query then says there is a next page
         self.projects = {"toy-project": {"id": "p1", "teams": [{"id": "t1", "key": "TOY"}]},
                          "other-project": {"id": "p2", "teams": [{"id": "t2", "key": "OTH"}]}}
         names = ["factory", "review", "factory-review", "factory-failed", "toy-needs-help", "mini-plan", "full-plan"]
@@ -132,7 +133,7 @@ class Fake:
                 hits = [i for i in hits if set(i["labels"]) & set(v["labels"])]
             if "closed" in v:  # list --open: the state types that are not open, asked for as a nin filter
                 hits = [i for i in hits if i["state"]["type"] not in v["closed"]]
-            return {"data": {"issues": {"nodes": [self.node(i, query) for i in hits], "pageInfo": {"hasNextPage": False}}}}
+            return {"data": {"issues": {"nodes": [self.node(i, query) for i in hits], "pageInfo": {"hasNextPage": self.more}}}}
         if "issue(" in query:
             issue = self.find(v["id"])
             if issue is None:
@@ -252,6 +253,16 @@ def case_open(s, root, repo, bare):
         got = []
     s.eq("list --open --json: the identifiers", sorted(i["identifier"] for i in got), ["TOY-1", "TOY-2", "TOY-5"])
     s.eq("list --open --json: the state types", sorted(i["state"]["type"] for i in got), ["backlog", "started", "unstarted"])
+    # a page with hasNextPage: the list is cut, so the command says so on stderr and still lists what it got
+    # Seen red before the fake served it: FAIL: list --open with a next page: the warning names the cut: stderr ''
+    f.more = True
+    r = cli(root, repo, f, "list", "--open")
+    s.eq("list --open with a next page: exit 0", r.returncode, 0)
+    s.ok("list --open with a next page: the warning names the cut", "only the first 100 are listed" in r.stderr, "stderr %r" % r.stderr)
+    s.ok("list --open with a next page: still lists the open issues", "TOY-1" in r.stdout, "stdout %r" % r.stdout)
+    f.more = False
+    r = cli(root, repo, f, "list", "--open")
+    s.ok("list --open on one page: no warning", "only the first" not in r.stderr, "stderr %r" % r.stderr)
     before = len(f.requests)
     for args in (["list", "--open", "--label", "factory"], ["list", "--label", "factory", "--open"], ["list", "--open", "extra"],
                  ["list", "--open", "--waiting"]):
