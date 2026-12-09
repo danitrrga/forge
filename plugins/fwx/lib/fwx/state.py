@@ -626,6 +626,28 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
     return d
 
 
+def new_heal(slug, subproject=None, milestone=None, cwd=None, session=None):
+    """Make the next heal folder `NN-slug` of the scope's milestone, with `plan.md` and `status.md`, and return it. A heal
+    is no phase: its number counts the folders of `heal/` only, and the session is not bound to it. The scope is chosen as
+    `new_phase` chooses it. Unlike a phase it makes no `.fwx/` and no milestone: with none to put it in it is refused."""
+    _check_slug(slug)
+    if milestone is not None and not _MILESTONE.match(milestone):
+        raise StateError("bad milestone name %r: vN" % (milestone,))
+    bound = read_session(cwd, session)
+    if subproject is None and bound:
+        subproject = bound["subproject"]
+    scope = scope_root(plan_root(cwd), subproject)
+    m = milestone or current_milestone(scope)
+    if m is None or not (scope / "milestones" / m).is_dir():
+        raise StateError("%s has no milestone%s: `fwx milestone new` makes one" % (scope, "" if m is None else " " + m))
+    texts = {n: _read_template(n) for n in ("heal/plan.md", "heal/status.md")}  # both, before any folder
+    parent = scope / "milestones" / m / "heal"
+    d = _claim(parent, lambda n: "%02d-%s" % (n, slug), _next_number(parent))
+    _write_new(d / "plan.md", texts["heal/plan.md"].replace("<heal folder name>", d.name))
+    _write_new(d / "status.md", texts["heal/status.md"].replace("<heal folder name>", d.name))
+    return d
+
+
 def new_subphase(phase_dir, slug):
     """Make `<phase>/<NN>.<M>-<slug>/` with the next M, a `plan.md` for its internal plans and the header of its
     `audit.tsv`; returns it. Only a phase folder `NN-slug` takes subphases (not a converted `NN.M-slug`)."""
