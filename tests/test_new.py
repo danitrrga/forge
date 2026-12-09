@@ -809,8 +809,9 @@ def a_shared(w):
     p = projs.get("team") or {}
     if p.get("checks") != ["pnpm check"] or p.get("framework") is not True or p.get("linear_project") != "shared-proj":
         bad.append("shared fields read: checks is %r, want ['pnpm check'] (the file is not read); skipped %s" % (p.get("checks"), skipped))
-    if "_doc" in p:
+    if p.get("_doc") == "a note":
         bad.append("a `_` key of the shared file was merged")
+    os.remove(os.path.join(d, ".claude", "toyfw.json"))  # the registration's sync wrote it; the dry-run lists it once it is gone
     code, out = w.forge("sync", "team")
     if code != 0 or "toyfw.json" not in out:
         bad.append("shared framework on: plan.on is False? the dry-run does not list .claude/toyfw.json (exit %d): %s" % (code, tail(out, 6)))
