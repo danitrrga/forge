@@ -455,7 +455,10 @@ def do_step(step, argv):
         elif step == "cleanup":
             args = {"run": run}
             where = ((run_mod.load_state(top, run) or {}).get("args") or {}).get("checkout")  # the run's own checkout: its repo may not be this one's
-            result = cleanup.cleanup(where if where and os.path.isdir(where) else ".", run, *cleanup.recorded_of(config.fwx_dir(top), run))
+            def keep(paths):  # the workers' reports go into the run's folder before their worktrees go
+                for why in run_mod.keep_reports(top, run, paths):
+                    say("report not kept: " + why)
+            result = cleanup.cleanup(where if where and os.path.isdir(where) else ".", run, *cleanup.recorded_of(config.fwx_dir(top), run), keep=keep)
             code = 0
         else:
             part = part or _part_of(top, run)
