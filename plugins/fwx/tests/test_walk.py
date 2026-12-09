@@ -11,7 +11,9 @@ set: ...`); a cookie set with --domain (`FAIL: cookies set with --domain 127.0.0
 The toy app binds without HTTPServer.server_bind, whose socket.getfqdn("127.0.0.1") took 35 s on the macOS runner before the app
 listened (DTC-192). Red there (run 48295937523): `FAIL: mise's pinned agent-browser is the driver: exit 1, want 0: fwx walk:
 http://127.0.0.1:49276/ did not answer within 20 s (up exited 0; ...)`; diagnosed in run 48410145981 (getfqdn 35.01 s, the app without it
-answering after 0.3 s).
+answering after 0.3 s). With the app answering, stop on macOS could not read a daemon's start, since `ps` was not on the test's PATH (run
+48415531723: `FAIL: a process no younger than its pid file is ended by stop: got True, want False`, `FAIL: stop exit 1, want 0`), so BIN
+links ps.
 """
 import json
 import os
@@ -79,6 +81,8 @@ BIN = helpers.mkdtemp("fwx-walk-bin-")
 APPDIR = helpers.mkdtemp("fwx-walk-app-")
 helpers.write(APPDIR, "app.py", APP)
 PATH = helpers.git_tools(BIN)
+if os.name != "nt":  # stop reads a daemon's start with `ps` where there is no /proc (macOS); without it every stop said "could not verify"
+    helpers.link_tool(BIN, "ps")
 SHELL_SAFE = fwd(sys.executable)
 
 
