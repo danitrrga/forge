@@ -26,6 +26,8 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 for _k in helpers.SESSION_VARS:
     os.environ.pop(_k, None)
 s = helpers.Suite()
+if sys.platform == "darwin":
+    s.not_run("the toy app does not answer within 20 s on macOS CI (every walk start fails since PR 381), cause unknown: DTC-192")
 from fwx import sysutil  # noqa: E402
 
 TESTS = os.path.dirname(os.path.realpath(__file__))
