@@ -525,9 +525,192 @@ s.eq("6 parallel first phase new: six folders in v1", len(made), 6)
 s.ok("6 parallel first phase new: project.md and milestone.md are there", os.path.exists(os.path.join(fresh, ".fwx", "project.md"))
      and os.path.exists(os.path.join(fresh, ".fwx", "milestones", "v1", "milestone.md")))
 
+# ---- phase find: a phase by its number, as GSD names it -------------------------------------------------------------------
+# Seen red before the command existed (`fwx phase find` is no verb of `phase`; the first FAIL lines):
+#   FAIL: phase find 03: exit code: got 2, want 0
+#   FAIL: phase find 3: exit code: got 2, want 0
+# A resolver written against the plan's red lines is red where each premise is wrong: comparing the number as text,
+#   FAIL: phase find 3: stdout: got '', want '<.fwx>/milestones/v2/phases/03-alpha'
+# dropping the milestone word, FAIL: phase find v1 8: stdout: got '<.fwx>/milestones/v2/phases/08-beta', want '<.fwx>/milestones/v1/phases/08-gamma'
+# and still matching part of a slug, FAIL: phase find alpha: exit code: got 0, want 1.
+ff = os.path.realpath(helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"}))
+fx = os.path.join(ff, ".fwx")
+
+
+def mk(rel, stage=None):
+    folder = os.path.normpath(os.path.join(fx, rel))
+    os.makedirs(folder)
+    if stage:
+        audit(folder, "stage", stage, sha="d" * 40)
+    return folder
+
+
+mk("milestones/v1/phases/01-old", "closed")
+v1_gamma = mk("milestones/v1/phases/08-gamma", "execute")
+v2_alpha = mk("milestones/v2/phases/03-alpha", "discuss")
+v2_beta = mk("milestones/v2/phases/08-beta", "premortem")
+mk("milestones/v2/phases/05-done", "closed")
+v2_wide = mk("milestones/v2/phases/13-wide", "execute")
+v2_part = mk("milestones/v2/phases/13-wide/13.2-ui")
+mk("milestones/v2/heal/04-sweep")
+web_phase = mk("subprojects/web/milestones/v1/phases/03-webphase", "discuss")
+
+
+def find(*args, session="sess-1", cwd=ff):
+    return st(cwd, "phase", "find", *args, session=session)
+
+
+for q, want in (("03", v2_alpha), ("3", v2_alpha), ("8", v2_beta), ("v1 8", v1_gamma), ("v1 --phase 8", v1_gamma), ("v1 08", v1_gamma),
+                ("13", v2_wide), ("13.2", v2_part), (v2_beta, v2_beta), (v2_part, v2_part)):
+    r = find(*q.split(" ")) if q not in (v2_beta, v2_part) else find(q)
+    clean("phase find %s" % os.path.basename(q), r, 0, want)
+# the milestone of a bare number is the current one (v2), a milestone word names another
+s.eq("phase find v2 3 is phase 3 of v2", find("v2", "3").stdout.strip(), v2_alpha)
+# a heal folder is never a phase: 04 is the heal folder's number, 05 is a closed phase (a closed phase is still a phase)
+r = find("4")
+clean("phase find 4 (a heal folder's number)", r, 1)
+s.ok("phase find 4: says `no phase 4 in v2` and lists the open phases", "no phase 4 in v2" in r.stderr and "v2/03-alpha" in r.stderr
+     and "v2/08-beta" in r.stderr and "v2/13-wide" in r.stderr and "v2/05-done" not in r.stderr, r.stderr)
+s.ok("phase find 4: the open phase lists its stage", "[discuss]" in r.stderr and "[premortem]" in r.stderr, r.stderr)
+clean("phase find 5 (a closed phase)", find("5"), 0, os.path.join(fx, "milestones", "v2", "phases", "05-done"))
+r = find("v1", "9")
+clean("phase find v1 9", r, 1)
+s.ok("phase find v1 9: `no phase 9 in v1`", "no phase 9 in v1" in r.stderr and "v1/08-gamma" in r.stderr, r.stderr)
+for q in (["alpha"], ["ui"], ["wide"], ["03-alpha"], ["v2", "alpha"], ["3", "4"], ["v1"]):
+    r = find(*q)
+    clean("phase find %s (not a number, a milestone or a path)" % " ".join(q), r, 1)
+    s.ok("phase find %s: names the forms that work" % " ".join(q), "a phase number" in r.stderr and "v1 8" in r.stderr and "13.2" in r.stderr, r.stderr)
+clean("phase find v9 1", find("v9", "1"), 1)
+s.ok("phase find v9 1: no milestone v9", "no milestone v9" in find("v9", "1").stderr, find("v9", "1").stderr)
+clean("phase find 13.9 (a part that is not there)", find("13.9"), 1)
+# /fwx:execute N finds the folder, then must bind it before `session --json` describes its parts (r1-F1). With several open phases and
+# none bound, session --json says nothing of the found phase (negative control); after `session attach <found>` it lists the found phase's parts.
+# Seen red when the skill skipped the attach: FAIL: session --json without attach: exit code: got 1, no subphases of 13-wide
+for sid in ("s-exec", "s-exec2"):
+    r = st(ff, "session", "--json", session=sid)
+    s.eq("session --json without attach (%s): exit 1, no phase_dir" % sid, (r.returncode, json.loads(r.stdout or "{}").get("phase_dir")), (1, None))
+    clean("attach the found phase (%s)" % sid, st(ff, "session", "attach", find("13", session=sid).stdout.strip(), session=sid), 0)
+    d = json.loads(st(ff, "session", "--json", session=sid).stdout)
+    s.eq("session --json after find + attach (%s): the found phase's parts" % sid, (d["phase_dir"], [os.path.basename(x) for x in d["subphases"]]),
+         (v2_wide, ["13.2-ui"]))
+# The part form (`/fwx:execute 13.2`): find prints the part folder, which attach refuses; the skill binds the parent phase (r2-F1).
+# Seen red: FAIL: execute skill says to attach the parent phase of a part folder: no `parent phase` in the Where you are step
+part_found = find("13.2", session="s-part").stdout.strip()
+r = st(ff, "session", "attach", part_found, session="s-part")
+s.ok("attach of a part folder is refused (why the skill binds its parent)", r.returncode == 1 and "not a phase folder" in r.stderr, r.stderr)
+clean("attach the parent phase of the part", st(ff, "session", "attach", os.path.dirname(part_found), session="s-part"), 0)
+s.eq("session --json after attaching the part's parent", json.loads(st(ff, "session", "--json", session="s-part").stdout)["phase_dir"], v2_wide)
+skill_text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "execute", "SKILL.md"), encoding="utf-8").read()
+s.ok("execute skill says to attach the parent phase of a part folder", "parent phase" in skill_text.split("## Start")[0], "no `parent phase` in the Where you are step")
+clean("phase find of a folder that is no phase", find(os.path.join(fx, "milestones", "v2", "heal", "04-sweep")), 1)
+clean("phase find of a path outside .fwx", find(ff), 1)
+# nothing: the bound phase, else the one open phase, else the open phases
+r = find()
+clean("phase find with nothing, three open and none bound", r, 1)
+s.ok("phase find with nothing: lists the open phases with milestone, slug and stage", "v2/03-alpha [discuss]" in r.stderr and "v2/13-wide [execute]" in r.stderr, r.stderr)
+st(ff, "session", "attach", v2_beta, session="sess-bound")
+clean("phase find with nothing: the bound phase", find(session="sess-bound"), 0, v2_beta)
+solo = os.path.realpath(helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"}))
+solo_phase = os.path.join(solo, ".fwx", "milestones", "v1", "phases", "01-only")
+os.makedirs(solo_phase)
+clean("phase find with nothing: the only open phase", find(cwd=solo), 0, solo_phase)
+# the scope is the session's: bound to a subproject, 3 is that subproject's phase 3
+st(ff, "session", "attach", "--subproject", "web", session="sess-web")
+clean("phase find 3 in a subproject's session", find("3", session="sess-web"), 0, web_phase)
+clean("phase find 8 in a subproject's session", find("8", session="sess-web"), 1)
+# --json: {query, phase_dir, matches}
+j = js(find("--json", "v1", "8").stdout)
+s.eq("phase find --json", j, {"query": "v1 8", "phase_dir": v1_gamma, "matches": [v1_gamma]})
+s.eq("phase find --json of nothing, a bound phase", js(find("--json", session="sess-bound").stdout),
+     {"query": "", "phase_dir": v2_beta, "matches": [v2_beta]})
+
+# ---- heal new: the next heal folder of the current milestone ---------------------------------------------------------
+# Seen red before `heal new` existed (a command that is not there exits 2):
+#   FAIL: heal new: exit code: got 2, want 0
+#   FAIL: heal new: stdout: got '', want '<toy>/.fwx/milestones/v1/heal/08-tidy-up'
+#   FAIL: heal new numbers apart from phases: ['.fwx', '.fwx\milestones', ...
+# and with the number taken from `phases/` (here 03) instead of from `heal/` (here 07 is the highest):
+#   FAIL: heal new numbers apart from phases: got the phases' next number
+hh = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
+st(hh, "phase", "new", "alpha", session="s-h")
+st(hh, "phase", "new", "beta", session="s-h")
+hroot = os.path.join(hh, ".fwx", "milestones", "v1")
+helpers.write(hroot, "heal/07-dep-sweep/plan.md", "x\n")
+before = tree(hh)
+for label, args in (("a bad slug", ["tidy up"]), ("an upper-case slug", ["Tidy"]), ("a missing milestone", ["tidy-up", "--milestone", "v9"])):
+    clean("heal new: %s" % label, st(hh, "heal", "new", *args, session="s-h"), 1)
+s.eq("heal new: a refusal makes nothing", tree(hh), before)
+r = st(hh, "heal", "new", "tidy-up", session="s-h")
+clean("heal new", r, 0, os.path.join(hroot, "heal", "08-tidy-up"))
+s.ok("heal new numbers apart from phases", os.path.isdir(os.path.join(hroot, "heal", "08-tidy-up")), repr(tree(hh)))
+hd = os.path.join(hroot, "heal", "08-tidy-up")
+s.eq("heal new: the folder holds plan.md and status.md", sorted(os.listdir(hd)) if os.path.isdir(hd) else None, ["plan.md", "status.md"])
+for f, heads in (("plan.md", ("## Purpose", "## Extent", "## Growth")), ("status.md", ())):
+    text = (read(os.path.join(hd, f)) or b"").decode("utf-8")
+    s.ok("heal new: %s has no referent line" % f, "<!-- referent" not in text and "<!-- copied-from" not in text, text[:120])
+    for h in heads:
+        s.ok("heal new: plan.md has %s" % h, h in text, text[:200])
+s.ok("heal new: plan.md says maintenance and optimization only", "maintenance and optimization only" in (read(os.path.join(hd, "plan.md")) or b"").decode("utf-8"))
+clean("heal new: a second call", st(hh, "heal", "new", "again", session="s-h"), 0, os.path.join(hroot, "heal", "09-again"))
+s.eq("heal new: the phases are as they were", sorted(os.listdir(os.path.join(hroot, "phases"))), ["01-alpha", "02-beta"])
+s.eq("heal new: the session still names its phase", (session_file(hh, "s-h") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/02-beta")
+lines, looked = layout.check(os.path.join(hh, ".fwx"), [os.path.relpath(os.path.join(d, n), os.path.join(hh, ".fwx"))
+                                                        for d, _, ns in os.walk(os.path.join(hh, ".fwx")) for n in ns])
+s.eq("heal new: the layout check accepts the made tree", lines, [])
+s.ok("heal new: the layout check looked at the heal files", looked >= 5, "looked at %d" % looked)
+# a second milestone: --milestone picks it, the default is the highest
+st(hh, "milestone", "new", session="s-h")
+clean("heal new: the default milestone is the highest", st(hh, "heal", "new", "second", session="s-h"), 0,
+      os.path.join(hh, ".fwx", "milestones", "v2", "heal", "01-second"))
+clean("heal new: --milestone", st(hh, "heal", "new", "old", "--milestone", "v1", session="s-h"), 0, os.path.join(hroot, "heal", "10-old"))
+# no .fwx at all: refused, nothing made
+hn = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
+clean("heal new: no .fwx", st(hn, "heal", "new", "tidy-up"), 1)
+s.ok("heal new: no .fwx: nothing made", not os.path.exists(os.path.join(hn, ".fwx")))
+# the session's subproject picks the scope
+st(hh, "phase", "new", "login", "--subproject", "web", session="s-w")
+clean("heal new: the session's subproject picks the scope", st(hh, "heal", "new", "tidy-up", session="s-w"), 0,
+      os.path.join(hh, ".fwx", "subprojects", "web", "milestones", "v1", "heal", "01-tidy-up"))
+clean("heal new --subproject", st(hh, "heal", "new", "other", "--subproject", "web", session="s-x"), 0,
+      os.path.join(hh, ".fwx", "subprojects", "web", "milestones", "v1", "heal", "02-other"))
+
+# ---- a phase the pre-mortem sent back leaves as `cancelled` (the route of the wayfinder skill) -----------------------------
+# `phase remove` refuses a phase holding premortem.md or plan.md, so Wayfinder's plain-Claude and heal outcomes run
+# `fwx stage <dir> cancelled --why <reason>`, then `fwx session attach --root`, then `fwx heal new`. The folder stays as history.
+# Seen red against the wrong routes, walked on this toy tree:
+#   `phase remove` in the stage row's place: FAIL: wayfinder route: stage cancelled: exit code: got 1, want 0
+#     (stderr: holds premortem.md: the discuss already closed, so the phase is kept, not cancelled)
+#   `session attach --root` left out: FAIL: wayfinder route: the session is unbound: got <the cancelled phase>, want None
+wf = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
+st(wf, "phase", "new", "sized", session="s-wf")
+wfp = os.path.join(wf, ".fwx", "milestones", "v1", "phases", "01-sized")
+helpers.write(wfp, "premortem.md", "x\n")
+helpers.write(wfp, "plan.md", "x\n")
+audit(wfp, "stage", "premortem", sha="e" * 40)
+audit(wfp, "stage", "discuss", sha="e" * 40)
+wf_files = sorted(os.listdir(wfp))
+r = st(wf, "stage", wfp, "cancelled", "--why", "wayfinder: plain Claude: a one-line fix", session="s-wf")
+clean("wayfinder route: stage cancelled", r, 0)
+s.ok("wayfinder route: prints discuss -> cancelled", "discuss -> cancelled" in r.stdout, r.stdout)
+s.ok("wayfinder route: the folder and its files stay", set(wf_files) <= set(ls(wfp)) and {"premortem.md", "plan.md"} <= set(ls(wfp)), repr(ls(wfp)))
+s.ok("wayfinder route: the reason is in audit.tsv", "wayfinder: plain Claude: a one-line fix" in (read(os.path.join(wfp, "audit.tsv")) or b"").decode("utf-8"))
+clean("wayfinder route: session attach --root", st(wf, "session", "attach", "--root", session="s-wf"), 0)
+s.eq("wayfinder route: the session is unbound", (js(st(wf, "session", "--json", session="s-wf").stdout)).get("phase_dir"), None)
+r = st(wf, "session", session="s-wf")
+s.ok("wayfinder route: session gives no open phase", "01-sized" not in r.stdout + r.stderr, r.stdout + r.stderr)
+got = js(st(wf, "phase", "list", "--json", session="s-wf").stdout)
+s.eq("wayfinder route: phase list no longer gives it as open",
+     [(p["name"], p["stage"], p["open"]) for m in got.get("milestones", []) for p in m["phases"]], [("01-sized", "cancelled", False)])
+lines, looked = layout.check(os.path.join(wf, ".fwx"), [os.path.relpath(os.path.join(d, n), os.path.join(wf, ".fwx"))
+                                                        for d, _, ns in os.walk(os.path.join(wf, ".fwx")) for n in ns])
+s.eq("wayfinder route: the layout check accepts the tree", lines, [])
+s.ok("wayfinder route: the layout check looked at files", looked >= 4, "looked at %d" % looked)
+clean("wayfinder route: heal new beside it", st(wf, "heal", "new", "tidy", session="s-wf"), 0,
+      os.path.join(wf, ".fwx", "milestones", "v1", "heal", "01-tidy"))
+
 # ---- outside a git repository: exit 2 -------------------------------------------------------------------------------
 nogit = helpers.mkdtemp_nogit()
-for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"]):
+for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"], ["heal", "new", "x"]):
     r = st(nogit, *args)
     clean("outside a repository: %s" % " ".join(args), r, 2)
     s.ok("outside a repository: %s names git" % args[0], "git" in r.stderr.lower(), r.stderr)

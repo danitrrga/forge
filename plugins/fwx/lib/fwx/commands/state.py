@@ -125,6 +125,19 @@ def cmd_list(a):
     return 0
 
 
+def cmd_find(a):
+    query = [w for w in a.query + [x for v in a.phase for x in v.split()] if w]
+    found = state.find_phase(query, session=state.session_id(a.session))
+    words = " ".join(query)
+    if len(found) > 1:
+        raise state.StateError("%r names %d folders: %s" % (words, len(found), ", ".join(str(p) for p in found)))
+    if a.json:
+        _dump({"query": words, "phase_dir": str(found[0]), "matches": [str(p) for p in found]})
+    else:
+        print(found[0])
+    return 0
+
+
 def cmd_use(a):
     if a.root:
         sub, phase = None, None
@@ -144,6 +157,11 @@ def cmd_use(a):
 def cmd_new_phase(a):
     folder = state.new_phase(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session)
     print(folder)
+    return 0
+
+
+def cmd_new_heal(a):
+    print(state.new_heal(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session))
     return 0
 
 
@@ -224,6 +242,11 @@ def parser():
     sp = add("list", cmd_list, "the milestones and phases of a scope, with each phase's stage")
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--subproject")
+    sp = add("find", cmd_find, "the folder of a phase or part by its number: nothing, N, vM N, N.K or a path")
+    sp.add_argument("query", nargs="*", metavar="QUERY")
+    sp.add_argument("--phase", action="append", default=[], metavar="N")
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument("--session")
     sp = add("use", cmd_use, "bind the session to a phase folder, a subproject or the root")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("phase_dir", nargs="?")
@@ -231,6 +254,11 @@ def parser():
     g.add_argument("--root", action="store_true")
     sp.add_argument("--session")
     sp = add("new-phase", cmd_new_phase, "make the next phase folder and bind the session to it")
+    sp.add_argument("slug")
+    sp.add_argument("--subproject")
+    sp.add_argument("--milestone")
+    sp.add_argument("--session")
+    sp = add("new-heal", cmd_new_heal, "make the next heal folder of the current milestone")
     sp.add_argument("slug")
     sp.add_argument("--subproject")
     sp.add_argument("--milestone")

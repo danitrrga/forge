@@ -287,6 +287,61 @@ def resolve(cwd=None, session=None):
             "paths": {k: str(v) for k, v in phase_paths(phase).items()} if phase else {}}
 
 
+_FOLDER = re.compile(r"(subprojects/[^/]+/)?milestones/v\d+/phases/\d+(\.\d+)*-[^/]+(/\d+\.\d+-[^/]+)?\Z")  # a phase folder or a part folder, under .fwx/
+_NUMBER = re.compile(r"\d+(\.\d+)?\Z")
+FIND_FORMS = ("a phase number (`3` or `03`), `v1 8` or `v1 --phase 8` (a phase of another milestone), `13.2` (a part), "
+              "or the path of a phase or part folder; nothing is the bound phase")
+
+
+def _open_list(scope, milestone):
+    rows = ["%s/%s [%s]" % (milestone, p.name, last_stage(p) or "no stage")
+            for p in phases(scope, milestone) if last_stage(p) not in CLOSED_STAGES] if milestone else []
+    return "; ".join(rows) if rows else "no open phase"
+
+
+def find_phase(query, cwd=None, session=None):
+    """The phase or part folders (Paths, one when it is unambiguous) that `query` names, in the session's scope (its bound
+    subproject, else the root). `query` is a list of words, as typed: nothing (the bound phase, else the only open one), `N`
+    (compared as an integer with the folder's number, so `3` and `03` agree; the current milestone), `vM N` (a phase of
+    that milestone; `--phase` between them is ignored), `N.K` (the part `N.K-*` inside phase N), or one path of a phase or part
+    folder. Part of a slug is no form. StateError says what failed and what would work."""
+    root = plan_root(cwd)
+    bound = read_session(cwd, session)
+    scope = scope_root(root, bound["subproject"] if bound else None)
+    if len(query) == 1 and (os.sep in query[0] or "/" in query[0] or os.path.isdir(query[0])):
+        p = os.path.abspath(query[0])
+        rel = os.path.relpath(p, str(root)).replace(os.sep, "/")
+        if rel.startswith("..") or not _FOLDER.match(rel) or not os.path.isdir(p):
+            raise StateError("%s is not a phase or part folder of %s (%s)" % (p, root, FIND_FORMS))
+        return [Path(p)]
+    words = " ".join(query).split()
+    words = [w for w in words if w != "--phase"]
+    if not words:
+        found = resolve(cwd, session)["phase_dir"]
+        if found:
+            return [Path(found)]
+        raise StateError("no phase is bound to this session and %s (name one: %s)" % (_open_list(scope, current_milestone(scope)), FIND_FORMS))
+    milestone = None
+    if _MILESTONE.match(words[0]):
+        milestone, words = words[0], words[1:]
+    if len(words) != 1 or not _NUMBER.match(words[0]):
+        raise StateError("%r is not a phase: a slug is not a phase number. Use %s" % (" ".join(query), FIND_FORMS))
+    if milestone is None:
+        milestone = current_milestone(scope)
+        if milestone is None:
+            raise StateError("no phase %s: %s has no milestone" % (words[0], scope))
+    elif milestone not in milestones(scope):
+        raise StateError("no milestone %s in %s (it has %s)" % (milestone, scope, ", ".join(milestones(scope)) or "none"))
+    number = tuple(int(n) for n in words[0].split("."))
+    pool = phases(scope, milestone)
+    if len(number) == 2:  # N.K: the part inside phase N
+        pool = [part for p in pool if _num_key(p.name)[0] == number[:1] for part in subphases(p)]
+    found = [p for p in pool if _num_key(p.name)[0] == number]
+    if not found:
+        raise StateError("no phase %s in %s; open: %s" % (words[0], milestone, _open_list(scope, milestone)))
+    return found
+
+
 _PART = re.compile(r"(?:^|\s)part (\d+)(?:\s|$)")
 _BRANCH = re.compile(r"(?:^|\s)branch (\S+)")
 
@@ -568,6 +623,28 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
     _new_tsv(d / "audit.tsv", AUDIT_COLUMNS)
     if session_id(session) is not None:
         write_session(cwd, session, subproject=subproject, phase_dir=d)
+    return d
+
+
+def new_heal(slug, subproject=None, milestone=None, cwd=None, session=None):
+    """Make the next heal folder `NN-slug` of the scope's milestone, with `plan.md` and `status.md`, and return it. A heal
+    is no phase: its number counts the folders of `heal/` only, and the session is not bound to it. The scope is chosen as
+    `new_phase` chooses it. Unlike a phase it makes no `.fwx/` and no milestone: with none to put it in it is refused."""
+    _check_slug(slug)
+    if milestone is not None and not _MILESTONE.match(milestone):
+        raise StateError("bad milestone name %r: vN" % (milestone,))
+    bound = read_session(cwd, session)
+    if subproject is None and bound:
+        subproject = bound["subproject"]
+    scope = scope_root(plan_root(cwd), subproject)
+    m = milestone or current_milestone(scope)
+    if m is None or not (scope / "milestones" / m).is_dir():
+        raise StateError("%s has no milestone%s: `fwx milestone new` makes one" % (scope, "" if m is None else " " + m))
+    texts = {n: _read_template(n) for n in ("heal/plan.md", "heal/status.md")}  # both, before any folder
+    parent = scope / "milestones" / m / "heal"
+    d = _claim(parent, lambda n: "%02d-%s" % (n, slug), _next_number(parent))
+    _write_new(d / "plan.md", texts["heal/plan.md"].replace("<heal folder name>", d.name))
+    _write_new(d / "status.md", texts["heal/status.md"].replace("<heal folder name>", d.name))
     return d
 
 

@@ -202,6 +202,23 @@ d2 = discuss.build(cfg, cwd=repo, session="other", phase=fresh, now=NOW)
 s.eq("--phase finds its subproject by the path", d2["bound"]["subproject"], "api")
 r = helpers.fwx(repo, "discuss", "--json", "--phase", os.path.join(repo, "nowhere"))
 s.eq("--phase that is no phase: exit 2", (r.returncode, r.stdout), (2, ""))
+# --phase is a number as `fwx phase find` reads it. Seen red before the code (--phase took a path only):
+#   FAIL: --phase 01 names the phase: got exit 2, `fwx discuss: <cwd>/01 is not a phase folder of <repo>/.fwx (no phase folder there)`
+for q in ("01", "1", "v1 1", "v1 --phase 1"):
+    r = helpers.fwx(repo, "discuss", "--json", "--phase", q, env={"CLAUDE_CODE_SESSION_ID": "other"})
+    s.eq("--phase %r names the phase" % q, (r.returncode, (js_ := json.loads(r.stdout or "{}")).get("bound", {}).get("phase_dir")), (0, phase))
+    s.eq("--phase %r: the phase is not the session's, which is bound to none" % q, js_.get("bound", {}).get("reentry"), True)
+# The skill passes the owner's words unquoted, so the words after --phase are one query, repeated --phase included.
+# Seen red before the code: FAIL: --phase words ['v1', '1'] name the phase: got exit 2, `fwx discuss: unknown argument '1'`
+for words in (["v1", "1"], ["v1", "--phase", "1"], ["--phase", "v1", "--phase", "1"]):
+    r = helpers.fwx(repo, "discuss", "--json", "--phase", *words, env={"CLAUDE_CODE_SESSION_ID": "other"})
+    s.eq("--phase words %r name the phase" % words, (r.returncode, json.loads(r.stdout or "{}").get("bound", {}).get("phase_dir")), (0, phase))
+r = helpers.fwx(repo, "discuss", "--json", "--phase", phase)
+s.eq("--phase: the path form still works", (r.returncode, json.loads(r.stdout or "{}").get("bound", {}).get("phase_dir")), (0, phase))
+for q, words in (("first", ("a phase number", "v1 8")), ("9", ("no phase 9 in v1", "v1/01-first")), ("v1", ("a phase number",))):
+    r = helpers.fwx(repo, "discuss", "--json", "--phase", q, env={"CLAUDE_CODE_SESSION_ID": "other"})
+    s.eq("--phase %r: exit 2 and nothing on stdout" % q, (r.returncode, r.stdout), (2, ""))
+    s.ok("--phase %r: names the forms or the open phases" % q, all(w in r.stderr for w in words), r.stderr)
 state.cancel_phase(fresh)
 s.eq("a cancelled phase is not open", [p["dir"] for p in discuss.build(cfg, cwd=repo, session="x", now=NOW)["open_phases"]], [phase])
 

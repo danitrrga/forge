@@ -68,6 +68,10 @@ Q_REF = "query($id: String!) { issue(id: $id) { id identifier project { name } l
 Q_LIST = ("query($project: String!, $labels: [String!]) { issues(first: %d, filter: { "
           "project: { name: { eq: $project } }, labels: { some: { name: { in: $labels } } } }) { "
           "nodes { %s } pageInfo { hasNextPage } } }" % (PAGE, ISSUE_FIELDS))
+CLOSED = ("completed", "canceled")  # the state types of an issue that is no longer open
+Q_OPEN = ("query($project: String!, $closed: [String!]) { issues(first: %d, filter: { "
+          "project: { name: { eq: $project } }, state: { type: { nin: $closed } } }) { "
+          "nodes { %s } pageInfo { hasNextPage } } }" % (PAGE, ISSUE_FIELDS))
 Q_ISSUE = ("query($id: String!) { issue(id: $id) { %s comments(first: %d) { nodes { body createdAt user { name } } "
            "pageInfo { hasNextPage } } } }" % (ISSUE_FIELDS, PAGE))
 Q_LABEL = ("query($name: String!, $team: ID!) { issueLabels(first: 50, filter: { name: { eqIgnoreCase: $name }, "
@@ -315,6 +319,14 @@ class Client:
     def waiting(self):
         """The issues waiting for the owner (the labels of WAITING), with `updatedAt` to group them by age."""
         return self._list(WAITING, "waiting for the owner (%s)" % ", ".join(WAITING))
+
+    def open(self):
+        """The issues of this project whose state is not completed or canceled, labelled or not."""
+        data = self._gql(Q_OPEN, {"project": self.project_name, "closed": list(CLOSED)})
+        if (_dig(data, "issues", "pageInfo") or {}).get("hasNextPage"):
+            self.warn("Linear has more than %d open issues in %s; only the first %d are listed"
+                      % (PAGE, self.project_name, PAGE))
+        return [self._shape(n) for n in _dig(data, "issues", "nodes")]
 
     def issue(self, ident):
         """One issue of this project with its comments; a comment is `own` when it starts with the fwx mark."""

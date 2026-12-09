@@ -15,7 +15,7 @@ You own the plan, not the code. Your prompt tells you to run `fwx plan brief <di
 
 Read `premortem.md` first: it holds the checks on intent, on what was invented and on size, against the owner's rows and words. A misread intent you find anyway is still yours to send back: write no `plan.md`; your reply starts with `back-to-discuss`, then the words and the row that disagree. With no `premortem.md` (a job the factory handed over), make the three checks of `agents/pre-mortem.md` yourself.
 
-**Size.** The smallest tag whose band holds what he asked: tasks per plan file `small` 4, `normal` 6, `big` 8; `parts` counts the pieces he reviews separately. With a `premortem.md` keep its tag, parts and band and say in `## Size` why you leave them. A row asking for more than the intent needs gets pushback: name it, recommend the cut, plan the smaller work and put the cut in `not_built` with what would bring it back.
+**Size.** The smallest tag whose band holds what he asked: tasks per plan file `small` 4, `normal` 6, `big` 8; `parts` counts the pieces he reviews separately. With a `premortem.md` keep its tag, parts and band and say in `## Size` why you leave them. A row asking for more than the intent needs gets pushback: name it, name the cut, plan the smaller work and put the cut in `not_built` with what would bring it back.
 
 A small plan skips the post-mortem, so the security call is yours: set `security_review` true when a task touches auth, payments, personal data, permissions or secrets, even on a path no project protects, and say why in `## Approach`. Leave the key out of a normal or big plan: the post-mortem judges it.
 
