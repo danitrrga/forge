@@ -569,6 +569,30 @@ w11.put(project_file(pp11, name="withkey"))
 code, out = w11.run()
 check("control: with the secret there is no NOT RUN line", "LINEAR_API_KEY" not in out, out)
 
+# linear_key: the name of the secret that fills env.LINEAR_API_KEY, so one project reaches another Linear workspace.
+# Seen failing on 0927607 (the field was ignored): "linear_key: env.LINEAR_API_KEY is the team secret -- {'LINEAR_API_KEY': <the default's value>}"
+TEAM_SECRET = "fake-team-key-7c2a-NOT-REAL"
+w13 = World(secrets={"LINEAR_API_KEY": SECRET, "LINEAR_API_KEY_TEAM": TEAM_SECRET})
+pp13 = project()
+w13.put(project_file(pp13, name="teamkey", linear_key="LINEAR_API_KEY_TEAM"))
+code, out = w13.run()
+check("linear_key: env.LINEAR_API_KEY is the team secret", sl_keys(pp13)[2].get("LINEAR_API_KEY") == TEAM_SECRET, sl_keys(pp13)[2])
+check("linear_key: no NOT RUN line when the secret is there", "linear key ->" not in out and TEAM_SECRET not in out, out)
+pp13b = project()
+w13.put(project_file(pp13b, name="plainkey"))
+code, out = w13.run()
+check("linear_key: a project without the field keeps LINEAR_API_KEY", sl_keys(pp13b)[2].get("LINEAR_API_KEY") == SECRET, sl_keys(pp13b)[2])
+w14 = World(secrets={"LINEAR_API_KEY": SECRET})
+pp14 = project()
+w14.put(project_file(pp14, name="teamgone", linear_key="LINEAR_API_KEY_TEAM"))
+code, out = w14.run()
+lines = [l for l in out.splitlines() if "linear key ->" in l and "NOT RUN, NOT ARMED" in l]
+check("linear_key: a missing team secret names LINEAR_API_KEY_TEAM, and the default is not used instead",
+      len(lines) == 1 and "LINEAR_API_KEY_TEAM" in lines[0] and "LINEAR_API_KEY" not in sl_keys(pp14)[2], (lines, sl_keys(pp14)[2]))
+for bad in ("", " ", 5):
+    why = lib.project_error(project_file(pp14, linear_key=bad))
+    check("linear_key %r is refused by project_error" % (bad,), bool(why) and "linear_key" in why, why)
+
 pp12 = project(gitignore="node_modules/\n", commit_ignore=True)
 w12 = World()
 w12.put(project_file(pp12, name="repoowned", writes_tracked_files=False))
