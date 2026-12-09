@@ -884,6 +884,17 @@ def a_shared(w):
     code, out = w.forge("new", d4)
     if code != 0 or "shared" in (read_json(w.path("config", "projects", "plainreg.claude.json")) or {}):
         bad.append("a checkout without the shared file: exit %d or a shared field written: %s" % (code, tail(out, 3)))
+    # r2-F1: a shared project whose checkout is not on this machine reads like a plain one ("not on this machine"), not as unreadable.
+    # Seen failing first: sync exit 1 with "the shared file .claude/forge-project.json cannot be read ... ABORTED", and lib.projects() skipped team
+    away = d + "-away"
+    os.rename(d, away)
+    code, out = w.forge("sync")
+    projs, skipped = read_projects(w)
+    if code != 0 or "ABORTED" in out or "cannot be read" in out or "team" not in projs or skipped:
+        bad.append("shared project whose folder is away: sync exit %d, want 0; projects has team %s, skipped %s: %s" % (code, "team" in projs, skipped, tail(out, 4)))
+    if "not on this machine" not in out:
+        bad.append("shared project whose folder is away: want 'not on this machine' for it as for a plain one: %s" % tail(out, 6))
+    os.rename(away, d)
     return bad
 
 
