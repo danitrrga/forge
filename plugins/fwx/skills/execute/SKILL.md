@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Carries one phase from the owner's `/fwx:execute` to its close: the phase branch, execution by parts, review and close. Use only when the owner types /fwx:execute (after the stop of /fwx:premortem), to continue a phase, or `retake <KEY>` for a job the factory returned.
+description: "Carries one phase from execution by parts through review to its close. Use only when the owner types /fwx:execute (after /fwx:premortem), to continue a phase, or `retake <KEY>` for a returned job."
 argument-hint: "[phase folder | retake <KEY>]"
 disable-model-invocation: true
 ---

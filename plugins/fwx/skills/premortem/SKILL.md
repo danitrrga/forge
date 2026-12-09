@@ -1,6 +1,6 @@
 ---
 name: premortem
-description: Closes the discussion and runs the checks before any code is written: freeze, pre-mortem, plan and post-mortem one after the other, then a hard stop for the owner. Use only when the owner types /fwx:premortem.
+description: "Closes the discussion and runs the checks before any code: freeze, pre-mortem, plan and post-mortem in turn, then a hard stop for the owner. Use only when the owner types /fwx:premortem."
 argument-hint: "[phase folder] [model: <name>] [--unattended]"
 disable-model-invocation: true
 ---
