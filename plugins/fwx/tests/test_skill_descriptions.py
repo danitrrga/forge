@@ -154,6 +154,17 @@ s.ok("wayfinder: does not size the phase the session is bound to", not reads_bin
      "skills/wayfinder/SKILL.md reads bound.phase_dir")
 s.ok("wayfinder: handles a call with no phase (from a heal)", has_no_phase_rule(skill("wayfinder")),
      "no 'no phase named' rule in skills/wayfinder/SKILL.md")
+# o3-1: a heal never adds a feature, so called from a heal (no phase named) Wayfinder offers only the outcomes that take the
+# growth out of the heal: options 3 to 5, never Plain Claude (1) or a heal (2).
+# Seen red before the fix:
+#   FAIL: wayfinder: from a heal offers only the options that leave the heal: no 'from a heal ... options 3 to 5' rule in skills/wayfinder/SKILL.md
+def heal_offers_growth_only(text):
+    return re.search(r"from a heal[^\n]*options 3 to 5", text, re.I) is not None
+
+
+s.ok("negative control: a Size with all five options for a heal is caught", not heal_offers_growth_only("Offer these five options."))
+s.ok("wayfinder: from a heal offers only the options that leave the heal", heal_offers_growth_only(skill("wayfinder")),
+     "no 'from a heal ... options 3 to 5' rule in skills/wayfinder/SKILL.md")
 s.ok("negative control: a cancel by phase remove alone is caught", not cancels_by_stage("then `fwx phase remove <phase>`"))
 s.ok("discuss: cancel of a phase holding premortem.md or plan.md goes by stage cancelled", cancels_by_stage(skill("discuss")),
      "no `fwx stage <phase> cancelled` in skills/discuss/SKILL.md")

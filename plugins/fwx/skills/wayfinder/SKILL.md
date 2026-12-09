@@ -32,6 +32,8 @@ Read the topic and the brief, then ask the owner one question with these options
 
 If the brief shows no fog (the way is already clear, the whole journey small enough for one session), say so in the question and offer options 1 to 3 only.
 
+Called from a heal's growth step (no phase named), offer options 3 to 5 only: a heal never adds a feature, so Plain Claude (do it now in the heal session) and a heal are not on offer, and the heal itself goes on with its maintenance. With no fog that leaves option 3 alone.
+
 ## Make it
 
 Only after his yes, and only through fwx's commands. A phase holds `premortem.md` or `plan.md` once its discuss has closed and the pre-mortem or a later critique sent it back; `fwx phase remove` refuses such a phase, so it is cancelled with its reason and the folder stays as history.
