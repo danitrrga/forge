@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/bin/sh
+"exec" "sh" "-c" 'for c in python3 python "py -3"; do $c -c "import sys" >/dev/null 2>&1 && exec $c "$0" "$@"; done; echo "fwx needs Python 3: install it from https://www.python.org/downloads/" >&2; exit 127' "$0" "$@"
+# sh runs line 2 and finds the first candidate that really runs (the Windows Store's `python` stub exits 9009 and is skipped);
+# Python reads the same line as a string expression, so `python3 bin/fwx` works as before.
 """fwx: the framework's command line. `fwx <object> [<verb>] [args]` runs the handler lib/fwx/routes.py names for it.
 
 A command is a name of the grammar (tool, object, verb: `fwx phase new`); lib/fwx/routes.py is the one table that says which file

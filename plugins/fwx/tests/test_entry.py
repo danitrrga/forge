@@ -58,23 +58,21 @@ if not sh:
 else:
     def bin_with(name, code):
         d = helpers.mkdtemp("fwx-entry-")
-        helpers.git_tools(d)
+        path = helpers.git_tools(d)
         helpers.stub(d, name, code)
-        return d
+        return d, path
     real = "import subprocess, sys\nsys.exit(subprocess.call([%r] + [a for a in sys.argv[1:] if a != '-3']))\n" % sys.executable
     for name in ("python", "py"):
-        r = run_entry(bin_with(name, real), "--help")
+        r = run_entry(bin_with(name, real)[1], "--help")
         s.ok("bin/fwx with only `%s` on PATH: exit 0 and the usage (rc %d, stderr %r)" % (name, r.returncode, r.stderr[-200:]),
              r.returncode == 0 and r.stdout.startswith("usage: fwx"), r.stdout[:80])
     # control: the Store's `python` is a stub that runs nothing (exit 9009); it is skipped, the next candidate runs
-    d = bin_with("python3", "import sys\nsys.exit(9009)\n")
+    d, path = bin_with("python3", "import sys\nsys.exit(9009)\n")
     helpers.stub(d, "python", real)
-    r = run_entry(d, "--help")
+    r = run_entry(path, "--help")
     s.ok("bin/fwx skips a python3 that runs nothing (exit 9009) and runs the next candidate (rc %d, stderr %r)" % (r.returncode, r.stderr[-200:]),
          r.returncode == 0 and r.stdout.startswith("usage: fwx"), r.stdout[:80])
-    d = helpers.mkdtemp("fwx-entry-")
-    helpers.git_tools(d)
-    r = run_entry(d, "--help")
+    r = run_entry(helpers.git_tools(helpers.mkdtemp("fwx-entry-")), "--help")
     s.ok("bin/fwx with no Python on PATH: non-zero, one line naming python.org/downloads (rc %d, stderr %r)" % (r.returncode, r.stderr),
          r.returncode != 0 and len((r.stdout + r.stderr).strip().splitlines()) == 1
          and "https://www.python.org/downloads/" in r.stdout + r.stderr)
