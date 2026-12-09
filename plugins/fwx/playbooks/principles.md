@@ -7,7 +7,7 @@ These principles sit above the writing guide for agent text. They say where a fi
 
 ## Where a fix goes
 
-Put each fix at the strongest layer that works. The layers, strongest first, are the four values of the `layer` field of a weekly-improvement proposal:
+Put each fix at the strongest layer that works. There are four layers, strongest first:
 
 1. **`code`.** Make the mistake impossible: one owner for each piece of state, one supported way for each task, a generated list instead of hand-copied ones, the old way deleted when an agent would copy it.
 2. **`check`.** If the mistake can still be written, a lint, test or CI check fails on it, and its message names what to use instead: the failure message is the prompt. When the pattern is already widespread, the check fails only on a change that adds more. A hook that denies a tool call belongs here last, for what must be stopped before the change exists; a CI check covers every contributor, a hook only the agent.
