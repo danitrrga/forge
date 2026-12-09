@@ -289,13 +289,13 @@ jobs:
         # (selector, configure), shell completion (discover), toolchain and update (skillpins, toy_home_env), the prune timer;
         # tools/features the system lacks: unshare (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows,
         # test_framework_ignore_block.py exits 77). fwx_expect: test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running
-        # `fwx wave run` (Windows has no POSIX signals); empty on macOS, where every fwx file runs.
+        # `fwx wave run` (Windows has no POSIX signals); on macOS test_walk.py (its toy app never answers there, DTC-192).
         include:
           - os: windows-latest
             fwx_expect: "tests/test_wave_run_signals.py"
             expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_messages.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
           - os: macos-latest
-            fwx_expect: ""
+            fwx_expect: "tests/test_walk.py"
             expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
