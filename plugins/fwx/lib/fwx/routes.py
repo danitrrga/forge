@@ -24,7 +24,7 @@ ROWS = [
     ("session", "state resolve", "state", ["resolve"], "which phase the session is in, binding it when exactly one is open: [--json] [--session ID]"),
     ("session attach", "state use", "state", ["use"], "bind the session to a phase folder, a subproject or the root"),
     ("phase list", "state list", "state", ["list"], "the milestones and phases of a scope, with each phase's stage"),
-    ("phase find", None, "state", ["find"], "the folder of a phase or part by its number, as GSD names it: [nothing | N | vM N | vM --phase N | N.K | PATH] [--json]"),
+    ("phase find", None, "state", ["find"], "the folder of a phase or part by its number, as in `v1 8.1` (`.1` only for a part): [vM N[.K]] [--json]"),
     ("phase new", "state new-phase", "state", ["new-phase"], "make the next phase folder and bind the session to it"),
     ("phase remove", "state cancel", "state", ["cancel"], "delete a phase whose discuss was cancelled, and nothing else"),
     ("heal new", None, "state", ["new-heal"], "make the next heal folder (maintenance and optimization only) of the current milestone: <slug> [--milestone vN] [--subproject S]"),

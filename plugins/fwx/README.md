@@ -11,7 +11,7 @@ moved into forge with its history, so forge's pull requests review it; forge's R
 python3 bin/fwx help    # lists the commands
 python3 bin/fwx model executor normal    # the model for a role and size
 python3 bin/fwx phase new <slug>    # the next phase folder, the session bound to it; `phase list` shows them, `phase remove <dir>` deletes one whose discuss was cancelled; `session attach <phase dir>` binds the session to one
-python3 bin/fwx phase find [3 | v1 8 | v1 --phase 8 | 13.2 | <path>] [--json]    # the folder of a phase or part by its number, as GSD names it: nothing is the bound phase (else the only open one, else exit 1 listing the open phases), a number is that phase of the current milestone of the session's scope, `vM N` one of another milestone, `N.K` a part; part of a slug is refused; `fwx discuss --phase` reads the same forms
+python3 bin/fwx phase find [vM N[.K]] [--json]    # the folder of a phase or part, one form, as in `v1 8.1` (a milestone may be a version, `v1.102`; `.1` only for a part): nothing is the bound phase (else the only open one, else exit 1 listing the open phases); a bare number is refused with the form to type, part of a slug too; `fwx discuss --phase` reads the same forms
 python3 bin/fwx subphase new <phase dir> <slug>    # the next subphase folder of a phase
 python3 bin/fwx milestone new [vN]    # the next milestone of a scope
 python3 bin/fwx audit <dir> [--kind stage] [--last N]    # the rows of a folder's audit log, as TSV under its header
