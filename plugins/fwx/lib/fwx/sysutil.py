@@ -186,8 +186,13 @@ def _zombie(pid):
             return False  # gone between the two looks: not alive either way, and os.kill said it existed
     except OSError:
         pass
-    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace")  # macOS has no /proc
-    return r.stdout.strip().startswith("Z")
+    # macOS has no /proc. Without an answer the process is not called a zombie: pid_alive stays True, so nothing ends or forgets it
+    ps = find_program("ps")
+    try:
+        r = subprocess.run([ps, "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace") if ps else None
+    except OSError:
+        return False
+    return bool(r) and r.stdout.strip().startswith("Z")
 
 
 def spawn_group(argv, **popen):
