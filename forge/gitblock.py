@@ -9,6 +9,7 @@ The block is the framework's (forge/fwxignore.py says why each line is there):
     !/.fwx/**/*.md
     !/.fwx/**/*.tsv
     !/.fwx/**/demo/**/*.html
+    /.fwx/**/ui-walk/
     /.claude/<plugin>.json
     /.claude/worktrees/
     # END FORGE-FWX
