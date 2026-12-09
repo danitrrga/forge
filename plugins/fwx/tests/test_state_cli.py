@@ -525,6 +525,86 @@ s.eq("6 parallel first phase new: six folders in v1", len(made), 6)
 s.ok("6 parallel first phase new: project.md and milestone.md are there", os.path.exists(os.path.join(fresh, ".fwx", "project.md"))
      and os.path.exists(os.path.join(fresh, ".fwx", "milestones", "v1", "milestone.md")))
 
+# ---- phase find: a phase by its number, as GSD names it -------------------------------------------------------------------
+# Seen red before the command existed (`fwx phase find` is no verb of `phase`; the first FAIL lines):
+#   FAIL: phase find 03: exit code: got 2, want 0
+#   FAIL: phase find 3: exit code: got 2, want 0
+# A resolver written against the plan's red lines is red where each premise is wrong: comparing the number as text,
+#   FAIL: phase find 3: stdout: got '', want '<.fwx>/milestones/v2/phases/03-alpha'
+# dropping the milestone word, FAIL: phase find v1 8: stdout: got '<.fwx>/milestones/v2/phases/08-beta', want '<.fwx>/milestones/v1/phases/08-gamma'
+# and still matching part of a slug, FAIL: phase find alpha: exit code: got 0, want 1.
+ff = os.path.realpath(helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"}))
+fx = os.path.join(ff, ".fwx")
+
+
+def mk(rel, stage=None):
+    folder = os.path.normpath(os.path.join(fx, rel))
+    os.makedirs(folder)
+    if stage:
+        audit(folder, "stage", stage, sha="d" * 40)
+    return folder
+
+
+mk("milestones/v1/phases/01-old", "closed")
+v1_gamma = mk("milestones/v1/phases/08-gamma", "execute")
+v2_alpha = mk("milestones/v2/phases/03-alpha", "discuss")
+v2_beta = mk("milestones/v2/phases/08-beta", "premortem")
+mk("milestones/v2/phases/05-done", "closed")
+v2_wide = mk("milestones/v2/phases/13-wide", "execute")
+v2_part = mk("milestones/v2/phases/13-wide/13.2-ui")
+mk("milestones/v2/heal/04-sweep")
+web_phase = mk("subprojects/web/milestones/v1/phases/03-webphase", "discuss")
+
+
+def find(*args, session="sess-1", cwd=ff):
+    return st(cwd, "phase", "find", *args, session=session)
+
+
+for q, want in (("03", v2_alpha), ("3", v2_alpha), ("8", v2_beta), ("v1 8", v1_gamma), ("v1 --phase 8", v1_gamma), ("v1 08", v1_gamma),
+                ("13", v2_wide), ("13.2", v2_part), (v2_beta, v2_beta), (v2_part, v2_part)):
+    r = find(*q.split(" ")) if q not in (v2_beta, v2_part) else find(q)
+    clean("phase find %s" % os.path.basename(q), r, 0, want)
+# the milestone of a bare number is the current one (v2), a milestone word names another
+s.eq("phase find v2 3 is phase 3 of v2", find("v2", "3").stdout.strip(), v2_alpha)
+# a heal folder is never a phase: 04 is the heal folder's number, 05 is a closed phase (a closed phase is still a phase)
+r = find("4")
+clean("phase find 4 (a heal folder's number)", r, 1)
+s.ok("phase find 4: says `no phase 4 in v2` and lists the open phases", "no phase 4 in v2" in r.stderr and "v2/03-alpha" in r.stderr
+     and "v2/08-beta" in r.stderr and "v2/13-wide" in r.stderr and "v2/05-done" not in r.stderr, r.stderr)
+s.ok("phase find 4: the open phase lists its stage", "[discuss]" in r.stderr and "[premortem]" in r.stderr, r.stderr)
+clean("phase find 5 (a closed phase)", find("5"), 0, os.path.join(fx, "milestones", "v2", "phases", "05-done"))
+r = find("v1", "9")
+clean("phase find v1 9", r, 1)
+s.ok("phase find v1 9: `no phase 9 in v1`", "no phase 9 in v1" in r.stderr and "v1/08-gamma" in r.stderr, r.stderr)
+for q in (["alpha"], ["ui"], ["wide"], ["03-alpha"], ["v2", "alpha"], ["3", "4"], ["v1"]):
+    r = find(*q)
+    clean("phase find %s (not a number, a milestone or a path)" % " ".join(q), r, 1)
+    s.ok("phase find %s: names the forms that work" % " ".join(q), "a phase number" in r.stderr and "v1 8" in r.stderr and "13.2" in r.stderr, r.stderr)
+clean("phase find v9 1", find("v9", "1"), 1)
+s.ok("phase find v9 1: no milestone v9", "no milestone v9" in find("v9", "1").stderr, find("v9", "1").stderr)
+clean("phase find 13.9 (a part that is not there)", find("13.9"), 1)
+clean("phase find of a folder that is no phase", find(os.path.join(fx, "milestones", "v2", "heal", "04-sweep")), 1)
+clean("phase find of a path outside .fwx", find(ff), 1)
+# nothing: the bound phase, else the one open phase, else the open phases
+r = find()
+clean("phase find with nothing, three open and none bound", r, 1)
+s.ok("phase find with nothing: lists the open phases with milestone, slug and stage", "v2/03-alpha [discuss]" in r.stderr and "v2/13-wide [execute]" in r.stderr, r.stderr)
+st(ff, "session", "attach", v2_beta, session="sess-bound")
+clean("phase find with nothing: the bound phase", find(session="sess-bound"), 0, v2_beta)
+solo = os.path.realpath(helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"}))
+solo_phase = os.path.join(solo, ".fwx", "milestones", "v1", "phases", "01-only")
+os.makedirs(solo_phase)
+clean("phase find with nothing: the only open phase", find(cwd=solo), 0, solo_phase)
+# the scope is the session's: bound to a subproject, 3 is that subproject's phase 3
+st(ff, "session", "attach", "--subproject", "web", session="sess-web")
+clean("phase find 3 in a subproject's session", find("3", session="sess-web"), 0, web_phase)
+clean("phase find 8 in a subproject's session", find("8", session="sess-web"), 1)
+# --json: {query, phase_dir, matches}
+j = js(find("--json", "v1", "8").stdout)
+s.eq("phase find --json", j, {"query": "v1 8", "phase_dir": v1_gamma, "matches": [v1_gamma]})
+s.eq("phase find --json of nothing, a bound phase", js(find("--json", session="sess-bound").stdout),
+     {"query": "", "phase_dir": v2_beta, "matches": [v2_beta]})
+
 # ---- outside a git repository: exit 2 -------------------------------------------------------------------------------
 nogit = helpers.mkdtemp_nogit()
 for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["phase", "new", "x"], ["milestone", "new"]):
