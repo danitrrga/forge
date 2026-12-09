@@ -117,6 +117,9 @@ def projects(skipped=None, raw=False):
     read'). So is one with a field of the wrong type (project_error): a `project_path` of 5 raised
     TypeError in resolve_project's realpath, in every session start too.
 
+    A project with a `shared` field (a path inside its checkout) also gets the allowed fields of that file (shared_fields), read at every
+    call, so an edit of the shared file shows at the next sync; `raw` leaves them out, as it leaves `~` unexpanded.
+
     Each project comes back resolved (resolved(): `~` and `<ROOT>` as this machine's paths). `raw` gives the files as
     written, for a writer of config/projects: what it writes back must keep the tokens, never this machine's paths."""
     out = {}
@@ -129,10 +132,14 @@ def projects(skipped=None, raw=False):
             try:
                 prof = read_owned(os.path.join(PROJECTS, n))
                 why = project_error(prof)
+                merged = prof
+                if why is None:
+                    merged, why = with_shared(prof)
+                    why = why or project_error(merged)
             except Unreadable as e:
                 why = e.reason
             if why is None:
-                out[n[:-len(".claude.json")]] = prof if raw else resolved(prof)
+                out[n[:-len(".claude.json")]] = prof if raw else resolved(merged)
             elif skipped is not None:
                 skipped.append((n, why))
     return out
@@ -358,6 +365,11 @@ PROJECT_FIELDS = {
     "checks": (list, str), "protected_paths": (list, str),
     # The Linear project the framework files issues in, when it is not the repository's name (the default).
     "linear_project": str,
+    # The name of the secret in credentials/secrets.json that fills env.LINEAR_API_KEY in this project's sessions, when it is not
+    # LINEAR_API_KEY (a project whose issues live in another Linear workspace than the owner's).
+    "linear_key": str,
+    # A path inside the project's checkout (relative, no ..) of a JSON file the team commits: its SHARED_FIELDS are the project's too.
+    "shared": str,
     # Fields the framework's plugin reads from .claude/fwx.json (forge/framework.py writes them): `checks_quick` the
     # build commands `fwx wave` runs, `default_branch_protected` where `.fwx/` lives, `ui_image` the factory's UI image,
     # `app_run` how the UI walk starts and stops the app. The shapes of the two objects are in APP_RUN_FIELDS and UI_IMAGE_KEYS,
@@ -379,6 +391,12 @@ PROJECT_FIELDS = {
 # The list-of-strings keys a `repos` entry may carry besides `path`, the same fields the workspace itself has; one a repo leaves out is
 # not written, so fwx reads it as its default and never as the workspace's value.
 REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
+# What a shared file (a project's `shared` field) may set: the project's shape and its checks, never a hook, a permission, an
+# environment variable or a plugin, which run or allow something on every member's machine. A `_` key is a note.
+SHARED_FIELDS = ("framework", "factory", "factory_ui_bugs", "checks", "checks_quick", "worktree_setup", "protected_paths",
+                 "linear_project", "check_timeout_s", "default_branch_protected", "servers", "skills_keep")
+# The names of the secrets that `linear_key` may point at: it is written into a `${NAME}` that settings.local.json resolves.
+SECRET_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The keys of the `app_run` object field: (key, type, required, may be empty). The type `float` stands for a positive finite number, int or
 # float, never a bool. `url` is the base address the walk appends each screen's path to; `ready` is a text only the logged-in app shows,
 # `ready_timeout_s` the seconds the walk waits for it; `login`, when set, is the command that signs a demo session in. No `container`:
@@ -467,6 +485,47 @@ def _repos_error(repos):
     return None
 
 
+def shared_fields(prof):
+    """(the SHARED_FIELDS that the file named by the project's `shared` field sets, None), or (None, why not): the path leaves the
+    checkout, the file is missing, is not a JSON object, sets a field outside SHARED_FIELDS, or sets one the project file sets too (one
+    home for each field). Read whole at every call, never cached."""
+    rel = prof["shared"]
+    if not rel.strip() or os.path.isabs(rel) or ".." in rel.replace("\\", "/").split("/"):
+        return None, "shared %r is not a relative path inside the project without .." % rel
+    base = os.path.realpath(expand(prof.get("project_path") or ""))
+    path = os.path.realpath(os.path.join(base, rel))
+    try:
+        inside = sysutil.is_inside(path, base)
+    except ValueError:  # a Windows alternate data stream: no answer is safe
+        inside = False
+    if not inside:
+        return None, "shared %r leaves the project (a link out of it?)" % rel
+    doc, err = json_or_error(path)
+    if err is not None:
+        return None, "the shared file %s cannot be read (%s)" % (rel, err)
+    if not isinstance(doc, dict):
+        return None, "the shared file %s is not a JSON object" % rel
+    fields = {}
+    for key, value in doc.items():
+        if key.startswith("_"):
+            continue
+        if key not in SHARED_FIELDS:
+            return None, "the shared file %s sets %s, which it may not (it may set: %s)" % (rel, key, ", ".join(SHARED_FIELDS))
+        if key in prof:
+            return None, "%s is set in the project file and in the shared file %s: it has one home, the shared file" % (key, rel)
+        fields[key] = value
+    return fields, None
+
+
+def with_shared(prof):
+    """(`prof` with the fields of its shared file added, None), or (`prof`, why not) when the shared file is refused (shared_fields).
+    A project without `shared` comes back as it is. `prof` must have passed project_error: `shared` is then a string."""
+    if "shared" not in prof:
+        return prof, None
+    fields, why = shared_fields(prof)
+    return (prof, why) if why else ({**prof, **fields}, None)
+
+
 def project_error(prof):
     """None when every PROJECT_FIELDS field `prof` carries has its type, else the first that does
     not, as "<field> is not a <type>"."""
@@ -501,6 +560,8 @@ def project_error(prof):
     # An empty name would be written to the framework's file as the project, and Linear would match none.
     if "linear_project" in prof and not prof["linear_project"].strip():
         return "linear_project is empty"
+    if "linear_key" in prof and not SECRET_NAME.match(prof["linear_key"]):
+        return "linear_key %r is not the name of a secret (letters, digits and _)" % prof["linear_key"]
     if any(not c.strip() for c in prof.get("claude_md_excludes", ())):
         return "claude_md_excludes has an empty path"
     # Claude Code matches the patterns against absolute file paths: a relative or ~ entry silently matches nothing, and neither does

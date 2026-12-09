@@ -26,6 +26,11 @@ that the project edits; a project that already has the file keeps it byte for by
 With --framework, after the sync, `forge doctor NAME` runs, then the handover (examples/new-handoff.md, printed and written nowhere)
 is printed for an agent in the project's folder to settle those two; the last line says how to open a session.
 
+`forge new DIR` of a checkout that holds `.claude/forge-project.json` writes `shared: ".claude/forge-project.json"` into the project file and
+says so: lib.projects() adds that file's allowed fields (lib.SHARED_FIELDS) at every read, so the team's setup reaches each member by `git pull`.
+The project file then holds none of those fields; a shared `framework: true` also gets the `plugins_keep` that --framework derives, because
+the plugin is turned on through it and it names this member's own plugins. --framework and the other making flags are refused there (exit 2).
+
 Only the folder of the project and forge's own project files are written. Never a CLAUDE.md, never anything outside
 `projects_dir` or `--path`. Never inside the forge checkout, and in a toy HOME never outside its world.
 
@@ -149,6 +154,38 @@ def framework_plugins(stack_plugins, forge):
     return list(dict.fromkeys(on + list(stack_plugins) + [p for p in common if isinstance(p, str)]))
 
 
+# The file a team commits in its checkout to say how the project is set up for everyone (lib.shared_fields reads it at every sync).
+SHARED_FILE = ".claude/forge-project.json"
+
+
+def shared_in(folder):
+    """Whether the checkout `folder` holds SHARED_FILE."""
+    return os.path.isfile(os.path.join(os.path.expanduser(folder), *SHARED_FILE.split("/")))
+
+
+def with_shared(project, name, forge):
+    """The project file for a checkout that holds SHARED_FILE, or (None, why not): `shared` points at it, and not one of the fields it
+    sets is also written here (a field in both is a project error) -- the template's `servers: []` goes, and so do the common skills a
+    shared `skills_keep` replaces. A shared `framework: true` gets `plugins_keep` as --framework derives it, because the plugin is turned
+    on through it and plugins_keep names this member's own plugins, so it cannot be shared. Checked as a sync reads it before any write."""
+    project = dict(project, shared=SHARED_FILE)
+    fields, why = lib.shared_fields({k: v for k, v in project.items() if k != "servers"})  # the template's own empty list is no choice
+    if why:
+        return None, why
+    for key in fields:
+        project.pop(key, None)
+    if fields.get("framework") is True:
+        project["plugins_keep"] = framework_plugins([], forge)
+        common = lib.common_skills_for("%s.claude.json" % name, forge.get("skill_keep") or {})
+        if "skills_keep" not in fields and common:
+            project["skills_keep"] = common
+    merged = lib.resolved({**project, **fields})
+    why = lib.project_error(merged) or framework.plan(merged, name).error
+    if why:
+        return None, "it would make a project every forge sync refuses: %s" % why
+    return project, None
+
+
 # The tag catalogue a framework project starts with: fwx's default, copied word for word as the project's own `.github/tags.json` (a
 # configuration file, never code), only when the project has none. The project edits its copy; fwx reads the file from the base branch.
 TAGS_DEFAULT = os.path.join(lib.ROOT, "plugins", "fwx", "data", "tags.default.json")
@@ -258,6 +295,10 @@ def route(a):
         return create_profile(a)
     isdir = os.path.isdir(os.path.expanduser(arg))
     if path_like(arg):
+        if isdir and creation_flags(a) and shared_in(arg):
+            return refuse(2, "%s holds %s, which sets the project up (framework, checks, ...): --path, --stack, --framework, --yes, --apply, "
+                             "--account-server, --no-baseline, --no-git and the answer flags do not apply to it; run forge new %s alone"
+                          % (arg, SHARED_FILE, arg))
         if isdir and creation_flags(a):
             return refuse(2, "%s is a directory, so forge new registers it, and --path, --stack, --framework, --yes, --apply, --account-server, "
                              "--no-baseline, --no-git and the answer flags belong to making a project from a name" % arg)

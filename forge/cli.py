@@ -2515,8 +2515,16 @@ def cmd_new(a):
         return 1
     project = json.loads(example_text("project.claude.json"))
     project.update(project=name, project_path=lib.portable(path), writes_tracked_files=bool(a.writes_tracked_files))
+    shared = new_cmd.shared_in(path)
+    if shared:
+        project, why = new_cmd.with_shared(project, name, lib.settings())
+        if why:
+            print("! forge new: nothing written, %s: %s" % (new_cmd.SHARED_FILE, why))
+            return 2
     lib.write_text(target, lib.dumps(project) + "\n")
     print("wrote  %s" % os.path.relpath(target, lib.ROOT), flush=True)
+    if shared:
+        print("shared %s: the project's setup is read from it at every sync" % new_cmd.SHARED_FILE, flush=True)
     return lib.run(["bin/forge", "sync", "--apply", name]).returncode
 
 
