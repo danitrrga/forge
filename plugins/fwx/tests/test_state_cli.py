@@ -583,6 +583,16 @@ for q in (["alpha"], ["ui"], ["wide"], ["03-alpha"], ["v2", "alpha"], ["3", "4"]
 clean("phase find v9 1", find("v9", "1"), 1)
 s.ok("phase find v9 1: no milestone v9", "no milestone v9" in find("v9", "1").stderr, find("v9", "1").stderr)
 clean("phase find 13.9 (a part that is not there)", find("13.9"), 1)
+# /fwx:execute N finds the folder, then must bind it before `session --json` describes its parts (r1-F1). With several open phases and
+# none bound, session --json says nothing of the found phase (negative control); after `session attach <found>` it lists the found phase's parts.
+# Seen red when the skill skipped the attach: FAIL: session --json without attach: exit code: got 1, no subphases of 13-wide
+for sid in ("s-exec", "s-exec2"):
+    r = st(ff, "session", "--json", session=sid)
+    s.eq("session --json without attach (%s): exit 1, no phase_dir" % sid, (r.returncode, json.loads(r.stdout or "{}").get("phase_dir")), (1, None))
+    clean("attach the found phase (%s)" % sid, st(ff, "session", "attach", find("13", session=sid).stdout.strip(), session=sid), 0)
+    d = json.loads(st(ff, "session", "--json", session=sid).stdout)
+    s.eq("session --json after find + attach (%s): the found phase's parts" % sid, (d["phase_dir"], [os.path.basename(x) for x in d["subphases"]]),
+         (v2_wide, ["13.2-ui"]))
 clean("phase find of a folder that is no phase", find(os.path.join(fx, "milestones", "v2", "heal", "04-sweep")), 1)
 clean("phase find of a path outside .fwx", find(ff), 1)
 # nothing: the bound phase, else the one open phase, else the open phases
