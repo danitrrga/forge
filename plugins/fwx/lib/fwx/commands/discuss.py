@@ -1,4 +1,4 @@
-"""What the discuss opens with, as one JSON: fwx discuss [--json] [--phase PHASE_DIR]
+"""What the discuss opens with, as one JSON: fwx discuss [--json] [--phase PHASE]
 
 Read-only: it binds no session and creates nothing. It gives the orchestrator, before its first word to the owner, the
 configuration (`config.load`, no other way in), the subprojects, the phase the session is bound to (or `--phase`) with its
@@ -26,7 +26,7 @@ from fwx import config, linear, state
 WAIT_S = 5
 MAX_ITEMS = 5
 KEY = "LINEAR_API_KEY"
-USAGE = "usage: fwx discuss [--json] [--phase PHASE_DIR]\n"
+USAGE = "usage: fwx discuss [--json] [--phase PHASE]\n"
 GROUPS = (("today", timedelta(hours=24)), ("week", timedelta(days=7)), ("older", None))
 FRACTION = re.compile(r"\.\d+")
 
@@ -106,10 +106,10 @@ def _bound(cwd, session, phase):
     root = state.plan_root(cwd)
     subproject = None
     if phase is not None:
-        phase = os.path.abspath(phase)
-        inside = phase.startswith(str(root) + os.sep) and state.phase_paths(phase)["audit"].is_file()
-        if not inside:
-            raise Refused("%s is not a phase folder of %s (no phase folder there)" % (phase, root))
+        found = state.find_phase([phase], cwd, session)
+        if len(found) > 1:
+            raise Refused("%r names %d folders: %s" % (phase, len(found), ", ".join(str(p) for p in found)))
+        phase = str(found[0])
         subproject = _subproject_of(root, phase)
     else:
         b = state.read_session(cwd, session)
