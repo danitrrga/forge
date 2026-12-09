@@ -104,10 +104,11 @@ d/b/a HumanLayer. The licence is at https://www.apache.org/licenses/LICENSE-2.0 
   `## Decisions` alone", and the example in brackets after "ask a clarifying question of their own" is dropped. The rest of that file
   is this repo's own text.
 
-mattpocock/skills, https://github.com/mattpocock/skills, commit abeeaf9 (MIT).
-  Read, nothing copied, by skills/discuss/references/reentry.md and templates/milestone.md: skills/engineering/wayfinder/SKILL.md, for
-  the map (Destination, Decisions so far, Not yet specified, Out of scope) and its decision tickets, in words of its own. Here the map is
-  a milestone and the tickets are phases of `.fwx/`, not issues in a tracker.
+mattpocock/skills, https://github.com/mattpocock/skills, commit e007eb3 (MIT).
+  Copied and adapted by skills/wayfinder/SKILL.md: skills/engineering/wayfinder/SKILL.md, for the map (Destination, Decisions so far,
+  Not yet specified, Out of scope) and its decision tickets; the passages copied word for word are named in that file's header. Here the
+  map is a milestone and the tickets are phases of `.fwx/`, not issues in a tracker. skills/discuss/references/reentry.md and
+  templates/milestone.md no longer read it.
 
 pstack, https://github.com/michael-denyer/pstack-claude, commit 36885ea631d2 (MIT).
   Read by part 3.1 for the shape of the agents researcher and demo and of the skill discuss; single lines it copies are named in the

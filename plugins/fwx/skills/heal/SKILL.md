@@ -14,4 +14,4 @@ A heal is maintenance and optimization only: fixes, deletions, refactors, tests,
 4. **Open.** Run `fwx heal new <slug>` (add `--milestone` or `--subproject` only when he says so). It prints the folder it made, with `plan.md` and `status.md` from the templates.
 5. **Purpose and Extent.** Write them in `plan.md` from his words: the purpose in maintenance terms, the extent as what is in, what is out, and that if it grows you stop and say so. Keep `status.md` to the live state. Commit `.fwx/` as the project's instructions say.
 6. **Work.** Do the work as maintenance, in the smallest diffs that solve it, and update `status.md` as it moves.
-7. **Growth.** When a step would add a feature, a command, a field or a flow, stop and tell him so. With his yes, make the phase (`fwx phase new`) or, if it is big, the milestone (`fwx milestone new`), and leave that work out of the heal.
+7. **Growth.** When a step would add a feature, a command, a field or a flow, stop and tell him so. Call the `fwx:wayfinder` skill with what the work would add: with his yes it makes the phase or, if it is big, the milestone, and that work stays out of the heal.
