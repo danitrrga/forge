@@ -173,7 +173,7 @@ def cmd_audit(a):
     return 0
 
 
-DOCS = re.compile(r"(.*/)?[^/]*\.(md|tsv)\Z|(.*/)?demo/.*\.html\Z")  # a path under .fwx/, with /
+DOCS = re.compile(r"(?!(.*/)?ui-walk/)((.*/)?[^/]*\.(md|tsv)|(.*/)?demo/.*\.html)\Z")  # a path under .fwx/, with /; never a walk's run folder (app text)
 
 
 def docs_files(main):

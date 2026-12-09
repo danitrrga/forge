@@ -1015,10 +1015,12 @@ def settings_cases(tmp):
          ({"on": False, "per_project": {}, "ram_min_free_gb": 0}, 3, 2, {}))
     # The factory's thresholds and the weekly improvement's switches went with fwx's keys for them, which nothing read.
     want("examples/forge.json framework has no factory or weekly table", (fw.get("factory"), fw.get("weekly")), (None, None))
-    # The UI walk (fwx PRs #350, #351) is deleted and with it what only it read: the agent_browser integration, the app_run project field,
-    # the walk's config table and roles. No engine, plugin or doc file (not a test, not the benchmarks) names one of them any more. Red on
-    # master: "no engine file still names a deleted UI-walk leftover: want [], got ['README.md: agent_browser', 'forge/cli.py: agent_browser', ...]".
-    gone_words = re.compile(r"agent_browser|agent-browser|\bapp_run\b|APP_RUN_KEYS|\bUI walk\b|ui-walker|ui-verifier|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
+    # The UI walk (fwx PRs #350, #351) was deleted and is rebuilt: the names it rebuilds (`app_run`, `UI walk`, `ui-walker`, `ui-verifier`,
+    # `agent-browser`) may appear again, and `agent_browser` only as the integration switch that stays gone. What only the old walk's
+    # plumbing used stays banned, and `demo-state.json` too: the new walk's login file is login.json. Red with the new code and row,
+    # the old guard: "no engine file still names a deleted UI-walk leftover: want [], got ['examples/toolchain.json: agent-browser',
+    # 'forge/framework.py: app_run', 'forge/lib.py: app_run', ...]".
+    gone_words = re.compile(r"integrations\.agent_browser|APP_RUN_KEYS|RETIRED_ROLES|_drop_retired|walk selftest|demo-state\.json")
     named = []
     for top in ("README.md", "bin", "forge", "scripts", "hooks", "examples", os.path.join("plugins", "fwx")):
         start = os.path.join(REPO, top)
@@ -1034,8 +1036,10 @@ def settings_cases(tmp):
                     continue
                 named += ["%s: %s" % (os.path.relpath(path, REPO), m) for m in sorted(set(gone_words.findall(text)))]
     want("no engine file still names a deleted UI-walk leftover", named, [])
-    want("CONTROL: the leftover pattern catches each word", [bool(gone_words.search(w)) for w in (
-        "integrations.agent_browser", "agent-browser open", "prof.get(\"app_run\")", "the UI walk starts", "RETIRED_ROLES", "_drop_retired(cfg)")], [True] * 6)
+    want("CONTROL: the leftover pattern catches each banned word", [bool(gone_words.search(w)) for w in (
+        "integrations.agent_browser", "APP_RUN_KEYS", "RETIRED_ROLES", "_drop_retired(cfg)", "walk selftest", "demo-state.json")], [True] * 6)
+    want("CONTROL: the leftover pattern no longer bans the rebuilt names", [bool(gone_words.search(w)) for w in (
+        "app_run", "the UI walk starts", "ui-walker", "ui-verifier", "agent-browser open", "agent_browser alone")], [False] * 6)
     want("examples/forge.json skill_keep tables are empty",
          {k: v for k, v in theirs.get("skill_keep", {}).items()
           if not k.startswith("_") and any(v.values() if isinstance(v, dict) else v)}, {})
@@ -1216,6 +1220,34 @@ def may_write_world_cases(tmp):
             else:
                 os.environ[var] = val
     return failures, want.count()
+
+
+def walk_driver_cases(tmp):
+    """The walk's driver is agent-browser alone (C3): its code, its two agents and its orchestrator steps name no Firefox,
+    Playwright, ffmpeg or /proc. The check says how many files it read and four is the only good number: a file renamed or
+    missing leaves it looking at less, and looking at nothing proves nothing.
+    Negative control: over the four files as they were at the walk's first version, it printed
+    "FAIL the walk's files name no Firefox, Playwright, ffmpeg or /proc: ['plugins/fwx/agents/ui-walker.md:10: firefox', ...]";
+    before the prose existed, "FAIL the walk's files looked at 1 of 4"."""
+    failures = []
+    names = ("lib/fwx/commands/walk.py", "agents/ui-walker.md", "agents/ui-verifier.md", "skills/execute/references/ui-walk.md")
+    banned = re.compile(r"firefox|playwright|ffmpeg|/proc", re.I)
+    seen, hits = 0, []
+    for rel in names:
+        path = os.path.join(REPO, "plugins", "fwx", *rel.split("/"))
+        if not os.path.isfile(path):
+            continue
+        seen += 1
+        with open(path, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                m = banned.search(line)
+                if m:
+                    hits.append("plugins/fwx/%s:%d: %s" % (rel, n, m.group(0).lower()))
+    if seen != len(names):
+        failures.append("the walk's files looked at %d of %d" % (seen, len(names)))
+    if hits:
+        failures.append("the walk's files name no Firefox, Playwright, ffmpeg or /proc: %r" % hits[:5])
+    return failures, seen
 
 
 def main():
@@ -1645,7 +1677,7 @@ def main():
 
     more = 0
     for part in (read_cases, project_type_cases, production_load_cases, holds_cases, write_cases, git_cases, symlink_cases,
-                 record_cases, settings_cases, may_write_real_home_cases, may_write_world_cases):
+                 record_cases, settings_cases, may_write_real_home_cases, may_write_world_cases, walk_driver_cases):
         f, n = part(tmp)
         failures += f
         more += n

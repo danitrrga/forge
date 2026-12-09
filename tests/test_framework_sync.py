@@ -345,8 +345,7 @@ check("true: checks, protected_paths, production, verdict_command and ui come fr
       proj.get("checks") == ["make test", "make lint"] and proj.get("protected_paths") == ["db/**"]
       and proj.get("production") == {"branches": ["release"], "commands": ["deploy "]}
       and proj.get("verdict_command") == "python3 verdict.py" and proj.get("ui") is True, proj)
-# The UI walk is deleted and fwx reads no `app_run`: the file no longer carries it (the project file may still name one: it is ignored).
-# Seen red on master: FAIL true: the later phases' project fields are the schema's defaults -- ... 'app_run': None ...
+# `app_run` is the UI walk's field again: a project file without one gives a file without the key, so other projects' files stay byte-identical.
 check("true: the later phases' project fields are the schema's defaults, and the file has no app_run",
       proj.get("checks_quick") == [] and "app_run" not in proj, proj)
 # The owner decided against `surface_context` (a project and its skill set specialise UI work): the key is not generated.
@@ -885,11 +884,15 @@ check("baseRef: a worktree that is not an object is left alone and named, not cr
 
 # project_error: the four fields, each bad shape rejected and each good one accepted (a control that the rows do not reject all).
 GOOD_APP = {"up": "make up", "run": "", "down": "make down", "url": "http://localhost:3000"}
+READY_APP = dict(GOOD_APP, login="make login", ready="Dashboard", ready_timeout_s=12.5)
 GOOD_IMG = {"dockerfile": "Dockerfile.ui", "expect": "Sign in"}
 for label, field, value in (("checks_quick list", "checks_quick", ["pnpm tsc", "pnpm lint"]), ("checks_quick empty", "checks_quick", []),
                             ("default_branch_protected true", "default_branch_protected", True),
                             ("default_branch_protected false", "default_branch_protected", False),
                             ("ui_image", "ui_image", GOOD_IMG),
+                            ("app_run", "app_run", GOOD_APP),
+                            ("app_run with every key", "app_run", READY_APP),
+                            ("app_run with ready_timeout_s 45", "app_run", dict(GOOD_APP, ready_timeout_s=45)),
                             ("worktree_setup list", "worktree_setup", ["npm ci", "make deps"]),
                             ("worktree_setup empty", "worktree_setup", []),
                             ("check_timeout_s 2700", "check_timeout_s", 2700),
@@ -917,6 +920,20 @@ for label, field, value, word in (
         # Red before the bound: FAIL project_error rejects check_timeout_s 604801, naming check_timeout_s -- None -- None
         ("check_timeout_s 604801", "check_timeout_s", 604801, "check_timeout_s"),
         ("check_timeout_s 10**400", "check_timeout_s", 10 ** 400, "check_timeout_s"),
+        ("app_run as a string", "app_run", "make up", "app_run"),
+        ("app_run with the unknown key port", "app_run", dict(GOOD_APP, port=3000), "port"),
+        ("app_run with the old key container", "app_run", dict(GOOD_APP, container=True), "container"),
+        ("app_run without url", "app_run", {k: v for k, v in GOOD_APP.items() if k != "url"}, "url"),
+        ("app_run without up", "app_run", {k: v for k, v in GOOD_APP.items() if k != "up"}, "up"),
+        ("app_run with a numeric up", "app_run", dict(GOOD_APP, up=3), "up"),
+        ("app_run with a numeric url", "app_run", dict(GOOD_APP, url=3000), "url"),
+        ("app_run with login as a bool", "app_run", dict(GOOD_APP, login=True), "login"),
+        ("app_run with a blank ready", "app_run", dict(GOOD_APP, ready="  "), "ready"),
+        ("app_run with ready_timeout_s true", "app_run", dict(GOOD_APP, ready_timeout_s=True), "ready_timeout_s"),
+        ("app_run with ready_timeout_s 0", "app_run", dict(GOOD_APP, ready_timeout_s=0), "ready_timeout_s"),
+        ("app_run with ready_timeout_s -1", "app_run", dict(GOOD_APP, ready_timeout_s=-1), "ready_timeout_s"),
+        ("app_run with ready_timeout_s as text", "app_run", dict(GOOD_APP, ready_timeout_s="30"), "ready_timeout_s"),
+        ("app_run with ready_timeout_s infinity", "app_run", dict(GOOD_APP, ready_timeout_s=float("inf")), "ready_timeout_s"),
         ("ui_image as a string", "ui_image", "Dockerfile", "ui_image"),
         ("ui_image without dockerfile", "ui_image", {"expect": "Sign in"}, "dockerfile"),
         ("ui_image without expect", "ui_image", {"dockerfile": "Dockerfile.ui"}, "expect"),
@@ -944,13 +961,16 @@ pf = (load(fwfile(ppf)) or {}).get("project", {})
 check("fields: default_branch_protected true reaches project.default_branch_protected -- %s" % pf.get("default_branch_protected", "missing from fwx.json"),
       pf.get("default_branch_protected") is True, pf)
 check("fields: ui_image reaches project.ui_image", pf.get("ui_image") == GOOD_IMG, pf.get("ui_image"))
-# app_run: the field is gone (nothing reads it since the UI walk was deleted): a project file that still names one is neither refused
-# nor written to the file. Seen red on master: FAIL fields: app_run in a project file is not written -- ... 'app_run': {'up': 'make up', ...
-check("fields: app_run in a project file is not written, and checks_quick still is -- %s" % pf.get("app_run", "absent"),
-      "app_run" not in pf and pf.get("checks_quick") == ["pnpm tsc"], pf)
-for label, value in (("a valid one", GOOD_APP), ("a malformed one", "make up"), ("an object without url", {"up": "x"})):
-    why = lib.project_error({"project": "x", "project_path": "/x", "app_run": value})
-    check("fields: project_error does not look at app_run (%s) -- %s" % (label, why), why is None, why)
+# app_run reaches the file unchanged, with every key too. Seen red before the code:
+# FAIL fields: app_run in a project file reaches project.app_run unchanged -- absent
+check("fields: app_run in a project file reaches project.app_run unchanged -- %s" % pf.get("app_run", "absent"),
+      pf.get("app_run") == GOOD_APP and pf.get("checks_quick") == ["pnpm tsc"], pf)
+ppr = project()
+wr = World()
+wr.put(project_file(ppr, name="readyapp", app_run=READY_APP))
+wr.run()
+pr = (load(fwfile(ppr)) or {}).get("project", {})
+check("fields: app_run with every key reaches project.app_run unchanged -- %s" % pr.get("app_run", "absent"), pr.get("app_run") == READY_APP, pr)
 # negative control: the sibling object field is still checked, so the line above can fail
 why = lib.project_error({"project": "x", "project_path": "/x", "ui_image": "Dockerfile"})
 check("control: project_error still refuses a malformed ui_image -- %s" % why, why is not None and "ui_image" in why, why)

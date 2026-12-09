@@ -63,6 +63,10 @@ helpers.write(repo, "notes.txt", "changed\n")
 # A file staged for another commit stays staged and out of this one. Red before `commit --only` (run on 41a752c): the commit also
 # held notes.txt, "FAIL: fwx docs commit adds the .md and .tsv files and the demo/ pages of .fwx/, nothing else".
 helpers.git(repo, "add", "notes.txt")
+# A walk's run folder (ui-walk/) holds app text written by agents: no Markdown of it is committed. Red before docs_files skipped it:
+#   FAIL: fwx docs commit adds the .md and .tsv files and the demo/ pages of .fwx/, nothing else (the list held .../ui-walk/1-1/findings-T1-breaker.md and 2 more)
+for rel in ("findings-T1-breaker.md", "earlier/findings-T1-breaker.md", "T1-breaker-scratch/notes.md", "downloads/export.md"):
+    helpers.write(repo, ".fwx/milestones/v1/phases/01-a/ui-walk/1-1/" + rel, "app text\n")
 WHO = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "false"}
 r = helpers.fwx(repo, "docs", "commit", "-m", "docs: a phase", env=WHO)

@@ -6,6 +6,7 @@ import copy
 import functools
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -358,9 +359,10 @@ PROJECT_FIELDS = {
     # The Linear project the framework files issues in, when it is not the repository's name (the default).
     "linear_project": str,
     # Fields the framework's plugin reads from .claude/fwx.json (forge/framework.py writes them): `checks_quick` the
-    # build commands `fwx wave` runs, `default_branch_protected` where `.fwx/` lives, `ui_image` the factory's UI image. The
-    # shape of the object is in UI_IMAGE_KEYS, checked by _object_error.
-    "checks_quick": (list, str), "default_branch_protected": bool, "ui_image": dict,
+    # build commands `fwx wave` runs, `default_branch_protected` where `.fwx/` lives, `ui_image` the factory's UI image,
+    # `app_run` how the UI walk starts and stops the app. The shapes of the two objects are in APP_RUN_FIELDS and UI_IMAGE_KEYS,
+    # checked by _object_error.
+    "checks_quick": (list, str), "default_branch_protected": bool, "ui_image": dict, "app_run": dict,
     # Shell commands (e.g. ["npm ci"]) the framework runs inside each worktree it makes, before any check runs there: a
     # fresh worktree has none of the project's installed dependencies. `fwx wave setup` runs them; each must name something.
     "worktree_setup": (list, str),
@@ -377,12 +379,18 @@ PROJECT_FIELDS = {
 # The list-of-strings keys a `repos` entry may carry besides `path`, the same fields the workspace itself has; one a repo leaves out is
 # not written, so fwx reads it as its default and never as the workspace's value.
 REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
+# The keys of the `app_run` object field: (key, type, required, may be empty). The type `float` stands for a positive finite number, int or
+# float, never a bool. `url` is the base address the walk appends each screen's path to; `ready` is a text only the logged-in app shows,
+# `ready_timeout_s` the seconds the walk waits for it; `login`, when set, is the command that signs a demo session in. No `container`:
+# the walk runs in none.
+APP_RUN_FIELDS = (("up", str, True, False), ("run", str, True, True), ("down", str, True, False), ("url", str, True, False),
+                ("login", str, False, False), ("ready", str, False, False), ("ready_timeout_s", float, False, True))
 # The keys of the `ui_image` object field: (key, type, required, may be empty). 00-division.md 3.4.
 UI_IMAGE_KEYS = (("dockerfile", str, True, False), ("expect", str, True, False))
 # The values a string field may hold, checked after its type. Kept beside PROJECT_FIELDS and read only for a field
 # that has a row there, so a field without its row is not checked at all.
 PROJECT_CHOICES = {"factory": ("off", "trial")}
-_TYPE_NAMES = {str: "string", bool: "boolean", list: "list", dict: "JSON object", int: "positive whole number",
+_TYPE_NAMES = {str: "string", bool: "boolean", list: "list", dict: "JSON object", float: "positive number", int: "positive whole number",
                type(None): "null"}
 
 
@@ -421,6 +429,10 @@ def _object_error(field, obj, keys):
                 return "%s.%s is missing" % (field, key)
             continue
         v = obj[key]
+        if kind is float:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+                return "%s.%s is not a %s" % (field, key, _TYPE_NAMES[kind])
+            continue
         if not isinstance(v, kind):
             return "%s.%s is not a %s" % (field, key, _TYPE_NAMES[kind])
         if kind is str and not may_be_empty and not v.strip():
@@ -508,10 +520,11 @@ def project_error(prof):
         return "worktree_setup has an empty command"
     if "check_timeout_s" in prof and (isinstance(prof["check_timeout_s"], bool) or not 0 < prof["check_timeout_s"] <= 7 * 24 * 3600):
         return "check_timeout_s is not a positive whole number of seconds, at most 604800 (7 days)"
-    if "ui_image" in prof:
-        why = _object_error("ui_image", prof["ui_image"], UI_IMAGE_KEYS)
-        if why:
-            return why
+    for field, keys in (("app_run", APP_RUN_FIELDS), ("ui_image", UI_IMAGE_KEYS)):
+        if field in prof:
+            why = _object_error(field, prof[field], keys)
+            if why:
+                return why
     # The Dockerfile lives in config/factory-images/<project>/ of forge: a name inside it, never a way out.
     if "ui_image" in prof:
         name = prof["ui_image"]["dockerfile"]

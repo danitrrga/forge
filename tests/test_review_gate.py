@@ -327,7 +327,7 @@ def suite():
     bad = record("medium", med)
     bad["reviewers"][0]["looked_at"] = []
     older, newer = rec_c("medium", med), comment(bad, record_mod)
-    older["created_at"], newer["created_at"] = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+    older["created_at"], newer["created_at"] = "2001/01/01 00:00", "2001/01/02 00:00"
     api, calls = fake_gh([(100, meta(med), med, [newer]), (101, meta(med), med, [older])])
     run_quiet(review_gate, api, "101")
     check(len(posts(calls)) == 1 and "state=pending" in posts(calls)[0],
