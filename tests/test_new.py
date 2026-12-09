@@ -815,6 +815,18 @@ def a_shared(w):
     code, out = w.forge("sync", "team")
     if code != 0 or "toyfw.json" not in out:
         bad.append("shared framework on: plan.on is False? the dry-run does not list .claude/toyfw.json (exit %d): %s" % (code, tail(out, 6)))
+    # sync_skill_keep reads the project raw: a field the shared file sets (skills_keep) must not be written into the project file, or
+    # the project is refused (a field in both). Seen failing first: after --apply, team is unreadable: skills_keep is set in the project
+    # file and in the shared file
+    r = subprocess.run([sys.executable, os.path.join(w.root, "scripts", "sync", "sync_skill_keep.py"), "--apply"], cwd=w.cwd, env=w.env,
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    after = read_json(pfile) or {}
+    if "skills_keep" in after:
+        bad.append("sync_skill_keep --apply wrote skills_keep into a project whose shared file sets it (exit %d): %s" % (r.returncode, after.get("skills_keep")))
+    projs, skipped = read_projects(w)
+    if "team" not in projs:
+        bad.append("after sync_skill_keep --apply the shared project is unreadable: %s" % skipped)
+    write_json(pfile, pf)
     # an edit of the shared file shows at the next read
     doc = dict(SHARED_DOC, checks=["pnpm test"])
     with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:

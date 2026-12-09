@@ -158,9 +158,10 @@ def describe_dead(dead, cmdlines):
 
 
 def control_failure(rc, status, last_line):
-    """The failing-check control is void only when it ends `done`; `needs-owner` is the gate refusing, which counts."""
-    if rc == 0 or status == "done":
-        return "failing-check control VOID: ended done or exit 0 (exit %d, line %r) despite sys.exit(1) check" % (rc, last_line)
+    """The failing-check control must end `failed` (or `needs-owner`, the gate refusing) with a non-zero exit: no result line at all is a
+    crash, which proves nothing about the check gating."""
+    if status not in ("failed", "needs-owner") or rc == 0:
+        return "failing-check control VOID: expected status failed or needs-owner and a non-zero exit (exit %d, status %r, line %r)" % (rc, status, last_line)
     return None
 
 
@@ -479,8 +480,8 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
         _check_audit_lf(os.path.join(part_fail, "audit.tsv"), "failing-check control", failures)
         if fail_run:
             st_fail = _check_teardown(repo, wt_fail, "phase-02-fail", fail_run, "failing-check control", failures)
-            if st_fail and st_fail.get("state") == "done":
-                failures.append("failing-check control: state.json state is 'done'")
+            if st_fail and st_fail.get("state") not in ("failed", "needs-owner"):
+                failures.append("failing-check control: state.json state is %r, want 'failed' or 'needs-owner'" % st_fail.get("state"))
 
         # 3. Foreign agy / Orca PIDs still alive
         dead_foreign = [pid for pid in foreign_before if not sysutil.pid_alive(pid)]
