@@ -812,6 +812,54 @@ def case_resume_retry(root, S):
          [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"])), (["T2", "T2", "T1"], 1, 1))
 
 
+def case_resume_retry_mirror(root, S):
+    """The mirror of case_resume_retry (DTC-190, second review): the task replayed out of order is the one that retried. T2 reports first, then T1 reports a retry
+    (its reply held back by the fake's `reply_delay`), its `wave fix`, its second attempt. On resume T1's report and its `wave fix` are both found past T2's report.
+    Seen red on the code before the one rule: FAIL: resume retry mirror: the resumed run goes on to done: got '... failed: the journal of run ... has `wave report`
+      at step 0 and the run now makes `wave fix`: it cannot be resumed'"""
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])],
+              behave={"units": {"T1": [{"mode": "failed-report", "reply_delay": 1.0 * T}, "ok"], "T2": "ok", "r1": "later"}})
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T), FWX_RUN_IDLE_S=str(4 * T))
+    wait_for(lambda: "r1" in units(w) or p.poll() is not None)
+    S.eq("resume retry mirror: the first run's reports came T2, T1 (retry), T1, and it was cut during the review", (journal_units(w), units(w), p.poll()),
+         (["T2", "T1", "T1"], ["T1", "T2", "T1", "r1"], None))
+    kill_group(p)
+    run = w.runs()[0] if w.runs() else ""
+    helpers.write(w.dir, "go-r1", "")
+    r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
+    m = line_of(r)
+    S.ok("resume retry mirror: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("resume retry mirror: no worker the state already held is started again", units(w), ["T1", "T2", "T1", "r1"])
+    S.eq("resume retry mirror: the journal's reports and its one `wave fix` are each there once",
+         (journal_units(w), [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"]) if run else None), (["T2", "T1", "T1"], 1))
+
+
+def case_replay_merge_fence(root, S):
+    """The replay never looks past a `wave merge` (DTC-190, second review): with the journal [report T1, merge, report T2, merge], a run that now makes T2's report
+    where the journal holds the first merge cannot be resumed, though an identical report lies past that merge; the same journal replayed in its own order passes.
+    Seen red on the code before the one rule: FAIL: merge fence: a report asked at a merge entry cannot be resumed: got 'replayed entry 2', want 'cannot be resumed'"""
+    from fwx.execute import run as run_mod
+
+    def words(*w):
+        return ["wave"] + list(w)
+    journal = [{"words": words("report", "--unit", "T1"), "rc": 0, "result": {"n": 0}}, {"words": words("merge", "--branches", "a"), "rc": 0, "result": {"n": 1}},
+               {"words": words("report", "--unit", "T2"), "rc": 0, "result": {"n": 2}}, {"words": words("merge", "--branches", "b"), "rc": 0, "result": {"n": 3}}]
+
+    def replay(calls):
+        r = run_mod.Run.__new__(run_mod.Run)
+        r.run, r.seq, r.taken, r.st = "R-1", 0, set(), {"steps": [dict(x) for x in journal]}
+        got = []
+        try:
+            for c in calls:
+                got.append("replayed entry %d" % r.step(*c)[1]["n"])
+        except run_mod.Stop as e:
+            got.append("cannot be resumed" if "cannot be resumed" in e.reason else e.reason)
+        return got
+
+    S.eq("merge fence: a report asked at a merge entry cannot be resumed", replay([journal[0]["words"], journal[2]["words"]])[-1], "cannot be resumed")
+    S.eq("merge fence: the journal replayed in its own order passes", replay([x["words"] for x in journal]), ["replayed entry %d" % k for k in range(4)])
+
+
 def case_report_contained(root, S):
     """`keep_report` copies only a report.json whose real path stays in the worker's worktree (report.read_report_json's rule) and of at most REPORT_MAX bytes
     (DTC-190 review): a `.fwx-agent/<run>` that is a link (a symlink, or an NTFS junction on Windows) to a folder outside is not followed, a larger report is
@@ -1590,7 +1638,7 @@ def case_stall_notice(root, S):
 
 
 CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
-         case_one_run, case_list_order, case_resume, case_resume_order, case_resume_retry, case_report_kept, case_report_contained, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
+         case_one_run, case_list_order, case_resume, case_resume_order, case_resume_retry, case_resume_retry_mirror, case_replay_merge_fence, case_report_kept, case_report_contained, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_stall_notice,
          case_nested, case_nested_resume, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
 

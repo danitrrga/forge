@@ -36,7 +36,8 @@ A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") i
 
 State is `<fwx folder>/runs/<run>/state.json`: the Orca run and the terminal made for it (the sender of `run-create`, closed after the workers when the run ends), the pid, the workers, the worktrees the run made, the journal of the `fwx wave`
 calls it made (in order, with their results) and the result. `--resume R` runs the same path again: a call the journal holds is not made again (its
-result is read from it; a wave's `wave report` calls are matched by their unit, since its executors end in any order), a worker the state holds is polled, not started again. One live run per branch: a second `wave run` on it exits 2 naming the
+result is read from it: a call replays the first entry not yet replayed whose words equal it exactly, never looking past a `wave merge`, since a wave's
+executors end in any order), a worker the state holds is polled, not started again. One live run per branch: a second `wave run` on it exits 2 naming the
 run and `--resume`, and a lock on the branch (`lock_branch`, held until the process ends) closes the gap before the first record is written. A settled
 worker that cannot be released after RELEASE_TRIES keeps its slot: the run ends failed and starts nobody beside it. Whatever the ending, the run removes
 every worktree it made that holds no unmerged or uncommitted work and whose worker was released (execute/cleanup.py, which never forces) and names the
@@ -331,20 +332,16 @@ class Run:
         return r.returncode, result
 
     def replayed(self, i, words):
-        """The index of the journal entry that replays `words` when `i` is the first not replayed: `i` itself, or, for a `wave report`, the first entry not yet
-        replayed of the same call (unit and line) before the wave's `wave merge`, since a wave's parallel executors report in the order they end and the replay
-        walks them in plan order (DTC-190). The entries passed over (another task's reports, the `wave fix` of its retry) stay to be replayed in their turn.
-        None: the run no longer makes what the journal holds."""
+        """The index of the journal entry that replays `words` when `i` is the first not replayed: the first entry from `i` on, not yet replayed, whose words
+        equal them exactly; the scan never passes a `wave merge` (one that is not the match ends it). A wave's parallel executors report, and spend their retries,
+        in the order they end, and the replay walks them in plan order (DTC-190); the entries passed over stay to be replayed in their turn. None: the run no
+        longer makes what the journal holds."""
         journal = self.st["steps"]
-        if journal[i]["words"] == words:
-            return i
-        if words[:2] != ["wave", "report"]:
-            return None
-        for j in range(i + 1, len(journal)):
-            if journal[j]["words"][:2] == ["wave", "merge"]:
-                break
+        for j in range(i, len(journal)):
             if j not in self.taken and journal[j]["words"] == words:
                 return j
+            if journal[j]["words"][:2] == ["wave", "merge"]:
+                return None
         return None
 
     def call(self, words, echo):
