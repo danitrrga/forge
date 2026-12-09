@@ -884,6 +884,27 @@ def a_shared(w):
     code, out = w.forge("new", d4)
     if code != 0 or "shared" in (read_json(w.path("config", "projects", "plainreg.claude.json")) or {}):
         bad.append("a checkout without the shared file: exit %d or a shared field written: %s" % (code, tail(out, 3)))
+    # r2-F1: a shared project whose checkout is not on this machine reads like a plain one ("not on this machine"), not as unreadable.
+    # Seen failing first: sync exit 1 with "the shared file .claude/forge-project.json cannot be read ... ABORTED", and lib.projects() skipped team
+    away = d + "-away"
+    os.rename(d, away)
+    code, out = w.forge("sync")
+    projs, skipped = read_projects(w)
+    if code != 0 or "ABORTED" in out or "cannot be read" in out or "team" not in projs or skipped:
+        bad.append("shared project whose folder is away: sync exit %d, want 0; projects has team %s, skipped %s: %s" % (code, "team" in projs, skipped, tail(out, 4)))
+    if "not on this machine" not in out:
+        bad.append("shared project whose folder is away: want 'not on this machine' for it as for a plain one: %s" % tail(out, 6))
+    os.rename(away, d)
+    # r2-F2: a shared skills_keep without the member's common skill (SHARED_DOC lists toy-common, which hid this) must converge: the shared
+    # file owns the list, so sync_skill_keep reports no change on the second run and --check passes.
+    # Seen failing first: `~ team.claude.json skills +['toy-common']` on both runs, --check exit 1
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, skills_keep=["other"]), fh)
+    script = os.path.join(w.root, "scripts", "sync", "sync_skill_keep.py")
+    for flag in ("--apply", "--apply", "--check"):
+        r = subprocess.run([sys.executable, script, flag], cwd=w.cwd, env=w.env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        if "team.claude.json" in r.stdout and "skills +" in r.stdout or (flag == "--check" and r.returncode != 0):
+            bad.append("shared skills_keep without the common skill, sync_skill_keep %s does not converge (exit %d): %s" % (flag, r.returncode, tail(r.stdout, 4)))
     return bad
 
 

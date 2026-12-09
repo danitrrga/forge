@@ -519,8 +519,10 @@ def shared_fields(prof):
 
 def with_shared(prof):
     """(`prof` with the fields of its shared file added, None), or (`prof`, why not) when the shared file is refused (shared_fields).
-    A project without `shared` comes back as it is. `prof` must have passed project_error: `shared` is then a string."""
-    if "shared" not in prof:
+    A project without `shared` comes back as it is, and so does one whose checkout is not on this machine (the file is not
+    there to read: the callers' "not on this machine" path answers, as for a plain project). `prof` must have passed project_error:
+    `shared` is then a string."""
+    if "shared" not in prof or not os.path.isdir(expand(prof.get("project_path") or "")):
         return prof, None
     fields, why = shared_fields(prof)
     return (prof, why) if why else ({**prof, **fields}, None)
