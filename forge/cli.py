@@ -445,7 +445,7 @@ def _expanded_agents_bytes(agents_path, root=None):
 
 def agents_md_row(only=None):
     """The `agents md` row (C2: nothing silently disables AGENTS.md):
-    - Shadow check: FAILs on any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in a managed
+    - Shadow check: WARNs (the summary is a WARN too) on any CLAUDE.md, CLAUDE.local.md, or .claude/CLAUDE.md in a managed
       project or any ancestor up to the filesystem/drive root (docs/harness-facts.md).
     - User-scope ~/.claude/CLAUDE.md: WARNs (unproven live whether it drops project AGENTS.md).
     - Stub check: FAILs if AGENTS.md is a symlink or stub pointing to CLAUDE.md.
@@ -467,7 +467,7 @@ def agents_md_row(only=None):
             continue
         checked += 1
         for shadow in _shadow_files(pp):
-            fails.append("%s: %s shadows AGENTS.md in Claude Code -- run `forge sync --migrate --apply %s` or remove/rename %s"
+            warns.append("%s: %s shadows AGENTS.md in Claude Code -- run `forge sync --migrate --apply %s` or remove/rename %s"
                          % (name, lib.short(shadow), name, lib.short(shadow)))
         ag = os.path.join(pp, "AGENTS.md")
         if os.path.lexists(ag):
@@ -491,9 +491,9 @@ def agents_md_row(only=None):
     if fails:
         return [lib.Result("FAIL", "agents md", f) for f in fails] + [lib.Result("WARN", "agents md", w) for w in warns]
     note = "; missing directory: %s" % ", ".join(unread) if unread else ""
-    summary = "checked %d project(s) (%d AGENTS.md file(s)), no shadow, stub or oversize file%s" % (checked, agents_count, note)
+    summary = "checked %d project(s) (%d AGENTS.md file(s)), no stub or oversize file%s" % (checked, agents_count, note)
     if warns:
-        return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("WARN" if unread else "PASS", "agents md", summary)]
+        return [lib.Result("WARN", "agents md", w) for w in warns] + [lib.Result("WARN", "agents md", summary)]
     if unread:
         return lib.Result("WARN", "agents md", summary)
     return lib.Result("PASS", "agents md", summary)
