@@ -210,7 +210,7 @@ for q in ("v1 01", "v1 1", "v1 --phase 1"):
     s.eq("--phase %r: the phase is not the session's, which is bound to none" % q, js_.get("bound", {}).get("reentry"), True)
 # The skill passes the owner's words unquoted, so the words after --phase are one query, repeated --phase included.
 # Seen red before the code: FAIL: --phase words ['v1', '1'] name the phase: got exit 2, `fwx discuss: unknown argument '1'`
-for words in (["v1", "1"], ["v1", "--phase", "1"]):
+for words in (["v1", "1"], ["v1", "--phase", "1"], ["--phase", "v1", "--phase", "1"]):
     r = helpers.fwx(repo, "discuss", "--json", "--phase", *words, env={"CLAUDE_CODE_SESSION_ID": "other"})
     s.eq("--phase words %r name the phase" % words, (r.returncode, json.loads(r.stdout or "{}").get("bound", {}).get("phase_dir")), (0, phase))
 r = helpers.fwx(repo, "discuss", "--json", "--phase", phase)

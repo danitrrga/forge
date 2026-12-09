@@ -332,7 +332,7 @@ def find_phase(query, cwd=None, session=None):
         raise StateError("%r is not a phase: a slug is not a phase number. Use %s" % (" ".join(query), FIND_FORMS))
     if milestone is None:  # one form: the milestone is always typed, even with a single milestone
         current = current_milestone(scope)
-        raise StateError("name the milestone too, as in `%s --phase %s`" % (current, words[0]) if current
+        raise StateError("name the milestone too, as in `%s --phase %s`; open: %s" % (current, words[0], _open_list(scope, current)) if current
                          else "no phase %s: %s has no milestone" % (words[0], scope))
     if milestone not in milestones(scope):
         raise StateError("no milestone %s in %s (it has %s)" % (milestone, scope, ", ".join(milestones(scope)) or "none"))
@@ -572,7 +572,7 @@ def _check_phase_dir(phase_dir, what):
 
 
 def new_milestone(scope, name=None):
-    """Make `<scope>/milestones/vN/` with its milestone.md and return it. `name` is `vN`, default the next number after
+    """Make `<scope>/milestones/vN/` with its milestone.md and return it. `name` is `vN` or `vN.M`, default the next whole number after
     the highest (v1 in an empty scope); one that exists is refused. `scope` is `.fwx` or `.fwx/subprojects/<name>`."""
     scope = _check_scope(scope)
     if name is not None and not _MILESTONE.match(name):

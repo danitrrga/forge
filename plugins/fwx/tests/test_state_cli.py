@@ -602,6 +602,9 @@ for q, shown in ((["3"], "v2 --phase 3"), (["13.2"], "v2 --phase 13.2")):
     r = find(*q)
     clean("phase find %s (no milestone) is refused" % q[0], r, 1)
     s.ok("phase find %s: the refusal shows `%s`" % (q[0], shown), "`%s`" % shown in r.stderr, r.stderr)
+    # the skills ask the numbered question from the open phases the refusal lists (review o-3).
+    # Seen red: FAIL: phase find 3: the refusal lists the open phases
+    s.ok("phase find %s: the refusal lists the open phases" % q[0], "v2/03-alpha [discuss]" in r.stderr and "v2/05-done" not in r.stderr, r.stderr)
 clean("phase find V1 8 (an upper-case V)", find("V1", "8"), 0, v1_gamma)
 dm = os.path.realpath(helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"}))
 for name in ("v1.9", "v1.10", "v1.102", "v1"):

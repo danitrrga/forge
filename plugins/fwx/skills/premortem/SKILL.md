@@ -1,7 +1,7 @@
 ---
 name: premortem
 description: "Closes the discussion and runs the checks before any code: freeze, pre-mortem, plan and post-mortem in turn, then a hard stop for the owner. Use only when the owner types /fwx:premortem."
-argument-hint: "[v1 --phase 8.1]"
+argument-hint: "[v1 --phase 8.1] [model: <name>]"
 disable-model-invocation: true
 ---
 <!-- referent: pstack plugins/pstack/skills/thermos/SKILL.md @36885ea (one agent per step, waited for) and plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) -->
