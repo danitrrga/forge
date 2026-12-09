@@ -725,6 +725,184 @@ def case_resume(root, S):
     S.ok("resume: every dispatch is released", all(d["released"] for d in w.dispatches().values()))
 
 
+def journal_units(w, verb="report"):
+    """The units of the `wave <verb>` steps in the journal of the world's run, in the order they were made (none while state.json is being replaced: Windows refuses the read)."""
+    try:
+        steps = w.state(w.runs()[0])["steps"] if w.runs() else []
+    except (OSError, ValueError):
+        return []
+    return [x["words"][x["words"].index("--unit") + 1] for x in steps if x["words"][:2] == ["wave", verb] and "--unit" in x["words"]]
+
+
+def case_resume_order(root, S):
+    """A wave whose two tasks reported in the reverse of plan order (T2 before T1) is resumed, once cut during the review (DTC-190): the replay walks the
+    tasks in plan order, so the journal's reports are matched by their unit, not by their position.
+    Seen red on the code before the fix: FAIL: resume order: the resumed run goes on to done: got '... run 01-alpha-<sha>-1 failed: the journal of run
+      01-alpha-<sha>-1 has `wave report` at step 0 and the run now makes `wave report`: it cannot be resumed' ''"""
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], behave={"units": {"T1": "later", "T2": "later", "r1": "later"}})
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
+    S.ok("resume order: both tasks were started", bool(wait_for(lambda: len(units(w)) == 2 or p.poll() is not None)) and p.poll() is None, "units %r" % units(w))
+    helpers.write(w.dir, "go-T2", "")
+    wait_for(lambda: journal_units(w) == ["T2"] or p.poll() is not None)
+    helpers.write(w.dir, "go-T1", "")
+    wait_for(lambda: "r1" in units(w) or p.poll() is not None)
+    S.eq("resume order: the first run's reports came T2 then T1, and it was cut during the review", (journal_units(w), units(w), p.poll()), (["T2", "T1"], ["T1", "T2", "r1"], None))
+    kill_group(p)
+    run = w.runs()[0] if w.runs() else ""
+    helpers.write(w.dir, "go-r1", "")
+    r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
+    m = line_of(r)
+    S.ok("resume order: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("resume order: no worker the state already held is started again", units(w), ["T1", "T2", "r1"])
+    S.eq("resume order: each report is in the journal once, in the order the first run made them", journal_units(w), ["T2", "T1"])
+
+
+def case_report_kept(root, S):
+    """A run's reports outlive its worktrees (DTC-190): each worker's report.json is copied into the run's folder (`runs/<R>/reports/<unit>/report.json`)
+    when the worker is released, before the cleanup removes its worktree, so a run cut during the review keeps the reviewers' evidence. Here the
+    executor settles (its report is kept as it settles) and the reviewer runs past its limit (kept as it is stopped); the run ends failed.
+    Seen red on the code before the fix: FAIL: report kept: r1's report.json is in the run's folder, as the reviewer wrote it: got None, want {...}"""
+    finding = {"id": "f1", "severity": "blocker", "where": "src/a.py:1", "what": "kept"}
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "later", "findings": [finding]}}})
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("report kept: the run ends failed, the reviewer past its limit", bool(m) and m.group(2) == "failed" and "r1 ran past its limit" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    if not m:
+        return
+    run = m.group(1)
+    wts = {x["unit"]: x["worktree"] for x in w.starts()}
+    S.ok("report kept: the cleanup removed the reviewer's worktree", bool(wts.get("r1")) and not os.path.exists(wts["r1"]), "worktrees %r" % wts)
+
+    def kept(unit):
+        try:
+            with open(os.path.join(w.common, "fwx", "runs", run, "reports", unit, "report.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+    got = kept("r1")
+    S.eq("report kept: r1's report.json is in the run's folder, as the reviewer wrote it", got and got.get("findings"), [finding])
+    S.eq("report kept: T1's report.json is in the run's folder", (kept("T1") or {}).get("status"), "done")
+    S.eq("report kept: the state names where each was kept", sorted(os.path.relpath(x["report"], os.path.join(w.common, "fwx", "runs", run)).replace(os.sep, "/")
+                                                                 for x in w.state(run)["workers"].values() if x.get("report")),
+         ["reports/T1/report.json", "reports/r1/report.json"])
+
+
+def case_resume_retry(root, S):
+    """A wave whose second task in plan order reported first with a retry (its `wave fix` lies between the reports in the journal) is resumed (DTC-190 review):
+    the replay finds T1's report past T2's `wave fix`, and T2's `wave fix` is still replayed in its turn, not made again.
+    Seen red on the code before the fix: FAIL: resume retry: the resumed run goes on to done: got '... failed: the journal of run ... has `wave report` at step 0
+      and the run now makes `wave report`: it cannot be resumed'"""
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])],
+              behave={"units": {"T1": "later", "T2": ["failed-report", "ok"], "r1": "later"}})
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
+    wait_for(lambda: journal_units(w) == ["T2", "T2"] or p.poll() is not None)
+    helpers.write(w.dir, "go-T1", "")
+    wait_for(lambda: "r1" in units(w) or p.poll() is not None)
+    S.eq("resume retry: the first run's reports came T2 (retry), T2, then T1, and it was cut during the review", (journal_units(w), units(w), p.poll()),
+         (["T2", "T2", "T1"], ["T1", "T2", "T2", "r1"], None))
+    kill_group(p)
+    run = w.runs()[0] if w.runs() else ""
+    fixes = [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"]) if run else None
+    helpers.write(w.dir, "go-r1", "")
+    r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
+    m = line_of(r)
+    S.ok("resume retry: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("resume retry: no worker the state already held is started again", units(w), ["T1", "T2", "T2", "r1"])
+    S.eq("resume retry: the journal's reports and its one `wave fix` are each there once", (journal_units(w), fixes,
+         [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"])), (["T2", "T2", "T1"], 1, 1))
+
+
+def case_resume_retry_mirror(root, S):
+    """The mirror of case_resume_retry (DTC-190, second review): the task replayed out of order is the one that retried. T2 reports first, then T1 reports a retry
+    (its reply held back by the fake's `reply_delay`), its `wave fix`, its second attempt. On resume T1's report and its `wave fix` are both found past T2's report.
+    Seen red on the code before the one rule: FAIL: resume retry mirror: the resumed run goes on to done: got '... failed: the journal of run ... has `wave report`
+      at step 0 and the run now makes `wave fix`: it cannot be resumed'"""
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])],
+              behave={"units": {"T1": [{"mode": "failed-report", "reply_delay": 1.0 * T}, "ok"], "T2": "ok", "r1": "later"}})
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T), FWX_RUN_IDLE_S=str(4 * T))
+    wait_for(lambda: "r1" in units(w) or p.poll() is not None)
+    S.eq("resume retry mirror: the first run's reports came T2, T1 (retry), T1, and it was cut during the review", (journal_units(w), units(w), p.poll()),
+         (["T2", "T1", "T1"], ["T1", "T2", "T1", "r1"], None))
+    kill_group(p)
+    run = w.runs()[0] if w.runs() else ""
+    helpers.write(w.dir, "go-r1", "")
+    r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
+    m = line_of(r)
+    S.ok("resume retry mirror: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("resume retry mirror: no worker the state already held is started again", units(w), ["T1", "T2", "T1", "r1"])
+    S.eq("resume retry mirror: the journal's reports and its one `wave fix` are each there once",
+         (journal_units(w), [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"]) if run else None), (["T2", "T1", "T1"], 1))
+
+
+def case_replay_merge_fence(root, S):
+    """The replay never looks past a `wave merge` (DTC-190, second review): with the journal [report T1, merge, report T2, merge], a run that now makes T2's report
+    where the journal holds the first merge cannot be resumed, though an identical report lies past that merge; the same journal replayed in its own order passes.
+    Seen red on the code before the one rule: FAIL: merge fence: a report asked at a merge entry cannot be resumed: got 'replayed entry 2', want 'cannot be resumed'"""
+    from fwx.execute import run as run_mod
+
+    def words(*w):
+        return ["wave"] + list(w)
+    journal = [{"words": words("report", "--unit", "T1"), "rc": 0, "result": {"n": 0}}, {"words": words("merge", "--branches", "a"), "rc": 0, "result": {"n": 1}},
+               {"words": words("report", "--unit", "T2"), "rc": 0, "result": {"n": 2}}, {"words": words("merge", "--branches", "b"), "rc": 0, "result": {"n": 3}}]
+
+    def replay(calls):
+        r = run_mod.Run.__new__(run_mod.Run)
+        r.run, r.seq, r.taken, r.st = "R-1", 0, set(), {"steps": [dict(x) for x in journal]}
+        got = []
+        try:
+            for c in calls:
+                got.append("replayed entry %d" % r.step(*c)[1]["n"])
+        except run_mod.Stop as e:
+            got.append("cannot be resumed" if "cannot be resumed" in e.reason else e.reason)
+        return got
+
+    S.eq("merge fence: a report asked at a merge entry cannot be resumed", replay([journal[0]["words"], journal[2]["words"]])[-1], "cannot be resumed")
+    S.eq("merge fence: the journal replayed in its own order passes", replay([x["words"] for x in journal]), ["replayed entry %d" % k for k in range(4)])
+
+
+def case_report_contained(root, S):
+    """`keep_report` copies only a report.json whose real path stays in the worker's worktree (report.read_report_json's rule) and of at most REPORT_MAX bytes
+    (DTC-190 review): a `.fwx-agent/<run>` that is a link (a symlink, or an NTFS junction on Windows) to a folder outside is not followed, a larger report is
+    not copied and is named in `report_errors`; a plain report is copied.
+    Seen red on the code before the fix: FAIL: contained: a report behind a linked .fwx-agent/<run> is not copied: got True, want False"""
+    import types
+    from fwx.execute import run as run_mod
+    run = "01-alpha-0000000-1"
+    base = helpers.mkdtemp("fwx-keep-")
+
+    def keep(wt, unit):
+        ns = types.SimpleNamespace(run=run, folder=os.path.join(base, "runfolder-%s" % unit), st={})
+        rec = {"worktree": wt, "unit": unit}
+        run_mod.Run.keep_report(ns, rec)
+        return ns, rec, os.path.join(ns.folder, "reports", unit, "report.json")
+
+    wt = os.path.join(base, "wt", "%s-T1" % run)
+    helpers.write(os.path.join(wt, ".fwx-agent", run, "T1"), "report.json", json.dumps({"status": "done"}))
+    ns, rec, dest = keep(wt, "T1")
+    S.ok("contained: a plain report is copied and named", os.path.isfile(dest) and rec.get("report") == dest and not ns.st.get("report_errors"), "rec %r st %r" % (rec, ns.st))
+
+    big = os.path.join(base, "wt", "%s-T2" % run)
+    helpers.write(os.path.join(big, ".fwx-agent", run, "T2"), "report.json", "{\"x\": \"" + "a" * (run_mod.REPORT_MAX + 1) + "\"}")
+    ns, rec, dest = keep(big, "T2")
+    S.ok("contained: a report over REPORT_MAX is not copied and is named in report_errors", not os.path.exists(dest) and "report" not in rec
+         and any("T2" in e and "bytes" in e for e in ns.st.get("report_errors") or []), "rec %r st %r" % (rec, ns.st))
+
+    outside = os.path.join(base, "outside")
+    helpers.write(os.path.join(outside, "T3"), "report.json", json.dumps({"status": "secret"}))
+    lwt = os.path.join(base, "wt", "%s-T3" % run)
+    os.makedirs(os.path.join(lwt, ".fwx-agent"))
+    link = os.path.join(lwt, ".fwx-agent", run)
+    if helpers.can_symlink():
+        os.symlink(outside, link, target_is_directory=True)
+    elif sysutil.WINDOWS:
+        subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], capture_output=True)
+    if not os.path.isdir(link):
+        helpers.not_run_case("contained: a report behind a linked .fwx-agent/<run>", helpers.NO_LINK)
+        return
+    ns, rec, dest = keep(lwt, "T3")
+    S.eq("contained: a report behind a linked .fwx-agent/<run> is not copied", os.path.exists(dest), False)
+
+
 def case_lock(root, S):
     """Two `wave run` on one branch cannot both pass the check for a live run before either is recorded (CodeRabbit 4696262872): a branch lock held
     for the whole command. Seen red on the code before the fix: FAIL: a branch whose lock is held: the run exits 2 and starts nobody -> got (0, ['T1', 'r1'])."""
@@ -1460,13 +1638,15 @@ def case_stall_notice(root, S):
 
 
 CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
-         case_one_run, case_list_order, case_resume, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
+         case_one_run, case_list_order, case_resume, case_resume_order, case_resume_retry, case_resume_retry_mirror, case_replay_merge_fence, case_report_kept, case_report_contained, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_stall_notice,
          case_nested, case_nested_resume, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
 
 if __name__ == "__main__":
     try:
-        for case in CASES:
+        picked = [c for c in CASES if not sys.argv[1:] or c.__name__ in sys.argv[1:]]  # `test_wave_run.py case_x ...` runs only those cases
+        s.ok("the cases named exist -> %d of %r" % (len(picked), sys.argv[1:]), len(picked) == (len(sys.argv[1:]) or len(CASES)))
+        for case in picked:
             case(ROOT, s)
     finally:
         with WORLDS_LOCK:
