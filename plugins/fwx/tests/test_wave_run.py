@@ -725,6 +725,35 @@ def case_resume(root, S):
     S.ok("resume: every dispatch is released", all(d["released"] for d in w.dispatches().values()))
 
 
+def journal_units(w, verb="report"):
+    """The units of the `wave <verb>` steps in the journal of the world's run, in the order they were made."""
+    steps = w.state(w.runs()[0])["steps"] if w.runs() else []
+    return [x["words"][x["words"].index("--unit") + 1] for x in steps if x["words"][:2] == ["wave", verb] and "--unit" in x["words"]]
+
+
+def case_resume_order(root, S):
+    """A wave whose two tasks reported in the reverse of plan order (T2 before T1) is resumed, once cut during the review (DTC-190): the replay walks the
+    tasks in plan order, so the journal's reports are matched by their unit, not by their position.
+    Seen red on the code before the fix: FAIL: resume order: the resumed run goes on to done: got '... run 01-alpha-<sha>-1 failed: the journal of run
+      01-alpha-<sha>-1 has `wave report` at step 0 and the run now makes `wave report`: it cannot be resumed' ''"""
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], behave={"units": {"T1": "later", "T2": "later", "r1": "later"}})
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
+    S.ok("resume order: both tasks were started", bool(wait_for(lambda: len(units(w)) == 2 or p.poll() is not None)) and p.poll() is None, "units %r" % units(w))
+    helpers.write(w.dir, "go-T2", "")
+    wait_for(lambda: journal_units(w) == ["T2"] or p.poll() is not None)
+    helpers.write(w.dir, "go-T1", "")
+    wait_for(lambda: "r1" in units(w) or p.poll() is not None)
+    S.eq("resume order: the first run's reports came T2 then T1, and it was cut during the review", (journal_units(w), units(w), p.poll()), (["T2", "T1"], ["T1", "T2", "r1"], None))
+    kill_group(p)
+    run = w.runs()[0] if w.runs() else ""
+    helpers.write(w.dir, "go-r1", "")
+    r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
+    m = line_of(r)
+    S.ok("resume order: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("resume order: no worker the state already held is started again", units(w), ["T1", "T2", "r1"])
+    S.eq("resume order: each report is in the journal once, in the order the first run made them", journal_units(w), ["T2", "T1"])
+
+
 def case_lock(root, S):
     """Two `wave run` on one branch cannot both pass the check for a live run before either is recorded (CodeRabbit 4696262872): a branch lock held
     for the whole command. Seen red on the code before the fix: FAIL: a branch whose lock is held: the run exits 2 and starts nobody -> got (0, ['T1', 'r1'])."""
@@ -1460,13 +1489,15 @@ def case_stall_notice(root, S):
 
 
 CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
-         case_one_run, case_list_order, case_resume, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
+         case_one_run, case_list_order, case_resume, case_resume_order, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_stall_notice,
          case_nested, case_nested_resume, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
 
 if __name__ == "__main__":
     try:
-        for case in CASES:
+        picked = [c for c in CASES if not sys.argv[1:] or c.__name__ in sys.argv[1:]]  # `test_wave_run.py case_x ...` runs only those cases
+        s.ok("the cases named exist -> %d of %r" % (len(picked), sys.argv[1:]), len(picked) == (len(sys.argv[1:]) or len(CASES)))
+        for case in picked:
             case(ROOT, s)
     finally:
         with WORLDS_LOCK:

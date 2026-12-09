@@ -36,7 +36,7 @@ A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") i
 
 State is `<fwx folder>/runs/<run>/state.json`: the Orca run and the terminal made for it (the sender of `run-create`, closed after the workers when the run ends), the pid, the workers, the worktrees the run made, the journal of the `fwx wave`
 calls it made (in order, with their results) and the result. `--resume R` runs the same path again: a call the journal holds is not made again (its
-result is read from it), a worker the state holds is polled, not started again. One live run per branch: a second `wave run` on it exits 2 naming the
+result is read from it; a wave's `wave report` calls are matched by their unit, since its executors end in any order), a worker the state holds is polled, not started again. One live run per branch: a second `wave run` on it exits 2 naming the
 run and `--resume`, and a lock on the branch (`lock_branch`, held until the process ends) closes the gap before the first record is written. A settled
 worker that cannot be released after RELEASE_TRIES keeps its slot: the run ends failed and starts nobody beside it. Whatever the ending, the run removes
 every worktree it made that holds no unmerged or uncommitted work and whose worker was released (execute/cleanup.py, which never forces) and names the
@@ -252,6 +252,7 @@ class Run:
         self.cap = args["cap"]
         self.head = args["base"]
         self.seq, self.counts = 0, {}
+        self.taken = set()  # journal entries past `seq` already replayed (a wave's reports, matched by unit)
         self.owed = []  # blockers the review left as `consider`: no fix can close them, the record cannot pass without the owner
         self.council_owed = False  # the parcel of the pass in hand is high or critical
         self.poll_s, self.idle_s = env_seconds("FWX_RUN_POLL_S", 5.0), env_seconds("FWX_RUN_IDLE_S", 60.0)
@@ -284,13 +285,22 @@ class Run:
     def step(self, *words, no_json=False, echo=None):
         """(exit code, the JSON the call printed). A call the journal already holds (a resumed run) is not made again. `echo` is a prefix: each stderr
         line of the call is shown as a progress line behind it while the call runs (the gate's CI wait is minutes long)."""
-        i, journal = self.seq, self.st["steps"]
-        self.seq += 1
+        journal = self.st["steps"]
+        while self.seq in self.taken:  # entries already replayed out of order are passed over
+            self.taken.discard(self.seq)
+            self.seq += 1
+        i = self.seq
         if i < len(journal):
-            if journal[i]["words"] != list(words):
+            j = self.replayed(i, list(words))
+            if j is None:
                 raise Stop("failed", "the journal of run %s has `%s` at step %d and the run now makes `%s`: it cannot be resumed" % (
                     self.run, " ".join(journal[i]["words"][:2]), i, " ".join(words[:2])))
-            return journal[i]["rc"], journal[i]["result"]
+            if j == i:
+                self.seq += 1
+            else:
+                self.taken.add(j)
+            return journal[j]["rc"], journal[j]["result"]
+        self.seq += 1
         r = self.call(words, echo)
         result = None
         for row in reversed(r.stdout.strip().splitlines()):
@@ -308,6 +318,22 @@ class Run:
         journal.append({"words": list(words), "rc": r.returncode, "result": result})
         self.save()
         return r.returncode, result
+
+    def replayed(self, i, words):
+        """The index of the journal entry that replays `words` when `i` is the first not replayed: `i` itself, or, for a `wave report`, the entry of the same
+        call in the block of reports that starts at `i`, since a wave's parallel executors report in the order they end and the replay walks them in plan
+        order (DTC-190). None: the run no longer makes what the journal holds."""
+        journal = self.st["steps"]
+        if journal[i]["words"] == words:
+            return i
+        if words[:2] != ["wave", "report"]:
+            return None
+        j = i
+        while j < len(journal) and journal[j]["words"][:2] == ["wave", "report"]:
+            if j not in self.taken and journal[j]["words"] == words:
+                return j
+            j += 1
+        return None
 
     def call(self, words, echo):
         argv = [sys.executable, FWX] + list(words)
