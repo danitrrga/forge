@@ -8,6 +8,9 @@ Invocation table, seen red before catch-up carried the flag:
   FAIL: catch-up: model-invocable, the table says owner-only
 Table entry without a skill, seen red before the heal skill existed:
   FAIL: heal: in the invocation table, has a skill folder: no skills/heal/SKILL.md
+Wayfinder, model-invocable, seen red with the table row and no skill folder:
+  FAIL: wayfinder: in the invocation table, has a skill folder: no skills/wayfinder/SKILL.md
+(and with the skill added and no row: `wayfinder: not in the invocation table`; with upstream's flag kept: `wayfinder: owner-only, the table says model-invocable`)
 Negative controls, in this file: a 201-character description in a fixture fails, a 200-character one passes, an empty
 skills folder fails with `0 skills read`, a missing description fails.
 """
@@ -30,6 +33,7 @@ OWNER_ONLY = {
     "factory-issue": True,
     "premortem": True,
     "gather-context": False,
+    "wayfinder": False,
 }
 
 
