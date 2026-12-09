@@ -8,10 +8,10 @@ Usage:
 Flags are structured by check leg so later parts can add `--probe` / `--harness` beside `--fwx`.
 
 `--fwx` runs two live `fwx wave run` passes against a throwaway git repo under the temp directory:
-  1. Pass case (`01-toy`): one small feature task executed and reviewed by Orca workers (`antigravity`, never Claude),
+  1. Pass case (`01-toy`): one small feature task executed and reviewed by Orca workers (`--agent`, default `antigravity`),
      verifying exit 0, `done` state, landed edit + passing check, LF-only `audit.tsv` with its header intact, and full
      teardown (no live run/worker process, unlocked branch/gate locks, no run worktrees left, all pre-existing foreign
-     `agy` / Orca PIDs still alive).
+     `agy` / `claude` / Orca PIDs still alive: the user's own sessions).
   2. Failing-check control (`02-fail`): runs `fwx wave run --from gate` with a check guaranteed to fail
      (`python -c "import sys; sys.exit(1)"`), verifying non-zero exit and `failed` state (if it ends `done`, the check
      is void and this script fails) plus clean lock/process teardown.
@@ -51,7 +51,7 @@ STRIP_ORCA_ENV = (
 )
 DEFAULT_AGENT = "antigravity"
 DEFAULT_MODEL = "gemini-4-neon-low"
-FOREIGN_NAMES = ("agy", "orca-sidecar")
+FOREIGN_NAMES = ("agy", "claude", "orca-sidecar")
 AUDIT_HEADER = "\t".join(fwx_state.AUDIT_COLUMNS) + "\n"
 
 
@@ -388,7 +388,7 @@ def _check_teardown(repo, wt, branch, run_id, label, failures):
 def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
     failures = []
     foreign_before = _foreign_pids()
-    print("Foreign agy/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
+    print("Foreign agy/claude/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
     top = os.path.realpath(tempfile.mkdtemp(prefix="fwx-live-"))
     repo_id = None
     repo = None
@@ -450,10 +450,10 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
 
         # 3. Foreign agy / Orca PIDs still alive
         dead_foreign = [pid for pid in foreign_before if not sysutil.pid_alive(pid)]
-        print("Foreign agy/Orca PIDs alive after: %d/%d (dead=%s)" % (
+        print("Foreign agy/claude/Orca PIDs alive after: %d/%d (dead=%s)" % (
             len(foreign_before) - len(dead_foreign), len(foreign_before), dead_foreign), flush=True)
         if dead_foreign:
-            failures.append("foreign agy/Orca PID(s) died during run: %r" % dead_foreign)
+            failures.append("foreign agy/claude/Orca PID(s) died during run: %r" % dead_foreign)
     finally:
         if repo_id or repo:
             sel = ("id:" + repo_id) if repo_id else ("path:" + repo)
@@ -621,7 +621,7 @@ def run_harness_agy(keep=False):
                            env=_agy_env(toy_home))
     agy_version = (ver_r.stdout or ver_r.stderr).strip() or "unknown"
     print("Antigravity CLI (`agy`) version: %s" % agy_version, flush=True)
-    print("Foreign agy/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
+    print("Foreign agy/claude/Orca PIDs before (%d): %s" % (len(foreign_before), foreign_before), flush=True)
 
     toy_forge = os.path.join(top, "forge")
     toy_repo = os.path.join(top, "toy-repo")
@@ -856,10 +856,10 @@ def run_harness_agy(keep=False):
 
         # Verify foreign agy/Orca PIDs untouched
         dead_foreign = [pid for pid in foreign_before if not sysutil.pid_alive(pid)]
-        print("Foreign agy/Orca PIDs alive after: %d/%d (dead=%s)" % (
+        print("Foreign agy/claude/Orca PIDs alive after: %d/%d (dead=%s)" % (
             len(foreign_before) - len(dead_foreign), len(foreign_before), dead_foreign), flush=True)
         if dead_foreign:
-            failures.append("foreign agy/Orca PID(s) died during run: %r" % dead_foreign)
+            failures.append("foreign agy/claude/Orca PID(s) died during run: %r" % dead_foreign)
     finally:
         lib.HOME, lib.ROOT, lib.STATE, lib.LOCK, lib.PROJECTS, lib.SETTINGS, lib.may_write = saved
         lib.settings.cache_clear()
