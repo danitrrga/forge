@@ -159,6 +159,46 @@ def load_state(top, run):
     return data if isinstance(data, dict) else None
 
 
+def copy_report(run, folder, worktree, unit, overwrite=True):
+    """Copy the report.json of the worker in `worktree` into the run's `folder`, `reports/<unit>[-<attempt>]/report.json` (named as the worktree is): `(path, None)`
+    when copied, `(None, None)` when there is none to copy (or, with `overwrite` False, a copy is already there), `(None, why)` when it was not copied. Only a report
+    the run would read is copied: its real path inside the worktree with no link or junction on the way (report.read_report_json), JSON, at most REPORT_MAX
+    bytes. Never raises. One rule for `Run.keep_report` (a worker released) and `fwx wave cleanup` (a run that never got to release them)."""
+    src = os.path.join(worktree, AGENT_DIR, run, unit, "report.json")
+    name = os.path.basename(worktree)[len(run) + 1:] or unit
+    dest = os.path.join(folder, "reports", name, "report.json")
+    try:
+        if not os.path.isfile(src) or (not overwrite and os.path.exists(dest)):
+            return None, None
+        size = os.path.getsize(src)
+        if size > REPORT_MAX:
+            return None, "%s: %d bytes, over %d: not copied" % (src, size, REPORT_MAX)
+        data = report.read_report_json(src, worktree)
+        if data is None:
+            return None, "%s: outside its worktree, behind a link, or not JSON: not copied" % src
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=1)
+            f.write("\n")
+        sysutil.replace(dest + ".tmp", dest)
+        return dest, None
+    except OSError as e:
+        return None, "%s: %s" % (src, e)
+
+
+def keep_reports(top, run, paths):
+    """Before `fwx wave cleanup` removes worktrees: copy the report.json of each worker worktree in `paths` that the run's state names, never over a copy
+    already in the run's folder (DTC-190: a coordinator killed outright released nobody). The list of what was not copied, with why."""
+    units = {os.path.realpath(w["path"]): w["unit"] for w in (load_state(top, run) or {}).get("worktrees") or []
+             if isinstance(w, dict) and w.get("path") and w.get("unit")}
+    errors = []
+    for path in paths:
+        unit = units.get(os.path.realpath(path))
+        if unit:
+            errors.extend(e for e in [copy_report(run, os.path.join(runs_folder(top), run), path, unit, overwrite=False)[1]] if e)
+    return errors
+
+
 def all_states(top):
     folder = runs_folder(top)
     found = []
@@ -563,28 +603,11 @@ class Run:
         the cleanup removes the worktree, and a failed or cut run must keep its reviewers' evidence (DTC-190). Only a report the run would read is copied: its real
         path inside the worktree with no link or junction on the way (report.read_report_json), JSON, and at most REPORT_MAX bytes. Never raises; a report not copied
         is in `report_errors`."""
-        src = os.path.join(rec["worktree"], AGENT_DIR, self.run, rec["unit"], "report.json")
-        name = os.path.basename(rec["worktree"])[len(self.run) + 1:] or rec["unit"]
-        dest = os.path.join(self.folder, "reports", name, "report.json")
-        try:
-            if not os.path.isfile(src):
-                return
-            size = os.path.getsize(src)
-            if size > REPORT_MAX:
-                self.st.setdefault("report_errors", []).append("%s: %d bytes, over %d: not copied" % (src, size, REPORT_MAX))
-                return
-            data = report.read_report_json(src, rec["worktree"])
-            if data is None:
-                self.st.setdefault("report_errors", []).append("%s: outside its worktree, behind a link, or not JSON: not copied" % src)
-                return
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-                json.dump(data, f, indent=1)
-                f.write("\n")
-            sysutil.replace(dest + ".tmp", dest)
+        dest, error = copy_report(self.run, self.folder, rec["worktree"], rec["unit"])
+        if error:
+            self.st.setdefault("report_errors", []).append(error)
+        elif dest:
             rec["report"] = dest
-        except OSError as e:
-            self.st.setdefault("report_errors", []).append("%s: %s" % (src, e))
 
     def settle(self, rec, state=None):
         """Release a settled worker before its slot is used again: retried a few times, and when it will not go the run ends failed, since a worker

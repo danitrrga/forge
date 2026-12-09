@@ -256,9 +256,11 @@ def _refuse_live(top, run):
         raise WaveError("run %s is still running (pid %d): its worktrees and report folders are in use; remove them after it ends" % (run, pid))
 
 
-def cleanup(cwd, run, recorded=(), owned=(), hold=None):
+def cleanup(cwd, run, recorded=(), owned=(), hold=None, keep=None):
     """`{removed, kept, leftover, scratch}` for the run's worktrees, from the checkout `cwd` is in (on the phase branch). `hold` is {path: why}:
-    a worktree there is kept with that reason whatever its state (a worker whose release is unconfirmed may still use it)."""
+    a worktree there is kept with that reason whatever its state (a worker whose release is unconfirmed may still use it). `keep`, when given, is called
+    with the paths of the run's worktrees once the run is known not to be live and before anything is removed (the caller saves what a worktree holds
+    that git does not: the workers' report.json)."""
     top = os.path.realpath(require_top(cwd))
     phase = out(top, "symbolic-ref", "--short", "-q", "HEAD")
     if phase is None:
@@ -269,6 +271,8 @@ def cleanup(cwd, run, recorded=(), owned=(), hold=None):
     owned = {os.path.realpath(p) for p in owned}
     mine = [w for w in every[1:] if w["path"] != top and w["branch"] != phase
             and (w["branch"] and of_run(top, base, run, w["branch"], set(recorded)) or w["path"] in owned)]
+    if keep:
+        keep([w["path"] for w in mine])
     scratch = _scratch(top, run)
     result = {"removed": [], "kept": [], "leftover": leftover([w["path"] for w in mine]), "scratch": scratch}
     for w in mine:

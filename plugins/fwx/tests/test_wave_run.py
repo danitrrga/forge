@@ -903,6 +903,45 @@ def case_report_contained(root, S):
     S.eq("contained: a report behind a linked .fwx-agent/<run> is not copied", os.path.exists(dest), False)
 
 
+def case_cleanup_keeps_reports(root, S):
+    """`fwx wave remove --run R` (the `cleanup` step) keeps the workers' reports too (DTC-190 follow-up): a run whose coordinator was killed outright released nobody, so no report.json
+    was copied, and the cleanup removed worktrees whose report.json (git-ignored, so not "uncommitted work") was the only copy. Two worker worktrees of a finished
+    run (state.json names them): T8's report is not in the run's folder, T9's is, with other content. After the cleanup both worktrees are gone, T8's report
+    is in `reports/T8/report.json` as written, and T9's copy is untouched (never overwritten).
+    Seen red on the code before the fix: FAIL: cleanup keeps reports: T8's report is in the run's folder, as the worker wrote it: got None, want {'status': 'done', 'who': 'T8'}"""
+    w = world(tasks=[task("T1", 1, ["src/a.py"])])
+    r = w.run(root=root)
+    m = line_of(r)
+    if not S.ok("cleanup keeps reports: the toy run ends", bool(m), "got %r %r" % (r.stdout[-300:], r.stderr[-300:])):
+        return
+    run = m.group(1)
+    folder = os.path.join(w.common, "fwx", "runs", run)
+    base = helpers.mkdtemp("fwx-keepclean-")
+    st = w.state(run)
+    wts = {}
+    for unit in ("T8", "T9"):
+        wt = os.path.realpath(os.path.join(base, "%s-%s" % (run, unit)))
+        helpers.git(w.cwd, "worktree", "add", "-q", "--detach", wt)
+        helpers.write(os.path.join(wt, ".fwx-agent"), ".gitignore", "*\n")
+        helpers.write(os.path.join(wt, ".fwx-agent", run, unit), "report.json", json.dumps({"status": "done", "who": unit}))
+        st["worktrees"].append({"path": wt, "branch": None, "role": "executor", "unit": unit})
+        wts[unit] = wt
+    helpers.write(folder, "state.json", json.dumps(st))
+    helpers.write(os.path.join(folder, "reports", "T9"), "report.json", json.dumps({"status": "kept earlier", "who": "copy"}))
+
+    def kept(unit):
+        try:
+            with open(os.path.join(folder, "reports", unit, "report.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+    c = w.fwx("wave", "remove", "--run", run)
+    S.ok("cleanup keeps reports: the command exits 0 and removes both worktrees", c.returncode == 0 and not any(os.path.exists(p) for p in wts.values()),
+         "exit %d, %r %r, worktrees %r" % (c.returncode, c.stdout[-300:], c.stderr[-300:], {u: os.path.exists(p) for u, p in wts.items()}))
+    S.eq("cleanup keeps reports: T8's report is in the run's folder, as the worker wrote it", kept("T8"), {"status": "done", "who": "T8"})
+    S.eq("cleanup keeps reports: a copy already there (T9) is not overwritten", kept("T9"), {"status": "kept earlier", "who": "copy"})
+
+
 def case_lock(root, S):
     """Two `wave run` on one branch cannot both pass the check for a live run before either is recorded (CodeRabbit 4696262872): a branch lock held
     for the whole command. Seen red on the code before the fix: FAIL: a branch whose lock is held: the run exits 2 and starts nobody -> got (0, ['T1', 'r1'])."""
@@ -1638,7 +1677,7 @@ def case_stall_notice(root, S):
 
 
 CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
-         case_one_run, case_list_order, case_resume, case_resume_order, case_resume_retry, case_resume_retry_mirror, case_replay_merge_fence, case_report_kept, case_report_contained, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
+         case_one_run, case_list_order, case_resume, case_resume_order, case_resume_retry, case_resume_retry_mirror, case_replay_merge_fence, case_report_kept, case_report_contained, case_cleanup_keeps_reports, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_stall_notice,
          case_nested, case_nested_resume, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]
 
