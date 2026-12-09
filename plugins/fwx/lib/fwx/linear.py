@@ -68,7 +68,7 @@ Q_REF = "query($id: String!) { issue(id: $id) { id identifier project { name } l
 Q_LIST = ("query($project: String!, $labels: [String!]) { issues(first: %d, filter: { "
           "project: { name: { eq: $project } }, labels: { some: { name: { in: $labels } } } }) { "
           "nodes { %s } pageInfo { hasNextPage } } }" % (PAGE, ISSUE_FIELDS))
-CLOSED = ("completed", "canceled")  # the state types of an issue that is no longer open
+CLOSED = ("completed", "canceled", "duplicate")  # the state types of an issue that is no longer open
 Q_OPEN = ("query($project: String!, $closed: [String!]) { issues(first: %d, filter: { "
           "project: { name: { eq: $project } }, state: { type: { nin: $closed } } }) { "
           "nodes { %s } pageInfo { hasNextPage } } }" % (PAGE, ISSUE_FIELDS))
@@ -82,6 +82,10 @@ M_COMMENT = "mutation($input: CommentCreateInput!) { commentCreate(input: $input
 M_UPDATE = "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }"
 M_CREATE = "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id identifier url } } }"
 M_LABEL = "mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { issueLabel { id } } }"
+Q_CLOSE = "query($id: String!) { issue(id: $id) { id identifier project { name } state { name type } team { id } } }"
+Q_STATES = ("query($team: ID!, $type: String!) { workflowStates(first: 50, filter: { team: { id: { eq: $team } }, "
+            "type: { eq: $type } }) { nodes { id name type position } } }")
+M_RELATE = "mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }"
 
 
 class LinearError(Exception):
@@ -321,7 +325,7 @@ class Client:
         return self._list(WAITING, "waiting for the owner (%s)" % ", ".join(WAITING))
 
     def open(self):
-        """The issues of this project whose state is not completed or canceled, labelled or not."""
+        """The issues of this project whose state is not completed, canceled or duplicate, labelled or not."""
         data = self._gql(Q_OPEN, {"project": self.project_name, "closed": list(CLOSED)})
         if (_dig(data, "issues", "pageInfo") or {}).get("hasNextPage"):
             self.warn("Linear has more than %d open issues in %s; only the first %d are listed"
@@ -406,6 +410,58 @@ class Client:
             change["removedLabelIds"] = [self._label_id(n) for n in remove]
         self._gql(M_UPDATE, {"id": ref["id"], "input": change})
         return {"added": add, "removed": remove, "kept": kept}
+
+    def close(self, ident, canceled=False, duplicate_of=None):
+        """Move an issue of this project to its team's `completed` state ("Done" first, else the lowest position), or with
+        `canceled` to a `canceled` one ("Canceled" first). With `duplicate_of` (another issue of this project) it sends only
+        an `issueRelationCreate` of type `duplicate`, under an id derived from the pair so a replay converges: Linear
+        documents that this closes the source as a duplicate of the target, into the team's `duplicate` state, which is system
+        managed, so no state update is sent and the state is read back (a source still open afterwards is an error). That
+        relation replaces any other relation between the pair (Linear's documented behaviour). An issue already completed,
+        canceled or duplicate is left alone, no relation made either (`changed` False). Never deletes or archives.
+        Returns {identifier, state, changed, duplicate_of}, `duplicate_of` the identifier of the original when one was asked."""
+        _check_ident(ident)
+        if duplicate_of is not None:
+            _check_ident(duplicate_of)
+        node = _dig(self._gql(Q_CLOSE, {"id": ident}), "issue")
+        if node is None:
+            raise LinearError("no issue %s" % ident, "not_found")
+        self._mine(node)
+        if duplicate_of is not None:
+            if duplicate_of.upper() == node["identifier"].upper():
+                raise LinearError("%s cannot be a duplicate of itself" % node["identifier"], "usage")
+            other = self._ref(duplicate_of)
+        state = node.get("state") or {}
+        out = {"identifier": node["identifier"], "state": state.get("name"), "changed": False,
+               "duplicate_of": other["identifier"] if duplicate_of is not None else None}
+        if state.get("type") in CLOSED:
+            return out
+        if duplicate_of is not None:
+            rid = comment_id("duplicate", node["identifier"], other["identifier"])
+            try:
+                self._gql(M_RELATE, {"input": {"id": rid, "issueId": node["id"], "relatedIssueId": other["id"],
+                                               "type": "duplicate"}})
+            except LinearError as e:
+                if e.code != "conflict":
+                    raise
+            after = (_dig(self._gql(Q_CLOSE, {"id": ident}), "issue") or {}).get("state") or {}
+            if after.get("type") not in CLOSED:
+                raise LinearError("%s is marked a duplicate of %s but is still in the state %s" % (
+                    node["identifier"], other["identifier"], after.get("name")), "shape")
+            out.update(state=after.get("name"), changed=True)
+            return out
+        kind = "canceled" if canceled else "completed"
+        team = (node.get("team") or {}).get("id")
+        if not team:
+            raise LinearError("%s has no team" % node["identifier"], "not_found")
+        states = _dig(self._gql(Q_STATES, {"team": team, "type": kind}), "workflowStates", "nodes")
+        first = "Done" if kind == "completed" else "Canceled"
+        states = sorted(states, key=lambda n: (n.get("name") != first, n.get("position") or 0))
+        if not states:
+            raise LinearError("the team of %s has no workflow state of type %s" % (node["identifier"], kind), "not_found")
+        self._gql(M_UPDATE, {"id": node["id"], "input": {"stateId": states[0]["id"]}})
+        out.update(state=states[0]["name"], changed=True)
+        return out
 
     def sync_labels(self, names, apply=False):
         """Which of the neutral `names` (catalogue tags and `sev:` labels) Linear lacks in this project's team or the
