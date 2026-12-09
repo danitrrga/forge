@@ -97,6 +97,22 @@ def t_pid_alive():
             z.wait()
 
 
+def t_zombie_without_ps():
+    # No /proc and no ps on PATH (macOS under a test's own PATH): the answer is unknown, and an unknown answer is "not a zombie", so
+    # pid_alive keeps saying alive and a caller never ends or forgets a process on it.
+    # Red at origin/master: FileNotFoundError: [WinError 2] ... / [Errno 2] No such file or directory: 'ps'
+    old = os.environ["PATH"]
+    os.environ["PATH"] = os.path.join(tmp, "no-ps")
+    try:
+        try:
+            got = sysutil._zombie(os.getpid())
+        except Exception as e:
+            got = type(e).__name__
+    finally:
+        os.environ["PATH"] = old
+    s.eq("_zombie with no ps: False, not an error", got, False)
+
+
 GRANDCHILD = ("import subprocess, sys, time\n"
               "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
               "print(g.pid, flush=True)\n"
@@ -306,7 +322,7 @@ def t_private():
          [1] if os.name == "nt" else [0o600])
 
 
-for t in (t_lock, t_append, t_pid_alive, t_group, t_private):
+for t in (t_lock, t_append, t_pid_alive, t_zombie_without_ps, t_group, t_private):
     try:
         t()
     except Exception as e:
