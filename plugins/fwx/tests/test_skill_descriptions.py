@@ -186,13 +186,24 @@ s.ok("reentry: passes the phase folder to wayfinder", passes_folder(reentry),
 # o3-3: from a heal's growth step the new phase is opened for a later discuss, the session stays with the heal.
 # Seen red before the fix:
 #   FAIL: wayfinder: from a heal does not attach the session: no 'from a heal ... do not attach' rule in skills/wayfinder/SKILL.md
+# `fwx phase new` binds the session by itself, so "do not attach" alone leaves the heal bound to the new phase; the rule
+# must hand the session back with `fwx session attach --root`. Seen red against the wording-only rule:
+#   FAIL: wayfinder: from a heal gives the session back: no 'from a heal ... session attach --root' line in skills/wayfinder/SKILL.md
 def heal_keeps_session(text):
     return re.search(r"from a heal[^\n]*(do not|never) attach", text, re.I) is not None
+
+
+def heal_gives_session_back(text):
+    return re.search(r"from a heal[^\n]*fwx session attach --root", text, re.I) is not None
 
 
 s.ok("negative control: a Make it that attaches from a heal is caught", not heal_keeps_session("then `fwx session attach <phase>`"))
 s.ok("wayfinder: from a heal does not attach the session", heal_keeps_session(skill("wayfinder")),
      "no 'from a heal ... do not attach' rule in skills/wayfinder/SKILL.md")
+s.ok("negative control: a heal rule that only says do not attach is caught",
+     not heal_gives_session_back("From a heal, make the phase but do not attach the session."))
+s.ok("wayfinder: from a heal gives the session back", heal_gives_session_back(skill("wayfinder")),
+     "no 'from a heal ... session attach --root' line in skills/wayfinder/SKILL.md")
 
 
 # the real skills
