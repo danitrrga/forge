@@ -170,11 +170,19 @@ def _plans(d):
     return [p for p in [state.phase_paths(d)["plan"]] + [state.phase_paths(s)["plan"] for s in state.subphases(d)] if _exists(p)]
 
 
+def _milestone_dir(d):
+    """`milestones/vN` of a phase folder or of a subphase folder inside one: the parent of the nearest `phases` folder above."""
+    p = os.path.dirname(str(d))
+    while os.path.basename(p) != "phases" and os.path.dirname(p) != p:
+        p = os.path.dirname(p)
+    return os.path.dirname(p)
+
+
 def _step_files(d, step, paths):
     """What the step reads besides the common files: the earlier results."""
     out = []
     if step == "premortem":
-        milestone = state.milestone_file(os.path.dirname(os.path.dirname(str(d))))
+        milestone = state.milestone_file(_milestone_dir(d))
         if _exists(milestone):
             out.append("- milestone.md: %s" % milestone)
         out.append("- run `fwx phase list --json` (the phases of the milestone) and `fwx linear list --open --json` (the open issues)")

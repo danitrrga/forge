@@ -479,6 +479,16 @@ read = re.search(r"## Read\n(.*?)(?=\n## |\Z)", tm, re.S).group(1)
 s.ok("premortem brief reads the milestone: 'milestone.md:' is in the ## Read lines", "- milestone.md: %s" % ms in read, read)
 s.ok("premortem brief reads the milestone: names `fwx phase list --json`", "`fwx phase list --json`" in read, read)
 s.ok("premortem brief reads the milestone: names `fwx linear list --open --json`", "`fwx linear list --open --json`" in read, read)
+# a subphase folder is one level deeper: its milestone is still the vN folder above `phases/`
+# Seen red before the code: FAIL: premortem brief of a subphase reads the milestone: '- milestone.md: <.../v1/milestone.md>' is not in the ## Read lines
+srepo, sph = world()  # its own toy: the cases below count the subphases of the first one
+subph = os.path.join(sph, "01.1-part")
+helpers.write(subph, "context.md", CONTEXT)
+helpers.write(srepo, ".fwx/milestones/v1/milestone.md", "# milestone\n")
+rows(srepo, subph, "premortem")
+ts = brief("premortem subphase milestone", srepo, subph, "premortem").stdout
+reads = re.search(r"## Read\n(.*?)(?=\n## |\Z)", ts, re.S).group(1)
+s.ok("premortem brief of a subphase reads the milestone: '- milestone.md: <.../v1/milestone.md>' is in the ## Read lines", "- milestone.md: %s" % os.path.join(srepo, ".fwx", "milestones", "v1", "milestone.md") in reads, reads)
 for step in ("plan", "postmortem"):
     other = brief("%s no milestone" % step, repo, ph, step).stdout
     s.ok("brief %s: does not read the milestone" % step, "milestone.md" not in other and "fwx phase list" not in other
