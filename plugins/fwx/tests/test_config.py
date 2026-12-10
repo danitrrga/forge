@@ -310,6 +310,18 @@ if has_cap:
     except config.ConfigError as e:
         s.ok("an unknown role: the message lists the roles", all(r in str(e) for r in config.ROLES), str(e))
 
+# --- project.team: false unless the file says true; anything but a boolean is refused, naming the field
+# Seen red before the code: FAIL: project.team default: KeyError 'team'
+tdir = helpers.toy_repo()
+cfg, _ = load(tdir)
+s.eq("project.team default", cfg["project"].get("team", "missing") if isinstance(cfg, dict) else cfg, False)
+put(tdir, {"schema": 1, "project": {"team": True}})
+cfg, _ = load(tdir)
+s.eq("project.team true is read", cfg["project"].get("team", "missing") if isinstance(cfg, dict) else cfg, True)
+for label, value in (("a string", "true"), ("1", 1), ("null", None), ("a list", [True])):
+    put(tdir, {"schema": 1, "project": {"team": value}})
+    refuses("project.team %s" % label, tdir, "project.team")
+
 # --- the time limit of one check: project.check_timeout_s, a positive whole number of seconds, default 1200 (DTC-113)
 # Seen red on master (no such key: the default table had none, and a bad value was never looked at):
 #   FAIL: no file value: project.check_timeout_s is the default 1200: got 'missing', want 1200

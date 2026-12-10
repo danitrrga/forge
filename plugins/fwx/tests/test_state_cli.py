@@ -816,4 +816,41 @@ for flags in ((), ("--take",)):
 s.eq("attach with no identity: no row was added", len(st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()) - 1, 2)
 s.eq("phase list --json with no identity still shows the phase, with its author", [p.get("author") for m in js(st(tm, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]], [A + " Ann Ay"])
 
+# ---- phase new --issue KEY: the folder takes the issue's number; project.team makes the flag required ----------------
+# Seen red before the code:
+#   FAIL: --issue VIT-42: exit code: got 2, want 0   (unrecognized arguments: --issue)
+#   FAIL: --issue VIT-3 with 03-x present: made 04-auth, want a refusal   (against a claim that moves to the next free number)
+ti = helpers.toy_repo()
+who(ti, A, "Ann Ay")
+r = st(ti, "phase", "new", "auth", "--issue", "VIT-42", session="s-i")
+clean("phase new --issue VIT-42", r, 0)
+iphase = r.stdout.strip()
+s.eq("--issue VIT-42: the folder is 42-auth", os.path.basename(iphase), "42-auth")
+s.ok("--issue VIT-42: the author row carries the key", any("VIT-42" in l for l in st(ti, "audit", iphase, "--kind", "author").stdout.splitlines()[1:]),
+     st(ti, "audit", iphase, "--kind", "author").stdout)
+s.ok("--issue VIT-42: the author is still that person", (state.author(iphase) or "").startswith(A + " "), str(state.author(iphase)))
+tj = helpers.toy_repo()
+st(tj, "phase", "new", "x", session="s-j")
+phases_j = os.path.join(tj, ".fwx", "milestones", "v1", "phases")
+os.rename(os.path.join(phases_j, "01-x"), os.path.join(phases_j, "03-x"))
+before = tree(tj)
+r = st(tj, "phase", "new", "auth", "--issue", "VIT-3", session="s-j")
+clean("--issue VIT-3 with 03-x present", r, 1)
+s.eq("--issue VIT-3 with 03-x present: nothing made", tree(tj), before)
+for bad in ("42", "vit 42", "VIT-", "-42", "VIT-4x"):
+    clean("--issue %r is malformed" % bad, st(tj, "phase", "new", "auth", "--issue", bad, session="s-j"), 2)
+s.eq("malformed --issue: nothing made", tree(tj), before)
+tt = helpers.toy_repo()
+helpers.write(tt, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": True}}))
+before = tree(tt)
+r = st(tt, "phase", "new", "auth", session="s-t")
+clean("team project: phase new without --issue", r, 1)
+s.ok("team project: the message names --issue", "--issue" in r.stderr, r.stderr)
+s.eq("team project: nothing made", tree(tt), before)
+clean("team project: with --issue", st(tt, "phase", "new", "auth", "--issue", "VIT-7", session="s-t"), 0)
+s.ok("team project: 07-auth exists", os.path.isdir(os.path.join(tt, ".fwx", "milestones", "v1", "phases", "07-auth")))
+helpers.write(tt, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": False}}))
+clean("project.team false: numbers as ever", st(tt, "phase", "new", "next", session="s-t"), 0,
+      os.path.join(tt, ".fwx", "milestones", "v1", "phases", "08-next"))
+
 s.done()
