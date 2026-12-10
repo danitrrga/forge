@@ -999,7 +999,7 @@ push_file(ca, "README", "changed\n")
 clean("A: another phase", st(ca, "phase", "new", "x", "--issue", "VIT-44", session="s-a"), 0)
 clean("A: docs commit 2", commit_docs(ca, "s-a"), 0)
 r = st(cc, "phase", "new", "y", "--issue", "VIT-44", session="s-c")
-clean("C: phase new --issue of a number A took", r, 1)
+s.eq("C: phase new --issue of a number A took: exit code", r.returncode, 1)
 s.ok("C: pulled before the number was checked", "pulled 2 commit(s)" in r.stderr and "44-x" in os.listdir(os.path.join(cc, ".fwx", "milestones", "v1", "phases")), r.stderr)
 
 
