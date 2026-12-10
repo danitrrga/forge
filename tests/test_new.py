@@ -933,6 +933,41 @@ def a_shared_servers(w):
     return bad
 
 
+def a_shared_design(w):
+    """09.1 owner-2 (D28): design permissions never come in through a shared skills_keep. A shared skills_keep with design-taste adds no
+    permission to the member's project file; the member's own skills_keep with design-taste still adds them.
+    Seen failing first: `shared skills_keep with design-taste: sync_skill_keep --apply wrote design permissions into the project file`."""
+    bad = []
+    d = shared_checkout(w, "team", SHARED_DOC)
+    w.forge("new", d)
+    pfile = w.path("config", "projects", "team.claude.json")
+    pf = read_json(pfile) or {}
+    fj = read_json(w.path("config", "forge.json"))
+    fj.setdefault("skill_keep", {})["design_permissions"] = {"allow": ["Read(//toy-design/**)"], "additionalDirectories": ["/toy-design"]}
+    write_json(w.path("config", "forge.json"), fj)
+    script = os.path.join(w.root, "scripts", "sync", "sync_skill_keep.py")
+
+    def run():
+        return subprocess.run([sys.executable, script, "--apply"], cwd=w.cwd, env=w.env, capture_output=True, text=True, timeout=120,
+                              stdin=subprocess.DEVNULL)
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, skills_keep=["design-taste", "toy-common"]), fh)
+    run()
+    after = read_json(pfile) or {}
+    if "toy-design" in json.dumps(after.get("permissions")):
+        bad.append("shared skills_keep with design-taste: sync_skill_keep --apply wrote design permissions into the project file: %s"
+                   % after.get("permissions"))
+    pf2 = dict(pf, skills_keep=["design-taste", "toy-common"])
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({k: v for k, v in SHARED_DOC.items() if k != "skills_keep"}, fh)
+    write_json(pfile, pf2)
+    run()
+    if "toy-design" not in json.dumps((read_json(pfile) or {}).get("permissions")):
+        bad.append("control: the member's own skills_keep with design-taste: want the design permissions in the project file, got %s"
+                   % (read_json(pfile) or {}).get("permissions"))
+    return bad
+
+
 def a_fields_fail(w):
     """09.1 T2. The `framework fields` row FAILs, naming framework.plan's error, for a project whose framework is true but off (here: no
     plugins_keep); it stays a SKIP when only protected_paths or checks_quick are unset (a_framework_fields is that control).
@@ -1650,7 +1685,7 @@ def main():
             w.close()
     for label, fn, kw in (("--framework made", a_framework_made, {}), ("handover checks", a_framework_checks, {}),
                           ("framework fields row", a_framework_fields, {}), ("framework fields FAIL", a_fields_fail, {}),
-                          ("a shared project file", a_shared, {}), ("shared servers D28", a_shared_servers, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
+                          ("a shared project file", a_shared, {}), ("shared servers D28", a_shared_servers, {}), ("shared design D28", a_shared_design, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
                           ("a plugin enabled while asking", a_late_plugin, {"mutate": [LATE]}),
                           ("--memory lite with --framework", a_memory_lite_framework, {}),
                           ("another memory failure", a_other_memory_fail, {"mutate": [OTHER_MEMORY]})):
