@@ -104,6 +104,7 @@ def cmd_resolve(a):
 
 
 def cmd_list(a):
+    _pull_default()
     root = state.plan_root()
     scope = state.scope_root(root, a.subproject)
     out = {"plan_root": str(root), "subproject": a.subproject, "subprojects": state.subprojects(root), "milestones": []}
@@ -162,6 +163,7 @@ def _issue_key(text):
 
 
 def cmd_new_phase(a):
+    _pull_default()
     folder = state.new_phase(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session, issue=a.issue)
     print(folder)
     return 0
@@ -267,6 +269,39 @@ def _remote(main, *args):
         return 1, "git %s took longer than %d s" % (args[0], NET_TIMEOUT_S)
     lines = (r.stderr.strip() or r.stdout.strip()).splitlines()
     return r.returncode, (lines[-1] if lines else "")
+
+
+def _pull_default():
+    """Team project: fetch origin and fast-forward the default branch of the main checkout, so what teammates pushed is on disk
+    before a phase is listed or a number is checked. Never changes a working file except by the fast-forward; whatever stops it
+    (another branch, a local commit, a change git will not fast-forward over, origin unreachable) leaves the checkout as it is and
+    prints one line on stderr with the command to run, and the command goes on with what is on disk."""
+    main = config.main_checkout()
+    if not config.load(main, quiet=True)["project"]["team"]:
+        return
+    if state._git(main, "remote", "get-url", "origin").returncode:
+        return  # no origin: nothing to pull from
+    try:
+        default = _default_branch(main)
+    except state.StateError as e:
+        return sys.stderr.write("%s: not pulled: %s\n" % (PROG, e))
+    here = state._git(main, "branch", "--show-current").stdout.strip()
+    if here != default:
+        return sys.stderr.write("%s: not pulled: the main checkout is on %s, not %s: run `git switch %s`\n"
+                                % (PROG, here or "a detached HEAD", default, default))
+    rc, line = _remote(main, "fetch", "-q", "origin", default)
+    if rc:
+        return sys.stderr.write("%s: not pulled: fetch from origin failed (%s): run `git pull` when it is reachable\n" % (PROG, line))
+    up = "refs/remotes/origin/" + default
+    if state._git(main, "rev-list", "--count", "%s..HEAD" % up).stdout.strip() != "0":
+        return sys.stderr.write("%s: not pulled: %s has a commit that is not on origin/%s: run `git pull`\n" % (PROG, default, default))
+    n = state._git(main, "rev-list", "--count", "HEAD..%s" % up).stdout.strip()
+    if n == "0":
+        return
+    rc, line = _remote(main, "merge", "--ff-only", "-q", up)
+    if rc:
+        return sys.stderr.write("%s: not pulled: git will not fast-forward over the local changes (%s): run `git pull`\n" % (PROG, line))
+    sys.stderr.write("%s: pulled %s commit(s) from origin/%s\n" % (PROG, n, default))
 
 
 def _publish(main, default):

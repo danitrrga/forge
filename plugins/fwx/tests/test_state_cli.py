@@ -959,4 +959,102 @@ clean("no team: docs commit", commit_docs(c0, "s-0"), 0)
 s.ok("no team: committed", rev(c0) != rev(bare0, "master"))
 s.eq("no team: nothing pushed", helpers.git(bare0, "log", "--format=%s", "master").split("\n")[:1], ["toy"])
 
+# ---- phase list / phase new --issue in a team project: fetch and fast-forward the default branch first -------------------
+# Seen red before the code (neither command fetched):
+#   FAIL: C sees A's and B's phases: got [], want ['42-auth', '43-pay']
+# Negative controls, each seen failing against a variant of the code:
+#   a pull that merges instead of fast-forwarding: FAIL: C's local commit kept unmerged: HEAD is a merge commit
+#   a list that fetches in every project:          FAIL: solo project fetched: FETCH_HEAD exists
+def fetched(repo):
+    return os.path.exists(os.path.join(repo, ".git", "FETCH_HEAD"))
+
+
+def push_file(clone, path, text, msg="up"):
+    helpers.git(clone, "pull", "-q", "--rebase", "origin", "master")
+    helpers.write(clone, path, text)
+    helpers.git(clone, "add", path)
+    helpers.git(clone, "commit", "-q", "-m", msg)
+    helpers.git(clone, "push", "-q", "origin", "master")
+
+
+bare, ca, cb = team_world()
+cc = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+helpers.git(os.path.dirname(cc), "clone", "-q", bare, cc)
+who(cc, "cee@example.test", "Cy Cee")
+clean("A: phase new", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+clean("A: docs commit", commit_docs(ca, "s-a"), 0)
+clean("B: phase new", st(cb, "phase", "new", "pay", "--issue", "VIT-43", session="s-b"), 0)
+clean("B: docs commit", commit_docs(cb, "s-b"), 0)
+r = st(cc, "phase", "list", "--json", session="s-c")
+clean("C: phase list", r, 0)
+rows = [(p["name"], p["author"]) for m in js(r.stdout).get("milestones", []) for p in m["phases"]]
+s.eq("C sees A's and B's phases", [n for n, _ in rows], ["42-auth", "43-pay"])
+s.eq("C's list names each author", [(a or "").split(" ")[0] for _, a in rows], [A, B])
+s.ok("C: the line says what was pulled", "pulled 2 commit(s) from origin/master" in r.stderr, r.stderr)
+s.eq("C is at origin's head", rev(cc), rev(bare, "master"))
+r = st(cc, "phase", "list", session="s-c")
+s.ok("C: a second list pulls nothing", "pulled" not in r.stderr + r.stdout, r.stderr)
+
+push_file(ca, "README", "changed\n")
+clean("A: another phase", st(ca, "phase", "new", "x", "--issue", "VIT-44", session="s-a"), 0)
+clean("A: docs commit 2", commit_docs(ca, "s-a"), 0)
+r = st(cc, "phase", "new", "y", "--issue", "VIT-44", session="s-c")
+s.eq("C: phase new --issue of a number A took: exit code", r.returncode, 1)
+s.ok("C: pulled before the number was checked", "pulled 2 commit(s)" in r.stderr and "44-x" in os.listdir(os.path.join(cc, ".fwx", "milestones", "v1", "phases")), r.stderr)
+
+
+def clone_of(bare):
+    d = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+    helpers.git(os.path.dirname(d), "clone", "-q", bare, d)
+    who(d, "cee@example.test", "Cy Cee")
+    return d
+
+
+def refused(label, repo, want, hint):
+    head = rev(repo)
+    r = st(repo, "phase", "list", "--json", session="s-c")
+    clean(label, r, 0)
+    s.ok(label + ": one line with the command to run", len([l for l in r.stderr.splitlines() if hint in l]) == 1 and want in r.stderr, r.stderr)
+    s.ok(label + ": it still lists what is on disk", isinstance(js(r.stdout), dict), r.stdout)
+    return head
+
+
+# another branch in the main checkout
+c1 = clone_of(bare)
+helpers.git(c1, "switch", "-q", "-c", "feat/x")
+push_file(ca, "a1", "1\n")
+head = refused("C on feat/x", c1, "feat/x", "git switch master")
+s.eq("C on feat/x: nothing moved", rev(c1), head)
+s.ok("C on feat/x: no file arrived", not os.path.exists(os.path.join(c1, "a1")))
+
+# a local commit that is not on origin
+c2 = clone_of(bare)
+helpers.write(c2, "mine", "m\n")
+helpers.git(c2, "add", "mine")
+helpers.git(c2, "commit", "-q", "-m", "mine")
+push_file(ca, "a2", "2\n")
+head = refused("C with a local commit", c2, "origin", "git pull")
+s.eq("C's local commit kept unmerged", (rev(c2), helpers.git(c2, "rev-list", "--min-parents=2", "HEAD").strip()), (head, ""))
+
+# a local change git will not fast-forward over
+c3 = clone_of(bare)
+helpers.write(c3, "README", "mine\n")
+push_file(ca, "README", "theirs\n")
+head = refused("C with a conflicting change", c3, "git pull", "git pull")
+s.eq("C's conflicting change untouched", (rev(c3), read(os.path.join(c3, "README"))), (head, b"mine\n"))
+
+# origin unreachable
+c4 = clone_of(bare)
+helpers.git(c4, "remote", "set-url", "origin", os.path.join(helpers.mkdtemp("fwx-none-"), "no-such-repo"))
+head = refused("C with origin unreachable", c4, "origin", "git pull")
+s.eq("C unreachable: nothing moved", rev(c4), head)
+
+# outside a team project nothing is fetched
+bare0, c0, _ = team_world(team=False)
+s.ok("solo: no FETCH_HEAD before", not fetched(c0))
+st(c0, "phase", "list", session="s-0")
+s.ok("solo project fetched: FETCH_HEAD exists", not fetched(c0))
+st(c0, "phase", "new", "q", session="s-0")
+s.ok("solo project fetched by phase new: FETCH_HEAD exists", not fetched(c0))
+
 s.done()
