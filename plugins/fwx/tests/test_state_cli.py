@@ -1065,6 +1065,14 @@ helpers.git(c4, "remote", "set-url", "origin", os.path.join(helpers.mkdtemp("fwx
 head = refused("C with origin unreachable", c4, "origin", "git pull")
 s.eq("C unreachable: nothing moved", rev(c4), head)
 
+# a bad value of another key stops the pull and nothing else (seen red: FAIL: C with a bad unrelated config value: exit code: got 2, want 0)
+c5 = clone_of(bare)
+helpers.write(c5, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": True, "check_timeout_s": 0}}) + "\n")
+head = refused("C with a bad unrelated config value", c5, "check_timeout_s", "not pulled")
+r = st(c5, "phase", "new", "cfg", "--issue", "VIT-77", session="s-c")
+clean("C with a bad unrelated config value: phase new", r, 0)
+s.ok("C with a bad unrelated config value: phase new made the folder", "77-cfg" in os.listdir(os.path.join(c5, ".fwx", "milestones", "v1", "phases")), r.stderr)
+
 # outside a team project nothing is fetched
 bare0, c0, _ = team_world(team=False)
 s.ok("solo: no FETCH_HEAD before", not fetched(c0))
