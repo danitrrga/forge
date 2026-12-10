@@ -167,7 +167,7 @@ A project may keep a shared file in its checkout (forge: `.claude/forge-project.
 
 A project that names a team document runs on five rules:
 
-1. A phase is made with the Linear issue number (`fwx phase new <slug> --issue N`), which a number already taken refuses.
+1. A phase is made with the Linear issue key (`fwx phase new <slug> --issue <KEY>`, as `VIT-42`), which a number already taken refuses.
 2. A session binds only to its own phases: another person's phase is offered and attached to no one but its author, unless `--take` hands it over on purpose.
 3. The `.fwx/` documents are pushed straight to the default branch, by design and not by pull request.
 4. `fwx phase list` fetches the default branch and brings the others' phases; when it cannot, it says in one line what to run.
