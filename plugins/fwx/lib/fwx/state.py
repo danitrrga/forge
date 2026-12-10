@@ -40,6 +40,7 @@ _SUBPHASE = re.compile(r"\d+\.\d+-.+\Z")  # NN.M-slug inside a phase
 _STAGE_WORD = re.compile(r"[a-z][a-z-]*(\s|\Z)")
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _FORMULA = "=+-@\""
+_ISSUE = re.compile(r"[A-Z][A-Z0-9]*-[1-9][0-9]*\Z")  # a Linear key: VIT-42
 _SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
 # `.fwx/[subprojects/<name>/]milestones/vN/phases/NN-slug`: the only folders `phase remove` and `subphase new` act on
 _PHASE_PATH = re.compile(r"(^|/)" + re.escape(PLAN_DIR) + r"/(subprojects/[^/]+/)?milestones/v\d+(\.\d+)?/phases/\d+(\.\d+)*-[^/]+\Z")
@@ -642,13 +643,19 @@ def new_milestone(scope, name=None):
     return d
 
 
-def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
+def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None, issue=None):
     """Make the next phase folder `NN-slug` of the scope's milestone, with `context.md` and the header of
     `audit.tsv`, and bind the session to it (when there is a session id). Returns the folder.
     Missing pieces are made: `.fwx/` with project.md, the subproject folder, milestone v1. The scope is `subproject`, or
     else the one the session is bound to, or else the root: a forgotten argument never drops a session out of its
-    subproject. `milestone` defaults to the highest and must exist."""
+    subproject. `milestone` defaults to the highest and must exist. `issue` (`VIT-42`) gives the folder the issue's number
+    (`42-slug`) and is refused when that number is taken, never moved on to the next; in a `project.team` project it is
+    required, so that two people's phases never meet on one number."""
     _check_slug(slug)
+    if issue is not None and not _ISSUE.match(issue):
+        raise StateError("bad issue key %r: LETTERS-NUMBER, as VIT-42" % (issue,))
+    if issue is None and config.load(cwd, quiet=True)["project"]["team"]:
+        raise StateError("this project is a team's: `fwx phase new SLUG --issue KEY` names the issue whose number the phase takes")
     if milestone is not None and not _MILESTONE.match(milestone):
         raise StateError("bad milestone name %r: vN or vN.M" % (milestone,))
     bound = read_session(cwd, session)
@@ -674,12 +681,23 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
     elif not (scope / "milestones" / m).is_dir():
         raise StateError("milestone %s does not exist in %s: `fwx milestone new` makes it" % (m, scope))
     parent = scope / "milestones" / m / "phases"
-    d = _claim(parent, lambda n: "%02d-%s" % (n, slug), _next_number(parent))
+    if issue is None:
+        d = _claim(parent, lambda n: "%02d-%s" % (n, slug), _next_number(parent))
+    else:
+        n = int(issue.rsplit("-", 1)[1])
+        os.makedirs(str(parent), exist_ok=True)
+        d = parent / ("%02d-%s" % (n, slug))
+        if _number_taken(parent, n):
+            raise StateError("%s already has a phase numbered %d: %s is taken" % (parent, n, issue))
+        try:
+            os.mkdir(str(d))  # creates or fails: a rival that took the number since the look makes this fail
+        except FileExistsError:
+            raise StateError("%s already has a phase numbered %d: %s is taken" % (parent, n, issue))
     _write_new(d / "context.md", texts["phase/context.md"].replace("<phase folder name>", d.name))
     _new_tsv(d / "audit.tsv", AUDIT_COLUMNS)
     me = identity(cwd)
     if me:
-        append_audit(d, "author", me)
+        append_audit(d, "author", me + (" " + issue if issue else ""))
     if session_id(session) is not None:
         write_session(cwd, session, subproject=subproject, phase_dir=d)
     return d

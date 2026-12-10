@@ -57,7 +57,7 @@ DEFAULTS = {
     "project": {"name": None, "main_checkout": None, "linear_project": None, "default_branch": None,
                 "factory_branch": "factory", "checks": [], "protected_paths": [],
                 "production": {"branches": [], "commands": []}, "verdict_command": None, "ui": False,
-                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}, "app_run": None},
+                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}, "app_run": None, "team": False},
     "factory": {"ui_bugs": False},
     "models": _seed(),
     "agents": {"council": "antigravity"},
@@ -312,6 +312,13 @@ def _check_timeout(cfg, path):
                    % (v if len(repr(v)) < 40 else "a number of %d digits" % len(str(v)), MAX_CHECK_TIMEOUT_S))
 
 
+def _check_team(cfg, path):
+    """project.team: whether several people work in the project, so a new phase must name its issue. A boolean or nothing."""
+    v = cfg["project"].get("team")
+    if not isinstance(v, bool):
+        raise _bad(path, "project.team is %r, not true or false" % (v,))
+
+
 def load(cwd=None, quiet=False):
     """The configuration: the main checkout's .claude/fwx.json laid over DEFAULTS, validated. `_source` is the
     path read, or None when the file is missing (then one line on stderr, once per process, unless `quiet`)."""
@@ -338,6 +345,7 @@ def load(cwd=None, quiet=False):
         for key in REPO_KEYS:
             cfg["project"][key] = copy.deepcopy(entry.get(key, DEFAULTS["project"][key]))
     _check_timeout(cfg, source)
+    _check_team(cfg, source)
     if cfg["project"].get("repos") is None:  # an explicit `"repos": null` means none, as a missing key does
         cfg["project"]["repos"] = {}
     cfg["_source"] = source

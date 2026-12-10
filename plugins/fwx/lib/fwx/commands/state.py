@@ -155,8 +155,14 @@ def cmd_use(a):
 
 # ---- making and cancelling --------------------------------------------------------------------------------------
 
+def _issue_key(text):
+    if not state._ISSUE.match(text):
+        raise argparse.ArgumentTypeError("%r is not an issue key (LETTERS-NUMBER, as VIT-42)" % text)
+    return text
+
+
 def cmd_new_phase(a):
-    folder = state.new_phase(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session)
+    folder = state.new_phase(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session, issue=a.issue)
     print(folder)
     return 0
 
@@ -257,6 +263,7 @@ def parser():
     sp.add_argument("--session")
     sp = add("new-phase", cmd_new_phase, "make the next phase folder and bind the session to it")
     sp.add_argument("slug")
+    sp.add_argument("--issue", type=_issue_key, metavar="KEY", help="the issue (VIT-42) whose number the phase takes; required in a team project")
     sp.add_argument("--subproject")
     sp.add_argument("--milestone")
     sp.add_argument("--session")
