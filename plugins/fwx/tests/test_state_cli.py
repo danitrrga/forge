@@ -853,4 +853,110 @@ helpers.write(tt, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team
 clean("project.team false: numbers as ever", st(tt, "phase", "new", "next", session="s-t"), 0,
       os.path.join(tt, ".fwx", "milestones", "v1", "phases", "08-next"))
 
+# ---- docs commit in a team project: refuse another branch, rebase onto origin's, push without force -----------------------
+# Seen red before the code (today's docs commit commits wherever it stands and never pushes):
+#   FAIL: B sees A's phase after its own docs commit: got [], want ['42-auth'] (no push)
+#   FAIL: docs commit on feat/x: committed on feat/x, want a refusal
+#   FAIL: src/x reached origin's default branch
+# First hook version wrote the racer into git's receive quarantine, so no race happened:
+#   FAIL: the race: the commit that landed between fetch and push is kept: got ['docs'], want ['racer']
+def rev(repo, ref="HEAD"):
+    return helpers.git(repo, "rev-parse", ref).strip()
+
+
+def team_world(team=True):
+    """A bare remote with one commit (and the team switch in .claude/fwx.json), and two clones A and B of it with their identities."""
+    seed = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": team}}) + "\n"})
+    bare = helpers.mkdtemp("fwx-bare-")
+    helpers.git(bare, "init", "-q", "--bare", "-b", "master")
+    helpers.git(seed, "push", "-q", bare, "master")
+    out = []
+    for email, name in ((A, "Ann Ay"), (B, "Bea Bee")):
+        d = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+        helpers.git(os.path.dirname(d), "clone", "-q", bare, d)
+        who(d, email, name)
+        out.append(d)
+    return bare, out[0], out[1]
+
+
+def origin_phases(bare):
+    try:
+        return sorted(helpers.git(bare, "ls-tree", "-d", "--name-only", "master:.fwx/milestones/v1/phases").split())
+    except RuntimeError:  # no .fwx/ on origin: nothing was pushed
+        return []
+
+
+def commit_docs(repo, session, msg="docs"):
+    return st(repo, "docs", "commit", "-m", msg, session=session)
+
+
+bare, ca, cb = team_world()
+clean("A: phase new --issue", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+clean("A: docs commit", commit_docs(ca, "s-a"), 0)
+s.eq("A's docs commit pushed: origin has A's commit", rev(bare, "master"), rev(ca))
+clean("B: phase new --issue", st(cb, "phase", "new", "db", "--issue", "VIT-43", session="s-b"), 0)
+clean("B: docs commit", commit_docs(cb, "s-b"), 0)
+rows = [(p["name"], p["author"]) for m in js(st(cb, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]]
+s.eq("B sees A's phase after its own docs commit", [n for n, _ in rows], ["42-auth", "43-db"])
+s.eq("B's list names each author", [(a or "").split(" ")[0] for _, a in rows], [A, B])
+s.eq("B's docs commit landed on origin, after A's", (rev(bare, "master"), rev(cb)), (rev(cb), rev(bare, "master")))
+s.eq("origin holds both phases", origin_phases(bare), ["42-auth", "43-db"])
+r = st(cb, "session", "--json", session="s-b2")
+s.eq("B's candidates are only B's", [os.path.basename(c) for c in js(r.stdout).get("candidates", [])], ["43-db"])
+
+# a main checkout on another branch: refused before anything is committed
+helpers.git(cb, "switch", "-q", "-c", "feat/x")
+helpers.write(cb, ".fwx/milestones/v1/phases/43-db/notes.md", "n\n")
+before = rev(cb)
+r = commit_docs(cb, "s-b")
+clean("docs commit on feat/x", r, 1)
+s.ok("docs commit on feat/x: the line names the branch and `git switch master`", "feat/x" in r.stderr and "git switch master" in r.stderr, r.stderr)
+s.eq("docs commit on feat/x: nothing committed", rev(cb), before)
+helpers.git(cb, "switch", "-q", "master")
+
+# the push is rejected once (a commit lands on origin between the fetch and the push) and lands on the retry
+hook = helpers.write(bare, "hooks/pre-receive", "#!/bin/sh\n[ -e raced ] && exit 0\n: > raced\nunset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n"
+                     "p=$(git rev-parse refs/heads/master)\nt=$(git rev-parse refs/heads/master^{tree})\n"
+                     "export GIT_AUTHOR_NAME=r GIT_AUTHOR_EMAIL=r@example.test GIT_COMMITTER_NAME=r GIT_COMMITTER_EMAIL=r@example.test\n"
+                     "n=$(git commit-tree \"$t\" -p \"$p\" -m racer)\ngit update-ref refs/heads/master \"$n\"\n", mode=0o755)
+racer_parent = rev(bare, "master")
+r = commit_docs(cb, "s-b", "notes")
+clean("race: docs commit", r, 0)
+s.ok("race: the hook fired once", os.path.exists(os.path.join(bare, "raced")))
+s.eq("the race: the commit that landed between fetch and push is kept", helpers.git(bare, "log", "--format=%s", "-3", "master").split("\n")[1:2], ["racer"])
+s.eq("the race: B's commit is on top of it", (rev(bare, "master"), rev(cb)), (rev(cb), rev(bare, "master")))
+s.ok("the race: B's phase is still on origin", "43-db" in origin_phases(bare))
+os.remove(hook)
+
+# a commit touching src/x on the local default branch stops the push
+helpers.write(ca, "src/x", "x\n")
+helpers.git(ca, "add", "src/x")
+helpers.git(ca, "commit", "-q", "-m", "src")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("src/x on the default branch", r, 1)
+s.ok("src/x on the default branch: the line names the path", "src/x" in r.stderr, r.stderr)
+s.eq("src/x reached origin's default branch", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+# a tracked file changed outside .fwx/: stops before the rebase, the documents committed locally
+helpers.write(ca, "README", "changed\n")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before, head_before = rev(bare, "master"), rev(ca)
+r = commit_docs(ca, "s-a")
+clean("a tracked change outside .fwx/", r, 1)
+s.ok("a tracked change outside .fwx/: the line names README", "README" in r.stderr, r.stderr)
+s.ok("a tracked change outside .fwx/: the documents are committed locally", rev(ca) != head_before and rev(ca, "HEAD~1") == head_before)
+s.eq("a tracked change outside .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+s.ok("a tracked change outside .fwx/: no rebase in progress", not os.path.exists(os.path.join(ca, ".git", "rebase-merge")))
+helpers.git(ca, "checkout", "-q", "--", "README")
+
+# a project without `team` commits and does not push
+bare0, c0, _ = team_world(team=False)
+helpers.write(c0, ".fwx/milestones/v1/phases/01-x/notes.md", "n\n")
+clean("no team: docs commit", commit_docs(c0, "s-0"), 0)
+s.ok("no team: committed", rev(c0) != rev(bare0, "master"))
+s.eq("no team: nothing pushed", helpers.git(bare0, "log", "--format=%s", "master").split("\n")[:1], ["toy"])
+
 s.done()

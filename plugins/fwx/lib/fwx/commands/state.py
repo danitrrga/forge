@@ -217,6 +217,13 @@ def cmd_commit_docs(a):
         raise state.StateError("%s/ is ignored in %s (its history lives on the data side): commit it the way the project's "
                                "instructions say" % (state.PLAN_DIR, main))
     root = os.path.join(main, state.PLAN_DIR)
+    team = config.load(main, quiet=True)["project"]["team"]
+    default = _default_branch(main) if team else None
+    if team:
+        here = state._git(main, "branch", "--show-current").stdout.strip()
+        if here != default:
+            raise state.StateError("the main checkout is on %s, not %s: documents are committed on %s only; run `git switch %s` "
+                                   "(commit or stash that branch's work first), then run this again" % (here or "a detached HEAD", default, default, default))
     files = docs_files(main)
     if files:
         r = subprocess.run(["git", "-C", main, "add", "--pathspec-from-file=-", "--pathspec-file-nul"], input="\0".join(files),
@@ -226,12 +233,68 @@ def cmd_commit_docs(a):
     # Only these files: whatever else is staged in the checkout stays staged, for the commit it was staged for.
     if not files or state._git(main, "diff", "--cached", "--quiet", "--", *files).returncode == 0:
         print("nothing to commit in %s" % root)
-        return 0
-    r = state._git(main, "commit", "-q", "-m", a.message, "--only", "--", *files)
-    if r.returncode:
-        raise state.StateError("git commit failed: %s" % (r.stderr.strip() or r.stdout.strip()))
-    print("committed %s" % state._git(main, "rev-parse", "--short", "HEAD").stdout.strip())
+    else:
+        r = state._git(main, "commit", "-q", "-m", a.message, "--only", "--", *files)
+        if r.returncode:
+            raise state.StateError("git commit failed: %s" % (r.stderr.strip() or r.stdout.strip()))
+        print("committed %s" % state._git(main, "rev-parse", "--short", "HEAD").stdout.strip())
+    if team:
+        _publish(main, default)
     return 0
+
+
+NET_TIMEOUT_S = 60
+PUSH_TRIES = 3  # the push, then up to two more after a fetch and a rebase
+
+
+def _default_branch(main):
+    name = config.load(main, quiet=True)["project"].get("default_branch")
+    if not name:
+        r = state._git(main, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+        name = r.stdout.strip().split("/", 1)[-1] if r.returncode == 0 else ""
+    if not name:
+        raise state.StateError("the default branch is not known: set project.default_branch in .claude/fwx.json")
+    return name
+
+
+def _remote(main, *args):
+    """git against origin, bounded and never asking for a password; (returncode, the first line it said)."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        r = subprocess.run(["git", "-C", main] + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=env, timeout=NET_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return 1, "git %s took longer than %d s" % (args[0], NET_TIMEOUT_S)
+    lines = (r.stderr.strip() or r.stdout.strip()).splitlines()
+    return r.returncode, (lines[-1] if lines else "")
+
+
+def _publish(main, default):
+    """Team project: the documents reach origin's default branch, by rebase and a push that never forces. Documents only: a commit
+    of the default branch outside `.fwx/` is not for this push, so it stops the command with the path."""
+    own = state.PLAN_DIR + "/"
+    dirty = [l[3:] for l in state._git(main, "status", "--porcelain", "--untracked-files=no").stdout.splitlines() if not l[3:].startswith(own)]
+    if dirty:
+        raise state.StateError("%s changed outside %s: commit or restore it, then run this again (the documents are committed here, not pushed)"
+                               % (dirty[0], state.PLAN_DIR + "/"))
+    for attempt in range(PUSH_TRIES):
+        rc, line = _remote(main, "fetch", "-q", "origin", default)
+        if rc:
+            raise state.StateError("fetch from origin failed, so nothing was pushed: %s" % line)
+        up = "refs/remotes/origin/" + default
+        out = [p for p in state._git(main, "diff", "--name-only", up + "...HEAD").stdout.splitlines() if not p.startswith(own)]
+        if out:
+            raise state.StateError("%s is changed on the local %s outside %s: only documents are pushed from here, so nothing was pushed"
+                                   % (out[0], default, own))
+        rc, line = _remote(main, "rebase", up)
+        if rc:
+            _remote(main, "rebase", "--abort")
+            raise state.StateError("the rebase onto origin/%s stopped, nothing was pushed (the checkout is as it was): %s" % (default, line))
+        rc, line = _remote(main, "push", "-q", "origin", "HEAD:refs/heads/" + default)
+        if rc == 0:
+            return
+        if attempt == PUSH_TRIES - 1:
+            raise state.StateError("origin refused the push after %d tries: %s" % (PUSH_TRIES, line))
 
 
 def parser():
