@@ -518,4 +518,24 @@ put(tdir, {"schema": 1, "project": {"app_run": APP}})
 cfg, _ = load(tdir)
 s.eq("a file's project.app_run is loaded unchanged", cfg["project"].get("app_run", "missing") if isinstance(cfg, dict) else cfg, APP)
 
+# --- config.team(): only project.team is read, so a bad value elsewhere (check_timeout_s 0) or an unreadable file never stops `phase new`.
+# Seen red before config.team existed: FAIL: team(): AttributeError: module 'fwx.config' has no attribute 'team' (each case below)
+def team_of(ws):
+    try:
+        return config.team(ws)
+    except Exception as e:  # noqa: BLE001 - the failure under test is any exception
+        return "%s: %s" % (type(e).__name__, e)
+
+tdir = helpers.toy_repo()
+s.eq("team(): no file is False", team_of(tdir), False)
+put(tdir, {"schema": 1, "project": {"team": True}})
+s.eq("team(): true is read", team_of(tdir), True)
+put(tdir, {"schema": 1, "project": {"team": True, "check_timeout_s": 0}})
+s.eq("team(): a bad check_timeout_s does not stop it", team_of(tdir), True)
+put(tdir, {"schema": 1, "project": {"team": "yes"}})
+s.ok("team(): a non-boolean team is a ConfigError naming project.team", "project.team" in str(team_of(tdir)) and "ConfigError" in str(team_of(tdir)), team_of(tdir))
+with open(os.path.join(tdir, ".claude", "fwx.json"), "w") as f:
+    f.write("{not json")
+s.eq("team(): a file that is no JSON is False, as before the key existed", team_of(tdir), False)
+
 s.done()
