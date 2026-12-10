@@ -156,6 +156,8 @@ def _document(prof, name, ppath):
         doc["project"]["app_run"] = copy.deepcopy(prof["app_run"])
     if "check_timeout_s" in prof:  # likewise: without it the file is as it was and fwx applies its default (1200 s)
         doc["project"]["check_timeout_s"] = prof["check_timeout_s"]
+    if prof.get("team") is True:  # likewise: only a team project names it
+        doc["project"]["team"] = True
     if prof.get("repos"):  # likewise: a workspace without nested repos leaves the file as it was
         doc["project"]["repos"] = {n: dict(r, default_branch=_default_branch(os.path.join(ppath, r["path"])))
                                    for n, r in prof["repos"].items()}
