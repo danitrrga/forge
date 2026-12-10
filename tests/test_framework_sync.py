@@ -1027,6 +1027,32 @@ pe = (load(fwfile(ppe)) or {}).get("project", {})
 check("fields: with an empty worktree_setup, project.worktree_setup is not written either -- %s" % pe.get("worktree_setup", "missing from fwx.json"),
       bool(pe) and "worktree_setup" not in pe, pe)
 
+# team reaches project.team of the file, from the project's own file or from its shared file, and is written only when true (rule 2: a
+# project without it leaves the file as it was).
+# Red before the fix: FAIL: team: fwx.json project.team: got no key, want true
+# Against a writer that always writes the key: FAIL: a project without team: fwx.json changed (team: false added)
+ppt = project()
+wt = World()
+wt.put(project_file(ppt, name="teamown", team=True))
+wt.run()
+pt = (load(fwfile(ppt)) or {}).get("project", {})
+check("team: own file reaches fwx.json project.team -- %s" % pt.get("team", "no key"), pt.get("team") is True, pt)
+pps = project()
+with open(os.path.join(pps, "team.json"), "w") as f:
+    json.dump({"framework": True, "team": True}, f)
+wsh = World()
+wsh.put(project_file(pps, name="teamshared", shared="team.json", framework="DROP"))
+wsh.run()
+ps = (load(fwfile(pps)) or {}).get("project", {})
+check("team: shared file reaches fwx.json project.team -- %s" % ps.get("team", "no key"), ps.get("team") is True, ps)
+check("team: a project without team has no team key, its file as before -- %s" % pd.get("team", "no key"), "team" not in pd, pd)
+ppf = project()
+wf = World()
+wf.put(project_file(ppf, name="teamfalse", team=False))
+wf.run()
+pf = (load(fwfile(ppf)) or {}).get("project", {})
+check("team: team false writes no key either -- %s" % pf.get("team", "no key"), bool(pf) and "team" not in pf, pf)
+
 # check_timeout_s reaches project.check_timeout_s of the file, and is written only when set (rule 2: a project without it leaves the file
 # as it was, and fwx reads the missing key as its default, 1200).
 # Red before the fix: FAIL: fields: check_timeout_s reaches project.check_timeout_s -- missing from fwx.json
