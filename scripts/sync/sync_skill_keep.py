@@ -185,7 +185,10 @@ def main():
         # shared file is resolved with the fields that file sets (they have one home, there), and only the others are written back.
         shared, _ = lib.shared_fields(d) if "shared" in d else (None, None)
         shared = shared or {}
-        d, layer_notes = skills.resolve_lists({**d, **shared}, SKILL_KEEP, fn)
+        # The design set's file access follows the member's own skills_keep only: a skills_keep that comes from the shared file must not
+        # add permissions to the member's settings, so the layer is given none to add.
+        layers = {**SKILL_KEEP, "design_permissions": None} if "skills_keep" in shared else SKILL_KEEP
+        d, layer_notes = skills.resolve_lists({**d, **shared}, layers, fn)
         d = {k: v for k, v in d.items() if k not in shared}
         # A key the shared file sets is the team's, whole: the layers cannot be written into it, so a note about it would never go
         # away. Only a change to what the project file itself holds is a change.

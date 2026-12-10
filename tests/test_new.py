@@ -756,7 +756,7 @@ def a_framework_fields(w):
 
 SHARED = os.path.join(".claude", "forge-project.json")
 SHARED_DOC = {"_doc": "a note", "framework": True, "factory": "off", "checks": ["pnpm check"], "checks_quick": ["pnpm lint"],
-              "worktree_setup": ["pnpm install"], "linear_project": "shared-proj", "protected_paths": [SHARED], "servers": [],
+              "worktree_setup": ["pnpm install"], "linear_project": "shared-proj", "protected_paths": [SHARED],
               "skills_keep": ["toy-common"]}
 
 
@@ -798,7 +798,7 @@ def a_shared(w):
         bad.append("register: exit %d, want 0 and a line that names the shared file: %s" % (code, tail(out, 4)))
     if pf.get("shared") != ".claude/forge-project.json":
         bad.append("project file: shared is %r, want '.claude/forge-project.json'" % pf.get("shared"))
-    for key in ("framework", "factory", "checks", "servers"):
+    for key in ("framework", "factory", "checks"):
         if key in pf:
             bad.append("project file carries %s, which the shared file sets (a field in both is an error)" % key)
     if "skills_keep" in pf:
@@ -905,6 +905,66 @@ def a_shared(w):
         r = subprocess.run([sys.executable, script, flag], cwd=w.cwd, env=w.env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
         if "team.claude.json" in r.stdout and "skills +" in r.stdout or (flag == "--check" and r.returncode != 0):
             bad.append("shared skills_keep without the common skill, sync_skill_keep %s does not converge (exit %d): %s" % (flag, r.returncode, tail(r.stdout, 4)))
+    return bad
+
+
+def a_shared_servers(w):
+    """09.1 owner-1 (D28): a shared file never names MCP servers. One that sets `servers` is refused with a line naming the member's own
+    project file; the member's own `servers` still apply.
+    Seen failing first: `servers in the shared file: want the project unreadable naming servers and the project file, got []`."""
+    bad = []
+    d = shared_checkout(w, "team", SHARED_DOC)
+    w.forge("new", d)
+    pfile = w.path("config", "projects", "team.claude.json")
+    pf = read_json(pfile) or {}
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, servers=["toy-server"]), fh)
+    write_json(pfile, {k: v for k, v in pf.items() if k != "servers"})  # a project file that sets servers too is refused for that, not for D28
+    projs, skipped = read_projects(w)
+    why = " ".join(r for _, r in skipped)
+    if "team" in projs or "servers" not in why or "project file" not in why:
+        bad.append("servers in the shared file: want the project unreadable naming servers and the project file, got %s" % skipped)
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(SHARED_DOC, fh)
+    write_json(pfile, dict(pf, servers=["toy-server"]))
+    if (read_projects(w)[0].get("team") or {}).get("servers") != ["toy-server"]:
+        bad.append("control: the member's own servers with a valid shared file: want ['toy-server'], got %s" % read_projects(w))
+    write_json(pfile, pf)
+    return bad
+
+
+def a_shared_design(w):
+    """09.1 owner-2 (D28): design permissions never come in through a shared skills_keep. A shared skills_keep with design-taste adds no
+    permission to the member's project file; the member's own skills_keep with design-taste still adds them.
+    Seen failing first: `shared skills_keep with design-taste: sync_skill_keep --apply wrote design permissions into the project file`."""
+    bad = []
+    d = shared_checkout(w, "team", SHARED_DOC)
+    w.forge("new", d)
+    pfile = w.path("config", "projects", "team.claude.json")
+    pf = read_json(pfile) or {}
+    fj = read_json(w.path("config", "forge.json"))
+    fj.setdefault("skill_keep", {})["design_permissions"] = {"allow": ["Read(//toy-design/**)"], "additionalDirectories": ["/toy-design"]}
+    write_json(w.path("config", "forge.json"), fj)
+    script = os.path.join(w.root, "scripts", "sync", "sync_skill_keep.py")
+
+    def run():
+        return subprocess.run([sys.executable, script, "--apply"], cwd=w.cwd, env=w.env, capture_output=True, text=True, timeout=120,
+                              stdin=subprocess.DEVNULL)
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, skills_keep=["design-taste", "toy-common"]), fh)
+    run()
+    after = read_json(pfile) or {}
+    if "toy-design" in json.dumps(after.get("permissions")):
+        bad.append("shared skills_keep with design-taste: sync_skill_keep --apply wrote design permissions into the project file: %s"
+                   % after.get("permissions"))
+    pf2 = dict(pf, skills_keep=["design-taste", "toy-common"])
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({k: v for k, v in SHARED_DOC.items() if k != "skills_keep"}, fh)
+    write_json(pfile, pf2)
+    run()
+    if "toy-design" not in json.dumps((read_json(pfile) or {}).get("permissions")):
+        bad.append("control: the member's own skills_keep with design-taste: want the design permissions in the project file, got %s"
+                   % (read_json(pfile) or {}).get("permissions"))
     return bad
 
 
@@ -1625,7 +1685,7 @@ def main():
             w.close()
     for label, fn, kw in (("--framework made", a_framework_made, {}), ("handover checks", a_framework_checks, {}),
                           ("framework fields row", a_framework_fields, {}), ("framework fields FAIL", a_fields_fail, {}),
-                          ("a shared project file", a_shared, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
+                          ("a shared project file", a_shared, {}), ("shared servers D28", a_shared_servers, {}), ("shared design D28", a_shared_design, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
                           ("a plugin enabled while asking", a_late_plugin, {"mutate": [LATE]}),
                           ("--memory lite with --framework", a_memory_lite_framework, {}),
                           ("another memory failure", a_other_memory_fail, {"mutate": [OTHER_MEMORY]})):
