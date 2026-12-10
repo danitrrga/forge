@@ -219,7 +219,7 @@ def cmd_commit_docs(a):
         raise state.StateError("%s/ is ignored in %s (its history lives on the data side): commit it the way the project's "
                                "instructions say" % (state.PLAN_DIR, main))
     root = os.path.join(main, state.PLAN_DIR)
-    team = config.load(main, quiet=True)["project"]["team"]
+    team = config.team(main)
     default = _default_branch(main) if team else None
     if team:
         here = state._git(main, "branch", "--show-current").stdout.strip()
@@ -277,7 +277,7 @@ def _pull_default():
     (another branch, a local commit, a change git will not fast-forward over, origin unreachable) leaves the checkout as it is and
     prints one line on stderr with the command to run, and the command goes on with what is on disk."""
     main = config.main_checkout()
-    if not config.load(main, quiet=True)["project"]["team"]:
+    if not config.team(main):
         return
     if state._git(main, "remote", "get-url", "origin").returncode:
         return  # no origin: nothing to pull from
