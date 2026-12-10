@@ -1097,4 +1097,26 @@ s.ok("solo project fetched: FETCH_HEAD exists", not fetched(c0))
 st(c0, "phase", "new", "q", session="s-0")
 s.ok("solo project fetched by phase new: FETCH_HEAD exists", not fetched(c0))
 
+# `phase find` in a team project: a teammate's phase is neither offered nor resolved
+# Seen red before the fix:
+#   FAIL: B: find A's phase: exit code: got 0, want 1
+#   FAIL: B: find of no phase lists only B's: ... 42-auth
+bare, ca, cb = team_world()
+clean("A: phase new", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+clean("A: docs commit", commit_docs(ca, "s-a"), 0)
+clean("B: phase new", st(cb, "phase", "new", "db", "--issue", "VIT-43", session="s-b"), 0)
+clean("B: docs commit", commit_docs(cb, "s-b"), 0)
+r = st(cb, "phase", "find", "v1", "--phase", "42", session="s-b2")
+clean("B: find A's phase", r, 1)
+s.ok("B: find A's phase: the line names --take", "--take" in r.stderr, r.stderr)
+r = st(cb, "phase", "find", "v1", "--phase", "99", session="s-b2")
+clean("B: find no such phase", r, 1)
+s.ok("B: find of no phase lists only B's", "43-db" in r.stderr and "42-auth" not in r.stderr, r.stderr)
+r = st(cb, "phase", "find", "v1", "--phase", "43", session="s-b2")
+clean("B: find B's own phase", r, 0)
+r = st(cb, "phase", "find", "--phase", "43", session="s-b2")
+s.ok("B: find without a milestone lists only B's", "42-auth" not in r.stderr, r.stderr)
+r = st(ca, "phase", "find", "v1", "--phase", "42", session="s-a2")
+clean("A: find A's own phase", r, 0)
+
 s.done()
