@@ -319,6 +319,21 @@ def _check_team(cfg, path):
         raise _bad(path, "project.team is %r, not true or false" % (v,))
 
 
+def team(cwd=None):
+    """`project.team` of the workspace's file and nothing else of it, so a bad value elsewhere never stops `fwx phase new`. A missing
+    or unreadable file is False, as before the key existed; a `team` that is no boolean is a ConfigError."""
+    path = os.path.join(_home(cwd)[0], FILE)
+    try:
+        data = _read(path)
+    except UnreadableFile:
+        return False
+    project = (data or {}).get("project")
+    v = project.get("team", False) if isinstance(project, dict) else False
+    if not isinstance(v, bool):
+        raise _bad(path, "project.team is %r, not true or false" % (v,))
+    return v
+
+
 def load(cwd=None, quiet=False):
     """The configuration: the main checkout's .claude/fwx.json laid over DEFAULTS, validated. `_source` is the
     path read, or None when the file is missing (then one line on stderr, once per process, unless `quiet`)."""
