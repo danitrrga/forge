@@ -858,9 +858,8 @@ clean("project.team false: numbers as ever", st(tt, "phase", "new", "next", sess
 #   FAIL: B sees A's phase after its own docs commit: got [], want ['42-auth'] (no push)
 #   FAIL: docs commit on feat/x: committed on feat/x, want a refusal
 #   FAIL: src/x reached origin's default branch
-# Controls, each seen red on state.py changed in one place:
-#   the push with --force (the racer's commit is overwritten): FAIL: the race: the commit that landed between fetch and push is gone from origin
-#   the push without the outside-.fwx check: FAIL: src/x reached origin's default branch
+# First hook version wrote the racer into git's receive quarantine, so no race happened:
+#   FAIL: the race: the commit that landed between fetch and push is kept: got ['docs'], want ['racer']
 def rev(repo, ref="HEAD"):
     return helpers.git(repo, "rev-parse", ref).strip()
 
@@ -916,7 +915,7 @@ s.eq("docs commit on feat/x: nothing committed", rev(cb), before)
 helpers.git(cb, "switch", "-q", "master")
 
 # the push is rejected once (a commit lands on origin between the fetch and the push) and lands on the retry
-hook = helpers.write(bare, "hooks/pre-receive", "#!/bin/sh\n[ -e raced ] && exit 0\n: > raced\n"
+hook = helpers.write(bare, "hooks/pre-receive", "#!/bin/sh\n[ -e raced ] && exit 0\n: > raced\nunset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n"
                      "p=$(git rev-parse refs/heads/master)\nt=$(git rev-parse refs/heads/master^{tree})\n"
                      "export GIT_AUTHOR_NAME=r GIT_AUTHOR_EMAIL=r@example.test GIT_COMMITTER_NAME=r GIT_COMMITTER_EMAIL=r@example.test\n"
                      "n=$(git commit-tree \"$t\" -p \"$p\" -m racer)\ngit update-ref refs/heads/master \"$n\"\n", mode=0o755)
