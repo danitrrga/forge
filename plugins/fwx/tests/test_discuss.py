@@ -271,11 +271,11 @@ def who(repo, email, name=None):
     helpers.git(repo, "config", "user.name", name or "Person")
 
 
-tr = toy()
+tr = toy({"project": {"linear_project": "toy-project", "team": True}})  # authors are a team's
 who(tr, "a@example.test", "Ann Ay")
-pa = state.new_phase("a-work", cwd=tr)
+pa = state.new_phase("a-work", cwd=tr, issue="VIT-1")
 who(tr, "b@example.test", "Bea Bee")
-pbb = state.new_phase("b-work", cwd=tr)
+pbb = state.new_phase("b-work", cwd=tr, issue="VIT-2")
 who(tr, "a@example.test", "Ann Ay")
 d = discuss.build(load(tr), cwd=tr, now=NOW)
 s.eq("discuss open_phases leaves out b's phase: got %d phases, want 1" % len(d["open_phases"]), [os.path.basename(p["dir"]) for p in d["open_phases"]], ["01-a-work"])

@@ -203,8 +203,11 @@ def _email(detail):
 
 def identity(cwd=None):
     """`<email> <name>` of the main checkout's git config, the person this session works as, or None when git has no
-    `user.email` there. Only the checkout's own configuration counts: an environment's GIT_AUTHOR_* does not."""
+    `user.email` there or the project is not a `project.team` one: authorship is a team's, a solo project's phases are
+    anyone's. Only the checkout's own configuration counts: an environment's GIT_AUTHOR_* does not."""
     main = config.main_checkout(cwd)
+    if not config.team(main):
+        return None
     email = _git(main, "config", "user.email").stdout.strip()
     if not email or " " in email:
         return None
