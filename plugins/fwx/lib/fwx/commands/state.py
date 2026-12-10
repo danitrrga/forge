@@ -317,10 +317,14 @@ def _publish(main, default):
         if rc:
             raise state.StateError("fetch from origin failed, so nothing was pushed: %s" % line)
         up = "refs/remotes/origin/" + default
-        out = [p for p in state._git(main, "diff", "--no-renames", "--name-only", up + "...HEAD").stdout.splitlines() if not p.startswith(own)]
-        if out:
-            raise state.StateError("%s is changed on the local %s outside %s: only documents are pushed from here, so nothing was pushed"
-                                   % (out[0], default, own))
+        # every commit about to be pushed, not their net tree: a file one commit adds and the next removes would be published
+        commit = None
+        for l in state._git(main, "log", "-m", "--no-renames", "--name-only", "--format=@@%h", up + "..HEAD").stdout.splitlines():
+            if l.startswith("@@"):
+                commit = l[2:]
+            elif l and not l.startswith(own):
+                raise state.StateError("%s is changed by commit %s on the local %s outside %s: only documents are pushed from here, so nothing was pushed"
+                                       % (l, commit, default, own))
         rc, line = _remote(main, "rebase", up)
         if rc:
             _remote(main, "rebase", "--abort")

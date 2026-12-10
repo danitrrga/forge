@@ -347,12 +347,16 @@ def resolve(cwd=None, session=None):
 
 _FOLDER = re.compile(r"(subprojects/[^/]+/)?milestones/v\d+(\.\d+)?/phases/\d+(\.\d+)*-[^/]+(/\d+\.\d+-[^/]+)?\Z")  # a phase folder or a part folder, under .fwx/
 _NUMBER = re.compile(r"\d+(\.\d+)?\Z")
+_PART_DIR = re.compile(r"\d+\.\d+-")
 FIND_FORMS = "a milestone and a phase number, as in `v1 --phase 8.1` (`.1` only for a part); nothing is the bound phase"
 
 
-def _open_list(scope, milestone):
+def _open_list(scope, milestone, me=False):
+    """The open phases of `milestone` as a line; `me` as in `open_phases`: in a team project only this person's."""
     rows = ["%s/%s [%s]" % (milestone, p.name, last_stage(p) or "no stage")
-            for p in phases(scope, milestone) if last_stage(p) not in CLOSED_STAGES] if milestone else []
+            for p in phases(scope, milestone)
+            if last_stage(p) not in CLOSED_STAGES and (me is False or author(p) is None or (me is not None and _email(author(p)) == _email(me)))
+            ] if milestone else []
     return "; ".join(rows) if rows else "no open phase"
 
 
@@ -366,6 +370,8 @@ def find_phase(query, cwd=None, session=None):
     root = plan_root(cwd)
     bound = read_session(cwd, session)
     scope = scope_root(root, bound["subproject"] if bound else None)
+    team = config.team(cwd)
+    me = identity(cwd) if team else False  # a team's find offers and resolves this person's phases only
     if len(query) == 1 and (os.sep in query[0] or "/" in query[0] or os.path.isdir(query[0])):
         p = os.path.abspath(query[0])
         rel = os.path.relpath(p, str(root)).replace(os.sep, "/")
@@ -377,7 +383,7 @@ def find_phase(query, cwd=None, session=None):
         found = resolve(cwd, session)["phase_dir"]
         if found:
             return [Path(found)]
-        raise StateError("no phase is bound to this session and %s (name one: %s)" % (_open_list(scope, current_milestone(scope)), FIND_FORMS))
+        raise StateError("no phase is bound to this session and %s (name one: %s)" % (_open_list(scope, current_milestone(scope), me), FIND_FORMS))
     milestone = None
     if _MILESTONE.match(words[0].lower()):
         milestone, words = words[0].lower(), words[1:]
@@ -385,7 +391,7 @@ def find_phase(query, cwd=None, session=None):
         raise StateError("%r is not a phase: a slug is not a phase number. Use %s" % (" ".join(query), FIND_FORMS))
     if milestone is None:  # one form: the milestone is always typed, even with a single milestone
         current = current_milestone(scope)
-        raise StateError("name the milestone too, as in `%s --phase %s`; open: %s" % (current, words[0], _open_list(scope, current)) if current
+        raise StateError("name the milestone too, as in `%s --phase %s`; open: %s" % (current, words[0], _open_list(scope, current, me)) if current
                          else "no phase %s: %s has no milestone" % (words[0], scope))
     if milestone not in milestones(scope):
         raise StateError("no milestone %s in %s (it has %s)" % (milestone, scope, ", ".join(milestones(scope)) or "none"))
@@ -395,7 +401,10 @@ def find_phase(query, cwd=None, session=None):
         pool = [part for p in pool if _num_key(p.name)[0] == number[:1] for part in subphases(p)]
     found = [p for p in pool if _num_key(p.name)[0] == number]
     if not found:
-        raise StateError("no phase %s in %s; open: %s" % (words[0], milestone, _open_list(scope, milestone)))
+        raise StateError("no phase %s in %s; open: %s" % (words[0], milestone, _open_list(scope, milestone, me)))
+    if team:
+        for p in found:  # a part has no author of its own: its phase's counts
+            check_mine(p.parent if _PART_DIR.match(p.name) else p, me)
     return found
 
 
@@ -657,8 +666,11 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None, iss
     _check_slug(slug)
     if issue is not None and not _ISSUE.match(issue):
         raise StateError("bad issue key %r: LETTERS-NUMBER, as VIT-42" % (issue,))
-    if issue is None and config.team(cwd):
-        raise StateError("this project is a team's: `fwx phase new SLUG --issue KEY` names the issue whose number the phase takes")
+    if config.team(cwd):
+        if issue is None:
+            raise StateError("this project is a team's: `fwx phase new SLUG --issue KEY` names the issue whose number the phase takes")
+        if identity(cwd) is None:
+            raise StateError(no_identity_line())
     if milestone is not None and not _MILESTONE.match(milestone):
         raise StateError("bad milestone name %r: vN or vN.M" % (milestone,))
     bound = read_session(cwd, session)
