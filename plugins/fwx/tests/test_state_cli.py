@@ -985,6 +985,88 @@ s.eq("a tracked change outside .fwx/: origin unchanged", rev(bare, "master"), or
 s.ok("a tracked change outside .fwx/: no rebase in progress", not os.path.exists(os.path.join(ca, ".git", "rebase-merge")))
 helpers.git(ca, "checkout", "-q", "--", "README")
 
+def push_file(clone, path, text, msg="up"):
+    helpers.git(clone, "pull", "-q", "--rebase", "origin", "master")
+    helpers.write(clone, path, text)
+    helpers.git(clone, "add", path)
+    helpers.git(clone, "commit", "-q", "-m", msg)
+    helpers.git(clone, "push", "-q", "origin", "master")
+
+
+# the guard asks git per commit, with names it can read back exactly
+# Seen red before the fix (on 0e924dc):
+#   FAIL: a path named @@x outside .fwx/: exit code: got 0, want 1 (origin moved)
+#   FAIL: a non-ASCII document: exit code: got 1, want 0 (the line names the "\303\261"-quoted .fwx/ path)
+#   FAIL: a pull merge of a teammate's code: exit code: got 1, want 0 (src/app.py is changed by commit <merge> ... outside .fwx/)
+#   FAIL: a pushed phase removed: exit code: got 1, want 0 (the rebase onto origin/master stopped ... Please commit or stash them.)
+#   FAIL: an ours merge under rebase.rebaseMerges=true: exit code: got 1, want 0
+# and, with the guard on `--cc` and the rebase left without --no-rebase-merges:
+#   FAIL: an ours merge under rebase.rebaseMerges=true: origin src/app.py: got '1', want '2'
+helpers.write(ca, "@@x", "x\n")
+helpers.git(ca, "add", "@@x")
+helpers.git(ca, "commit", "-q", "-m", "at at")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("a path named @@x outside .fwx/", r, 1)
+s.ok("a path named @@x outside .fwx/: the line names @@x", "@@x" in r.stderr, r.stderr)
+s.eq("a path named @@x outside .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+helpers.write(ca, "src/ñ.txt", "n\n")
+helpers.git(ca, "add", "src/ñ.txt")
+helpers.git(ca, "commit", "-q", "-m", "enye")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+r = commit_docs(ca, "s-a")
+clean("a non-ASCII code path outside .fwx/", r, 1)
+s.ok("a non-ASCII code path outside .fwx/: the line names it as written", "src/ñ.txt" in r.stderr, r.stderr)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notas-ñ.md", "ñ\n")
+r = commit_docs(ca, "s-a")
+clean("a non-ASCII document", r, 0)
+s.ok("a non-ASCII document: on origin", "notas-ñ.md" in helpers.git(bare, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "master"))
+
+# a pull merge of a teammate's code: the merge is not pushed (the rebase flattens it), so it is not judged
+push_file(cb, "src/app.py", "1\n")
+helpers.git(ca, "pull", "-q", "--no-rebase", "origin", "master")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "merge\n")
+helpers.git(ca, "add", ".fwx")
+helpers.git(ca, "commit", "-q", "-m", "local docs")
+push_file(cb, "src/app.py", "2\n")
+helpers.git(ca, "fetch", "-q", "origin")
+helpers.git(ca, "-c", "pull.rebase=false", "merge", "-q", "-m", "merge", "origin/master")
+before = helpers.git(bare, "rev-parse", "master")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "merge2\n")
+r = commit_docs(ca, "s-a")
+clean("a pull merge of a teammate's code", r, 0)
+changed = helpers.git(bare, "diff", "--name-only", before.strip() + "..master").split()
+s.ok("a pull merge of a teammate's code: only .fwx/ paths pushed", changed and all(p.startswith(".fwx/") for p in changed), changed)
+
+# a phase removed after it was pushed: the deletion is committed too, then pushed
+clean("A: phase new 2", st(ca, "phase", "new", "gone", "--issue", "VIT-77", session="s-a"), 0)
+clean("A: docs commit before remove", commit_docs(ca, "s-a"), 0)
+gone = [n for n in origin_phases(bare) if n.endswith("-gone")]
+s.eq("a pushed phase removed: it is on origin first", len(gone), 1)
+clean("A: phase remove", st(ca, "phase", "remove", ".fwx/milestones/v1/phases/" + (gone or ["x"])[0], session="s-a"), 0)
+r = commit_docs(ca, "s-a")
+clean("a pushed phase removed", r, 0)
+s.ok("a pushed phase removed: gone from origin", not [n for n in origin_phases(bare) if n.endswith("-gone")], origin_phases(bare))
+
+# rebase.rebaseMerges=true must not bring a merge back: A's `-s ours` merge keeps A's file, the rebase takes origin's
+helpers.git(ca, "config", "rebase.rebaseMerges", "true")
+push_file(cb, "src/app.py", "3\n")
+helpers.git(ca, "fetch", "-q", "origin")
+helpers.write(ca, ".fwx/p.md", "p\n")
+helpers.git(ca, "add", ".fwx/p.md")
+helpers.git(ca, "commit", "-q", "-m", "p")
+helpers.git(ca, "-c", "pull.rebase=false", "pull", "-q", "-s", "ours", "origin", "master")
+helpers.write(ca, ".fwx/p.md", "p2\n")
+r = commit_docs(ca, "s-a")
+clean("an ours merge under rebase.rebaseMerges=true", r, 0)
+s.eq("an ours merge under rebase.rebaseMerges=true: origin src/app.py", helpers.git(bare, "show", "master:src/app.py").strip(), "3")
+helpers.git(ca, "config", "--unset", "rebase.rebaseMerges")
+
 # a project without `team` commits and does not push
 bare0, c0, _ = team_world(team=False)
 helpers.write(c0, ".fwx/milestones/v1/phases/01-x/notes.md", "n\n")
@@ -1000,14 +1082,6 @@ s.eq("no team: nothing pushed", helpers.git(bare0, "log", "--format=%s", "master
 #   a list that fetches in every project:          FAIL: solo project fetched: FETCH_HEAD exists
 def fetched(repo):
     return os.path.exists(os.path.join(repo, ".git", "FETCH_HEAD"))
-
-
-def push_file(clone, path, text, msg="up"):
-    helpers.git(clone, "pull", "-q", "--rebase", "origin", "master")
-    helpers.write(clone, path, text)
-    helpers.git(clone, "add", path)
-    helpers.git(clone, "commit", "-q", "-m", msg)
-    helpers.git(clone, "push", "-q", "origin", "master")
 
 
 bare, ca, cb = team_world()
