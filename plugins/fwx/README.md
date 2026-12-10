@@ -163,6 +163,16 @@ The file is generated, so change its source and not the file. To change one, ask
 
 A project may keep a shared file in its checkout (forge: `.claude/forge-project.json`, named by the project's `shared` field) that the whole team gets by `git pull`. It sets the project's shape and its checks only: `framework`, `factory`, `factory_ui_bugs`, `checks`, `checks_quick`, `worktree_setup`, `protected_paths`, `linear_project`, `check_timeout_s`, `default_branch_protected` and `skills_keep`. It never names MCP servers (each member lists those in their own project file), and nothing in it adds a hook, a permission or an environment variable, with one exception: a shared `framework: true` fills `LINEAR_API_KEY` from the member's own secret and brings fwx's permission rules. A shared `skills_keep` adds no design permission: that comes in only from the member's own `skills_keep`.
 
+### Working in a team
+
+A project that names a team document runs on five rules:
+
+1. A phase is made with the Linear issue number (`fwx phase new <slug> --issue N`), which a number already taken refuses.
+2. A session binds only to its own phases: another person's phase is offered and attached to no one but its author, unless `--take` hands it over on purpose.
+3. The `.fwx/` documents are pushed straight to the default branch, by design and not by pull request.
+4. `fwx phase list` fetches the default branch and brings the others' phases; when it cannot, it says in one line what to run.
+5. The phase's author signs off its stop and gates; the review between people is the merge of its pull request by the people the team document names as mergers.
+
 ### What is not configurable
 
 The fixed core is code and text, changed by a change to this plugin and never by a key: the stage table (`data/stages.json`), the plan's format, the blocks that stay in every plan and report, the default protected paths, and the texts of the agents and skills.
