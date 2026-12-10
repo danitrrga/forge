@@ -666,8 +666,11 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None, iss
     _check_slug(slug)
     if issue is not None and not _ISSUE.match(issue):
         raise StateError("bad issue key %r: LETTERS-NUMBER, as VIT-42" % (issue,))
-    if issue is None and config.team(cwd):
-        raise StateError("this project is a team's: `fwx phase new SLUG --issue KEY` names the issue whose number the phase takes")
+    if config.team(cwd):
+        if issue is None:
+            raise StateError("this project is a team's: `fwx phase new SLUG --issue KEY` names the issue whose number the phase takes")
+        if identity(cwd) is None:
+            raise StateError(no_identity_line())
     if milestone is not None and not _MILESTONE.match(milestone):
         raise StateError("bad milestone name %r: vN or vN.M" % (milestone,))
     bound = read_session(cwd, session)

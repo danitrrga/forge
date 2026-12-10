@@ -842,6 +842,7 @@ for bad in ("42", "vit 42", "VIT-", "-42", "VIT-4x"):
 s.eq("malformed --issue: nothing made", tree(tj), before)
 tt = helpers.toy_repo()
 helpers.write(tt, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": True}}))
+who(tt, A, "Ann Ay")  # a team phase needs an identity
 before = tree(tt)
 r = st(tt, "phase", "new", "auth", session="s-t")
 clean("team project: phase new without --issue", r, 1)
@@ -1118,5 +1119,22 @@ r = st(cb, "phase", "find", "--phase", "43", session="s-b2")
 s.ok("B: find without a milestone lists only B's", "42-auth" not in r.stderr, r.stderr)
 r = st(ca, "phase", "find", "v1", "--phase", "42", session="s-a2")
 clean("A: find A's own phase", r, 0)
+
+# `phase new` in a team project needs a git identity
+# Seen red before the fix: FAIL: team clone with no identity: phase new: exit code: got 0, want 1
+bare, ca, cb = team_world()
+who(ca, None)
+before = sorted(os.listdir(os.path.join(ca, ".fwx", "milestones", "v1", "phases"))) if os.path.isdir(os.path.join(ca, ".fwx")) else []
+r = st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a")
+clean("team clone with no identity: phase new", r, 1)
+s.ok("team clone with no identity: the line is the git config one", "git config user.email" in r.stderr, r.stderr)
+s.ok("team clone with no identity: no folder", not os.path.isdir(os.path.join(ca, ".fwx", "milestones", "v1", "phases", "42-auth")), r.stderr)
+who(ca, A, "Ann Ay")
+r = st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a")
+clean("team clone with an identity: phase new", r, 0)
+s.eq("team clone with an identity: the author row", [l.split("\t")[3] for l in st(ca, "audit", r.stdout.strip(), "--kind", "author").stdout.splitlines()[1:]], [A + " Ann Ay VIT-42"])
+bare0, c0, _ = team_world(team=False)
+who(c0, None)
+clean("solo clone with no identity: phase new", st(c0, "phase", "new", "q", session="s-0"), 0)
 
 s.done()

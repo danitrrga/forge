@@ -822,7 +822,13 @@ state.append_audit(po, "stage", "executing", sha="abc1234")  # reopened
 r = state.resolve(cwd=am, session="sn")
 s.eq("no identity sees only authorless phases: candidates", base(r["candidates"]), ["02-old"])
 s.eq("no identity: the one authorless phase is bound", base([r["phase_dir"]]), ["02-old"])
-s.eq("no identity and new_phase: no author row, the phase is authorless", [r["kind"] for r in state.audit_rows(state.new_phase("anon", cwd=am, issue="VIT-3"))], [])
+try:  # was an authorless phase; seen red: the call returned a folder
+    state.new_phase("anon", cwd=am, issue="VIT-3")
+    msg = None
+except state.StateError as e:
+    msg = str(e)
+s.ok("no identity and new_phase in a team project: refused with the git config line", msg is not None and "git config user.email" in msg, msg)
+s.ok("no identity and new_phase: no folder made", not any("anon" in n for n in os.listdir(str(state.scope_root(state.plan_root(am), None) / "milestones" / "v1" / "phases"))))
 
 # ---- authors only in a team project (C5): a solo project's phase stays its person's on any identity -------------------------
 # Seen red: the section raised StateError: ... was made by a@example.test Ann Ay: `fwx session attach --take` takes it over (and new_phase wrote an author row)
