@@ -36,11 +36,13 @@ A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") i
 
 State is `<fwx folder>/runs/<run>/state.json`: the Orca run and the terminal made for it (the sender of `run-create`, closed after the workers when the run ends), the pid, the workers, the worktrees the run made, the journal of the `fwx wave`
 calls it made (in order, with their results) and the result. `--resume R` runs the same path again: a call the journal holds is not made again (its
-result is read from it), a worker the state holds is polled, not started again. One live run per branch: a second `wave run` on it exits 2 naming the
+result is read from it: a call replays the first entry not yet replayed whose words equal it exactly, never looking past a `wave merge`, since a wave's
+executors end in any order), a worker the state holds is polled, not started again. One live run per branch: a second `wave run` on it exits 2 naming the
 run and `--resume`, and a lock on the branch (`lock_branch`, held until the process ends) closes the gap before the first record is written. A settled
 worker that cannot be released after RELEASE_TRIES keeps its slot: the run ends failed and starts nobody beside it. Whatever the ending, the run removes
 every worktree it made that holds no unmerged or uncommitted work and whose worker was released (execute/cleanup.py, which never forces) and names the
-rest in `kept` with the reason. A run that ends failed or needs-owner (not a fenced one, which resumes) also writes its reason as a `stage` row of the part's audit log
+rest in `kept` with the reason; each worker's report.json was copied into the run's folder (`reports/<unit>/report.json`, `reports/<unit>-<k>/` for its k-th attempt) as it was released, so a failed or
+cut run keeps its reviewers' evidence. A run that ends failed or needs-owner (not a fenced one, which resumes) also writes its reason as a `stage` row of the part's audit log
 (`record_end`; the stage stays the part's own), because state.json is not committed and a retake elsewhere reads the branch. It ends with one line, `run <R> <done|failed|needs-owner>: <why>`; the details are
 `fwx wave --run R --json`.
 
@@ -50,7 +52,7 @@ the gate and its CI wait as `gate: ...` lines, the review and its findings), and
 set ORCA_TERMINAL_HANDLE (`sender`; left open), else one it makes in the phase worktree it runs from (never in the main checkout, which would put a tab in the owner's own workspace) and closes.
 Its status mail to the orchestrator has a short subject and a body that adds to it, never the same text twice.
 
-Imports the standard library, fwx.config, fwx.state, fwx.sysutil, core.stages and execute.base, cleanup and orca.
+Imports the standard library, fwx.config, fwx.state, fwx.sysutil, core.stages and execute.base, cleanup, orca and report.
 """
 import json
 import os
@@ -63,8 +65,8 @@ import time
 
 from fwx import config, state as audit, sysutil
 from fwx.core import stages, tags
-from fwx.execute import cleanup, orca
-from fwx.execute.base import WaveError, out
+from fwx.execute import cleanup, orca, report
+from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
 
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
@@ -72,6 +74,7 @@ LIMIT_S = {"executor": 90 * 60, "reviewer": 30 * 60, "security-reviewer": 30 * 6
 STATES = ("done", "failed", "needs-owner")
 RELEASE_TRIES = 3
 REPLY_GRACE_S = 15.0
+REPORT_MAX = 1 << 20  # a worker's report.json over this many bytes is not copied into the run's folder (`keep_report`)
 STALL_S = 15 * 60  # a worker Orca shows as working whose `lastActivity` is this old is reported to the orchestrator, once (it is not stopped)
 _AGO = re.compile(r"(\d+)(m|h|d|mo|y) ago$")
 EVENTS = 8  # the last progress lines kept in state.json["events"], for `wave list --json` (the Orca panel)
@@ -81,8 +84,17 @@ ASK = ("\nThis run has an orchestrator. A blocking question or a blocker is aske
 
 def progress(line):
     """One plain line of what the run is doing, on stdout and flushed at once: the owner watches the run scroll by in its terminal."""
-    sys.stdout.write(" ".join(str(line).split()) + "\n")
-    sys.stdout.flush()
+    write_line(sys.stdout, " ".join(str(line).split()))
+
+
+def write_line(stream, text):
+    """`text` and a newline on `stream`, flushed. A detached run on Windows writes the locale code page: a character it has none for is replaced, not fatal."""
+    try:
+        stream.write(text + "\n")
+    except UnicodeEncodeError:
+        enc = getattr(stream, "encoding", None) or "ascii"
+        stream.write((text + "\n").encode(enc, "replace").decode(enc))
+    stream.flush()
 
 
 class Fenced(Exception):
@@ -145,6 +157,46 @@ def load_state(top, run):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def copy_report(run, folder, worktree, unit, overwrite=True):
+    """Copy the report.json of the worker in `worktree` into the run's `folder`, `reports/<unit>[-<attempt>]/report.json` (named as the worktree is): `(path, None)`
+    when copied, `(None, None)` when there is none to copy (or, with `overwrite` False, a copy is already there), `(None, why)` when it was not copied. Only a report
+    the run would read is copied: its real path inside the worktree with no link or junction on the way (report.read_report_json), JSON, at most REPORT_MAX
+    bytes. Never raises. One rule for `Run.keep_report` (a worker released) and `fwx wave cleanup` (a run that never got to release them)."""
+    src = os.path.join(worktree, AGENT_DIR, run, unit, "report.json")
+    name = os.path.basename(worktree)[len(run) + 1:] or unit
+    dest = os.path.join(folder, "reports", name, "report.json")
+    try:
+        if not os.path.isfile(src) or (not overwrite and os.path.exists(dest)):
+            return None, None
+        size = os.path.getsize(src)
+        if size > REPORT_MAX:
+            return None, "%s: %d bytes, over %d: not copied" % (src, size, REPORT_MAX)
+        data = report.read_report_json(src, worktree)
+        if data is None:
+            return None, "%s: outside its worktree, behind a link, or not JSON: not copied" % src
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=1)
+            f.write("\n")
+        sysutil.replace(dest + ".tmp", dest)
+        return dest, None
+    except OSError as e:
+        return None, "%s: %s" % (src, e)
+
+
+def keep_reports(top, run, paths):
+    """Before `fwx wave cleanup` removes worktrees: copy the report.json of each worker worktree in `paths` that the run's state names, never over a copy
+    already in the run's folder (DTC-190: a coordinator killed outright released nobody). The list of what was not copied, with why."""
+    units = {os.path.realpath(w["path"]): w["unit"] for w in (load_state(top, run) or {}).get("worktrees") or []
+             if isinstance(w, dict) and w.get("path") and w.get("unit")}
+    errors = []
+    for path in paths:
+        unit = units.get(os.path.realpath(path))
+        if unit:
+            errors.extend(e for e in [copy_report(run, os.path.join(runs_folder(top), run), path, unit, overwrite=False)[1]] if e)
+    return errors
 
 
 def all_states(top):
@@ -252,6 +304,7 @@ class Run:
         self.cap = args["cap"]
         self.head = args["base"]
         self.seq, self.counts = 0, {}
+        self.taken = set()  # journal entries past `seq` already replayed (a wave's reports, matched by unit)
         self.owed = []  # blockers the review left as `consider`: no fix can close them, the record cannot pass without the owner
         self.council_owed = False  # the parcel of the pass in hand is high or critical
         self.poll_s, self.idle_s = env_seconds("FWX_RUN_POLL_S", 5.0), env_seconds("FWX_RUN_IDLE_S", 60.0)
@@ -284,13 +337,22 @@ class Run:
     def step(self, *words, no_json=False, echo=None):
         """(exit code, the JSON the call printed). A call the journal already holds (a resumed run) is not made again. `echo` is a prefix: each stderr
         line of the call is shown as a progress line behind it while the call runs (the gate's CI wait is minutes long)."""
-        i, journal = self.seq, self.st["steps"]
-        self.seq += 1
+        journal = self.st["steps"]
+        while self.seq in self.taken:  # entries already replayed out of order are passed over
+            self.taken.discard(self.seq)
+            self.seq += 1
+        i = self.seq
         if i < len(journal):
-            if journal[i]["words"] != list(words):
+            j = self.replayed(i, list(words))
+            if j is None:
                 raise Stop("failed", "the journal of run %s has `%s` at step %d and the run now makes `%s`: it cannot be resumed" % (
                     self.run, " ".join(journal[i]["words"][:2]), i, " ".join(words[:2])))
-            return journal[i]["rc"], journal[i]["result"]
+            if j == i:
+                self.seq += 1
+            else:
+                self.taken.add(j)
+            return journal[j]["rc"], journal[j]["result"]
+        self.seq += 1
         r = self.call(words, echo)
         result = None
         for row in reversed(r.stdout.strip().splitlines()):
@@ -308,6 +370,19 @@ class Run:
         journal.append({"words": list(words), "rc": r.returncode, "result": result})
         self.save()
         return r.returncode, result
+
+    def replayed(self, i, words):
+        """The index of the journal entry that replays `words` when `i` is the first not replayed: the first entry from `i` on, not yet replayed, whose words
+        equal them exactly; the scan never passes a `wave merge` (one that is not the match ends it). A wave's parallel executors report, and spend their retries,
+        in the order they end, and the replay walks them in plan order (DTC-190); the entries passed over stay to be replayed in their turn. None: the run no
+        longer makes what the journal holds."""
+        journal = self.st["steps"]
+        for j in range(i, len(journal)):
+            if j not in self.taken and journal[j]["words"] == words:
+                return j
+            if journal[j]["words"][:2] == ["wave", "merge"]:
+                return None
+        return None
 
     def call(self, words, echo):
         argv = [sys.executable, FWX] + list(words)
@@ -506,7 +581,8 @@ class Run:
         return rec
 
     def release(self, rec, state=None):
-        """Stop (unless settled) and release a worker once; never raises: what could not be released is in the state."""
+        """Stop (unless settled) and release a worker once, then keep its report (after the stop, so nothing it writes is missed; its worktree is still there);
+        never raises: what could not be released is in the state."""
         if rec["released"] or not rec["dispatch"]:
             return
         try:
@@ -519,7 +595,19 @@ class Run:
             rec["released"] = True
         except orca.OrcaError as e:
             self.st.setdefault("release_errors", []).append("%s: %s" % (rec["dispatch"], e))
+        self.keep_report(rec)
         self.save()
+
+    def keep_report(self, rec):
+        """Copy the worker's report.json into the run's folder, `reports/<unit>[-<attempt>]/report.json` (named as its worktree is), and name it in `rec["report"]`:
+        the cleanup removes the worktree, and a failed or cut run must keep its reviewers' evidence (DTC-190). Only a report the run would read is copied: its real
+        path inside the worktree with no link or junction on the way (report.read_report_json), JSON, and at most REPORT_MAX bytes. Never raises; a report not copied
+        is in `report_errors`."""
+        dest, error = copy_report(self.run, self.folder, rec["worktree"], rec["unit"])
+        if error:
+            self.st.setdefault("report_errors", []).append(error)
+        elif dest:
+            rec["report"] = dest
 
     def settle(self, rec, state=None):
         """Release a settled worker before its slot is used again: retried a few times, and when it will not go the run ends failed, since a worker

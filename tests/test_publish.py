@@ -720,11 +720,25 @@ def commit_cases():
         "note: --all left out 1 untracked file(s) of the private history; name a path to commit a new file")
     lacks("mixed: a tracked data file is not announced", out, "config/projects/a.claude.json went")
     want("mixed: only the new data file is left", dirty(root), ([], ["?? notes/new.md"]))
-    # Named, the new file goes in, with the private-by-default line.
-    code, out = forge(root, "commit", "-m", "new note", "notes/new.md")
+    # Named, the new files go in, with ONE private-by-default line for all of them (a heal's plan.md and status.md printed a
+    # note each, noise on every commit where private is the point). Red before the change:
+    #   "mixed: one private-by-default line for two new files: output lacks 'note: 2 new file(s) went to the private history; ...'"
+    write(root, "notes/two.md", "two\n")
+    code, out = forge(root, "commit", "-m", "new note", "notes/new.md", "notes/two.md")
     want("a new data file named = exit", code, 0)
-    want("a new data file named: data files", files_of(root, data=True), ["notes/new.md"])
-    has("mixed: the private-by-default line", out, "notes/new.md went to the private history; to publish it, add !/notes/new.md to .gitignore")
+    want("a new data file named: data files", files_of(root, data=True), ["notes/new.md", "notes/two.md"])
+    has("mixed: one private-by-default line for two new files", out,
+        "note: 2 new file(s) went to the private history; to publish one, add its line to .gitignore, as !/notes/new.md "
+        "(under an ignored directory, !/notes/ and /notes/* first)")
+    want("mixed: the note is one line", sum(1 for x in out.splitlines() if x.startswith("note:")), 1)
+    # review o-1: almost every private file is nested, and `!/<path>` alone re-includes nothing under `/*`. Red before:
+    #   FAIL mixed: one private-by-default line for two new files: output lacks '... as !/notes/new.md (under an ignored directory ...'
+    # A top-level file needs no directory clause.
+    write(root, "top.md", "top\n")
+    code, out = forge(root, "commit", "-m", "top note", "top.md")
+    want("a new top-level data file = exit", code, 0)
+    has("a top-level file: its line", out, "note: 1 new file(s) went to the private history; to publish one, add its line to .gitignore, as !/top.md")
+    lacks("a top-level file: no directory clause", out, "under an ignored directory")
     want("mixed: nothing left in either", dirty(root), ([], []))
     # Named paths narrow the set.
     write(root, "forge/extra.py", "X = 2\n")

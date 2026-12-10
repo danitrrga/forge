@@ -29,7 +29,7 @@ jobs:
       fwx: ${{ steps.select.outputs.fwx }}
       suite: ${{ steps.select.outputs.suite }}
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,7 +87,7 @@ jobs:
       matrix:
         shard: ["1/3", "2/3", "3/3"]
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -118,7 +118,7 @@ jobs:
       matrix:
         shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,7 +241,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -289,13 +289,13 @@ jobs:
         # (selector, configure), shell completion (discover), toolchain and update (skillpins, toy_home_env), the prune timer;
         # tools/features the system lacks: unshare (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows,
         # test_framework_ignore_block.py exits 77). fwx_expect: test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running
-        # `fwx wave run` (Windows has no POSIX signals); on macOS test_walk.py (its toy app never answers there, DTC-192).
+        # `fwx wave run` (Windows has no POSIX signals).
         include:
           - os: windows-latest
             fwx_expect: "tests/test_wave_run_signals.py"
             expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_messages.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
           - os: macos-latest
-            fwx_expect: "tests/test_walk.py"
+            fwx_expect: ""
             expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -325,7 +325,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

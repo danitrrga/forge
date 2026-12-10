@@ -9,7 +9,7 @@ merge-base to HEAD, with the tasks' tags and `ui` of the phase plan and its subp
   - else a closing review: a run of its own (`args.from == "close"`, run.py `close_review`) starts FRESH workers through orca.start for the seats over
     base..HEAD (run.py released each part's reviewers as they settled and finish() removed their worktrees, so none is reused). It writes nothing: a finding
     to fix ends it needs-owner.
-The record is written to `<phase>/close-record.json`, checked by core.record, and posted with `fwx tags record --post --pr N`, the PR and the Linear issue
+The record is written to `<phase>/research/close-record.json`, checked by core.record, and posted with `fwx tags record --post --pr N`, the PR and the Linear issue
 labelled by `fwx tags label` (a severity is only raised). With no GitHub origin, or no --pr, the post and the labels are SKIP lines and the record stays in
 the phase folder. Prints `Parcel: <severity> [<tags>]: <why>` first: the line that goes to the top of the PR body.
 
@@ -29,7 +29,7 @@ from fwx.core import gh, record, tags, verify
 from fwx.execute import prepare, review, run as run_mod
 from fwx.execute.base import WaveError, out, require_top
 
-RECORD_FILE = "close-record.json"
+RECORD_FILE = os.path.join("research", "close-record.json")  # where the .fwx naming rule of `forge commit` takes it
 UNIT = re.compile(r"r\d+(-council|-sec)?\Z")
 SEATS = {"": "reviewer", "-council": "council", "-sec": "security-reviewer"}
 
@@ -248,6 +248,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         emit("record: " + how)
         problems = record.record_problems(rec, parcel["severity"], head, files)
         path = os.path.join(phase, RECORD_FILE)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(rec, f, indent=2, sort_keys=True)
             f.write("\n")
@@ -257,7 +258,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         emit("record: valid, written to %s" % path)
     github = gh.is_github(top)
     if not github:
-        emit("post: SKIP (origin is not GitHub): the record stays in %s" % phase)
+        emit("post: SKIP (origin is not GitHub): the record stays in %s" % os.path.join(phase, RECORD_FILE))
         emit("labels: SKIP (origin is not GitHub)")
         return 0
     if not pr:

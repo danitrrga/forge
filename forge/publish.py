@@ -558,10 +558,9 @@ def cmd_commit(a):
             print(line)
             if code:
                 return code
-    for p in sorted(fresh)[:20]:
-        hint = "" if "/" not in p else " (a file under an ignored directory needs !/%s/ and /%s/* first)" % (
-            p.split("/")[0], p.split("/")[0])
-        print("note: %s went to the private history; to publish it, add !/%s to .gitignore%s" % (p, p, hint))
-    if len(fresh) > 20:
-        print("note: ... and %d more new file(s) went to the private history" % (len(fresh) - 20))
+    if fresh:  # one line, not one per file: for the private folders (.fwx/, docs/, skills/) private is the point
+        first = sorted(fresh)[0]
+        top = first.split("/")[0]
+        print("note: %d new file(s) went to the private history; to publish one, add its line to .gitignore, as !/%s%s" % (
+            len(fresh), first, "" if "/" not in first else " (under an ignored directory, !/%s/ and /%s/* first)" % (top, top)))
     return 0

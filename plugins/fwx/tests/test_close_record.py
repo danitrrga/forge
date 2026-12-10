@@ -8,7 +8,7 @@ alone fail the gate's rule (`reviewer 1 (...) did not read <the other part's fil
   low                                      no record (a `record: not owed` line), the `Parcel:` line only;
   a one-part phase whose review covered the head   that review stands, no second pass (`reused the review of run R`);
   anything else                            a closing review: fresh reviewer workers started through orca.start for the parcel's seats over base..HEAD;
-and writes `<phase>/close-record.json`, posts it with `fwx tags record --post --pr N` and labels the PR with `fwx tags label` when the origin is GitHub (a fake
+and writes `<phase>/research/close-record.json`, posts it with `fwx tags record --post --pr N` and labels the PR with `fwx tags label` when the origin is GitHub (a fake
 `gh` on PATH records the calls); otherwise the post and the labels are SKIP lines and the record stays in the phase folder.
 
 The fake Orca is tests/fake_orca.py behind a wrapper that makes each reviewer report read the files in FAKE_LOOKED (the fake always says it read `a`).
@@ -28,6 +28,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+from fwx import layout  # noqa: E402
 import test_wave_prepare as wp  # noqa: E402
 
 ROOT = helpers.ROOT
@@ -105,8 +107,15 @@ def case_two_part(wr):
         s.ok("close: it says the seats were fresh workers", any(x.startswith("record: closing review run ") and "fresh seats" in x for x in lines), r.stdout)
         started = [(x["unit"], x["agent"], x["model"]) for x in w.starts()]
         s.eq("close: one fresh reviewer, a Claude Opus beside the Sonnet author", started, [("r1", "claude", "opus")])
-        rec_path = os.path.join(w.part, "close-record.json")
-        s.ok("close: the record is in the phase folder", os.path.isfile(rec_path), r.stdout)
+        rec_path = os.path.join(w.part, "research", "close-record.json")
+        s.ok("close: the record is in the phase's research folder", os.path.isfile(rec_path), r.stdout)
+        # where close writes it is a path the .fwx naming rule of `forge commit` accepts (it refused `<phase>/close-record.json`:
+        # "close-record.json is not a file of a phase; belongs in research/close-record.json of the phase")
+        fwx_root = w.part[:w.part.index(os.sep + ".fwx" + os.sep) + 5]
+        s.eq("close: the .fwx layout check accepts the record's path",
+             layout.check(fwx_root, [os.path.relpath(rec_path, fwx_root)])[0], [])
+        s.eq("close: control, the layout check refuses the old path",
+             len(layout.check(fwx_root, [os.path.relpath(os.path.join(w.part, "close-record.json"), fwx_root)])[0]), 1)
         if os.path.isfile(rec_path):
             rec = json.load(open(rec_path))
             s.eq("close: the record's reviewer read the files of both parts", rec["reviewers"][0]["looked_at"], ["src/a.py", "src/b.py"])
@@ -145,7 +154,7 @@ def case_reuse(wr):
             else:
                 s.ok("reuse, control: a review that did not read the file is not reused, a closing review runs",
                      any(x.startswith("record: closing review run ") for x in r.stdout.splitlines()) and len(after) == len(before) + 1, "%r\n%s" % (after, r.stdout))
-            rec_path = os.path.join(w.part, "close-record.json")
+            rec_path = os.path.join(w.part, "research", "close-record.json")
             r2 = helpers.fwx(w.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=w.env())
             s.eq("reuse (%s): the record passes the head check" % covered, (r2.returncode, r2.stdout.strip()), (0, "record valid"))
         finally:
@@ -170,7 +179,7 @@ def case_reuse_failed(wr):
         s.eq("reuse, a failed run (its fixer never returned): exit (the closing review found it still to fix)", r.returncode, 3)
         s.ok("reuse, a failed run: no review of it is reused", not any("reused the review" in x for x in r.stdout.splitlines()), r.stdout)
         s.ok("reuse, a failed run: a fresh closing review ran", len(w.starts()) > before, "")
-        p = os.path.join(w.part, "close-record.json")
+        p = os.path.join(w.part, "research", "close-record.json")
         s.ok("reuse, a failed run: the record claims no fix that never landed", not os.path.exists(p) or "fixed:" not in open(p).read(), open(p).read() if os.path.exists(p) else "")
     finally:
         wr._cleanup_world(w)
@@ -185,7 +194,7 @@ def case_reuse_failed(wr):
             s.ok("reuse, control (%s): the run is done" % sev, bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
             r = close(w, looked=("src/a.py",))
             s.eq("reuse, control (%s): exit" % sev, r.returncode, 0)
-            p = os.path.join(w.part, "close-record.json")
+            p = os.path.join(w.part, "research", "close-record.json")
             rows = json.load(open(p))["findings"] if os.path.exists(p) else []
             s.ok("reuse, control (%s): the finding is fixed, and re-checked at the head when a blocker" % sev,
                  len(rows) == 1 and rows[0]["why"].startswith("fixed:") and (key is None or bool(rows[0].get(key))), str(rows))
@@ -216,7 +225,7 @@ def case_low(wr):
         s.eq("low: exit and the lines", (r.returncode, r.stdout.splitlines()[:2]),
              (0, ["Parcel: low [area:docs]: README.md is area:docs", "record: not owed (a low parcel needs no review)"]))
         s.eq("low: no worker is started", [x["unit"] for x in w.starts()], before)
-        s.ok("low: no record file", not os.path.exists(os.path.join(w.part, "close-record.json")), "")
+        s.ok("low: no record file", not os.path.exists(os.path.join(w.part, "research", "close-record.json")), "")
     finally:
         wr._cleanup_world(w)
 

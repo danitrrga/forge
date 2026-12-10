@@ -447,8 +447,139 @@ def case_failures(s, root, repo, bare):
     s.ok("fwx lists linear", any(l.split()[:2] == ["fwx", "linear"] for l in r.stdout.splitlines()), "stdout %r" % r.stdout)
 
 
+class CloseFake(Fake):
+    """The Fake plus what `close` asks: the issue's team and state, the team's workflow states (with a Duplicate state of type
+    `duplicate`, as Linear's own teams have), a relation, a state update."""
+
+    def __init__(self):
+        Fake.__init__(self)
+        self.states = [{"id": "st-%d" % n, "name": name, "type": kind, "position": pos}
+                       for n, (name, kind, pos) in enumerate((("Todo", "unstarted", 1), ("Closed", "completed", 5),
+                                                              ("Done", "completed", 7), ("Canceled", "canceled", 3),
+                                                              ("Duplicate", "duplicate", 4)))]
+        self.relations = []
+        self.dup_moves = True  # Linear closes the source of a duplicate relation into the team's duplicate state
+
+    def answer(self, query, v):
+        if "issueRelationCreate" in query:
+            self.relations.append(v["input"])
+            if v["input"]["type"] == "duplicate" and self.dup_moves:
+                st = next(n for n in self.states if n["type"] == "duplicate")
+                self.find(v["input"]["issueId"])["state"] = {"name": st["name"], "type": st["type"]}
+            return {"data": {"issueRelationCreate": {"success": True}}}
+        if "workflowStates(" in query:
+            return {"data": {"workflowStates": {"nodes": [n for n in self.states if n["type"] == v["type"]]}}}
+        if "issueUpdate" in query and "stateId" in v["input"]:
+            st = next(n for n in self.states if n["id"] == v["input"]["stateId"])
+            self.find(v["id"])["state"] = {"name": st["name"], "type": st["type"]}
+            return {"data": {"issueUpdate": {"success": True}}}
+        out = Fake.answer(self, query, v)
+        if "issue(" in query and "team {" in query and out.get("data", {}).get("issue"):
+            out["data"]["issue"]["team"] = {"id": "t1"}
+        return out
+
+
+def case_close(s, root, repo, bare):
+    # Seen red on master (no `close` verb): `fwx linear close TOY-1` exited 2 with `unknown subcommand 'close'`:
+    #   FAIL: close: exit 0: got 2, want 0
+    #   FAIL: close: says `TOY-1 closed: Done`: stdout ''
+    f = CloseFake()
+    for k in ("TOY-1", "TOY-2", "TOY-3", "TOY-4"):
+        f.add_issue(k, labels=["factory"], state=("In Progress", "started"))
+    f.add_issue("TOY-5", state=("Canceled", "canceled"))
+    f.add_issue("OTH-1", project="other-project", state=("Todo", "unstarted"))
+    r = cli(root, repo, f, "close", "TOY-1")
+    s.eq("close: exit 0", r.returncode, 0)
+    s.eq("close: says TOY-1 closed: Done (the one named Done, not the lowest position)", r.stdout, "TOY-1 closed: Done\n")
+    s.eq("close: the issue is in the completed state", f.issues["TOY-1"]["state"], {"name": "Done", "type": "completed"})
+    s.eq("close: one update, to the state's id", [m["variables"].get("input") for m in f.mutations()], [{"stateId": "st-2"}])
+    r = cli(root, repo, f, "close", "TOY-2", "--canceled")
+    s.ok("close --canceled: exit 0, one line", r.returncode == 0 and r.stdout == "TOY-2 closed: Canceled\n", "exit %d %r" % (r.returncode, r.stdout))
+    s.eq("close --canceled: the canceled state", f.issues["TOY-2"]["state"], {"name": "Canceled", "type": "canceled"})
+    f.requests.clear()
+    r = cli(root, repo, f, "close", "TOY-3", "--duplicate-of", "TOY-4")
+    s.ok("close --duplicate-of: exit 0, one line", r.returncode == 0 and r.stdout == "TOY-3 closed: duplicate of TOY-4 (Duplicate)\n",
+         "exit %d %r stderr %r" % (r.returncode, r.stdout, r.stderr))
+    s.eq("close --duplicate-of: a duplicate relation from TOY-3 to TOY-4",
+         [(x["issueId"], x["relatedIssueId"], x["type"]) for x in f.relations], [("uuid-TOY-3", "uuid-TOY-4", "duplicate")])
+    s.eq("close --duplicate-of: the issue is in the team's Duplicate state", f.issues["TOY-3"]["state"],
+         {"name": "Duplicate", "type": "duplicate"})
+    s.eq("close --duplicate-of: TOY-4 is left open", f.issues["TOY-4"]["state"]["type"], "started")
+    # no mutation other than the relation and the state update: no delete, no archive, no label or comment
+    names = sorted(r["query"].split("{")[1].split("(")[0].strip() for r in f.mutations())
+    s.eq("close --duplicate-of: only issueRelationCreate was sent, no state update (Linear closes the source itself)", names,
+         ["issueRelationCreate"])
+    s.ok("close: no query anywhere says delete or archive", not any(w in q["query"].lower() for q in f.requests
+         for w in ("delete", "archive", "trash")), "requests %r" % [q["query"] for q in f.requests])
+    s.ok("close: the updates only set stateId", all(list(m["variables"]["input"]) == ["stateId"] for m in f.mutations()
+         if "issueUpdate" in m["query"]), "got %r" % [m["variables"] for m in f.mutations()])
+    # an already closed issue: a no-op line, exit 0, no mutation
+    before = len(f.mutations())
+    for argv in (["TOY-5"], ["TOY-1"], ["TOY-1", "--duplicate-of", "TOY-4"]):
+        r = cli(root, repo, f, "close", *argv)
+        s.ok("close %s on a closed issue: exit 0, says already closed" % " ".join(argv),
+             r.returncode == 0 and r.stdout.startswith("%s already closed: " % argv[0])
+             and r.stdout.rstrip().endswith("; no duplicate link made") == ("--duplicate-of" in argv), "exit %d %r" % (r.returncode, r.stdout))
+    s.eq("close on a closed issue: no mutation", len(f.mutations()) - before, 0)
+    # another project's issue, as the target or as the duplicate's original: exit 2, one line, no mutation
+    for argv in (["OTH-1"], ["TOY-4", "--duplicate-of", "OTH-1"]):
+        r = cli(root, repo, f, "close", *argv)
+        s.eq("close %s: exit 2" % " ".join(argv), r.returncode, 2)
+        s.ok("close %s: names the other project" % " ".join(argv), "other-project" in r.stderr, "stderr %r" % r.stderr)
+        s.eq("close %s: no mutation" % " ".join(argv), len(f.mutations()) - before, 0)
+    s.eq("close: the other project's issue is untouched", f.issues["OTH-1"]["state"]["type"], "unstarted")
+    # usage: no issue, both flags, itself as the original, an issue that is not there
+    for argv in ([], ["TOY-4", "--canceled", "--duplicate-of", "TOY-1"], ["TOY-4", "--duplicate-of", "TOY-4"], ["TOY-4", "x"],
+                 ["TOY-9"], ["TOY-4", "--duplicate-of"]):
+        r = cli(root, repo, f, "close", *argv)
+        s.eq("close %r: exit 2" % (argv,), r.returncode, 2)
+    s.eq("close: a refused request made no mutation", len(f.mutations()) - before, 0)
+    s.eq("close: TOY-4 still open after the refusals", f.issues["TOY-4"]["state"]["type"], "started")
+    f.close()
+
+
+def case_close_duplicate_type(s, root, repo, bare):
+    # Linear has a workflow state TYPE `duplicate` (a team's Duplicate state, system managed): an issue in it is closed, `list --open`
+    # leaves it out, and a duplicate relation (issueRelationCreate, type duplicate) closes the source into it by itself, so
+    # `--duplicate-of` sends no state update and reads the state back.
+    # Seen red with CLOSED = (completed, canceled) and `--duplicate-of` sending the relation then a stateId update to Canceled:
+    #   FAIL: list --open leaves out an issue of type duplicate: got ['TOY-1', 'TOY-2', 'TOY-3', 'TOY-4', 'TOY-5'], want ['TOY-1', 'TOY-3', 'TOY-4', 'TOY-5']
+    #   FAIL: close --duplicate-of: the issue ends in Duplicate: got {'name': 'Canceled', 'type': 'canceled'}, want {'name': 'Duplicate', 'type': 'duplicate'}
+    #   FAIL: close --duplicate-of: no issueUpdate was sent: got ['issueRelationCreate', 'issueUpdate'], want ['issueRelationCreate']
+    #   FAIL: close on an issue of type duplicate: says already closed: exit 0 'TOY-2 closed: Done\n'
+    f = CloseFake()
+    f.add_issue("TOY-1", state=("In Progress", "started"))
+    f.add_issue("TOY-2", state=("Duplicate", "duplicate"))
+    f.add_issue("TOY-3", state=("In Progress", "started"))
+    f.add_issue("TOY-4", state=("Todo", "unstarted"))
+    f.add_issue("TOY-5", state=("In Progress", "started"))
+    r = cli(root, repo, f, "list", "--open")
+    shown = sorted(l.split()[0] for l in r.stdout.splitlines() if l.strip())
+    s.eq("list --open leaves out an issue of type duplicate", shown, ["TOY-1", "TOY-3", "TOY-4", "TOY-5"])
+    r = cli(root, repo, f, "close", "TOY-3", "--duplicate-of", "TOY-1")
+    s.ok("close --duplicate-of: exit 0, the state read back in the line",
+         r.returncode == 0 and r.stdout == "TOY-3 closed: duplicate of TOY-1 (Duplicate)\n", "exit %d %r stderr %r" % (r.returncode, r.stdout, r.stderr))
+    s.eq("close --duplicate-of: the issue ends in Duplicate", f.issues["TOY-3"]["state"], {"name": "Duplicate", "type": "duplicate"})
+    s.eq("close --duplicate-of: no issueUpdate was sent", [m["query"].split("{")[1].split("(")[0].strip() for m in f.mutations()],
+         ["issueRelationCreate"])
+    before = len(f.mutations())
+    r = cli(root, repo, f, "close", "TOY-2")
+    s.ok("close on an issue of type duplicate: says already closed",
+         r.returncode == 0 and r.stdout == "TOY-2 already closed: Duplicate\n", "exit %d %r" % (r.returncode, r.stdout))
+    r = cli(root, repo, f, "close", "TOY-2", "--duplicate-of", "TOY-1")
+    s.ok("close --duplicate-of on a closed issue: says no duplicate link was made",
+         r.returncode == 0 and r.stdout == "TOY-2 already closed: Duplicate; no duplicate link made\n", "exit %d %r" % (r.returncode, r.stdout))
+    s.eq("close on an issue of type duplicate: no mutation", len(f.mutations()) - before, 0)
+    # a relation that did not close the source (nothing moved it): the command says so, exit 1, not a closed line
+    f.dup_moves = False
+    r = cli(root, repo, f, "close", "TOY-5", "--duplicate-of", "TOY-1")
+    s.ok("close --duplicate-of that left the issue open: exit 1, names the state it is in",
+         r.returncode == 1 and "still in the state In Progress" in r.stderr and "closed:" not in r.stdout, "exit %d %r %r" % (r.returncode, r.stdout, r.stderr))
+    f.close()
+
+
 CASES = [case_list, case_waiting, case_open, case_comment, case_create, case_label, case_no_key, case_endpoint, case_project,
-         case_failures]
+         case_failures, case_close, case_close_duplicate_type]
 
 
 def main():

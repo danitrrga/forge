@@ -24,12 +24,12 @@ ROWS = [
     ("session", "state resolve", "state", ["resolve"], "which phase the session is in, binding it when exactly one is open: [--json] [--session ID]"),
     ("session attach", "state use", "state", ["use"], "bind the session to a phase folder, a subproject or the root"),
     ("phase list", "state list", "state", ["list"], "the milestones and phases of a scope, with each phase's stage"),
-    ("phase find", None, "state", ["find"], "the folder of a phase or part by its number, as GSD names it: [nothing | N | vM N | vM --phase N | N.K | PATH] [--json]"),
+    ("phase find", None, "state", ["find"], "the folder of a phase or part by its number, as in `v1 --phase 8.1` (`.1` only for a part): [vM --phase N[.K]] [--json]"),
     ("phase new", "state new-phase", "state", ["new-phase"], "make the next phase folder and bind the session to it"),
     ("phase remove", "state cancel", "state", ["cancel"], "delete a phase whose discuss was cancelled, and nothing else"),
     ("heal new", None, "state", ["new-heal"], "make the next heal folder (maintenance and optimization only) of the current milestone: <slug> [--milestone vN] [--subproject S]"),
     ("subphase new", "state new-subphase", "state", ["new-subphase"], "make the next subphase folder of a phase"),
-    ("milestone new", "state new-milestone", "state", ["new-milestone"], "make the next milestone (or vN) of a scope"),
+    ("milestone new", "state new-milestone", "state", ["new-milestone"], "make the next milestone (or vN, vN.M) of a scope"),
     ("audit", None, "state", ["audit"], "the rows of a folder's audit log, as TSV under its header: <dir> [--kind K] [--last N]"),
     ("docs commit", None, "state", ["commit-docs"], "commit the .md and .tsv files and the demo/ pages of .fwx/ in the main checkout: -m MESSAGE"),
     # the plan
@@ -39,10 +39,11 @@ ROWS = [
     # Linear
     ("linear list", None, "linear", ["list"], "the issues of the project with a label: [--project NAME] --label L [--json]"),
     ("linear list --waiting", "linear waiting", "linear", ["waiting"], "the issues waiting for the owner, and how many: [--json]"),
-    ("linear list --open", None, "linear", ["open"], "the open issues of the project, labelled or not (state not completed or canceled): [--json]"),
+    ("linear list --open", None, "linear", ["open"], "the open issues of the project, labelled or not (state not completed, canceled or duplicate): [--json]"),
     ("linear new", "linear create", "linear", ["create"], "create issues from JSON on stdin: --template T"),
     ("linear comment", None, "linear", ["comment"], "comment on an issue, the body on stdin: ISSUE --kind K"),
     ("linear label", None, "linear", ["label"], "add and remove neutral labels: ISSUE +L -L ..."),
+    ("linear close", None, "linear", ["close"], "close an issue (done, or --canceled, or --duplicate-of KEY): ISSUE"),
     # the parcel of a change: its tags and severity, and its review record
     ("tags list", None, "tags", ["list"], "the tag catalogue in force and where it came from: [--base REF] [--json]"),
     ("tags check", None, "tags", ["check"], "the parcel of base...HEAD, `<severity> [<tags>]: <why>`: [--base REF] [--phase DIR] [--labels a,b] [--json]"),

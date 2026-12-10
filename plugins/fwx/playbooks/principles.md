@@ -7,14 +7,14 @@ These principles sit above the writing guide for agent text. They say where a fi
 
 ## Where a fix goes
 
-Put each fix at the strongest layer that works. The layers, strongest first, are the four values of the `layer` field of a weekly-improvement proposal:
+Put each fix at the strongest layer that works. There are four layers, strongest first:
 
 1. **`code`.** Make the mistake impossible: one owner for each piece of state, one supported way for each task, a generated list instead of hand-copied ones, the old way deleted when an agent would copy it.
 2. **`check`.** If the mistake can still be written, a lint, test or CI check fails on it, and its message names what to use instead: the failure message is the prompt. When the pattern is already widespread, the check fails only on a change that adds more. A hook that denies a tool call belongs here last, for what must be stopped before the change exists; a CI check covers every contributor, a hook only the agent.
 3. **`prose`.** Only for judgment. pstack: "Nothing fails when an agent skips them."
 4. **`skill`.** Last, and only when the mistake has happened twice and no layer above covers it. pstack: "A class counts once it has happened twice."
 
-The order is the owner's. A proposal at `check`, `prose` or `skill` names each stronger layer and why it did not work. A rule is deleted once its mistake can no longer happen. Guideline: the proposal reviewer lowers each proposal to its highest layer.
+The order is the owner's. A fix at `check`, `prose` or `skill` names each stronger layer and why it did not work. A rule is deleted once its mistake can no longer happen. Guideline: the reviewer of a fix moves it up to the strongest layer that works.
 
 ## Rules of the system
 
