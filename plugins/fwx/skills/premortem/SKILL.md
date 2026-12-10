@@ -13,7 +13,7 @@ Your argument is `$ARGUMENTS`: nothing or a phase (`v1 --phase 8`, or `v1 --phas
 
 ## Where you are
 
-Take `model: <name>` and `--unattended` out of `$ARGUMENTS`, then run `fwx phase find <the rest>`: the folder it prints is the phase. Exit 1 (no such phase, or none bound and several open): ask the numbered question of the Questions rule from the open phases it lists on stderr. Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
+Take `model: <name>` and `--unattended` out of `$ARGUMENTS`, then run `fwx phase find <the rest>`: the folder it prints is the phase. Exit 1 (no such phase, or none bound and several open): ask the numbered question of the Questions rule from the open phases it lists on stderr. When the command refuses, show its refusal line to the person as it is and do what it names (never add `--take` unless the person asked). Run `fwx plan status <folder>` (no step): it prints the stage, whether the chain is finished, each step's word, the size and each part. Then read `context.md`. Redo nothing: the stage says where to go on, and the word of a step says whether it finished.
 
 - `discuss` (or none): step 1. `premortem`: step 2. `planning`: step 3. `postmortem`: step 4.
 - The chain is finished (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says how to tell): step 5, the stop again.
