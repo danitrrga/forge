@@ -40,7 +40,7 @@ def _unresolved(r):
     if r["candidates"]:
         return ("no phase is bound to this session and %d are open: %s (bind one with `fwx session attach PHASE_DIR`)"
                 % (len(r["candidates"]), ", ".join(r["candidates"])))
-    return "no open phase in %s (`fwx phase new SLUG` makes one)" % r["plan_root"]
+    return "no open phase in %s (`%s` makes one)" % (r["plan_root"], state.new_command())
 
 
 def _bound_to(r, bound):
@@ -108,12 +108,15 @@ def cmd_list(a):
     root = state.plan_root()
     scope = state.scope_root(root, a.subproject)
     out = {"plan_root": str(root), "subproject": a.subproject, "subprojects": state.subprojects(root), "milestones": []}
+    me = state.team_gate(None, "find")  # False in a project without `team`: nothing is marked there
     for m in state.milestones(scope):
         rows = []
         for p in state.phases(scope, m):
             stage = state.last_stage(p)
             rows.append({"name": p.name, "dir": str(p), "stage": stage, "open": stage not in state.CLOSED_STAGES,
                          "author": state.author(p), "subphases": [x.name for x in state.subphases(p)]})
+            if me is not False:
+                rows[-1]["yours"] = state.author(p) is not None and state.mine(p, me)
         out["milestones"].append({"name": m, "phases": rows})
     if a.json:
         _dump(out)
@@ -121,7 +124,7 @@ def cmd_list(a):
     for m in out["milestones"]:
         for p in m["phases"]:
             print("%s/%s  %s  %s%s" % (m["name"], p["name"], p["stage"] or "-", "open" if p["open"] else "done",
-                                         "  " + p["author"] if p["author"] else ""))
+                                         "  " + p["author"] + ("  (yours)" if p.get("yours") else "") if p["author"] else ""))
             for x in p["subphases"]:
                 print("    %s" % x)
     return 0
