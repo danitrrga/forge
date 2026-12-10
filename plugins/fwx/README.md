@@ -159,6 +159,10 @@ The `project` table:
 
 The file is generated, so change its source and not the file. To change one, ask an agent: say which key and which value, and it edits the setup tool's source (for forge, `config/projects/<name>.json` for a `project` key, `config/forge.json`'s `framework` section for any other), then runs `forge sync --apply NAME` (plain `forge sync` only shows what would change). Not every key reads from there, and editing the source forge ignores changes nothing: `factory.ui_bugs` is the project file's `factory_ui_bugs`; `project.name` is the project file's `project`; `project.default_branch` is read from git, so it changes with the repository's branch and not with a file; `project.factory_branch` is fixed at `"factory"`; and each `integrations` switch is forge's own switch for that tool in `config/forge.json`, not a key of the `framework` section. Where no setup tool writes the file, it edits `.claude/fwx.json` by hand to the schema above. Either way, for a model it ends by running `fwx model <role> <size>` to show the new value is the one in force; no command reads the other keys back, so for those it re-reads the file.
 
+### A team's shared file
+
+A project may keep a shared file in its checkout (forge: `.claude/forge-project.json`, named by the project's `shared` field) that the whole team gets by `git pull`. It sets the project's shape and its checks only: `framework`, `factory`, `factory_ui_bugs`, `checks`, `checks_quick`, `worktree_setup`, `protected_paths`, `linear_project`, `check_timeout_s`, `default_branch_protected` and `skills_keep`. It never names MCP servers (each member lists those in their own project file), and nothing in it adds a hook, a permission or an environment variable, with one exception: a shared `framework: true` fills `LINEAR_API_KEY` from the member's own secret and brings fwx's permission rules. A shared `skills_keep` adds no design permission: that comes in only from the member's own `skills_keep`.
+
 ### What is not configurable
 
 The fixed core is code and text, changed by a change to this plugin and never by a key: the stage table (`data/stages.json`), the plan's format, the blocks that stay in every plan and report, the default protected paths, and the texts of the agents and skills.
@@ -181,8 +185,7 @@ claude plugin install fwx@fwx
 The plugin's `bin/fwx` is on `PATH` only inside Claude's Bash tool, so the skills' bare `fwx` works there; in a plain terminal run
 `python3 <clone>/plugins/fwx/bin/fwx` from a clone of the repository. fwx needs Python 3.11 or newer.
 On Windows it also needs Git for Windows (a project's checks and worktree setup run in its Bash), and the bare `fwx` of the skills
-needs `python` or `py` on `PATH` (`bin/fwx.cmd` tries `python`, then `py -3`, and exits 1 saying so when neither runs Python 3);
-a run exits 0 only when both Git for Windows and one of them are there.
+needs `python` or `py` on `PATH` (`bin/fwx.cmd` tries `python`, then `py -3`, and exits 1 saying so when neither runs Python 3).
 `fwx wave run` also needs the Orca app and its command line (`orca` on `PATH`, at least the version `orca/orca-plugin.json` names under `engines`) because
 every agent of a part is an Orca worker, and refuses with a line that says so when it is missing; discuss, plan and the mortems do not need Orca.
 The UI walk needs agent-browser 0.43.0 (forge's toolchain row installs it, or any install of that version on `PATH`).
