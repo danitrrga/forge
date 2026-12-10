@@ -940,6 +940,22 @@ s.ok("src/x on the default branch: the line names the path", "src/x" in r.stderr
 s.eq("src/x reached origin's default branch", rev(bare, "master"), origin_before)
 helpers.git(ca, "reset", "-q", "--hard", "origin/master")
 
+# a code file moved into .fwx/ is listed by git's rename detection under its new name only: the guard must still see the old one
+# Seen red before the fix: FAIL: a code file moved into .fwx/: exit code: got 0, want 1
+helpers.write(ca, "src/y", "y\n")
+helpers.git(ca, "add", "src/y")
+helpers.git(ca, "commit", "-q", "-m", "src y")
+helpers.git(ca, "push", "-q", "origin", "master")
+helpers.git(ca, "mv", "src/y", ".fwx/y")
+helpers.git(ca, "commit", "-q", "-m", "move")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("a code file moved into .fwx/", r, 1)
+s.ok("a code file moved into .fwx/: the line names src/y", "src/y" in r.stderr, r.stderr)
+s.eq("a code file moved into .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
 # a tracked file changed outside .fwx/: stops before the rebase, the documents committed locally
 helpers.write(ca, "README", "changed\n")
 helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
