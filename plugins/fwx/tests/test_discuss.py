@@ -32,6 +32,7 @@ number of checks that failed):
 """
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -41,6 +42,7 @@ import helpers  # noqa: E402
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 for _k in helpers.SESSION_VARS:
     os.environ.pop(_k, None)
+os.environ.update(helpers.GIT_ENV)  # the git identity is read in this process
 s = helpers.Suite()
 try:
     from fwx import config, linear, state  # noqa: E402
@@ -256,5 +258,37 @@ s.ok("without --json: lines to read", r.returncode == 0 and r.stdout.startswith(
 r = helpers.fwx(repo, "discuss", "--json", env={"CLAUDE_CODE_SESSION_ID": "sess-1"})
 j = json.loads(r.stdout)
 s.eq("the session of the environment is the bound one", (j["bound"]["phase_dir"], j["bound"]["reentry"]), (phase, True))
+
+# ---- authors (09.2 T1): the open phases of the session's own identity, and --phase of another person's phase ----
+# Seen red on the code before the author row:
+#   FAIL: discuss open_phases leaves out b's phase: got 2 phases, want 1
+def who(repo, email, name=None):
+    if email is None:
+        for k in ("user.email", "user.name"):
+            subprocess.run(["git", "-C", repo, "config", "--unset", k], capture_output=True, env=helpers.clean_env())
+        return
+    helpers.git(repo, "config", "user.email", email)
+    helpers.git(repo, "config", "user.name", name or "Person")
+
+
+tr = toy()
+who(tr, "a@example.test", "Ann Ay")
+pa = state.new_phase("a-work", cwd=tr)
+who(tr, "b@example.test", "Bea Bee")
+pbb = state.new_phase("b-work", cwd=tr)
+who(tr, "a@example.test", "Ann Ay")
+d = discuss.build(load(tr), cwd=tr, now=NOW)
+s.eq("discuss open_phases leaves out b's phase: got %d phases, want 1" % len(d["open_phases"]), [os.path.basename(p["dir"]) for p in d["open_phases"]], ["01-a-work"])
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "02")
+s.eq("--phase of another person's phase: exit 2", r.returncode, 2)
+s.ok("--phase of another person's phase: names its author", "b@example.test" in r.stderr and "Bea Bee" in r.stderr, r.stderr)
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "01")
+s.eq("--phase of one's own phase: exit 0", r.returncode, 0)
+who(tr, None)
+os.makedirs(os.path.join(tr, ".fwx", "milestones", "v1", "phases", "03-old"))
+d = discuss.build(load(tr), cwd=tr, now=NOW)
+s.eq("no identity: only the authorless phases are open", [os.path.basename(p["dir"]) for p in d["open_phases"]], ["03-old"])
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "01")
+s.ok("no identity: --phase of an authored phase exits 2 with the git config line", r.returncode == 2 and "git config user.email" in r.stderr, r.stderr)
 
 s.done()

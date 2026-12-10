@@ -770,4 +770,50 @@ for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["
     s.ok("outside a repository: %s names git" % args[0], "git" in r.stderr.lower(), r.stderr)
 s.eq("outside a repository: nothing written", tree(nogit), [])
 
+# ---- authors (09.2 T1): `session attach` of another person's phase, --take, no git identity ---------------------------------------
+# Seen red on the code before the author row:
+#   FAIL: attach another's phase: exit code: got 0, want 1
+#   `session attach --take` exits 2: fwx session attach: unrecognized arguments: --take
+#   FAIL: attach with no identity: exit code: got 0, want 1
+A, B = "a@example.test", "b@example.test"
+
+
+def who(repo, email, name=None):
+    if email is None:
+        for k in ("user.email", "user.name"):
+            subprocess.run(["git", "-C", repo, "config", "--unset", k], capture_output=True, env=helpers.clean_env())
+        return
+    helpers.git(repo, "config", "user.email", email)
+    helpers.git(repo, "config", "user.name", name or "Person " + email[0].upper())
+
+
+tm = helpers.toy_repo()
+who(tm, B, "Bea Bee")
+bphase = st(tm, "phase", "new", "b-work", session="s-b").stdout.strip()
+s.eq("phase new by b: the author row", [l.split("\t")[3] for l in st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()[1:]], [B + " Bea Bee"])
+who(tm, A, "Ann Ay")
+r = st(tm, "session", "attach", bphase, session="s-a")
+clean("attach another's phase", r, 1)
+s.ok("attach another's phase: the message names the author and the way to take it", B in r.stderr and "--take" in r.stderr, r.stderr)
+s.eq("attach another's phase: nothing bound", session_file(tm, "s-a"), None)
+r = st(tm, "session", "--json", session="s-a")
+s.eq("session of a: b's phase is not the one open phase, no candidate", (r.returncode, js(r.stdout).get("phase_dir"), js(r.stdout).get("candidates")), (1, None, []))
+clean("attach --take", st(tm, "session", "attach", "--take", bphase, session="s-a"), 0)
+s.eq("attach --take: bound", (session_file(tm, "s-a") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/01-b-work")
+s.eq("audit --kind author lists both people, the taker last", [l.split("\t")[3] for l in st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()[1:]],
+     [B + " Bea Bee", A + " Ann Ay"])
+r = st(tm, "phase", "list")
+s.ok("phase list prints the author of each phase", any("01-b-work" in l and A in l for l in r.stdout.splitlines()), r.stdout)
+s.eq("phase list --json: the author", [p.get("author") for m in js(st(tm, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]], [A + " Ann Ay"])
+clean("attach one's own phase needs no --take", st(tm, "session", "attach", bphase, session="s-a2"), 0)
+
+who(tm, None)
+for flags in ((), ("--take",)):
+    r = st(tm, "session", "attach", *(flags + (bphase,)), session="s-n")
+    clean("attach with no identity %s" % (" ".join(flags) or "(no --take)"), r, 1)
+    s.ok("attach with no identity %s: prints the git config line" % (" ".join(flags) or "(no --take)"), "git config user.email" in r.stderr, r.stderr)
+    s.eq("attach with no identity %s: nothing bound" % (" ".join(flags) or "(no --take)"), session_file(tm, "s-n"), None)
+s.eq("attach with no identity: no row was added", len(st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()) - 1, 2)
+s.eq("phase list --json with no identity still shows the phase, with its author", [p.get("author") for m in js(st(tm, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]], [A + " Ann Ay"])
+
 s.done()
