@@ -30,7 +30,7 @@ from fwx import config, sysutil
 
 PLAN_DIR = ".fwx"
 AUDIT_COLUMNS = ("date", "kind", "sha", "detail", "rc")
-AUDIT_KINDS = ("evidence", "stage", "round")
+AUDIT_KINDS = ("evidence", "stage", "round", "author")
 CLOSED_STAGES = ("closed", "cancelled")
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -186,11 +186,55 @@ def last_stage(dir):
     return found
 
 
-def open_phases(scope):
+def author(dir):
+    """The detail (`<email> <name>`) of the last `author` row of the folder's audit.tsv, or None: a phase made before authors
+    were recorded, or by a clone with no git identity, belongs to anyone."""
+    found = None
+    for row in read_rows(os.path.join(str(dir), "audit.tsv")):
+        if row.get("kind") == "author" and row.get("detail", "").strip():
+            found = row["detail"].strip()
+    return found
+
+
+def _email(detail):
+    return detail.split(" ", 1)[0]
+
+
+def identity(cwd=None):
+    """`<email> <name>` of the main checkout's git config, the person this session works as, or None when git has no
+    `user.email` there. Only the checkout's own configuration counts: an environment's GIT_AUTHOR_* does not."""
+    main = config.main_checkout(cwd)
+    email = _git(main, "config", "user.email").stdout.strip()
+    if not email or " " in email:
+        return None
+    return (email + " " + _git(main, "config", "user.name").stdout.strip()).strip()
+
+
+def no_identity_line():
+    return "this clone has no git identity: run `git config user.email YOUR_EMAIL` (and `git config user.name YOUR_NAME`) in the main checkout"
+
+
+def check_mine(phase_dir, me, take=False):
+    """Refuse (StateError) a phase whose author is not `me` (an `identity()` or None). An authorless phase is anyone's. With
+    no identity an authored phase is refused even when taken: the taker's row would name no one."""
+    a = author(phase_dir)
+    if a is None:
+        return
+    if me is None:
+        raise StateError("%s was made by %s and %s" % (phase_dir, a, no_identity_line()))
+    if not take and _email(a) != _email(me):
+        raise StateError("%s was made by %s: `fwx session attach --take %s` takes it over" % (phase_dir, a, phase_dir))
+
+
+def open_phases(scope, me=False):
     """The phases of the current milestone whose last stage is neither `closed` nor `cancelled`; a phase with no stage
-    row yet (a new discuss) is open."""
+    row yet (a new discuss) is open. `me` (an `identity()` or None) keeps only the phases that are that person's or have no
+    author, and with None only the authorless ones; False keeps every open phase."""
     m = current_milestone(scope)
-    return [] if m is None else [p for p in phases(scope, m) if last_stage(p) not in CLOSED_STAGES]
+    found = [] if m is None else [p for p in phases(scope, m) if last_stage(p) not in CLOSED_STAGES]
+    if me is False:
+        return found
+    return [p for p in found if author(p) is None or (me is not None and _email(author(p)) == _email(me))]
 
 
 # ---- sessions -----------------------------------------------------------------------------------------------------
@@ -234,9 +278,10 @@ def read_session(cwd=None, session=None):
     return data
 
 
-def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None):
+def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None, take=False):
     """Bind the session to a subproject (None: the root) and a phase folder (None: no phase). `phase_dir` is stored
-    relative to the checkout that holds `.fwx/` and must be inside it. Written to a temp file and renamed into place."""
+    relative to the checkout that holds `.fwx/` and must be inside it. Written to a temp file and renamed into place.
+    Another person's phase is refused (`check_mine`); `take` binds it and appends the taker's `author` row, the hand-off."""
     sid = session_id(session)
     if sid is None:
         raise StateError("no session id: pass one or run inside %s" % ", ".join("%s (%s)" % hv for hv in reversed(SESSION_VARS)))
@@ -249,6 +294,10 @@ def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None):
         if not full.startswith(str(root) + os.sep):
             raise StateError("%s is not inside %s" % (phase_dir, root))
         stored = os.path.relpath(full, str(root.parent)).replace(os.sep, "/")  # the session file reads the same on every OS
+        me = identity(cwd)
+        check_mine(full, me, take)
+        if take and author(full) != me:
+            append_audit(full, "author", me)
     _put_session(sessions_dir(cwd), sid, subproject, stored)
 
 
@@ -277,7 +326,7 @@ def resolve(cwd=None, session=None):
     bound = read_session(cwd, session)
     subproject = bound["subproject"] if bound else None
     scope = scope_root(root, subproject)
-    candidates = [str(p) for p in open_phases(scope)]
+    candidates = [str(p) for p in open_phases(scope, identity(cwd))]
     phase, milestone = None, current_milestone(scope)
     if bound and bound["phase_dir"]:
         p = os.path.normpath(os.path.join(str(root.parent), bound["phase_dir"]))
@@ -486,6 +535,8 @@ def append_audit(dir, kind, detail="", rc="", sha=None, cwd=None):
             sha = r.stdout.strip()
     elif kind == "evidence" and (sha is None or not str(sha).strip()):
         raise StateError("an evidence row needs the sha it ran against")
+    elif kind == "author" and not detail.strip():
+        raise StateError("an author row needs `<email> <name>`")
     append_row(os.path.join(str(dir), "audit.tsv"), AUDIT_COLUMNS, [_now(), kind, "" if sha is None else sha, detail, rc])
 
 
@@ -626,6 +677,9 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None):
     d = _claim(parent, lambda n: "%02d-%s" % (n, slug), _next_number(parent))
     _write_new(d / "context.md", texts["phase/context.md"].replace("<phase folder name>", d.name))
     _new_tsv(d / "audit.tsv", AUDIT_COLUMNS)
+    me = identity(cwd)
+    if me:
+        append_audit(d, "author", me)
     if session_id(session) is not None:
         write_session(cwd, session, subproject=subproject, phase_dir=d)
     return d

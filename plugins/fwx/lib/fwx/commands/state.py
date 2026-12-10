@@ -112,14 +112,15 @@ def cmd_list(a):
         for p in state.phases(scope, m):
             stage = state.last_stage(p)
             rows.append({"name": p.name, "dir": str(p), "stage": stage, "open": stage not in state.CLOSED_STAGES,
-                         "subphases": [x.name for x in state.subphases(p)]})
+                         "author": state.author(p), "subphases": [x.name for x in state.subphases(p)]})
         out["milestones"].append({"name": m, "phases": rows})
     if a.json:
         _dump(out)
         return 0
     for m in out["milestones"]:
         for p in m["phases"]:
-            print("%s/%s  %s  %s" % (m["name"], p["name"], p["stage"] or "-", "open" if p["open"] else "done"))
+            print("%s/%s  %s  %s%s" % (m["name"], p["name"], p["stage"] or "-", "open" if p["open"] else "done",
+                                         "  " + p["author"] if p["author"] else ""))
             for x in p["subphases"]:
                 print("    %s" % x)
     return 0
@@ -147,7 +148,7 @@ def cmd_use(a):
         phase = os.path.abspath(a.phase_dir)
         state._check_phase_dir(phase, "use")  # the state layer's own test of what a phase folder is
         sub = _subproject_of(phase)
-    state.write_session(session=a.session, subproject=sub, phase_dir=phase)
+    state.write_session(session=a.session, subproject=sub, phase_dir=phase, take=a.take)
     print("session %s: %s, phase %s" % (state.session_id(a.session), sub or "root", os.path.relpath(phase, os.path.dirname(str(state.plan_root()))) if phase else "none"))
     return 0
 
@@ -252,6 +253,7 @@ def parser():
     g.add_argument("phase_dir", nargs="?")
     g.add_argument("--subproject")
     g.add_argument("--root", action="store_true")
+    sp.add_argument("--take", action="store_true", help="bind another person's phase and make it yours")
     sp.add_argument("--session")
     sp = add("new-phase", cmd_new_phase, "make the next phase folder and bind the session to it")
     sp.add_argument("slug")
