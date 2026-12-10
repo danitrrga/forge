@@ -956,6 +956,22 @@ s.ok("a code file moved into .fwx/: the line names src/y", "src/y" in r.stderr, 
 s.eq("a code file moved into .fwx/: origin unchanged", rev(bare, "master"), origin_before)
 helpers.git(ca, "reset", "-q", "--hard", "origin/master")
 
+# a file added by one local commit and removed by the next leaves no net change, but the push would publish both commits
+# Seen red before the fix: FAIL: add then remove outside .fwx/: exit code: got 0, want 1
+helpers.write(ca, "secret.txt", "s\n")
+helpers.git(ca, "add", "secret.txt")
+helpers.git(ca, "commit", "-q", "-m", "add secret")
+helpers.git(ca, "rm", "-q", "secret.txt")
+helpers.git(ca, "commit", "-q", "-m", "remove secret")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("add then remove outside .fwx/", r, 1)
+s.ok("add then remove outside .fwx/: the line names the path", "secret.txt" in r.stderr, r.stderr)
+s.ok("add then remove outside .fwx/: the line names the commit", rev(ca, "HEAD~1")[:7] in r.stderr, r.stderr)
+s.eq("add then remove outside .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
 # a tracked file changed outside .fwx/: stops before the rebase, the documents committed locally
 helpers.write(ca, "README", "changed\n")
 helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
