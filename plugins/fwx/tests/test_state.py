@@ -862,4 +862,59 @@ s.eq("no identity binds an authorless phase", state.read_session(cwd=am, session
 s.eq("AUDIT_KINDS has author", "author" in state.AUDIT_KINDS, True)
 refuses("an author row with no detail", lambda: state.append_audit(po, "author", ""), "author")
 
+# ---- the one predicate (09.2 T7): every list and every find goes through state.mine ---------------------------------------
+# Seen red on 0e924dc: AttributeError: module 'fwx.state' has no attribute 'mine'
+# Negative control, a gate wired only into open_phases (find_phase's and resolve's lists keep their own copies):
+#   FAIL: every list goes through mine: find_phase's open list still offers 43-db
+tg = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})
+tfr = os.path.join(tg, ".fwx")
+who(tg, B, "Bea Bee")
+pb43 = state.new_phase("db", cwd=tg, session="tg-b", issue="VIT-43")
+who(tg, A, "Ann Ay")
+pa42 = state.new_phase("auth", cwd=tg, session="tg-a", issue="VIT-42")
+s.eq("mine: the same email", (state.mine(pa42, A + " Ann Ay"), state.mine(pb43, A + " Ann Ay")), (True, False))
+s.eq("mine: no identity holds only authorless phases", (state.mine(pa42, None), state.mine(po, None)), (False, True))
+s.eq("mine: False (a solo project) holds every phase", (state.mine(pa42, False), state.mine(pb43, False)), (True, True))
+real_mine = state.mine
+state.mine = lambda phase_dir, me: False
+try:
+    s.eq("every list goes through mine: open_phases offers nothing", state.open_phases(tfr, A), [])
+    try:
+        state.find_phase(["v1", "--phase", "99"], cwd=tg, session="tg-a")
+        msg = ""
+    except state.StateError as e:
+        msg = str(e)
+    s.ok("every list goes through mine: find_phase's open list offers nothing", "43-db" not in msg and "no open phase" in msg,
+         "find_phase's open list still offers 43-db: " + msg)
+    r = state.resolve(cwd=tg, session="tg-a")
+    s.eq("every list goes through mine: resolve's candidates and phase", (r["candidates"], r["phase_dir"]), ([], None))
+    refuses("every find goes through mine: the number form of an own phase is refused", lambda: state.find_phase(["v1", "--phase", "42"], cwd=tg, session="tg-a"), "--take")
+finally:
+    state.mine = real_mine
+refuses("find_phase of another person's phase by path", lambda: state.find_phase([str(pb43)], cwd=tg, session="tg-a"), "--take")
+s.eq("find_phase of one's own phase by path", [p.name for p in state.find_phase([str(pa42)], cwd=tg, session="tg-a")], ["42-auth"])
+state.write_session(cwd=tg, session="tg-a", phase_dir=pa42)
+state.append_audit(pa42, "author", B + " Bea Bee")  # b took it
+refuses("a bound phase another person took: find with nothing named names the taker", lambda: state.find_phase([], cwd=tg, session="tg-a"), B)
+s.eq("a bound phase another person took: resolve answers unbound", state.resolve(cwd=tg, session="tg-a")["phase_dir"], None)
+
+# a project without `team`: the gate returns before reading git config, an authored phase is found, attached and listed as today
+# Seen red on 0e924dc: the same AttributeError (state.mine), and a solo project's authored phase dropped from resolve's candidates
+sg = helpers.toy_repo()
+sp = state.new_phase("work", cwd=sg, session="sg-1")
+state.append_audit(sp, "author", B + " Bea Bee")
+real_git = state._git
+reads = []
+state._git = lambda cwd, *args: (reads.append(args), real_git(cwd, *args))[1]
+try:
+    s.eq("solo: an authored phase found by number", [p.name for p in state.find_phase(["v1", "--phase", "1"], cwd=sg, session="sg-2")], ["01-work"])
+    s.eq("solo: an authored phase found by path", [p.name for p in state.find_phase([str(sp)], cwd=sg, session="sg-2")], ["01-work"])
+    state.write_session(cwd=sg, session="sg-2", phase_dir=sp)
+    s.eq("solo: an authored phase attached", state.read_session(cwd=sg, session="sg-2")["phase_dir"], ".fwx/milestones/v1/phases/01-work")
+    s.eq("solo: an authored phase is a candidate", base(state.resolve(cwd=sg, session="sg-3")["candidates"]), ["01-work"])
+    s.eq("solo: open_phases through the gate", base(state.open_phases(os.path.join(sg, ".fwx"), state.team_gate(sg, "find"))), ["01-work"])
+finally:
+    state._git = real_git
+s.eq("solo: git config was never read", [a for a in reads if a[:1] == ("config",)], [])
+
 s.done()

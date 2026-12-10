@@ -291,4 +291,23 @@ s.eq("no identity: only the authorless phases are open", [os.path.basename(p["di
 r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "01")
 s.ok("no identity: --phase of an authored phase exits 2 with the git config line", r.returncode == 2 and "git config user.email" in r.stderr, r.stderr)
 
+# D33: a bound phase another person took is no longer bound; and `_bound` keeps no check of its own, the gate refuses (09.2 T7)
+# Seen red on 0e924dc: FAIL: A: discuss bound after B's take: bound.phase_dir: got '<root>/.fwx/milestones/v1/phases/42-auth', want None
+# Negative control, a `_bound` that drops its own check before find_phase calls the gate: FAIL: --phase of another person's phase: exit 0, want 2
+who(tr, "a@example.test", "Ann Ay")
+p42 = state.new_phase("auth", cwd=tr, session="sess-a", issue="VIT-42")
+r = helpers.fwx(tr, "discuss", "--json", env={"CLAUDE_CODE_SESSION_ID": "sess-a"})
+s.eq("A: discuss bound to its own phase", (r.returncode, json.loads(r.stdout)["bound"]["phase_dir"]), (0, str(p42)))
+state.append_audit(p42, "author", "b@example.test Bea Bee")  # B took it
+r = helpers.fwx(tr, "discuss", "--json", env={"CLAUDE_CODE_SESSION_ID": "sess-a"})
+j = json.loads(r.stdout) if r.returncode == 0 else {"bound": {}}
+s.eq("A: discuss bound after B's take: exit code", r.returncode, 0)
+s.eq("A: discuss bound after B's take: bound.phase_dir", j["bound"].get("phase_dir", "missing"), None)
+s.ok("A: discuss after B's take: open_phases holds none of B's", str(p42) not in [p["dir"] for p in j.get("open_phases", [])], r.stdout[:300])
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "42")
+s.eq("--phase of the phase B took: exit 2", r.returncode, 2)
+s.ok("--phase of the phase B took: names B", "b@example.test" in r.stderr, r.stderr)
+r = helpers.fwx(tr, "discuss", "--json", "--phase", str(p42))
+s.ok("--phase as a path of another person's phase: exit 2 naming its author", r.returncode == 2 and "b@example.test" in r.stderr, r.stderr)
+
 s.done()

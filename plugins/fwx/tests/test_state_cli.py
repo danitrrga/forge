@@ -1120,6 +1120,44 @@ s.ok("B: find without a milestone lists only B's", "42-auth" not in r.stderr, r.
 r = st(ca, "phase", "find", "v1", "--phase", "42", session="s-a2")
 clean("A: find A's own phase", r, 0)
 
+# the team gate at every entry point (09.2 T7): the path form, a bound phase a teammate took, the lists
+# Seen red on 0e924dc:
+#   FAIL: B: find A's phase by path: exit code: got 0, want 1
+#   FAIL: A: bound phase taken by B: exit code: got 0, want 1
+#   FAIL: team session line names --issue: got '... (`fwx phase new SLUG` makes one)'
+#   FAIL: B's list marks 43-db as yours: got False, want True
+phases_b = os.path.join(cb, ".fwx", "milestones", "v1", "phases")
+r = st(cb, "phase", "find", os.path.join(phases_b, "42-auth"), session="s-b2")
+clean("B: find A's phase by path", r, 1)
+s.ok("B: find A's phase by path: the line names A and --take", A in r.stderr and "--take" in r.stderr, r.stderr)
+r = st(cb, "phase", "find", os.path.join(phases_b, "43-db"), session="s-b2")
+clean("B: find B's own phase by path", r, 0)
+r = st(cb, "phase", "list", session="s-b2")
+lines = {l.split()[0].split("/")[1]: l for l in r.stdout.splitlines() if l.startswith("v1/")}
+s.ok("B's list marks 43-db as yours", "(yours)" in lines.get("43-db", ""), r.stdout)
+s.ok("B's list does not mark 42-auth as yours, and still names its author", "(yours)" not in lines.get("42-auth", "") and A in lines.get("42-auth", ""), r.stdout)
+rows = {p["name"]: p.get("yours") for m in js(st(cb, "phase", "list", "--json", session="s-b2").stdout)["milestones"] for p in m["phases"]}
+s.eq("B's json list: yours per phase", rows, {"42-auth": False, "43-db": True})
+bare0, c0, _ = team_world(team=False)
+clean("solo: phase new", st(c0, "phase", "new", "q", session="s-0"), 0)
+r = st(c0, "phase", "list", session="s-0")
+s.ok("solo: the list marks nothing as yours", "(yours)" not in r.stdout, r.stdout)
+s.ok("solo: the json list has no yours key", all("yours" not in p for m in js(st(c0, "phase", "list", "--json", session="s-0").stdout)["milestones"] for p in m["phases"]))
+
+# A's session is bound to 42-auth (phase new bound it); B takes it, A pulls: A is no longer on it
+clean("A: bound before the take", st(ca, "phase", "find", session="s-a"), 0)
+clean("B: attach --take", st(cb, "session", "attach", os.path.join(phases_b, "42-auth"), "--take", session="s-b2"), 0)
+clean("B: docs commit of the take", commit_docs(cb, "s-b2"), 0)
+helpers.git(ca, "pull", "-q", "--rebase", "origin", "master")
+r = st(ca, "phase", "find", session="s-a")
+clean("A: bound phase taken by B", r, 1)
+s.ok("A: bound phase taken by B: the line names B", B in r.stderr, r.stderr)
+r = st(ca, "session", "--json", session="s-a")
+s.eq("A: session --json after the take: no phase_dir", js(r.stdout).get("phase_dir", "missing"), None)
+r = st(ca, "session", session="s-a")
+clean("A: session with no open phase", r, 1)
+s.ok("team session line names --issue", "fwx phase new SLUG --issue KEY" in r.stderr, "got %r" % r.stderr)
+
 # `phase new` in a team project needs a git identity
 # Seen red before the fix: FAIL: team clone with no identity: phase new: exit code: got 0, want 1
 bare, ca, cb = team_world()
