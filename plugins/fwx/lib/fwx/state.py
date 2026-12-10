@@ -218,27 +218,65 @@ def no_identity_line():
     return "this clone has no git identity: run `git config user.email YOUR_EMAIL` (and `git config user.name YOUR_NAME`) in the main checkout"
 
 
-def check_mine(phase_dir, me, take=False):
-    """Refuse (StateError) a phase whose author is not `me` (an `identity()` or None). An authorless phase is anyone's. With
-    no identity an authored phase is refused even when taken: the taker's row would name no one."""
+def mine(phase_dir, me):
+    """The one predicate of who a phase belongs to. `me` is `identity()`, None (a team clone with no identity: only authorless phases
+    are anyone's) or False (a project without `team`: every phase is anyone's)."""
+    if me is False:
+        return True
     a = author(phase_dir)
-    if a is None:
-        return
+    return a is None or (me is not None and _email(a) == _email(me))
+
+
+def _owner(p):
+    """The phase folder whose author counts for `p`: a part has no author of its own."""
+    return p.parent if _PART_DIR.match(p.name) else p
+
+
+def _refusal(phase_dir, me):
+    a = author(phase_dir)
     if me is None:
-        raise StateError("%s was made by %s and %s" % (phase_dir, a, no_identity_line()))
-    if not take and _email(a) != _email(me):
-        raise StateError("%s was made by %s: `fwx session attach --take %s` takes it over" % (phase_dir, a, phase_dir))
+        return "%s was made by %s and %s" % (phase_dir, a, no_identity_line()) if a else no_identity_line()
+    return "%s was made by %s: `fwx session attach --take %s` takes it over" % (phase_dir, a, phase_dir)
+
+
+def team_gate(cwd, action, phase=None, *, issue=None, take=False):
+    """The one gate every path that makes, finds or binds a phase calls; returns `me` (`identity()`, or False in a project without
+    `team`, which it answers before reading git config). `new` needs an issue key and a git identity. `find` refuses a phase
+    that is not `mine`, naming its author and `--take`. `bind` is `find` with `take` allowed when there is an identity, and the
+    taker's `author` row appended. With no `phase`, `find` and `bind` only give `me`, for the lists."""
+    if not config.team(cwd):
+        return False
+    me = identity(cwd)
+    if action == "new":
+        if issue is None:
+            raise StateError("this project is a team's: `fwx phase new SLUG --issue KEY` names the issue whose number the phase takes")
+        if me is None:
+            raise StateError(no_identity_line())
+        return me
+    if phase is None:
+        return me
+    if take and action == "bind":
+        if me is None:
+            raise StateError(_refusal(phase, me))
+        a = author(phase)
+        if a is None or _email(a) != _email(me):
+            append_audit(phase, "author", me)
+        return me
+    if not mine(phase, me):
+        raise StateError(_refusal(phase, me))
+    return me
+
+
+def new_command(cwd=None):
+    """The command that makes a phase, as the lines that suggest it spell it."""
+    return "fwx phase new SLUG --issue KEY" if config.team(cwd) else "fwx phase new SLUG"
 
 
 def open_phases(scope, me=False):
-    """The phases of the current milestone whose last stage is neither `closed` nor `cancelled`; a phase with no stage
-    row yet (a new discuss) is open. `me` (an `identity()` or None) keeps only the phases that are that person's or have no
-    author, and with None only the authorless ones; False keeps every open phase."""
+    """The phases of the current milestone whose last stage is neither `closed` nor `cancelled` and that are `mine(p, me)`; a phase
+    with no stage row yet (a new discuss) is open."""
     m = current_milestone(scope)
-    found = [] if m is None else [p for p in phases(scope, m) if last_stage(p) not in CLOSED_STAGES]
-    if me is False:
-        return found
-    return [p for p in found if author(p) is None or (me is not None and _email(author(p)) == _email(me))]
+    return [] if m is None else [p for p in phases(scope, m) if last_stage(p) not in CLOSED_STAGES and mine(p, me)]
 
 
 # ---- sessions -----------------------------------------------------------------------------------------------------
@@ -285,7 +323,7 @@ def read_session(cwd=None, session=None):
 def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None, take=False):
     """Bind the session to a subproject (None: the root) and a phase folder (None: no phase). `phase_dir` is stored
     relative to the checkout that holds `.fwx/` and must be inside it. Written to a temp file and renamed into place.
-    Another person's phase is refused (`check_mine`); `take` binds it and appends the taker's `author` row, the hand-off."""
+    Another person's phase is refused (`team_gate`); `take` binds it and appends the taker's `author` row, the hand-off."""
     sid = session_id(session)
     if sid is None:
         raise StateError("no session id: pass one or run inside %s" % ", ".join("%s (%s)" % hv for hv in reversed(SESSION_VARS)))
@@ -298,10 +336,7 @@ def write_session(cwd=None, session=None, *, subproject=None, phase_dir=None, ta
         if not full.startswith(str(root) + os.sep):
             raise StateError("%s is not inside %s" % (phase_dir, root))
         stored = os.path.relpath(full, str(root.parent)).replace(os.sep, "/")  # the session file reads the same on every OS
-        me = identity(cwd)
-        check_mine(full, me, take)
-        if take and author(full) != me:
-            append_audit(full, "author", me)
+        team_gate(cwd, "bind", full, take=take)
     _put_session(sessions_dir(cwd), sid, subproject, stored)
 
 
@@ -330,11 +365,12 @@ def resolve(cwd=None, session=None):
     bound = read_session(cwd, session)
     subproject = bound["subproject"] if bound else None
     scope = scope_root(root, subproject)
-    candidates = [str(p) for p in open_phases(scope, identity(cwd))]
+    me = team_gate(cwd, "find")
+    candidates = [str(p) for p in open_phases(scope, me)]
     phase, milestone = None, current_milestone(scope)
     if bound and bound["phase_dir"]:
         p = os.path.normpath(os.path.join(str(root.parent), bound["phase_dir"]))
-        if os.path.isdir(p):
+        if os.path.isdir(p) and mine(p, me):  # a phase a teammate has taken since is no longer this session's
             phase, milestone = p, os.path.basename(os.path.dirname(os.path.dirname(p)))
     if phase is None and len(candidates) == 1:
         phase = candidates[0]
@@ -354,9 +390,7 @@ FIND_FORMS = "a milestone and a phase number, as in `v1 --phase 8.1` (`.1` only 
 def _open_list(scope, milestone, me=False):
     """The open phases of `milestone` as a line; `me` as in `open_phases`: in a team project only this person's."""
     rows = ["%s/%s [%s]" % (milestone, p.name, last_stage(p) or "no stage")
-            for p in phases(scope, milestone)
-            if last_stage(p) not in CLOSED_STAGES and (me is False or author(p) is None or (me is not None and _email(author(p)) == _email(me)))
-            ] if milestone else []
+            for p in phases(scope, milestone) if last_stage(p) not in CLOSED_STAGES and mine(p, me)] if milestone else []
     return "; ".join(rows) if rows else "no open phase"
 
 
@@ -370,19 +404,21 @@ def find_phase(query, cwd=None, session=None):
     root = plan_root(cwd)
     bound = read_session(cwd, session)
     scope = scope_root(root, bound["subproject"] if bound else None)
-    team = config.team(cwd)
-    me = identity(cwd) if team else False  # a team's find offers and resolves this person's phases only
+    me = team_gate(cwd, "find")  # a team's find offers and resolves this person's phases only
     if len(query) == 1 and (os.sep in query[0] or "/" in query[0] or os.path.isdir(query[0])):
         p = os.path.abspath(query[0])
         rel = os.path.relpath(p, str(root)).replace(os.sep, "/")
         if rel.startswith("..") or not _FOLDER.match(rel) or not os.path.isdir(p):
             raise StateError("%s is not a phase or part folder of %s (%s)" % (p, root, FIND_FORMS))
+        team_gate(cwd, "find", _owner(Path(p)))
         return [Path(p)]
     words = [w for w in " ".join(query).split() if w != "--phase"]  # `v1 --phase 8` is the form shown; `v1 8` is read too
     if not words:
         found = resolve(cwd, session)["phase_dir"]
         if found:
             return [Path(found)]
+        if bound and bound["phase_dir"] and os.path.isdir(os.path.join(str(root.parent), bound["phase_dir"])):
+            team_gate(cwd, "find", os.path.join(str(root.parent), bound["phase_dir"]))  # bound, but taken by a teammate: says who
         raise StateError("no phase is bound to this session and %s (name one: %s)" % (_open_list(scope, current_milestone(scope), me), FIND_FORMS))
     milestone = None
     if _MILESTONE.match(words[0].lower()):
@@ -402,9 +438,8 @@ def find_phase(query, cwd=None, session=None):
     found = [p for p in pool if _num_key(p.name)[0] == number]
     if not found:
         raise StateError("no phase %s in %s; open: %s" % (words[0], milestone, _open_list(scope, milestone, me)))
-    if team:
-        for p in found:  # a part has no author of its own: its phase's counts
-            check_mine(p.parent if _PART_DIR.match(p.name) else p, me)
+    for p in found:
+        team_gate(cwd, "find", _owner(p))
     return found
 
 
@@ -666,11 +701,7 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None, iss
     _check_slug(slug)
     if issue is not None and not _ISSUE.match(issue):
         raise StateError("bad issue key %r: LETTERS-NUMBER, as VIT-42" % (issue,))
-    if config.team(cwd):
-        if issue is None:
-            raise StateError("this project is a team's: `fwx phase new SLUG --issue KEY` names the issue whose number the phase takes")
-        if identity(cwd) is None:
-            raise StateError(no_identity_line())
+    me = team_gate(cwd, "new", issue=issue)
     if milestone is not None and not _MILESTONE.match(milestone):
         raise StateError("bad milestone name %r: vN or vN.M" % (milestone,))
     bound = read_session(cwd, session)
@@ -710,7 +741,6 @@ def new_phase(slug, subproject=None, milestone=None, cwd=None, session=None, iss
             raise StateError("%s already has a phase numbered %d: %s is taken" % (parent, n, issue))
     _write_new(d / "context.md", texts["phase/context.md"].replace("<phase folder name>", d.name))
     _new_tsv(d / "audit.tsv", AUDIT_COLUMNS)
-    me = identity(cwd)
     if me:
         append_audit(d, "author", me + (" " + issue if issue else ""))
     if session_id(session) is not None:
