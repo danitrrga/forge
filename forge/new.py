@@ -169,7 +169,7 @@ def with_shared(project, name, forge):
     shared `skills_keep` replaces. A shared `framework: true` gets `plugins_keep` as --framework derives it, because the plugin is turned
     on through it and plugins_keep names this member's own plugins, so it cannot be shared. Checked as a sync reads it before any write."""
     project = dict(project, shared=SHARED_FILE)
-    fields, why = lib.shared_fields({k: v for k, v in project.items() if k != "servers"})  # the template's own empty list is no choice
+    fields, why = lib.shared_fields(project)
     if why:
         return None, why
     for key in fields:

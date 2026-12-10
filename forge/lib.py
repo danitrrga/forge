@@ -392,9 +392,11 @@ PROJECT_FIELDS = {
 # not written, so fwx reads it as its default and never as the workspace's value.
 REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
 # What a shared file (a project's `shared` field) may set: the project's shape and its checks, never a hook, a permission, an
-# environment variable or a plugin, which run or allow something on every member's machine. A `_` key is a note.
+# environment variable, a plugin or an MCP server, which run or allow something on every member's machine (each member lists their own
+# servers in their own project file). A `_` key is a note. The one thing a shared `framework: true` brings besides is what fwx's
+# own sync gives any framework project: LINEAR_API_KEY from the member's own secret and fwx's permission rules.
 SHARED_FIELDS = ("framework", "factory", "factory_ui_bugs", "checks", "checks_quick", "worktree_setup", "protected_paths",
-                 "linear_project", "check_timeout_s", "default_branch_protected", "servers", "skills_keep")
+                 "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep")
 # The names of the secrets that `linear_key` may point at: it is written into a `${NAME}` that settings.local.json resolves.
 SECRET_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The keys of the `app_run` object field: (key, type, required, may be empty). The type `float` stands for a positive finite number, int or
@@ -509,6 +511,9 @@ def shared_fields(prof):
     for key, value in doc.items():
         if key.startswith("_"):
             continue
+        if key == "servers":
+            return None, ("the shared file %s sets servers, which it may not: each member lists the MCP servers in their own project "
+                          "file (config/projects/NAME.claude.json), never in a file the team commits" % rel)
         if key not in SHARED_FIELDS:
             return None, "the shared file %s sets %s, which it may not (it may set: %s)" % (rel, key, ", ".join(SHARED_FIELDS))
         if key in prof:
