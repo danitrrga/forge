@@ -230,6 +230,9 @@ def cmd_commit_docs(a):
             raise state.StateError("the main checkout is on %s, not %s: documents are committed on %s only; run `git switch %s` "
                                    "(commit or stash that branch's work first), then run this again" % (here or "a detached HEAD", default, default, default))
     files = docs_files(main)
+    # a tracked document deleted on disk (a removed phase) is committed too, or it stays a dirty file the rebase refuses
+    gone = state._git(main, "ls-files", "--deleted", "-z", "--", state.PLAN_DIR).stdout.split("\0")
+    files = sorted(set(files) | {f for f in gone if f and not os.path.basename(f).startswith(".") and DOCS.match(f[len(state.PLAN_DIR) + 1:])})
     if files:
         r = subprocess.run(["git", "-C", main, "add", "--pathspec-from-file=-", "--pathspec-file-nul"], input="\0".join(files),
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -321,14 +324,15 @@ def _publish(main, default):
             raise state.StateError("fetch from origin failed, so nothing was pushed: %s" % line)
         up = "refs/remotes/origin/" + default
         # every commit about to be pushed, not their net tree: a file one commit adds and the next removes would be published
-        commit = None
-        for l in state._git(main, "log", "-m", "--no-renames", "--name-only", "--format=@@%h", up + "..HEAD").stdout.splitlines():
-            if l.startswith("@@"):
-                commit = l[2:]
-            elif l and not l.startswith(own):
-                raise state.StateError("%s is changed by commit %s on the local %s outside %s: only documents are pushed from here, so nothing was pushed"
-                                       % (l, commit, default, own))
-        rc, line = _remote(main, "rebase", up)
+        # A merge is not pushed: the rebase below flattens it (--no-rebase-merges, whatever rebase.rebaseMerges says), so only the
+        # non-merge commits are judged, one git call each, with NUL-separated names that cannot be mistaken for anything else.
+        for c in state._git(main, "rev-list", "--no-merges", up + "..HEAD").stdout.split():
+            names = state._git(main, "diff-tree", "--root", "-r", "--no-renames", "--name-only", "-z", "--no-commit-id", c).stdout
+            for l in names.split("\0"):
+                if l and not l.startswith(own):
+                    raise state.StateError("%s is changed by commit %s on the local %s outside %s: only documents are pushed from here, so nothing was pushed"
+                                           % (l, c[:7], default, own))
+        rc, line = _remote(main, "rebase", "--no-rebase-merges", up)
         if rc:
             _remote(main, "rebase", "--abort")
             raise state.StateError("the rebase onto origin/%s stopped, nothing was pushed (the checkout is as it was): %s" % (default, line))
