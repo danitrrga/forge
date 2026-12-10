@@ -283,7 +283,7 @@ def _pull_default():
         return  # no origin: nothing to pull from
     try:
         default = _default_branch(main)
-    except state.StateError as e:
+    except (state.StateError, config.ConfigError) as e:
         return sys.stderr.write("%s: not pulled: %s\n" % (PROG, e))
     here = state._git(main, "branch", "--show-current").stdout.strip()
     if here != default:

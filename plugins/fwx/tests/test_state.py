@@ -796,12 +796,12 @@ def base(paths):
     return [os.path.basename(str(p)) for p in paths]
 
 
-am = helpers.toy_repo()
+am = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})  # authors are a team's
 afr = os.path.join(am, ".fwx")
 who(am, B, "Bea Bee")
-pb = state.new_phase("b-work", cwd=am, session="sb")
+pb = state.new_phase("b-work", cwd=am, session="sb", issue="VIT-1")
 s.eq("new_phase writes an author row: kinds", [r["kind"] for r in state.audit_rows(pb)], ["author"])
-s.eq("new_phase writes an author row: `<email> <name>` of the main checkout's git config", [r["detail"] for r in state.audit_rows(pb, "author")], [B + " Bea Bee"])
+s.eq("new_phase writes an author row: `<email> <name>` of the main checkout's git config", [r["detail"] for r in state.audit_rows(pb, "author")], [B + " Bea Bee VIT-1"])
 s.eq("the author row has no sha and no rc", [(r["sha"], r["rc"]) for r in state.audit_rows(pb)], [("", "")])
 po = mk(afr, "milestones", "v1", "phases", "02-old")  # a phase made before authors existed: no row at all
 state.append_audit(po, "stage", "discuss", sha="abc1234")
@@ -822,7 +822,18 @@ state.append_audit(po, "stage", "executing", sha="abc1234")  # reopened
 r = state.resolve(cwd=am, session="sn")
 s.eq("no identity sees only authorless phases: candidates", base(r["candidates"]), ["02-old"])
 s.eq("no identity: the one authorless phase is bound", base([r["phase_dir"]]), ["02-old"])
-s.eq("no identity and new_phase: no author row, the phase is authorless", [r["kind"] for r in state.audit_rows(state.new_phase("anon", cwd=am))], [])
+s.eq("no identity and new_phase: no author row, the phase is authorless", [r["kind"] for r in state.audit_rows(state.new_phase("anon", cwd=am, issue="VIT-3"))], [])
+
+# ---- authors only in a team project (C5): a solo project's phase stays its person's on any identity -------------------------
+# Seen red: the section raised StateError: ... was made by a@example.test Ann Ay: `fwx session attach --take` takes it over (and new_phase wrote an author row)
+solo = helpers.toy_repo()
+who(solo, A, "Ann Ay")
+ps = state.new_phase("work", cwd=solo, session="so1")
+s.eq("solo: new_phase writes no author row: kinds", [r["kind"] for r in state.audit_rows(ps)], [])
+who(solo, B, "Bea Bee")
+s.eq("solo: another identity still resolves the open phase", base([state.resolve(cwd=solo, session="so2")["phase_dir"]]), ["01-work"])
+state.write_session(cwd=solo, session="so3", phase_dir=ps)
+s.eq("solo: another identity attaches it", state.read_session(cwd=solo, session="so3")["phase_dir"], ".fwx/milestones/v1/phases/01-work")
 
 # write_session: another person's phase is refused unless taken; the taker's row is the last, so the phase changes hands
 who(am, A, "Ann Ay")
@@ -830,7 +841,7 @@ refuses("write_session of b's phase as a: refused naming the author", lambda: st
 s.eq("the refusal bound nothing and wrote no row", (state.read_session(cwd=am, session="sa"), [r["kind"] for r in state.audit_rows(pb)]), (None, ["author"]))
 state.write_session(cwd=am, session="sa", phase_dir=pb, take=True)
 s.eq("take binds the phase", state.read_session(cwd=am, session="sa")["phase_dir"], ".fwx/milestones/v1/phases/01-b-work")
-s.eq("take appends the taker's author row", [r["detail"] for r in state.audit_rows(pb, "author")], [B + " Bea Bee", A + " Ann Ay"])
+s.eq("take appends the taker's author row", [r["detail"] for r in state.audit_rows(pb, "author")], [B + " Bea Bee VIT-1", A + " Ann Ay"])
 s.eq("after the hand-off a's candidates hold the phase", "01-b-work" in base(state.open_phases(afr, A)), True)
 s.eq("after the hand-off b's candidates no longer hold it", "01-b-work" in base(state.open_phases(afr, B)), False)
 state.write_session(cwd=am, session="sa2", phase_dir=pb)

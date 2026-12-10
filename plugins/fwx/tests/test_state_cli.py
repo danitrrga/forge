@@ -787,10 +787,10 @@ def who(repo, email, name=None):
     helpers.git(repo, "config", "user.name", name or "Person " + email[0].upper())
 
 
-tm = helpers.toy_repo()
+tm = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})  # authors are a team's
 who(tm, B, "Bea Bee")
-bphase = st(tm, "phase", "new", "b-work", session="s-b").stdout.strip()
-s.eq("phase new by b: the author row", [l.split("\t")[3] for l in st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()[1:]], [B + " Bea Bee"])
+bphase = st(tm, "phase", "new", "b-work", "--issue", "VIT-1", session="s-b").stdout.strip()
+s.eq("phase new by b: the author row", [l.split("\t")[3] for l in st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()[1:]], [B + " Bea Bee VIT-1"])
 who(tm, A, "Ann Ay")
 r = st(tm, "session", "attach", bphase, session="s-a")
 clean("attach another's phase", r, 1)
@@ -801,7 +801,7 @@ s.eq("session of a: b's phase is not the one open phase, no candidate", (r.retur
 clean("attach --take", st(tm, "session", "attach", "--take", bphase, session="s-a"), 0)
 s.eq("attach --take: bound", (session_file(tm, "s-a") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/01-b-work")
 s.eq("audit --kind author lists both people, the taker last", [l.split("\t")[3] for l in st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()[1:]],
-     [B + " Bea Bee", A + " Ann Ay"])
+     [B + " Bea Bee VIT-1", A + " Ann Ay"])
 r = st(tm, "phase", "list")
 s.ok("phase list prints the author of each phase", any("01-b-work" in l and A in l for l in r.stdout.splitlines()), r.stdout)
 s.eq("phase list --json: the author", [p.get("author") for m in js(st(tm, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]], [A + " Ann Ay"])
@@ -820,7 +820,7 @@ s.eq("phase list --json with no identity still shows the phase, with its author"
 # Seen red before the code:
 #   FAIL: --issue VIT-42: exit code: got 2, want 0   (unrecognized arguments: --issue)
 #   FAIL: --issue VIT-3 with 03-x present: made 04-auth, want a refusal   (against a claim that moves to the next free number)
-ti = helpers.toy_repo()
+ti = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})  # the key is recorded with the author, a team's
 who(ti, A, "Ann Ay")
 r = st(ti, "phase", "new", "auth", "--issue", "VIT-42", session="s-i")
 clean("phase new --issue VIT-42", r, 0)
@@ -1064,6 +1064,14 @@ c4 = clone_of(bare)
 helpers.git(c4, "remote", "set-url", "origin", os.path.join(helpers.mkdtemp("fwx-none-"), "no-such-repo"))
 head = refused("C with origin unreachable", c4, "origin", "git pull")
 s.eq("C unreachable: nothing moved", rev(c4), head)
+
+# a bad value of another key stops the pull and nothing else (seen red: FAIL: C with a bad unrelated config value: exit code: got 2, want 0)
+c5 = clone_of(bare)
+helpers.write(c5, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": True, "check_timeout_s": 0}}) + "\n")
+head = refused("C with a bad unrelated config value", c5, "check_timeout_s", "not pulled")
+r = st(c5, "phase", "new", "cfg", "--issue", "VIT-77", session="s-c")
+clean("C with a bad unrelated config value: phase new", r, 0)
+s.ok("C with a bad unrelated config value: phase new made the folder", "77-cfg" in os.listdir(os.path.join(c5, ".fwx", "milestones", "v1", "phases")), r.stderr)
 
 # outside a team project nothing is fetched
 bare0, c0, _ = team_world(team=False)
