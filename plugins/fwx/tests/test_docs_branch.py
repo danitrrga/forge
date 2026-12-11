@@ -473,6 +473,19 @@ if (len(OFF_MOVER), len(OFF_OTHERS)) == (2, 1):
          {k[5:]: v for k, v in tree_files(bare_off, "master").items() if k.startswith(".fwx/")})
     s.eq("off rebuild: B's setting is off", json.loads(read(os.path.join(bo, ".claude", "fwx.json")))["project"].get("docs_branch"), None)
 
+# ---- a document the main checkout's rules keep ignored is not published -------------------------------------------------------
+# Seen red on a head that ran `git add` inside .fwx/, where those rules no longer apply: FAIL: ignored: origin's fwx-docs holds only the unignored documents: got ['project.md', 'subprojects/s/notes.md', 'subprojects/s/private/secret.md'], want ['project.md', 'subprojects/s/notes.md']
+bare_i = seed_world(None, files={".claude/forge-project.json": json.dumps({"team": True, "docs_branch": True}) + "\n",
+                                 ".gitignore": ".claude/fwx.json\n*.md\n!/.fwx/**/*.md\n/.fwx/subprojects/*/private/\n"})
+ci = team_clone(bare_i, A, "Ann Ay", True)
+s.eq("ignored: set up", docs_branch(ci).returncode, 0)
+for rel, text in (("project.md", "project\n"), ("subprojects/s/notes.md", "notes\n"), ("subprojects/s/private/secret.md", "secret\n")):
+    helpers.write(ci, ".fwx/" + rel, text)
+r = fwx(ci, "docs", "commit", "-m", "docs")
+s.eq("ignored: docs commit exit code", r.returncode, 0)
+s.eq("ignored: origin's fwx-docs holds only the unignored documents", sorted(k for k in tree_files(bare_i, "fwx-docs") if k.endswith(".md")),
+     ["project.md", "subprojects/s/notes.md"])
+
 # ---- Windows: a file held open, then a working directory inside .fwx/ ---------------------------------------------------------
 if not WINDOWS:
     helpers.not_run_case("a stale .fwx/ file held open and a working directory inside .fwx/", "Windows only: a held handle blocks git's unlink there")
