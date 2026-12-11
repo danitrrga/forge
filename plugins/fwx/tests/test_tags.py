@@ -256,19 +256,24 @@ for good in ("phase:v2-14", "phase:v1.9-03", "phase:v2-3.1", "phase:to-place"):
     s.ok("%s is a phase tag" % good, tags.is_phase(good))
 for bad in ("phase:", "phase:v2", "phase:v2-", "phase:2-14", "phase:v2-14-x", "phase:to-place2", "Phase:v2-14", "area:v2-14", "v2-14"):
     s.ok("%s is not a phase tag" % bad, not tags.is_phase(bad))
-for how in ("tags", "labels"):
+for how in ("labels",):
     p = tags.classify(["README.md"], cat(), **{how: ["phase:v2-14"]})
     s.eq("%s phase:v2-14 on README.md: severity stays low" % how, p["severity"], "low")
     s.ok("%s phase:v2-14 is listed in the parcel's tags" % how, "phase:v2-14" in p["tags"], str(p))
     p = tags.classify(["hooks/a.py"], cat(), **{how: ["phase:to-place"]})
     s.eq("%s phase:to-place on hooks/a.py: severity stays critical" % how, p["severity"], "critical")
-s.eq("a phase tag raises nothing: the why is the path's", tags.classify(["README.md"], cat(), tags=["phase:v2-14"])["why"],
+s.eq("a phase label raises nothing: the why is the path's", tags.classify(["README.md"], cat(), labels=["phase:v2-14"])["why"],
      "README.md is area:docs")
-try:
-    tags.classify(["README.md"], cat(), tags=["phase:oops"])
-    s.ok("planner tag phase:oops is refused", False)
-except tags.TagsError as e:
-    s.ok("planner tag phase:oops is refused", "phase:oops" in str(e), str(e))
+# review fix (PR 400): a plan cannot carry a phase tag (plan lint and `fwx tags label` refuse it; a plan's phase is its folder), so the
+# planner-tag branch is gone. Red before: FAIL: planner tag phase:v2-14 is refused: no TagsError
+for bad in ("phase:v2-14", "phase:oops"):
+    try:
+        tags.classify(["README.md"], cat(), tags=[bad])
+        s.ok("planner tag %s is refused" % bad, False, "no TagsError")
+    except tags.TagsError as e:
+        s.ok("planner tag %s is refused" % bad, bad in str(e), str(e))
+# \d matches other scripts' digits: red before: FAIL: phase:v٢-14 is not a phase tag
+s.ok("a phase tag with an Arabic-Indic digit is not a phase tag", not tags.is_phase("phase:v\u0662-14"))
 s.eq("a label phase:oops is ignored like any unknown label", tags.classify(["README.md"], cat(), labels=["phase:oops"])["tags"],
      ["area:docs"])
 try:

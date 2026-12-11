@@ -607,6 +607,21 @@ def case_phase(s, root, repo, bare):
     s.eq("list --phase: the issues of that phase only", (r.returncode, [i["identifier"] for i in got or []]), (0, ["TOY-1"]))
     r = cli(root, repo, f, "list", "--phase", "v2/14", "--label", "factory")
     s.eq("list --phase with --label: exit 2", r.returncode, 2)
+    # review fix (PR 400): list --phase checks the phase like new does, and v1/8 means folder 08. Red before:
+    #   FAIL: list --phase v2/1 with no such folder: exit 2 naming the phases it knows: exit 0, stderr ''
+    r = cli(root, repo, f, "list", "--phase", "v2/1")
+    s.ok("list --phase v2/1 with no such folder: exit 2 naming the phases it knows",
+         r.returncode == 2 and "phase:v2-14" in r.stderr, "exit %d, stderr %r" % (r.returncode, r.stderr))
+    helpers.write(repo, ".fwx/milestones/v1/phases/08-x/context.md", "toy\n")
+    f.labels.append({"id": "lab-phase:v1-08", "name": "phase:v1-08", "team": {"id": "t1"}, "parent": {"id": "lab-Phase"}})
+    f.add_issue("TOY-3", labels=["phase:v1-08"])
+    for spelled in ("v1/8", "v1/08"):
+        r = cli(root, repo, f, "list", "--phase", spelled, "--json")
+        try:
+            got = [i["identifier"] for i in json.loads(r.stdout)]
+        except ValueError:
+            got = None
+        s.eq("list --phase %s finds folder 08's issues" % spelled, (r.returncode, got), (0, ["TOY-3"]))
     r = cli(root, repo, f, "list", "--phase", "nonsense")
     s.eq("list --phase nonsense: exit 2", r.returncode, 2)
     f.close()

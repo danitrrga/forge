@@ -120,7 +120,9 @@ def run(client, sub, args):
         label, phase, as_json = take_value(args, "--label"), take_value(args, "--phase"), take_flag(args, "--json")
         if (label is None) == (phase is None) or args:
             raise Usage("list needs --label L or --phase V, one of them, and takes nothing else")
-        label = label or linear.phase_label(phase)
+        if label is None:
+            label = linear.phase_label(phase)
+            client.phase_known(label)
         show(client.issues(label), as_json)
     elif sub == "waiting":
         as_json = take_flag(args, "--json")

@@ -17,7 +17,7 @@ The parcel (classify): its severity is the highest of each changed path's highes
 the caller gives both names of a rename, as `changed` does), the floors of the planner's tags, the catalogue tags and `sev:`
 labels a person added, area:protected when a path matches `protected_paths`, area:gate when trusted_edits is non-empty, and
 surface:ui for a `ui: true` task. A phase tag (`phase:v2-14`, `phase:to-place`: the milestone, a hyphen and the phase number, or "place it at the next planning") names
-the phase a PR, plan or Linear issue belongs to; it has no paths and no floor, so a parcel lists it and it never changes the severity.
+the phase a PR (as a label) or a Linear issue belongs to (a plan's phase is its folder: a planner tag is refused); it has no paths and no floor, so a parcel lists it and it never changes the severity.
 Nothing lowers it: the gate's own files and fwx's recipe (GATE_PATHS) are critical whatever the
 catalogue says, and a catalogue cannot set a BUILTIN tag (area:gate, area:hooks, area:secrets, area:protected) below fwx's floor. Zero changed paths is an error, never low. Unknown labels are ignored; a planner tag the catalogue lacks is an error.
 
@@ -39,7 +39,7 @@ GATE_PATHS = ["**/" + FILE, "**/.github/workflows/**", "**/.github/actions/**", 
 BUILTIN = {"area:gate": "critical", "area:hooks": "critical", "area:secrets": "critical", "area:protected": "critical",
            "surface:ui": "medium"}
 NAME = re.compile(r"(area|surface):[a-z0-9][a-z0-9-]*\Z")
-PHASE = re.compile(r"phase:(to-place|v\d+(\.\d+)?-\d+(\.\d+){0,2})\Z")  # milestone vN or vN.M, phase NN, NN.M or NN.M.K
+PHASE = re.compile(r"phase:(to-place|v[0-9]+(\.[0-9]+)?-[0-9]+(\.[0-9]+){0,2})\Z")  # milestone vN or vN.M, phase NN, NN.M or NN.M.K
 TOP_KEYS = ("schema", "about", "unmatched", "tags")
 TAG_KEYS = ("floor", "paths", "description")
 
@@ -158,9 +158,6 @@ def classify(paths, catalogue, tags=(), labels=(), protected=(), trusted=(), ui=
         for t in hit:
             raise_to(floor(catalogue, t), "%s is %s" % (p, t))
     for t in tags:
-        if is_phase(t):
-            found.add(t)
-            continue
         f = floor(catalogue, t)
         if f is None:
             raise TagsError("planner tag %s is not in the catalogue" % t)

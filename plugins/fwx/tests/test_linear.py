@@ -756,6 +756,11 @@ f.close()
 #   TypeError: Client.__init__() got an unexpected keyword argument 'phases'
 PH = ["phase:v2-13", "phase:v2-14"]
 s.eq("phase_label: v2/14", linear.phase_label("v2/14"), "phase:v2-14")
+# review fix (PR 400): folders are NN-slug, so `v1/8` is `phase:v1-08`. Red before: FAIL: phase_label: v1/8 pads: got 'phase:v1-8', want 'phase:v1-08'
+s.eq("phase_label: v1/8 pads", linear.phase_label("v1/8"), "phase:v1-08")
+s.eq("phase_label: v1/08 stays", linear.phase_label("v1/08"), "phase:v1-08")
+s.eq("phase_label: the label form pads too", linear.phase_label("phase:v1-8"), "phase:v1-08")
+s.eq("phase_label: a subphase pads its first number", linear.phase_label("v1.9/3.1"), "phase:v1.9-03.1")
 s.eq("phase_label: the label itself", linear.phase_label("phase:v1.9-03"), "phase:v1.9-03")
 s.eq("phase_label: to-place", linear.phase_label("to-place"), "phase:to-place")
 for bad in ("", "v2", "14", "v2/", "phase:oops", "sev:high"):

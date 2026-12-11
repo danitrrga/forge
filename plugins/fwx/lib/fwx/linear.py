@@ -141,6 +141,10 @@ def phase_label(text):
     if isinstance(text, str):
         name = text if text.startswith("phase:") else (TO_PLACE if text == "to-place" else "phase:" + text.replace("/", "-", 1))
         if catalogue.is_phase(name):
+            if name != TO_PLACE:  # folders are NN-slug: `v1/8` and `v1/08` both name folder 08
+                head, _, number = name.partition("-")
+                first, dot, rest = number.partition(".")
+                name = "%s-%s%s%s" % (head, first.zfill(2), dot, rest)
             return name
     raise LinearError("phase %r: write it as v2/14 (milestone and phase number) or to-place" % (text,), "usage")
 
@@ -318,7 +322,7 @@ class Client:
     def _ours(self, name, table):
         return name in table or name in self.tags or severity(name) is not None or catalogue.is_phase(name)
 
-    def _phase_known(self, name):
+    def phase_known(self, name):
         """`name` (a phase label) is `phase:to-place` or a phase folder of this project, else LinearError (forbidden)."""
         if name != TO_PLACE and name not in (self.phases or ()):
             raise LinearError("%r is not a phase of this project (known: %s; phase:to-place always works): not added"
@@ -403,6 +407,7 @@ class Client:
         any request. A severity at or below the issue's is kept out (`kept` names the one the issue keeps); a higher one
         takes the lower one's place in the same update; a phase takes any other phase's place in the same update."""
         table = label_table()
+        add = [phase_label(n) if catalogue.is_phase(n) else n for n in add]  # phase:v1-8 is folder 08's label
         for n in add:
             if not self._ours(n, table):
                 raise LinearError("label %r is not one of ours (data/linear/labels.tsv, the catalogue's tags, sev:low.."
@@ -423,7 +428,7 @@ class Client:
         if len(phs) > 1:
             raise LinearError("one phase per issue, not %s" % phs, "usage")
         for n in phs:
-            self._phase_known(n)
+            self.phase_known(n)
         if set(add) & set(remove):
             raise LinearError("label(s) %s both added and removed" % sorted(set(add) & set(remove)), "usage")
         if not add and not remove:
@@ -574,7 +579,7 @@ class Client:
         phase = item.get("phase", phase)
         if phase is not None:
             name = phase_label(phase)
-            self._phase_known(name)
+            self.phase_known(name)
             labels.append(name)
         body = re.sub(r"\{\{(\w+)\}\}", lambda m: item.get(m.group(1), "").strip() or "Not given.", tpl)
         return title.strip(), body, labels
@@ -582,7 +587,8 @@ class Client:
     def create(self, template, issues, phase=None):
         """Create one issue (a dict) or several (a list) from the template of that name, in this project. Everything
         is checked and every label looked up before the first is created. The id is (project, title, hash of the
-        body), so a replay gets the issue the first create made (`created` False). `phase` (`v2/14`, `to-place`) is the phase of
+        body), so a replay gets the issue the first create made (`created` False). A phase label Linear lacks is made while the
+        labels are looked up, before the first issue. `phase` (`v2/14`, `to-place`) is the phase of
         every issue that has no `phase` field of its own. One dict per issue:
         {identifier, url, created}."""
         tpl = _template(template)
