@@ -2,7 +2,8 @@
 """relink_skills.py — keep global skill dirs synced to the single source of truth.
 
 Source of truth:  forge/skills/    (every global skill is FULLY written here)
-Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/)
+Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/, then each installed forge
+                  plugin's plugins/<name>/skills/<skill>; skills/ wins a name both hold)
                   $CODEX_HOME/skills (Codex CLI, ~/.codex/skills by default — ONLY
                   skill_keep.common_skills from config/forge.json; per-project extras
                   reach Codex via <project>/.agents/skills/)
@@ -22,7 +23,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from forge import adapters, lib, sysutil  # noqa: E402
+from forge import adapters, lib, plugins, sysutil  # noqa: E402
 HOME = lib.HOME
 SRC = os.path.join(ROOT, "skills")
 
@@ -33,6 +34,26 @@ def skill_names():
         if os.path.isdir(os.path.join(SRC, d))
         and not d.startswith("_") and not d.startswith(".")
     ]
+
+
+def plugin_skills():
+    """({skill: its folder} over the installed plugins (forge/plugins.py), [one line per name two holders have]). A plugin's skills are
+    the folders of its skills/; skills/ of the checkout wins a name, and of two plugins the first by name does."""
+    found, clashes = {}, []
+    own = set(skill_names()) if os.path.isdir(SRC) else set()
+    for plugin in plugins.installed():
+        base = os.path.join(plugins.folder(plugin), "skills")
+        for n in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            path = os.path.join(base, n)
+            if n.startswith(("_", ".")) or not os.path.isdir(path):
+                continue
+            if n in own:
+                clashes.append("relink_skills: plugin %s's skill %s is not linked, skills/%s holds the name" % (plugin, n, n))
+            elif n in found:
+                clashes.append("relink_skills: plugin %s's skill %s is not linked, plugin %s holds the name" % (plugin, n, found[n][0]))
+            else:
+                found[n] = (plugin, path)
+    return {n: path for n, (_, path) in found.items()}, clashes
 
 
 def common_skills():
@@ -60,13 +81,16 @@ def main():
         return 0  # user-scope files; a SessionStart outside forge leaves them alone
     dry = not ctx.apply
     names = skill_names() if os.path.isdir(SRC) else []
-    if not names:
+    extra, clashes = plugin_skills()
+    if not names and not extra:
         # A checkout with no skills/ (a stranger's, before it has any) or none in it: no mirror is
         # made and no link is touched. Said, so a run that did nothing is not mistaken for one that
         # linked everything.
         print("relink_skills: SKIP -- %s, so there is nothing to link" %
               ("skills/ holds no skill" if os.path.isdir(SRC) else "no skills/ directory"))
         return 0
+    for line in clashes:
+        print(line)
     created = pruned = 0
     blocked = []
     # A link that cannot be made, repointed or pruned (a read-only or full mirror) is named here
@@ -86,9 +110,10 @@ def main():
         if trim_to_common:
             if common is None:
                 common = common_skills()
-            target_names = [n for n in names if n in common]
+            sources = {n: os.path.join(SRC, n) for n in names if n in common}
         else:
-            target_names = names
+            sources = {**extra, **{n: os.path.join(SRC, n) for n in names}}
+        target_names = list(sources)
         target_set = set(target_names)
         if os.path.islink(t):
             # t is supposed to be a real directory this script owns and fully controls the
@@ -123,7 +148,7 @@ def main():
         repointed = set()
         for n in target_names:
             link = os.path.join(t, n)
-            target = os.path.join(SRC, n)
+            target = sources[n]
             try:
                 if os.path.islink(link):
                     if not (os.path.exists(link) and sysutil.same(link, target)):

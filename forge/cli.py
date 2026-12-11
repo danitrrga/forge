@@ -1431,6 +1431,27 @@ def absent_projects_row():
     return lib.Result("PASS", "projects here", "the folder of each of %d project(s) is on this machine" % len(profs))
 
 
+def plugins_row():
+    """The `plugins` row: each forge plugin a project lists (`plugins` in its own file, forge/plugins.py) is a folder of `<root>/plugins/`
+    whose forge-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
+    clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
+    from forge import plugins
+    listed = {}
+    for prof in lib.projects(raw=True).values():
+        for n in prof.get("plugins") or []:
+            listed[n] = listed.get(n, 0) + 1
+    if not listed:
+        return lib.Result("SKIP", "plugins", NOT_ARMED + "no project lists a plugin, so no plugin was looked at")
+    bad = []
+    for n in sorted(listed):
+        spec, why = plugins.load(n)
+        if spec is None:
+            bad.append("%s: %s" % (n, "clone its repository into %s" % plugins.folder(n) if why.startswith("no folder") else why))
+    if bad:
+        return lib.Result("FAIL", "plugins", "; ".join(bad))
+    return lib.Result("PASS", "plugins", "; ".join("%s listed by %d project(s)" % (n, listed[n]) for n in sorted(listed)))
+
+
 # The config files the `portable config` row reads, relative to ROOT (a glob for the project files); an optional one absent is
 # not read, and the skills' `allowed-tools` frontmatter is read beside them.
 PORTABLE_FILES = ("config/forge.json", "config/mcp-registry.json", "config/projects/*.json", "config/project-relocations.json",
@@ -1595,6 +1616,8 @@ CHECKS = [
     ("server programs", server_programs_row, ""),
     # A SKIP naming the projects whose folder is not on this machine; nothing to fix when that is meant.
     ("projects here", absent_projects_row, ""),
+    # Its failures name the plugin and the fix, so the row's is empty.
+    ("plugins", plugins_row, ""),
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),
