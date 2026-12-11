@@ -327,7 +327,7 @@ which of them a project loads (`["*"]` for all). The engine's git ignores `skill
 conflicts with them. `forge init --track` gives your data a second, local history when you want it versioned.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
-`kepano/obsidian-skills`, `pbakaus/impeccable` and `Panniantong/Agent-Reach`.
+`kepano/obsidian-skills` and `Panniantong/Agent-Reach`.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-trim-dark.png"><img src="docs/assets/fig-trim.png" alt="Which skills each project loads: the api project keeps only review, so forge writes release off into ~/code/api/.claude/settings.local.json; site and the forge checkout have no skills_keep and load both review and release." width="100%"></picture>
 

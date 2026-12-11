@@ -31,7 +31,7 @@ Invariants (from a split-brain bug):
   * Claude project key is ALWAYS the forward-slash path; never create a backslash dup.
   * Never emit a server whose secret resolves empty -> abort that server, warn loudly.
   * The agents of a project never write in forge: every project but forge's own gets `permissions.deny` rules
-    (Edit and Write) on the top-level entries git tracks in this checkout, `plugins/` and `design/` left out (forge_deny).
+    (Edit and Write) on the top-level entries git tracks in this checkout, `plugins/` left out (forge_deny).
   * claude-mem-lite's store dir is DERIVED from the project name -- see forge/memory.py.
     claude-mem itself (thedotmack) was retired; RETIRED_MEMORY refuses a project
     that still grants it.
@@ -49,14 +49,13 @@ CFG = os.path.join(lib.ROOT, "config")
 # The agents of a project do not write in forge (3.6 U2c): a problem with forge is fixed through the `forge` CLI or filed
 # as an issue, never by a session of a project, which lacks forge's context and tools. A `deny` beats every `allow`, and a
 # permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so the exceptions are
-# one pair of rules per top-level entry of the checkout that git tracks, the exempt ones left out: `plugins/` (the plugin
-# repos live there and their sessions write in their own folder) and `design/` (the taste library stays shared:
-# design-taste's `analyse` edits `design/taste/entries/*.md` from any project). Tracked, not on disk: `logs/` and the like
+# one pair of rules per top-level entry of the checkout that git tracks, the exempt one left out: `plugins/` (the plugin
+# repos live there and their sessions write in their own folder). Tracked, not on disk: `logs/` and the like
 # come and go and would rewrite every project's file on each sync; the few untracked ones that always matter are named in
 # FORGE_DENY_ALWAYS. A new tracked entry is covered at the next sync, which
 # runs at the start of each project's session.
 FORGE_PROJECT = "forge"
-FORGE_DENY_KEEP = ("plugins", "design")
+FORGE_DENY_KEEP = ("plugins",)
 # `Edit` alone: an Edit rule covers every built-in file-writing tool, and Claude Code 2.1.308 prints a warning at each session start for a
 # `Write` rule ("never matches, use Edit"); with the Edit rules alone Write was denied too (tests/test_forge_write_deny.py).
 FORGE_DENY_TOOLS = ("Edit",)
