@@ -6,7 +6,7 @@ The file says what switching the plugin on means: `skills` (kept on in a trimmed
 `permissions.additionalDirectories` (`<PLUGIN>` is the plugin's folder, written `<ROOT>/plugins/<name>`) and `instructions` (one
 paragraph for the system document). It is written by whoever merges into the plugin's repository and its rules land in the settings
 of every project that lists it, so a file that reaches outside its own folder is refused whole, never trimmed: an allow rule must
-name `<PLUGIN>/` and be no path rule, a directory must be `<PLUGIN>` or lie under it, and no `..` anywhere."""
+start with its one command word, then `<PLUGIN>/`, and be no path rule, a directory must be `<PLUGIN>` or lie under it, and no `..` anywhere."""
 import json
 import os
 import re
@@ -18,6 +18,8 @@ TOKEN = "<PLUGIN>"
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 SKILL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _DOTDOT = re.compile(r"(^|[\s/\\(:])\.\.($|[\s/\\):])")
+# Tool(, then at most one command word with no wildcard, then <PLUGIN>/: nothing that can match another program comes before the token.
+_RULE = re.compile(r"^[A-Za-z]+\((?:[^\s*?\[\]{}<>()]+ )?" + re.escape(TOKEN) + "/")
 
 
 def name_error(name):
@@ -52,7 +54,7 @@ def installed():
 
 
 def _rule_ok(rule):
-    return (isinstance(rule, str) and TOKEN + "/" in rule and not lib.PATH_RULE.match(rule) and lib.ROOT_TOKEN not in rule
+    return (isinstance(rule, str) and _RULE.match(rule) is not None and not lib.PATH_RULE.match(rule) and lib.ROOT_TOKEN not in rule
             and not _DOTDOT.search(rule))
 
 
