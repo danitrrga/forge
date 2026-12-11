@@ -908,6 +908,24 @@ def a_shared(w):
     return bad
 
 
+def a_shared_docs_branch(w):
+    """09.6 T1: a shared file may set `docs_branch` (it runs nothing and allows nothing) and, as a field of the project, it is a boolean.
+    Seen failing first: `shared docs_branch accepted: the shared file .claude/forge-project.json sets docs_branch, which it may not`
+    (skipped: [('team', ...)]). Control: a text value is refused naming the field."""
+    bad = []
+    d = shared_checkout(w, "team", dict(SHARED_DOC, team=True, docs_branch=True))
+    w.forge("new", d)
+    projs, skipped = read_projects(w)
+    if (projs.get("team") or {}).get("docs_branch") is not True:
+        bad.append("shared docs_branch accepted: %s" % (skipped or "the project reads docs_branch %r" % (projs.get("team") or {}).get("docs_branch")))
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, team=True, docs_branch="yes"), fh)
+    projs, skipped = read_projects(w)
+    if "team" in projs or not any("docs_branch" in why for _, why in skipped):
+        bad.append("shared docs_branch \"yes\" refused naming the field: projects has team %s, skipped %s" % ("team" in projs, skipped))
+    return bad
+
+
 def a_shared_servers(w):
     """09.1 owner-1 (D28): a shared file never names MCP servers. One that sets `servers` is refused with a line naming the member's own
     project file; the member's own `servers` still apply.
@@ -1685,7 +1703,7 @@ def main():
             w.close()
     for label, fn, kw in (("--framework made", a_framework_made, {}), ("handover checks", a_framework_checks, {}),
                           ("framework fields row", a_framework_fields, {}), ("framework fields FAIL", a_fields_fail, {}),
-                          ("a shared project file", a_shared, {}), ("shared servers D28", a_shared_servers, {}), ("shared design D28", a_shared_design, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
+                          ("a shared project file", a_shared, {}), ("shared servers D28", a_shared_servers, {}), ("shared docs_branch", a_shared_docs_branch, {}), ("shared design D28", a_shared_design, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
                           ("a plugin enabled while asking", a_late_plugin, {"mutate": [LATE]}),
                           ("--memory lite with --framework", a_memory_lite_framework, {}),
                           ("another memory failure", a_other_memory_fail, {"mutate": [OTHER_MEMORY]})):
