@@ -142,14 +142,6 @@ Thumbs.db
 # vendored MCP server installs (node_modules trees)
 vendor/
 
-# Design-system benchmark: upstream harness checkout, generated fixtures, the
-# isolated agent home and run artifacts. benchmarks/design-system/systems.json and
-# harness.pin are the only committed parts.
-benchmarks/design-system/harness/
-benchmarks/design-system/fixtures/
-benchmarks/design-system/agent-home/
-benchmarks/design-system/runs/
-benchmarks/design-system/audit.json
 .codex/
 data/memory-lite/
 

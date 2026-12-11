@@ -4,11 +4,10 @@
 For every project except forge's own, `forge sync` writes into the project's settings.local.json `permissions.deny` one `Edit` rule
 per top-level entry of the checkout (`lib.ROOT`) that git tracks (the engine's history and the data history,
 `git ls-files`; an untracked folder such as `logs/` comes and goes and would rewrite every project's file on each sync) except
-`plugins` and `design`: `<Tool>(//<root>/<dir>/**)` for a directory,
+`plugins`: `<Tool>(//<root>/<dir>/**)` for a directory,
 `<Tool>(//<root>/<file>)` for a file, and the dry-run prints `  + deny <rule>  (agents of a project do not write in forge)` for each
 rule the file does not hold yet. `plugins/` is left out because the plugin repos (`plugins/fwx`) live
-there and their sessions write in their own folder, `design/` because the taste library stays shared (design-taste's `analyse`
-edits `design/taste/entries/*.md` from any project). A new tracked top-level entry is covered at the next sync, which runs at
+there and their sessions write in their own folder. A new tracked top-level entry is covered at the next sync, which runs at
 the start of each project's session. The rules go in as the project's own `deny` does (union, one owned item claim each), so a rule put by hand
 stays, and what forge wrote goes when the entry or the rule stops being wanted.
 
@@ -24,10 +23,11 @@ leave a folder out of itself. Measured on Claude Code 2.1.308 with scripts/bench
     plugins/toy/probe.txt allowed. With the `Edit` rules alone Write was denied too; the Write rules were dropped once Claude Code 2.1.308 warned `Write(...) never matches` on each.
 The matcher below (`denied`) is that measured behaviour: a directory rule matches what is below it, a file rule that file.
 
-Second round (the `design/` exception and tracked-only enumeration), seen failing on b33d656: "design repo write denied -- <root>/design/taste/entries/a.md
-matches [...]" and "untracked entry: no rule for logs/ -- [...]".
+Second round (the tracked-only enumeration), seen failing on b33d656: "untracked entry: no rule for logs/ -- [...]".
 Third round (the untracked entries that always matter, `.git`, `.forge-data.git`, `credentials`, `data`, are denied when the checkout has them),
 seen failing on acae9d7: "always-denied: credentials/ and .git/ have rules -- [...]".
+Fourth round (`design/` is a tracked entry like any other, only `plugins` is left out), seen failing on 532b26a:
+"FAIL: design denied like any tracked entry: no rule for <root>/design/**".
 Seen failing on master (40d20f1), this file as it is: every check about a rule red, e.g.
   "deny rules missing after --apply -- None"
   "dry-run: `+ deny Edit(//.../hooks/**)  (agents of a project do not write in forge)` is printed -- []"
@@ -140,7 +140,7 @@ def posix_form(path):
     return "/%s%s" % (path[0].lower(), path[2:]) if os.name == "nt" else path
 
 
-def rules_for(root, skip=("plugins", "design")):
+def rules_for(root, skip=("plugins",)):
     """The rules the unit means for `root`, written out by hand (never by the code under test): per tracked top-level entry but the skipped
     ones, an Edit rule (it covers Write too), `//` and the absolute path; a directory ends in `/**`."""
     out = []
@@ -288,8 +288,8 @@ forge_json()
 # ------------------------------------------------------------------------------------------ 1. a project gets the rules
 ROOT1 = toy_root()
 WANT1 = rules_for(ROOT1)
-check("fixture: the hand-written expectation is 8 rules (5 tracked entries but plugins and design, plus the untracked .git, credentials and data, Edit only) -- %d" % len(WANT1),
-      len(WANT1) == 8 and "Edit(/%s/credentials/**)" % posix_form(ROOT1) in WANT1 and not any(r.startswith("Write(") for r in WANT1), WANT1)
+check("fixture: the hand-written expectation is 8 rules (6 tracked entries but plugins, plus the untracked .git, credentials and data, Edit only) -- %d" % len(WANT1),
+      len(WANT1) == 9 and "Edit(/%s/credentials/**)" % posix_form(ROOT1) in WANT1 and not any(r.startswith("Write(") for r in WANT1), WANT1)
 check("fixture: logs/ is on disk, untracked", os.path.isdir(os.path.join(ROOT1, "logs")) and "logs" not in TRACKED[ROOT1], TRACKED[ROOT1])
 pp = project()
 w = World()
@@ -309,18 +309,17 @@ before = raw(slp(pp))
 code, out = w.run(root=ROOT1)
 check("second apply: byte-identical and no `+ deny` -- %s" % plus_deny(out), raw(slp(pp)) == before and not plus_deny(out) and code == 0, out)
 
-# what the rules cover, by the measured semantics: the plugin repos and the design library are not denied, the rest of the checkout is.
+# what the rules cover, by the measured semantics: the plugin repos are not denied, the rest of the checkout is.
 for rel, want in (("hooks/guard.py", True), ("hooks/new/deep/file.py", True), ("skills/x/SKILL.md", True), ("README.md", True),
                   ("bin/forge", True), (".claude/worktrees/w/f.txt", True), ("plugins/toy/probe.txt", False),
-                  ("plugins/other/deep/f.py", False), ("design/taste/entries/a.md", False), ("design/taste/entries/new.md", False),
-                  ("design/other/x.py", False)):
+                  ("plugins/other/deep/f.py", False), ("design/taste/entries/a.md", True), ("design/taste/entries/new.md", True),
+                  ("design/other/x.py", True)):
     hit = denied(deny_of(pp) or [], os.path.join(ROOT1, rel))
     if want:
         check("%s is denied -- %s" % (rel, hit), bool(hit), deny_of(pp))
-    elif rel.startswith("design/"):
-        check("design repo write denied -- %s/%s matches %s" % (ROOT1, rel, hit), not hit, deny_of(pp))
     else:
         check("plugin repo write denied -- %s/%s matches %s" % (ROOT1, rel, hit), not hit, deny_of(pp))
+check("design denied like any tracked entry: no rule for %s/design/** -- %s" % (ROOT1, deny_of(pp)), "Edit(/%s/design/**)" % posix_form(ROOT1) in (deny_of(pp) or []), deny_of(pp))
 # an untracked top-level folder adds no rule (logs/ comes and goes); creating one more changes nothing in the file
 os.makedirs(os.path.join(ROOT1, ".playwright-mcp"))
 before = raw(slp(pp))
@@ -432,10 +431,10 @@ ROOT0 = toy_root(("README.md",), repo=False)
 code, out = wm.run(root=ROOT0)
 check("no history: one `!` line naming the deny step, exit 1 -- %s" % bang(out), code == 1 and any("forge write deny" in l for l in bang(out)), out)
 check("no history: the file is left as it was -- %s" % deny_of(ppm), set(WANT1) <= set(deny_of(ppm) or []), deny_of(ppm))
-# only exempt entries tracked: the always-denied `.git` is all there is to deny
-ROOTP = toy_root(("plugins/a/b.txt", "design/x.md"), untracked=())
+# only the exempt entry tracked: the always-denied `.git` is all there is to deny
+ROOTP = toy_root(("plugins/a/b.txt",), untracked=())
 code, out = wm.run(root=ROOTP)
-check("only exempt entries tracked: just the rules of .git and data -- %s" % [r for r in deny_of(ppm) or [] if posix_form(ROOTP) in r],
+check("only the exempt entry tracked: just the rules of .git and data -- %s" % [r for r in deny_of(ppm) or [] if posix_form(ROOTP) in r],
       [r for r in deny_of(ppm) or [] if posix_form(ROOTP) in r] == rules_for(ROOTP) == ["Edit(/%s/.git/**)" % posix_form(ROOTP), "Edit(/%s/data/**)" % posix_form(ROOTP)], (deny_of(ppm), out))
 
 # ------------------------------------------------------------------------------------------ 4. beside the framework step

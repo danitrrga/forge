@@ -22,13 +22,8 @@ import tempfile
 FORGE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # In a forge worktree both are untracked links to master's real secrets and memory stores.
 NEVER_COPY = {"credentials", "data"}
-# Skipped by default for speed, not safety: design/ is 57 MB of the checkout's 61 (354 tracked
-# files), and no code these suites run reads it -- grepped, the only mentions are
-# comments and sync_skill_keep.py's permission strings, which name the real path. It cost each
-# fixture sandbox ~6 s of `git add -A` and test_write_guard 6.9 of its 13.3 s in manifests.
-# forge/cli.py's CHECKS runs scripts/design/design.py doctor, so a suite that starts running
-# `forge doctor` or scripts/design/* must pass skip=() or drop the name from here.
-ASSETS = {"design"}
+# Top-level entries copy_checkout skips by default (bulky ones no suite reads); callers add to it with `|`.
+ASSETS = set()
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 UNSHARE = ("unshare", "-rn")
 # Run inside the namespace under test, with the port of a listener the parent holds on the host's loopback:
