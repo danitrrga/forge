@@ -902,6 +902,13 @@ s.eq("B sees A's phase after its own docs commit", [n for n, _ in rows], ["42-au
 s.eq("B's list names each author", [(a or "").split(" ")[0] for _, a in rows], [A, B])
 s.eq("B's docs commit landed on origin, after A's", (rev(bare, "master"), rev(cb)), (rev(cb), rev(bare, "master")))
 s.eq("origin holds both phases", origin_phases(bare), ["42-auth", "43-db"])
+# `phase remove` goes through the same gate: B cannot delete A's phase, which `docs commit` would then publish
+# (red on b7f3eaa: FAIL: B: remove A's phase: exit code: got 0, want 1)
+theirs = os.path.join(cb, ".fwx", "milestones", "v1", "phases", "42-auth")
+r = st(cb, "phase", "remove", theirs, session="s-b")
+clean("B: remove A's phase", r, 1)
+s.ok("B: remove A's phase: the line names --take", "--take" in r.stderr, r.stderr)
+s.ok("B: remove A's phase: the folder is kept", os.path.isdir(theirs))
 r = st(cb, "session", "--json", session="s-b2")
 s.eq("B's candidates are only B's", [os.path.basename(c) for c in js(r.stdout).get("candidates", [])], ["43-db"])
 
