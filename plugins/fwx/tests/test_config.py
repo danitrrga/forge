@@ -538,4 +538,52 @@ with open(os.path.join(tdir, ".claude", "fwx.json"), "w") as f:
     f.write("{not json")
 s.eq("team(): a file that is no JSON is False, as before the key existed", team_of(tdir), False)
 
+# --- project.docs_branch: false unless the file says true; a boolean, needs team true, refused beside default_branch_protected true
+# Seen red before the code: FAIL: project.docs_branch default: got 'missing', want False
+tdir = helpers.toy_repo()
+cfg, _ = load(tdir)
+s.eq("project.docs_branch default", cfg["project"].get("docs_branch", "missing") if isinstance(cfg, dict) else cfg, False)
+put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": True}})
+cfg, _ = load(tdir)
+s.eq("project.docs_branch true is read", cfg["project"].get("docs_branch", "missing") if isinstance(cfg, dict) else cfg, True)
+for label, value in (("a string", "true"), ("1", 1), ("null", None), ("a list", [True])):
+    put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": value}})
+    refuses("project.docs_branch %s" % label, tdir, "project.docs_branch")
+put(tdir, {"schema": 1, "project": {"docs_branch": True}})
+refuses("project.docs_branch true without team", tdir, "project.team")
+put(tdir, {"schema": 1, "project": {"team": False, "docs_branch": True}})
+refuses("project.docs_branch true with team false", tdir, "project.team")
+put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": True, "default_branch_protected": True}})
+refuses("project.docs_branch beside default_branch_protected", tdir, "default_branch_protected")
+refuses("project.docs_branch beside default_branch_protected names both", tdir, "project.docs_branch")
+put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": False, "default_branch_protected": True}})
+cfg, _ = load(tdir)
+s.eq("docs_branch false beside default_branch_protected is fine", cfg["project"].get("docs_branch", "missing") if isinstance(cfg, dict) else cfg, False)
+
+# --- config.docs_branch(): only docs_branch and team are read, so a bad check_timeout_s never stops it.
+# Seen red before it existed: FAIL: docs_branch(): AttributeError: module 'fwx.config' has no attribute 'docs_branch' (each case below)
+def docs_branch_of(ws):
+    try:
+        return config.docs_branch(ws)
+    except Exception as e:  # noqa: BLE001 - the failure under test is any exception
+        return "%s: %s" % (type(e).__name__, e)
+
+tdir = helpers.toy_repo()
+s.eq("docs_branch(): no file is False", docs_branch_of(tdir), False)
+put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": True}})
+s.eq("docs_branch(): true is read", docs_branch_of(tdir), True)
+put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": True, "check_timeout_s": 0}})
+s.eq("docs_branch(): a bad check_timeout_s does not stop it", docs_branch_of(tdir), True)
+put(tdir, {"schema": 1, "project": {"team": True}})
+s.eq("docs_branch(): absent is False", docs_branch_of(tdir), False)
+put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": "yes"}})
+s.ok("docs_branch(): a non-boolean is a ConfigError naming project.docs_branch", "project.docs_branch" in str(docs_branch_of(tdir)) and "ConfigError" in str(docs_branch_of(tdir)), docs_branch_of(tdir))
+put(tdir, {"schema": 1, "project": {"docs_branch": True}})
+s.ok("docs_branch(): true without team is a ConfigError naming project.team", "project.team" in str(docs_branch_of(tdir)) and "ConfigError" in str(docs_branch_of(tdir)), docs_branch_of(tdir))
+put(tdir, {"schema": 1, "project": {"team": True, "docs_branch": True, "default_branch_protected": True}})
+s.ok("docs_branch(): beside default_branch_protected is a ConfigError naming both", all(x in str(docs_branch_of(tdir)) for x in ("default_branch_protected", "project.docs_branch", "ConfigError")), docs_branch_of(tdir))
+with open(os.path.join(tdir, ".claude", "fwx.json"), "w") as f:
+    f.write("{not json")
+s.eq("docs_branch(): a file that is no JSON is False", docs_branch_of(tdir), False)
+
 s.done()

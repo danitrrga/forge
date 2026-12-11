@@ -298,6 +298,14 @@ def case_comment(s, root, repo, bare):
     s.eq("comment twice: one comment on the issue", len(cs), 1)
     s.ok("comment: the mark is the first line, the body follows",
          cs and cs[0] == "<!-- fwx:claim -->\npicked up\nby a job\n", "got %r" % cs)
+    # A body piped in as UTF-8 reaches Linear as written even where the console's code page (PYTHONIOENCODING, set on any OS) is not UTF-8.
+    # Seen red on a head that reconfigured stdout and stderr only: FAIL: a UTF-8 body piped in reaches Linear as written: got 'cafÃ© â€” Ã±', want 'café — ñ'
+    f8 = Fake()
+    f8.add_issue("TOY-1", labels=["factory"])
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "linear", "comment", "TOY-1", "--kind", "claim"], cwd=repo,
+                       env=env(f8, PYTHONIOENCODING="cp1252"), input="café — ñ".encode("utf-8"), capture_output=True, timeout=60)
+    got = f8.issues["TOY-1"]["comments"]
+    s.eq("a UTF-8 body piped in reaches Linear as written", got[0].split("\n", 1)[-1] if got else got, "café — ñ")
     r = cli(root, repo, f, "comment", "TOY-1", "--kind", "claim", stdin="   \n")
     s.eq("comment with an empty body: exit 2", r.returncode, 2)
     s.eq("comment without --kind: exit 2", cli(root, repo, f, "comment", "TOY-1", stdin="x").returncode, 2)
