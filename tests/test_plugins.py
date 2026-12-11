@@ -152,13 +152,13 @@ BAD = {
     "allowing a path rule": {"permissions": {"allow": ["Read(<PLUGIN>/x/**)"]}},
     "allowing a rule with ..": {"permissions": {"allow": ["Bash(python3 <PLUGIN>/../x.py:*)"]}},
     "allowing a rule outside its folder": {"permissions": {"allow": ["Bash(python3 /usr/bin/x.py:*)"]}},
-    "a directory outside it": {"permissions": {"additionalDirectories": ["/etc"]}},
-    "the directory <PLUGIN>/../x": {"permissions": {"additionalDirectories": ["<PLUGIN>/../x"]}},
-    "the directory of a sibling folder": {"permissions": {"additionalDirectories": ["<PLUGIN>x"]}},
-    "a file that is not JSON": "{not json",
-    "a file that is not an object": "[1]",
-    "skills that are not a list": {"skills": "toy-skill"},
-    "a skill name with a path": {"skills": ["../x"]},
+    "listing a directory outside it": {"permissions": {"additionalDirectories": ["/etc"]}},
+    "listing the directory <PLUGIN>/../x": {"permissions": {"additionalDirectories": ["<PLUGIN>/../x"]}},
+    "listing the directory of a sibling folder": {"permissions": {"additionalDirectories": ["<PLUGIN>x"]}},
+    "whose file is not JSON": "{not json",
+    "whose file is not an object": "[1]",
+    "whose skills are not a list": {"skills": "toy-skill"},
+    "naming a skill with a path": {"skills": ["../x"]},
 }
 for label, doc in BAD.items():
     plugin_file("evil", doc)
@@ -180,7 +180,7 @@ check("a plugin with no folder: the project syncs", "p" in out and skipped == []
 check("a plugin with no folder adds nothing", out["p"]["skills_keep"] == ["mine"] and "permissions" not in out["p"], out["p"])
 
 # 9. the reader: the listing and one plugin's instructions (the system document reads them)
-plugins = __import__("forge.plugins", fromlist=["x"]) if os.path.exists(os.path.join(ROOT, "forge", "plugins.py")) else None
+from forge import plugins  # noqa: E402
 check("plugins.installed lists the plugins with a file", plugins.installed() == ["evil", "toy"], plugins.installed())
 spec, why = plugins.load("toy")
 check("plugins.load gives the instructions line", spec is not None and why is None and spec["instructions"] == "Use the toy.", (spec, why))

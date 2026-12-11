@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""skills.resolve_lists: the layering of a project's lists (extras, common, common plugins, design), pinned.
+"""skills.resolve_lists: the layering of a project's lists (extras, common, common plugins), pinned.
 
 A refactor has no behaviour to see red, so the cases below were written for the moved code and each was checked against a
 mutant of it (the commit message lists them, with the failure line each gave). That the layering did not change is
@@ -23,15 +23,13 @@ def want(label, got, expected):
 
 TABLE = {
     "sets": {"web": ["w1", "w2"]},
-    "extras": {"ex.claude.json": ["@web", "own"], "excl.claude.json": ["own"], "optx.claude.json": ["own"],
-               "dx.claude.json": ["design-taste"]},
+    "extras": {"ex.claude.json": ["@web", "own"], "excl.claude.json": ["own"], "optx.claude.json": ["own"]},
     "common_skills": ["c1", "c2"],
     "common_plugins": ["p1"],
     "common_permissions": {"allow": ["Bash(a)", "Bash(b)"]},
     "common_env": {"K": "~/x", "OFF": "v"},
     "common_opt_out": {"opt.claude.json": ["c2", "p1", "OFF"], "optx.claude.json": ["c2", "OFF"]},
     "common_exclude": ["excl.claude.json"],
-    "design_permissions": {"allow": ["Read(d)"], "additionalDirectories": ["/d"]},
 }
 # A common_env value is written as config/forge.json has it (heal 04, E2): `~` stays, lib.resolved reads it as this HOME's.
 # Red on 2bce86c: "FAIL: trimmed env = {'K': '<HOME>/x', 'OFF': 'v'}, want {'K': '~/x', 'OFF': 'v'}" (and the same for opt-out env).
@@ -84,16 +82,12 @@ want("excluded perms/env", ("permissions" in out, "env" in out), (False, False))
 out, _ = run("ex.claude.json", {"skills_keep": ["old"]}, extras=False)
 want("no extras", out["skills_keep"], ["old", "c1", "c2"])
 
-# the design set brings its file access, after the other layers have written skills_keep: here the extras row, not the
-# file, puts design-taste in the list
-out, notes = run("dx.claude.json", {"skills_keep": ["old"]})
-want("design (from extras) allow", out["permissions"]["allow"], ["Bash(a)", "Bash(b)", "Read(d)"])
-want("design (from extras) dirs", out["permissions"]["additionalDirectories"], ["/d"])
-want("design (from extras) notes", notes[-2:], ["design perms +1", "design dirs +['/d']"])
+# a design-looking skill name is no layer: the file access of a forge plugin comes from the plugin's file (forge/plugins.py), not from
+# a table of config/forge.json, so a project keeping `design-taste` gets no permission from the resolver
 out, notes = run("d.claude.json", {"skills_keep": ["design-taste"]})
-want("design allow", out["permissions"]["allow"], ["Bash(a)", "Bash(b)", "Read(d)"])
-want("design dirs", out["permissions"]["additionalDirectories"], ["/d"])
-want("design notes", notes[-2:], ["design perms +1", "design dirs +['/d']"])
+want("no skill name brings permissions", out["permissions"]["allow"], ["Bash(a)", "Bash(b)"])
+want("no skill name brings directories", "additionalDirectories" in out["permissions"], False)
+want("no skill name brings notes", [n for n in notes if "design" in n], [])
 
 # extras only reorders: the file already holds the names, in its own order, so nothing is rewritten and the order stays
 held = ["w2", "own", "c2", "w1", "c1"]
