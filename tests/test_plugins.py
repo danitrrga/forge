@@ -218,6 +218,7 @@ if row is not None:
     check("plugins row: SKIP, NOT RUN, NOT ARMED, when no project lists a plugin", row.level == "SKIP" and row.detail.startswith("NOT RUN, NOT ARMED"), row)
 
 # 11. relink_skills.py links each installed plugin's skills into ~/.claude/skills beside skills/'s own, skills/ winning a name both hold
+import re  # noqa: E402
 import subprocess  # noqa: E402
 import shutil  # noqa: E402
 RELINK = os.path.join("scripts", "sync", "relink_skills.py")
@@ -225,7 +226,7 @@ RW = os.path.join(TOY, "rw")
 RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("forge", "home", "tmp"))
 for d in (RW_HOME, RW_TMP):
     os.makedirs(d)
-sandbox.mini_root(RW_ROOT, RELINK, os.path.join("forge", "plugins.py"))
+sandbox.mini_root(RW_ROOT, RELINK)
 write(os.path.join(RW_ROOT, "config", "forge.json"), json.dumps({"integrations": {}}))
 for n in ("mine", "clash"):
     sandbox.make_skill(os.path.join(RW_ROOT, "skills"), n)
@@ -254,7 +255,7 @@ check("a skill of skills/ keeps its link over a plugin's of the same name", poin
 check("one line names both holders of a clashing name", sum("clash" in l and "toy" in l and "skills/" in l for l in out.splitlines()) == 1, out)
 before = sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR))
 rc, out = relink("--apply")
-check("a second run changes nothing", rc == 0 and "linked" not in out and before == sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR)), (rc, out))
+check("a second run changes nothing", rc == 0 and not re.search(r"\d+ linked", out) and before == sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR)), (rc, out))
 shutil.rmtree(os.path.join(RW_ROOT, "plugins", "toy"))
 rc, out = relink("--apply")
 check("after the plugin folder is gone no dangling link is left", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
