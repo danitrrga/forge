@@ -33,7 +33,10 @@ s = helpers.Suite()
 A, B = "a@example.test", "b@example.test"
 WINDOWS = os.name == "nt"
 README = os.path.join(helpers.ROOT, "README.md")
-NO_SESSION = {k: "" for k in helpers.SESSION_VARS}
+# git's own `maintenance run --auto --detach` would outlive a command and keep its pipes open (helpers.git switches it off for the test's
+# calls; the commands under test run git themselves)
+NO_SESSION = dict({k: "" for k in helpers.SESSION_VARS}, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
+                  GIT_CONFIG_KEY_1="gc.auto", GIT_CONFIG_VALUE_1="0")
 
 
 def rev(repo, ref="HEAD"):
@@ -405,6 +408,7 @@ def team_clone(bare_t, email, name, on):
 
 def edit_shared(repo, on):
     helpers.write(repo, ".claude/forge-project.json", json.dumps(dict({"team": True}, **({"docs_branch": True} if on else {}))) + "\n")
+    helpers.git(repo, "add", ".claude/forge-project.json")  # the README says to stage it
 
 
 def team_seed(on, docs_on_default=None, docs_on_origin=None):

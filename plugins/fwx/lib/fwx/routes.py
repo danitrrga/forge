@@ -32,6 +32,7 @@ ROWS = [
     ("milestone new", "state new-milestone", "state", ["new-milestone"], "make the next milestone (or vN, vN.M) of a scope"),
     ("audit", None, "state", ["audit"], "the rows of a folder's audit log, as TSV under its header: <dir> [--kind K] [--last N]"),
     ("docs commit", None, "state", ["commit-docs"], "commit the .md and .tsv files and the demo/ pages of .fwx/ in the main checkout: -m MESSAGE"),
+    ("docs branch", None, "docs_branch", [], "set this clone up to keep .fwx/ on origin's fwx-docs branch (project.docs_branch), once per clone"),
     # the plan
     ("plan lint", "plan check", "plan", ["check"], "lint the plan files of a phase: <dir> [--json]"),
     ("plan brief", None, "plan", ["brief"], "the brief the agent of a step runs: <dir> <premortem|plan|postmortem> [--unattended] [--diff BASE..BRANCH] [--head]"),
