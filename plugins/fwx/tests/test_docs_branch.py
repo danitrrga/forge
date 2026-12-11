@@ -521,7 +521,7 @@ s.eq("solo: the normal document is committed, the ignored one is not",
 
 # a rule in the main checkout's own core.excludesFile
 for label, rule in (("excludesFile", True), ("excludesFile control (no rule)", False)):
-    bare_e = seed_world(None, files={".claude/forge-project.json": json.dumps({"team": True, "docs_branch": True}) + "\n", ".gitignore": RULES})
+    bare_e = seed_world(None, files={".claude/forge-project.json": json.dumps({"team": True, "docs_branch": True}) + "\n", ".gitignore": ".claude/fwx.json\n"})  # no un-ignore line: it outranks core.excludesFile
     ce = team_clone(bare_e, A, "Ann Ay", True)
     s.eq("%s: set up" % label, docs_branch(ce).returncode, 0)
     ex = os.path.join(helpers.mkdtemp("fwx-excl-"), "excludes")
