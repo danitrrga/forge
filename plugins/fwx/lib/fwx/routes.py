@@ -37,12 +37,12 @@ ROWS = [
     ("plan brief", None, "plan", ["brief"], "the brief the agent of a step runs: <dir> <premortem|plan|postmortem> [--unattended] [--diff BASE..BRANCH] [--head]"),
     ("plan status", None, "plan", ["status"], "the status line of a step once it has run: <dir> <premortem|plan|postmortem> [--unattended]; <dir> alone: where the whole chain stands"),
     # Linear
-    ("linear list", None, "linear", ["list"], "the issues of the project with a label: [--project NAME] --label L [--json]"),
+    ("linear list", None, "linear", ["list"], "the issues of the project with a label, or in a phase: [--project NAME] --label L | --phase v2/14 [--json]"),
     ("linear list --waiting", "linear waiting", "linear", ["waiting"], "the issues waiting for the owner, and how many: [--json]"),
     ("linear list --open", None, "linear", ["open"], "the open issues of the project, labelled or not (state not completed, canceled or duplicate): [--json]"),
-    ("linear new", "linear create", "linear", ["create"], "create issues from JSON on stdin: --template T"),
+    ("linear new", "linear create", "linear", ["create"], "create issues from JSON on stdin: --template T [--phase v2/14|to-place]"),
     ("linear comment", None, "linear", ["comment"], "comment on an issue, the body on stdin: ISSUE --kind K"),
-    ("linear label", None, "linear", ["label"], "add and remove neutral labels: ISSUE +L -L ..."),
+    ("linear label", None, "linear", ["label"], "add and remove neutral labels (one phase:v2-14 or phase:to-place at most): ISSUE +L -L ..."),
     ("linear close", None, "linear", ["close"], "close an issue (done, or --canceled, or --duplicate-of KEY): ISSUE"),
     # the parcel of a change: its tags and severity, and its review record
     ("tags list", None, "tags", ["list"], "the tag catalogue in force and where it came from: [--base REF] [--json]"),

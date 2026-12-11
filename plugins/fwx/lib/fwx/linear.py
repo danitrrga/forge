@@ -17,8 +17,12 @@ What it will do, and what it refuses (LinearError with a code):
   - keep one severity per issue, and only raise it: a higher `sev:` replaces the lower one in one update (Linear refuses a
     second label of the Severity group; seen live, 12.3 T1), a lower or equal one is kept out, never put in its place;
   - only create comments, never edit or delete one; create an issue only with a non-empty Context and Expected;
-  - create a label only in sync_labels (the Severity group, then its `sev:` children, then plain tags, in the project's
-    team), never edit or delete one; anywhere else a missing label is `missing_label`, naming it;
+  - add one phase label per issue (`phase:v2-14`, a child of the Phase group, or `phase:to-place`): a new one replaces the old in
+    the same update, in any direction; the name must be a phase folder of the project (`phases`, which the command reads from
+    .fwx/milestones), `to-place` always passes; a phase label Linear lacks is made on demand, with its group;
+  - create a label only in sync_labels (the Severity and Phase groups, then plain tags, then the `sev:` and `phase:` children,
+    in the project's team), never edit or delete one; anywhere else (a phase label aside) a missing label is
+    `missing_label`, naming it;
   - send the key only to api.linear.app, or to 127.0.0.1 (a fake server in a test), and never follow a redirect.
 Label names in and out are the neutral ones of this repository; `cfg` (config.load) maps them to the user's Linear
 through config.label_to_linear and label_from_linear.
@@ -52,6 +56,8 @@ DATA = os.path.join(ROOT, "data", "linear")
 WAITING = ("needs-owner", "factory-review", "factory-failed")
 GROUP = "Severity"  # the one Linear label group: its children are the `sev:` labels
 SEV = "sev:"
+PHASE_GROUP = "Phase"  # the second label group: its children are the `phase:<milestone>-<NN>` labels
+TO_PLACE = "phase:to-place"
 FIELDS = ("context", "reproduce", "expected", "out_of_scope", "evidence", "origin")
 REQUIRED = ("context", "expected")
 IDENT = re.compile(r"[A-Za-z][A-Za-z0-9]*-[0-9]+\Z")
@@ -129,6 +135,21 @@ def severity(name):
     return None
 
 
+def phase_label(text):
+    """The neutral phase label of `v2/14`, `phase:v2-14` or `to-place`; LinearError (usage) for anything else. The name
+    is only well formed here: whether the project has that phase is the Client's check."""
+    if isinstance(text, str):
+        name = text if text.startswith("phase:") else (TO_PLACE if text == "to-place" else "phase:" + text.replace("/", "-", 1))
+        if catalogue.is_phase(name):
+            return name
+    raise LinearError("phase %r: write it as v2/14 (milestone and phase number) or to-place" % (text,), "usage")
+
+
+def _group_of(name):
+    """The label group a neutral name lives in (`Severity`, `Phase`), or None for a plain label."""
+    return GROUP if severity(name) is not None else PHASE_GROUP if catalogue.is_phase(name) else None
+
+
 def _template(name):
     if not isinstance(name, str) or not NAME.match(name):
         raise LinearError("template %r: a template is a name such as 'general'" % (name,), "no_template")
@@ -171,7 +192,7 @@ class Client:
     """One Linear project, one configuration. `sleep` and `warn` are injectable for tests; `endpoint` other than
     Linear's must be on 127.0.0.1."""
 
-    def __init__(self, api_key, project, cfg=None, endpoint=ENDPOINT, timeout=TIMEOUT, sleep=time.sleep, warn=None, tags=()):
+    def __init__(self, api_key, project, cfg=None, endpoint=ENDPOINT, timeout=TIMEOUT, sleep=time.sleep, warn=None, tags=(), phases=None):
         if not api_key or not project:
             raise LinearError("a Linear client needs an API key and a project name", "usage")
         u = urllib.parse.urlparse(endpoint)
@@ -187,6 +208,7 @@ class Client:
         self._project = None
         self._labels = {}
         self.tags = frozenset(tags)
+        self.phases = None if phases is None else frozenset(phases)  # the `phase:` labels of the project's phase folders
 
     # -- transport
     def _post(self, body):
@@ -281,6 +303,9 @@ class Client:
         if name not in self._labels:
             linear_name = config.label_to_linear(self.cfg, name)
             node = self._find_label(linear_name)
+            if node is None and catalogue.is_phase(name):
+                self.sync_labels([name], apply=True)  # a phase is made when first used, with its group
+                node = self._find_label(linear_name)
             if node is None:
                 raise LinearError("Linear has no label %r%s in this team; `fwx tags sync --apply` creates a catalogue tag or "
                                   "a severity, the owner the others (the labels this client may use: data/linear/labels.tsv, "
@@ -291,7 +316,13 @@ class Client:
         return self._labels[name]
 
     def _ours(self, name, table):
-        return name in table or name in self.tags or severity(name) is not None
+        return name in table or name in self.tags or severity(name) is not None or catalogue.is_phase(name)
+
+    def _phase_known(self, name):
+        """`name` (a phase label) is `phase:to-place` or a phase folder of this project, else LinearError (forbidden)."""
+        if name != TO_PLACE and name not in (self.phases or ()):
+            raise LinearError("%r is not a phase of this project (known: %s; phase:to-place always works): not added"
+                              % (name, ", ".join(sorted(self.phases or ())) or "none found in .fwx/milestones"), "forbidden")
 
     # -- reading
     def _shape(self, node):
@@ -368,17 +399,18 @@ class Client:
 
     def label(self, ident, add, remove):
         """Add and remove neutral labels on an issue of this project. Adds the labels of the table (`factory` included),
-        the catalogue's tags and one severity; removes only those the table marks removable; the rest is refused before
+        the catalogue's tags, one severity and one phase; removes only those the table marks removable; the rest is refused before
         any request. A severity at or below the issue's is kept out (`kept` names the one the issue keeps); a higher one
-        takes the lower one's place in the same update."""
+        takes the lower one's place in the same update; a phase takes any other phase's place in the same update."""
         table = label_table()
         for n in add:
             if not self._ours(n, table):
                 raise LinearError("label %r is not one of ours (data/linear/labels.tsv, the catalogue's tags, sev:low.."
-                                  "sev:critical): not added" % n, "forbidden")
+                                  "sev:critical, phase:<milestone>-<NN>): not added" % n, "forbidden")
         for n in remove:
             if n not in table:
                 why = "a severity only goes up" if severity(n) is not None else (
+                    "a phase is replaced by another, never removed" if catalogue.is_phase(n) else
                     "a catalogue tag stays on its issue" if n in self.tags else "it is not one of ours (data/linear/labels.tsv)")
                 raise LinearError("label %r: %s; not removed" % (n, why), "forbidden")
             if not table[n]["removable"]:
@@ -387,6 +419,11 @@ class Client:
         sevs = [n for n in add if severity(n) is not None]
         if len(sevs) > 1:
             raise LinearError("one severity per issue, not %s" % sevs, "usage")
+        phs = [n for n in add if catalogue.is_phase(n)]
+        if len(phs) > 1:
+            raise LinearError("one phase per issue, not %s" % phs, "usage")
+        for n in phs:
+            self._phase_known(n)
         if set(add) & set(remove):
             raise LinearError("label(s) %s both added and removed" % sorted(set(add) & set(remove)), "usage")
         if not add and not remove:
@@ -401,6 +438,12 @@ class Client:
                 kept = [max(have, key=severity)]
             else:
                 remove += have
+        if phs:
+            have = [n for n in (config.label_from_linear(self.cfg, l["name"]) for l in _dig(ref, "labels", "nodes"))
+                    if catalogue.is_phase(n)]
+            if phs[0] in have:
+                add.remove(phs[0])
+            remove += [h for h in have if h != phs[0]]
         if not add and not remove:
             return {"added": [], "removed": [], "kept": kept}
         change = {}
@@ -464,37 +507,40 @@ class Client:
         return out
 
     def sync_labels(self, names, apply=False):
-        """Which of the neutral `names` (catalogue tags and `sev:` labels) Linear lacks in this project's team or the
-        workspace, and with `apply` create them: the Severity group first when a `sev:` label is asked for, its children
-        under it, the rest as plain labels of the team. Never edits or deletes one; a replay converges (a create carries
-        an id derived from team and name). {looked, missing, created}, the group listed as `Severity`."""
+        """Which of the neutral `names` (catalogue tags, `sev:` and `phase:` labels) Linear lacks in this project's team or the
+        workspace, and with `apply` create them: the Severity and Phase groups first when a label of theirs is asked for, the
+        plain labels of the team, then the children under their group. Never edits or deletes one; a replay converges (a create
+        carries an id derived from team and name). {looked, missing, created}, a group listed by its name."""
         for n in names:
-            if severity(n) is None and not catalogue.NAME.match(n):
-                raise LinearError("%r is neither a catalogue tag (area:.., surface:..) nor a severity (sev:low..sev:critical)"
-                                  % (n,), "usage")
+            if _group_of(n) is None and not catalogue.NAME.match(n):
+                raise LinearError("%r is neither a catalogue tag (area:.., surface:..), a severity (sev:low..sev:critical) nor a "
+                                  "phase (phase:v2-14, phase:to-place)" % (n,), "usage")
         team = self.project()["team"]["id"]
-        sevs = sorted((n for n in names if severity(n) is not None), key=severity)
-        want = ([GROUP] if sevs else []) + [n for n in names if severity(n) is None] + sevs
-        found = {n: self._find_label(n if n == GROUP else config.label_to_linear(self.cfg, n)) for n in want}
-        group, wrong = found.get(GROUP), []
-        if group and not (group.get("isGroup") and (group.get("team") or {}).get("id") == team):
-            wrong.append("%s is a %s label, not a label group of this team" % (GROUP, "plain" if not group.get("isGroup") else
-                                                                                 "workspace"))
-        for n in sevs:
-            if found[n] and (not group or (found[n].get("parent") or {}).get("id") != group["id"]):
-                wrong.append("%s is not in the team's %s group" % (n, GROUP))
+        groups = [g for g in (GROUP, PHASE_GROUP) if any(_group_of(n) == g for n in names)]
+        sevs = sorted((n for n in names if _group_of(n) == GROUP), key=severity)
+        want = groups + [n for n in names if _group_of(n) is None] + sevs + [n for n in names if _group_of(n) == PHASE_GROUP]
+        found = {n: self._find_label(n if n in groups else config.label_to_linear(self.cfg, n)) for n in want}
+        wrong = []
+        for g in groups:
+            node = found[g]
+            if node and not (node.get("isGroup") and (node.get("team") or {}).get("id") == team):
+                wrong.append("%s is a %s label, not a label group of this team" % (g, "plain" if not node.get("isGroup") else
+                                                                                     "workspace"))
+            for n in want:
+                if _group_of(n) == g and n != g and found[n] and (not node or (found[n].get("parent") or {}).get("id") != node["id"]):
+                    wrong.append("%s is not in the team's %s group" % (n, g))
         if wrong:
             raise LinearError("Linear's labels are not as fwx needs them: %s; fix them in Linear (fwx never edits a label)"
                               % "; ".join(wrong), "usage")
         missing = [n for n in want if found[n] is None]
         created = []
         for n in missing if apply else ():
-            linear_name = n if n == GROUP else config.label_to_linear(self.cfg, n)
+            linear_name = n if n in groups else config.label_to_linear(self.cfg, n)
             data = {"id": comment_id("label", team, linear_name), "name": linear_name, "teamId": team}
-            if n == GROUP:
+            if n in groups:
                 data["isGroup"] = True
-            elif severity(n) is not None:
-                data["parentId"] = found[GROUP]["id"]
+            elif _group_of(n) is not None:
+                data["parentId"] = found[_group_of(n)]["id"]
             try:
                 found[n] = _dig(self._gql(M_LABEL, {"input": data}), "issueLabelCreate", "issueLabel")
             except LinearError as e:
@@ -504,12 +550,12 @@ class Client:
             created.append(n)
         return {"looked": len(want), "missing": missing, "created": created}
 
-    def _render(self, tpl, item):
+    def _render(self, tpl, item, phase=None):
         if not isinstance(item, dict):
             raise LinearError("an issue is a table of title, labels and the sections %s" % ", ".join(FIELDS), "usage")
-        extra = set(item) - set(FIELDS) - {"title", "labels"}
+        extra = set(item) - set(FIELDS) - {"title", "labels", "phase"}
         if extra:
-            raise LinearError("unknown issue field(s) %s (known: title, labels, %s)" % (sorted(extra), ", ".join(FIELDS)),
+            raise LinearError("unknown issue field(s) %s (known: title, labels, phase, %s)" % (sorted(extra), ", ".join(FIELDS)),
                               "usage")
         title = item.get("title")
         if not isinstance(title, str) or not title.strip():
@@ -525,19 +571,25 @@ class Client:
         for n in labels:
             if n not in table:
                 raise LinearError("label %r is not one of ours (data/linear/labels.tsv): not added" % n, "forbidden")
+        phase = item.get("phase", phase)
+        if phase is not None:
+            name = phase_label(phase)
+            self._phase_known(name)
+            labels.append(name)
         body = re.sub(r"\{\{(\w+)\}\}", lambda m: item.get(m.group(1), "").strip() or "Not given.", tpl)
         return title.strip(), body, labels
 
-    def create(self, template, issues):
+    def create(self, template, issues, phase=None):
         """Create one issue (a dict) or several (a list) from the template of that name, in this project. Everything
         is checked and every label looked up before the first is created. The id is (project, title, hash of the
-        body), so a replay gets the issue the first create made (`created` False). One dict per issue:
+        body), so a replay gets the issue the first create made (`created` False). `phase` (`v2/14`, `to-place`) is the phase of
+        every issue that has no `phase` field of its own. One dict per issue:
         {identifier, url, created}."""
         tpl = _template(template)
         items = [issues] if isinstance(issues, dict) else list(issues)
         if not items:
             raise LinearError("no issues to create", "usage")
-        rendered = [self._render(tpl, i) for i in items]
+        rendered = [self._render(tpl, i, phase) for i in items]
         info = self.project()
         ids = [[self._label_id(n) for n in labels] for _, _, labels in rendered]
         out = []

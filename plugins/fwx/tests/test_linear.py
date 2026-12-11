@@ -200,7 +200,9 @@ class Fake:
             self.n += 1
             ident = "TOY-%d" % (100 + self.n)
             issue = self.add_issue(ident)
-            issue.update(id=i["id"], title=i["title"], description=i["description"])
+            by_id = {l["id"]: l["name"] for l in self.labels}
+            issue.update(id=i["id"], title=i["title"], description=i["description"],
+                         labels=[by_id[x] for x in i.get("labelIds", [])])
             self.created[i["id"]] = ident
             return {"data": {"issueCreate": {"issue": {"id": i["id"], "identifier": ident,
                                                        "url": "https://linear.example.test/" + ident}}}}
@@ -747,6 +749,82 @@ with contextlib.redirect_stderr(err):
     linear.Client("key-123", "toy-project", None, endpoint=f.url).issues("factory")
 s.ok("the default warning is a line on stderr", err.getvalue().startswith("fwx: warning: ") and
      err.getvalue().endswith("\n"), "stderr %r" % err.getvalue())
+f.close()
+
+# --- phase labels: `phase:<milestone>-<NN>` in the Phase group, one per issue, checked against the project's phase folders
+# Seen red before the client knew them (Client() had no `phases`):
+#   TypeError: Client.__init__() got an unexpected keyword argument 'phases'
+PH = ["phase:v2-13", "phase:v2-14"]
+s.eq("phase_label: v2/14", linear.phase_label("v2/14"), "phase:v2-14")
+s.eq("phase_label: the label itself", linear.phase_label("phase:v1.9-03"), "phase:v1.9-03")
+s.eq("phase_label: to-place", linear.phase_label("to-place"), "phase:to-place")
+for bad in ("", "v2", "14", "v2/", "phase:oops", "sev:high"):
+    fails("phase_label %r" % bad, lambda: linear.phase_label(bad), code="usage")
+f = sev_fake(present=(), tags=())
+f.add_issue("TOY-20", labels=["factory"])
+c, _, _ = client(f, phases=PH)
+f.requests.clear()
+r = c.label("TOY-20", ["phase:v2-14"], [])
+s.eq("phase: the issue has it", sorted(f.issues["TOY-20"]["labels"]), ["factory", "phase:v2-14"])
+made = [q["variables"]["input"] for q in f.mutations() if "issueLabelCreate" in q["query"]]
+gid = next(l["id"] for l in f.labels if l["name"] == "Phase")
+s.eq("phase: the group, then the child under it, made on demand in the team",
+     [(m["name"], m.get("isGroup", False), m.get("parentId"), m["teamId"]) for m in made],
+     [("Phase", True, None, "t1"), ("phase:v2-14", False, gid, "t1")])
+f.requests.clear()
+r = c.label("TOY-20", ["phase:v2-13"], [])
+s.eq("phase: a new one replaces the old in one update", [q["variables"]["input"] for q in f.mutations() if "issueUpdate" in q["query"]],
+     [{"addedLabelIds": [next(l["id"] for l in f.labels if l["name"] == "phase:v2-13")],
+       "removedLabelIds": [next(l["id"] for l in f.labels if l["name"] == "phase:v2-14")]}])
+s.eq("phase: one phase per issue", sorted(f.issues["TOY-20"]["labels"]), ["factory", "phase:v2-13"])
+s.eq("phase: what the call says", (r["added"], r["removed"]), (["phase:v2-13"], ["phase:v2-14"]))
+f.requests.clear()
+r = c.label("TOY-20", ["phase:v2-13"], [])
+s.eq("phase: the same one again sends nothing", (f.mutations(), r["added"], r["removed"]), ([], [], []))
+r = c.label("TOY-20", ["phase:to-place"], [])
+s.eq("phase: to-place replaces it too (any direction)", sorted(f.issues["TOY-20"]["labels"]), ["factory", "phase:to-place"])
+r = c.label("TOY-20", ["phase:v2-14"], [])
+s.eq("phase: and back to a real phase", sorted(f.issues["TOY-20"]["labels"]), ["factory", "phase:v2-14"])
+for add, rem, why, code, needle in ((["phase:v2-99"], [], "a phase that has no folder", "forbidden", "phase:v2-13"),
+                                    (["phase:v2-13", "phase:v2-14"], [], "two phases at once", "usage", None),
+                                    ([], ["phase:v2-14"], "removing a phase", "forbidden", None)):
+    f.requests.clear()
+    fails("phase: " + why, lambda: c.label("TOY-20", add, rem), code=code, needle=needle)
+    s.eq("phase: %s: no mutation" % why, f.mutations(), [])
+cn, _, _ = client(f)  # no phase folders known: only to-place
+f.requests.clear()
+fails("phase: a client that knows no phases refuses v2-14", lambda: cn.label("TOY-20", ["phase:v2-14"], []), code="forbidden")
+cn.label("TOY-20", ["phase:to-place"], [])
+s.eq("phase: ... and always allows to-place", sorted(f.issues["TOY-20"]["labels"]), ["factory", "phase:to-place"])
+f.close()
+
+# a Phase that is a workspace label, or a phase: label outside the group, is not ours to fix
+for why, edit in (("a workspace label", {"team": None, "isGroup": True}), ("a plain label", {"isGroup": False})):
+    f = sev_fake(present=(), tags=())
+    f.labels.append({"id": "lab-pg", "name": "Phase", "team": {"id": "t1"}, "isGroup": True, "parent": None})
+    f.labels[-1].update(edit)
+    f.add_issue("TOY-21")
+    c, _, _ = client(f, phases=PH)
+    fails("phase: Phase is %s" % why, lambda: c.label("TOY-21", ["phase:v2-14"], []), code="usage", needle="Phase")
+    s.eq("phase: Phase is %s: no label made, none added" % why, f.mutations(), [])
+    f.close()
+
+# create: --phase for the batch, a `phase` field per issue (which wins), checked before the first issue is made
+f = sev_fake(present=(), tags=())
+c, _, _ = client(f, phases=PH)
+got = c.create("general", [{"title": "a", "context": "c", "expected": "e"},
+                           {"title": "b", "context": "c", "expected": "e", "phase": "to-place"},
+                           {"title": "c", "context": "c", "expected": "e", "labels": ["needs-owner"]}], phase="v2/14")
+s.eq("create: the batch phase, the issue's own phase over it, and the other labels kept",
+     [sorted(f.issues[g["identifier"]]["labels"]) for g in got],
+     [["phase:v2-14"], ["phase:to-place"], ["needs-owner", "phase:v2-14"]])
+f.requests.clear()
+for item, kw, why in (({"title": "d", "context": "c", "expected": "e", "phase": "v2/99"}, {}, "an unknown phase in the issue"),
+                      ({"title": "d", "context": "c", "expected": "e"}, {"phase": "v2/99"}, "an unknown batch phase"),
+                      ({"title": "d", "context": "c", "expected": "e", "phase": 14}, {}, "a phase that is not text")):
+    fails("create: " + why, lambda: c.create("general", [{"title": "ok", "context": "c", "expected": "e"}, item], **kw),
+          code=None if "text" in why else "forbidden")
+    s.eq("create: %s: nothing made" % why, f.mutations(), [])
 f.close()
 
 # --- data/linear

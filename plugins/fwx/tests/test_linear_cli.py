@@ -569,8 +569,51 @@ def case_close_duplicate_type(s, root, repo, bare):
     f.close()
 
 
+def case_phase(s, root, repo, bare):
+    # A phase is a label `phase:<milestone>-<NN>` in the Phase group, checked against .fwx/milestones/<m>/phases/<NN>-*:
+    # `new --phase v2/14` (or a `phase` field), `label ISSUE +phase:v2-14`, `list --phase v2/14`.
+    # Seen red before the command knew it: FAIL: new --phase: exit 0: got 2, want 0
+    #   (stderr: `new needs --template T and takes nothing else`), and `list --phase v2/14`: `list needs --label L ...`
+    helpers.write(repo, ".fwx/milestones/v2/phases/14-toy-phase/context.md", "toy\n")
+    f = Fake()
+    f.labels += [{"id": "lab-Phase", "name": "Phase", "team": {"id": "t1"}, "isGroup": True},
+                 {"id": "lab-phase:v2-14", "name": "phase:v2-14", "team": {"id": "t1"}, "parent": {"id": "lab-Phase"}},
+                 {"id": "lab-phase:to-place", "name": "phase:to-place", "team": {"id": "t1"}, "parent": {"id": "lab-Phase"}}]
+    two = [{"title": "first", "context": "c1", "expected": "e1"},
+           {"title": "second", "context": "c2", "expected": "e2", "phase": "to-place"}]
+    r = cli(root, repo, f, "new", "--template", "general", "--phase", "v2/14", stdin=json.dumps(two))
+    s.eq("new --phase: exit 0", r.returncode, 0)
+    sent = [m["variables"]["input"]["labelIds"] for m in f.mutations() if "issueCreate" in m["query"]]
+    s.eq("new --phase: the batch's phase, and the issue's own over it", sent, [["lab-phase:v2-14"], ["lab-phase:to-place"]])
+    n = len(f.created)
+    r = cli(root, repo, f, "new", "--template", "general", "--phase", "v2/99",
+            stdin=json.dumps({"title": "third", "context": "c", "expected": "e"}))
+    s.ok("new --phase of a phase with no folder: exit 2 naming the phases it knows",
+         r.returncode == 2 and "phase:v2-14" in r.stderr, "exit %d, stderr %r" % (r.returncode, r.stderr))
+    s.eq("new --phase of a phase with no folder: nothing created", len(f.created), n)
+    f.add_issue("TOY-1", labels=["factory"])
+    f.add_issue("TOY-2", labels=["factory"])
+    r = cli(root, repo, f, "label", "TOY-1", "+phase:v2-14")
+    s.eq("label +phase: exit 0 and the issue carries it", (r.returncode, sorted(f.issues["TOY-1"]["labels"])),
+         (0, ["factory", "phase:v2-14"]))
+    r = cli(root, repo, f, "label", "TOY-2", "+phase:v2-99")
+    s.ok("label +phase of a phase with no folder: exit 2 naming the phases it knows",
+         r.returncode == 2 and "phase:v2-14" in r.stderr, "exit %d, stderr %r" % (r.returncode, r.stderr))
+    r = cli(root, repo, f, "list", "--phase", "v2/14", "--json")
+    try:
+        got = json.loads(r.stdout)
+    except ValueError:
+        got = None
+    s.eq("list --phase: the issues of that phase only", (r.returncode, [i["identifier"] for i in got or []]), (0, ["TOY-1"]))
+    r = cli(root, repo, f, "list", "--phase", "v2/14", "--label", "factory")
+    s.eq("list --phase with --label: exit 2", r.returncode, 2)
+    r = cli(root, repo, f, "list", "--phase", "nonsense")
+    s.eq("list --phase nonsense: exit 2", r.returncode, 2)
+    f.close()
+
+
 CASES = [case_list, case_waiting, case_open, case_comment, case_create, case_label, case_no_key, case_endpoint, case_project,
-         case_failures, case_close, case_close_duplicate_type]
+         case_failures, case_close, case_close_duplicate_type, case_phase]
 
 
 def main():

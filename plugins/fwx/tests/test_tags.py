@@ -248,4 +248,33 @@ except tags.TagsError as e:
 for path in (".github/actions/setup/action.yml", "sub/.GITHUB/actions/x/action.yaml"):
     s.eq("an empty catalogue: the gate path %s is critical" % path, tags.classify([path], custom)["severity"], "critical")
 
+# a phase tag (`phase:v2-14`, `phase:to-place`) is a recognised namespace with no paths and no floor: it is carried and listed, and
+# never changes the severity. Red before core/tags.py knew it:
+#   FAIL: planner tag phase:v2-14 on README.md: no TagsError   (TagsError: planner tag phase:v2-14 is not in the catalogue)
+#   FAIL: labelled phase:v2-14 is listed in the parcel's tags: got ['area:docs'], want [..., 'phase:v2-14']
+for good in ("phase:v2-14", "phase:v1.9-03", "phase:v2-3.1", "phase:to-place"):
+    s.ok("%s is a phase tag" % good, tags.is_phase(good))
+for bad in ("phase:", "phase:v2", "phase:v2-", "phase:2-14", "phase:v2-14-x", "phase:to-place2", "Phase:v2-14", "area:v2-14", "v2-14"):
+    s.ok("%s is not a phase tag" % bad, not tags.is_phase(bad))
+for how in ("tags", "labels"):
+    p = tags.classify(["README.md"], cat(), **{how: ["phase:v2-14"]})
+    s.eq("%s phase:v2-14 on README.md: severity stays low" % how, p["severity"], "low")
+    s.ok("%s phase:v2-14 is listed in the parcel's tags" % how, "phase:v2-14" in p["tags"], str(p))
+    p = tags.classify(["hooks/a.py"], cat(), **{how: ["phase:to-place"]})
+    s.eq("%s phase:to-place on hooks/a.py: severity stays critical" % how, p["severity"], "critical")
+s.eq("a phase tag raises nothing: the why is the path's", tags.classify(["README.md"], cat(), tags=["phase:v2-14"])["why"],
+     "README.md is area:docs")
+try:
+    tags.classify(["README.md"], cat(), tags=["phase:oops"])
+    s.ok("planner tag phase:oops is refused", False)
+except tags.TagsError as e:
+    s.ok("planner tag phase:oops is refused", "phase:oops" in str(e), str(e))
+s.eq("a label phase:oops is ignored like any unknown label", tags.classify(["README.md"], cat(), labels=["phase:oops"])["tags"],
+     ["area:docs"])
+try:
+    tags.validate(dict(CAT, tags=dict(CAT["tags"], **{"phase:v2-14": {"floor": "critical", "paths": ["**"]}})), "x.json")
+    s.ok("a catalogue cannot define a phase tag", False)
+except tags.TagsError as e:
+    s.ok("a catalogue cannot define a phase tag", "phase:v2-14" in str(e), str(e))
+
 s.done()
