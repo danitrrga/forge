@@ -17,7 +17,6 @@ FILE = "forge-plugin.json"
 TOKEN = "<PLUGIN>"
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 SKILL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_DOTDOT = re.compile(r"(^|[\s/\\(:])\.\.($|[\s/\\):])")
 # Tool(, then at most one command word with no wildcard, then <PLUGIN>/: nothing that can match another program comes before the token.
 _RULE = re.compile(r"^[A-Za-z]+\((?:[^\s*?\[\]{}<>()]+ )?" + re.escape(TOKEN) + "/")
 
@@ -55,11 +54,11 @@ def installed():
 
 def _rule_ok(rule):
     return (isinstance(rule, str) and _RULE.match(rule) is not None and not lib.PATH_RULE.match(rule) and lib.ROOT_TOKEN not in rule
-            and not _DOTDOT.search(rule))
+            and ".." not in rule)
 
 
 def _dir_ok(path):
-    return isinstance(path, str) and (path == TOKEN or path.startswith(TOKEN + "/")) and not _DOTDOT.search(path)
+    return isinstance(path, str) and (path == TOKEN or path.startswith(TOKEN + "/")) and ".." not in path
 
 
 def _strings(v):
