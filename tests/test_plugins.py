@@ -146,6 +146,8 @@ for bad in ("../x", "x/y", "X", "", ".", "..", "a b"):
     why = lib.project_error({"plugins": [bad]})
     check("plugins [%r] refused as not one lowercase name" % bad, why is not None and "one lowercase name" in why and "plugins_keep" not in why, why)
 
+check("plugins is no field of the shared file (D28)", "plugins" not in lib.SHARED_FIELDS, lib.SHARED_FIELDS)
+
 # 7. a plugin file that reaches outside its folder, or cannot be read, adds nothing and the project still syncs
 BAD = {
     "allowing Bash(*)": {"permissions": {"allow": ["Bash(*)"]}},
