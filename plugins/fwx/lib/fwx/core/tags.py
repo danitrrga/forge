@@ -16,7 +16,9 @@ tag. GATE_PATHS match at any depth.
 The parcel (classify): its severity is the highest of each changed path's highest floor (`unmatched` for a path no tag names;
 the caller gives both names of a rename, as `changed` does), the floors of the planner's tags, the catalogue tags and `sev:`
 labels a person added, area:protected when a path matches `protected_paths`, area:gate when trusted_edits is non-empty, and
-surface:ui for a `ui: true` task. Nothing lowers it: the gate's own files and fwx's recipe (GATE_PATHS) are critical whatever the
+surface:ui for a `ui: true` task. A phase tag (`phase:v2-14`, `phase:to-place`: the milestone, a hyphen and the phase number, or "place it at the next planning") names
+the phase a PR (as a label) or a Linear issue belongs to (a plan's phase is its folder: a planner tag is refused); it has no paths and no floor, so a parcel lists it and it never changes the severity.
+Nothing lowers it: the gate's own files and fwx's recipe (GATE_PATHS) are critical whatever the
 catalogue says, and a catalogue cannot set a BUILTIN tag (area:gate, area:hooks, area:secrets, area:protected) below fwx's floor. Zero changed paths is an error, never low. Unknown labels are ignored; a planner tag the catalogue lacks is an error.
 
 Imports fwx.core.globs and the standard library.
@@ -37,12 +39,18 @@ GATE_PATHS = ["**/" + FILE, "**/.github/workflows/**", "**/.github/actions/**", 
 BUILTIN = {"area:gate": "critical", "area:hooks": "critical", "area:secrets": "critical", "area:protected": "critical",
            "surface:ui": "medium"}
 NAME = re.compile(r"(area|surface):[a-z0-9][a-z0-9-]*\Z")
+PHASE = re.compile(r"phase:(to-place|v[0-9]+(\.[0-9]+)?-[0-9]+(\.[0-9]+){0,2})\Z")  # milestone vN or vN.M, phase NN, NN.M or NN.M.K
 TOP_KEYS = ("schema", "about", "unmatched", "tags")
 TAG_KEYS = ("floor", "paths", "description")
 
 
 class TagsError(Exception):
     """A catalogue fwx cannot use, a ref it cannot read, or a parcel it cannot compute."""
+
+
+def is_phase(name):
+    """Whether `name` is a phase tag: carried by a parcel, never in a catalogue, never with a floor."""
+    return bool(PHASE.match(name))
 
 
 def rank(severity):
@@ -158,6 +166,8 @@ def classify(paths, catalogue, tags=(), labels=(), protected=(), trusted=(), ui=
     for name in labels:
         if name.startswith("sev:") and name[4:] in SEVERITIES:
             raise_to(name[4:], "labelled %s" % name)
+        elif is_phase(name):
+            found.add(name)
         elif floor(catalogue, name):
             found.add(name)
             raise_to(floor(catalogue, name), "labelled %s" % name)

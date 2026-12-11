@@ -1,15 +1,19 @@
 """Read and write the Linear issues of this project: fwx linear [--project NAME] {list|list --waiting|comment|label|close|new} ...
 
   list --label L [--json]       the issues of the project with the neutral label L (state with its type, labels, updatedAt)
+  list --phase V [--json]       the issues of the project in phase V (`v2/14`, or `to-place`): its discuss and planning list them
   list --waiting [--json]       the issues waiting for the owner, and how many; --json is {"count": N, "issues": [...]}
   list --open [--json]          the open issues of the project, labelled or not: state type not completed, canceled or duplicate
   comment ISSUE --kind K        stdin is the body; the comment starts with `<!-- fwx:K -->`; a repeat creates nothing
-  label ISSUE +L -L ...         add and remove neutral labels (never `factory` or `review` off, never a label that is not ours)
+  label ISSUE +L -L ...         add and remove neutral labels (never `factory` or `review` off, never a label that is not ours);
+                                a phase is `+phase:v2-14` or `+phase:to-place`: one per issue, a new one replaces the old, and
+                                v2-14 must be a phase folder of .fwx/milestones (to-place, "place it at the next planning", always passes)
   close ISSUE                   move the issue to its team's completed state; --canceled to a canceled one, --duplicate-of KEY
                                 by a duplicate relation to KEY (Linear then closes it into the team's Duplicate state); one line, `already closed` is a no-op
-  new --template T              stdin is JSON: one issue {title, context, expected, ...} or a list of them; the keys are
-                                the ones lib/fwx/linear.py lists in FIELDS plus `title` and `labels`, and an issue gets
-                                exactly the neutral labels it names (none if it names none: `factory` is set apart)
+  new --template T [--phase V]  stdin is JSON: one issue {title, context, expected, ...} or a list of them; the keys are
+                                the ones lib/fwx/linear.py lists in FIELDS plus `title`, `labels` and `phase`, and an issue gets
+                                exactly the neutral labels it names (none if it names none: `factory` is set apart); `--phase V`
+                                (`v2/14` or `to-place`) is the phase of every issue with no `phase` field of its own
 
 The project is `project.linear_project` of .claude/fwx.json; `--project` is needed only without it, and with it must say
 the same. The key is `LINEAR_API_KEY` in the environment. `FWX_LINEAR_ENDPOINT` points the client at a fake server and
@@ -23,15 +27,16 @@ import json
 import os
 import sys
 
-from fwx import config, linear
+from fwx import config, linear, state
 
 USAGE = ("usage: fwx linear [--project NAME] list --label L [--json]\n"
+         "       fwx linear [--project NAME] list --phase V [--json]   (V: v2/14 or to-place)\n"
          "       fwx linear [--project NAME] list --waiting [--json]\n"
          "       fwx linear [--project NAME] list --open [--json]\n"
          "       fwx linear [--project NAME] comment ISSUE --kind K   (body on stdin)\n"
          "       fwx linear [--project NAME] label ISSUE +LABEL -LABEL ...\n"
          "       fwx linear [--project NAME] close ISSUE [--canceled | --duplicate-of KEY]\n"
-         "       fwx linear [--project NAME] new --template T         (JSON on stdin: one issue or a list)\n")
+         "       fwx linear [--project NAME] new --template T [--phase V]   (JSON on stdin: one issue or a list)\n")
 KEY = "LINEAR_API_KEY"
 ENDPOINT = "FWX_LINEAR_ENDPOINT"
 REFUSED = ("forbidden", "usage", "no_template", "missing_label", "not_found")  # the request cannot be done: exit 2
@@ -84,6 +89,20 @@ def read_stdin(what):
     return text
 
 
+def known_phases(cwd=None):
+    """The `phase:<milestone>-<NN>` labels of the phase folders of this project's .fwx (and its subprojects'); none when it has
+    no .fwx, which leaves only `phase:to-place`."""
+    try:
+        root = state.plan_root(cwd)
+        out = []
+        for sub in [None] + state.subprojects(root):
+            scope = state.scope_root(root, sub)
+            out += ["phase:%s-%s" % (m, p.name.split("-", 1)[0]) for m in state.milestones(scope) for p in state.phases(scope, m)]
+        return out
+    except (OSError, state.StateError, config.ConfigError):
+        return []
+
+
 def line(issue):
     return "%s  %s  [%s]  %s" % (issue["identifier"], issue["state"]["name"], ", ".join(issue["labels"]), issue["title"])
 
@@ -98,9 +117,12 @@ def show(issues, as_json):
 
 def run(client, sub, args):
     if sub == "list":
-        label, as_json = take_value(args, "--label"), take_flag(args, "--json")
-        if not label or args:
-            raise Usage("list needs --label L and takes nothing else")
+        label, phase, as_json = take_value(args, "--label"), take_value(args, "--phase"), take_flag(args, "--json")
+        if (label is None) == (phase is None) or args:
+            raise Usage("list needs --label L or --phase V, one of them, and takes nothing else")
+        if label is None:
+            label = linear.phase_label(phase)
+            client.phase_known(label)
         show(client.issues(label), as_json)
     elif sub == "waiting":
         as_json = take_flag(args, "--json")
@@ -143,9 +165,9 @@ def run(client, sub, args):
         else:
             print("%s closed: %s" % (got["identifier"], got["state"]))
     elif sub == "create":
-        template = take_value(args, "--template")
+        template, phase = take_value(args, "--template"), take_value(args, "--phase")
         if not template or args:
-            raise Usage("new needs --template T and takes nothing else")
+            raise Usage("new needs --template T, and --phase V if you like, and takes nothing else")
         try:
             items = json.loads(read_stdin("new"))
         except ValueError as e:
@@ -153,7 +175,7 @@ def run(client, sub, args):
         items = [items] if isinstance(items, dict) else items
         if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
             raise Usage("new: stdin is an issue (an object) or a list of issues")
-        for got in client.create(template, items):
+        for got in client.create(template, items, phase=phase):
             print("%s  %s  %s" % (got["identifier"], got["url"], "created" if got["created"] else "already there"))
     else:
         raise Usage("unknown subcommand %r" % sub)
@@ -184,7 +206,8 @@ def main(argv):
                              "`forge sync --apply --all`); without forge, export your own Linear personal API key as %s. Nothing was sent.\n"
                              % (KEY, KEY))
             return 2
-        client = linear.Client(key, project, cfg, endpoint=os.environ.get(ENDPOINT) or linear.ENDPOINT)
+        client = linear.Client(key, project, cfg, endpoint=os.environ.get(ENDPOINT) or linear.ENDPOINT,
+                               phases=known_phases())
         run(client, sub, args)
     except Usage as e:
         sys.stderr.write("fwx linear: %s\n%s" % (e, USAGE))
