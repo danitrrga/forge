@@ -1364,4 +1364,61 @@ put(os.path.join(p, PRIVATE), "x\n")
 shown = shown_under(p)
 check("19: the demo line does not re-expose a project's own private folder -- %s" % shown, PRIVATE not in shown, shown)
 
+# ------------------------------------------- 20. a docs-branch clone: `.fwx/` is a linked worktree hidden by the clone's own exclude line
+# 09.6: with `docs_branch` on, `fwx docs branch` makes `.fwx/` a linked worktree of another branch and writes `/.fwx/` into the clone's
+# .git/info/exclude (never into a tracked file). forge's block is the same with the setting on or off, and the one judging function
+# (the sync's and the doctor's) takes `.fwx/` ignored by exactly that line as wanted when `.fwx/.git` is a file, and nothing else.
+# Seen failing first: FAIL: a set-up docs-branch clone passes the doctor: .fwx/x/y.md is ignored (.git/info/exclude:1:/.fwx/)
+# Negative controls: the same line with `.fwx/` a plain folder, and `/.fwx/` in the tracked .gitignore with a worktree, are reported.
+def docs_clone(rules=STAR, worktree=True, **over):
+    p, w = fresh(rules, commit=True, **over)
+    if worktree:
+        sandbox.git(p, "branch", "fwx-docs")
+        sandbox.git(p, "worktree", "add", "-q", ".fwx", "fwx-docs")
+    else:
+        os.makedirs(os.path.join(p, ".fwx"))
+    put(os.path.join(p, ".fwx", "x", "y.md"), "doc\n")
+    return p, w
+
+
+def add_dry(p):
+    return subprocess.run(["git", "-C", p, "add", "-A", "--dry-run"], capture_output=True, text=True).stdout.splitlines()
+
+
+forge_json()
+EXCL = ".git/info/exclude"
+p_off, w_off = fresh(STAR, commit=True)
+w_off.run()
+p_on, w_on = fresh(STAR, commit=True, team=True, docs_branch=True)
+w_on.run()
+check("20: the block is byte-identical with docs_branch on and off", text(gi(p_on)) == text(gi(p_off)) and "FORGE-FWX" in text(gi(p_on)),
+      (text(gi(p_on)), text(gi(p_off))))
+p, w = docs_clone(team=True, docs_branch=True)
+put(os.path.join(p, ".git", "info", "exclude"), "/.fwx/\n")
+code, out = w.run()
+check("20: a set-up docs-branch clone passes the doctor: %s" % fwxignore.check(p, NAME),
+      fwxignore.check(p, NAME) == [], fwxignore.check(p, NAME))
+check("20: the sync's apply exits 0 and prints no `!` line -- %s" % bang(out), code == 0 and not bang(out), out)
+check("20: the block stays in the tracked .gitignore -- exclude: %r" % text(os.path.join(p, ".git", "info", "exclude")),
+      "FORGE-FWX" in text(gi(p)) and text(os.path.join(p, ".git", "info", "exclude")) == "/.fwx/\n", text(gi(p)))
+check("20: git add -A --dry-run lists nothing under .fwx -- %s" % add_dry(p), not [l for l in add_dry(p) if ".fwx" in l], add_dry(p))
+p, w = docs_clone(worktree=False, team=True, docs_branch=True)
+put(os.path.join(p, ".git", "info", "exclude"), "/.fwx/\n")
+bad_rows = fwxignore.check(p, NAME)
+check("20: control: the same line with `.fwx/` a plain folder is reported naming it -- %s" % bad_rows,
+      bool(bad_rows) and "info/exclude" in bad_rows[0].rule.replace("\\", "/") and bad_rows[0].path.startswith(".fwx/"), bad_rows)
+p, w = docs_clone(STAR + "/.fwx/\n", team=True, docs_branch=True)
+bad_rows = fwxignore.check(p, NAME)
+check("20: control: `/.fwx/` in the tracked .gitignore with a worktree is reported naming it -- %s" % bad_rows,
+      bool(bad_rows) and ".gitignore" in bad_rows[0].rule and bad_rows[0].path.startswith(".fwx/"), bad_rows)
+p, w = docs_clone(team=True, docs_branch=True)
+put(os.path.join(p, ".git", "info", "exclude"), "/.fwx/**\n")
+bad_rows = fwxignore.check(p, NAME)
+check("20: control: another exclude rule over a worktree is reported -- %s" % bad_rows, bool(bad_rows), bad_rows)
+p, w = docs_clone(worktree=False)
+w.run()
+bad_rows = fwxignore.check(p, NAME)
+check("20: a project without the setting keeps today's samples: `.fwx/` not ignored, nothing reported -- %s" % bad_rows,
+      bad_rows == [], bad_rows)
+
 finish()

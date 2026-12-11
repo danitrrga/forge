@@ -1053,6 +1053,32 @@ wf.run()
 pf = (load(fwfile(ppf)) or {}).get("project", {})
 check("team: team false writes no key either -- %s" % pf.get("team", "no key"), bool(pf) and "team" not in pf, pf)
 
+# docs_branch reaches project.docs_branch of the file, from the project's own file or from its shared file, and is written only when true
+# (rule 2: a project without it leaves the file as it was).
+# Red before the fix: FAIL: docs_branch written: project.docs_branch: got 'missing', want True
+# Against a writer that always writes the key: FAIL: a project without docs_branch: fwx.json changed (docs_branch: false added)
+ppd = project()
+wd = World()
+wd.put(project_file(ppd, name="docsown", team=True, docs_branch=True))
+wd.run()
+pdb = (load(fwfile(ppd)) or {}).get("project", {})
+check("docs_branch written: project.docs_branch: got %r, want True" % pdb.get("docs_branch", "missing"), pdb.get("docs_branch") is True, pdb)
+ppds = project()
+with open(os.path.join(ppds, "docs.json"), "w") as f:
+    json.dump({"framework": True, "team": True, "docs_branch": True}, f)
+wds = World()
+wds.put(project_file(ppds, name="docsshared", shared="docs.json", framework="DROP"))
+wds.run()
+pds = (load(fwfile(ppds)) or {}).get("project", {})
+check("docs_branch: shared file reaches fwx.json project.docs_branch -- %s" % pds.get("docs_branch", "no key"), pds.get("docs_branch") is True, pds)
+check("a project without docs_branch: fwx.json has no docs_branch key -- %s" % pt.get("docs_branch", "no key"), "docs_branch" not in pt, pt)
+ppdf = project()
+wdf = World()
+wdf.put(project_file(ppdf, name="docsfalse", team=True, docs_branch=False))
+wdf.run()
+pdf = (load(fwfile(ppdf)) or {}).get("project", {})
+check("docs_branch false writes no key either -- %s" % pdf.get("docs_branch", "no key"), bool(pdf) and "docs_branch" not in pdf, pdf)
+
 # check_timeout_s reaches project.check_timeout_s of the file, and is written only when set (rule 2: a project without it leaves the file
 # as it was, and fwx reads the missing key as its default, 1200).
 # Red before the fix: FAIL: fields: check_timeout_s reaches project.check_timeout_s -- missing from fwx.json

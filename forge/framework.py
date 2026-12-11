@@ -158,6 +158,8 @@ def _document(prof, name, ppath):
         doc["project"]["check_timeout_s"] = prof["check_timeout_s"]
     if prof.get("team") is True:  # likewise: only a team project names it
         doc["project"]["team"] = True
+    if prof.get("docs_branch") is True:  # likewise: only a team project that keeps its documents on a branch of their own
+        doc["project"]["docs_branch"] = True
     if prof.get("repos"):  # likewise: a workspace without nested repos leaves the file as it was
         doc["project"]["repos"] = {n: dict(r, default_branch=_default_branch(os.path.join(ppath, r["path"])))
                                    for n, r in prof["repos"].items()}

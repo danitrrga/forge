@@ -85,7 +85,8 @@ Wrong = collections.namedtuple("Wrong", "path want rule")  # a sample git answer
 # repository's top down to the project (the project's own included), the repository's info/exclude, {path under the project:
 # .gitignore} for the directories the samples walk through, the global ignore file (its bytes, and its real path). A body
 # is bytes as read, or a str for the candidate.
-Layout = collections.namedtuple("Layout", "at chain exclude below glob gpath")
+# `docs`: <project>/.fwx/.git is a file, so `.fwx/` is a linked worktree of a documents' branch (`fwx docs branch`).
+Layout = collections.namedtuple("Layout", "at chain exclude below glob gpath docs")
 
 # The four sample paths and whether git must ignore each: a document of the framework in a nested folder, a tsv
 # file, the generated file, something inside a worktree.
@@ -105,7 +106,16 @@ GLOBAL = "global ignore "  # a rule from the global ignore file starts so (_outc
 _SCRATCH_VARS = dict(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
 
-def _probe(cwd, plugin, env, cfg=()):
+HIDDEN = "/.fwx/"  # the line `fwx docs branch` puts in the clone's own .git/info/exclude
+
+
+def _hides_worktree(rule):
+    """True when `rule` is exactly the line HIDDEN of the repository's own info/exclude."""
+    parts = _rule_parts(rule)
+    return parts is not None and parts[0].replace("\\", "/").endswith(".git/info/exclude") and parts[2] == HIDDEN
+
+
+def _probe(cwd, plugin, env, cfg=(), docs=False):
     """The samples git (run in `cwd`, a scratch repository, with `env`) answers otherwise than wanted, as Wrong rows
     (empty: all as wanted), or None when git cannot answer: it did not run, or it said something other than ignored (0)
     or not ignored (1). `rule` is `source:line:pattern` from check-ignore -v, "no rule" when none decides."""
@@ -122,6 +132,8 @@ def _probe(cwd, plugin, env, cfg=()):
         rule = r.stdout.split("\t")[0].strip() if r.stdout.strip() else "no rule"
         # With -v, a path matched by a negation (`!pattern`) exits 0 too, but it is not ignored.
         got = r.returncode == 0 and not (_rule_parts(rule) or ("", "", rule))[2].startswith("!")
+        if docs and got and not want and rel.startswith(".fwx/") and _hides_worktree(rule):
+            continue  # a documents worktree is a repository of its own: the main checkout must not track it
         if got != want:
             wrong.append(Wrong(rel, want, rule))
     return wrong
@@ -207,7 +219,7 @@ def _layout(ppath, top, at):
     if not known or not gknown:
         return None
     below = {rel: b for rel in BELOW for b in [_read_bytes(os.path.join(ppath, rel))] if b is not None}
-    return Layout(at, chain, exclude, below, glob, gpath)
+    return Layout(at, chain, exclude, below, glob, gpath, os.path.isfile(os.path.join(ppath, ".fwx", ".git")))
 
 
 def _terminate(signum, frame):
@@ -262,7 +274,7 @@ def _outcome(lay, plugin):
             # forward slashes: git prints a backslash path C-quoted and doubled (check-ignore -v), which would not match the rule prefix below
             gscratch = os.path.join(top, ".git", "forge-global-ignore").replace(os.sep, "/")
             _put(gscratch, lay.glob if lay.glob is not None else b"")
-            wrong = _probe(proj, plugin, env, ["-c", "core.excludesFile=" + gscratch])
+            wrong = _probe(proj, plugin, env, ["-c", "core.excludesFile=" + gscratch], lay.docs)
             if wrong:
                 wrong = [w._replace(rule=GLOBAL + (lay.gpath or "") + w.rule[len(gscratch):]) if w.rule.startswith(gscratch + ":") else w
                          for w in wrong]
