@@ -192,6 +192,74 @@ plugin_file("evil", "{not json")
 spec, why = plugins.load("evil")
 check("plugins.load of a broken file says why", spec is None and why and "not valid JSON" in why, (spec, why))
 
+# 10. the doctor's `plugins` row: one row, PASS naming each listed plugin and its project count, FAIL naming what is wrong, SKIP when none is listed
+from forge import cli  # noqa: E402
+ROWS = {r[0]: r[1] for r in cli.CHECKS}
+
+
+def plugins_row(**files):
+    projects_of(**files)
+    fn = ROWS.get("plugins")
+    return fn() if fn else None
+
+
+plugin_file("toy", GOOD)
+row = plugins_row(a={"plugins": ["toy"]}, b={"plugins": ["toy"]}, c={})
+check("the doctor has a plugins row", row is not None, sorted(ROWS))
+if row is not None:
+    check("plugins row: PASS naming the plugin and its projects", row.level == "PASS" and "toy" in row.detail and "2 project" in row.detail, row)
+    row = plugins_row(a={"plugins": ["absent"]})
+    check("plugins row: FAIL naming a missing folder and where to clone it", row.level == "FAIL" and "absent" in row.detail
+          and "clone its repository into" in row.detail and "plugins/absent" in row.detail.replace(os.sep, "/"), row)
+    plugin_file("evil", "{not json")
+    row = plugins_row(a={"plugins": ["toy", "evil"]})
+    check("plugins row: FAIL naming the reason a plugin file is refused", row.level == "FAIL" and "evil" in row.detail and "not valid JSON" in row.detail, row)
+    row = plugins_row(a={}, b={"skills_keep": ["mine"]})
+    check("plugins row: SKIP, NOT RUN, NOT ARMED, when no project lists a plugin", row.level == "SKIP" and row.detail.startswith("NOT RUN, NOT ARMED"), row)
+
+# 11. relink_skills.py links each installed plugin's skills into ~/.claude/skills beside skills/'s own, skills/ winning a name both hold
+import subprocess  # noqa: E402
+import shutil  # noqa: E402
+RELINK = os.path.join("scripts", "sync", "relink_skills.py")
+RW = os.path.join(TOY, "rw")
+RW_ROOT, RW_HOME, RW_TMP = (os.path.join(RW, d) for d in ("forge", "home", "tmp"))
+for d in (RW_HOME, RW_TMP):
+    os.makedirs(d)
+sandbox.mini_root(RW_ROOT, RELINK, os.path.join("forge", "plugins.py"))
+write(os.path.join(RW_ROOT, "config", "forge.json"), json.dumps({"integrations": {}}))
+for n in ("mine", "clash"):
+    sandbox.make_skill(os.path.join(RW_ROOT, "skills"), n)
+for n in ("toy-skill", "clash"):
+    sandbox.make_skill(os.path.join(RW_ROOT, "plugins", "toy", "skills"), n)
+write(os.path.join(RW_ROOT, "plugins", "toy", "forge-plugin.json"), json.dumps({"skills": ["toy-skill", "clash"]}))
+MIRROR = os.path.join(RW_HOME, ".claude", "skills")
+
+
+def relink(*args):
+    r = subprocess.run([sys.executable, os.path.join(RW_ROOT, RELINK)] + list(args), cwd=RW_ROOT, capture_output=True, text=True, timeout=60,
+                       env=sandbox.bare_env(RW_HOME, RW_TMP))
+    return r.returncode, r.stdout + r.stderr
+
+
+def points_to(name, *parts):
+    link = os.path.join(MIRROR, name)
+    return os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(RW_ROOT, *parts))
+
+
+rc, out = relink()
+check("relink dry-run: exit 0 and nothing linked", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
+rc, out = relink("--apply")
+check("toy-skill linked", points_to("toy-skill", "plugins", "toy", "skills", "toy-skill"), (rc, out, os.path.lexists(os.path.join(MIRROR, "toy-skill"))))
+check("a skill of skills/ keeps its link over a plugin's of the same name", points_to("clash", "skills", "clash"), out)
+check("one line names both holders of a clashing name", sum("clash" in l and "toy" in l and "skills/" in l for l in out.splitlines()) == 1, out)
+before = sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR))
+rc, out = relink("--apply")
+check("a second run changes nothing", rc == 0 and "linked" not in out and before == sorted((n, os.readlink(os.path.join(MIRROR, n))) for n in os.listdir(MIRROR)), (rc, out))
+shutil.rmtree(os.path.join(RW_ROOT, "plugins", "toy"))
+rc, out = relink("--apply")
+check("after the plugin folder is gone no dangling link is left", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
+check("after the plugin folder is gone skills/ keeps its links", points_to("clash", "skills", "clash") and points_to("mine", "skills", "mine"), out)
+
 sandbox.cleanup(bool(failures))
 if failures:
     print("%d FAIL" % len(failures))
