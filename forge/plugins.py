@@ -12,7 +12,7 @@ import json
 import os
 import re
 
-from forge import lib
+from forge import lib, sysutil
 
 FILE = "forge-plugin.json"
 TOKEN = "<PLUGIN>"
@@ -59,7 +59,7 @@ def _script_error(name, rel):
         return "the script %r is not a relative path to a file of the plugin (no *, no .., no absolute path)" % (rel,)
     home = os.path.realpath(folder(name))
     real = os.path.realpath(os.path.join(home, rel))
-    if os.path.commonpath([home, real]) != home or not os.path.isfile(real):
+    if not sysutil.is_inside(real, home) or not os.path.isfile(real):
         return "the script %r is not a file inside the plugin's folder" % rel
     return None
 
