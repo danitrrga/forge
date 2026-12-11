@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""forge plugins (forge/plugins.py): a project lists `"plugins": ["toy"]`, and forge reads the plugin's own
+`plugins/toy/forge-plugin.json` at every call of lib.projects(): its skills (kept on in a trimmed project that lists it), its
+`permissions.allow` rules and `permissions.additionalDirectories` (`<PLUGIN>` is the plugin's folder) land in the project's
+lists, so the settings document, a profile session and every other reader see the same ones. A file whose rules reach outside
+its own folder, or that cannot be read, adds nothing and the project still syncs.
+
+In-process, in a toy world: lib.ROOT and lib.PROJECTS point at a toy checkout, the toy HOME holds the skills `toy-skill` and
+`other-skill`.
+
+Seen failing on the code before forge/plugins.py (`plugins` read by nothing, 14 of 36 checks red), the first ones:
+  FAIL listing toy keeps toy-skill: skillOverrides['toy-skill'] is 'off'
+  FAIL listing toy allows run.py: 'Bash(python3 <root>/plugins/toy/run.py:*)' not in permissions.allow
+  FAIL plugins ['x@y'] refused naming plugins_keep: project_error is None
+Negative control for the folder check, a reader that took `<PLUGIN>` rules without looking at them (the checks of _rule_ok
+removed), run once and not kept:
+  FAIL a plugin allowing Bash(*) adds nothing: 'Bash(*)' in permissions.allow
+(likewise the path rule, the directory outside the plugin, `<PLUGIN>/../x` in a directory and in an allow rule)."""
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+TOY = sandbox.mkdtemp("plugins-test-")
+HOME = os.path.join(TOY, "home")
+os.makedirs(HOME)
+sandbox.set_home(HOME)
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "XDG_CONFIG_HOME"):
+    os.environ.pop(var, None)
+os.environ.update(sandbox.GIT_ENV)
+from forge import lib, profiles, skills  # noqa: E402
+
+assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+CHECKOUT = os.path.join(TOY, "checkout")
+os.makedirs(os.path.join(CHECKOUT, "config", "projects"))
+os.makedirs(os.path.join(CHECKOUT, "config", "profile-defs"))
+lib.ROOT = CHECKOUT
+lib.PROJECTS = os.path.join(CHECKOUT, "config", "projects")
+lib.SETTINGS = os.path.join(CHECKOUT, "config", "forge.json")
+write(lib.SETTINGS, json.dumps({"integrations": {}}))
+lib.settings.cache_clear()
+profiles.SKILLS_DIR = os.path.join(HOME, ".claude", "skills")
+for name in ("toy-skill", "other-skill"):
+    sandbox.make_skill(os.path.join(HOME, ".claude", "skills"), name)
+
+failures = []
+
+
+def check(label, ok, detail=""):
+    if not ok:
+        failures.append(label)
+        print("FAIL", label, "--", str(detail)[:600])
+
+
+def plugin_file(name, doc):
+    write(os.path.join(CHECKOUT, "plugins", name, "forge-plugin.json"), doc if isinstance(doc, str) else json.dumps(doc))
+
+
+def projects_of(**files):
+    """lib.projects() over the project files `files` ({name: dict}); each gets a project_path of its own."""
+    for fn in os.listdir(lib.PROJECTS):
+        os.remove(os.path.join(lib.PROJECTS, fn))
+    for name, prof in files.items():
+        path = os.path.join(TOY, "proj-" + name)
+        os.makedirs(os.path.join(path, ".claude"), exist_ok=True)
+        write(os.path.join(lib.PROJECTS, name + ".claude.json"), json.dumps(dict({"project": name, "project_path": path}, **prof)))
+    skipped = []
+    out = lib.projects(skipped)
+    return out, skipped
+
+
+def document(prof):
+    s = skills.settings_document(prof, {}, [])
+    return s.doc if s else {}  # None: the project declares nothing, so no file
+
+
+def rule(plugin, tail):
+    """The rule as the settings writer puts it: `<PLUGIN>` is <ROOT>/plugins/<plugin>, expanded."""
+    return lib.expand("Bash(python3 <ROOT>/plugins/%s/%s:*)" % (plugin, tail))
+
+
+GOOD = {"skills": ["toy-skill"], "permissions": {"allow": ["Bash(python3 <PLUGIN>/run.py:*)"],
+                                                 "additionalDirectories": ["<PLUGIN>/data"]},
+        "instructions": "Use the toy."}
+plugin_file("toy", GOOD)
+DIR = lib.expand("<ROOT>/plugins/toy/data")
+
+# 1. a trimmed project that lists the plugin
+out, skipped = projects_of(listing={"skills_keep": ["mine"], "plugins": ["toy"]}, other={"skills_keep": ["mine"]},
+                           untrimmed={"plugins": ["toy"]})
+check("no project skipped", skipped == [], skipped)
+d = document(out["listing"])
+check("listing toy keeps toy-skill", d.get("skillOverrides", {}).get("toy-skill") != "off", d.get("skillOverrides"))
+check("listing toy still trims the others", d.get("skillOverrides", {}).get("other-skill") == "off", d.get("skillOverrides"))
+check("listing toy allows run.py", rule("toy", "run.py") in d.get("permissions", {}).get("allow", []), d.get("permissions"))
+check("the rule names this checkout", lib.ROOT.replace(os.sep, "/") in rule("toy", "run.py"), rule("toy", "run.py"))
+check("listing toy adds its directory", DIR in d.get("permissions", {}).get("additionalDirectories", []), d.get("permissions"))
+check("listing toy keeps the project's own skill", "mine" in out["listing"]["skills_keep"], out["listing"]["skills_keep"])
+
+# 2. a trimmed project that does not list it
+d = document(out["other"])
+check("not listing toy: toy-skill off", d.get("skillOverrides", {}).get("toy-skill") == "off", d.get("skillOverrides"))
+check("not listing toy: no rule", "permissions" not in d or rule("toy", "run.py") not in d["permissions"].get("allow", []), d)
+check("not listing toy: no directory", "permissions" not in d or DIR not in d["permissions"].get("additionalDirectories", []), d)
+
+# 3. an untrimmed project that lists it: the rule, and no skillOverrides (adding its skills would trim it)
+d = document(out["untrimmed"])
+check("untrimmed listing toy: no skillOverrides", "skillOverrides" not in d, d.get("skillOverrides"))
+check("untrimmed listing toy: no skills_keep", "skills_keep" not in out["untrimmed"], out["untrimmed"].get("skills_keep"))
+check("untrimmed listing toy allows run.py", rule("toy", "run.py") in d.get("permissions", {}).get("allow", []), d.get("permissions"))
+
+# 4. the raw read a writer of config/projects uses has none of it
+raw = lib.projects(raw=True)
+check("raw read: the plugin's lines are not in the file's lists", "permissions" not in raw["listing"] and raw["listing"]["skills_keep"] == ["mine"],
+      raw["listing"])
+
+# 5. a profile session of the project gets the plugin's lines, a project that does not list it gets none
+write(os.path.join(CHECKOUT, "config", "profile-defs", "alt.json"), json.dumps({"description": "alt"}))
+PROFILES = {"default": "code", "offered": {"alt": {}}}
+out, _ = projects_of(listing={"skills_keep": ["mine"], "plugins": ["toy"], "profiles": PROFILES},
+                     other={"skills_keep": ["mine"], "profiles": PROFILES})
+got = profiles.resolve("listing", out["listing"], "alt")
+check("profile of a listing project keeps toy-skill", "toy-skill" in got["skills_keep"], got["skills_keep"])
+check("profile of a listing project allows run.py", rule("toy", "run.py") in got["permissions"].get("allow", []), got["permissions"])
+check("profile of a listing project has the directory", DIR in got["permissions"].get("additionalDirectories", []), got["permissions"])
+got = profiles.resolve("other", out["other"], "alt")
+check("profile of another project has none of it", "toy-skill" not in got["skills_keep"] and rule("toy", "run.py") not in got["permissions"].get("allow", []), got)
+
+# 6. project_error: the field's type and one lowercase name
+check("project_error: a list of names is fine", lib.project_error({"plugins": ["toy", "other-1"]}) is None, lib.project_error({"plugins": ["toy"]}))
+check("project_error: a string is not a list", lib.project_error({"plugins": "toy"}) == "plugins is not a list of strings", lib.project_error({"plugins": "toy"}))
+why = lib.project_error({"plugins": ["x@y"]})
+check("plugins ['x@y'] refused naming plugins_keep", why is not None and "plugins_keep" in why and "x@y" in why, why)
+for bad in ("../x", "x/y", "X", "", ".", "..", "a b"):
+    why = lib.project_error({"plugins": [bad]})
+    check("plugins [%r] refused as not one lowercase name" % bad, why is not None and "one lowercase name" in why and "plugins_keep" not in why, why)
+
+# 7. a plugin file that reaches outside its folder, or cannot be read, adds nothing and the project still syncs
+BAD = {
+    "allowing Bash(*)": {"permissions": {"allow": ["Bash(*)"]}},
+    "allowing a path rule": {"permissions": {"allow": ["Read(<PLUGIN>/x/**)"]}},
+    "allowing a rule with ..": {"permissions": {"allow": ["Bash(python3 <PLUGIN>/../x.py:*)"]}},
+    "allowing a rule outside its folder": {"permissions": {"allow": ["Bash(python3 /usr/bin/x.py:*)"]}},
+    "a directory outside it": {"permissions": {"additionalDirectories": ["/etc"]}},
+    "the directory <PLUGIN>/../x": {"permissions": {"additionalDirectories": ["<PLUGIN>/../x"]}},
+    "the directory of a sibling folder": {"permissions": {"additionalDirectories": ["<PLUGIN>x"]}},
+    "a file that is not JSON": "{not json",
+    "a file that is not an object": "[1]",
+    "skills that are not a list": {"skills": "toy-skill"},
+    "a skill name with a path": {"skills": ["../x"]},
+}
+for label, doc in BAD.items():
+    plugin_file("evil", doc)
+    out, skipped = projects_of(p={"skills_keep": ["mine"], "plugins": ["evil"]})
+    check("%s: the project still syncs" % label, "p" in out and skipped == [], skipped)
+    prof = out.get("p", {})
+    perms = prof.get("permissions", {})
+    check("a plugin %s adds nothing" % label,
+          prof.get("skills_keep") == ["mine"] and not perms.get("allow") and not perms.get("additionalDirectories"), prof)
+
+# one bad rule drops the whole file: the good lines beside it are not taken either
+plugin_file("evil", {"skills": ["toy-skill"], "permissions": {"allow": ["Bash(python3 <PLUGIN>/run.py:*)", "Bash(*)"]}})
+out, _ = projects_of(p={"skills_keep": ["mine"], "plugins": ["evil"]})
+check("one bad rule: the good ones are not taken either", out["p"].get("skills_keep") == ["mine"] and "permissions" not in out["p"], out["p"])
+
+# 8. a listed plugin with no folder adds nothing and raises nothing
+out, skipped = projects_of(p={"skills_keep": ["mine"], "plugins": ["absent"]})
+check("a plugin with no folder: the project syncs", "p" in out and skipped == [], skipped)
+check("a plugin with no folder adds nothing", out["p"]["skills_keep"] == ["mine"] and "permissions" not in out["p"], out["p"])
+
+# 9. the reader: the listing and one plugin's instructions (the system document reads them)
+plugins = __import__("forge.plugins", fromlist=["x"]) if os.path.exists(os.path.join(ROOT, "forge", "plugins.py")) else None
+check("plugins.installed lists the plugins with a file", plugins.installed() == ["evil", "toy"], plugins.installed())
+spec, why = plugins.load("toy")
+check("plugins.load gives the instructions line", spec is not None and why is None and spec["instructions"] == "Use the toy.", (spec, why))
+spec, why = plugins.load("absent")
+check("plugins.load of a missing folder says why", spec is None and why and "no folder" in why, (spec, why))
+plugin_file("evil", "{not json")
+spec, why = plugins.load("evil")
+check("plugins.load of a broken file says why", spec is None and why and "not valid JSON" in why, (spec, why))
+
+sandbox.cleanup(bool(failures))
+if failures:
+    print("%d FAIL" % len(failures))
+    sys.exit(1)
+print("ok")
