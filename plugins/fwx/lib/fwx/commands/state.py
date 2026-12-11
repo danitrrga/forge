@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 from fwx import config, docs_branch, plan_form, routes, state
 from fwx.core import stages
@@ -214,6 +215,30 @@ def docs_files(main):
                   if not n.startswith(".") and DOCS.match(os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")))
 
 
+def _not_ignored(main, files):
+    """`files` (relative to `.fwx/`) minus those the main checkout's rules ignore, as for `.fwx/<file>` there. Once `.fwx/` is a worktree
+    its own `/.fwx/` line in .git/info/exclude hides every path, so the rules are asked in a scratch git dir holding that file without
+    the line, and the main checkout as work tree; `git add` inside `.fwx/` never sees them."""
+    exclude = state._git(main, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").stdout.strip()
+    try:
+        with open(exclude, encoding="utf-8", errors="replace") as f:
+            kept = [l for l in f.read().splitlines() if l.strip() != "/%s/" % state.PLAN_DIR]
+    except OSError:
+        kept = []
+    with tempfile.TemporaryDirectory(prefix="fwx-ignore-") as scratch:
+        if subprocess.run(["git", "init", "-q", scratch], capture_output=True).returncode:
+            raise state.StateError("git init failed in a scratch folder: the ignore rules of %s could not be asked" % main)
+        os.makedirs(os.path.join(scratch, ".git", "info"), exist_ok=True)
+        with open(os.path.join(scratch, ".git", "info", "exclude"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(kept) + "\n")
+        r = subprocess.run(["git", "--git-dir", os.path.join(scratch, ".git"), "--work-tree", main, "check-ignore", "--no-index", "-z", "--stdin"],
+                           input="\0".join("%s/%s" % (state.PLAN_DIR, f) for f in files), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode not in (0, 1):
+        raise state.StateError("git check-ignore failed: %s" % r.stderr.strip())
+    ignored = {p[len(state.PLAN_DIR) + 1:] for p in r.stdout.split("\0") if p}
+    return [f for f in files if f not in ignored]
+
+
 def cmd_commit_docs(a):
     """The documents of `.fwx/` (its .md and .tsv files and demo/ pages, no file whose name starts with a dot) committed with git alone,
     so it runs from any shell: a log, a capture or any other file stays out, a tracked one included. In the main checkout; in a clone set
@@ -240,6 +265,8 @@ def cmd_commit_docs(a):
                                    "(commit or stash that branch's work first), then run this again" % (here or "a detached HEAD", default, default, default))
     repo, strip = (root, state.PLAN_DIR + "/") if on_docs else (main, "")  # the checkout git runs in, and the prefix of its paths
     files = [f[len(strip):] for f in docs_files(main)]
+    if on_docs and files:
+        files = _not_ignored(main, files)  # the default-branch path gets this from `git add`, which skips an ignored file
     # a tracked document deleted on disk (a removed phase) is committed too, or it stays a dirty file the rebase refuses
     gone = state._git(repo, "ls-files", "--deleted", "-z", "--", *([] if on_docs else [state.PLAN_DIR])).stdout.split("\0")
     files = sorted(set(files) | {f for f in gone if f and not os.path.basename(f).startswith(".") and DOCS.match(f[len(state.PLAN_DIR) + 1:] if not on_docs else f)})

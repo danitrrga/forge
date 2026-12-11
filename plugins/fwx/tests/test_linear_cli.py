@@ -306,6 +306,15 @@ def case_comment(s, root, repo, bare):
                        env=env(f8, PYTHONIOENCODING="cp1252"), input="café — ñ".encode("utf-8"), capture_output=True, timeout=60)
     got = f8.issues["TOY-1"]["comments"]
     s.eq("a UTF-8 body piped in reaches Linear as written", got[0].split("\n", 1)[-1] if got else got, "café — ñ")
+    # Bytes that are not UTF-8 are read with replacement characters, never a traceback.
+    # Seen red on a head that reconfigured stdin strictly: FAIL: non-UTF-8 bytes piped in: no traceback: UnicodeDecodeError ... 'utf-8' codec can't decode byte 0xff
+    f9 = Fake()
+    f9.add_issue("TOY-1", labels=["factory"])
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "linear", "comment", "TOY-1", "--kind", "claim"], cwd=repo,
+                       env=env(f9), input=b"bad \xff byte", capture_output=True, timeout=60)
+    s.ok("non-UTF-8 bytes piped in: no traceback", b"Traceback" not in r.stderr, r.stderr.decode("utf-8", "replace"))
+    got = f9.issues["TOY-1"]["comments"]
+    s.eq("non-UTF-8 bytes piped in: the comment carries a replacement character", got[0].split("\n", 1)[-1] if got else got, "bad � byte")
     r = cli(root, repo, f, "comment", "TOY-1", "--kind", "claim", stdin="   \n")
     s.eq("comment with an empty body: exit 2", r.returncode, 2)
     s.eq("comment without --kind: exit 2", cli(root, repo, f, "comment", "TOY-1", stdin="x").returncode, 2)
