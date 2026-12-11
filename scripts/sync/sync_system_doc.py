@@ -76,31 +76,36 @@ POINTER = (
 
 
 def ui_paragraph(proj_dir, profs):
-    """The paragraph a project with a user interface (`"ui": true` in its file) gets: a visual choice goes on a verdict page,
-    never into a chat question. Written only when this checkout has the tool that builds the page; a checkout without it has
-    nothing to point at, and a pointer to a missing command is worse than none. A project that names its own `verdict_command`
-    gets a paragraph naming that command instead, and needs nothing from this checkout."""
+    """The paragraph a project with a user interface (`"ui": true` in its file) and its own `verdict_command` gets: a visual choice
+    goes on a verdict page, never into a chat question, and the command is the project's. A project without the command gets none
+    from here: the generic verdict tool is a plugin's, and its paragraph comes from the plugin's `instructions`."""
     mine = [p for p in profs.values()
             if p.get("ui") is True and not p.get("frozen") and p.get("project_path")
             and os.path.normpath(p["project_path"]) == proj_dir]
-    if not mine:
-        return ""
     own = next((p["verdict_command"] for p in mine
                 if isinstance(p.get("verdict_command"), str) and p["verdict_command"].strip()), None)
-    if own:
-        return ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, changed "
-                "screenshots to accept) goes on a verdict page, never into a chat question. In this project the command is `"
-                + own.strip() + "`: use it, not forge's `design.py verdict`; this file describes how it is used. End your "
-                "message with the `xdg-open` line it prints.\n")
-    tool = ROOT_DOC + "/scripts/design/design.py"
-    if not os.path.isfile(os.path.join(ROOT, "scripts", "design", "design.py")):
+    if not own:
         return ""
     return ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, changed "
-            "screenshots to accept) goes on a verdict page, never into a chat question. If this file names a command for it, "
-            "use that; otherwise write `decisions.json` in a folder and run `python3 " + tool + " verdict <folder>` (the format "
-            "is in `" + ROOT_DOC + "/design/verdict/README.md`), then end your message with the `xdg-open` line it prints. The owner "
-            "answers on the page and pastes the JSON that `Copy answers` gives into the chat: never wait on the page; the README says "
-            "how to read it.\n")
+            "screenshots to accept) goes on a verdict page, never into a chat question. In this project the command is `"
+            + own.strip() + "`: use it; this file describes how it is used. End your "
+            "message with the `xdg-open` line it prints.\n")
+
+
+def plugins_paragraph(proj_dir, profs):
+    """The `instructions` of each forge plugin a live project of this folder lists (forge/plugins.py), one paragraph each, `<PLUGIN>`
+    written as this checkout's home form plus `/plugins/<name>`. A plugin that has no folder, that plugins.load refuses or that has
+    no instructions adds nothing; a project that lists none keeps its block byte for byte."""
+    from forge import plugins  # here, not at the top: forge/plugins.py imports lib, as sync_system_doc does
+    names = list(dict.fromkeys(n for p in profs.values()
+                               if not p.get("frozen") and p.get("project_path") and os.path.normpath(p["project_path"]) == proj_dir
+                               and isinstance(p.get("plugins"), list) for n in p["plugins"]))
+    out = ""
+    for name in names:
+        spec, _ = plugins.load(name)
+        if spec and spec["instructions"].strip():
+            out += "\n" + spec["instructions"].strip().replace(plugins.TOKEN, ROOT_DOC + "/plugins/" + name) + "\n"
+    return out
 
 
 def profiles_paragraph(proj_dir, profs):
@@ -131,7 +136,7 @@ def pointer(proj_dir, profs):
     section 1.3 point 3; plan step 4)."""
     frozen = sorted(n for n, p in profs.items() if p.get("frozen") and p.get("project_path")
                     and os.path.normpath(p["project_path"]).startswith(proj_dir + os.sep))
-    extra = ui_paragraph(proj_dir, profs) + profiles_paragraph(proj_dir, profs)
+    extra = ui_paragraph(proj_dir, profs) + plugins_paragraph(proj_dir, profs) + profiles_paragraph(proj_dir, profs)
     base = POINTER[:-len(END)] + extra + END if extra else POINTER
     if not frozen:
         return base
