@@ -16,6 +16,7 @@ python3 bin/fwx subphase new <phase dir> <slug>    # the next subphase folder of
 python3 bin/fwx milestone new [vN | vN.M]    # the next whole milestone of a scope, or the one named (v1.102)
 python3 bin/fwx audit <dir> [--kind stage] [--last N]    # the rows of a folder's audit log, as TSV under its header
 python3 bin/fwx docs commit -m "<message>"    # commits the .md and .tsv files and demo/ pages of .fwx/ in the main checkout, nothing else
+python3 bin/fwx docs branch    # a team project that keeps its documents on origin's `fwx-docs` branch (`project.docs_branch`): sets this clone up, once
 python3 bin/fwx walk start --dir <D> --part N --round K [--repo P]    # the UI walk: starts the app and a headless browser and arms the run; `walk stop --run R | --dir D` ends it, `walk browser --run R SESSION VERB...` is the walkers' one way to the browser, `walk converge --run R` turns the verifiers' rows into fix.json
 python3 bin/fwx session    # the session's phase; `fwx --help` lists every command, grouped by object
 python3 bin/fwx stage <dir> <stage> [--why T | --why-file F]    # changes a phase's or a job's stage, if data/stages.json allows it
@@ -149,6 +150,7 @@ The `project` table:
 - `project.protected_paths` (`[]`): globs a task may not write without the security review, added to the defaults (`DEFAULT_PROTECTED_PATHS` in `plan_form.py`).
 - `project.production` (`{"branches": [], "commands": []}`): the branches a merge ships to users from and the commands that deploy; a deploy runs only through the consent window.
 - `project.verdict_command` (default none): the command the demo agent runs to show a UI change in the app.
+- `project.docs_branch` (`false`): a team project keeps its `.fwx/` documents on one shared branch of their own, `fwx-docs`, so the default branch holds only code; needs `project.team` and is refused beside `default_branch_protected`. It can be set in the shared file. See "Keeping the documents on their own branch".
 - `project.ui` (`false`): whether the project has a screen; `fwx discuss` reports it.
 - `project.app_run` (default none): how the UI walk starts and stops the app, an object of `up`, `run`, `down` and `url` (strings), and optionally `login` (the command that signs a demo session in), `ready` (a text only the logged-in app shows) and `ready_timeout_s` (the seconds to wait for it, a positive number).
 - `project.worktree_setup` (`[]`): the shell commands `fwx wave setup` runs in each new worktree, before any check.
@@ -161,7 +163,7 @@ The file is generated, so change its source and not the file. To change one, ask
 
 ### A team's shared file
 
-A project may keep a shared file in its checkout (forge: `.claude/forge-project.json`, named by the project's `shared` field) that the whole team gets by `git pull`. It sets the project's shape and its checks only: `framework`, `factory`, `factory_ui_bugs`, `checks`, `checks_quick`, `worktree_setup`, `protected_paths`, `linear_project`, `check_timeout_s`, `default_branch_protected`, `skills_keep` and `team`. It never names MCP servers (each member lists those in their own project file), and nothing in it adds a hook, a permission or an environment variable, with one exception: a shared `framework: true` fills `LINEAR_API_KEY` from the member's own secret and brings fwx's permission rules. A shared `skills_keep` adds no design permission: that comes in only from the member's own `skills_keep`.
+A project may keep a shared file in its checkout (forge: `.claude/forge-project.json`, named by the project's `shared` field) that the whole team gets by `git pull`. It sets the project's shape and its checks only: `framework`, `factory`, `factory_ui_bugs`, `checks`, `checks_quick`, `worktree_setup`, `protected_paths`, `linear_project`, `check_timeout_s`, `default_branch_protected`, `skills_keep`, `team` and `docs_branch`. It never names MCP servers (each member lists those in their own project file), and nothing in it adds a hook, a permission or an environment variable, with one exception: a shared `framework: true` fills `LINEAR_API_KEY` from the member's own secret and brings fwx's permission rules. A shared `skills_keep` adds no design permission: that comes in only from the member's own `skills_keep`.
 
 ### Working in a team
 
@@ -169,9 +171,117 @@ A project runs on five team rules when `team: true` is set, in the project file 
 
 1. A phase is made with the Linear issue key (`fwx phase new <slug> --issue <KEY>`, as `VIT-42`), which a number already taken refuses.
 2. A session binds only to its own phases: another person's phase is offered and attached to no one but its author, unless `--take` hands it over on purpose.
-3. The `.fwx/` documents are pushed straight to the default branch, by design and not by pull request.
-4. `fwx phase list` fetches the default branch and brings the others' phases; when it cannot, it says in one line what to run.
+3. The `.fwx/` documents are pushed straight to origin, by design and not by pull request: to the default branch, or to `fwx-docs` when the project keeps them there (below).
+4. `fwx phase list` fetches the place where the documents are kept (the default branch, or `fwx-docs`) and brings the others' phases; when it cannot, it says in one line what to run.
 5. The phase's author signs off its stop and gates; the review between people is the merge of its pull request by the people the team document names as mergers.
+
+### Keeping the documents on their own branch
+
+A team can keep the `.fwx/` documents off its default branch, on one shared branch of their own, `fwx-docs`: the default branch then holds only code, a code commit on it is never touched by `fwx docs commit`, and no pull request is added for the documents. The team chooses this at the start with one setting, `docs_branch: true`, set in the shared file (or in each member's project file) and written by `forge sync --apply` to `project.docs_branch` of `.claude/fwx.json`. In order:
+
+1. Set `docs_branch` in the shared file (or in each member's project file), then run `forge sync --apply`.
+2. Each person runs `fwx docs branch` once in their clone. The first one creates `fwx-docs` on origin (one empty commit); every clone then makes `.fwx/` a worktree of that branch, where it is, and hides it from the main checkout with the line `/.fwx/` in the clone's own `.git/info/exclude`. No tracked file changes.
+3. From then on `fwx docs commit` commits and pushes the documents to `fwx-docs`, from a main checkout on any branch, and `fwx phase list` and `fwx phase new` fetch it first.
+
+Documents already in `.fwx/` that origin's `fwx-docs` lacks stay, and `fwx docs commit` publishes them. One whose path `fwx-docs` also holds with other contents is listed and refused: move it out of `.fwx/`, run the command again, then merge your change into the copy that appears there by hand. The command refuses, in one line and changing nothing, when the setting is off, there is no origin, origin keeps `.fwx/` on its default branch or on both branches (see the next section), the checkout still tracks files under `.fwx/` (run `git pull`), the local `fwx-docs` branch has a commit origin lacks, something is at `.fwx-new`, or, on Windows, another process holds a file or folder inside `.fwx/` open. Run again on a set-up clone it says so and changes nothing; a run that stopped half way is finished by the next one. Until a clone follows the setting, `fwx docs commit` and `fwx phase list` stop at one line that names the command to run.
+
+### Moving the documents
+
+fwx never moves the documents between the default branch and `fwx-docs`. A live team moves them by hand, once, with one person (the mover) and the others pausing. In the commands, `<default>` is the name of the default branch. Until the move is done, fwx refuses to set up or to publish where origin's documents are not.
+
+#### Turning it on
+
+The documents are on the default branch and the team wants them on `fwx-docs`.
+
+##### Everyone, first
+
+Publish what you have, and run this again until it says nothing to commit; then pause until the mover says the move is done (a document you did not publish can be replaced by the pull below).
+
+```sh
+fwx docs commit -m "documents before the move"
+```
+
+##### The person who moves
+
+Take `.fwx/` out of the default branch's index:
+
+```sh
+git pull
+git rm -r -q --cached .fwx
+```
+
+Set `docs_branch` to true in the shared file and stage it with `git add`, if the team keeps the setting there. Then commit, and push both branches in one atomic push: `fwx-docs` gets the documents' tree, the default branch the commit that removes them.
+
+```sh
+git commit -q -m "move the documents to fwx-docs"
+git push --atomic origin "$(git commit-tree HEAD~1:.fwx -m 'fwx documents')":refs/heads/fwx-docs HEAD:refs/heads/<default>
+```
+
+If origin refuses the push, run `git reset -q HEAD~1` and start again from `git pull`. When it is accepted, set up your own clone:
+
+```sh
+forge sync --apply
+fwx docs branch
+```
+
+##### Everyone else
+
+When the mover says the move is done, bring the removal in (it deletes the copies of the documents you had published). If `git pull` stops on a document of yours, move that document out of `.fwx/`, restore the file with `git restore`, run `git pull`, and merge your change back by hand after the setup.
+
+```sh
+git pull
+```
+
+Set `docs_branch` in your own project file if the team does not keep it in the shared file, then:
+
+```sh
+forge sync --apply
+fwx docs branch
+```
+
+#### Turning it off
+
+The documents are on `fwx-docs` and the team wants them on the default branch again. Everyone first publishes as above (`fwx docs commit` until it says nothing to commit) and pauses.
+
+##### The person who moves
+
+Make `.fwx/` a plain folder again and remove the line that hides it:
+
+```sh
+git worktree unlock .fwx
+rm .fwx/.git
+git worktree prune
+exclude="$(git rev-parse --path-format=absolute --git-path info/exclude)"
+grep -vx '/.fwx/' "$exclude" > "$exclude.new" || true
+mv "$exclude.new" "$exclude"
+```
+
+Clear `docs_branch` in the shared file (or in your project file) and stage the shared file with `git add`. Then add the documents (read the `git status --short` it prints: only documents may be staged), commit, and push the default branch and the deletion of `fwx-docs` in one atomic push:
+
+```sh
+git add .fwx
+git status --short
+git commit -q -m "keep the documents on the default branch"
+git push --atomic origin HEAD:refs/heads/<default> :refs/heads/fwx-docs
+git branch -q -D fwx-docs
+forge sync --apply
+```
+
+##### Everyone else
+
+Clear `docs_branch` in your own project file if the team does not keep it in the shared file. Then, while `/.fwx/` is still excluded (so the pull keeps your folder), rebuild:
+
+```sh
+git worktree unlock .fwx
+rm .fwx/.git
+git worktree prune
+git pull
+exclude="$(git rev-parse --path-format=absolute --git-path info/exclude)"
+grep -vx '/.fwx/' "$exclude" > "$exclude.new" || true
+mv "$exclude.new" "$exclude"
+git branch -q -D fwx-docs
+forge sync --apply
+```
 
 ### What is not configurable
 
