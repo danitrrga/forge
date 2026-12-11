@@ -120,6 +120,9 @@ def projects(skipped=None, raw=False):
     A project with a `shared` field (a path inside its checkout) also gets the allowed fields of that file (shared_fields), read at every
     call, so an edit of the shared file shows at the next sync; `raw` leaves them out, as it leaves `~` unexpanded.
 
+    A project's `plugins` (forge/plugins.py) bring their skills, rules and directories into its lists after the shared file and before
+    `<ROOT>` is expanded, so every reader sees the same ones; `raw` leaves them out too.
+
     Each project comes back resolved (resolved(): `~` and `<ROOT>` as this machine's paths). `raw` gives the files as
     written, for a writer of config/projects: what it writes back must keep the tokens, never this machine's paths."""
     out = {}
@@ -139,7 +142,7 @@ def projects(skipped=None, raw=False):
             except Unreadable as e:
                 why = e.reason
             if why is None:
-                out[n[:-len(".claude.json")]] = prof if raw else resolved(merged)
+                out[n[:-len(".claude.json")]] = prof if raw else resolved(_with_plugins(merged))
             elif skipped is not None:
                 skipped.append((n, why))
     return out
@@ -341,6 +344,9 @@ def _rule_error(perms):
 PROJECT_FIELDS = {
     "project": str, "project_path": str,
     "servers": (list, str), "skills_keep": (list, str), "plugins_keep": (list, str),
+    # forge's own plugins (folders of plugins/ with a forge-plugin.json, forge/plugins.py), not Claude Code's (plugins_keep): never a
+    # field of the shared file, since a plugin brings permission rules.
+    "plugins": (list, str),
     "mcpjson_approved": (list, str), "mcpjson_disabled": (list, str),
     # Absolute paths or globs of the CLAUDE.md files this project must not load, written whole as `claudeMdExcludes` into its
     # settings.local.json: for a project nested in another one's folder, the file of the folder above (it has to be named: a
@@ -557,6 +563,11 @@ def project_error(prof):
             return "%s is not a %s%s" % (field, _TYPE_NAMES[kind], " of %ss" % _TYPE_NAMES[item] if item else "")
         if field in PROJECT_CHOICES and v not in PROJECT_CHOICES[field]:
             return "%s is not %s" % (field, " or ".join('"%s"' % c for c in PROJECT_CHOICES[field]))
+    if "plugins" in prof:
+        from forge import plugins  # here, not at the top: forge/plugins.py imports this module
+        why = plugins.list_error(prof["plugins"])
+        if why:
+            return why
     if "production" in prof:
         why = _production_error()(prof["production"])
         if why:
@@ -613,6 +624,14 @@ def project_error(prof):
         if on and not prof.get("project"):
             return "project is missing, and %s is on (its command names the project)" % guard
     return _rule_error(prof.get("permissions")) or _hook_program_error(prof.get("hooks"))
+
+
+def _with_plugins(prof):
+    """`prof` with what the plugins it lists bring (plugins.merge); it has passed project_error, so `plugins` is a list of names."""
+    if not prof.get("plugins"):
+        return prof
+    from forge import plugins  # here, not at the top: forge/plugins.py imports this module
+    return plugins.merge(prof, prof["plugins"])
 
 
 def short(path):
