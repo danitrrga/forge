@@ -61,6 +61,7 @@ NOTE = "IMPORTANT USER NOTE: never commit the staging database.\n"
 STRAY = {"stray-prose": "# app\n\nforge puts its block between %s markers.\n\n" % BEGIN + NOTE,
          "stray-orphan": "# app\n\n%s\n\n" % BEGIN + NOTE}
 VERDICT_CMD = "pnpm verdict <dir>"
+PLUGIN_TEXT = "Use <PLUGIN>/run.py to make the toy."
 VERDICT_BAD = {"verdict-bad-int": 5, "verdict-bad-empty": "", "verdict-bad-blank": "  ", "verdict-bad-null": None}
 BAD = {"broken.claude.json": "{broken", "null.claude.json": "null", "list.claude.json": "[1]"}
 
@@ -91,7 +92,7 @@ def world(case):
     t = sandbox.mkdtemp("sysdoc-test-")
     WORLDS[t] = case
     root, home, projects = (os.path.join(t, d) for d in ("forge", "home", "projects"))
-    sandbox.mini_root(root, SCRIPT, os.path.join("forge", "owned.py"), os.path.join("forge", "system_doc.py"))  # the script claims what it creates
+    sandbox.mini_root(root, SCRIPT, os.path.join("forge", "owned.py"), os.path.join("forge", "system_doc.py"), os.path.join("forge", "plugins.py"))  # the script claims what it creates
     # The canonical doc is the fixture's, never this checkout's config/AGENT-SYSTEM.md, which a copy_engine copy lacks:
     # red before, on a copy_engine copy in a toy HOME (M1), "FileNotFoundError: [Errno 2] No such
     # file or directory: '.../docs/AGENT-SYSTEM.md'" (its path before it moved to config/) from mini_root's copy. The cases compare copies of it with
@@ -114,6 +115,15 @@ def world(case):
         write(os.path.join(root, "config", "projects", "toy.claude.json"), json.dumps(prof))
         if case not in ("ui-no-design", "verdict-no-design"):   # the tool the generic paragraph names exists in this checkout; a stranger's has none
             write(os.path.join(root, "scripts", "design", "design.py"), "")
+    if case in ("plugin", "plugin-unlisted", "plugin-ui"):
+        prof = {"project": "toy", "project_path": os.path.join(projects, "toy")}
+        if case != "plugin-unlisted":
+            prof["plugins"] = ["toy"]
+        if case == "plugin-ui":
+            prof["ui"] = True
+        write(os.path.join(root, "config", "projects", "toy.claude.json"), json.dumps(prof))
+        write(os.path.join(root, "plugins", "toy", "forge-plugin.json"), json.dumps({"instructions": PLUGIN_TEXT}))
+        write(os.path.join(root, "scripts", "design", "design.py"), "")
     write(os.path.join(projects, "portal", "AGENTS.md"), "# portal, owned by its repo\n")
     # Its own .gitignore covers the doc, so unfrozen it WOULD get a copy: the freeze check can fail.
     write(os.path.join(projects, "portal", ".gitignore"), ".claude/AGENT-SYSTEM.md\n")
@@ -394,40 +404,40 @@ def main():
         failures.append("one old and one new block: file unchanged %s, '  ! ' line naming AGENTS.md %s, exit %d"
                         % (text(toy) == mixed, bool(named), rc))
 
-    # A UI project's pointer also says where a visual choice goes: on a verdict page, never in chat. Only when the
-    # checkout has the tool (scripts/design/design.py); a plain project and a UI project without the tool get no paragraph.
-    # Red before the field existed: "ui project: block lacks the verdict-page paragraph ('## Shared agent-config system' only)".
-    for case, want_para in (("ui", True), ("ui-no-design", False), ("no-ui-with-design", False), ("plain", False)):
+    # The verdict paragraph belongs to a project's own `verdict_command` or to a plugin's instructions, never to this checkout's
+    # scripts/design/design.py: a `ui` project with neither gets no paragraph even where the checkout has the script, and its block
+    # is the plain project's, byte for byte.
+    # Red on the code that read design.py: "a ui project without a plugin gets no paragraph: ... naming <t>/forge/scripts/design/design.py verdict".
+    t = world("plain")
+    run(t, "--apply")
+    plain_block = (text(os.path.join(projects(t), "toy", "AGENTS.md")) or "").replace(t.replace("\\", "/"), "<T>")
+    for case in ("ui", "ui-no-design", "no-ui-with-design"):
         t = world(case)
         rc, out = run(t, "--apply")
         got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
-        has = "verdict page" in got and ("%s/forge/scripts/design/design.py verdict" % t).replace("\\", "/") in got
-        if rc or has != want_para or (want_para and not got.count("verdict page") == 1):
-            failures.append("%s project: verdict-page paragraph present %s (want %s), exit %d, block %r"
-                            % (case, has, want_para, rc, got[-300:]))
-        if want_para and (any(w in got for w in ("--serve", "verdict wait", "verdict reply")) or "`Copy answers`" not in got):
-            failures.append("ui project: the paragraph names a live-server verb or not the pasted answers: %r" % got[-500:])
+        if rc or "verdict page" in got or got.replace(t.replace("\\", "/"), "<T>") != plain_block:
+            failures.append("a ui project without a plugin gets no paragraph (%s): exit %d, got %r" % (case, rc, got[-400:]))
 
-    # A project's own `verdict_command` replaces the generic paragraph, and needs nothing from this checkout.
-    # Red on the unchanged code (messages in the PR): the "verdict" cases wrote the generic paragraph naming design.py and not the
-    # command, verdict-no-design wrote no paragraph at all, and a bad verdict_command was not an error.
-    # The generic paragraph names no live server (`--serve`, `verdict wait`, `verdict reply`) and says the owner pastes the answers.
-    # Red on the paragraph that still told agents to add `--serve` (messages kept in the commit): "ui, no verdict_command: the paragraph
-    # is not the old one byte for byte" and "ui project: the paragraph names a live-server verb or not the pasted answers".
-    generic = ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, "
-               "changed screenshots to accept) goes on a verdict page, never into a chat question. If this file names a command for it, "
-               "use that; otherwise write `decisions.json` in a folder and run `python3 %(t)s/forge/scripts/design/design.py verdict <folder>` "
-               "(the format is in `%(t)s/forge/design/verdict/README.md`), then end your message with the `xdg-open` line it prints."
-               " The owner answers on the page and pastes the JSON that `Copy answers` gives into the chat: never wait on the page; the README says how to read it.\n")
+    # A listed plugin's `instructions` go in the pointer block, `<PLUGIN>` written as the checkout's home form plus /plugins/<name>;
+    # a project that does not list it gets none. Red before the code: "plugin paragraph in the pointer: got ''".
+    for case, want in (("plugin", True), ("plugin-unlisted", False), ("plugin-ui", True)):
+        t = world(case)
+        rc, out = run(t, "--apply")
+        got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
+        para = "\n" + PLUGIN_TEXT.replace("<PLUGIN>", t.replace("\\", "/") + "/forge/plugins/toy") + "\n"
+        has = (para + END_LINE) in got
+        if rc or has != want or "<PLUGIN>" in got or "design.py" in got:
+            failures.append("%s: plugin paragraph in the pointer present %s (want %s), exit %d: %r" % (case, has, want, rc, got[-400:]))
+        if want:
+            rc, out = run(t, "--apply")
+            if rc or "0 change(s) applied." not in out:
+                failures.append("%s: a second --apply is not a no-op: exit %d, %s" % (case, rc, tail(out)))
+
+    # A project's own `verdict_command` is the whole verdict paragraph: it names that command and no forge path, and needs nothing from
+    # this checkout. Red on the paragraph that still said "use it, not forge's `design.py verdict`".
     own = ("\n**A UI change that needs a choice from the owner** (variants to compare, review findings to triage, changed "
            "screenshots to accept) goes on a verdict page, never into a chat question. In this project the command is `pnpm verdict <dir>`: "
-           "use it, not forge's `design.py verdict`; this file describes how it is used. End your message with the `xdg-open` line it prints.\n")
-    t = world("ui")   # no verdict_command: the old paragraph, byte for byte
-    run(t, "--apply")
-    got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
-    old = (generic % {"t": t}).replace("\\", "/")
-    if not got.endswith(old + END_LINE + "\n"):
-        failures.append("ui, no verdict_command: the paragraph is not the old one byte for byte: %r" % got[-700:])
+           "use it; this file describes how it is used. End your message with the `xdg-open` line it prints.\n")
     for case in ("verdict", "verdict-no-design"):
         t = world(case)
         rc, out = run(t, "--apply")
@@ -445,19 +455,18 @@ def main():
     got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
     if rc or "A UI change" in got:
         failures.append("verdict_command without ui: exit %d, a paragraph was written: %r" % (rc, got[-500:]))
-    # A block holding the generic paragraph is replaced in place once the project gains the field, then stable.
+    # A block without a paragraph gains the project's own in place once the project gets the field, then stable.
     t = world("ui")
     run(t, "--apply")
     toy_md = os.path.join(projects(t), "toy", "AGENTS.md")
     write(toy_md, "# mine\n\n" + (text(toy_md) or "") + "\n" + NOTE)
-    generic_block = text(toy_md)
-    old = (generic % {"t": t}).replace("\\", "/")
+    bare_block = text(toy_md)
     write(os.path.join(t, "forge", "config", "projects", "toy.claude.json"), json.dumps(
         {"project": "toy", "project_path": os.path.join(projects(t), "toy"), "ui": True, "verdict_command": VERDICT_CMD}))
     rc, out = run(t, "--apply")
     got = text(toy_md) or ""
-    if rc or got != generic_block.replace(old, own) or own not in got or not got.endswith(NOTE):
-        failures.append("an applied generic paragraph is not replaced in place by the project's own: exit %d, got %r" % (rc, got[-800:]))
+    if rc or got != bare_block.replace(END_LINE, own + END_LINE, 1) or own not in got or not got.endswith(NOTE):
+        failures.append("a block without a paragraph does not gain by the project's own: exit %d, got %r" % (rc, got[-800:]))
     rc, out = run(t, "--apply")
     if rc or "0 change(s) applied." not in out or text(toy_md) != got:
         failures.append("the second --apply after the replacement is not a no-op: exit %d, %s" % (rc, tail(out)))
