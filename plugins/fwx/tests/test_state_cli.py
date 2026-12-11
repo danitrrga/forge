@@ -1259,4 +1259,164 @@ bare0, c0, _ = team_world(team=False)
 who(c0, None)
 clean("solo clone with no identity: phase new", st(c0, "phase", "new", "q", session="s-0"), 0)
 
+# ---- docs commit, phase list and phase new in a team project that keeps its documents on origin's fwx-docs (09.6 T2) -----------
+# A clone is "set up" when its `.fwx/` is a worktree of fwx-docs locked with the reason `fwx documents`; every world below is made
+# with plain git, never by fwx (the setup command is T3's). Seen red before the code (docs commit always ran the default-branch way):
+#   FAIL: A: docs commit on the docs branch: exit code: got 1, want 0 (`.fwx/ is ignored in <root> (its history lives on the data side)`)
+#   FAIL: B sees A's phase: got [], want ['42-auth']
+# Against a version that commits in `.fwx/` but keeps the default-branch guard:
+#   FAIL: A: code on the default branch, then docs commit: exit code: got 1, want 0 (`src/x is changed by commit ... outside .fwx/`)
+# Against a docs commit that reads origin's place only in `_publish`:
+#   FAIL: G refused under fwx-docs leaves no commit: G's HEAD moved
+# Against a `_publish` that reads the place once before its retry loop:
+#   FAIL: on race: origin's default branch holds .fwx/ (the rebased retry pushes the document beside the move)
+# Against a plain push to fwx-docs:
+#   FAIL: off race: origin has fwx-docs again (the plain push answers `* [new branch] HEAD -> fwx-docs`, the push with
+#   --force-with-lease=refs/heads/fwx-docs:<tip> answers `! [rejected] HEAD -> fwx-docs (stale info)`)
+
+
+def fwd(path):
+    return path.replace("\\", "/")
+
+
+def dw_world(on=True, docs_branch_on_origin=True):
+    """A bare origin whose default branch holds no `.fwx/` (the team switch, and docs_branch when `on`, in .claude/fwx.json) and, when
+    asked, a `fwx-docs` branch: an orphan branch with one empty commit, made with plain git."""
+    project = {"team": True}
+    if on:
+        project["docs_branch"] = True
+    seed = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": project}) + "\n"})
+    bare = helpers.mkdtemp("fwx-bare-")
+    helpers.git(bare, "init", "-q", "--bare", "-b", "master")
+    helpers.git(seed, "push", "-q", bare, "master")
+    if docs_branch_on_origin:
+        helpers.git(seed, "checkout", "-q", "--orphan", "fwx-docs")
+        helpers.git(seed, "rm", "-rqf", ".")
+        helpers.git(seed, "commit", "-q", "--allow-empty", "-m", "fwx documents")
+        helpers.git(seed, "push", "-q", bare, "fwx-docs")
+    return bare
+
+
+def dw_clone(bare, email, name, set_up=True, lock=True):
+    d = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+    helpers.git(os.path.dirname(d), "clone", "-q", bare, d)
+    who(d, email, name)
+    if set_up:
+        helpers.git(d, "worktree", "add", "-q", "--no-checkout", "-B", "fwx-docs", ".fwx", "origin/fwx-docs")
+        helpers.git(os.path.join(d, ".fwx"), "reset", "-q", "--hard")
+        if lock:
+            helpers.git(d, "worktree", "lock", "--reason", "fwx documents", ".fwx")
+        with open(os.path.join(d, ".git", "info", "exclude"), "a") as f:
+            f.write("/.fwx/\n")
+    return d
+
+
+def docs_tree(bare, ref="fwx-docs", path="milestones/v1/phases"):
+    try:
+        return sorted(helpers.git(bare, "ls-tree", "-d", "--name-only", "%s:%s" % (ref, path)).split())
+    except RuntimeError:
+        return []
+
+
+def hook(clone, body, name="pre-push"):
+    """A hook of the clone that runs `body` the first time only (a file `fired` beside it says it ran)."""
+    gitdir = os.path.join(clone, ".git")
+    fired = fwd(os.path.join(gitdir, "fired"))
+    helpers.write(gitdir, "hooks/" + name, "#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\n[ -e '%s' ] && exit 0\n: > '%s'\n%s\n" % (fired, fired, body), mode=0o755)
+    return fired
+
+
+bare = dw_world()
+ca = dw_clone(bare, A, "Ann Ay")
+cb = dw_clone(bare, B, "Bea Bee")
+# F and F2 are cloned first: a head that publishes documents to the default branch would put .fwx/ in a later clone
+cf = dw_clone(bare, "eff@example.test", "Ef Eff", set_up=False)
+cf2 = dw_clone(bare, "eff@example.test", "Ef Eff", lock=False)
+master0 = rev(bare, "master")
+clean("A: phase new --issue on the docs branch", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+r = commit_docs(ca, "s-a")
+clean("A: docs commit on the docs branch", r, 0)
+s.eq("A: origin's fwx-docs lists 42-auth", docs_tree(bare), ["42-auth"])
+s.eq("A: origin's default branch did not move", rev(bare, "master"), master0)
+rows = [(p["name"], p["author"]) for m in js(st(cb, "phase", "list", "--json", session="s-b").stdout).get("milestones", []) for p in m["phases"]]
+s.eq("B sees A's phase", [n for n, _ in rows], ["42-auth"])
+s.ok("B sees A as its author", rows and (rows[0][1] or "").startswith(A), rows)
+s.eq("B: default branch not touched by the pull", rev(cb), master0)
+
+helpers.write(ca, "src/x", "code\n")
+helpers.git(ca, "add", "src/x")
+helpers.git(ca, "commit", "-q", "-m", "code")
+helpers.write(ca, ".fwx/notes.md", "n1\n")
+clean("A: code on the default branch, then docs commit", commit_docs(ca, "s-a"), 0)
+s.eq("A: origin's default branch unchanged after a local code commit", rev(bare, "master"), master0)
+s.ok("A: src/x only local", "src/x" not in helpers.git(bare, "ls-tree", "-r", "--name-only", "master").split() and os.path.exists(os.path.join(ca, "src", "x")))
+s.ok("A: the note is on fwx-docs", "notes.md" in helpers.git(bare, "ls-tree", "-r", "--name-only", "fwx-docs").split())
+helpers.git(ca, "switch", "-q", "-c", "feat/x")
+helpers.write(ca, ".fwx/notes2.md", "n2\n")
+clean("A: docs commit with the main checkout on a code branch", commit_docs(ca, "s-a"), 0)
+s.ok("A: the second note is on fwx-docs", "notes2.md" in helpers.git(bare, "ls-tree", "-r", "--name-only", "fwx-docs").split())
+s.eq("A: still on feat/x", helpers.git(ca, "branch", "--show-current").strip(), "feat/x")
+helpers.git(ca, "switch", "-q", "master")
+r = st(cb, "phase", "find", "v1", "--phase", "42", session="s-b2")
+clean("B: find A's phase", r, 1)
+s.ok("B: find A's phase names A", A in r.stderr or "Ann Ay" in r.stderr, r.stderr)
+
+# F: the setting on, `.fwx/` a plain folder (not set up): refused before a commit, the pull prints the line and lists from disk
+helpers.write(cf, ".fwx/notes.md", "f\n")
+head, ofd, om = rev(cf), rev(bare, "fwx-docs"), rev(bare, "master")
+r = commit_docs(cf, "s-f")
+clean("F: docs commit, not set up", r, 1)
+s.ok("F: the line names fwx docs branch", "fwx docs branch" in r.stderr, r.stderr)
+s.eq("F: HEAD and origin unchanged", (rev(cf), rev(bare, "fwx-docs"), rev(bare, "master")), (head, ofd, om))
+r = st(cf, "phase", "list", "--json", session="s-f")
+clean("F: phase list", r, 0)
+s.ok("F: phase list prints the line", "fwx docs branch" in r.stderr, r.stderr)
+s.ok("F: phase list lists from disk", isinstance(js(r.stdout), dict), r.stdout)
+s.eq("F: the pull moved nothing", rev(cf), head)
+# the same with `.fwx/` a worktree of fwx-docs that is not locked
+helpers.write(cf2, ".fwx/notes.md", "f\n")
+head = rev(cf2)
+r = commit_docs(cf2, "s-f2")
+clean("F2: docs commit, worktree not locked", r, 1)
+s.ok("F2: the line names fwx docs branch", "fwx docs branch" in r.stderr, r.stderr)
+s.eq("F2: HEAD and origin unchanged", (rev(cf2), rev(bare, "fwx-docs")), (head, ofd))
+
+# G: the setting off (team on), origin holding fwx-docs
+bare = dw_world(on=False)
+cg = dw_clone(bare, "gee@example.test", "Gee Gee", set_up=False)
+push_file(dw_clone(bare, "hal@example.test", "Hal Hal", set_up=False), "README", "moved\n")
+helpers.write(cg, ".fwx/notes.md", "g\n")
+head, ofd, om = rev(cg), rev(bare, "fwx-docs"), rev(bare, "master")
+r = commit_docs(cg, "s-g")
+clean("G: docs commit, the setting off while origin keeps its documents on fwx-docs", r, 1)
+s.ok("G: the line names the README's procedure", "Moving the documents" in r.stderr, r.stderr)
+s.eq("G refused under fwx-docs leaves no commit: HEAD and origin unchanged", (rev(cg), rev(bare, "fwx-docs"), rev(bare, "master")), (head, ofd, om))
+r = st(cg, "phase", "list", "--json", session="s-g")
+clean("G: phase list", r, 0)
+s.ok("G: phase list prints the line", "Moving the documents" in r.stderr, r.stderr)
+s.eq("G: its default branch did not move", rev(cg), head)
+
+# the on race: G (setting off, origin without fwx-docs) publishes while the README's move lands on origin
+bare = dw_world(on=False, docs_branch_on_origin=False)
+cg = dw_clone(bare, "gee@example.test", "Gee Gee", set_up=False)
+cm = dw_clone(bare, "mover@example.test", "Mo Ver", set_up=False)
+clean("G: phase new", st(cg, "phase", "new", "pay", "--issue", "VIT-7", session="s-g"), 0)
+fired = hook(cg, "cd '%s' && git commit -q --allow-empty -m move && git push -q --atomic origin \"$(git commit-tree \"$(git mktree </dev/null)\" -m 'fwx documents')\":refs/heads/fwx-docs HEAD:refs/heads/master" % fwd(cm))
+r = commit_docs(cg, "s-g")
+s.ok("on race: the hook fired", os.path.exists(fired))
+clean("on race: G's docs commit", r, 1)
+s.ok("on race: G says nothing was pushed", "nothing was pushed" in r.stderr, r.stderr)
+s.eq("on race: origin's default branch holds no .fwx/", helpers.git(bare, "ls-tree", "--name-only", "master").split(), [".claude", "README"])
+s.eq("on race: origin's fwx-docs lacks G's document", docs_tree(bare), [])
+
+# the off race: A (set up) publishes while origin's fwx-docs is deleted
+bare = dw_world()
+ca = dw_clone(bare, A, "Ann Ay")
+clean("A: phase new", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+fired = hook(ca, "git --git-dir='%s' update-ref -d refs/heads/fwx-docs" % fwd(bare))
+r = commit_docs(ca, "s-a")
+s.ok("off race: the hook fired", os.path.exists(fired))
+clean("off race: A's docs commit", r, 1)
+s.eq("off race: origin has no fwx-docs", subprocess.run(["git", "--git-dir", bare, "rev-parse", "-q", "--verify", "refs/heads/fwx-docs"], capture_output=True).returncode, 1)
+
 s.done()
