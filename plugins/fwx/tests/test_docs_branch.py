@@ -486,6 +486,52 @@ s.eq("ignored: docs commit exit code", r.returncode, 0)
 s.eq("ignored: origin's fwx-docs holds only the unignored documents", sorted(k for k in tree_files(bare_i, "fwx-docs") if k.endswith(".md")),
      ["project.md", "subprojects/s/notes.md"])
 
+# ---- one rule for which documents are published: tracked ones always, untracked ones unless the rules ignore them ---------------
+# Seen red before the helper: FAIL: tracked: a published document that became ignored: publish exit code: got 1, want 0; FAIL: solo: an ignored untracked document does not fail the commit: exit code: got 1, want 0; FAIL: excludesFile: published documents: got [project.md, subprojects/s/mine.md], want [project.md]; the no-rule control passes
+def md_in(bare, ref="fwx-docs"):
+    return {k: v for k, v in tree_files(bare, ref).items() if k.endswith(".md")}
+
+
+RULES = ".claude/fwx.json\n*.md\n!/.fwx/**/*.md\n"
+bare_t = seed_world(None, files={".claude/forge-project.json": json.dumps({"team": True, "docs_branch": True}) + "\n", ".gitignore": RULES})
+ct = team_clone(bare_t, A, "Ann Ay", True)
+s.eq("tracked: set up", docs_branch(ct).returncode, 0)
+helpers.write(ct, ".fwx/project.md", "project\n")
+helpers.write(ct, ".fwx/subprojects/s/private/x.md", "v1\n")
+s.eq("tracked: first publish", fwx(ct, "docs", "commit", "-m", "one").returncode, 0)
+helpers.write(ct, ".gitignore", RULES + "/.fwx/subprojects/*/private/\n")  # the rule arrives after x.md was published
+helpers.write(ct, ".fwx/subprojects/s/private/x.md", "v2\n")
+r = fwx(ct, "docs", "commit", "-m", "two")
+s.eq("tracked: a published document that became ignored: publish exit code", r.returncode, 0)
+s.eq("tracked: it is published still", md_in(bare_t).get("subprojects/s/private/x.md"), b"v2\n")
+helpers.write(ct, ".fwx/project.md", "project 2\n")
+s.eq("tracked: the next publish exit code", fwx(ct, "docs", "commit", "-m", "three").returncode, 0)
+s.eq("tracked: the next publish reached origin", md_in(bare_t).get("project.md"), b"project 2\n")
+s.eq("tracked: nothing left modified in .fwx/", helpers.git(os.path.join(ct, ".fwx"), "status", "--porcelain"), "")
+
+# solo, default branch: an untracked ignored document beside a normal one
+bare_s = seed_world({}, files={".gitignore": RULES + "/.fwx/subprojects/*/private/\n"})
+cs = clone(bare_s)
+helpers.write(cs, ".fwx/project.md", "project\n")
+helpers.write(cs, ".fwx/subprojects/s/private/x.md", "x\n")
+r = fwx(cs, "docs", "commit", "-m", "docs")
+s.eq("solo: an ignored untracked document does not fail the commit: exit code", r.returncode, 0)
+s.eq("solo: the normal document is committed, the ignored one is not",
+     sorted(k for k in helpers.git(cs, "ls-files", ".fwx").split("\n") if k), [".fwx/project.md"])
+
+# a rule in the main checkout's own core.excludesFile
+for label, rule in (("excludesFile", True), ("excludesFile control (no rule)", False)):
+    bare_e = seed_world(None, files={".claude/forge-project.json": json.dumps({"team": True, "docs_branch": True}) + "\n", ".gitignore": ".claude/fwx.json\n"})  # no un-ignore line: it outranks core.excludesFile
+    ce = team_clone(bare_e, A, "Ann Ay", True)
+    s.eq("%s: set up" % label, docs_branch(ce).returncode, 0)
+    ex = os.path.join(helpers.mkdtemp("fwx-excl-"), "excludes")
+    helpers.write(os.path.dirname(ex), "excludes", "/.fwx/**/mine.md\n" if rule else "# no rule\n")
+    helpers.git(ce, "config", "core.excludesFile", ex)
+    helpers.write(ce, ".fwx/project.md", "project\n")
+    helpers.write(ce, ".fwx/subprojects/s/mine.md", "mine\n")
+    s.eq("%s: exit code" % label, fwx(ce, "docs", "commit", "-m", "docs").returncode, 0)
+    s.eq("%s: published documents" % label, sorted(md_in(bare_e)), ["project.md"] if rule else ["project.md", "subprojects/s/mine.md"])
+
 # ---- Windows: a file held open, then a working directory inside .fwx/ ---------------------------------------------------------
 if not WINDOWS:
     helpers.not_run_case("a stale .fwx/ file held open and a working directory inside .fwx/", "Windows only: a held handle blocks git's unlink there")

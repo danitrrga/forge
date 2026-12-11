@@ -215,28 +215,39 @@ def docs_files(main):
                   if not n.startswith(".") and DOCS.match(os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")))
 
 
-def _not_ignored(main, files):
-    """`files` (relative to `.fwx/`) minus those the main checkout's rules ignore, as for `.fwx/<file>` there. Once `.fwx/` is a worktree
-    its own `/.fwx/` line in .git/info/exclude hides every path, so the rules are asked in a scratch git dir holding that file without
-    the line, and the main checkout as work tree; `git add` inside `.fwx/` never sees them."""
+def _ignored(main, paths):
+    """The `paths` (relative to the main checkout) its rules ignore, as for an untracked file there. Once `.fwx/` is a worktree its own
+    `/.fwx/` line in .git/info/exclude hides every path, so the rules are asked in a scratch git dir holding that file without the
+    line, the main checkout's own `core.excludesFile` and the main checkout as work tree; `git add` inside `.fwx/` never sees them."""
     exclude = state._git(main, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").stdout.strip()
     try:
         with open(exclude, encoding="utf-8", errors="replace") as f:
             kept = [l for l in f.read().splitlines() if l.strip() != "/%s/" % state.PLAN_DIR]
     except OSError:
         kept = []
+    local = state._git(main, "config", "--local", "--type=path", "--get", "core.excludesFile").stdout.strip()
     with tempfile.TemporaryDirectory(prefix="fwx-ignore-") as scratch:
         if subprocess.run(["git", "init", "-q", scratch], capture_output=True).returncode:
             raise state.StateError("git init failed in a scratch folder: the ignore rules of %s could not be asked" % main)
         os.makedirs(os.path.join(scratch, ".git", "info"), exist_ok=True)
         with open(os.path.join(scratch, ".git", "info", "exclude"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(kept) + "\n")
-        r = subprocess.run(["git", "--git-dir", os.path.join(scratch, ".git"), "--work-tree", main, "check-ignore", "--no-index", "-z", "--stdin"],
-                           input="\0".join("%s/%s" % (state.PLAN_DIR, f) for f in files), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cfg = ["-c", "core.excludesFile=" + local] if local else []
+        r = subprocess.run(["git", "--git-dir", os.path.join(scratch, ".git"), "--work-tree", main] + cfg + ["check-ignore", "--no-index", "-z", "--stdin"],
+                           input="\0".join(paths), capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode not in (0, 1):
         raise state.StateError("git check-ignore failed: %s" % r.stderr.strip())
-    ignored = {p[len(state.PLAN_DIR) + 1:] for p in r.stdout.split("\0") if p}
-    return [f for f in files if f not in ignored]
+    return {p for p in r.stdout.split("\0") if p}
+
+
+def _publishable(main, repo, strip, files):
+    """Which of `files` (relative to `repo`, whose paths lie under `strip` in the main checkout) `fwx docs commit` stages, the same on
+    both paths: a document git already tracks in `repo` always (an ignore rule that arrived later must not strand its edits), an untracked
+    one only when the main checkout's rules do not ignore it, quietly."""
+    tracked = set(state._git(repo, "ls-files", "-z").stdout.split("\0"))
+    new = [f for f in files if f not in tracked]
+    ignored = _ignored(main, [state.PLAN_DIR + "/" + f if strip else f for f in new]) if new else set()
+    return [f for f in files if f in tracked or (state.PLAN_DIR + "/" + f if strip else f) not in ignored]
 
 
 def cmd_commit_docs(a):
@@ -265,8 +276,7 @@ def cmd_commit_docs(a):
                                    "(commit or stash that branch's work first), then run this again" % (here or "a detached HEAD", default, default, default))
     repo, strip = (root, state.PLAN_DIR + "/") if on_docs else (main, "")  # the checkout git runs in, and the prefix of its paths
     files = [f[len(strip):] for f in docs_files(main)]
-    if on_docs and files:
-        files = _not_ignored(main, files)  # the default-branch path gets this from `git add`, which skips an ignored file
+    files = _publishable(main, repo, strip, files)
     # a tracked document deleted on disk (a removed phase) is committed too, or it stays a dirty file the rebase refuses
     gone = state._git(repo, "ls-files", "--deleted", "-z", "--", *([] if on_docs else [state.PLAN_DIR])).stdout.split("\0")
     files = sorted(set(files) | {f for f in gone if f and not os.path.basename(f).startswith(".") and DOCS.match(f[len(state.PLAN_DIR) + 1:] if not on_docs else f)})
