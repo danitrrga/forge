@@ -902,6 +902,13 @@ s.eq("B sees A's phase after its own docs commit", [n for n, _ in rows], ["42-au
 s.eq("B's list names each author", [(a or "").split(" ")[0] for _, a in rows], [A, B])
 s.eq("B's docs commit landed on origin, after A's", (rev(bare, "master"), rev(cb)), (rev(cb), rev(bare, "master")))
 s.eq("origin holds both phases", origin_phases(bare), ["42-auth", "43-db"])
+# `phase remove` goes through the same gate: B cannot delete A's phase, which `docs commit` would then publish
+# (red on b7f3eaa: FAIL: B: remove A's phase: exit code: got 0, want 1)
+theirs = os.path.join(cb, ".fwx", "milestones", "v1", "phases", "42-auth")
+r = st(cb, "phase", "remove", theirs, session="s-b")
+clean("B: remove A's phase", r, 1)
+s.ok("B: remove A's phase: the line names --take", "--take" in r.stderr, r.stderr)
+s.ok("B: remove A's phase: the folder is kept", os.path.isdir(theirs))
 r = st(cb, "session", "--json", session="s-b2")
 s.eq("B's candidates are only B's", [os.path.basename(c) for c in js(r.stdout).get("candidates", [])], ["43-db"])
 
@@ -1020,6 +1027,9 @@ helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
 r = commit_docs(ca, "s-a")
 clean("a non-ASCII code path outside .fwx/", r, 1)
 s.ok("a non-ASCII code path outside .fwx/: the line names it as written", "src/ñ.txt" in r.stderr, r.stderr)
+# stderr is utf-8 whatever the console's code page (red on b7f3eaa with PYTHONIOENCODING=cp1252: the line carries byte 0xF1, read back as U+FFFD)
+r = helpers.fwx(ca, "docs", "commit", "-m", "docs", env=dict(NOSESSION, CLAUDE_CODE_SESSION_ID="s-a", PYTHONIOENCODING="cp1252"))
+s.ok("a non-ASCII code path outside .fwx/: utf-8 on stderr under a cp1252 console", "src/ñ.txt" in r.stderr, r.stderr)
 helpers.git(ca, "reset", "-q", "--hard", "origin/master")
 
 helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notas-ñ.md", "ñ\n")

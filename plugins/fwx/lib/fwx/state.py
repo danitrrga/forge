@@ -790,6 +790,7 @@ def cancel_phase(phase_dir):
     (their subproject stays). Refused, with nothing deleted, when the folder is not a phase of a `.fwx/` tree, is a link,
     or holds `premortem.md` or `plan.md`: the discuss closed, and the record is kept."""
     phase = _check_phase_dir(phase_dir, "cancel")
+    team_gate(None, "find", str(phase))  # a teammate's phase is not this person's to delete: the refusal names the author and `--take`
     for f in ("premortem.md", "plan.md"):
         if (phase / f).exists():
             raise StateError("%s holds %s: the discuss already closed, so the phase is kept, not cancelled" % (phase, f))
