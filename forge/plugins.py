@@ -2,11 +2,12 @@
 the project's own `plugins` field (never the shared file: a plugin brings permission rules, and a commit the team shares must not
 switch those on in a member's setup).
 
-The file says what switching the plugin on means: `skills` (kept on in a trimmed project that lists it), `permissions.allow` and
-`permissions.additionalDirectories` (`<PLUGIN>` is the plugin's folder, written `<ROOT>/plugins/<name>`) and `instructions` (one
-paragraph for the system document). It is written by whoever merges into the plugin's repository and its rules land in the settings
-of every project that lists it, so a file that reaches outside its own folder is refused whole, never trimmed: an allow rule must
-start with its one command word, then `<PLUGIN>/`, and be no path rule, a directory must be `<PLUGIN>` or lie under it, and no `..` anywhere."""
+The file says what switching the plugin on means: `skills` (kept on in a trimmed project that lists it), `scripts` (the files of the
+plugin it may run, each a relative path to a file inside the plugin's real folder) and `instructions` (one paragraph for the system
+document). forge writes the permission rules itself, one `python3` and one `python` rule per script, and adds the plugin's folder to
+additionalDirectories; the file cannot grant anything else, so a `permissions` key is refused. It is written by whoever merges into
+the plugin's repository and lands in the settings of every project that lists it, so a file that names a script it does not ship is
+refused whole, never trimmed."""
 import json
 import os
 import re
@@ -17,8 +18,8 @@ FILE = "forge-plugin.json"
 TOKEN = "<PLUGIN>"
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 SKILL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-# Tool(, then at most one command word with no wildcard, then <PLUGIN>/: nothing that can match another program comes before the token.
-_RULE = re.compile(r"^[A-Za-z]+\((?:[^\s*?\[\]{}<>()]+ )?" + re.escape(TOKEN) + "/")
+# What a script path may hold: no glob, no character of a rule's own syntax, no backslash.
+SCRIPT = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
 def name_error(name):
@@ -52,13 +53,15 @@ def installed():
     return sorted(n for n in names if NAME.match(n) and os.path.isfile(os.path.join(folder(n), FILE)))
 
 
-def _rule_ok(rule):
-    return (isinstance(rule, str) and _RULE.match(rule) is not None and not lib.PATH_RULE.match(rule) and lib.ROOT_TOKEN not in rule
-            and ".." not in rule)
-
-
-def _dir_ok(path):
-    return isinstance(path, str) and (path == TOKEN or path.startswith(TOKEN + "/")) and ".." not in path
+def _script_error(name, rel):
+    """None when `rel` is a relative path to a file inside the plugin's real folder, else why not."""
+    if not isinstance(rel, str) or not SCRIPT.match(rel) or rel.startswith("/") or ".." in rel.split("/"):
+        return "the script %r is not a relative path to a file of the plugin (no *, no .., no absolute path)" % (rel,)
+    home = os.path.realpath(folder(name))
+    real = os.path.realpath(os.path.join(home, rel))
+    if os.path.commonpath([home, real]) != home or not os.path.isfile(real):
+        return "the script %r is not a file inside the plugin's folder" % rel
+    return None
 
 
 def _strings(v):
@@ -67,7 +70,8 @@ def _strings(v):
 
 def load(name):
     """(the plugin's file as a dict with every key present, None), or (None, why): the folder or the file is missing, it is not JSON
-    or not an object, a field has the wrong type, or a rule or directory reaches outside the folder. `<PLUGIN>` is not yet replaced."""
+    or not an object, a field has the wrong type, it has a `permissions` key, or a script is not a file of the folder. `<PLUGIN>` is
+    not yet replaced."""
     why = name_error(name)
     if why:
         return None, why
@@ -85,22 +89,21 @@ def load(name):
         return None, "plugins/%s/%s is not valid JSON (%s)" % (name, FILE, e)
     if not isinstance(doc, dict):
         return None, "plugins/%s/%s is not a JSON object" % (name, FILE)
-    perms = doc.get("permissions", {})
-    allow, dirs = (perms.get("allow", []), perms.get("additionalDirectories", [])) if isinstance(perms, dict) else (None, None)
-    skills = doc.get("skills", [])
+    if "permissions" in doc:
+        return None, "plugins/%s/%s: a plugin grants permissions by listing its `scripts`, not with `permissions`" % (name, FILE)
+    skills, scripts = doc.get("skills", []), doc.get("scripts", [])
     if not _strings(skills) or not all(SKILL.match(s) for s in skills):
         return None, "plugins/%s/%s: skills is not a list of skill names" % (name, FILE)
-    if not _strings(allow) or not _strings(dirs):
-        return None, "plugins/%s/%s: permissions.allow and permissions.additionalDirectories are not lists of strings" % (name, FILE)
+    if not _strings(scripts):
+        return None, "plugins/%s/%s: scripts is not a list of strings" % (name, FILE)
     if not isinstance(doc.get("instructions", ""), str):
         return None, "plugins/%s/%s: instructions is not a string" % (name, FILE)
-    bad = next((r for r in allow if not _rule_ok(r)), None)
-    if bad is not None:
-        return None, "plugins/%s/%s: the rule %r is not a rule about <PLUGIN>/ (no path rules, no ..)" % (name, FILE, bad)
-    bad = next((d for d in dirs if not _dir_ok(d)), None)
-    if bad is not None:
-        return None, "plugins/%s/%s: the directory %r is not <PLUGIN> or under it" % (name, FILE, bad)
-    return {"skills": list(skills), "allow": list(allow), "additionalDirectories": list(dirs),
+    why = next(filter(None, (_script_error(name, r) for r in scripts)), None)
+    if why:
+        return None, "plugins/%s/%s: %s" % (name, FILE, why)
+    return {"skills": list(skills),
+            "allow": ["Bash(%s %s/%s:*)" % (py, TOKEN, r) for r in scripts for py in ("python3", "python")],
+            "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", "")}, None
 
 
