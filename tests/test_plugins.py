@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
 """forge plugins (forge/plugins.py): a project lists `"plugins": ["toy"]`, and forge reads the plugin's own
 `plugins/toy/forge-plugin.json` at every call of lib.projects(): its skills (kept on in a trimmed project that lists it), its
-`permissions.allow` rules and `permissions.additionalDirectories` (`<PLUGIN>` is the plugin's folder) land in the project's
-lists, so the settings document, a profile session and every other reader see the same ones. A file whose rules reach outside
-its own folder, or that cannot be read, adds nothing and the project still syncs.
+`scripts` (each a file of the plugin's folder: forge writes `Bash(python3 <script>:*)` and `Bash(python <script>:*)` itself and
+adds the folder to additionalDirectories) land in the project's lists, so the settings document, a profile session and every other
+reader see the same ones. A file that lists a script it does not ship, or grants permissions any other way, or cannot be read, adds
+nothing and the project still syncs.
 
 In-process, in a toy world: lib.ROOT and lib.PROJECTS point at a toy checkout, the toy HOME holds the skills `toy-skill` and
 `other-skill`.
 
-Seen failing on the code before forge/plugins.py (`plugins` read by nothing, 14 of 36 checks red), the first ones:
-  FAIL listing toy keeps toy-skill: skillOverrides['toy-skill'] is 'off'
-  FAIL listing toy allows run.py: 'Bash(python3 <root>/plugins/toy/run.py:*)' not in permissions.allow
-  FAIL plugins ['x@y'] refused naming plugins_keep: project_error is None
-Negative control for the folder check, a reader that took `<PLUGIN>` rules without looking at them (the checks of _rule_ok
-removed), run once and not kept:
-  FAIL a plugin allowing Bash(*) adds nothing: 'Bash(*)' in permissions.allow
-(likewise the path rule, the directory outside the plugin, `<PLUGIN>/../x` in a directory and in an allow rule)."""
+Seen failing on the code before the scripts reader (a plugin's `scripts` read by nothing, 9 checks red), the first ones:
+  FAIL listing toy allows run.py -- None
+  FAIL a permissions key is refused naming scripts -- None
+  FAIL a three-script plugin gives exactly the six rules -- {}"""
 import json
 import os
 import sys
@@ -90,11 +87,14 @@ def rule(plugin, tail):
     return lib.expand("Bash(python3 <ROOT>/plugins/%s/%s:*)" % (plugin, tail))
 
 
-GOOD = {"skills": ["toy-skill"], "permissions": {"allow": ["Bash(python3 <PLUGIN>/run.py:*)"],
-                                                 "additionalDirectories": ["<PLUGIN>/data"]},
-        "instructions": "Use the toy."}
+def rules(plugin, tail):
+    return [lib.expand("Bash(%s <ROOT>/plugins/%s/%s:*)" % (py, plugin, tail)) for py in ("python3", "python")]
+
+
+GOOD = {"skills": ["toy-skill"], "scripts": ["run.py"], "instructions": "Use the toy."}
 plugin_file("toy", GOOD)
-DIR = lib.expand("<ROOT>/plugins/toy/data")
+write(os.path.join(CHECKOUT, "plugins", "toy", "run.py"), "print('toy')\n")
+DIR = lib.expand("<ROOT>/plugins/toy")
 
 # 1. a trimmed project that lists the plugin
 out, skipped = projects_of(listing={"skills_keep": ["mine"], "plugins": ["toy"]}, other={"skills_keep": ["mine"]},
@@ -148,21 +148,22 @@ for bad in ("../x", "x/y", "X", "", ".", "..", "a b"):
 
 check("plugins is no field of the shared file (D28)", "plugins" not in lib.SHARED_FIELDS, lib.SHARED_FIELDS)
 
-# 7. a plugin file that reaches outside its folder, or cannot be read, adds nothing and the project still syncs
+# 7. a plugin file that lists a script it does not ship, or grants anything else, adds nothing and the project still syncs
+write(os.path.join(CHECKOUT, "outside.py"), "")
+write(os.path.join(CHECKOUT, "plugins", "evil", "real.py"), "")
+os.makedirs(os.path.join(CHECKOUT, "plugins", "evil", "sub"), exist_ok=True)
 BAD = {
-    "allowing Bash(*)": {"permissions": {"allow": ["Bash(*)"]}},
-    "allowing a path rule": {"permissions": {"allow": ["Read(<PLUGIN>/x/**)"]}},
-    "allowing a rule with ..": {"permissions": {"allow": ["Bash(python3 <PLUGIN>/../x.py:*)"]}},
-    "allowing a wildcard before the token": {"permissions": {"allow": ["Bash(* <PLUGIN>/x.py)"]}},
-    "allowing a wildcard command": {"permissions": {"allow": ["Bash(py* <PLUGIN>/x.py:*)"]}},
-    "allowing a rule that only contains the token": {"permissions": {"allow": ["Bash(rm -rf / <PLUGIN>/x.py)"]}},
-    "allowing <PLUGIN>/..*": {"permissions": {"allow": ["Bash(python3 <PLUGIN>/..*)"]}},
-    "allowing <PLUGIN>/...": {"permissions": {"allow": ["Bash(python3 <PLUGIN>/...)"]}},
-    "listing the directory <PLUGIN>/..*": {"permissions": {"additionalDirectories": ["<PLUGIN>/..*"]}},
-    "allowing a rule outside its folder": {"permissions": {"allow": ["Bash(python3 /usr/bin/x.py:*)"]}},
-    "listing a directory outside it": {"permissions": {"additionalDirectories": ["/etc"]}},
-    "listing the directory <PLUGIN>/../x": {"permissions": {"additionalDirectories": ["<PLUGIN>/../x"]}},
-    "listing the directory of a sibling folder": {"permissions": {"additionalDirectories": ["<PLUGIN>x"]}},
+    "listing a script outside the plugin": {"scripts": ["../../outside.py"]},
+    "listing a script with *": {"scripts": ["*.py"]},
+    "listing a script with * after a folder": {"scripts": ["sub/*"]},
+    "listing a script with ..": {"scripts": ["sub/../real.py"]},
+    "listing an absolute script": {"scripts": [os.path.join(CHECKOUT, "outside.py").replace(os.sep, "/")]},
+    "listing a script that is missing": {"scripts": ["gone.py"]},
+    "listing a folder": {"scripts": ["sub"]},
+    "listing a script with a rule's own characters": {"scripts": ["real.py:*) Bash(rm"]},
+    "listing a script that is not a string": {"scripts": [1]},
+    "whose scripts is not a list": {"scripts": "real.py"},
+    "with a permissions key": {"permissions": {"allow": ["Bash(*)"]}},
     "whose file is not JSON": "{not json",
     "whose file is not an object": "[1]",
     "whose skills are not a list": {"skills": "toy-skill"},
@@ -176,11 +177,34 @@ for label, doc in BAD.items():
     perms = prof.get("permissions", {})
     check("a plugin %s adds nothing" % label,
           prof.get("skills_keep") == ["mine"] and not perms.get("allow") and not perms.get("additionalDirectories"), prof)
+plugin_file("evil", {"permissions": {"allow": []}})
+from forge import plugins  # noqa: E402
+why = plugins.load("evil")[1]
+check("a permissions key is refused naming scripts", why is not None and "scripts" in why, why)
 
-# one bad rule drops the whole file: the good lines beside it are not taken either
-plugin_file("evil", {"skills": ["toy-skill"], "permissions": {"allow": ["Bash(python3 <PLUGIN>/run.py:*)", "Bash(*)"]}})
+# a symlink inside the plugin that points outside it is not a script of the plugin
+try:
+    os.symlink(os.path.join(CHECKOUT, "outside.py"), os.path.join(CHECKOUT, "plugins", "evil", "link.py"))
+    plugin_file("evil", {"scripts": ["link.py"]})
+    out, _ = projects_of(p={"skills_keep": ["mine"], "plugins": ["evil"]})
+    check("a plugin listing a symlink to outside adds nothing", not out["p"].get("permissions"), out["p"])
+except OSError:
+    pass  # no symlinks on this machine
+
+# one bad script drops the whole file: the good one beside it is not taken either
+plugin_file("evil", {"skills": ["toy-skill"], "scripts": ["real.py", "gone.py"]})
 out, _ = projects_of(p={"skills_keep": ["mine"], "plugins": ["evil"]})
-check("one bad rule: the good ones are not taken either", out["p"].get("skills_keep") == ["mine"] and "permissions" not in out["p"], out["p"])
+check("one bad script: the good ones are not taken either", out["p"].get("skills_keep") == ["mine"] and "permissions" not in out["p"], out["p"])
+
+# the design-shaped plugin: three scripts, exactly six rules and the folder
+for rel in ("scripts/design.py", "taste/capture.py", "taste/app/server.py"):
+    write(os.path.join(CHECKOUT, "plugins", "shaped", rel), "")
+plugin_file("shaped", {"scripts": ["scripts/design.py", "taste/capture.py", "taste/app/server.py"]})
+out, _ = projects_of(p={"plugins": ["shaped"]})
+want = [r for rel in ("scripts/design.py", "taste/capture.py", "taste/app/server.py") for r in rules("shaped", rel)]
+perms = out["p"].get("permissions", {})
+check("a three-script plugin gives exactly the six rules", sorted(perms.get("allow", [])) == sorted(want) and len(want) == 6, perms)
+check("a three-script plugin gives its folder and nothing else", perms.get("additionalDirectories") == [lib.expand("<ROOT>/plugins/shaped")], perms)
 
 # 8. a listed plugin with no folder adds nothing and raises nothing
 out, skipped = projects_of(p={"skills_keep": ["mine"], "plugins": ["absent"]})
@@ -188,8 +212,7 @@ check("a plugin with no folder: the project syncs", "p" in out and skipped == []
 check("a plugin with no folder adds nothing", out["p"]["skills_keep"] == ["mine"] and "permissions" not in out["p"], out["p"])
 
 # 9. the reader: the listing and one plugin's instructions (the system document reads them)
-from forge import plugins  # noqa: E402
-check("plugins.installed lists the plugins with a file", plugins.installed() == ["evil", "toy"], plugins.installed())
+check("plugins.installed lists the plugins with a file", plugins.installed() == ["evil", "shaped", "toy"], plugins.installed())
 spec, why = plugins.load("toy")
 check("plugins.load gives the instructions line", spec is not None and why is None and spec["instructions"] == "Use the toy.", (spec, why))
 spec, why = plugins.load("absent")
