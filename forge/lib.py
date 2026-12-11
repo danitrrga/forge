@@ -389,6 +389,9 @@ PROJECT_FIELDS = {
     "repos": dict,
     # true: the project is worked by a team, which fwx reads from project.team of .claude/fwx.json (written only when true).
     "team": bool,
+    # true: a team project keeps its fwx documents on their own branch (fwx-docs), which fwx reads from project.docs_branch of
+    # .claude/fwx.json (written only when true). It changes no tracked file: forge's ignore block is the same either way.
+    "docs_branch": bool,
 }
 # The list-of-strings keys a `repos` entry may carry besides `path`, the same fields the workspace itself has; one a repo leaves out is
 # not written, so fwx reads it as its default and never as the workspace's value.
@@ -398,7 +401,7 @@ REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
 # servers in their own project file). A `_` key is a note. The one thing a shared `framework: true` brings besides is what fwx's
 # own sync gives any framework project: LINEAR_API_KEY from the member's own secret and fwx's permission rules.
 SHARED_FIELDS = ("framework", "factory", "factory_ui_bugs", "checks", "checks_quick", "worktree_setup", "protected_paths",
-                 "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep", "team")
+                 "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep", "team", "docs_branch")
 # The names of the secrets that `linear_key` may point at: it is written into a `${NAME}` that settings.local.json resolves.
 SECRET_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The keys of the `app_run` object field: (key, type, required, may be empty). The type `float` stands for a positive finite number, int or
