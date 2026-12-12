@@ -671,6 +671,20 @@ d, r = converge({"verified-a.json": [row("T1-1", "CONFIRMED"), row("T1-2", "CONF
                                      row("T1-4", "CONTRADICTED", duplicate_of="T1-1")]})
 ids = [f.get("id") for f in load(d, "fix.json")] if os.path.exists(os.path.join(d, "fix.json")) else []
 s.ok("fix.json holds the rows that are not duplicates: %s" % ids, ids == ["T1-1", "T1-3"], str(ids))
+# a duplicate is skipped only when the row it points at is itself fixed (CONFIRMED or PLAUSIBLE, not a duplicate, in these files); else it stays a fix row.
+# Red at c49189c: FAIL: duplicate of an UNVERIFIED row stays in fix: [] (likewise CONTRADICTED, missing id, two rows duplicating each other)
+for label, rows, want in (("an UNVERIFIED row", [row("T1-1", "UNVERIFIED"), row("T1-2", "CONFIRMED", duplicate_of="T1-1")], ["T1-2"]),
+                          ("a CONTRADICTED row", [row("T1-1", "CONTRADICTED"), row("T1-2", "CONFIRMED", duplicate_of="T1-1")], ["T1-2"]),
+                          ("a missing id", [row("T1-2", "CONFIRMED", duplicate_of="T9-9")], ["T1-2"]),
+                          ("each other", [row("T1-1", "CONFIRMED", duplicate_of="T1-2"), row("T1-2", "CONFIRMED", duplicate_of="T1-1")], ["T1-1", "T1-2"]),
+                          ("a row in another verified file", [row("T1-2", "CONFIRMED", duplicate_of="T2-1")], None)):
+    files = {"verified-a.json": rows}
+    if want is None:
+        files["verified-b.json"] = [row("T2-1", "CONFIRMED")]
+        want = ["T2-1"]
+    d2, r2 = converge(files)
+    ids = sorted(f.get("id") for f in load(d2, "fix.json")) if os.path.exists(os.path.join(d2, "fix.json")) else []
+    s.ok("duplicate of %s: fix %s, want %s" % (label, ids, want), ids == want, out(r2))
 s.ok("a duplicate does not count in fix: %s" % r.stdout.strip(), '"fix": 2' in r.stdout, r.stdout)
 
 # r1-F1: every severity the verifier's agent file prescribes is one converge takes. Red before ui-verifier.md named low, medium, high:

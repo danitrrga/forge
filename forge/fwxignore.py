@@ -27,7 +27,7 @@ an uninstall or a project going back to `framework: false` removes it. The lines
 touched.
 
 Where the block sits is the project's to decide about everything but its end. Lines the project added after the block
-are left alone while git still answers as wanted for four sample paths (.fwx/x/y.md and .fwx/audit.tsv not
+are left alone while git still answers as wanted for the sample paths (.fwx/x/y.md and .fwx/audit.tsv not
 ignored, .claude/<plugin>.json and .claude/worktrees/x ignored, by `git check-ignore -v --no-index`); when a later
 line breaks one, the block is moved to the end and the line says so. A project whose rules the block cannot beat (a
 later `.fwx/`) is a `!` line naming the path and the rule, never a silent success.

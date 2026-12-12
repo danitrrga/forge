@@ -8,7 +8,7 @@ NOT RUN (printed `NOT RUN, NOT ARMED: ...`, never 0); 2 a usage error or an url 
 with the app brought down. `stop` closes every session with a daemon file in the run's socket folder, ends a daemon pid that outlives `close`
 (only one older than its pid file), removes the socket folder, profiles/ and login.json, runs `down`, writes down.json; exit 1 when a session
 is left or the app still answers. `converge` turns the CONFIRMED and PLAUSIBLE rows of every verified-*.json into fix.json (the findings
-`fwx wave run --fix` takes) and the CONTRADICTED rows, whole, into contradicted.json; UNVERIFIED rows are dropped; exit 1, nothing written, for
+`fwx wave run --fix` takes, a row with `duplicate_of` left out when the row it names is itself one of them and not a duplicate) and the CONTRADICTED rows, whole, into contradicted.json; UNVERIFIED rows are dropped; exit 1, nothing written, for
 a kept row with no file, an unknown verdict or a repeated id. `browser` is the walkers' one way to the driver: it pins session (`<run>-SESSION`),
 socket folder (a short folder of the temp dir, so a Unix socket path stays under 108 bytes, apart from ~/.agent-browser, which Orca uses),
 profile and cwd, opens a session on its first call, lets through what the allow-list below names and chooses the path of every capture; exit 2
@@ -518,8 +518,6 @@ def _converge(argv):
                 raise Failed("%s: row %s has the verdict %r, not one of %s" % (name, rid, verdict, ", ".join(VERDICTS)))
             if verdict == "UNVERIFIED":
                 dropped += 1
-            elif r.get("duplicate_of") and verdict != "CONTRADICTED":
-                pass  # keeps its own row in the verifier's file; the row it duplicates is the one fixed
             elif verdict == "CONTRADICTED":
                 contradicted.append(r)
             else:
@@ -527,8 +525,12 @@ def _converge(argv):
                     raise Failed("%s: row %s names no file" % (name, rid))
                 claim = "%s\nExpected: %s\nSteps:\n%s" % (_text(r.get("claim")), _text(r.get("expected")), _text(r.get("steps")))
                 line = r.get("line")
-                fix.append({"id": rid, "file": r["file"], "line": line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else 0,
-                            "claim": claim, "evidence": _text(r.get("evidence")), "severity": r.get("severity")})
+                fix.append((r.get("duplicate_of"), {"id": rid, "file": r["file"], "line": line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else 0,
+                            "claim": claim, "evidence": _text(r.get("evidence")), "severity": r.get("severity")}))
+    # a duplicate keeps its own row in the verifier's file and is not fixed twice, but only when the row it points at is fixed: a
+    # CONFIRMED or PLAUSIBLE row that is not itself a duplicate; otherwise (UNVERIFIED, CONTRADICTED, unknown id, a pair pointing at each other) it stays
+    originals = {f["id"] for dup, f in fix if not dup}
+    fix = [f for dup, f in fix if not dup or dup not in originals]
     from fwx.execute import brief
     problems = brief.finding_problems(fix)
     if problems:
