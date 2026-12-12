@@ -300,7 +300,7 @@ def _start(argv):
     if os.environ.get("FWX_FACTORY_CONTAINER") == "1":
         raise NotRun("the factory container has no browser for the app: the walk runs in a session on a machine with the app's ports")
     repo = os.path.realpath(o.get("--repo") or ".")
-    cfg, app, limit = _app(".")
+    cfg, app, limit = _app(repo)
     binary, version = _driver()
     url = app["url"]
     parts = urlsplit(url)
@@ -405,7 +405,7 @@ def _vet(run, session, args):
         raise Usage("get cdp-url is refused: it hands out the debugging endpoint of the run's browser")
     if verb in SUBVERBS and (sub or [""])[0] not in SUBVERBS[verb]:
         raise Usage("%s %s is refused: only %s of it is walked" % (verb, (sub or [""])[0], ", ".join(SUBVERBS[verb])))
-    if verb == "wait" and "--download" in rest:
+    if verb == "wait" and any(a.split("=", 1)[0] == "--download" for a in rest):
         raise Usage("wait --download is refused: its path would be the caller's")
     plain = [a for a, before in zip(rest, [""] + rest) if not a.startswith("-") and before not in VALUE_FLAGS]  # every other argument is an url
     urls = {"open": rest[:1] or [""], "pushstate": rest[:1] or [""], "tab": rest[1:2] if sub == ["new"] else [], "vitals": plain, "a11y": plain}
@@ -518,6 +518,8 @@ def _converge(argv):
                 raise Failed("%s: row %s has the verdict %r, not one of %s" % (name, rid, verdict, ", ".join(VERDICTS)))
             if verdict == "UNVERIFIED":
                 dropped += 1
+            elif r.get("duplicate_of") and verdict != "CONTRADICTED":
+                pass  # keeps its own row in the verifier's file; the row it duplicates is the one fixed
             elif verdict == "CONTRADICTED":
                 contradicted.append(r)
             else:

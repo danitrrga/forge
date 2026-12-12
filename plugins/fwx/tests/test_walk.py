@@ -237,8 +237,8 @@ with World(path=mise_dir + os.pathsep + path_dir + os.pathsep + helpers.git_tool
 
 # ---- start: the order of the probe, the isolation, the repo ------------------------------------------------------------------
 
-wt = helpers.add_worktree(helpers.toy_repo(), "work")  # another checkout than the one the command runs in
 with World(env={"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "AGENT_BROWSER_PROFILE": "evil"}) as w:
+    wt = helpers.add_worktree(w.repo, "work")  # another checkout of the project than the one the command runs in: it carries the project's .claude/fwx.json
     r = w.start("--repo", wt)
     s.eq("a start of the toy app: exit %d, want 0" % r.returncode, r.returncode, 0)
     run = w.json("run.json") or {}
@@ -288,6 +288,16 @@ with World(env={"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "A
     s.eq("the default agent-browser folder gets nothing", os.listdir(w.default_dir), [])
     s.ok("login.json holds the cookies `up` wrote", os.path.exists(login))
     w.stop()
+
+# heal 08 lane C: start reads app_run from the repo --repo names, as stop does, not from the current directory. Red at 5c74626: FAIL: start --repo
+# of a repository with app_run, run from one without: exit 3 (the project has no app_run ...)
+with World() as w2, World(with_app_run=False) as w:
+    r = w.start("--repo", w2.repo)
+    s.eq("start --repo reads that repo's app_run: exit %d, want 0: %s" % (r.returncode, out(r)[-300:]), r.returncode, 0)
+    cwd_up = up_cwd(w)
+    s.ok("up ran in the --repo checkout", cwd_up is not None and same(cwd_up, w2.repo), "got %r, want %r" % (cwd_up, w2.repo))
+    w.stop()
+    quit_app(w2.url)
 
 with World() as w:
     r = w.start()
@@ -456,8 +466,8 @@ with World() as w:
 
 # ---- the recheck contract ----------------------------------------------------------------------------------------------------
 
-wt2 = helpers.add_worktree(helpers.toy_repo(), "fixed")
 with World() as w:
+    wt2 = helpers.add_worktree(w.repo, "fixed")
     s.eq("first start", w.start().returncode, 0)
     for rel in ("fix.json", "contradicted.json", "shots/w1-1.png", "downloads/x.txt", "verified-t1.json", "rechecked-t1.json", "findings-w1.md",
                 "sessions/w1.json", "profiles/w1/Default", "notes.txt"):
@@ -569,6 +579,10 @@ with World() as w:
     refused("upload from outside the run", "upload", "@e5", helpers.write(helpers.mkdtemp("fwx-walk-elsewhere-"), "n.txt", "x"))
     refused("upload next to the run through ..", "upload", "@e5", os.path.join(w.run_dir, "..", "n.txt"))
     refused("download to a path", "download", "@e6", "/x/y")
+    # heal 08 lane C: `wait --download` is refused by its name, with or without `=path`. Red at 5c74626: FAIL: wait --download=/x ran: exit 0, 1 new calls
+    refused("wait --download", "wait", "--download")
+    refused("wait --download=/x", "wait", "--download=/x")
+    refused("wait --download /x", "wait", "--download", "/x")
 
     # captures: the wrapper chooses the path, under <run>/shots, numbered per session
     shots = os.path.join(w.run_dir, "shots")
@@ -650,6 +664,14 @@ d, r = converge({"verified-a.json": [row("T1-7", "CONFIRMED")], "verified-b.json
 s.ok("a repeated id: exit %d" % r.returncode, r.returncode == 1 and "T1-7" in out(r) and "verified-" in out(r), out(r))
 d, r = converge({})
 s.ok("no verified file: exit %d, want 1" % r.returncode, r.returncode == 1, out(r))
+
+# heal 08 lane C: a row with `duplicate_of` keeps its own row in the verifier's file and is not fixed twice. Red at 5c74626:
+#   FAIL: fix.json holds the rows that are not duplicates: ['T1-1', 'T1-2', 'T1-3']
+d, r = converge({"verified-a.json": [row("T1-1", "CONFIRMED"), row("T1-2", "CONFIRMED", duplicate_of="T1-1"), row("T1-3", "PLAUSIBLE", duplicate_of=None),
+                                     row("T1-4", "CONTRADICTED", duplicate_of="T1-1")]})
+ids = [f.get("id") for f in load(d, "fix.json")] if os.path.exists(os.path.join(d, "fix.json")) else []
+s.ok("fix.json holds the rows that are not duplicates: %s" % ids, ids == ["T1-1", "T1-3"], str(ids))
+s.ok("a duplicate does not count in fix: %s" % r.stdout.strip(), '"fix": 2' in r.stdout, r.stdout)
 
 # r1-F1: every severity the verifier's agent file prescribes is one converge takes. Red before ui-verifier.md named low, medium, high:
 #   FAIL: converge takes the verifier's severity 'major': exit 1 (fwx walk: fix.json would not pass finding_problems: finding 1: severity 'major' is not one of low, medium, high)

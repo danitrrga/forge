@@ -88,9 +88,10 @@ Wrong = collections.namedtuple("Wrong", "path want rule")  # a sample git answer
 # `docs`: <project>/.fwx/.git is a file, so `.fwx/` is a linked worktree of a documents' branch (`fwx docs branch`).
 Layout = collections.namedtuple("Layout", "at chain exclude below glob gpath docs")
 
-# The four sample paths and whether git must ignore each: a document of the framework in a nested folder, a tsv
-# file, the generated file, something inside a worktree.
-SAMPLES = ((".fwx/x/y.md", False), (".fwx/audit.tsv", False), (".claude/%s.json", True), (".claude/worktrees/x", True))
+# The sample paths and whether git must ignore each: a document of the framework in a nested folder, a tsv
+# file, the generated file, something inside a worktree, a file of a UI walk's run folder.
+SAMPLES = ((".fwx/x/y.md", False), (".fwx/audit.tsv", False), (".claude/%s.json", True), (".claude/worktrees/x", True),
+           (".fwx/x/ui-walk/1-1/findings.md", True))
 BELOW = (".fwx/.gitignore", ".claude/.gitignore", ".claude/worktrees/.gitignore")  # the project's .gitignore files the samples walk through
 _RULE = re.compile(r"^(.*?):(\d+):(.*)$", re.S)
 
