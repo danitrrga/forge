@@ -11,6 +11,11 @@ Table entry without a skill, seen red before the heal skill existed:
 Wayfinder, model-invocable, seen red with the table row and no skill folder:
   FAIL: wayfinder: in the invocation table, has a skill folder: no skills/wayfinder/SKILL.md
 (and with the skill added and no row: `wayfinder: not in the invocation table`; with upstream's flag kept: `wayfinder: owner-only, the table says model-invocable`)
+The owner's commands, model-invocable on his words, seen red before the flags came off and the descriptions changed:
+  FAIL: discuss: owner-only, the table says model-invocable
+  (and catch-up, execute, heal, premortem)
+  FAIL: premortem: started on the owner's words: description does not say 'when the owner says'
+  (and catch-up, discuss, execute, heal)
 Negative controls, in this file: a 201-character description in a fixture fails, a 200-character one passes, an empty
 skills folder fails with `0 skills read`, a missing description fails.
 """
@@ -24,17 +29,24 @@ import helpers  # noqa: E402
 
 MAX = 200
 
-# skill -> True when only the owner starts it (`disable-model-invocation: true`); a new skill folder must be added here
+# skill -> True when only a typed command starts it (`disable-model-invocation: true`); a new skill folder must be added here
 OWNER_ONLY = {
-    "catch-up": True,
-    "discuss": True,
-    "execute": True,
-    "heal": True,
+    "catch-up": False,
+    "discuss": False,
+    "execute": False,
+    "heal": False,
     "factory-issue": True,
-    "premortem": True,
+    "premortem": False,
     "gather-context": False,
     "wayfinder": False,
 }
+# the owner's commands: the model starts one when his own message asks for it in words, as well as when he types it, never
+# on its own judgement (premortem is his sign-off, execute starts the code), so each description says so
+ON_HIS_WORDS = ("catch-up", "discuss", "execute", "heal", "premortem")
+
+
+def on_his_words(desc):
+    return "when the owner says" in (desc or "")
 
 
 def owner_only(text):
@@ -205,6 +217,12 @@ s.ok("negative control: a heal rule that only says do not attach is caught",
 s.ok("wayfinder: from a heal gives the session back", heal_gives_session_back(skill("wayfinder")),
      "no 'from a heal ... session attach --root' line in skills/wayfinder/SKILL.md")
 
+
+s.ok("negative control: the typed-only premortem description is caught",
+     not on_his_words("Closes the discussion and runs the checks before any code. Use only when the owner types /fwx:premortem."))
+for name in ON_HIS_WORDS:
+    s.ok("%s: started on the owner's words" % name, on_his_words(description(skill(name))),
+         "description does not say 'when the owner says'")
 
 # the real skills
 probs, n = check(os.path.join(helpers.ROOT, "skills"))
