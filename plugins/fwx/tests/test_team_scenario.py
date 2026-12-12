@@ -189,6 +189,9 @@ def flow(docs):
     exits("B: find A's phase by number", run(cb, "s-b", "phase", "find", "v1", "--phase", "42"), 1, (A,))
     exits("B: find A's phase by path", run(cb, "s-b", "phase", "find", a42_in_b), 1, (A,))
     exits("B: attach A's phase by path", run(cb, "s-b", "session", "attach", a42_in_b), 1, (A,))
+    # Seen failing before the fix: "B: subphase new in A's phase: exit code: got 0, want 1" (it printed .../42.1-sneak).
+    exits("B: subphase new in A's phase", run(cb, "s-b", "subphase", "new", a42_in_b, "sneak"), 1, (A,))
+    s.eq("B: no subphase made in 42", [n for n in os.listdir(a42_in_b) if n.startswith("42.")], [])
     bound = os.path.join(cb, ".git", "fwx", "sessions", "s-b.json")
     with open(bound) as f:
         s.eq("B: the refusals left its session on 43", json.load(f).get("phase_dir"), PHASES + "/43-db")
