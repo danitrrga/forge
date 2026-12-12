@@ -3,7 +3,7 @@ it carries its own copy of the few calls forge's forge/sysutil.py also has.
 
 - lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows); try_lock, wait_lock
   and unlock do the same on a file the caller keeps open (a lock held for the life of the process).
-- append_lf: one append of UTF-8 bytes in a single write, LF on every system (a text-mode append writes CRLF on Windows).
+- open_append: a binary descriptor whose every write lands whole at the end of the file, LF on every system (a text-mode append writes CRLF on Windows).
 - pid_alive: whether a live process has a pid, without signalling it (os.kill(pid, 0) on Windows terminates the process).
 - spawn_group / kill_group: a process started in a group of its own (a new session on POSIX, a job object on Windows), and the
   kill of everything in it, a grandchild whose parent already ended included, through the handle the caller holds.
@@ -110,15 +110,6 @@ def open_append(path):
         err = ctypes.get_last_error()
         raise OSError(errno.ENOENT if err in (2, 3) else errno.EACCES, ctypes.FormatError(err).strip(), path, err)
     return msvcrt.open_osfhandle(h, os.O_APPEND)
-
-
-def append_lf(path, text):
-    """`text` appended to `path` (made when missing) as UTF-8 bytes, in one write."""
-    fd = open_append(path)
-    try:
-        os.write(fd, text.encode("utf-8"))
-    finally:
-        os.close(fd)
 
 
 def pid_alive(pid):

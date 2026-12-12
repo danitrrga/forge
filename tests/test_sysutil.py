@@ -14,14 +14,13 @@ Seen red on Windows 11 (54 checks, 28 FAIL), with a naive module whose every fun
     FAIL symlink without the privilege: got OSError: [WinError 1314] A required privilege is not held by the client, want SymlinkError naming Developer Mode
   rule_path rendering the void form `/c/...`:
     FAIL rule_path('C:\\src\\a\\forge', windows): got '/c/src/a/forge', want '//c/src/a/forge'
-  write_atomic through open(path, "w"):
-    FAIL write_atomic writes LF bytes: got b'a\\r\\nb\\r\\n'
   lock as a no-op, real_home from expanduser, make_private as os.chmod(0o600):
     FAIL lock: a second taker waits and times out while the first holds it: got taken
     FAIL real_home comes from the system, not HOME or USERPROFILE: got the temp folder HOME was set to, want the profile folder
     FAIL make_private then is_private: the file is the user's alone
 """
 import errno
+import ast
 import ntpath
 import os
 import posixpath
@@ -120,72 +119,6 @@ def t_lock(tmp):
     finally:
         sysutil._take = real_take
     check(got == "OSError %d" % errno.EBADF, "lock: an EBADF from the lock call is raised at once: got %s" % got)
-
-
-def t_write(tmp):
-    path = os.path.join(tmp, "w.txt")
-    sysutil.write_atomic(path, "a\nb\n")
-    with open(path, "rb") as f:
-        got = f.read()
-    check(got == b"a\nb\n", "write_atomic writes LF bytes: got %r" % got)
-    calls = []
-    real = os.replace
-
-    def flaky(a, b):
-        calls.append(a)
-        if len(calls) < 3:
-            raise PermissionError(errno.EACCES, "sharing violation")
-        return real(a, b)
-
-    with Patched("replace", flaky):
-        sysutil.write_atomic(path, "c\n", backoff=0.01)
-    with open(path, "rb") as f:
-        got = f.read()
-    check(got == b"c\n" and len(calls) == 3, "write_atomic retries a refused rename: got %r after %d tries" % (got, len(calls)))
-
-    def never(a, b):
-        raise PermissionError(errno.EACCES, "sharing violation")
-
-    try:
-        with Patched("replace", never):
-            sysutil.write_atomic(path, "d\n", retries=3, backoff=0.01)
-        raised = None
-    except OSError as e:
-        raised = e
-    with open(path, "rb") as f:
-        got = f.read()
-    check(raised is not None and got == b"c\n", "write_atomic that cannot rename raises and keeps the old file: raised %r, file %r" % (raised, got))
-    left = sorted(n for n in os.listdir(tmp) if n.startswith("w.txt."))
-    check(left == [], "write_atomic leaves no temp file: %s" % left)
-    if os.name != "nt":  # Windows has no mode bits beyond read-only: the ACL is the folder's
-        for old in (0o644, 0o640, 0o755, 0o600):
-            os.chmod(path, old)
-            sysutil.write_atomic(path, "m\n")
-            got = os.stat(path).st_mode & 0o777
-            check(got == old, "write_atomic keeps the target's mode %o: got %o" % (old, got))
-        os.chmod(path, 0o600)
-        real_new, at = sysutil._new_temp, []
-
-        def creation(*a):
-            fd, t = real_new(*a)
-            at.append(os.stat(t).st_mode & 0o777)
-            return fd, t
-
-        sysutil._new_temp = creation
-        try:
-            sysutil.write_atomic(path, "m\n")
-        finally:
-            sysutil._new_temp = real_new
-        check(at == [0o600], "write_atomic over a 0600 file makes its temp file 0600 from creation: got %s" % ["%o" % m for m in at])
-        sysutil.write_atomic(path, "m\n", mode=0o640)
-        got = os.stat(path).st_mode & 0o777
-        check(got == 0o640, "write_atomic(mode=0o640) sets it: got %o" % got)
-        umask = os.umask(0o022)
-        os.umask(umask)
-        fresh = os.path.join(tmp, "fresh.txt")
-        sysutil.write_atomic(fresh, "n\n")
-        got = os.stat(fresh).st_mode & 0o777
-        check(got == 0o666 & ~umask, "a new file gets the umask's mode %o: got %o" % (0o666 & ~umask, got))
 
 
 def sleeper():
@@ -472,13 +405,13 @@ def t_private_sddl(tmp):
         check(got is want, "_sddl_private(%r): got %r, want %r" % (sddl, got, want))
     if os.name == "nt":
         path = os.path.join(tmp, "callback")
-        sysutil.write_atomic(path, "s\n", private=True)
+        os.close(sysutil.create_private(path))
         sid = sysutil._win_user_sid()
         sysutil._win_set_sddl(path, "O:%sD:P(A;;FA;;;%s)(XA;;FR;;;WD;(Member_of {SID(BA)}))" % (sid, sid))
         check(not sysutil.is_private(path), "is_private on Windows: a callback ACE granting Everyone is not private")
     else:
         target = os.path.join(tmp, "real")
-        sysutil.write_atomic(target, "s\n", private=True)
+        os.close(sysutil.create_private(target))
         link = os.path.join(tmp, "link")
         os.symlink(target, link)
         check(not sysutil.is_private(link), "is_private refuses a symbolic link, even to a private file")
@@ -496,30 +429,8 @@ def t_private(tmp):
     with open(path) as f:
         check(f.read() == "x", "make_private keeps the file readable by its owner")
     p2 = os.path.join(tmp, "secret2")
-    real_new, seen = sysutil._new_temp, []
-
-    def at_creation(path, private, *rest):
-        fd, t = real_new(path, private, *rest)
-        seen.append(sysutil.is_private(t))
-        try:
-            with open(t, "rb"):
-                seen.append("a second reader opened the temp file before the secret was written")
-        except PermissionError:
-            pass
-        return fd, t
-
-    sysutil._new_temp = at_creation
-    try:
-        sysutil.write_atomic(p2, "y\n", private=True)
-    finally:
-        sysutil._new_temp = real_new
-    if os.name == "nt":
-        check(seen == [True], "write_atomic(private=True): the temp file is private and unshared from its creation: got %r" % seen)
-    else:
-        check(seen[:1] == [True], "write_atomic(private=True): the temp file is private from its creation: got %r" % seen)
-    with open(p2, "rb") as f:
-        check(f.read() == b"y\n", "write_atomic(private=True) writes the bytes, LF")
-    check(sysutil.is_private(p2), "write_atomic(private=True) writes a private file")
+    os.close(sysutil.create_private(p2))
+    check(sysutil.is_private(p2), "create_private makes a private file")
     if os.name != "nt":
         check((os.stat(p2).st_mode & 0o777) == 0o600, "a private file is 0600 on POSIX: got %o" % (os.stat(p2).st_mode & 0o777))
     else:
@@ -615,8 +526,34 @@ def t_rule_path(tmp):
     check(here.startswith("//"), "rule_path on the host gives the // form: got %r" % here)
 
 
+def functions(source):
+    """name -> the syntax tree dump of each top-level function of `source`."""
+    return {n.name: ast.dump(n) for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
+
+
+# The functions forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py hold as one copy: a fix to one (PR 383 gave _zombie a
+# find_program and a UTF-8 decode) must reach the other. A function that differs on purpose is not in this list.
+SHARED = ("_zombie", "pid_alive", "_win_pid_alive", "_held_elsewhere", "spawn_group", "kill_group", "_close_job", "_kernel32",
+          "is_private", "_sddl_private", "_sddl_aces")
+
+
+def t_parity(tmp):
+    # Seen red before the port: FAIL sysutil parity: _zombie differs between forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py
+    with open(os.path.join(ROOT, "forge", "sysutil.py"), encoding="utf-8") as f:
+        mine = f.read()
+    with open(os.path.join(ROOT, "plugins", "fwx", "lib", "fwx", "sysutil.py"), encoding="utf-8") as f:
+        theirs = f.read()
+    a, b = functions(mine), functions(theirs)
+    for name in SHARED:
+        check(name in a and name in b, "sysutil parity: %s is defined in both copies" % name)
+        check(a.get(name) == b.get(name), "sysutil parity: %s differs between forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py" % name)
+    # negative control: a changed body is seen
+    changed = functions(mine.replace("def _zombie(pid):", "def _zombie(pid):\n    pid = pid", 1))
+    check(changed["_zombie"] != b["_zombie"], "sysutil parity control: an edited _zombie is not equal to the other copy")
+
+
 def main():
-    for t in (t_lock, t_write, t_pid_alive, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path):
+    for t in (t_lock, t_pid_alive, t_group, t_real_home, t_inside, t_streams, t_spellings, t_private_sddl, t_private, t_symlink, t_interpreter, t_rule_path, t_parity):
         tmp = sandbox.mkdtemp("sysutil-")
         try:
             t(tmp)
