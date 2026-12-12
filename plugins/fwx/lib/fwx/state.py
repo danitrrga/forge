@@ -775,6 +775,7 @@ def new_subphase(phase_dir, slug):
     `audit.tsv`; returns it. Only a phase folder `NN-slug` takes subphases (not a converted `NN.M-slug`)."""
     _check_slug(slug)
     phase = _check_phase_dir(phase_dir, "new subphase")
+    team_gate(None, "find", str(phase))  # a teammate's phase takes no part from this person: the refusal names the author and `--take`
     nn = re.match(r"\d+", phase.name)
     if not re.match(r"\d+-", phase.name):
         raise StateError("%s is a converted NN.M phase: it takes no subphases" % phase)
