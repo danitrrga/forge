@@ -1,7 +1,7 @@
 <!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/pause-safely.md @36885ea (nothing irreversible before the cut, all on disk, the first action on resuming), in words of its own -->
 # The stop
 
-The first version; the owner will polish what it shows. It is a hard stop: it ends your turn, every time, whatever the critiques said. Nothing irreversible has happened: you write no stage and make no worktree or branch here, and the code starts only when the owner types `/fwx:execute` (this window or a fresh one: the same command picks the plan up from disk). With `--unattended` in the arguments there is no stop: end with the last `fwx plan status` line printed (the factory path, paused in v2).
+The first version; the owner will polish what it shows. It is a hard stop: it ends your turn, every time, whatever the critiques said. Nothing irreversible has happened: you write no stage and make no worktree or branch here, and the code starts only when the owner asks for it in his own message, `/fwx:execute` typed or said (this window or a fresh one: the same command picks the plan up from disk). With `--unattended` in the arguments there is no stop: end with the last `fwx plan status` line printed (the factory path, paused in v2).
 
 ## 1. Before the execution
 

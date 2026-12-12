@@ -1,8 +1,7 @@
 ---
 name: heal
-description: Open a heal, a maintenance and optimization session (fixes, deletions, refactors, tests, docs; never a new feature). Owner-only.
+description: Open a heal, a maintenance and optimization session (fixes, deletions, refactors, tests, docs; never a new feature). Use only when the owner says 'heal' or 'open a heal', or types /fwx:heal.
 argument-hint: "[what is broken, or a name]"
-disable-model-invocation: true
 ---
 <!-- referent: plugins/fwx/skills/discuss/SKILL.md (step 1: `fwx discuss --json`, exit 1 means the framework is off), in words of its own -->
 
