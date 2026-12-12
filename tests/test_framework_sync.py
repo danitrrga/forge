@@ -569,6 +569,30 @@ w11.put(project_file(pp11, name="withkey"))
 code, out = w11.run()
 check("control: with the secret there is no NOT RUN line", "LINEAR_API_KEY" not in out, out)
 
+# linear_key: the name of the secret that fills env.LINEAR_API_KEY, so one project reaches another Linear workspace.
+# Seen failing on 0927607 (the field was ignored): "linear_key: env.LINEAR_API_KEY is the team secret -- {'LINEAR_API_KEY': <the default's value>}"
+TEAM_SECRET = "fake-team-key-7c2a-NOT-REAL"
+w13 = World(secrets={"LINEAR_API_KEY": SECRET, "LINEAR_API_KEY_TEAM": TEAM_SECRET})
+pp13 = project()
+w13.put(project_file(pp13, name="teamkey", linear_key="LINEAR_API_KEY_TEAM"))
+code, out = w13.run()
+check("linear_key: env.LINEAR_API_KEY is the team secret", sl_keys(pp13)[2].get("LINEAR_API_KEY") == TEAM_SECRET, sl_keys(pp13)[2])
+check("linear_key: no NOT RUN line when the secret is there", "linear key ->" not in out and TEAM_SECRET not in out, out)
+pp13b = project()
+w13.put(project_file(pp13b, name="plainkey"))
+code, out = w13.run()
+check("linear_key: a project without the field keeps LINEAR_API_KEY", sl_keys(pp13b)[2].get("LINEAR_API_KEY") == SECRET, sl_keys(pp13b)[2])
+w14 = World(secrets={"LINEAR_API_KEY": SECRET})
+pp14 = project()
+w14.put(project_file(pp14, name="teamgone", linear_key="LINEAR_API_KEY_TEAM"))
+code, out = w14.run()
+lines = [l for l in out.splitlines() if "linear key ->" in l and "NOT RUN, NOT ARMED" in l]
+check("linear_key: a missing team secret names LINEAR_API_KEY_TEAM, and the default is not used instead",
+      len(lines) == 1 and "LINEAR_API_KEY_TEAM" in lines[0] and "LINEAR_API_KEY" not in sl_keys(pp14)[2], (lines, sl_keys(pp14)[2]))
+for bad in ("", " ", 5):
+    why = lib.project_error(project_file(pp14, linear_key=bad))
+    check("linear_key %r is refused by project_error" % (bad,), bool(why) and "linear_key" in why, why)
+
 pp12 = project(gitignore="node_modules/\n", commit_ignore=True)
 w12 = World()
 w12.put(project_file(pp12, name="repoowned", writes_tracked_files=False))
@@ -1002,6 +1026,58 @@ we.run()
 pe = (load(fwfile(ppe)) or {}).get("project", {})
 check("fields: with an empty worktree_setup, project.worktree_setup is not written either -- %s" % pe.get("worktree_setup", "missing from fwx.json"),
       bool(pe) and "worktree_setup" not in pe, pe)
+
+# team reaches project.team of the file, from the project's own file or from its shared file, and is written only when true (rule 2: a
+# project without it leaves the file as it was).
+# Red before the fix: FAIL: team: fwx.json project.team: got no key, want true
+# Against a writer that always writes the key: FAIL: a project without team: fwx.json changed (team: false added)
+ppt = project()
+wt = World()
+wt.put(project_file(ppt, name="teamown", team=True))
+wt.run()
+pt = (load(fwfile(ppt)) or {}).get("project", {})
+check("team: own file reaches fwx.json project.team -- %s" % pt.get("team", "no key"), pt.get("team") is True, pt)
+pps = project()
+with open(os.path.join(pps, "team.json"), "w") as f:
+    json.dump({"framework": True, "team": True}, f)
+wsh = World()
+wsh.put(project_file(pps, name="teamshared", shared="team.json", framework="DROP"))
+wsh.run()
+ps = (load(fwfile(pps)) or {}).get("project", {})
+check("team: shared file reaches fwx.json project.team -- %s" % ps.get("team", "no key"), ps.get("team") is True, ps)
+check("team: a project without team has no team key, its file as before -- %s" % pd.get("team", "no key"), "team" not in pd, pd)
+ppf = project()
+wf = World()
+wf.put(project_file(ppf, name="teamfalse", team=False))
+wf.run()
+pf = (load(fwfile(ppf)) or {}).get("project", {})
+check("team: team false writes no key either -- %s" % pf.get("team", "no key"), bool(pf) and "team" not in pf, pf)
+
+# docs_branch reaches project.docs_branch of the file, from the project's own file or from its shared file, and is written only when true
+# (rule 2: a project without it leaves the file as it was).
+# Red before the fix: FAIL: docs_branch written: project.docs_branch: got 'missing', want True
+# Against a writer that always writes the key: FAIL: a project without docs_branch: fwx.json changed (docs_branch: false added)
+ppd = project()
+wd = World()
+wd.put(project_file(ppd, name="docsown", team=True, docs_branch=True))
+wd.run()
+pdb = (load(fwfile(ppd)) or {}).get("project", {})
+check("docs_branch written: project.docs_branch: got %r, want True" % pdb.get("docs_branch", "missing"), pdb.get("docs_branch") is True, pdb)
+ppds = project()
+with open(os.path.join(ppds, "docs.json"), "w") as f:
+    json.dump({"framework": True, "team": True, "docs_branch": True}, f)
+wds = World()
+wds.put(project_file(ppds, name="docsshared", shared="docs.json", framework="DROP"))
+wds.run()
+pds = (load(fwfile(ppds)) or {}).get("project", {})
+check("docs_branch: shared file reaches fwx.json project.docs_branch -- %s" % pds.get("docs_branch", "no key"), pds.get("docs_branch") is True, pds)
+check("a project without docs_branch: fwx.json has no docs_branch key -- %s" % pt.get("docs_branch", "no key"), "docs_branch" not in pt, pt)
+ppdf = project()
+wdf = World()
+wdf.put(project_file(ppdf, name="docsfalse", team=True, docs_branch=False))
+wdf.run()
+pdf = (load(fwfile(ppdf)) or {}).get("project", {})
+check("docs_branch false writes no key either -- %s" % pdf.get("docs_branch", "no key"), bool(pdf) and "docs_branch" not in pdf, pdf)
 
 # check_timeout_s reaches project.check_timeout_s of the file, and is written only when set (rule 2: a project without it leaves the file
 # as it was, and fwx reads the missing key as its default, 1200).

@@ -770,4 +770,653 @@ for args in (["session"], ["phase", "list"], ["session", "attach", "--root"], ["
     s.ok("outside a repository: %s names git" % args[0], "git" in r.stderr.lower(), r.stderr)
 s.eq("outside a repository: nothing written", tree(nogit), [])
 
+# ---- authors (09.2 T1): `session attach` of another person's phase, --take, no git identity ---------------------------------------
+# Seen red on the code before the author row:
+#   FAIL: attach another's phase: exit code: got 0, want 1
+#   `session attach --take` exits 2: fwx session attach: unrecognized arguments: --take
+#   FAIL: attach with no identity: exit code: got 0, want 1
+A, B = "a@example.test", "b@example.test"
+
+
+def who(repo, email, name=None):
+    if email is None:
+        for k in ("user.email", "user.name"):
+            subprocess.run(["git", "-C", repo, "config", "--unset", k], capture_output=True, env=helpers.clean_env())
+        return
+    helpers.git(repo, "config", "user.email", email)
+    helpers.git(repo, "config", "user.name", name or "Person " + email[0].upper())
+
+
+tm = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})  # authors are a team's
+who(tm, B, "Bea Bee")
+bphase = st(tm, "phase", "new", "b-work", "--issue", "VIT-1", session="s-b").stdout.strip()
+s.eq("phase new by b: the author row", [l.split("\t")[3] for l in st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()[1:]], [B + " Bea Bee VIT-1"])
+who(tm, A, "Ann Ay")
+r = st(tm, "session", "attach", bphase, session="s-a")
+clean("attach another's phase", r, 1)
+s.ok("attach another's phase: the message names the author and the way to take it", B in r.stderr and "--take" in r.stderr, r.stderr)
+s.eq("attach another's phase: nothing bound", session_file(tm, "s-a"), None)
+r = st(tm, "session", "--json", session="s-a")
+s.eq("session of a: b's phase is not the one open phase, no candidate", (r.returncode, js(r.stdout).get("phase_dir"), js(r.stdout).get("candidates")), (1, None, []))
+clean("attach --take", st(tm, "session", "attach", "--take", bphase, session="s-a"), 0)
+s.eq("attach --take: bound", (session_file(tm, "s-a") or {}).get("phase_dir"), ".fwx/milestones/v1/phases/01-b-work")
+s.eq("audit --kind author lists both people, the taker last", [l.split("\t")[3] for l in st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()[1:]],
+     [B + " Bea Bee VIT-1", A + " Ann Ay"])
+r = st(tm, "phase", "list")
+s.ok("phase list prints the author of each phase", any("01-b-work" in l and A in l for l in r.stdout.splitlines()), r.stdout)
+s.eq("phase list --json: the author", [p.get("author") for m in js(st(tm, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]], [A + " Ann Ay"])
+clean("attach one's own phase needs no --take", st(tm, "session", "attach", bphase, session="s-a2"), 0)
+
+who(tm, None)
+for flags in ((), ("--take",)):
+    r = st(tm, "session", "attach", *(flags + (bphase,)), session="s-n")
+    clean("attach with no identity %s" % (" ".join(flags) or "(no --take)"), r, 1)
+    s.ok("attach with no identity %s: prints the git config line" % (" ".join(flags) or "(no --take)"), "git config user.email" in r.stderr, r.stderr)
+    s.eq("attach with no identity %s: nothing bound" % (" ".join(flags) or "(no --take)"), session_file(tm, "s-n"), None)
+s.eq("attach with no identity: no row was added", len(st(tm, "audit", bphase, "--kind", "author").stdout.splitlines()) - 1, 2)
+s.eq("phase list --json with no identity still shows the phase, with its author", [p.get("author") for m in js(st(tm, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]], [A + " Ann Ay"])
+
+# ---- phase new --issue KEY: the folder takes the issue's number; project.team makes the flag required ----------------
+# Seen red before the code:
+#   FAIL: --issue VIT-42: exit code: got 2, want 0   (unrecognized arguments: --issue)
+#   FAIL: --issue VIT-3 with 03-x present: made 04-auth, want a refusal   (against a claim that moves to the next free number)
+ti = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})  # the key is recorded with the author, a team's
+who(ti, A, "Ann Ay")
+r = st(ti, "phase", "new", "auth", "--issue", "VIT-42", session="s-i")
+clean("phase new --issue VIT-42", r, 0)
+iphase = r.stdout.strip()
+s.eq("--issue VIT-42: the folder is 42-auth", os.path.basename(iphase), "42-auth")
+s.ok("--issue VIT-42: the author row carries the key", any("VIT-42" in l for l in st(ti, "audit", iphase, "--kind", "author").stdout.splitlines()[1:]),
+     st(ti, "audit", iphase, "--kind", "author").stdout)
+s.ok("--issue VIT-42: the author is still that person", (state.author(iphase) or "").startswith(A + " "), str(state.author(iphase)))
+tj = helpers.toy_repo()
+st(tj, "phase", "new", "x", session="s-j")
+phases_j = os.path.join(tj, ".fwx", "milestones", "v1", "phases")
+os.rename(os.path.join(phases_j, "01-x"), os.path.join(phases_j, "03-x"))
+before = tree(tj)
+r = st(tj, "phase", "new", "auth", "--issue", "VIT-3", session="s-j")
+clean("--issue VIT-3 with 03-x present", r, 1)
+s.eq("--issue VIT-3 with 03-x present: nothing made", tree(tj), before)
+for bad in ("42", "vit 42", "VIT-", "-42", "VIT-4x"):
+    clean("--issue %r is malformed" % bad, st(tj, "phase", "new", "auth", "--issue", bad, session="s-j"), 2)
+s.eq("malformed --issue: nothing made", tree(tj), before)
+tt = helpers.toy_repo()
+helpers.write(tt, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": True}}))
+who(tt, A, "Ann Ay")  # a team phase needs an identity
+before = tree(tt)
+r = st(tt, "phase", "new", "auth", session="s-t")
+clean("team project: phase new without --issue", r, 1)
+s.ok("team project: the message names --issue", "--issue" in r.stderr, r.stderr)
+s.eq("team project: nothing made", tree(tt), before)
+clean("team project: with --issue", st(tt, "phase", "new", "auth", "--issue", "VIT-7", session="s-t"), 0)
+s.ok("team project: 07-auth exists", os.path.isdir(os.path.join(tt, ".fwx", "milestones", "v1", "phases", "07-auth")))
+helpers.write(tt, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": False}}))
+clean("project.team false: numbers as ever", st(tt, "phase", "new", "next", session="s-t"), 0,
+      os.path.join(tt, ".fwx", "milestones", "v1", "phases", "08-next"))
+
+# ---- docs commit in a team project: refuse another branch, rebase onto origin's, push without force -----------------------
+# Seen red before the code (today's docs commit commits wherever it stands and never pushes):
+#   FAIL: B sees A's phase after its own docs commit: got [], want ['42-auth'] (no push)
+#   FAIL: docs commit on feat/x: committed on feat/x, want a refusal
+#   FAIL: src/x reached origin's default branch
+# First hook version wrote the racer into git's receive quarantine, so no race happened:
+#   FAIL: the race: the commit that landed between fetch and push is kept: got ['docs'], want ['racer']
+def rev(repo, ref="HEAD"):
+    return helpers.git(repo, "rev-parse", ref).strip()
+
+
+def team_world(team=True):
+    """A bare remote with one commit (and the team switch in .claude/fwx.json), and two clones A and B of it with their identities."""
+    seed = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": team}}) + "\n"})
+    bare = helpers.mkdtemp("fwx-bare-")
+    helpers.git(bare, "init", "-q", "--bare", "-b", "master")
+    helpers.git(seed, "push", "-q", bare, "master")
+    out = []
+    for email, name in ((A, "Ann Ay"), (B, "Bea Bee")):
+        d = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+        helpers.git(os.path.dirname(d), "clone", "-q", bare, d)
+        who(d, email, name)
+        out.append(d)
+    return bare, out[0], out[1]
+
+
+def origin_phases(bare):
+    try:
+        return sorted(helpers.git(bare, "ls-tree", "-d", "--name-only", "master:.fwx/milestones/v1/phases").split())
+    except RuntimeError:  # no .fwx/ on origin: nothing was pushed
+        return []
+
+
+def commit_docs(repo, session, msg="docs"):
+    return st(repo, "docs", "commit", "-m", msg, session=session)
+
+
+bare, ca, cb = team_world()
+clean("A: phase new --issue", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+clean("A: docs commit", commit_docs(ca, "s-a"), 0)
+s.eq("A's docs commit pushed: origin has A's commit", rev(bare, "master"), rev(ca))
+clean("B: phase new --issue", st(cb, "phase", "new", "db", "--issue", "VIT-43", session="s-b"), 0)
+clean("B: docs commit", commit_docs(cb, "s-b"), 0)
+rows = [(p["name"], p["author"]) for m in js(st(cb, "phase", "list", "--json").stdout).get("milestones", []) for p in m["phases"]]
+s.eq("B sees A's phase after its own docs commit", [n for n, _ in rows], ["42-auth", "43-db"])
+s.eq("B's list names each author", [(a or "").split(" ")[0] for _, a in rows], [A, B])
+s.eq("B's docs commit landed on origin, after A's", (rev(bare, "master"), rev(cb)), (rev(cb), rev(bare, "master")))
+s.eq("origin holds both phases", origin_phases(bare), ["42-auth", "43-db"])
+# `phase remove` goes through the same gate: B cannot delete A's phase, which `docs commit` would then publish
+# (red on b7f3eaa: FAIL: B: remove A's phase: exit code: got 0, want 1)
+theirs = os.path.join(cb, ".fwx", "milestones", "v1", "phases", "42-auth")
+r = st(cb, "phase", "remove", theirs, session="s-b")
+clean("B: remove A's phase", r, 1)
+s.ok("B: remove A's phase: the line names --take", "--take" in r.stderr, r.stderr)
+s.ok("B: remove A's phase: the folder is kept", os.path.isdir(theirs))
+r = st(cb, "session", "--json", session="s-b2")
+s.eq("B's candidates are only B's", [os.path.basename(c) for c in js(r.stdout).get("candidates", [])], ["43-db"])
+
+# a main checkout on another branch: refused before anything is committed
+helpers.git(cb, "switch", "-q", "-c", "feat/x")
+helpers.write(cb, ".fwx/milestones/v1/phases/43-db/notes.md", "n\n")
+before = rev(cb)
+r = commit_docs(cb, "s-b")
+clean("docs commit on feat/x", r, 1)
+s.ok("docs commit on feat/x: the line names the branch and `git switch master`", "feat/x" in r.stderr and "git switch master" in r.stderr, r.stderr)
+s.eq("docs commit on feat/x: nothing committed", rev(cb), before)
+helpers.git(cb, "switch", "-q", "master")
+
+# the push is rejected once (a commit lands on origin between the fetch and the push) and lands on the retry
+hook = helpers.write(bare, "hooks/pre-receive", "#!/bin/sh\n[ -e raced ] && exit 0\n: > raced\nunset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n"
+                     "p=$(git rev-parse refs/heads/master)\nt=$(git rev-parse refs/heads/master^{tree})\n"
+                     "export GIT_AUTHOR_NAME=r GIT_AUTHOR_EMAIL=r@example.test GIT_COMMITTER_NAME=r GIT_COMMITTER_EMAIL=r@example.test\n"
+                     "n=$(git commit-tree \"$t\" -p \"$p\" -m racer)\ngit update-ref refs/heads/master \"$n\"\n", mode=0o755)
+racer_parent = rev(bare, "master")
+r = commit_docs(cb, "s-b", "notes")
+clean("race: docs commit", r, 0)
+s.ok("race: the hook fired once", os.path.exists(os.path.join(bare, "raced")))
+s.eq("the race: the commit that landed between fetch and push is kept", helpers.git(bare, "log", "--format=%s", "-3", "master").split("\n")[1:2], ["racer"])
+s.eq("the race: B's commit is on top of it", (rev(bare, "master"), rev(cb)), (rev(cb), rev(bare, "master")))
+s.ok("the race: B's phase is still on origin", "43-db" in origin_phases(bare))
+os.remove(hook)
+
+# a commit touching src/x on the local default branch stops the push
+helpers.write(ca, "src/x", "x\n")
+helpers.git(ca, "add", "src/x")
+helpers.git(ca, "commit", "-q", "-m", "src")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("src/x on the default branch", r, 1)
+s.ok("src/x on the default branch: the line names the path", "src/x" in r.stderr, r.stderr)
+s.eq("src/x reached origin's default branch", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+# a code file moved into .fwx/ is listed by git's rename detection under its new name only: the guard must still see the old one
+# Seen red before the fix: FAIL: a code file moved into .fwx/: exit code: got 0, want 1
+helpers.write(ca, "src/y", "y\n")
+helpers.git(ca, "add", "src/y")
+helpers.git(ca, "commit", "-q", "-m", "src y")
+helpers.git(ca, "push", "-q", "origin", "master")
+helpers.git(ca, "mv", "src/y", ".fwx/y")
+helpers.git(ca, "commit", "-q", "-m", "move")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("a code file moved into .fwx/", r, 1)
+s.ok("a code file moved into .fwx/: the line names src/y", "src/y" in r.stderr, r.stderr)
+s.eq("a code file moved into .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+# a file added by one local commit and removed by the next leaves no net change, but the push would publish both commits
+# Seen red before the fix: FAIL: add then remove outside .fwx/: exit code: got 0, want 1
+helpers.write(ca, "secret.txt", "s\n")
+helpers.git(ca, "add", "secret.txt")
+helpers.git(ca, "commit", "-q", "-m", "add secret")
+helpers.git(ca, "rm", "-q", "secret.txt")
+helpers.git(ca, "commit", "-q", "-m", "remove secret")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("add then remove outside .fwx/", r, 1)
+s.ok("add then remove outside .fwx/: the line names the path", "secret.txt" in r.stderr, r.stderr)
+s.ok("add then remove outside .fwx/: the line names the commit", rev(ca, "HEAD~1")[:7] in r.stderr, r.stderr)
+s.eq("add then remove outside .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+# a tracked file changed outside .fwx/: stops before the rebase, the documents committed locally
+helpers.write(ca, "README", "changed\n")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before, head_before = rev(bare, "master"), rev(ca)
+r = commit_docs(ca, "s-a")
+clean("a tracked change outside .fwx/", r, 1)
+s.ok("a tracked change outside .fwx/: the line names README", "README" in r.stderr, r.stderr)
+s.ok("a tracked change outside .fwx/: the documents are committed locally", rev(ca) != head_before and rev(ca, "HEAD~1") == head_before)
+s.eq("a tracked change outside .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+s.ok("a tracked change outside .fwx/: no rebase in progress", not os.path.exists(os.path.join(ca, ".git", "rebase-merge")))
+helpers.git(ca, "checkout", "-q", "--", "README")
+
+def push_file(clone, path, text, msg="up"):
+    helpers.git(clone, "pull", "-q", "--rebase", "origin", "master")
+    helpers.write(clone, path, text)
+    helpers.git(clone, "add", path)
+    helpers.git(clone, "commit", "-q", "-m", msg)
+    helpers.git(clone, "push", "-q", "origin", "master")
+
+
+# the guard asks git per commit, with names it can read back exactly
+# Seen red before the fix (on 0e924dc):
+#   FAIL: a path named @@x outside .fwx/: exit code: got 0, want 1 (origin moved)
+#   FAIL: a non-ASCII document: exit code: got 1, want 0 (the line names the "\303\261"-quoted .fwx/ path)
+#   FAIL: a pull merge of a teammate's code: exit code: got 1, want 0 (src/app.py is changed by commit <merge> ... outside .fwx/)
+#   FAIL: a pushed phase removed: exit code: got 1, want 0 (the rebase onto origin/master stopped ... Please commit or stash them.)
+#   FAIL: an ours merge under rebase.rebaseMerges=true: exit code: got 1, want 0
+# and, with the guard on `--cc` and the rebase left without --no-rebase-merges:
+#   FAIL: an ours merge under rebase.rebaseMerges=true: origin src/app.py: got '1', want '2'
+helpers.write(ca, "@@x", "x\n")
+helpers.git(ca, "add", "@@x")
+helpers.git(ca, "commit", "-q", "-m", "at at")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+origin_before = rev(bare, "master")
+r = commit_docs(ca, "s-a")
+clean("a path named @@x outside .fwx/", r, 1)
+s.ok("a path named @@x outside .fwx/: the line names @@x", "@@x" in r.stderr, r.stderr)
+s.eq("a path named @@x outside .fwx/: origin unchanged", rev(bare, "master"), origin_before)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+helpers.write(ca, "src/ñ.txt", "n\n")
+helpers.git(ca, "add", "src/ñ.txt")
+helpers.git(ca, "commit", "-q", "-m", "enye")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "a\n")
+r = commit_docs(ca, "s-a")
+clean("a non-ASCII code path outside .fwx/", r, 1)
+s.ok("a non-ASCII code path outside .fwx/: the line names it as written", "src/ñ.txt" in r.stderr, r.stderr)
+# stderr is utf-8 whatever the console's code page (red on b7f3eaa with PYTHONIOENCODING=cp1252: the line carries byte 0xF1, read back as U+FFFD)
+r = helpers.fwx(ca, "docs", "commit", "-m", "docs", env=dict(NOSESSION, CLAUDE_CODE_SESSION_ID="s-a", PYTHONIOENCODING="cp1252"))
+s.ok("a non-ASCII code path outside .fwx/: utf-8 on stderr under a cp1252 console", "src/ñ.txt" in r.stderr, r.stderr)
+helpers.git(ca, "reset", "-q", "--hard", "origin/master")
+
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notas-ñ.md", "ñ\n")
+r = commit_docs(ca, "s-a")
+clean("a non-ASCII document", r, 0)
+s.ok("a non-ASCII document: on origin", "notas-ñ.md" in helpers.git(bare, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "master"))
+
+# a pull merge of a teammate's code: the merge is not pushed (the rebase flattens it), so it is not judged
+push_file(cb, "src/app.py", "1\n")
+helpers.git(ca, "pull", "-q", "--no-rebase", "origin", "master")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "merge\n")
+helpers.git(ca, "add", ".fwx")
+helpers.git(ca, "commit", "-q", "-m", "local docs")
+push_file(cb, "src/app.py", "2\n")
+helpers.git(ca, "fetch", "-q", "origin")
+helpers.git(ca, "-c", "pull.rebase=false", "merge", "-q", "-m", "merge", "origin/master")
+before = helpers.git(bare, "rev-parse", "master")
+helpers.write(ca, ".fwx/milestones/v1/phases/42-auth/notes.md", "merge2\n")
+r = commit_docs(ca, "s-a")
+clean("a pull merge of a teammate's code", r, 0)
+changed = helpers.git(bare, "diff", "--name-only", before.strip() + "..master").split()
+s.ok("a pull merge of a teammate's code: only .fwx/ paths pushed", changed and all(p.startswith(".fwx/") for p in changed), changed)
+
+# a phase removed after it was pushed: the deletion is committed too, then pushed
+clean("A: phase new 2", st(ca, "phase", "new", "gone", "--issue", "VIT-77", session="s-a"), 0)
+clean("A: docs commit before remove", commit_docs(ca, "s-a"), 0)
+gone = [n for n in origin_phases(bare) if n.endswith("-gone")]
+s.eq("a pushed phase removed: it is on origin first", len(gone), 1)
+clean("A: phase remove", st(ca, "phase", "remove", ".fwx/milestones/v1/phases/" + (gone or ["x"])[0], session="s-a"), 0)
+r = commit_docs(ca, "s-a")
+clean("a pushed phase removed", r, 0)
+s.ok("a pushed phase removed: gone from origin", not [n for n in origin_phases(bare) if n.endswith("-gone")], origin_phases(bare))
+
+# rebase.rebaseMerges=true must not bring a merge back: A's `-s ours` merge keeps A's file, the rebase takes origin's
+helpers.git(ca, "config", "rebase.rebaseMerges", "true")
+push_file(cb, "src/app.py", "3\n")
+helpers.git(ca, "fetch", "-q", "origin")
+helpers.write(ca, ".fwx/p.md", "p\n")
+helpers.git(ca, "add", ".fwx/p.md")
+helpers.git(ca, "commit", "-q", "-m", "p")
+helpers.git(ca, "-c", "pull.rebase=false", "pull", "-q", "-s", "ours", "origin", "master")
+helpers.write(ca, ".fwx/p.md", "p2\n")
+r = commit_docs(ca, "s-a")
+clean("an ours merge under rebase.rebaseMerges=true", r, 0)
+s.eq("an ours merge under rebase.rebaseMerges=true: origin src/app.py", helpers.git(bare, "show", "master:src/app.py").strip(), "3")
+helpers.git(ca, "config", "--unset", "rebase.rebaseMerges")
+
+# a project without `team` commits and does not push
+bare0, c0, _ = team_world(team=False)
+helpers.write(c0, ".fwx/milestones/v1/phases/01-x/notes.md", "n\n")
+clean("no team: docs commit", commit_docs(c0, "s-0"), 0)
+s.ok("no team: committed", rev(c0) != rev(bare0, "master"))
+s.eq("no team: nothing pushed", helpers.git(bare0, "log", "--format=%s", "master").split("\n")[:1], ["toy"])
+
+# ---- phase list / phase new --issue in a team project: fetch and fast-forward the default branch first -------------------
+# Seen red before the code (neither command fetched):
+#   FAIL: C sees A's and B's phases: got [], want ['42-auth', '43-pay']
+# Negative controls, each seen failing against a variant of the code:
+#   a pull that merges instead of fast-forwarding: FAIL: C's local commit kept unmerged: HEAD is a merge commit
+#   a list that fetches in every project:          FAIL: solo project fetched: FETCH_HEAD exists
+def fetched(repo):
+    return os.path.exists(os.path.join(repo, ".git", "FETCH_HEAD"))
+
+
+bare, ca, cb = team_world()
+cc = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+helpers.git(os.path.dirname(cc), "clone", "-q", bare, cc)
+who(cc, "cee@example.test", "Cy Cee")
+clean("A: phase new", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+clean("A: docs commit", commit_docs(ca, "s-a"), 0)
+clean("B: phase new", st(cb, "phase", "new", "pay", "--issue", "VIT-43", session="s-b"), 0)
+clean("B: docs commit", commit_docs(cb, "s-b"), 0)
+r = st(cc, "phase", "list", "--json", session="s-c")
+clean("C: phase list", r, 0)
+rows = [(p["name"], p["author"]) for m in js(r.stdout).get("milestones", []) for p in m["phases"]]
+s.eq("C sees A's and B's phases", [n for n, _ in rows], ["42-auth", "43-pay"])
+s.eq("C's list names each author", [(a or "").split(" ")[0] for _, a in rows], [A, B])
+s.ok("C: the line says what was pulled", "pulled 2 commit(s) from origin/master" in r.stderr, r.stderr)
+s.eq("C is at origin's head", rev(cc), rev(bare, "master"))
+r = st(cc, "phase", "list", session="s-c")
+s.ok("C: a second list pulls nothing", "pulled" not in r.stderr + r.stdout, r.stderr)
+
+push_file(ca, "README", "changed\n")
+clean("A: another phase", st(ca, "phase", "new", "x", "--issue", "VIT-44", session="s-a"), 0)
+clean("A: docs commit 2", commit_docs(ca, "s-a"), 0)
+r = st(cc, "phase", "new", "y", "--issue", "VIT-44", session="s-c")
+s.eq("C: phase new --issue of a number A took: exit code", r.returncode, 1)
+s.ok("C: pulled before the number was checked", "pulled 2 commit(s)" in r.stderr and "44-x" in os.listdir(os.path.join(cc, ".fwx", "milestones", "v1", "phases")), r.stderr)
+
+
+def clone_of(bare):
+    d = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+    helpers.git(os.path.dirname(d), "clone", "-q", bare, d)
+    who(d, "cee@example.test", "Cy Cee")
+    return d
+
+
+def refused(label, repo, want, hint):
+    head = rev(repo)
+    r = st(repo, "phase", "list", "--json", session="s-c")
+    clean(label, r, 0)
+    s.ok(label + ": one line with the command to run", len([l for l in r.stderr.splitlines() if hint in l]) == 1 and want in r.stderr, r.stderr)
+    s.ok(label + ": it still lists what is on disk", isinstance(js(r.stdout), dict), r.stdout)
+    return head
+
+
+# another branch in the main checkout
+c1 = clone_of(bare)
+helpers.git(c1, "switch", "-q", "-c", "feat/x")
+push_file(ca, "a1", "1\n")
+head = refused("C on feat/x", c1, "feat/x", "git switch master")
+s.eq("C on feat/x: nothing moved", rev(c1), head)
+s.ok("C on feat/x: no file arrived", not os.path.exists(os.path.join(c1, "a1")))
+
+# a local commit that is not on origin
+c2 = clone_of(bare)
+helpers.write(c2, "mine", "m\n")
+helpers.git(c2, "add", "mine")
+helpers.git(c2, "commit", "-q", "-m", "mine")
+push_file(ca, "a2", "2\n")
+head = refused("C with a local commit", c2, "origin", "git pull")
+s.eq("C's local commit kept unmerged", (rev(c2), helpers.git(c2, "rev-list", "--min-parents=2", "HEAD").strip()), (head, ""))
+
+# a local change git will not fast-forward over
+c3 = clone_of(bare)
+helpers.write(c3, "README", "mine\n")
+push_file(ca, "README", "theirs\n")
+head = refused("C with a conflicting change", c3, "git pull", "git pull")
+s.eq("C's conflicting change untouched", (rev(c3), read(os.path.join(c3, "README"))), (head, b"mine\n"))
+
+# origin unreachable
+c4 = clone_of(bare)
+helpers.git(c4, "remote", "set-url", "origin", os.path.join(helpers.mkdtemp("fwx-none-"), "no-such-repo"))
+head = refused("C with origin unreachable", c4, "origin", "git pull")
+s.eq("C unreachable: nothing moved", rev(c4), head)
+
+# a bad value of another key stops the pull and nothing else (seen red: FAIL: C with a bad unrelated config value: exit code: got 2, want 0)
+c5 = clone_of(bare)
+helpers.write(c5, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"team": True, "check_timeout_s": 0}}) + "\n")
+head = refused("C with a bad unrelated config value", c5, "check_timeout_s", "not pulled")
+r = st(c5, "phase", "new", "cfg", "--issue", "VIT-77", session="s-c")
+clean("C with a bad unrelated config value: phase new", r, 0)
+s.ok("C with a bad unrelated config value: phase new made the folder", "77-cfg" in os.listdir(os.path.join(c5, ".fwx", "milestones", "v1", "phases")), r.stderr)
+
+# outside a team project nothing is fetched
+bare0, c0, _ = team_world(team=False)
+s.ok("solo: no FETCH_HEAD before", not fetched(c0))
+st(c0, "phase", "list", session="s-0")
+s.ok("solo project fetched: FETCH_HEAD exists", not fetched(c0))
+st(c0, "phase", "new", "q", session="s-0")
+s.ok("solo project fetched by phase new: FETCH_HEAD exists", not fetched(c0))
+
+# `phase find` in a team project: a teammate's phase is neither offered nor resolved
+# Seen red before the fix:
+#   FAIL: B: find A's phase: exit code: got 0, want 1
+#   FAIL: B: find of no phase lists only B's: ... 42-auth
+bare, ca, cb = team_world()
+clean("A: phase new", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+clean("A: docs commit", commit_docs(ca, "s-a"), 0)
+clean("B: phase new", st(cb, "phase", "new", "db", "--issue", "VIT-43", session="s-b"), 0)
+clean("B: docs commit", commit_docs(cb, "s-b"), 0)
+r = st(cb, "phase", "find", "v1", "--phase", "42", session="s-b2")
+clean("B: find A's phase", r, 1)
+s.ok("B: find A's phase: the line names --take", "--take" in r.stderr, r.stderr)
+r = st(cb, "phase", "find", "v1", "--phase", "99", session="s-b2")
+clean("B: find no such phase", r, 1)
+s.ok("B: find of no phase lists only B's", "43-db" in r.stderr and "42-auth" not in r.stderr, r.stderr)
+r = st(cb, "phase", "find", "v1", "--phase", "43", session="s-b2")
+clean("B: find B's own phase", r, 0)
+r = st(cb, "phase", "find", "--phase", "43", session="s-b2")
+s.ok("B: find without a milestone lists only B's", "42-auth" not in r.stderr, r.stderr)
+r = st(ca, "phase", "find", "v1", "--phase", "42", session="s-a2")
+clean("A: find A's own phase", r, 0)
+
+# the team gate at every entry point (09.2 T7): the path form, a bound phase a teammate took, the lists
+# Seen red on 0e924dc:
+#   FAIL: B: find A's phase by path: exit code: got 0, want 1
+#   FAIL: A: bound phase taken by B: exit code: got 0, want 1
+#   FAIL: team session line names --issue: got '... (`fwx phase new SLUG` makes one)'
+#   FAIL: B's list marks 43-db as yours: got False, want True
+phases_b = os.path.join(cb, ".fwx", "milestones", "v1", "phases")
+r = st(cb, "phase", "find", os.path.join(phases_b, "42-auth"), session="s-b2")
+clean("B: find A's phase by path", r, 1)
+s.ok("B: find A's phase by path: the line names A and --take", A in r.stderr and "--take" in r.stderr, r.stderr)
+r = st(cb, "phase", "find", os.path.join(phases_b, "43-db"), session="s-b2")
+clean("B: find B's own phase by path", r, 0)
+r = st(cb, "phase", "list", session="s-b2")
+lines = {l.split()[0].split("/")[1]: l for l in r.stdout.splitlines() if l.startswith("v1/")}
+s.ok("B's list marks 43-db as yours", "(yours)" in lines.get("43-db", ""), r.stdout)
+s.ok("B's list does not mark 42-auth as yours, and still names its author", "(yours)" not in lines.get("42-auth", "") and A in lines.get("42-auth", ""), r.stdout)
+rows = {p["name"]: p.get("yours") for m in js(st(cb, "phase", "list", "--json", session="s-b2").stdout)["milestones"] for p in m["phases"]}
+s.eq("B's json list: yours per phase", rows, {"42-auth": False, "43-db": True})
+bare0, c0, _ = team_world(team=False)
+clean("solo: phase new", st(c0, "phase", "new", "q", session="s-0"), 0)
+r = st(c0, "phase", "list", session="s-0")
+s.ok("solo: the list marks nothing as yours", "(yours)" not in r.stdout, r.stdout)
+s.ok("solo: the json list has no yours key", all("yours" not in p for m in js(st(c0, "phase", "list", "--json", session="s-0").stdout)["milestones"] for p in m["phases"]))
+
+# A's session is bound to 42-auth (phase new bound it); B takes it, A pulls: A is no longer on it
+clean("A: bound before the take", st(ca, "phase", "find", session="s-a"), 0)
+clean("B: attach --take", st(cb, "session", "attach", os.path.join(phases_b, "42-auth"), "--take", session="s-b2"), 0)
+clean("B: docs commit of the take", commit_docs(cb, "s-b2"), 0)
+helpers.git(ca, "pull", "-q", "--rebase", "origin", "master")
+r = st(ca, "phase", "find", session="s-a")
+clean("A: bound phase taken by B", r, 1)
+s.ok("A: bound phase taken by B: the line names B", B in r.stderr, r.stderr)
+r = st(ca, "session", "--json", session="s-a")
+s.eq("A: session --json after the take: no phase_dir", js(r.stdout).get("phase_dir", "missing"), None)
+r = st(ca, "session", session="s-a")
+clean("A: session with no open phase", r, 1)
+s.ok("team session line names --issue", "fwx phase new SLUG --issue KEY" in r.stderr, "got %r" % r.stderr)
+
+# `phase new` in a team project needs a git identity
+# Seen red before the fix: FAIL: team clone with no identity: phase new: exit code: got 0, want 1
+bare, ca, cb = team_world()
+who(ca, None)
+before = sorted(os.listdir(os.path.join(ca, ".fwx", "milestones", "v1", "phases"))) if os.path.isdir(os.path.join(ca, ".fwx")) else []
+r = st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a")
+clean("team clone with no identity: phase new", r, 1)
+s.ok("team clone with no identity: the line is the git config one", "git config user.email" in r.stderr, r.stderr)
+s.ok("team clone with no identity: no folder", not os.path.isdir(os.path.join(ca, ".fwx", "milestones", "v1", "phases", "42-auth")), r.stderr)
+who(ca, A, "Ann Ay")
+r = st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a")
+clean("team clone with an identity: phase new", r, 0)
+s.eq("team clone with an identity: the author row", [l.split("\t")[3] for l in st(ca, "audit", r.stdout.strip(), "--kind", "author").stdout.splitlines()[1:]], [A + " Ann Ay VIT-42"])
+bare0, c0, _ = team_world(team=False)
+who(c0, None)
+clean("solo clone with no identity: phase new", st(c0, "phase", "new", "q", session="s-0"), 0)
+
+# ---- docs commit, phase list and phase new in a team project that keeps its documents on origin's fwx-docs (09.6 T2) -----------
+# A clone is "set up" when its `.fwx/` is a worktree of fwx-docs locked with the reason `fwx documents`; every world below is made
+# with plain git, never by fwx (the setup command is T3's). Seen red before the code (docs commit always ran the default-branch way):
+#   FAIL: A: docs commit on the docs branch: exit code: got 1, want 0 (`.fwx/ is ignored in <root> (its history lives on the data side)`)
+#   FAIL: B sees A's phase: got [], want ['42-auth']
+# Against a version that commits in `.fwx/` but keeps the default-branch guard:
+#   FAIL: A: code on the default branch, then docs commit: exit code: got 1, want 0 (`src/x is changed by commit ... outside .fwx/`)
+# Against a docs commit that reads origin's place only in `_publish`:
+#   FAIL: G refused under fwx-docs leaves no commit: G's HEAD moved
+# Against a `_publish` that reads the place once before its retry loop:
+#   FAIL: on race: origin's default branch holds .fwx/ (the rebased retry pushes the document beside the move)
+# Against a plain push to fwx-docs:
+#   FAIL: off race: origin has fwx-docs again (the plain push answers `* [new branch] HEAD -> fwx-docs`, the push with
+#   --force-with-lease=refs/heads/fwx-docs:<tip> answers `! [rejected] HEAD -> fwx-docs (stale info)`)
+
+
+def fwd(path):
+    return path.replace("\\", "/")
+
+
+def dw_world(on=True, docs_branch_on_origin=True):
+    """A bare origin whose default branch holds no `.fwx/` (the team switch, and docs_branch when `on`, in .claude/fwx.json) and, when
+    asked, a `fwx-docs` branch: an orphan branch with one empty commit, made with plain git."""
+    project = {"team": True}
+    if on:
+        project["docs_branch"] = True
+    seed = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": project}) + "\n"})
+    bare = helpers.mkdtemp("fwx-bare-")
+    helpers.git(bare, "init", "-q", "--bare", "-b", "master")
+    helpers.git(seed, "push", "-q", bare, "master")
+    if docs_branch_on_origin:
+        helpers.git(seed, "checkout", "-q", "--orphan", "fwx-docs")
+        helpers.git(seed, "rm", "-rqf", ".")
+        helpers.git(seed, "commit", "-q", "--allow-empty", "-m", "fwx documents")
+        helpers.git(seed, "push", "-q", bare, "fwx-docs")
+    return bare
+
+
+def dw_clone(bare, email, name, set_up=True, lock=True):
+    d = os.path.join(helpers.mkdtemp("fwx-clone-"), "c")
+    helpers.git(os.path.dirname(d), "clone", "-q", bare, d)
+    who(d, email, name)
+    if set_up:
+        helpers.git(d, "worktree", "add", "-q", "--no-checkout", "-B", "fwx-docs", ".fwx", "origin/fwx-docs")
+        helpers.git(os.path.join(d, ".fwx"), "reset", "-q", "--hard")
+        if lock:
+            helpers.git(d, "worktree", "lock", "--reason", "fwx documents", ".fwx")
+        with open(os.path.join(d, ".git", "info", "exclude"), "a") as f:
+            f.write("/.fwx/\n")
+    return d
+
+
+def docs_tree(bare, ref="fwx-docs", path="milestones/v1/phases"):
+    try:
+        return sorted(helpers.git(bare, "ls-tree", "-d", "--name-only", "%s:%s" % (ref, path)).split())
+    except RuntimeError:
+        return []
+
+
+def hook(clone, body, name="pre-push"):
+    """A hook of the clone that runs `body` the first time only (a file `fired` beside it says it ran)."""
+    gitdir = os.path.join(clone, ".git")
+    fired = fwd(os.path.join(gitdir, "fired"))
+    helpers.write(gitdir, "hooks/" + name, "#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\n[ -e '%s' ] && exit 0\n: > '%s'\n%s\n" % (fired, fired, body), mode=0o755)
+    return fired
+
+
+bare = dw_world()
+ca = dw_clone(bare, A, "Ann Ay")
+cb = dw_clone(bare, B, "Bea Bee")
+# F and F2 are cloned first: a head that publishes documents to the default branch would put .fwx/ in a later clone
+cf = dw_clone(bare, "eff@example.test", "Ef Eff", set_up=False)
+cf2 = dw_clone(bare, "eff@example.test", "Ef Eff", lock=False)
+master0 = rev(bare, "master")
+clean("A: phase new --issue on the docs branch", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+r = commit_docs(ca, "s-a")
+clean("A: docs commit on the docs branch", r, 0)
+s.eq("A: origin's fwx-docs lists 42-auth", docs_tree(bare), ["42-auth"])
+s.eq("A: origin's default branch did not move", rev(bare, "master"), master0)
+rows = [(p["name"], p["author"]) for m in js(st(cb, "phase", "list", "--json", session="s-b").stdout).get("milestones", []) for p in m["phases"]]
+s.eq("B sees A's phase", [n for n, _ in rows], ["42-auth"])
+s.ok("B sees A as its author", rows and (rows[0][1] or "").startswith(A), rows)
+s.eq("B: default branch not touched by the pull", rev(cb), master0)
+
+helpers.write(ca, "src/x", "code\n")
+helpers.git(ca, "add", "src/x")
+helpers.git(ca, "commit", "-q", "-m", "code")
+helpers.write(ca, ".fwx/notes.md", "n1\n")
+clean("A: code on the default branch, then docs commit", commit_docs(ca, "s-a"), 0)
+s.eq("A: origin's default branch unchanged after a local code commit", rev(bare, "master"), master0)
+s.ok("A: src/x only local", "src/x" not in helpers.git(bare, "ls-tree", "-r", "--name-only", "master").split() and os.path.exists(os.path.join(ca, "src", "x")))
+s.ok("A: the note is on fwx-docs", "notes.md" in helpers.git(bare, "ls-tree", "-r", "--name-only", "fwx-docs").split())
+helpers.git(ca, "switch", "-q", "-c", "feat/x")
+helpers.write(ca, ".fwx/notes2.md", "n2\n")
+clean("A: docs commit with the main checkout on a code branch", commit_docs(ca, "s-a"), 0)
+s.ok("A: the second note is on fwx-docs", "notes2.md" in helpers.git(bare, "ls-tree", "-r", "--name-only", "fwx-docs").split())
+s.eq("A: still on feat/x", helpers.git(ca, "branch", "--show-current").strip(), "feat/x")
+helpers.git(ca, "switch", "-q", "master")
+r = st(cb, "phase", "find", "v1", "--phase", "42", session="s-b2")
+clean("B: find A's phase", r, 1)
+s.ok("B: find A's phase names A", A in r.stderr or "Ann Ay" in r.stderr, r.stderr)
+
+# F: the setting on, `.fwx/` a plain folder (not set up): refused before a commit, the pull prints the line and lists from disk
+helpers.write(cf, ".fwx/notes.md", "f\n")
+head, ofd, om = rev(cf), rev(bare, "fwx-docs"), rev(bare, "master")
+r = commit_docs(cf, "s-f")
+clean("F: docs commit, not set up", r, 1)
+s.ok("F: the line names fwx docs branch", "fwx docs branch" in r.stderr, r.stderr)
+s.eq("F: HEAD and origin unchanged", (rev(cf), rev(bare, "fwx-docs"), rev(bare, "master")), (head, ofd, om))
+r = st(cf, "phase", "list", "--json", session="s-f")
+clean("F: phase list", r, 0)
+s.ok("F: phase list prints the line", "fwx docs branch" in r.stderr, r.stderr)
+s.ok("F: phase list lists from disk", isinstance(js(r.stdout), dict), r.stdout)
+s.eq("F: the pull moved nothing", rev(cf), head)
+# the same with `.fwx/` a worktree of fwx-docs that is not locked
+helpers.write(cf2, ".fwx/notes.md", "f\n")
+head = rev(cf2)
+r = commit_docs(cf2, "s-f2")
+clean("F2: docs commit, worktree not locked", r, 1)
+s.ok("F2: the line names fwx docs branch", "fwx docs branch" in r.stderr, r.stderr)
+s.eq("F2: HEAD and origin unchanged", (rev(cf2), rev(bare, "fwx-docs")), (head, ofd))
+
+# G: the setting off (team on), origin holding fwx-docs
+bare = dw_world(on=False)
+cg = dw_clone(bare, "gee@example.test", "Gee Gee", set_up=False)
+push_file(dw_clone(bare, "hal@example.test", "Hal Hal", set_up=False), "README", "moved\n")
+helpers.write(cg, ".fwx/notes.md", "g\n")
+head, ofd, om = rev(cg), rev(bare, "fwx-docs"), rev(bare, "master")
+r = commit_docs(cg, "s-g")
+clean("G: docs commit, the setting off while origin keeps its documents on fwx-docs", r, 1)
+s.ok("G: the line names the README's procedure", "Moving the documents" in r.stderr, r.stderr)
+s.eq("G refused under fwx-docs leaves no commit: HEAD and origin unchanged", (rev(cg), rev(bare, "fwx-docs"), rev(bare, "master")), (head, ofd, om))
+r = st(cg, "phase", "list", "--json", session="s-g")
+clean("G: phase list", r, 0)
+s.ok("G: phase list prints the line", "Moving the documents" in r.stderr, r.stderr)
+s.eq("G: its default branch did not move", rev(cg), head)
+
+# the on race: G (setting off, origin without fwx-docs) publishes while the README's move lands on origin
+bare = dw_world(on=False, docs_branch_on_origin=False)
+cg = dw_clone(bare, "gee@example.test", "Gee Gee", set_up=False)
+cm = dw_clone(bare, "mover@example.test", "Mo Ver", set_up=False)
+clean("G: phase new", st(cg, "phase", "new", "pay", "--issue", "VIT-7", session="s-g"), 0)
+fired = hook(cg, "cd '%s' && git commit -q --allow-empty -m move && git push -q --atomic origin \"$(git commit-tree \"$(git mktree </dev/null)\" -m 'fwx documents')\":refs/heads/fwx-docs HEAD:refs/heads/master" % fwd(cm))
+r = commit_docs(cg, "s-g")
+s.ok("on race: the hook fired", os.path.exists(fired))
+clean("on race: G's docs commit", r, 1)
+s.ok("on race: G says nothing was pushed", "nothing was pushed" in r.stderr, r.stderr)
+s.eq("on race: origin's default branch holds no .fwx/", helpers.git(bare, "ls-tree", "--name-only", "master").split(), [".claude", "README"])
+s.eq("on race: origin's fwx-docs lacks G's document", docs_tree(bare), [])
+
+# the off race: A (set up) publishes while origin's fwx-docs is deleted
+bare = dw_world()
+ca = dw_clone(bare, A, "Ann Ay")
+clean("A: phase new", st(ca, "phase", "new", "auth", "--issue", "VIT-42", session="s-a"), 0)
+fired = hook(ca, "git --git-dir='%s' update-ref -d refs/heads/fwx-docs" % fwd(bare))
+r = commit_docs(ca, "s-a")
+s.ok("off race: the hook fired", os.path.exists(fired))
+clean("off race: A's docs commit", r, 1)
+s.eq("off race: origin has no fwx-docs", subprocess.run(["git", "--git-dir", bare, "rev-parse", "-q", "--verify", "refs/heads/fwx-docs"], capture_output=True).returncode, 1)
+
 s.done()

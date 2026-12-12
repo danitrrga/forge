@@ -96,6 +96,7 @@ for k in [k for k in os.environ if k.startswith("GIT_")]:  # a hook run exports 
     del os.environ[k]
 for k in helpers.SESSION_VARS:
     os.environ.pop(k, None)
+os.environ.update(helpers.GIT_ENV)  # fwx reads the git identity in this process: not the machine's
 
 s = helpers.Suite()
 
@@ -378,7 +379,7 @@ s.eq("every refusal left audit.tsv byte for byte", read(aud), before)
 nf = mk(ar, "other-dir")
 refuses("an unknown kind writes no file", lambda: state.append_audit(nf, "bogus", "x"))
 s.ok("an unknown kind: audit.tsv was not created", not os.path.exists(os.path.join(nf, "audit.tsv")))
-s.eq("AUDIT_KINDS", state.AUDIT_KINDS, ("evidence", "stage", "round"))
+s.eq("AUDIT_KINDS", state.AUDIT_KINDS, ("evidence", "stage", "round", "author"))
 s.eq("AUDIT_COLUMNS", state.AUDIT_COLUMNS, ("date", "kind", "sha", "detail", "rc"))
 
 # ---- open_phases ------------------------------------------------------------------------------------------------------
@@ -772,5 +773,148 @@ if made_link:
     finally:
         if helpers.WINDOWS and os.path.lexists(jpath):
             subprocess.run(["cmd", "/c", "rmdir", jpath], capture_output=True)
+
+# ---- authors (09.2 T1): a phase records who made it; a session sees its own and the authorless ones ---------------------
+# Seen red on the code before the author row (first FAILs shown, the rest of the section fails after them):
+#   FAIL: a phase by b@example.test is not a candidate for a@example.test: candidates ['<toy>/.fwx/milestones/v1/phases/01-b-work']
+#   FAIL: new_phase writes an author row: kinds []
+#   FAIL: no identity sees only authorless phases: candidates ['.../01-b-work', '.../02-old'], want ['.../02-old']
+A, B = "a@example.test", "b@example.test"
+
+
+def who(repo, email, name=None):
+    """The git identity of the main checkout, which is where fwx reads it; email None removes it."""
+    if email is None:
+        subprocess.run(["git", "-C", repo, "config", "--unset", "user.email"], capture_output=True, env=helpers.clean_env())
+        subprocess.run(["git", "-C", repo, "config", "--unset", "user.name"], capture_output=True, env=helpers.clean_env())
+        return
+    helpers.git(repo, "config", "user.email", email)
+    helpers.git(repo, "config", "user.name", name or email.split("@")[0].upper())
+
+
+def base(paths):
+    return [os.path.basename(str(p)) for p in paths]
+
+
+am = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})  # authors are a team's
+afr = os.path.join(am, ".fwx")
+who(am, B, "Bea Bee")
+pb = state.new_phase("b-work", cwd=am, session="sb", issue="VIT-1")
+s.eq("new_phase writes an author row: kinds", [r["kind"] for r in state.audit_rows(pb)], ["author"])
+s.eq("new_phase writes an author row: `<email> <name>` of the main checkout's git config", [r["detail"] for r in state.audit_rows(pb, "author")], [B + " Bea Bee VIT-1"])
+s.eq("the author row has no sha and no rc", [(r["sha"], r["rc"]) for r in state.audit_rows(pb)], [("", "")])
+po = mk(afr, "milestones", "v1", "phases", "02-old")  # a phase made before authors existed: no row at all
+state.append_audit(po, "stage", "discuss", sha="abc1234")
+who(am, A, "Ann Ay")
+s.eq("a phase by b@example.test is not a candidate for a@example.test: candidates", base(state.resolve(cwd=am, session="sa")["candidates"]), ["02-old"])
+s.eq("open_phases for an identity keeps its own and the authorless", base(state.open_phases(os.path.join(afr), B)), ["01-b-work", "02-old"])
+s.eq("open_phases for another identity leaves b's out", base(state.open_phases(afr, A)), ["02-old"])
+s.eq("open_phases with no identity argument is unfiltered, as before", base(state.open_phases(afr)), ["01-b-work", "02-old"])
+r = state.resolve(cwd=am, session="sa")
+s.eq("resolve never auto-binds another person's phase: the one authorless phase is the phase", base([r["phase_dir"]]), ["02-old"])
+state.append_audit(po, "stage", "closed", sha="abc1234")
+r = state.resolve(cwd=am, session="sa")
+s.eq("resolve with only b's phase open: no phase and no candidate for a", (r["phase_dir"], r["candidates"]), (None, []))
+who(am, B, "Bea Bee")
+s.eq("resolve for b: its own phase", base([state.resolve(cwd=am, session="sb2")["phase_dir"]]), ["01-b-work"])
+who(am, None)
+state.append_audit(po, "stage", "executing", sha="abc1234")  # reopened
+r = state.resolve(cwd=am, session="sn")
+s.eq("no identity sees only authorless phases: candidates", base(r["candidates"]), ["02-old"])
+s.eq("no identity: the one authorless phase is bound", base([r["phase_dir"]]), ["02-old"])
+try:  # was an authorless phase; seen red: the call returned a folder
+    state.new_phase("anon", cwd=am, issue="VIT-3")
+    msg = None
+except state.StateError as e:
+    msg = str(e)
+s.ok("no identity and new_phase in a team project: refused with the git config line", msg is not None and "git config user.email" in msg, msg)
+s.ok("no identity and new_phase: no folder made", not any("anon" in n for n in os.listdir(str(state.scope_root(state.plan_root(am), None) / "milestones" / "v1" / "phases"))))
+
+# ---- authors only in a team project (C5): a solo project's phase stays its person's on any identity -------------------------
+# Seen red: the section raised StateError: ... was made by a@example.test Ann Ay: `fwx session attach --take` takes it over (and new_phase wrote an author row)
+solo = helpers.toy_repo()
+who(solo, A, "Ann Ay")
+ps = state.new_phase("work", cwd=solo, session="so1")
+s.eq("solo: new_phase writes no author row: kinds", [r["kind"] for r in state.audit_rows(ps)], [])
+who(solo, B, "Bea Bee")
+s.eq("solo: another identity still resolves the open phase", base([state.resolve(cwd=solo, session="so2")["phase_dir"]]), ["01-work"])
+state.write_session(cwd=solo, session="so3", phase_dir=ps)
+s.eq("solo: another identity attaches it", state.read_session(cwd=solo, session="so3")["phase_dir"], ".fwx/milestones/v1/phases/01-work")
+
+# write_session: another person's phase is refused unless taken; the taker's row is the last, so the phase changes hands
+who(am, A, "Ann Ay")
+refuses("write_session of b's phase as a: refused naming the author", lambda: state.write_session(cwd=am, session="sa", phase_dir=pb), B)
+s.eq("the refusal bound nothing and wrote no row", (state.read_session(cwd=am, session="sa"), [r["kind"] for r in state.audit_rows(pb)]), (None, ["author"]))
+state.write_session(cwd=am, session="sa", phase_dir=pb, take=True)
+s.eq("take binds the phase", state.read_session(cwd=am, session="sa")["phase_dir"], ".fwx/milestones/v1/phases/01-b-work")
+s.eq("take appends the taker's author row", [r["detail"] for r in state.audit_rows(pb, "author")], [B + " Bea Bee VIT-1", A + " Ann Ay"])
+s.eq("after the hand-off a's candidates hold the phase", "01-b-work" in base(state.open_phases(afr, A)), True)
+s.eq("after the hand-off b's candidates no longer hold it", "01-b-work" in base(state.open_phases(afr, B)), False)
+state.write_session(cwd=am, session="sa2", phase_dir=pb)
+s.eq("a session binds its own phase with no take, and writes no row", (state.read_session(cwd=am, session="sa2") is not None, len(state.audit_rows(pb, "author"))), (True, 2))
+who(am, None)
+for take in (False, True):
+    refuses("write_session of an authored phase with no identity (take=%s): refused with the git config line" % take,
+            lambda: state.write_session(cwd=am, session="sn2", phase_dir=pb, take=take), "git config user.email")
+s.eq("no identity: nothing bound, no row", (state.read_session(cwd=am, session="sn2"), len(state.audit_rows(pb, "author"))), (None, 2))
+state.write_session(cwd=am, session="sn2", phase_dir=po)
+s.eq("no identity binds an authorless phase", state.read_session(cwd=am, session="sn2")["phase_dir"], ".fwx/milestones/v1/phases/02-old")
+s.eq("AUDIT_KINDS has author", "author" in state.AUDIT_KINDS, True)
+refuses("an author row with no detail", lambda: state.append_audit(po, "author", ""), "author")
+
+# ---- the one predicate (09.2 T7): every list and every find goes through state.mine ---------------------------------------
+# Seen red on 0e924dc: AttributeError: module 'fwx.state' has no attribute 'mine'
+# Negative control, a gate wired only into open_phases (find_phase's and resolve's lists keep their own copies):
+#   FAIL: every list goes through mine: find_phase's open list still offers 43-db
+tg = helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps({"schema": 1, "project": {"team": True}}) + "\n"})
+tfr = os.path.join(tg, ".fwx")
+who(tg, B, "Bea Bee")
+pb43 = state.new_phase("db", cwd=tg, session="tg-b", issue="VIT-43")
+who(tg, A, "Ann Ay")
+pa42 = state.new_phase("auth", cwd=tg, session="tg-a", issue="VIT-42")
+s.eq("mine: the same email", (state.mine(pa42, A + " Ann Ay"), state.mine(pb43, A + " Ann Ay")), (True, False))
+s.eq("mine: no identity holds only authorless phases", (state.mine(pa42, None), state.mine(po, None)), (False, True))
+s.eq("mine: False (a solo project) holds every phase", (state.mine(pa42, False), state.mine(pb43, False)), (True, True))
+real_mine = state.mine
+state.mine = lambda phase_dir, me: False
+try:
+    s.eq("every list goes through mine: open_phases offers nothing", state.open_phases(tfr, A), [])
+    try:
+        state.find_phase(["v1", "--phase", "99"], cwd=tg, session="tg-a")
+        msg = ""
+    except state.StateError as e:
+        msg = str(e)
+    s.ok("every list goes through mine: find_phase's open list offers nothing", "43-db" not in msg and "no open phase" in msg,
+         "find_phase's open list still offers 43-db: " + msg)
+    r = state.resolve(cwd=tg, session="tg-a")
+    s.eq("every list goes through mine: resolve's candidates and phase", (r["candidates"], r["phase_dir"]), ([], None))
+    refuses("every find goes through mine: the number form of an own phase is refused", lambda: state.find_phase(["v1", "--phase", "42"], cwd=tg, session="tg-a"), "--take")
+finally:
+    state.mine = real_mine
+refuses("find_phase of another person's phase by path", lambda: state.find_phase([str(pb43)], cwd=tg, session="tg-a"), "--take")
+s.eq("find_phase of one's own phase by path", [p.name for p in state.find_phase([str(pa42)], cwd=tg, session="tg-a")], ["42-auth"])
+state.write_session(cwd=tg, session="tg-a", phase_dir=pa42)
+state.append_audit(pa42, "author", B + " Bea Bee")  # b took it
+refuses("a bound phase another person took: find with nothing named names the taker", lambda: state.find_phase([], cwd=tg, session="tg-a"), B)
+s.eq("a bound phase another person took: resolve answers unbound", state.resolve(cwd=tg, session="tg-a")["phase_dir"], None)
+
+# a project without `team`: the gate returns before reading git config, an authored phase is found, attached and listed as today
+# Seen red on 0e924dc: the same AttributeError (state.mine), and a solo project's authored phase dropped from resolve's candidates
+sg = helpers.toy_repo()
+sp = state.new_phase("work", cwd=sg, session="sg-1")
+state.append_audit(sp, "author", B + " Bea Bee")
+real_git = state._git
+reads = []
+state._git = lambda cwd, *args: (reads.append(args), real_git(cwd, *args))[1]
+try:
+    s.eq("solo: an authored phase found by number", [p.name for p in state.find_phase(["v1", "--phase", "1"], cwd=sg, session="sg-2")], ["01-work"])
+    s.eq("solo: an authored phase found by path", [p.name for p in state.find_phase([str(sp)], cwd=sg, session="sg-2")], ["01-work"])
+    state.write_session(cwd=sg, session="sg-2", phase_dir=sp)
+    s.eq("solo: an authored phase attached", state.read_session(cwd=sg, session="sg-2")["phase_dir"], ".fwx/milestones/v1/phases/01-work")
+    s.eq("solo: an authored phase is a candidate", base(state.resolve(cwd=sg, session="sg-3")["candidates"]), ["01-work"])
+    s.eq("solo: open_phases through the gate", base(state.open_phases(os.path.join(sg, ".fwx"), state.team_gate(sg, "find"))), ["01-work"])
+finally:
+    state._git = real_git
+s.eq("solo: git config was never read", [a for a in reads if a[:1] == ("config",)], [])
 
 s.done()

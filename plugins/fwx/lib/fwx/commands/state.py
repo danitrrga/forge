@@ -11,8 +11,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
-from fwx import config, plan_form, routes, state
+from fwx import config, docs_branch, plan_form, routes, state
 from fwx.core import stages
 
 PROG = "fwx state"  # main() sets it to the name the command ran under (`fwx phase new`), for the messages
@@ -40,7 +41,7 @@ def _unresolved(r):
     if r["candidates"]:
         return ("no phase is bound to this session and %d are open: %s (bind one with `fwx session attach PHASE_DIR`)"
                 % (len(r["candidates"]), ", ".join(r["candidates"])))
-    return "no open phase in %s (`fwx phase new SLUG` makes one)" % r["plan_root"]
+    return "no open phase in %s (`%s` makes one)" % (r["plan_root"], state.new_command())
 
 
 def _bound_to(r, bound):
@@ -104,22 +105,27 @@ def cmd_resolve(a):
 
 
 def cmd_list(a):
+    _pull_default()
     root = state.plan_root()
     scope = state.scope_root(root, a.subproject)
     out = {"plan_root": str(root), "subproject": a.subproject, "subprojects": state.subprojects(root), "milestones": []}
+    me = state.team_gate(None, "find")  # False in a project without `team`: nothing is marked there
     for m in state.milestones(scope):
         rows = []
         for p in state.phases(scope, m):
             stage = state.last_stage(p)
             rows.append({"name": p.name, "dir": str(p), "stage": stage, "open": stage not in state.CLOSED_STAGES,
-                         "subphases": [x.name for x in state.subphases(p)]})
+                         "author": state.author(p), "subphases": [x.name for x in state.subphases(p)]})
+            if me is not False:
+                rows[-1]["yours"] = state.author(p) is not None and state.mine(p, me)
         out["milestones"].append({"name": m, "phases": rows})
     if a.json:
         _dump(out)
         return 0
     for m in out["milestones"]:
         for p in m["phases"]:
-            print("%s/%s  %s  %s" % (m["name"], p["name"], p["stage"] or "-", "open" if p["open"] else "done"))
+            print("%s/%s  %s  %s%s" % (m["name"], p["name"], p["stage"] or "-", "open" if p["open"] else "done",
+                                         "  " + p["author"] + ("  (yours)" if p.get("yours") else "") if p["author"] else ""))
             for x in p["subphases"]:
                 print("    %s" % x)
     return 0
@@ -147,15 +153,22 @@ def cmd_use(a):
         phase = os.path.abspath(a.phase_dir)
         state._check_phase_dir(phase, "use")  # the state layer's own test of what a phase folder is
         sub = _subproject_of(phase)
-    state.write_session(session=a.session, subproject=sub, phase_dir=phase)
+    state.write_session(session=a.session, subproject=sub, phase_dir=phase, take=a.take)
     print("session %s: %s, phase %s" % (state.session_id(a.session), sub or "root", os.path.relpath(phase, os.path.dirname(str(state.plan_root()))) if phase else "none"))
     return 0
 
 
 # ---- making and cancelling --------------------------------------------------------------------------------------
 
+def _issue_key(text):
+    if not state._ISSUE.match(text):
+        raise argparse.ArgumentTypeError("%r is not an issue key (LETTERS-NUMBER, as VIT-42)" % text)
+    return text
+
+
 def cmd_new_phase(a):
-    folder = state.new_phase(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session)
+    _pull_default()
+    folder = state.new_phase(a.slug, subproject=a.subproject, milestone=a.milestone, session=a.session, issue=a.issue)
     print(folder)
     return 0
 
@@ -202,29 +215,185 @@ def docs_files(main):
                   if not n.startswith(".") and DOCS.match(os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")))
 
 
+def _ignored(main, paths):
+    """The `paths` (relative to the main checkout) its rules ignore, as for an untracked file there. Once `.fwx/` is a worktree its own
+    `/.fwx/` line in .git/info/exclude hides every path, so the rules are asked in a scratch git dir holding that file without the
+    line, the main checkout's own `core.excludesFile` and the main checkout as work tree; `git add` inside `.fwx/` never sees them."""
+    exclude = state._git(main, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").stdout.strip()
+    try:
+        with open(exclude, encoding="utf-8", errors="replace") as f:
+            kept = [l for l in f.read().splitlines() if l.strip() != "/%s/" % state.PLAN_DIR]
+    except OSError:
+        kept = []
+    local = state._git(main, "config", "--local", "--type=path", "--get", "core.excludesFile").stdout.strip()
+    with tempfile.TemporaryDirectory(prefix="fwx-ignore-") as scratch:
+        if subprocess.run(["git", "init", "-q", scratch], capture_output=True).returncode:
+            raise state.StateError("git init failed in a scratch folder: the ignore rules of %s could not be asked" % main)
+        os.makedirs(os.path.join(scratch, ".git", "info"), exist_ok=True)
+        with open(os.path.join(scratch, ".git", "info", "exclude"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(kept) + "\n")
+        cfg = ["-c", "core.excludesFile=" + local] if local else []
+        r = subprocess.run(["git", "--git-dir", os.path.join(scratch, ".git"), "--work-tree", main] + cfg + ["check-ignore", "--no-index", "-z", "--stdin"],
+                           input="\0".join(paths), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode not in (0, 1):
+        raise state.StateError("git check-ignore failed: %s" % r.stderr.strip())
+    return {p for p in r.stdout.split("\0") if p}
+
+
+def _publishable(main, repo, strip, files):
+    """Which of `files` (relative to `repo`, whose paths lie under `strip` in the main checkout) `fwx docs commit` stages, the same on
+    both paths: a document git already tracks in `repo` always (an ignore rule that arrived later must not strand its edits), an untracked
+    one only when the main checkout's rules do not ignore it, quietly."""
+    tracked = set(state._git(repo, "ls-files", "-z").stdout.split("\0"))
+    new = [f for f in files if f not in tracked]
+    ignored = _ignored(main, [state.PLAN_DIR + "/" + f if strip else f for f in new]) if new else set()
+    return [f for f in files if f in tracked or (state.PLAN_DIR + "/" + f if strip else f) not in ignored]
+
+
 def cmd_commit_docs(a):
-    """The documents of `.fwx/` (its .md and .tsv files and demo/ pages, no file whose name starts with a dot) committed in the main
-    checkout with git alone, so it runs from any shell: a log, a capture or any other file stays out, a tracked one included."""
+    """The documents of `.fwx/` (its .md and .tsv files and demo/ pages, no file whose name starts with a dot) committed with git alone,
+    so it runs from any shell: a log, a capture or any other file stays out, a tracked one included. In the main checkout; in a clone set
+    up on `fwx-docs` (project.docs_branch) in `.fwx/` itself, a worktree of that branch, from a main checkout on any branch."""
     main = config.main_checkout()
-    if state._git(main, "check-ignore", "-q", state.PLAN_DIR + "/project.md").returncode == 0:
+    team = config.team(main)
+    default = _default_branch(main) if team else None
+    if team:
+        try:
+            line = docs_branch.disagreement(main, default)
+        except docs_branch.FetchError:
+            line = None  # committed as today: _publish reports the fetch
+        if line:
+            raise state.StateError(line)  # before any commit: a refused publish leaves nothing behind
+    on_docs = config.docs_branch(main) and docs_branch.set_up(main)
+    root = os.path.join(main, state.PLAN_DIR)
+    if not on_docs and state._git(main, "check-ignore", "-q", state.PLAN_DIR + "/project.md").returncode == 0:
         raise state.StateError("%s/ is ignored in %s (its history lives on the data side): commit it the way the project's "
                                "instructions say" % (state.PLAN_DIR, main))
-    root = os.path.join(main, state.PLAN_DIR)
-    files = docs_files(main)
+    if team and not on_docs:
+        here = state._git(main, "branch", "--show-current").stdout.strip()
+        if here != default:
+            raise state.StateError("the main checkout is on %s, not %s: documents are committed on %s only; run `git switch %s` "
+                                   "(commit or stash that branch's work first), then run this again" % (here or "a detached HEAD", default, default, default))
+    repo, strip = (root, state.PLAN_DIR + "/") if on_docs else (main, "")  # the checkout git runs in, and the prefix of its paths
+    files = [f[len(strip):] for f in docs_files(main)]
+    files = _publishable(main, repo, strip, files)
+    # a tracked document deleted on disk (a removed phase) is committed too, or it stays a dirty file the rebase refuses
+    gone = state._git(repo, "ls-files", "--deleted", "-z", "--", *([] if on_docs else [state.PLAN_DIR])).stdout.split("\0")
+    files = sorted(set(files) | {f for f in gone if f and not os.path.basename(f).startswith(".") and DOCS.match(f[len(state.PLAN_DIR) + 1:] if not on_docs else f)})
     if files:
-        r = subprocess.run(["git", "-C", main, "add", "--pathspec-from-file=-", "--pathspec-file-nul"], input="\0".join(files),
+        r = subprocess.run(["git", "-C", repo, "add", "--pathspec-from-file=-", "--pathspec-file-nul"], input="\0".join(files),
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode:
             raise state.StateError("git add failed: %s" % r.stderr.strip())
     # Only these files: whatever else is staged in the checkout stays staged, for the commit it was staged for.
-    if not files or state._git(main, "diff", "--cached", "--quiet", "--", *files).returncode == 0:
+    if not files or state._git(repo, "diff", "--cached", "--quiet", "--", *files).returncode == 0:
         print("nothing to commit in %s" % root)
-        return 0
-    r = state._git(main, "commit", "-q", "-m", a.message, "--only", "--", *files)
-    if r.returncode:
-        raise state.StateError("git commit failed: %s" % (r.stderr.strip() or r.stdout.strip()))
-    print("committed %s" % state._git(main, "rev-parse", "--short", "HEAD").stdout.strip())
+    else:
+        r = state._git(repo, "commit", "-q", "-m", a.message, "--only", "--", *files)
+        if r.returncode:
+            raise state.StateError("git commit failed: %s" % (r.stderr.strip() or r.stdout.strip()))
+        print("committed %s" % state._git(repo, "rev-parse", "--short", "HEAD").stdout.strip())
+    if team:
+        _publish(main, default)
     return 0
+
+
+PUSH_TRIES = 3  # the push, then up to two more after a fetch and a rebase
+
+
+def _default_branch(main):
+    name = config.load(main, quiet=True)["project"].get("default_branch")
+    if not name:
+        r = state._git(main, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+        name = r.stdout.strip().split("/", 1)[-1] if r.returncode == 0 else ""
+    if not name:
+        raise state.StateError("the default branch is not known: set project.default_branch in .claude/fwx.json")
+    return name
+
+
+def _pull_default():
+    """Team project: fetch origin and fast-forward where the documents are kept (the default branch of the main checkout, or `.fwx/`
+    when it is a worktree of `fwx-docs`), so what teammates pushed is on disk before a phase is listed or a number is checked. Never
+    changes a working file except by the fast-forward; whatever stops it (another branch, a local commit, a change git will not
+    fast-forward over, origin unreachable, the setting and origin disagreeing) leaves the checkout as it is and prints one line on
+    stderr with the command to run, and the command goes on with what is on disk."""
+    main = config.main_checkout()
+    if not config.team(main):
+        return
+    if state._git(main, "remote", "get-url", "origin").returncode:
+        return  # no origin: nothing to pull from
+    try:
+        default = _default_branch(main)
+    except (state.StateError, config.ConfigError) as e:
+        return sys.stderr.write("%s: not pulled: %s\n" % (PROG, e))
+    on_docs = config.docs_branch(main) and docs_branch.set_up(main)
+    here = state._git(main, "branch", "--show-current").stdout.strip()
+    if here != default and not on_docs:
+        return sys.stderr.write("%s: not pulled: the main checkout is on %s, not %s: run `git switch %s`\n"
+                                % (PROG, here or "a detached HEAD", default, default))
+    try:
+        line = docs_branch.disagreement(main, default)
+    except docs_branch.FetchError as e:
+        return sys.stderr.write("%s: not pulled: fetch from origin failed (%s): run `git pull` when it is reachable\n" % (PROG, e))
+    if line:
+        return sys.stderr.write("%s: %s\n" % (PROG, line))
+    repo, branch = (os.path.join(main, state.PLAN_DIR), docs_branch.BRANCH) if on_docs else (main, default)
+    up = "refs/remotes/origin/" + branch
+    if state._git(repo, "rev-list", "--count", "%s..HEAD" % up).stdout.strip() != "0":
+        return sys.stderr.write("%s: not pulled: %s has a commit that is not on origin/%s: run `%s`\n"
+                                % (PROG, branch, branch, "fwx docs commit" if on_docs else "git pull"))
+    n = state._git(repo, "rev-list", "--count", "HEAD..%s" % up).stdout.strip()
+    if n == "0":
+        return
+    rc, line = docs_branch.remote(repo, "merge", "--ff-only", "-q", up)
+    if rc:
+        return sys.stderr.write("%s: not pulled: git will not fast-forward over the local changes (%s): run `git pull`%s\n"
+                                % (PROG, line, " in .fwx/" if on_docs else ""))
+    sys.stderr.write("%s: pulled %s commit(s) from origin/%s\n" % (PROG, n, branch))
+
+
+def _publish(main, default):
+    """Team project: the documents reach origin, by rebase and a push that never forces. On the default branch (part 2): documents
+    only, a commit outside `.fwx/` is not for this push, so it stops the command with the path. In a clone set up on `fwx-docs`: from
+    `.fwx/`, whatever branch the main checkout is on, with a lease on the tip it rebased on so a `fwx-docs` origin no longer has is
+    never recreated. Where origin keeps the documents is read again on each try, after its fetch."""
+    on_docs = config.docs_branch(main)
+    own = state.PLAN_DIR + "/"
+    if not on_docs:
+        dirty = [l[3:] for l in state._git(main, "status", "--porcelain", "--untracked-files=no").stdout.splitlines() if not l[3:].startswith(own)]
+        if dirty:
+            raise state.StateError("%s changed outside %s: commit or restore it, then run this again (the documents are committed here, not pushed)"
+                                   % (dirty[0], state.PLAN_DIR + "/"))
+    repo, branch = (os.path.join(main, state.PLAN_DIR), docs_branch.BRANCH) if on_docs else (main, default)
+    for attempt in range(PUSH_TRIES):
+        try:
+            line = docs_branch.disagreement(main, default)
+        except docs_branch.FetchError as e:
+            raise state.StateError("fetch from origin failed, so nothing was pushed: %s" % e)
+        if line:
+            raise state.StateError("%s (nothing was pushed)" % line)
+        up = "refs/remotes/origin/" + branch
+        if not on_docs:
+            # every commit about to be pushed, not their net tree: a file one commit adds and the next removes would be published
+            # A merge is not pushed: the rebase below flattens it (--no-rebase-merges, whatever rebase.rebaseMerges says), so only the
+            # non-merge commits are judged, one git call each, with NUL-separated names that cannot be mistaken for anything else.
+            for c in state._git(main, "rev-list", "--no-merges", up + "..HEAD").stdout.split():
+                names = state._git(main, "diff-tree", "--root", "-r", "--no-renames", "--name-only", "-z", "--no-commit-id", c).stdout
+                for l in names.split("\0"):
+                    if l and not l.startswith(own):
+                        raise state.StateError("%s is changed by commit %s on the local %s outside %s: only documents are pushed from here, so nothing was pushed"
+                                               % (l, c[:7], default, own))
+        tip = state._git(repo, "rev-parse", up).stdout.strip()
+        rc, line = docs_branch.remote(repo, "rebase", "--no-rebase-merges", up)
+        if rc:
+            docs_branch.remote(repo, "rebase", "--abort")
+            raise state.StateError("the rebase onto origin/%s stopped, nothing was pushed (the checkout is as it was): %s" % (branch, line))
+        lease = ["--force-with-lease=refs/heads/%s:%s" % (branch, tip)] if on_docs else []
+        rc, line = docs_branch.remote(repo, "push", "-q", *lease, "origin", "HEAD:refs/heads/" + branch)
+        if rc == 0:
+            return
+        if attempt == PUSH_TRIES - 1:
+            raise state.StateError("origin refused the push after %d tries: %s" % (PUSH_TRIES, line))
 
 
 def parser():
@@ -252,9 +421,11 @@ def parser():
     g.add_argument("phase_dir", nargs="?")
     g.add_argument("--subproject")
     g.add_argument("--root", action="store_true")
+    sp.add_argument("--take", action="store_true", help="bind another person's phase and make it yours")
     sp.add_argument("--session")
     sp = add("new-phase", cmd_new_phase, "make the next phase folder and bind the session to it")
     sp.add_argument("slug")
+    sp.add_argument("--issue", type=_issue_key, metavar="KEY", help="the issue (VIT-42) whose number the phase takes; required in a team project")
     sp.add_argument("--subproject")
     sp.add_argument("--milestone")
     sp.add_argument("--session")

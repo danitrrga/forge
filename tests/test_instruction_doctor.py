@@ -4,7 +4,7 @@
 Checks:
   1. `agents md` is registered in `cli.CHECKS` and `cli.project_checks`.
   2. Shadow check: walks the project directory AND every ancestor up to the filesystem/drive root,
-     FAILing on any `CLAUDE.md`, `CLAUDE.local.md`, or `.claude/CLAUDE.md` (naming the exact file
+     WARNing on any `CLAUDE.md`, `CLAUDE.local.md`, or `.claude/CLAUDE.md` (naming the exact file
      and how to fix) and PASSing once removed (control).
   3. User-scope `~/.claude/CLAUDE.md`: reports a WARN noting it is unproven live whether it shadows
      project AGENTS.md; PASSes once removed.
@@ -152,9 +152,13 @@ def main():
         for label, path in shadow_targets:
             write(path, "# shadow\n")
             lv, txt = levels_and_text(row_fn("app"))
-            check("shadow FAIL on %s (names file)" % label,
-                  "FAIL" in lv and os.path.basename(path) in txt and (path in txt or lib.short(path) in txt),
+            # Red on the FAIL row: "FAIL shadow WARN, not FAIL, on project CLAUDE.md: levels ['FAIL']"; with the shadow
+            # lines moved into warns and the old summary: "FAIL no PASS beside a shadow: levels ['WARN', 'PASS']"
+            check("shadow WARN, not FAIL, on %s (names file and the migrate command)" % label,
+                  lv.count("WARN") >= 1 and "FAIL" not in lv and os.path.basename(path) in txt
+                  and (path in txt or lib.short(path) in txt) and "forge sync --migrate --apply app" in txt,
                   (lv, txt))
+            check("no PASS beside a shadow on %s: the summary is WARN" % label, "PASS" not in lv and lv[-1] == "WARN", (lv, txt))
             remove_if(path)
             lv2, txt2 = levels_and_text(row_fn("app"))
             check("control PASS after removing %s" % label, lv2 == ["PASS"], (lv2, txt2))
@@ -169,6 +173,16 @@ def main():
         remove_if(user_claude)
         lv2, txt2 = levels_and_text(row_fn("app"))
         check("control PASS after removing ~/.claude/CLAUDE.md", lv2 == ["PASS"], (lv2, txt2))
+
+        # A shadow next to a stub AGENTS.md still FAILs (negative control: the shadow demotion must not swallow it).
+        write(os.path.join(app, "CLAUDE.md"), "# shadow\n")
+        write(os.path.join(app, "AGENTS.md"), "@CLAUDE.md\n")
+        lv, txt = levels_and_text(row_fn("app"))
+        check("stub AGENTS.md still FAILs beside a shadow", "FAIL" in lv, (lv, txt))
+        remove_if(os.path.join(app, "CLAUDE.md"))
+        write(os.path.join(app, "AGENTS.md"), "\n".join([
+            "# app", "", "Mentions `CLAUDE.md` in prose only.", "", "@AGENTS.local.md", "@[local](AGENTS.local.md)", "",
+        ]))
 
         # --- Stub checks
         ag = os.path.join(app, "AGENTS.md")

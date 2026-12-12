@@ -57,7 +57,7 @@ DEFAULTS = {
     "project": {"name": None, "main_checkout": None, "linear_project": None, "default_branch": None,
                 "factory_branch": "factory", "checks": [], "protected_paths": [],
                 "production": {"branches": [], "commands": []}, "verdict_command": None, "ui": False,
-                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}, "app_run": None},
+                "checks_quick": [], "worktree_setup": [], "check_timeout_s": 20 * 60, "repos": {}, "app_run": None, "team": False, "docs_branch": False},
     "factory": {"ui_bugs": False},
     "models": _seed(),
     "agents": {"council": "antigravity"},
@@ -312,6 +312,67 @@ def _check_timeout(cfg, path):
                    % (v if len(repr(v)) < 40 else "a number of %d digits" % len(str(v)), MAX_CHECK_TIMEOUT_S))
 
 
+def _check_team(cfg, path):
+    """project.team: whether several people work in the project, so a new phase must name its issue. A boolean or nothing."""
+    v = cfg["project"].get("team")
+    if not isinstance(v, bool):
+        raise _bad(path, "project.team is %r, not true or false" % (v,))
+
+
+def _docs_branch_error(project, path):
+    """The refusal of project.docs_branch, or None: a boolean, true only in a team project and never beside a protected default branch
+    (the documents go to their own branch precisely so the default branch needs no pull request)."""
+    v = project.get("docs_branch", False)
+    if not isinstance(v, bool):
+        return _bad(path, "project.docs_branch is %r, not true or false" % (v,))
+    if v and project.get("team") is not True:
+        return _bad(path, "project.docs_branch is true but project.team is not: the documents branch is for a team project, "
+                          "set project.team to true or remove project.docs_branch")
+    if v and project.get("default_branch_protected") is True:
+        return _bad(path, "project.docs_branch is true beside project.default_branch_protected: true: a protected default branch "
+                          "keeps its documents on the phase's pull request, remove project.docs_branch")
+    return None
+
+
+def _check_docs_branch(cfg, path):
+    e = _docs_branch_error(cfg["project"], path)
+    if e:
+        raise e
+
+
+def docs_branch(cwd=None):
+    """`project.docs_branch` of the workspace's file, read with `team` and nothing else, so a bad value elsewhere never stops `fwx docs
+    commit`. A missing or unreadable file is False; a value that is no boolean, true without `team`, or true beside
+    `default_branch_protected` is a ConfigError."""
+    path = os.path.join(_home(cwd)[0], FILE)
+    try:
+        data = _read(path)
+    except UnreadableFile:
+        return False
+    project = (data or {}).get("project")
+    if not isinstance(project, dict):
+        return False
+    e = _docs_branch_error({k: project.get(k) for k in ("docs_branch", "team", "default_branch_protected") if k in project}, path)
+    if e:
+        raise e
+    return project.get("docs_branch", False)
+
+
+def team(cwd=None):
+    """`project.team` of the workspace's file and nothing else of it, so a bad value elsewhere never stops `fwx phase new`. A missing
+    or unreadable file is False, as before the key existed; a `team` that is no boolean is a ConfigError."""
+    path = os.path.join(_home(cwd)[0], FILE)
+    try:
+        data = _read(path)
+    except UnreadableFile:
+        return False
+    project = (data or {}).get("project")
+    v = project.get("team", False) if isinstance(project, dict) else False
+    if not isinstance(v, bool):
+        raise _bad(path, "project.team is %r, not true or false" % (v,))
+    return v
+
+
 def load(cwd=None, quiet=False):
     """The configuration: the main checkout's .claude/fwx.json laid over DEFAULTS, validated. `_source` is the
     path read, or None when the file is missing (then one line on stderr, once per process, unless `quiet`)."""
@@ -338,6 +399,8 @@ def load(cwd=None, quiet=False):
         for key in REPO_KEYS:
             cfg["project"][key] = copy.deepcopy(entry.get(key, DEFAULTS["project"][key]))
     _check_timeout(cfg, source)
+    _check_team(cfg, source)
+    _check_docs_branch(cfg, source)
     if cfg["project"].get("repos") is None:  # an explicit `"repos": null` means none, as a missing key does
         cfg["project"]["repos"] = {}
     cfg["_source"] = source

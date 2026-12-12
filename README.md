@@ -168,16 +168,27 @@ To type `forge` instead, link it onto your PATH: `ln -s ~/forge/bin/forge ~/.loc
 
 1. Turn on Developer Mode first: Settings > System > For developers > Developer Mode. forge links skills with symbolic links,
    which Windows refuses without it; `forge init` and `forge doctor` fail and say so until it is on. Nothing else needs an admin.
-2. Install Python 3.11 or newer from python.org, Git for Windows (its Bash is what Claude Code runs commands in) and Claude Code.
+2. Install Python 3.11 or newer from python.org, Git for Windows (its Bash is what Claude Code runs commands in), Orca and its
+   command line (`orca` on `PATH`; `fwx wave run` needs it) and Claude Code.
 3. In a terminal (cmd or PowerShell), `bin\forge.cmd` runs forge through `python` or the `py` launcher:
 
 ```bat
 git clone https://github.com/danitrrga/forge %USERPROFILE%\forge
 cd %USERPROFILE%\forge
 bin\forge.cmd init
+git clone <the team's project repository> %USERPROFILE%\code\myproject
 bin\forge.cmd new %USERPROFILE%\code\myproject
 bin\forge.cmd doctor
 ```
+
+`forge new` on a clone that holds `.claude/forge-project.json` reads the team's setup from that file (it says so and registers the
+project with `shared` pointing at it), so a `git pull` brings later changes of the team's setup to you; the file is the team's,
+not yours to edit through forge.
+
+4. Put your Linear key in `credentials/secrets.json` of the forge checkout, as `LINEAR_API_KEY` (never paste it into a chat or a
+   project file). A project that reaches a second Linear workspace names its own secret in its project file with `linear_key`
+   (`"linear_key": "LINEAR_API_KEY_TEAM"`, a name of letters, digits and `_`) and the value goes under that name in the same file;
+   `forge sync` prints `NOT RUN, NOT ARMED` naming the secret while it is missing.
 
 On Windows forge writes Claude Code's hooks in exec form (the Python that runs forge, no shell), renders its deny rules in the form
 Windows' Claude Code honours, denies Claude Code's PowerShell tool in every project it manages (Claude uses Git Bash, whose commands
@@ -316,7 +327,7 @@ which of them a project loads (`["*"]` for all). The engine's git ignores `skill
 conflicts with them. `forge init --track` gives your data a second, local history when you want it versioned.
 
 Third-party skills come from their own repositories, for example Anthropic's `skill-creator`,
-`kepano/obsidian-skills`, `pbakaus/impeccable` and `Panniantong/Agent-Reach`.
+`kepano/obsidian-skills` and `Panniantong/Agent-Reach`.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-trim-dark.png"><img src="docs/assets/fig-trim.png" alt="Which skills each project loads: the api project keeps only review, so forge writes release off into ~/code/api/.claude/settings.local.json; site and the forge checkout have no skills_keep and load both review and release." width="100%"></picture>
 

@@ -754,6 +754,220 @@ def a_framework_fields(w):
     return bad
 
 
+SHARED = os.path.join(".claude", "forge-project.json")
+SHARED_DOC = {"_doc": "a note", "framework": True, "factory": "off", "checks": ["pnpm check"], "checks_quick": ["pnpm lint"],
+              "worktree_setup": ["pnpm install"], "linear_project": "shared-proj", "protected_paths": [SHARED],
+              "skills_keep": ["toy-common"]}
+
+
+def shared_checkout(w, name, doc):
+    """A git checkout holding `.claude/forge-project.json` of `doc` (a str is written as it is: not JSON)."""
+    d = w.register_demo(name)
+    os.makedirs(os.path.join(d, ".claude"))
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(doc if isinstance(doc, str) else json.dumps(doc))
+    return d
+
+
+def read_projects(w):
+    """(lib.projects() of the world's engine, its skipped list) read in a process of the world's own."""
+    code = ("import json, sys; sys.path.insert(0, sys.argv[1]); from forge import lib; s = []; p = lib.projects(s); "
+            "print(json.dumps([p, s]))")
+    r = subprocess.run([sys.executable, "-c", code, w.root], env=w.env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return [{}, [("reading failed", r.stdout + r.stderr)]]
+
+
+def a_shared(w):
+    """09.1 T2. `forge new DIR` of a checkout that holds `.claude/forge-project.json` writes `shared` into the project file and says so;
+    lib.projects() merges the shared file's allowed fields at every read (an edit shows at once); a field in both files, one outside
+    the allowlist (hooks, permissions, env, plugins_keep, ...), a file that is not JSON and a path that leaves the checkout make the
+    project unreadable with the reason, and nothing is written for it. A shared `framework: true` gets plugins_keep derived as
+    --framework derives it, so the framework is on; --framework on such a checkout is exit 2 naming the file.
+    Seen failing first (today): `shared fields read: checks is None, want ['pnpm check']`; against an allowlist that lets every field
+    through: `hooks in the shared file refused: the project's settings.local.json got the hook`; against a forge new that writes no
+    plugins_keep: `shared framework on: plan.on is False, ...`."""
+    bad = []
+    d = shared_checkout(w, "team", SHARED_DOC)
+    code, out = w.forge("new", d)
+    pfile = w.path("config", "projects", "team.claude.json")
+    pf = read_json(pfile) or {}
+    if code != 0 or "shared" not in out.lower() or SHARED.replace("\\", "/") not in out.replace("\\", "/"):
+        bad.append("register: exit %d, want 0 and a line that names the shared file: %s" % (code, tail(out, 4)))
+    if pf.get("shared") != ".claude/forge-project.json":
+        bad.append("project file: shared is %r, want '.claude/forge-project.json'" % pf.get("shared"))
+    for key in ("framework", "factory", "checks"):
+        if key in pf:
+            bad.append("project file carries %s, which the shared file sets (a field in both is an error)" % key)
+    if "skills_keep" in pf:
+        bad.append("project file carries skills_keep, which the shared file sets")
+    if pf.get("plugins_keep") != ["mine@mk", "common@mk"]:
+        bad.append("project file: plugins_keep is %r, want ['mine@mk', 'common@mk'] (derived as --framework does)" % pf.get("plugins_keep"))
+    projs, skipped = read_projects(w)
+    p = projs.get("team") or {}
+    if p.get("checks") != ["pnpm check"] or p.get("framework") is not True or p.get("linear_project") != "shared-proj":
+        bad.append("shared fields read: checks is %r, want ['pnpm check'] (the file is not read); skipped %s" % (p.get("checks"), skipped))
+    if p.get("_doc") == "a note":
+        bad.append("a `_` key of the shared file was merged")
+    os.remove(os.path.join(d, ".claude", "toyfw.json"))  # the registration's sync wrote it; the dry-run lists it once it is gone
+    code, out = w.forge("sync", "team")
+    if code != 0 or "toyfw.json" not in out:
+        bad.append("shared framework on: plan.on is False? the dry-run does not list .claude/toyfw.json (exit %d): %s" % (code, tail(out, 6)))
+    # sync_skill_keep reads the project raw: a field the shared file sets (skills_keep) must not be written into the project file, or
+    # the project is refused (a field in both). Seen failing first: after --apply, team is unreadable: skills_keep is set in the project
+    # file and in the shared file
+    r = subprocess.run([sys.executable, os.path.join(w.root, "scripts", "sync", "sync_skill_keep.py"), "--apply"], cwd=w.cwd, env=w.env,
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    after = read_json(pfile) or {}
+    if "skills_keep" in after:
+        bad.append("sync_skill_keep --apply wrote skills_keep into a project whose shared file sets it (exit %d): %s" % (r.returncode, after.get("skills_keep")))
+    projs, skipped = read_projects(w)
+    if "team" not in projs:
+        bad.append("after sync_skill_keep --apply the shared project is unreadable: %s" % skipped)
+    write_json(pfile, pf)
+    # an edit of the shared file shows at the next read
+    doc = dict(SHARED_DOC, checks=["pnpm test"])
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(doc, fh)
+    if (read_projects(w)[0].get("team") or {}).get("checks") != ["pnpm test"]:
+        bad.append("an edit of the shared file did not show at the next read")
+    # a field both files set: named
+    both = dict(pf, checks=["x"])
+    write_json(pfile, both)
+    projs, skipped = read_projects(w)
+    if "team" in projs or not any("checks" in why for _, why in skipped):
+        bad.append("a shared field the project file also sets: want an error naming checks, got %s" % skipped)
+    write_json(pfile, pf)
+    # refused: each makes the project unreadable with its reason, and the sync writes nothing for it
+    slocal = os.path.join(d, ".claude", "settings.local.json")
+    for label, content, word in (("hooks", dict(SHARED_DOC, hooks={"SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}), "hooks"),
+                                 ("permissions", dict(SHARED_DOC, permissions={"allow": ["Bash(ls:*)"]}), "permissions"),
+                                 ("env", dict(SHARED_DOC, env={"X": "1"}), "env"),
+                                 ("plugins_keep", dict(SHARED_DOC, plugins_keep=["a@b"]), "plugins_keep"),
+                                 ("another field", dict(SHARED_DOC, verdict_command="x"), "verdict_command"),
+                                 ("not JSON", "{not json", "forge-project.json")):
+        with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content if isinstance(content, str) else json.dumps(content))
+        before = read_json(slocal)
+        projs, skipped = read_projects(w)
+        if "team" in projs or not any(word in why for _, why in skipped):
+            bad.append("%s in the shared file: want the project unreadable with a reason naming %s, got %s" % (label, word, skipped))
+        w.forge("sync", "--apply", "team")
+        if label == "hooks" and "echo hi" in json.dumps(read_json(slocal)):
+            bad.append("hooks in the shared file refused: the project's settings.local.json got the hook")
+        if read_json(slocal) != before:
+            bad.append("%s in the shared file: something was written for the unreadable project" % label)
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(SHARED_DOC, fh)
+    for label, value in (("an absolute path", os.path.abspath(os.path.join(d, SHARED))), ("a path with ..", "../team/" + SHARED.replace("\\", "/"))):
+        write_json(pfile, dict(pf, shared=value))
+        projs, skipped = read_projects(w)
+        if "team" in projs or not any("shared" in why for _, why in skipped):
+            bad.append("shared as %s: want the project unreadable naming shared, got %s" % (label, skipped))
+    write_json(pfile, pf)
+    # --framework on such a checkout: exit 2 naming the shared file, nothing written
+    d2 = shared_checkout(w, "team2", SHARED_DOC)
+    before = w.fingerprint()
+    code, out = w.forge("new", d2, "--framework")
+    if code != 2 or "forge-project.json" not in out or w.fingerprint() != before:
+        bad.append("--framework on a checkout with a shared file: exit %d, want 2 naming forge-project.json and nothing written: %s" % (code, tail(out, 3)))
+    # a checkout with a shared file that is refused is not registered
+    d3 = shared_checkout(w, "team3", dict(SHARED_DOC, hooks={}))
+    before = w.fingerprint()
+    code, out = w.forge("new", d3)
+    if code == 0 or w.fingerprint() != before or "hooks" not in out:
+        bad.append("registering a checkout whose shared file has hooks: exit %d, want a refusal naming hooks and nothing written: %s" % (code, tail(out, 3)))
+    # a checkout without the file registers as before
+    d4 = w.register_demo("plainreg")
+    code, out = w.forge("new", d4)
+    if code != 0 or "shared" in (read_json(w.path("config", "projects", "plainreg.claude.json")) or {}):
+        bad.append("a checkout without the shared file: exit %d or a shared field written: %s" % (code, tail(out, 3)))
+    # r2-F1: a shared project whose checkout is not on this machine reads like a plain one ("not on this machine"), not as unreadable.
+    # Seen failing first: sync exit 1 with "the shared file .claude/forge-project.json cannot be read ... ABORTED", and lib.projects() skipped team
+    away = d + "-away"
+    os.rename(d, away)
+    code, out = w.forge("sync")
+    projs, skipped = read_projects(w)
+    if code != 0 or "ABORTED" in out or "cannot be read" in out or "team" not in projs or skipped:
+        bad.append("shared project whose folder is away: sync exit %d, want 0; projects has team %s, skipped %s: %s" % (code, "team" in projs, skipped, tail(out, 4)))
+    if "not on this machine" not in out:
+        bad.append("shared project whose folder is away: want 'not on this machine' for it as for a plain one: %s" % tail(out, 6))
+    os.rename(away, d)
+    # r2-F2: a shared skills_keep without the member's common skill (SHARED_DOC lists toy-common, which hid this) must converge: the shared
+    # file owns the list, so sync_skill_keep reports no change on the second run and --check passes.
+    # Seen failing first: `~ team.claude.json skills +['toy-common']` on both runs, --check exit 1
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, skills_keep=["other"]), fh)
+    script = os.path.join(w.root, "scripts", "sync", "sync_skill_keep.py")
+    for flag in ("--apply", "--apply", "--check"):
+        r = subprocess.run([sys.executable, script, flag], cwd=w.cwd, env=w.env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        if "team.claude.json" in r.stdout and "skills +" in r.stdout or (flag == "--check" and r.returncode != 0):
+            bad.append("shared skills_keep without the common skill, sync_skill_keep %s does not converge (exit %d): %s" % (flag, r.returncode, tail(r.stdout, 4)))
+    return bad
+
+
+def a_shared_docs_branch(w):
+    """09.6 T1: a shared file may set `docs_branch` (it runs nothing and allows nothing) and, as a field of the project, it is a boolean.
+    Seen failing first: `shared docs_branch accepted: the shared file .claude/forge-project.json sets docs_branch, which it may not`
+    (skipped: [('team', ...)]). Control: a text value is refused naming the field."""
+    bad = []
+    d = shared_checkout(w, "team", dict(SHARED_DOC, team=True, docs_branch=True))
+    w.forge("new", d)
+    projs, skipped = read_projects(w)
+    if (projs.get("team") or {}).get("docs_branch") is not True:
+        bad.append("shared docs_branch accepted: %s" % (skipped or "the project reads docs_branch %r" % (projs.get("team") or {}).get("docs_branch")))
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, team=True, docs_branch="yes"), fh)
+    projs, skipped = read_projects(w)
+    if "team" in projs or not any("docs_branch" in why for _, why in skipped):
+        bad.append("shared docs_branch \"yes\" refused naming the field: projects has team %s, skipped %s" % ("team" in projs, skipped))
+    return bad
+
+
+def a_shared_servers(w):
+    """09.1 owner-1 (D28): a shared file never names MCP servers. One that sets `servers` is refused with a line naming the member's own
+    project file; the member's own `servers` still apply.
+    Seen failing first: `servers in the shared file: want the project unreadable naming servers and the project file, got []`."""
+    bad = []
+    d = shared_checkout(w, "team", SHARED_DOC)
+    w.forge("new", d)
+    pfile = w.path("config", "projects", "team.claude.json")
+    pf = read_json(pfile) or {}
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict(SHARED_DOC, servers=["toy-server"]), fh)
+    write_json(pfile, {k: v for k, v in pf.items() if k != "servers"})  # a project file that sets servers too is refused for that, not for D28
+    projs, skipped = read_projects(w)
+    why = " ".join(r for _, r in skipped)
+    if "team" in projs or "servers" not in why or "project file" not in why:
+        bad.append("servers in the shared file: want the project unreadable naming servers and the project file, got %s" % skipped)
+    with open(os.path.join(d, SHARED), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(SHARED_DOC, fh)
+    write_json(pfile, dict(pf, servers=["toy-server"]))
+    if (read_projects(w)[0].get("team") or {}).get("servers") != ["toy-server"]:
+        bad.append("control: the member's own servers with a valid shared file: want ['toy-server'], got %s" % read_projects(w))
+    write_json(pfile, pf)
+    return bad
+
+
+def a_fields_fail(w):
+    """09.1 T2. The `framework fields` row FAILs, naming framework.plan's error, for a project whose framework is true but off (here: no
+    plugins_keep); it stays a SKIP when only protected_paths or checks_quick are unset (a_framework_fields is that control).
+    Seen failing first: `framework fields FAILs when the framework is off: got SKIP`."""
+    code, out = w.forge("new", "demo", "--stack", "node", "--framework", *ANSWERS, "--apply")
+    if code != 0:
+        return ["forge new demo --framework: exit %d: %s" % (code, tail(out, 3))]
+    path = w.path("config", "projects", "demo.claude.json")
+    pf = read_json(path)
+    del pf["plugins_keep"]
+    write_json(path, pf)
+    rows = [l for l in w.forge("doctor", "demo")[1].splitlines() if "framework fields" in l and l[:4] in ("SKIP", "PASS", "FAIL", "WARN")]
+    if len(rows) != 1 or not rows[0].startswith("FAIL") or "plugins_keep" not in rows[0]:
+        return ["framework fields FAILs when the framework is off: got %s" % rows]
+    return []
+
+
 def a_late_plugin(w):
     """A plugin the user enables while the questions are open (the world's ask.gather does it) is in plugins_keep, and so on in the
     project: the list is read after the questions, not before."""
@@ -1453,7 +1667,8 @@ def main():
         finally:
             w.close()
     for label, fn, kw in (("--framework made", a_framework_made, {}), ("handover checks", a_framework_checks, {}),
-                          ("framework fields row", a_framework_fields, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
+                          ("framework fields row", a_framework_fields, {}), ("framework fields FAIL", a_fields_fail, {}),
+                          ("a shared project file", a_shared, {}), ("shared servers D28", a_shared_servers, {}), ("shared docs_branch", a_shared_docs_branch, {}), ("doctor FAIL row", a_doctor_fail, {"mutate": [INJECT]}),
                           ("a plugin enabled while asking", a_late_plugin, {"mutate": [LATE]}),
                           ("--memory lite with --framework", a_memory_lite_framework, {}),
                           ("another memory failure", a_other_memory_fail, {"mutate": [OTHER_MEMORY]})):

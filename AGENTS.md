@@ -141,7 +141,7 @@ its gitleaks step, and so the script, fail); use it when Actions minutes are out
 - A new hook row goes in `forge/hooks.py`; a row that belongs to an integration is also listed in
   `ROW_INTEGRATION`.
 - A new terminal screen goes in `forge/render.py`, the terminal look (bold and dim in a terminal, plain into a pipe or with NO_COLOR).
-- A skill is never part of the engine. Skills live in the user's `skills/<name>/SKILL.md`. (The skills under `plugins/fwx/skills/` belong to that plugin, not to the user's `skills/`.)
+- A skill is never part of the engine. Skills live in the user's `skills/<name>/SKILL.md`, or in a forge plugin's `plugins/<name>/skills/` (a plugin a project lists, read from its `forge-plugin.json`; `forge skills` links it beside the user's own, which win a name both hold). (The skills under `plugins/fwx/skills/` belong to that plugin, not to the user's `skills/`.)
 
 @AGENTS.local.md
 @[local](AGENTS.local.md)

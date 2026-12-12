@@ -42,6 +42,43 @@ if os.path.isfile(cmd):
     else:
         print("NOT RUN, NOT ARMED: fwx.cmd through cmd.exe: not Windows")
 
+# ---- bin/fwx finds a Python by itself ---------------------------------------------------------------------------------
+# Seen red on the head `#!/usr/bin/env python3` (sh bin/fwx --help with only `python` on PATH):
+#   FAIL: bin/fwx with python only: exit 127, `/usr/bin/env: 'python3': No such file or directory`
+sh = shutil.which("sh")
+entry = os.path.join(helpers.ROOT, "bin", "fwx")
+
+
+def run_entry(path_dir, *args):
+    return subprocess.run([sh, entry] + list(args), capture_output=True, text=True, env=helpers.clean_env(PATH=path_dir))
+
+
+if not sh:
+    helpers.not_run_case("sh bin/fwx", "no sh on PATH")
+else:
+    def bin_with(name, code):
+        d = helpers.mkdtemp("fwx-entry-")
+        path = helpers.git_tools(d)
+        helpers.stub(d, name, code)
+        return d, path
+    real = "import subprocess, sys\nsys.exit(subprocess.call([%r] + [a for a in sys.argv[1:] if a != '-3']))\n" % sys.executable
+    for name in ("python", "py"):
+        r = run_entry(bin_with(name, real)[1], "--help")
+        s.ok("bin/fwx with only `%s` on PATH: exit 0 and the usage (rc %d, stderr %r)" % (name, r.returncode, r.stderr[-200:]),
+             r.returncode == 0 and r.stdout.startswith("usage: fwx"), r.stdout[:80])
+    # control: the Store's `python` is a stub that runs nothing (exit 9009); it is skipped, the next candidate runs
+    d, path = bin_with("python3", "import sys\nsys.exit(9009)\n")
+    helpers.stub(d, "python", real)
+    r = run_entry(path, "--help")
+    s.ok("bin/fwx skips a python3 that runs nothing (exit 9009) and runs the next candidate (rc %d, stderr %r)" % (r.returncode, r.stderr[-200:]),
+         r.returncode == 0 and r.stdout.startswith("usage: fwx"), r.stdout[:80])
+    r = run_entry(helpers.git_tools(helpers.mkdtemp("fwx-entry-")), "--help")
+    s.ok("bin/fwx with no Python on PATH: non-zero, one line naming python.org/downloads (rc %d, stderr %r)" % (r.returncode, r.stderr),
+         r.returncode != 0 and len((r.stdout + r.stderr).strip().splitlines()) == 1
+         and "https://www.python.org/downloads/" in r.stdout + r.stderr)
+r = subprocess.run([sys.executable, entry, "--help"], capture_output=True, text=True)
+s.ok("python bin/fwx --help still works: the file stays a Python script", r.returncode == 0 and r.stdout.startswith("usage: fwx"), r.stderr[-200:])
+
 # ---- the two fwx commands that replace them --------------------------------------------------------------------------
 repo = os.path.realpath(helpers.toy_repo({"README": "toy\n", "notes.txt": "keep out\n"}))
 phase = os.path.join(repo, ".fwx", "milestones", "v1", "phases", "01-a")

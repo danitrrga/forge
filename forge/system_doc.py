@@ -76,7 +76,7 @@ def marker_error(text):
     """Why the markers in `text` are not forge's one complete pair, or None when they are (or there are none).
     The block is replaced from the first BEGIN to the first END, so a BEGIN quoted in prose or left orphaned
     started the replacement and the user's text up to the END went with it (found in an attack round: the
-    second sync took a note away). The same rule ds_readiness applies to its stanza: a file whose markers are
+    second sync took a note away). The rule: a file whose markers are
     not one complete pair is refused and named, never guessed at. The old pair counts as forge's too, but one
     old and one new marker in the same file is an error: the sync would otherwise leave two blocks."""
     nb, ne, ob, oe = _count(text)

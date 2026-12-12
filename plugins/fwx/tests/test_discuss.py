@@ -32,6 +32,7 @@ number of checks that failed):
 """
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -41,6 +42,7 @@ import helpers  # noqa: E402
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 for _k in helpers.SESSION_VARS:
     os.environ.pop(_k, None)
+os.environ.update(helpers.GIT_ENV)  # the git identity is read in this process
 s = helpers.Suite()
 try:
     from fwx import config, linear, state  # noqa: E402
@@ -256,5 +258,56 @@ s.ok("without --json: lines to read", r.returncode == 0 and r.stdout.startswith(
 r = helpers.fwx(repo, "discuss", "--json", env={"CLAUDE_CODE_SESSION_ID": "sess-1"})
 j = json.loads(r.stdout)
 s.eq("the session of the environment is the bound one", (j["bound"]["phase_dir"], j["bound"]["reentry"]), (phase, True))
+
+# ---- authors (09.2 T1): the open phases of the session's own identity, and --phase of another person's phase ----
+# Seen red on the code before the author row:
+#   FAIL: discuss open_phases leaves out b's phase: got 2 phases, want 1
+def who(repo, email, name=None):
+    if email is None:
+        for k in ("user.email", "user.name"):
+            subprocess.run(["git", "-C", repo, "config", "--unset", k], capture_output=True, env=helpers.clean_env())
+        return
+    helpers.git(repo, "config", "user.email", email)
+    helpers.git(repo, "config", "user.name", name or "Person")
+
+
+tr = toy({"project": {"linear_project": "toy-project", "team": True}})  # authors are a team's
+who(tr, "a@example.test", "Ann Ay")
+pa = state.new_phase("a-work", cwd=tr, issue="VIT-1")
+who(tr, "b@example.test", "Bea Bee")
+pbb = state.new_phase("b-work", cwd=tr, issue="VIT-2")
+who(tr, "a@example.test", "Ann Ay")
+d = discuss.build(load(tr), cwd=tr, now=NOW)
+s.eq("discuss open_phases leaves out b's phase: got %d phases, want 1" % len(d["open_phases"]), [os.path.basename(p["dir"]) for p in d["open_phases"]], ["01-a-work"])
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "02")
+s.eq("--phase of another person's phase: exit 2", r.returncode, 2)
+s.ok("--phase of another person's phase: names its author", "b@example.test" in r.stderr and "Bea Bee" in r.stderr, r.stderr)
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "01")
+s.eq("--phase of one's own phase: exit 0", r.returncode, 0)
+who(tr, None)
+os.makedirs(os.path.join(tr, ".fwx", "milestones", "v1", "phases", "03-old"))
+d = discuss.build(load(tr), cwd=tr, now=NOW)
+s.eq("no identity: only the authorless phases are open", [os.path.basename(p["dir"]) for p in d["open_phases"]], ["03-old"])
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "01")
+s.ok("no identity: --phase of an authored phase exits 2 with the git config line", r.returncode == 2 and "git config user.email" in r.stderr, r.stderr)
+
+# D33: a bound phase another person took is no longer bound; and `_bound` keeps no check of its own, the gate refuses (09.2 T7)
+# Seen red on 0e924dc: FAIL: A: discuss bound after B's take: bound.phase_dir: got '<root>/.fwx/milestones/v1/phases/42-auth', want None
+# Negative control, a `_bound` that drops its own check before find_phase calls the gate: FAIL: --phase of another person's phase: exit 0, want 2
+who(tr, "a@example.test", "Ann Ay")
+p42 = state.new_phase("auth", cwd=tr, session="sess-a", issue="VIT-42")
+r = helpers.fwx(tr, "discuss", "--json", env={"CLAUDE_CODE_SESSION_ID": "sess-a"})
+s.eq("A: discuss bound to its own phase", (r.returncode, json.loads(r.stdout)["bound"]["phase_dir"]), (0, str(p42)))
+state.append_audit(p42, "author", "b@example.test Bea Bee")  # B took it
+r = helpers.fwx(tr, "discuss", "--json", env={"CLAUDE_CODE_SESSION_ID": "sess-a"})
+j = json.loads(r.stdout) if r.returncode == 0 else {"bound": {}}
+s.eq("A: discuss bound after B's take: exit code", r.returncode, 0)
+s.eq("A: discuss bound after B's take: bound.phase_dir", j["bound"].get("phase_dir", "missing"), None)
+s.ok("A: discuss after B's take: open_phases holds none of B's", str(p42) not in [p["dir"] for p in j.get("open_phases", [])], r.stdout[:300])
+r = helpers.fwx(tr, "discuss", "--json", "--phase", "v1", "42")
+s.eq("--phase of the phase B took: exit 2", r.returncode, 2)
+s.ok("--phase of the phase B took: names B", "b@example.test" in r.stderr, r.stderr)
+r = helpers.fwx(tr, "discuss", "--json", "--phase", str(p42))
+s.ok("--phase as a path of another person's phase: exit 2 naming its author", r.returncode == 2 and "b@example.test" in r.stderr, r.stderr)
 
 s.done()

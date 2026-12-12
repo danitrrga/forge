@@ -26,7 +26,7 @@ import shutil
 import sys
 import time
 
-from forge import lib, skills, suggest
+from forge import lib, plugins, skills, suggest
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELDS = ("skills", "plugins", "servers")
@@ -220,8 +220,8 @@ def default_lists(prof):
 def resolve(project, prof, profile):
     """The lists one session of `profile` runs with: {"description", "color", "skills_keep", "plugins_keep", "servers",
     "permissions", "env"}. The base is the one skills.resolve_lists gives every project (the common skills, plugins,
-    permissions and env, and the design set's file access), then the definition, then the project's row; the `@SET` of a
-    skill is expanded from skill_keep.sets. Nothing is read from the project's own lists (a profile does not inherit from
+    permissions and env), then the definition, then the project's row, then what the forge plugins the project lists bring (their skills,
+    rules and directories); the `@SET` of a skill is expanded from skill_keep.sets. Nothing is read from the project's own lists (a profile does not inherit from
     the default) and nothing is written. ProfileError, naming the project, the profile and the cause, when it cannot."""
     def fail(cause):
         return ProfileError("profile '%s' of project '%s': %s" % (profile, project, cause))
@@ -266,9 +266,10 @@ def resolve(project, prof, profile):
     for n in out["skills_keep"]:  # after the common layer: a common skill that is not installed is no better than one of the definition
         if n != "*" and n not in installed:
             raise fail("unknown skill '%s' (no folder of that name in %s)" % (n, lib.short(SKILLS_DIR)))
+    out = plugins.merge(out, prof.get("plugins") or [])  # after the installed check: a plugin's skill is linked into the skills dir only by `forge skills`
     out.setdefault("permissions", {})
     out["env"] = {**out.get("env", {}), **d["env"]}  # the definition's env last: it wins over the common layer's
-    out = lib.resolved(out)  # `~` and `<ROOT>` (a common_env value, the design set's rules) as this machine's paths, as a project's are
+    out = lib.resolved(out)  # `~` and `<ROOT>` (a common_env value, a plugin's rules) as this machine's paths, as a project's are
     return {"description": d["description"], "color": d["color"], "skills_keep": out["skills_keep"],
             "plugins_keep": out["plugins_keep"], "servers": servers, "permissions": out["permissions"], "env": out["env"]}
 

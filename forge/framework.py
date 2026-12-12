@@ -156,6 +156,10 @@ def _document(prof, name, ppath):
         doc["project"]["app_run"] = copy.deepcopy(prof["app_run"])
     if "check_timeout_s" in prof:  # likewise: without it the file is as it was and fwx applies its default (1200 s)
         doc["project"]["check_timeout_s"] = prof["check_timeout_s"]
+    if prof.get("team") is True:  # likewise: only a team project names it
+        doc["project"]["team"] = True
+    if prof.get("docs_branch") is True:  # likewise: only a team project that keeps its documents on a branch of their own
+        doc["project"]["docs_branch"] = True
     if prof.get("repos"):  # likewise: a workspace without nested repos leaves the file as it was
         doc["project"]["repos"] = {n: dict(r, default_branch=_default_branch(os.path.join(ppath, r["path"])))
                                    for n, r in prof["repos"].items()}
@@ -187,12 +191,18 @@ def plan(prof, name):
                 os.path.join(ppath, ".claude", plugin + ".json"), _document(prof, name, ppath))
 
 
+def linear_secret(prof):
+    """The name of the secret that fills the project's env.LINEAR_API_KEY: its `linear_key`, else LINEAR_API_KEY."""
+    return prof.get("linear_key") or LINEAR_KEY
+
+
 def with_env(prof, p, secrets):
-    """`prof` with LINEAR_API_KEY=${LINEAR_API_KEY} added to its env when the framework is on and the secret
-    exists (write_settings_local resolves it, as it does every `${NAME}`); `prof` itself otherwise."""
-    if not p.on or not secrets.get(LINEAR_KEY):
+    """`prof` with LINEAR_API_KEY=${<its secret>} added to its env when the framework is on and the secret exists
+    (linear_secret; write_settings_local resolves it, as it does every `${NAME}`); `prof` itself otherwise."""
+    secret = linear_secret(prof)
+    if not p.on or not secrets.get(secret):
         return prof
-    return dict(prof, env=dict(prof.get("env") or {}, **{LINEAR_KEY: "${%s}" % LINEAR_KEY}))
+    return dict(prof, env=dict(prof.get("env") or {}, **{LINEAR_KEY: "${%s}" % secret}))
 
 
 # What the permissions step does for one project, decided without writing: the rules to add as (rule, roles), the
@@ -402,8 +412,8 @@ def write(ctx, prof, p, name, secrets):
     out = []
     if p.on:
         out += _write_file(ctx, prof, p, name)
-        if not secrets.get(LINEAR_KEY):
-            out.append("   linear key -> NOT RUN, NOT ARMED: %s is not in credentials/secrets.json (%s linear exits 2)" % (LINEAR_KEY, p.name))
+        if not secrets.get(linear_secret(prof)):
+            out.append("   linear key -> NOT RUN, NOT ARMED: %s is not in credentials/secrets.json (%s linear exits 2)" % (linear_secret(prof), p.name))
         out += marketplace.register(ctx.apply, "framework", p.name, p.path)
     if not p.on:
         out += fwxignore.drop(ctx.apply, ppath, prof.get("project") or name)
@@ -418,11 +428,17 @@ UNARMED_FIELDS = ("protected_paths", "checks_quick")
 def fields_row(only=None):
     """The `framework fields` row: for each project with `framework: true` (just `only`, when given), which of its UNARMED_FIELDS the
     project file leaves unset. All set in every project looked at is a PASS. Any unset is a SKIP, NOT RUN, NOT ARMED, which says which
-    (never a FAIL: the owner may leave them). No framework project is a SKIP of the same wording: nothing was looked at."""
+    (never a FAIL: the owner may leave them). A project whose framework is true but off (plan says why: no plugins_keep, no plugin source) is a
+    FAIL naming that reason, since it asked for the framework and gets none. No framework project is a SKIP of the same wording: nothing
+    was looked at."""
     wanted = {n: p for n, p in sorted(lib.projects().items()) if p.get("framework") is True and (only is None or n == only)}
     if not wanted:
         why = "%s has framework off" % only if only else "no project has framework: true"
         return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s, so no field was looked at" % why)
+    here = {n: p for n, p in wanted.items() if os.path.isdir(p.get("project_path") or "")}  # a folder on another machine is not asked
+    off = ["%s: %s" % (n, why) for n, p in here.items() for why in [plan(p, n).error] if why]
+    if off:
+        return lib.Result("FAIL", "framework fields", "framework is true but off -- %s" % "; ".join(off))
     unset = {n: [k for k in UNARMED_FIELDS if not p.get(k)] for n, p in wanted.items()}
     unset = {n: ks for n, ks in unset.items() if ks}
     looked = "looked at %d framework project(s)" % len(wanted)

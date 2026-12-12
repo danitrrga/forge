@@ -128,11 +128,13 @@ def run(client, sub, args):
         as_json = take_flag(args, "--json")
         if args:
             raise Usage("list --waiting takes only --json")
-        issues = client.waiting()
         if as_json:
+            issues = client.waiting()
             print(json.dumps({"count": len(issues), "issues": issues}, indent=2))
         else:
-            print("%d waiting" % len(issues))
+            team = client.project()["team"]["key"]  # first, so a key into another workspace is not `0 waiting`
+            issues = client.waiting()
+            print("%d waiting in %s (team %s)" % (len(issues), client.project_name, team))
             show(issues, False)
     elif sub == "open":
         as_json = take_flag(args, "--json")

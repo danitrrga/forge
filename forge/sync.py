@@ -31,7 +31,7 @@ Invariants (from a split-brain bug):
   * Claude project key is ALWAYS the forward-slash path; never create a backslash dup.
   * Never emit a server whose secret resolves empty -> abort that server, warn loudly.
   * The agents of a project never write in forge: every project but forge's own gets `permissions.deny` rules
-    (Edit and Write) on the top-level entries git tracks in this checkout, `plugins/` and `design/` left out (forge_deny).
+    (Edit and Write) on the top-level entries git tracks in this checkout, `plugins/` left out (forge_deny).
   * claude-mem-lite's store dir is DERIVED from the project name -- see forge/memory.py.
     claude-mem itself (thedotmack) was retired; RETIRED_MEMORY refuses a project
     that still grants it.
@@ -49,14 +49,13 @@ CFG = os.path.join(lib.ROOT, "config")
 # The agents of a project do not write in forge (3.6 U2c): a problem with forge is fixed through the `forge` CLI or filed
 # as an issue, never by a session of a project, which lacks forge's context and tools. A `deny` beats every `allow`, and a
 # permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so the exceptions are
-# one pair of rules per top-level entry of the checkout that git tracks, the exempt ones left out: `plugins/` (the plugin
-# repos live there and their sessions write in their own folder) and `design/` (the taste library stays shared:
-# design-taste's `analyse` edits `design/taste/entries/*.md` from any project). Tracked, not on disk: `logs/` and the like
+# one pair of rules per top-level entry of the checkout that git tracks, the exempt one left out: `plugins/` (the plugin
+# repos live there and their sessions write in their own folder). Tracked, not on disk: `logs/` and the like
 # come and go and would rewrite every project's file on each sync; the few untracked ones that always matter are named in
 # FORGE_DENY_ALWAYS. A new tracked entry is covered at the next sync, which
 # runs at the start of each project's session.
 FORGE_PROJECT = "forge"
-FORGE_DENY_KEEP = ("plugins", "design")
+FORGE_DENY_KEEP = ("plugins",)
 # `Edit` alone: an Edit rule covers every built-in file-writing tool, and Claude Code 2.1.308 prints a warning at each session start for a
 # `Write` rule ("never matches, use Edit"); with the Edit rules alone Write was denied too (tests/test_forge_write_deny.py).
 FORGE_DENY_TOOLS = ("Edit",)
@@ -295,12 +294,22 @@ def _run(argv, rule):
     # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below. Keyed and
     # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks,
     # so the lines of an unreadable project file print where they always did (after Claude's relocations file).
-    read = []
+    read, shared_refused = [], {}
 
     def load():
         if not read:
-            # As lib.projects() reads them: `~` and `<ROOT>` are this machine's paths (lib.resolved), never written back.
-            read.append({pf: lib.resolved(lib.read_json(pf)) for pf in sorted(projects)})
+            # As lib.projects() reads them: `~` and `<ROOT>` are this machine's paths (lib.resolved), never written back, and the
+            # fields of a project's shared file are added (a refused shared file is named below, where the project is checked).
+            docs = {}
+            for pf in sorted(projects):
+                prof = lib.read_json(pf)
+                merged, why = lib.with_shared(prof) if lib.project_error(prof) is None else (prof, None)
+                if why:
+                    shared_refused[pf] = why
+                elif lib.project_error(prof) is None and lib.project_error(merged) is None:
+                    merged = lib._with_plugins(merged)  # a listed plugin's skills, rules and directories, as lib.projects() adds them
+                docs[pf] = lib.resolved(merged)
+            read.append(docs)
         return read[0]
     for a in adapters.active():
         a.start(ctx, load)
@@ -311,6 +320,7 @@ def _run(argv, rule):
         if not ctx.wants(name):
             continue
         bad = lib.project_error(prof)
+        bad = bad or shared_refused.get(pf)
         if bad:
             # Checked before anything reads the project, `frozen` included ("false" is truthy): a
             # wrong type raised in whichever component met it first and took every later project,

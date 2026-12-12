@@ -1025,25 +1025,6 @@ def _apply_common_plugins(skill_keep, fn, d):
     return changes + ["plugins +%s" % added]
 
 
-def _apply_design(skill_keep, d):
-    """Give a project that carries the design set the file access those skills need. Keyed off the skills themselves,
-    not a project list, so the two can never drift."""
-    if "design-taste" not in (d.get("skills_keep") or []):
-        return []
-    design = skill_keep.get("design_permissions") or {"allow": [], "additionalDirectories": []}
-    changes = []
-    perms = d.setdefault("permissions", collections.OrderedDict())
-    want = union(perms.get("allow"), design["allow"])
-    if want != (perms.get("allow") or []):
-        changes.append("design perms +%d" % len(set(want) - set(perms.get("allow") or [])))
-        perms["allow"] = want
-    want_dirs = union(perms.get("additionalDirectories"), design["additionalDirectories"])
-    if want_dirs != (perms.get("additionalDirectories") or []):
-        changes.append("design dirs +%s" % sorted(set(want_dirs) - set(perms.get("additionalDirectories") or [])))
-        perms["additionalDirectories"] = want_dirs
-    return changes
-
-
 def _apply_common(skill_keep, fn, d):
     """Union common_skills / common_permissions / common_env into one project dict. Returns a list of human-readable
     change descriptions (empty = already in sync)."""
@@ -1098,8 +1079,7 @@ def resolve_lists(prof, skill_keep, fn, extras=True):
                         out: a profile of a project has its own skills, not the project's row)
       2. common         skills, permissions and env, union-merged into every project but common_exclude
       3. common plugins plugins every trimmed project keeps on, no exclude
-      4. design         the file access of the projects that carry the design set; it runs after 1-2 so it sees the
-                        skills_keep those wrote, not the one the file held"""
+      (the file access of a forge plugin a project lists is no layer of this table: lib.projects reads it from the plugin's file)"""
     skill_keep = skill_keep or {}  # config/forge.json without the table
     d = copy.deepcopy(prof)
     notes = []
@@ -1118,5 +1098,4 @@ def resolve_lists(prof, skill_keep, fn, extras=True):
             d["skills_keep"] = want
     notes += _apply_common(skill_keep, fn, d)
     notes += _apply_common_plugins(skill_keep, fn, d)
-    notes += _apply_design(skill_keep, d)
     return d, notes

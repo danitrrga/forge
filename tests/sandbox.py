@@ -22,13 +22,8 @@ import tempfile
 FORGE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # In a forge worktree both are untracked links to master's real secrets and memory stores.
 NEVER_COPY = {"credentials", "data"}
-# Skipped by default for speed, not safety: design/ is 57 MB of the checkout's 61 (354 tracked
-# files), and no code these suites run reads it -- grepped, the only mentions are
-# comments and sync_skill_keep.py's permission strings, which name the real path. It cost each
-# fixture sandbox ~6 s of `git add -A` and test_write_guard 6.9 of its 13.3 s in manifests.
-# forge/cli.py's CHECKS runs scripts/design/design.py doctor, so a suite that starts running
-# `forge doctor` or scripts/design/* must pass skip=() or drop the name from here.
-ASSETS = {"design"}
+# Top-level entries copy_checkout skips by default (bulky ones no suite reads); callers add to it with `|`.
+ASSETS = set()
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 UNSHARE = ("unshare", "-rn")
 # Run inside the namespace under test, with the port of a listener the parent holds on the host's loopback:
@@ -266,14 +261,14 @@ def unshare_ok(ns=UNSHARE):
 
 def mini_root(root, *scripts):
     """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
-    forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py
+    forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py (relink_skills.py links the plugins' skills)
     (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
     lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path."""
     adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
                 if n.endswith(".py")]
     for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
                 os.path.join("forge", "gitblock.py"), os.path.join("forge", "owned.py"),
-                os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py")] + list(scripts):
+                os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
         shutil.copy(os.path.join(FORGE, rel), os.path.join(root, rel))
     return root

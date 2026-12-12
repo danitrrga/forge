@@ -385,6 +385,7 @@ class Suite:
         sys.exit(77)
 
     def done(self):
+        sys.stdout.reconfigure(errors="backslashreplace")  # a FAIL line may carry text the console's code page lacks: print it, do not crash
         if self.checks == 0:
             self.fails.append("FAIL: no check ran")
         for line in self.fails:

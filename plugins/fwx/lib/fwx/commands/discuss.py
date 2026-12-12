@@ -106,7 +106,7 @@ def _bound(cwd, session, phase):
     root = state.plan_root(cwd)
     subproject = None
     if phase is not None:
-        found = state.find_phase([phase], cwd, session)
+        found = state.find_phase([phase], cwd, session)  # the team gate refuses another person's phase
         if len(found) > 1:
             raise Refused("%r names %d folders: %s" % (phase, len(found), ", ".join(str(p) for p in found)))
         phase = str(found[0])
@@ -115,7 +115,7 @@ def _bound(cwd, session, phase):
         b = state.read_session(cwd, session)
         if b and b["phase_dir"]:
             full = os.path.normpath(os.path.join(str(root.parent), b["phase_dir"]))
-            if os.path.isdir(full):
+            if os.path.isdir(full) and state.mine(full, state.team_gate(cwd, "find")):  # one a teammate took is no longer bound (D33)
                 phase, subproject = full, b["subproject"]
     if phase is None:
         return {"subproject": None, "phase_dir": None, "stage": None, "reentry": False}
@@ -123,10 +123,10 @@ def _bound(cwd, session, phase):
     return {"subproject": subproject, "phase_dir": phase, "stage": stage, "reentry": stage == "discuss"}
 
 
-def _open_phases(root):
+def _open_phases(root, me):
     out = []
     for sub in [None] + state.subprojects(root):
-        for p in state.open_phases(state.scope_root(root, sub)):
+        for p in state.open_phases(state.scope_root(root, sub), me):
             out.append({"dir": str(p), "subproject": sub, "stage": state.last_stage(p)})
     return out
 
@@ -139,7 +139,7 @@ def build(cfg, cwd=None, session=None, phase=None, now=None):
     return {"framework": True, "config": cfg["_source"], "project": proj["name"], "main_checkout": proj["main_checkout"],
             "ui": bool(proj.get("ui")), "verdict_command": proj.get("verdict_command"),
             "verdict_tool": (cfg.get("paths") or {}).get("verdict"), "factory_ui_bugs": bool(cfg["factory"]["ui_bugs"]),
-            "subprojects": state.subprojects(root), "bound": _bound(cwd, session, phase), "open_phases": _open_phases(root),
+            "subprojects": state.subprojects(root), "bound": _bound(cwd, session, phase), "open_phases": _open_phases(root, state.team_gate(cwd, "find")),
             "models": {"researcher": {"small": m("researcher", "small"), "normal": m("researcher", "normal")},
                        "demo": {"normal": m("demo", "normal")}},
             "waiting": waiting(cfg, now)}

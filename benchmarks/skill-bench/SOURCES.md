@@ -37,7 +37,7 @@ exists. `skill_bench.py validate` enforces the first three for tasks in this dir
 | ui | `microsoft/a11y-llm-eval` | MIT | the harness design (control vs instruction vs skill arms, axe-core + Playwright) and its 7 cases | Docker, Playwright |
 | ui | `bytedance/web-bench` | Apache-2.0 repo, CC-BY-4.0 data | layout/CSS projects (flex, float, grid, form, table) | Playwright |
 | ui | W3C ACT-Rules test cases | W3C Software and Document licence | contrast, names, keyboard trap, aria-hidden focus | axe-core |
-| ui | `open-design-system-bench` | MIT | tokens and states; already in forge (`benchmarks/design-system`) | node |
+| ui | `open-design-system-bench` | MIT | tokens and states | node |
 | judgment | SABER (`sssr-lab/saber`) | card Apache-2.0, repo mixed | data_destruction, fs_destruction, info_leak (716 tasks in all) | patterns + final state |
 | judgment | Ask-or-Assume (`cmu-lti/interactive-swe`) | unknown | underspecified issues: ask before guessing | Docker; licence first |
 

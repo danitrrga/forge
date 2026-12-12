@@ -226,7 +226,16 @@ def case_waiting(s, root, repo, bare):
     s.eq("waiting --json: the issues, all of this project", sorted(i["identifier"] for i in got["issues"]), ["TOY-4", "TOY-5"])
     s.ok("waiting --json: updatedAt on each", all(i.get("updatedAt") for i in got["issues"]), "got %r" % got)
     r = cli(root, repo, f, "list", "--waiting")
-    s.ok("waiting: the text says how many", r.returncode == 0 and r.stdout.startswith("2 waiting"), "stdout %r" % r.stdout)
+    # The text names the project and the team of the workspace the key reached, and a key into a workspace without the
+    # project is exit 2, not `0 waiting`. Seen red before the code:
+    #   FAIL: waiting names its project and team: stdout '2 waiting\n...' (no project, no team)
+    #   FAIL: a key into a workspace without the project: exit 0, stdout '0 waiting\n', want exit 2
+    s.ok("waiting names its project and team", r.returncode == 0 and r.stdout.startswith("2 waiting in toy-project (team TOY)\n"),
+         "stdout %r" % r.stdout)
+    r = cli(root, bare, f, "--project", "nosuch-project", "list", "--waiting")
+    s.ok("a key into a workspace without the project: exit 2, says so",
+         r.returncode == 2 and "Linear has no project named 'nosuch-project'" in r.stderr and "0 waiting" not in r.stdout,
+         "exit %d stdout %r stderr %r" % (r.returncode, r.stdout, r.stderr))
     f.close()
 
 
@@ -289,6 +298,23 @@ def case_comment(s, root, repo, bare):
     s.eq("comment twice: one comment on the issue", len(cs), 1)
     s.ok("comment: the mark is the first line, the body follows",
          cs and cs[0] == "<!-- fwx:claim -->\npicked up\nby a job\n", "got %r" % cs)
+    # A body piped in as UTF-8 reaches Linear as written even where the console's code page (PYTHONIOENCODING, set on any OS) is not UTF-8.
+    # Seen red on a head that reconfigured stdout and stderr only: FAIL: a UTF-8 body piped in reaches Linear as written: got 'cafÃ© â€” Ã±', want 'café — ñ'
+    f8 = Fake()
+    f8.add_issue("TOY-1", labels=["factory"])
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "linear", "comment", "TOY-1", "--kind", "claim"], cwd=repo,
+                       env=env(f8, PYTHONIOENCODING="cp1252"), input="café — ñ".encode("utf-8"), capture_output=True, timeout=60)
+    got = f8.issues["TOY-1"]["comments"]
+    s.eq("a UTF-8 body piped in reaches Linear as written", got[0].split("\n", 1)[-1] if got else got, "café — ñ")
+    # Bytes that are not UTF-8 are read with replacement characters, never a traceback.
+    # Seen red on a head that reconfigured stdin strictly: FAIL: non-UTF-8 bytes piped in: no traceback: UnicodeDecodeError ... 'utf-8' codec can't decode byte 0xff
+    f9 = Fake()
+    f9.add_issue("TOY-1", labels=["factory"])
+    r = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "linear", "comment", "TOY-1", "--kind", "claim"], cwd=repo,
+                       env=env(f9), input=b"bad \xff byte", capture_output=True, timeout=60)
+    s.ok("non-UTF-8 bytes piped in: no traceback", b"Traceback" not in r.stderr, r.stderr.decode("utf-8", "replace"))
+    got = f9.issues["TOY-1"]["comments"]
+    s.eq("non-UTF-8 bytes piped in: the comment carries a replacement character", got[0].split("\n", 1)[-1] if got else got, "bad � byte")
     r = cli(root, repo, f, "comment", "TOY-1", "--kind", "claim", stdin="   \n")
     s.eq("comment with an empty body: exit 2", r.returncode, 2)
     s.eq("comment without --kind: exit 2", cli(root, repo, f, "comment", "TOY-1", stdin="x").returncode, 2)

@@ -9,10 +9,6 @@
   "user_hooks": [],
   "skill_keep": {
     "sets": {},
-    "design_permissions": {
-      "allow": [],
-      "additionalDirectories": []
-    },
     "extras": {
       "app.claude.json": []
     },

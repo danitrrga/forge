@@ -68,7 +68,7 @@ COMMON_ENV = SKILL_KEEP.get("common_env") or {}
 COMMON_PLUGINS = SKILL_KEEP.get("common_plugins") or []
 COMMON_OPT_OUT = {fn: set(names) for fn, names in (SKILL_KEEP.get("common_opt_out") or {}).items()}
 COMMON_EXCLUDE = set(SKILL_KEEP.get("common_exclude") or [])
-# The layers themselves (extras, common, common plugins, design) are skills.resolve_lists, which this script and
+# The layers themselves (extras, common, common plugins) are skills.resolve_lists, which this script and
 # forge.profiles.resolve both call.
 
 
@@ -181,8 +181,16 @@ def main():
         d = profs[fn]
         notes = []
 
-        # Layers 1-4 (extras, the common baseline, common plugins, the design set's file access): one resolver
-        d, layer_notes = skills.resolve_lists(d, SKILL_KEEP, fn)
+        # Layers 1-3 (extras, the common baseline, common plugins): one resolver. A project with a
+        # shared file is resolved with the fields that file sets (they have one home, there), and only the others are written back.
+        shared, _ = lib.shared_fields(d) if "shared" in d else (None, None)
+        shared = shared or {}
+        d, layer_notes = skills.resolve_lists({**d, **shared}, SKILL_KEEP, fn)
+        d = {k: v for k, v in d.items() if k not in shared}
+        # A key the shared file sets is the team's, whole: the layers cannot be written into it, so a note about it would never go
+        # away. Only a change to what the project file itself holds is a change.
+        if shared and d == profs[fn]:
+            layer_notes = []
         notes += layer_notes
 
         seen[fn] = d
