@@ -1,16 +1,15 @@
 ---
 name: execute
-description: "Carries one phase from execution by parts through review to its close. Use only when the owner types /fwx:execute (after /fwx:premortem), to continue a phase, or `retake <KEY>` for a returned job."
+description: "Carries one phase from execution by parts through review to its close. Use only when the owner says 'execute' or 'retake <KEY>', or types /fwx:execute, after the premortem stop."
 argument-hint: "[v1 --phase 8.1 | retake <KEY>]"
-disable-model-invocation: true
 ---
 <!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) and pause-safely.md @36885ea (the cut: nothing irreversible, all on disk, the first action on resuming) -->
 <!-- referent: pstack plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md @36885ea and orchestrate.md @36885ea (the walk through parts; one writer per file) -->
 <!-- Differs from the referents: they have no owner gates, no stage table and no return to the discuss; the gates, the stage rows and the phase branch are this repo's. The steps are numbered as the tree's session lane; where the code names a command, the code rules. -->
 
-The owner typed `/fwx:execute`, so the stop of `/fwx:premortem` is passed. You carry one phase from here to its close, alone: no agent reads a playbook, and the owner is asked only at the gates below. Read `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` first: its rules (Who speaks, Agents, Stages, Questions, Ownership and Back to the discuss) are cited by name below.
+The owner asked for this (typed `/fwx:execute`, or said it in his own message), so the stop of `/fwx:premortem` is passed. You carry one phase from here to its close, alone: no agent reads a playbook, and the owner is asked only at the gates below. Read `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` first: its rules (Who speaks, Agents, Stages, Questions, Ownership and Back to the discuss) are cited by name below.
 
-Your argument is `$ARGUMENTS`: nothing ("continue"), a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part) or `retake <KEY>`.
+Your argument is `$ARGUMENTS`: nothing ("continue"), a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part) or `retake <KEY>`. Started from his words rather than typed, the argument is the phase he named or nothing, never one he did not name; a bare number ("phase 8") takes the milestone that the refusal of `fwx phase find 8` names (`v1 --phase 8`).
 
 ## Rules
 
@@ -40,7 +39,7 @@ After a compaction, redo this section.
 
 ## Start
 
-The owner typed `/fwx:execute` on a phase whose stage is before `executing`. First check the chain with `fwx plan status <phase folder>` (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says what it prints): its first line says `finished` or `not finished`, and why. Three states:
+The owner asked to execute a phase whose stage is before `executing`. First check the chain with `fwx plan status <phase folder>` (`${CLAUDE_PLUGIN_ROOT}/playbooks/stage-commands.md` says what it prints): its first line says `finished` or `not finished`, and why. Three states:
 
 - Finished: the stop was shown and he has passed it. Go on below.
 - Not finished (the line says so: a missing plan, a `failed` step): say in one line what is missing and that `/fwx:premortem` continues it, and stop. Make no branch.

@@ -1,15 +1,14 @@
 ---
 name: premortem
-description: "Closes the discussion and runs the checks before any code: freeze, pre-mortem, plan and post-mortem in turn, then a hard stop for the owner. Use only when the owner types /fwx:premortem."
+description: "Closes the discussion and runs the checks before any code (freeze, pre-mortem, plan, post-mortem), then stops for the owner. Use only when the owner says 'premortem' or types /fwx:premortem."
 argument-hint: "[v1 --phase 8.1] [model: <name>]"
-disable-model-invocation: true
 ---
 <!-- referent: pstack plugins/pstack/skills/thermos/SKILL.md @36885ea (one agent per step, waited for) and plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md @36885ea (step 0: read the trail, redo nothing) -->
-<!-- Differs from the referents: the steps are the phase's stage rows, run in one conversation with no owner question between them; the agent reads its own brief, so the brief never enters this conversation; the model comes from the project's configuration unless the owner names another, and then a Claude model is the launch's model and another provider's runs through Orca; the chain ends in a stop that only his typed `/fwx:execute` passes. -->
+<!-- Differs from the referents: the steps are the phase's stage rows, run in one conversation with no owner question between them; the agent reads its own brief, so the brief never enters this conversation; the model comes from the project's configuration unless the owner names another, and then a Claude model is the launch's model and another provider's runs through Orca; the chain ends in a stop that only his own ask to execute passes (`/fwx:execute`, typed or said). -->
 
-The owner typed `/fwx:premortem`: that is his sign-off of the discuss. Carry the phase from here to the stop alone, with `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` (read it first: who speaks, agents, stages, questions, ownership, back to the discuss). You write no code, and the owner is asked nothing until the stop.
+The owner asked for this (typed `/fwx:premortem`, or said it in his own message): that is his sign-off of the discuss. Carry the phase from here to the stop alone, with `${CLAUDE_PLUGIN_ROOT}/playbooks/orchestrating.md` (read it first: who speaks, agents, stages, questions, ownership, back to the discuss). You write no code, and the owner is asked nothing until the stop.
 
-Your argument is `$ARGUMENTS`: nothing or a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part), and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
+Your argument is `$ARGUMENTS`: nothing or a phase (`v1 --phase 8`, or `v1 --phase 8.1` for a part), and optionally `model: <name>`, the model of the critiques (Claude's: the `model` of the launch; Gemini's or Codex's: `references/another-model.md`). Started from his words rather than typed, the argument is the phase he named or nothing, never one he did not name; a bare number ("phase 8") takes the milestone that the refusal of `fwx phase find 8` names (`v1 --phase 8`). `--unattended` in it means nobody can answer: there is no stop, and the chain ends with the last `fwx plan status` line printed. That path belongs to the factory, which is paused in v2, and nothing here starts execution unattended; this text never tells you to pass the flag.
 
 ## Where you are
 
@@ -62,4 +61,4 @@ Read `size.tag` in the first lines of the frontmatter of each part's `plan.md` (
 
 ## 5. The stop
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/premortem/references/stop.md` and do what it says: you end your turn there, and only the owner's typed `/fwx:execute` goes on.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/premortem/references/stop.md` and do what it says: you end your turn there, and only the owner's own ask to execute (`/fwx:execute`, typed or said in his message) goes on.
