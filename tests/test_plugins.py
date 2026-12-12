@@ -246,6 +246,34 @@ if row is not None:
     row = plugins_row(a={}, b={"skills_keep": ["mine"]})
     check("plugins row: SKIP, NOT RUN, NOT ARMED, when no project lists a plugin", row.level == "SKIP" and row.detail.startswith("NOT RUN, NOT ARMED"), row)
 
+# 10b. the generator itself (forge sync) applies a listed plugin: its rules, its directory, its skill kept in a trimmed project.
+# Seen failing before the fix: FAIL forge sync writes the plugin's run.py rules -- None (forge/sync.py's own reader skipped lib._with_plugins).
+import contextlib  # noqa: E402
+import io  # noqa: E402
+from forge import sync  # noqa: E402
+os.makedirs(os.path.join(CHECKOUT, "credentials"), exist_ok=True)
+write(os.path.join(CHECKOUT, "credentials", "secrets.json"), "{}")
+write(os.path.join(CHECKOUT, "config", "mcp-registry.json"), '{"servers": {}}')
+write(os.path.join(CHECKOUT, "config", "project-relocations.json"), '{"relocations": []}')
+sync.CFG = os.path.join(CHECKOUT, "config")
+sandbox.git(CHECKOUT, "init", "-q")
+lib.may_write = lambda: (True, "")
+projects_of(listing={"skills_keep": ["mine"], "plugins": ["toy"], "servers": []})
+real_context = lib.context
+lib.context = lambda argv: lib.Ctx(True, {"listing"}, False)
+try:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = sync.agent_config(["--apply"])
+finally:
+    lib.context = real_context
+written = lib.read_json(os.path.join(TOY, "proj-listing", ".claude", "settings.local.json")) or {}
+perm = written.get("permissions", {})
+check("forge sync exits 0 over a plugin project", code == 0, (code, buf.getvalue()))
+check("forge sync writes the plugin's run.py rules", all(r in perm.get("allow", []) for r in rules("toy", "run.py")), perm)
+check("forge sync writes the plugin's directory", DIR in perm.get("additionalDirectories", []), perm)
+check("forge sync keeps the plugin's skill on in a trimmed project", written.get("skillOverrides", {}).get("toy-skill") != "off", written.get("skillOverrides"))
+
 # 11. relink_skills.py links each installed plugin's skills into ~/.claude/skills beside skills/'s own, skills/ winning a name both hold
 import re  # noqa: E402
 import subprocess  # noqa: E402
