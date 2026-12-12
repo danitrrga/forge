@@ -15,7 +15,7 @@ tag. GATE_PATHS match at any depth.
 
 The parcel (classify): its severity is the highest of each changed path's highest floor (`unmatched` for a path no tag names;
 the caller gives both names of a rename, as `changed` does), the floors of the planner's tags, the catalogue tags and `sev:`
-labels a person added, area:protected when a path matches `protected_paths`, area:gate when trusted_edits is non-empty, and
+labels a person added, area:protected when a path matches `protected_paths` or DEFAULT_PROTECTED_PATHS (every caller, the gate included, classifies by the one list), area:gate when trusted_edits is non-empty, and
 surface:ui for a `ui: true` task. A phase tag (`phase:v2-14`, `phase:to-place`: the milestone, a hyphen and the phase number, or "place it at the next planning") names
 the phase a PR (as a label) or a Linear issue belongs to (a plan's phase is its folder: a planner tag is refused); it has no paths and no floor, so a parcel lists it and it never changes the severity.
 Nothing lowers it: the gate's own files and fwx's recipe (GATE_PATHS) are critical whatever the
@@ -35,6 +35,10 @@ FILE = ".github/tags.json"
 DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))),
                        "data", "tags.default.json")
 GATE_PATHS = ["**/" + FILE, "**/.github/workflows/**", "**/.github/actions/**", "**/.github/scripts/**", "**/.claude/fwx.json"]
+# copied-from: marshal-factory lib/merge-decision.ts @999ad209598517a4c826073b5a0edc2a4097a4fa (`DEFAULT_PROTECTED_PATHS` as it stood
+# at `ee22770^`, word for word): the globs a task may not write without the security review, in every project.
+DEFAULT_PROTECTED_PATHS = ("drizzle/**", "**/migrations/**", "**/auth/**", "**/permissions/**", "**/billing/**", "**/payments/**",
+                           ".github/**", "vercel.json", "vercel.ts", "**/.env*")
 # Tags fwx itself gives, at least at these floors whatever the catalogue says.
 BUILTIN = {"area:gate": "critical", "area:hooks": "critical", "area:secrets": "critical", "area:protected": "critical",
            "surface:ui": "medium"}
@@ -137,9 +141,10 @@ def path_tags(path, catalogue):
 
 
 def classify(paths, catalogue, tags=(), labels=(), protected=(), trusted=(), ui=False):
-    """The parcel {severity, tags, why} of a change touching `paths`."""
+    """The parcel {severity, tags, why} of a change touching `paths`; `protected` is the project's own list, DEFAULT_PROTECTED_PATHS always apply."""
     if not paths:
         raise TagsError("no changed path to classify: a parcel is never low by default")
+    protected = list(protected) + list(DEFAULT_PROTECTED_PATHS)
     found = set()
     best = [None, None]
 
@@ -150,7 +155,7 @@ def classify(paths, catalogue, tags=(), labels=(), protected=(), trusted=(), ui=
     for p in paths:
         hit = path_tags(p, catalogue)
         found.update(hit)
-        if protected and globs.matches_any(p, protected, nocase=True):
+        if globs.matches_any(p, protected, nocase=True):
             hit.append("area:protected")
             found.add("area:protected")
         if not hit:

@@ -13,7 +13,7 @@ used with the author's permission.
     lib/fwx/core/globs.py    from lib/globs.ts
     lib/fwx/core/trusted.py  from lib/trusted-checks.ts
     lib/fwx/core/evidence.py from lib/evidence.ts
-    lib/fwx/plan_form.py     from lib/merge-decision.ts (DEFAULT_PROTECTED_PATHS only, under a copied-from comment)
+    lib/fwx/core/tags.py     from lib/merge-decision.ts (DEFAULT_PROTECTED_PATHS only, under a copied-from comment)
     lib/fwx/core/gh.py       from lib/github/pulls.ts (upsertComment)
     lib/fwx/core/verify.py   from hooks/verify.ts, lib/evidence.ts (runChecks, outputTail) and lib/recipe.ts (redact)
     lib/fwx/linear.py        from lib/linear.ts
