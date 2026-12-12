@@ -234,7 +234,7 @@ def _ignored(main, paths):
             f.write("\n".join(kept) + "\n")
         cfg = ["-c", "core.excludesFile=" + local] if local else []
         r = subprocess.run(["git", "--git-dir", os.path.join(scratch, ".git"), "--work-tree", main] + cfg + ["check-ignore", "--no-index", "-z", "--stdin"],
-                           input="\0".join(paths), capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           cwd=main, input="\0".join(paths), capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode not in (0, 1):
         raise state.StateError("git check-ignore failed: %s" % r.stderr.strip())
     return {p for p in r.stdout.split("\0") if p}

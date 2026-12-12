@@ -775,7 +775,7 @@ def new_subphase(phase_dir, slug):
     `audit.tsv`; returns it. Only a phase folder `NN-slug` takes subphases (not a converted `NN.M-slug`)."""
     _check_slug(slug)
     phase = _check_phase_dir(phase_dir, "new subphase")
-    team_gate(None, "find", str(phase))  # a teammate's phase takes no part from this person: the refusal names the author and `--take`
+    team_gate(str(phase), "find", str(phase))  # a teammate's phase takes no part from this person: the refusal names the author and `--take`
     nn = re.match(r"\d+", phase.name)
     if not re.match(r"\d+-", phase.name):
         raise StateError("%s is a converted NN.M phase: it takes no subphases" % phase)
@@ -791,7 +791,7 @@ def cancel_phase(phase_dir):
     (their subproject stays). Refused, with nothing deleted, when the folder is not a phase of a `.fwx/` tree, is a link,
     or holds `premortem.md` or `plan.md`: the discuss closed, and the record is kept."""
     phase = _check_phase_dir(phase_dir, "cancel")
-    team_gate(None, "find", str(phase))  # a teammate's phase is not this person's to delete: the refusal names the author and `--take`
+    team_gate(str(phase), "find", str(phase))  # a teammate's phase is not this person's to delete: the refusal names the author and `--take`
     for f in ("premortem.md", "plan.md"):
         if (phase / f).exists():
             raise StateError("%s holds %s: the discuss already closed, so the phase is kept, not cancelled" % (phase, f))
