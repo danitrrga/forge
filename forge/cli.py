@@ -1218,8 +1218,8 @@ def doctor_extra_row():
 
 def framework_ignore_row(only=None):
     """The `framework ignore` row: in every project with `framework: true` (just `only`, when given) git answers as the
-    framework needs for four sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and
-    .claude/worktrees/x ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real
+    framework needs for the sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and
+    .claude/worktrees/x and a file under ui-walk/ ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real
     layout (forge/fwxignore.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule
     with file:line, and says when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where a framework
     project exists is a FAIL, and no framework project at all is a SKIP, NOT RUN, NOT ARMED. A project with
@@ -1262,7 +1262,7 @@ def framework_ignore_row(only=None):
         return lib.Result("FAIL", "framework ignore", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(bad)))
     if not looked:
         return lib.Result("FAIL", "framework ignore", "looked at 0 of %d framework project(s)%s" % (len(wanted), note))
-    return lib.Result("PASS", "framework ignore", "looked at %d project(s) (%s): the four sample paths are as the framework needs%s"
+    return lib.Result("PASS", "framework ignore", "looked at %d project(s) (%s): the sample paths are as the framework needs%s"
                       % (len(looked), ", ".join(looked), note))
 
 

@@ -687,7 +687,8 @@ check("D2: nor does a dry-run", code == 1 and bool(bang(out)), (code, out))
 r = cli.framework_ignore_row("sub")
 check("D2: sync and the doctor row agree -- %s %s" % (r.level, r.detail), r.level == "FAIL", r)
 # the repository's rules already give the wanted answer for a project in a directory (the generated file ignored, the documents not)
-top = mono(".claude/\n", "app")
+# (and a UI walk's run folders, the fifth sample; without that rule the step writes the line, which is what SAMPLES' ui-walk row is for)
+top = mono(".claude/\nui-walk/\n", "app")
 w = only("sub", os.path.join(top, "app"), writes_tracked_files=False)
 code, out = w.run()
 check("D2: root rules that already ignore .claude/ and not the documents: `already current` and exit 0 is true", code == 0 and not bang(out) and any("already current" in l for l in blines(out))
@@ -1420,5 +1421,17 @@ w.run()
 bad_rows = fwxignore.check(p, NAME)
 check("20: a project without the setting keeps today's samples: `.fwx/` not ignored, nothing reported -- %s" % bad_rows,
       bad_rows == [], bad_rows)
+
+# heal 08 lane C: SAMPLES holds a path under a UI walk's ui-walk/ folder, so a block without its `/.fwx/**/ui-walk/` line is a wrong row.
+# Red at 5c74626: "21: a block without the ui-walk line is reported -- []" (the four samples all passed without the line).
+UIW = ["!/.fwx/**/*.md", "!/.fwx/**/*.tsv", "!/.fwx/**/demo/**/*.html"]
+for keep_line in (False, True):
+    body = ("*\n!*/\n" + "\n".join(UIW + (["/.fwx/**/ui-walk/"] if keep_line else [])) + "\n").encode()
+    rows = fwxignore._outcome(fwxignore.Layout("", {"": body}, None, {}, None, None, False), NAME)
+    if keep_line:
+        check("21: control: the block with the ui-walk line is as wanted -- %s" % rows, rows == [], rows)
+    else:
+        check("21: a block without the ui-walk line is reported -- %s" % rows,
+              bool(rows) and any("ui-walk" in r.path for r in rows), rows)
 
 finish()
