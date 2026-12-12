@@ -1071,7 +1071,20 @@ def case_critical_done(R, S):
     S.ok("factory-issue: the offer line no longer limits the factory to low risk", "low risk" not in text, "still says `low risk`")
     S.ok("factory-issue: says a critical PR waits for the owner's merge", "critical" in text and "owner's merge" in text, text[600:1400])
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record]
+def case_default_protected(R, S):
+    """A project with no `protected_paths` of its own still has the default list (auth, permissions, billing, payments, migrations, drizzle): the review's
+    parcel of `src/auth/login.py` is critical, as `wave integrate` and `wave new` judge it (PR 369 had dropped the needs-owner stop and left this caller
+    on the project's own list alone). Seen red before the fix (python3 plugins/fwx/tests/test_wave_review.py):
+      FAIL: default protected path (src/auth/login.py), no protected_paths of the project: critical -> got 'medium', want 'critical'"""
+    W = parcel_world(["src/auth/login.py"])
+    r, v = W.review(R)
+    S.eq("default protected path (src/auth/login.py), no protected_paths of the project: critical", (v.get("parcel") or {}).get("severity"), "critical")
+    W = parcel_world(["src/ordinary/login.py"])
+    r, v = W.review(R)
+    S.eq("control: a path no default list covers stays medium", (v.get("parcel") or {}).get("severity"), "medium")
+
+
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
 
 if __name__ == "__main__":
     real = runner(ROOT)

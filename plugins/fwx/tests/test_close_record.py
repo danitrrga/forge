@@ -161,6 +161,27 @@ def case_reuse(wr):
             wr._cleanup_world(w)
 
 
+def case_reuse_base():
+    """`_reuse` stands a run's review for the phase only when the review began at the phase's base: its first review's `from` is compared with `base`. A run whose
+    review began later covers fewer commits than base..head, whatever its `to` says (PR 369: `base` was a parameter nothing read). Seen red before the fix:
+      FAIL: reuse: a review that began at another commit than the base is not reused: got ('rec', 'run-1'), want None"""
+    from fwx.execute import close as close_mod
+    st = {"run": "run-1", "state": "done", "args": {"part_dir": "/p"}}
+    def steps(frm):
+        return [{"step": "review", "result": {"from": frm, "to": "H"}}, {"step": "findings", "result": {"next": "done"}}]
+    saved = (close_mod.run_mod.all_states, close_mod._steps, close_mod.record_of_run, close_mod.record.record_problems)
+    close_mod.run_mod.all_states = lambda top: [st]
+    close_mod.record_of_run = lambda top, st, head, parcel: "rec"
+    close_mod.record.record_problems = lambda *a: []
+    try:
+        for label, frm, want in (("a review that began at the base is reused (control)", "B", ("rec", "run-1")),
+                                 ("a review that began at another commit than the base is not reused", "X", None)):
+            close_mod._steps = lambda top, run, frm=frm: steps(frm)
+            s.eq("reuse: " + label, close_mod._reuse("/t", "/p", "B", "H", {"severity": "medium"}, []), want)
+    finally:
+        close_mod.run_mod.all_states, close_mod._steps, close_mod.record_of_run, close_mod.record.record_problems = saved
+
+
 def case_reuse_close(wr):
     """A closing review that already finished at the head (a run finished by `fwx wave run --resume` after a seat hit its quota, or a close whose post failed) is
     turned into the record again, with no fresh pass (DTC-215); once the head moved, a fresh closing review runs. Seen red before close.py reused it:
@@ -295,6 +316,7 @@ if __name__ == "__main__":
     case_text()
     case_two_part(wr)
     case_reuse(wr)
+    case_reuse_base()
     case_reuse_close(wr)
     case_low(wr)
     case_github(wr)

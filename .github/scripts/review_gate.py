@@ -90,7 +90,11 @@ def evaluate_head(prs, catalogue_root=ROOT):
         if listed != meta["changed_files"]:
             raise RuntimeError("listed %d of %d changed files" % (listed, meta["changed_files"]))
     head = prs[0][0]["head"]["sha"]
-    files = list({f["filename"]: f for _, fs, _ in prs for f in fs}.values())
+    # A name listed twice (a type change, or two PRs at the head) keeps no patch: one of its patches cannot stand for both.
+    merged = {}
+    for f in (f for _, fs, _ in prs for f in fs):
+        merged[f["filename"]] = dict(f, patch=None) if f["filename"] in merged else f
+    files = list(merged.values())
     labels = list(dict.fromkeys(x["name"] for m, _, _ in prs for x in m.get("labels") or []))
     comments = sorted((c for _, _, cs in prs for c in cs), key=lambda c: c.get("created_at") or "")
     paths = list(dict.fromkeys([f["filename"] for f in files] + [f["previous_filename"] for f in files if f.get("previous_filename")]))

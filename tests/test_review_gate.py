@@ -236,7 +236,7 @@ def suite():
     check(st == "pending" and desc.startswith("critical [area:hooks]"), "a rename out of hooks/ was not critical: %s" % desc)
     wf = files_of("README.md", ".github/workflows/ci.yml")
     st, desc = gate(wf)
-    check(st == "pending" and desc.startswith("critical [area:docs, area:gate]"), "a workflow edit was not critical: %s" % desc)
+    check(st == "pending" and desc.startswith("critical [area:docs, area:gate, area:protected]"), "a workflow edit was not critical: %s" % desc)
 
     # --- the status line ---
     many = files_of(*["plugins/fwx/lib/fwx/core/x%d.py" % i for i in range(40)])
@@ -265,6 +265,30 @@ def suite():
         check(False, "a listing short of changed_files was accepted once duplicates were folded")
     except RuntimeError as e:
         check("listed 2 of 3" in str(e), "short listing after a type change: %s" % e)
+    # The default protected paths (auth, permissions, billing, payments, migrations, drizzle) classify critical in the gate as in `fwx
+    # wave review` (core.tags.classify adds them to a project's own list). Seen red before the fix:
+    #   FAIL a default protected path (src/auth/login.py) was decided medium: got pending medium []: no review record
+    st, desc = gate(files_of("src/auth/login.py"))
+    check(desc.startswith("critical [") and "area:protected" in desc, "a default protected path (src/auth/login.py) was decided: %s %s" % (st, desc))
+    st, desc = gate(files_of("src/ordinary/login.py"))
+    check(desc.startswith("medium "), "control: a path no default covers stays medium: %s %s" % (st, desc))
+    # A type change lists the name twice, each with its own patch: the last patch alone once stood for both, so a package.json
+    # script edit in the first went unseen. A name seen twice has no patch to read, which trusted_edits takes as an edit it cannot
+    # compare (critical). Seen red before the fix:
+    #   FAIL a package.json listed twice, the first patch editing a check script, was decided medium: got pending medium []: no review record
+    edit = "@@ -1,2 +1,2 @@\n-    \"test\": \"a\"\n+    \"test\": \"b\""
+    quiet = "@@ -1,2 +1,2 @@\n     \"test\": \"b\"\n+    \"lint\": \"c\""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        os.makedirs(os.path.join(tmp, ".claude"))
+        with open(os.path.join(tmp, ".claude", "fwx.json"), "w") as f:
+            json.dump({"project": {"checks": ["npm run test"]}}, f)
+        commit_all(tmp)
+        for label, pair, want in (("listed twice", [edit, quiet], "critical "), ("listed once, the edit", [edit], "critical "),
+                                  ("listed once, no script edit (control)", [quiet], "medium ")):
+            fs = [{"filename": "package.json", "patch": x} for x in pair]
+            with contextlib.redirect_stdout(io.StringIO()):
+                st, desc = review_gate.evaluate(dict(meta(fs), changed_files=1), fs, [], catalogue_root=tmp)
+            check(desc.startswith(want), "a package.json %s: want %s..., got %s %s" % (label, want, st, desc))
     try:
         gate([])
         check(False, "a PR with zero changed files was classified (looking at zero is a failure)")

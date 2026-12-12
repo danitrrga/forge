@@ -160,7 +160,7 @@ def record_of_run(top, st, head, parcel):
 
 
 def _reuse(top, part, base, head, parcel, files, closing=False):
-    """A record from a run of `part` that ended `done`, whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's
+    """A record from a run of `part` that ended `done`, whose first review began at `base`, whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's
     rules: (record, run id), else None. A run that failed or stopped is never reused: its findings were not all fixed. `closing`: only a closing review of the
     phase `part` (`args.from == "close"`, say one finished by `fwx wave run --resume`); else only a run of the part itself."""
     for st in reversed(run_mod.all_states(top)):
@@ -170,7 +170,7 @@ def _reuse(top, part, base, head, parcel, files, closing=False):
         steps = _steps(top, st["run"])
         reviews = [r for r in steps if r.get("step") == "review"]
         done = [r for r in steps if r.get("step") == "findings"]
-        if not reviews or reviews[-1].get("result", {}).get("to") != head or not done or (done[-1].get("result") or {}).get("next") != "done":
+        if not reviews or reviews[0].get("result", {}).get("from") != base or reviews[-1].get("result", {}).get("to") != head or not done or (done[-1].get("result") or {}).get("next") != "done":
             continue
         rec = record_of_run(top, st, head, parcel)
         if rec and not record.record_problems(rec, parcel["severity"], head, files):

@@ -272,10 +272,8 @@ def _postmortem(f, rel, data, sections):
         f.error(rel, "findings", "verdict objections without a blocker or warning finding")
 
 
-# copied-from: marshal-factory lib/merge-decision.ts @999ad209598517a4c826073b5a0edc2a4097a4fa (`DEFAULT_PROTECTED_PATHS` as it stood
-# at `ee22770^`, word for word): the globs a task may not write without the security review, in every project.
-DEFAULT_PROTECTED_PATHS = ("drizzle/**", "**/migrations/**", "**/auth/**", "**/permissions/**", "**/billing/**", "**/payments/**",
-                           ".github/**", "vercel.json", "vercel.ts", "**/.env*")
+# The list is core.tags's (the review gate reads it there, and every parcel is classified by it); NOTICE names its source.
+DEFAULT_PROTECTED_PATHS = tags.DEFAULT_PROTECTED_PATHS
 
 
 def protected_glob(protected, name):
