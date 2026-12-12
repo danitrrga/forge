@@ -468,7 +468,24 @@ def case_agents(R, S):
     S.ok("units: the briefs go in the run's briefs folder", all(os.path.basename(os.path.dirname(p)) == "briefs" for _u, p in texts["units"]), repr(texts["units"]))
 
 
-CASES = [case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
+def case_review_files(R, S):
+    """A review of the whole run lists the files of its diff and says each is read and named in `looked_at` (DTC-215: the closing record refuses a seat that did
+    not read every changed file, and three seats of a 57-file phase read 36, 22 and 26). A pass over a fix's commits only lists none. Seen red before the brief
+    listed them (python3 tests/test_wave_brief.py):
+      FAIL: review files: the whole-run brief lists the changed file and asks for it in looked_at: <the DIFF section, `<from>..<to>, the whole of this run`>"""
+    import test_wave_review as wr
+    W = wr.World()
+    _r, v = W.review(R)
+    text = read((v.get("reviewers") or [{}])[0].get("brief") or os.devnull)
+    diff = sections(text)[0].get("DIFF", "")
+    S.ok("review files: the whole-run brief lists the changed file and asks for it in looked_at",
+         "the whole of this run" in diff and "\n- n.txt" in diff and "`looked_at`" in diff, diff)
+    _r, v2 = W.review(R)
+    diff2 = sections(read((v2.get("reviewers") or [{}])[0].get("brief") or os.devnull))[0].get("DIFF", "")
+    S.ok("review files, control: a fix-only pass lists no file", "the commits of a fix only" in diff2 and "- n.txt" not in diff2, diff2)
+
+
+CASES = [case_review_files, case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
 
 if __name__ == "__main__":
     real = wp.runner(ROOT)

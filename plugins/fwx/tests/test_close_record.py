@@ -161,6 +161,37 @@ def case_reuse(wr):
             wr._cleanup_world(w)
 
 
+def case_reuse_close(wr):
+    """A closing review that already finished at the head (a run finished by `fwx wave run --resume` after a seat hit its quota, or a close whose post failed) is
+    turned into the record again, with no fresh pass (DTC-215); once the head moved, a fresh closing review runs. Seen red before close.py reused it:
+      FAIL: reuse a closing run: a second close says it reused the closing review: ...pha-close-0834f91-2: fresh seats over ab4a80e4..0834f91c
+      FAIL: reuse a closing run: no worker is started again: got ['r1', 'r1'], want ['r1']"""
+    w = two_part(wr)
+    try:
+        r = close(w)
+        s.eq("reuse a closing run: the first close: exit", r.returncode, 0)
+        first = [x for x in r.stdout.splitlines() if x.startswith("record: closing review run ")]
+        run = first[0].split()[4].rstrip(":") if first else "?"
+        before = [x["unit"] for x in w.starts()]
+        r = close(w)
+        s.eq("reuse a closing run: the second close: exit", r.returncode, 0)
+        s.ok("reuse a closing run: a second close says it reused the closing review",
+             "record: reused the closing review of run %s" % run in r.stdout, r.stdout[-400:])
+        s.eq("reuse a closing run: no worker is started again", [x["unit"] for x in w.starts()], before)
+        rec_path = os.path.join(w.part, "research", "close-record.json")
+        r2 = helpers.fwx(w.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=w.env())
+        s.eq("reuse a closing run: the record passes the head check", (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+        # control: a commit after the closing review moves the head, so that review covers it no more and a fresh one runs
+        helpers.write(w.cwd, "src/a.py", "moved\n")
+        helpers.git(w.cwd, "commit", "-qam", "after the close")
+        before = len(w.starts())
+        r = close(w)
+        s.ok("reuse a closing run, control: after a new commit a fresh closing review runs",
+             r.returncode == 0 and "record: closing review run " in r.stdout and len(w.starts()) == before + 1, "exit %d, %r" % (r.returncode, r.stdout[-400:]))
+    finally:
+        wr._cleanup_world(w)
+
+
 FINDING = {"id": "F1", "file": "src/a.py", "line": 1, "claim": "a.py drops the last row", "evidence": "line 1", "severity": "medium"}
 
 
@@ -264,6 +295,7 @@ if __name__ == "__main__":
     case_text()
     case_two_part(wr)
     case_reuse(wr)
+    case_reuse_close(wr)
     case_low(wr)
     case_github(wr)
     case_reuse_failed(wr)

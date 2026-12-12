@@ -6,6 +6,7 @@ merge-base to HEAD, with the tasks' tags and `ui` of the phase plan and its subp
   - low: no record is owed, only the labels and the `Parcel:` line;
   - a phase of one part whose review already covered the base..head of the PR's head: that review stands, with no second pass (`reuse`): the record is built from
     the run's own files (the seats' last workers, what each read, the findings with their verdicts) and checked as the gate checks it;
+  - a closing review of this phase that already ended `done` at the head (finished by `fwx wave run --resume`, or a close whose post failed): reused the same way;
   - else a closing review: a run of its own (`args.from == "close"`, run.py `close_review`) starts FRESH workers through orca.start for the seats over
     base..HEAD (run.py released each part's reviewers as they settled and finish() removed their worktrees, so none is reused). It writes nothing: a finding
     to fix ends it needs-owner.
@@ -158,12 +159,13 @@ def record_of_run(top, st, head, parcel):
     return rec
 
 
-def _reuse(top, part, base, head, parcel, files):
-    """A record from a run of this single part that ended `done`, whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's
-    rules: (record, run id), else None. A run that failed or stopped is never reused: its findings were not all fixed."""
+def _reuse(top, part, base, head, parcel, files, closing=False):
+    """A record from a run of `part` that ended `done`, whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's
+    rules: (record, run id), else None. A run that failed or stopped is never reused: its findings were not all fixed. `closing`: only a closing review of the
+    phase `part` (`args.from == "close"`, say one finished by `fwx wave run --resume`); else only a run of the part itself."""
     for st in reversed(run_mod.all_states(top)):
         args = st.get("args") or {}
-        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(part) or args.get("from") == "close" or st.get("state") != "done":
+        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(part) or (args.get("from") == "close") != closing or st.get("state") != "done":
             continue
         steps = _steps(top, st["run"])
         reviews = [r for r in steps if r.get("step") == "review"]
@@ -234,8 +236,11 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         emit("record: not owed (a low parcel needs no review)")
     else:
         got = _reuse(top, parts[0], base, head, parcel, files) if len(parts) == 1 else None
+        shut = None if got else _reuse(top, phase, base, head, parcel, files, closing=True)
         if got:
             rec, how = got[0], "reused the review of run %s (it covered %s with no second pass)" % (got[1], head[:8])
+        elif shut:
+            rec, how = shut[0], "reused the closing review of run %s (it covered %s)" % (shut[1], head[:8])
         else:
             status, line, st = _fresh(top, cfg, phase, data, tasks, base, head, say)
             if status != "done" or not st:

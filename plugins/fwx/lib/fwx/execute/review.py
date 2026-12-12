@@ -149,7 +149,7 @@ def review(cwd, part_dir, run, frm, to, security, steps):
         own = integrate._changed(top, start, cfg, to)
         only = own if own != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
         facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
-                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=(not prior) or moved)
+                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=(not prior) or moved, files=own)
         row = {"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name % tag), facts, brief.render_review(facts))}
         made.append(dict(row, seat=seat) if seat == "council" else row)
         seen.append(seat)
