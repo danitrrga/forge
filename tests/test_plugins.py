@@ -206,6 +206,29 @@ perms = out["p"].get("permissions", {})
 check("a three-script plugin gives exactly the six rules", sorted(perms.get("allow", [])) == sorted(want) and len(want) == 6, perms)
 check("a three-script plugin gives its folder and nothing else", perms.get("additionalDirectories") == [lib.expand("<ROOT>/plugins/shaped")], perms)
 
+# 7b. a checkout under HOME: the pointer paragraph shows the script in the home form (sync_system_doc.py writes `<PLUGIN>` as
+# home_form of the checkout + /plugins/<name>), and Claude Code matches a Bash rule by the prefix of the typed command, so the
+# rules carry that form as well as the absolute one (AGENT-SYSTEM.md's row prints that one).
+# Seen failing before the fix (only the absolute form written):
+#   FAIL a checkout under HOME: the rules hold the home form the pointer shows -- (['Bash(python3 ~/checkout/plugins/toy/run.py:*)',
+#        'Bash(python ~/checkout/plugins/toy/run.py:*)'], ['Bash(python3 <toy>/checkout/plugins/toy/run.py:*)', ...])
+#   FAIL a checkout under HOME: four rules for one script
+# Writing only the home form fails `the rules still hold the absolute form` instead (the negative control).
+from forge import system_doc  # noqa: E402
+real_home = lib.HOME
+lib.HOME = TOY  # the toy checkout is TOY/checkout, so under this HOME
+try:
+    out, _ = projects_of(p={"plugins": ["toy"]})
+    allow = document(out["p"]).get("permissions", {}).get("allow", [])
+    shown = system_doc.home_form(lib.ROOT.replace("\\", "/")) + "/plugins/toy/run.py"
+    home_rules = ["Bash(%s %s:*)" % (py, shown) for py in ("python3", "python")]
+    check("a checkout under HOME: the pointer's form starts with ~/", shown.startswith("~/"), shown)
+    check("a checkout under HOME: the rules hold the home form the pointer shows", all(r in allow for r in home_rules), (home_rules, allow))
+    check("a checkout under HOME: the rules still hold the absolute form", all(r in allow for r in rules("toy", "run.py")), allow)
+    check("a checkout under HOME: four rules for one script", len(allow) == 4, allow)
+finally:
+    lib.HOME = real_home
+
 # 8. a listed plugin with no folder adds nothing and raises nothing
 out, skipped = projects_of(p={"skills_keep": ["mine"], "plugins": ["absent"]})
 check("a plugin with no folder: the project syncs", "p" in out and skipped == [], skipped)
