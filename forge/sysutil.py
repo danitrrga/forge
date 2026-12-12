@@ -5,8 +5,6 @@ a new raw call outside this module and fwx's own plugins/fwx/lib/fwx/sysutil.py)
 runner and a toy root can import it on any system.
 
 - lock: an exclusive lock on a file, given up after `timeout` seconds (fcntl.flock; msvcrt.locking on Windows).
-- write_atomic: LF bytes on every system, through a temp file renamed over the target; a refused rename (Windows holds a file open
-  by another process) is retried with a growing pause, and the old file is kept when it never succeeds.
 - pid_alive: whether a live process has a pid, without signalling it (os.kill(pid, 0) on Windows terminates the process).
 - spawn_group / kill_group: a process started in a group of its own (a new session on POSIX, a job object on Windows), and the
   kill of everything in it, a grandchild whose parent already ended included, through the handle the caller holds.
@@ -27,7 +25,6 @@ import ntpath
 import os
 import posixpath
 import re
-import secrets
 import shutil
 import signal as signal_mod
 import subprocess
@@ -107,59 +104,6 @@ def _give(f):
         fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def write_atomic(path, text, retries=5, backoff=0.05, private=False, mode=None):
-    """`path` holds `text` as UTF-8 with the newlines it was given, or keeps what it held. `private`: the file is the user's alone
-    from before it is renamed into place. Otherwise, on POSIX, the file gets `mode`, else the mode the target had, else the umask's
-    default for a new file (0666 less the umask)."""
-    path = os.path.abspath(path)
-    if not private and mode is None and not WINDOWS:
-        try:
-            mode = os.stat(path).st_mode & 0o777
-        except FileNotFoundError:
-            umask = os.umask(0o022)
-            os.umask(umask)
-            mode = 0o666 & ~umask
-    fd, tmp = _new_temp(path, private, mode)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(text.encode("utf-8"))
-        for n in range(retries):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if n == retries - 1:
-                    raise
-                time.sleep(backoff * (2 ** n))
-    finally:
-        if os.path.lexists(tmp):
-            os.remove(tmp)
-
-
-def _new_temp(path, private, mode=None):
-    """(fd, name) of a new temp file beside `path`, created exclusively. `private`: the user's alone from its creation, before a
-    byte is written (0600; on Windows a protected ACL for the user, and no sharing while it is open). Otherwise, on POSIX, created
-    with `mode` (None: 0666 less the umask), never wider for an instant."""
-    d, base = os.path.split(path)
-    while True:
-        tmp = os.path.join(d, "%s.%s.tmp" % (base, secrets.token_hex(4)))
-        try:
-            if WINDOWS and private:
-                return _win_create_private(tmp), tmp
-            want = 0o600 if private else mode
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666 if want is None else want)
-            if want is not None and not WINDOWS:
-                try:
-                    os.fchmod(fd, want)  # exact: the umask may have narrowed it
-                except BaseException:
-                    os.close(fd)
-                    os.remove(tmp)
-                    raise
-            return fd, tmp
-        except FileExistsError:
-            continue
-
-
 def pid_alive(pid):
     """Whether a live process has this pid. Sends no signal. False for a value outside the system's pid range (Windows would wrap a
     larger one to 32 bits) and, on POSIX, for a zombie (ended, not yet reaped)."""
@@ -185,8 +129,13 @@ def _zombie(pid):
             return False  # gone between the two looks: not alive either way, and os.kill said it existed
     except OSError:
         pass
-    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)  # macOS has no /proc
-    return r.stdout.strip().startswith("Z")
+    # macOS has no /proc. Without an answer the process is not called a zombie: pid_alive stays True, so nothing ends or forgets it
+    ps = find_program("ps")
+    try:
+        r = subprocess.run([ps, "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8", errors="replace") if ps else None
+    except OSError:
+        return False
+    return bool(r) and r.stdout.strip().startswith("Z")
 
 
 def spawn_group(argv, **popen):

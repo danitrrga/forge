@@ -2,12 +2,12 @@
 """lib/fwx/sysutil.py: what fwx does differently on Linux, Windows and macOS, in one module that imports nothing of forge.
 
 Checks, each on the host it runs on (CI runs this file on the three systems): the lock (a second taker times out while a first
-process holds it), append_lf (LF bytes on every system), pid_alive (asks without signalling: the child is still running after),
+process holds it), open_append (LF bytes on every system), pid_alive (asks without signalling: the child is still running after),
 spawn_group and kill_group (a grandchild ends with the group: a process group on POSIX, a job on Windows), write_private (a file the
 user alone may read: 0600 on POSIX, one ACL entry, the user's, on Windows, read with icacls).
 
 Seen red on Windows 11, with a naive module (`open(path, "a")`, `os.kill(pid, 0)`, `os.fchmod` for the private write):
-  FAIL: append_lf writes LF bytes: got b'a\\r\\nb\\r\\n', want b'a\\nb\\n'
+  FAIL: open_append writes LF bytes: got b'a\\r\\nb\\r\\n', want b'a\\nb\\n'
   FAIL: pid_alive asks without signalling: the child still runs: got 3221225794, want None
   FAIL: write_private raised AttributeError: module 'os' has no attribute 'fchmod'
 and with the private write as os.chmod(path, 0o600):
@@ -62,10 +62,14 @@ def t_lock():
 
 def t_append():
     path = os.path.join(tmp, "log.txt")
-    sysutil.append_lf(path, "a\n")
-    sysutil.append_lf(path, "b\n")
+    for text in ("a\n", "b\n"):
+        fd = sysutil.open_append(path)
+        try:
+            os.write(fd, text.encode("utf-8"))
+        finally:
+            os.close(fd)
     with open(path, "rb") as f:
-        s.eq("append_lf writes LF bytes", f.read(), b"a\nb\n")
+        s.eq("open_append writes LF bytes", f.read(), b"a\nb\n")
 
 
 def t_pid_alive():
