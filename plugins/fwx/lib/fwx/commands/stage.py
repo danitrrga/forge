@@ -6,6 +6,7 @@
 `<from> -> <to>`. Exit 0 on a change, 1 when the table refuses it (the message names both stages and the machine, and no
 row is written), 2 for a usage error or a folder or table that cannot be used.
 """
+import os
 import sys
 
 from fwx import state, textopts
@@ -37,6 +38,8 @@ def main(argv):
         return 2
     folder, to = args
     try:
+        if os.path.isdir(folder):  # a folder that is not there is the command's own error below
+            state.team_gate(folder, "find", folder)  # a teammate's phase takes no stage change from this person: the refusal names the author and `--take`
         frm = stages.advance(folder, to, why)
     except stages.Refused as e:
         sys.stderr.write("fwx stage: %s\n" % e)

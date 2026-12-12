@@ -7,6 +7,7 @@ what a round is). The cap is `rounds` in the configuration (default 3), per job 
 exclude each other. Each has a `-file` twin (`--use-file PATH`, `-` for stdin) that reads the motive from a file (lib/fwx/textopts.py). Prints `rounds <used>/<cap>` after any write. Exit 0 with a round left, 1 when the cap is spent, 2 for
 a usage error, a folder with nothing to count or a configuration that cannot be used.
 """
+import os
 import sys
 
 from fwx import config, state, textopts
@@ -43,6 +44,8 @@ def main(argv):
     folder = args[0]
     try:
         if option:
+            if os.path.isdir(folder):  # a folder that is not there is the command's own error below
+                state.team_gate(folder, "find", folder)  # a teammate's phase takes no round from this person
             rounds.record(folder, *option)
         used, limit = rounds.status(folder)
     except (state.StateError, config.ConfigError) as e:

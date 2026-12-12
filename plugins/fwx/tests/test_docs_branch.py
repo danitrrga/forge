@@ -486,6 +486,23 @@ s.eq("ignored: docs commit exit code", r.returncode, 0)
 s.eq("ignored: origin's fwx-docs holds only the unignored documents", sorted(k for k in tree_files(bare_i, "fwx-docs") if k.endswith(".md")),
      ["project.md", "subprojects/s/notes.md"])
 
+# Run from a subfolder, the anchored rule `/.fwx/subprojects/*/private/` matched nothing (check-ignore ran with the process folder), so a
+# private document was published. The rule stands alone here: with `*.md` and its anchored `!` line beside it, `*.md` hides the file by itself.
+# Seen red: FAIL: subfolder: origin's fwx-docs holds only the unignored documents: got ['project.md', 'subprojects/s/private/secret.md'], want ['project.md']
+# Control: the same rule from the main folder leaves the private file out (the case above, and `main folder` below).
+for where in ("main folder", "subfolder"):
+    bare_c = seed_world(None, files={".claude/forge-project.json": json.dumps({"team": True, "docs_branch": True}) + "\n",
+                                     ".gitignore": ".claude/fwx.json\n/.fwx/subprojects/*/private/\n"})
+    cc = team_clone(bare_c, A, "Ann Ay", True)
+    s.eq("%s: set up" % where, docs_branch(cc).returncode, 0)
+    for rel, text in (("project.md", "project\n"), ("subprojects/s/private/secret.md", "secret\n")):
+        helpers.write(cc, ".fwx/" + rel, text)
+    helpers.write(cc, "sub/keep", "x\n")
+    r = fwx(os.path.join(cc, "sub") if where == "subfolder" else cc, "docs", "commit", "-m", "docs")
+    s.eq("%s: docs commit exit code" % where, r.returncode, 0)
+    s.eq("%s: origin's fwx-docs holds only the unignored documents" % where, sorted(k for k in tree_files(bare_c, "fwx-docs") if k.endswith(".md")),
+         ["project.md"])
+
 # ---- one rule for which documents are published: tracked ones always, untracked ones unless the rules ignore them ---------------
 # Seen red before the helper: FAIL: tracked: a published document that became ignored: publish exit code: got 1, want 0; FAIL: solo: an ignored untracked document does not fail the commit: exit code: got 1, want 0; FAIL: excludesFile: published documents: got [project.md, subprojects/s/mine.md], want [project.md]; the no-rule control passes
 def md_in(bare, ref="fwx-docs"):
