@@ -12,6 +12,7 @@ Controls in the same file: A (the author) is let through by all three, and B in 
 """
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -62,4 +63,17 @@ for team in (True, False):
     s.eq("%s, A, stage: exit code" % label, run(repo, "stage", phase, "planning").returncode, 0)
     s.eq("%s, A, rounds --use: exit code" % label, run(repo, "rounds", phase, "--use", "a motive").returncode, 0)
     s.eq("%s, A, subphase new from outside the clone: exit code" % label, run(outside, "subphase", "new", phase, "first").returncode, 0)
+    # a part has no author row of its own: its phase's author counts (seen red: team, B, rounds --use on A's part: exit code: got 0, want 2)
+    part = [os.path.join(phase, n) for n in os.listdir(phase) if re.match(r"\d+\.\d+-", n)][0]
+    who(repo, B)
+    s.eq("%s, B, rounds --use on a part: exit code" % label, run(repo, "rounds", part, "--use", "a motive").returncode, 2 if team else 0)
+    if team:
+        s.eq("team, B, stage on a part: exit code", run(repo, "stage", part, "planning").returncode, 2)
+        s.eq("team, B, no stage row written on the part", state.last_stage(part), None)
+# a folder outside any repository: the team switch cannot be read; a clean message and exit 2, no traceback (seen red: got a traceback, exit 1)
+plain = helpers.mkdtemp_nogit()
+os.makedirs(os.path.join(plain, "p"))
+r = run(plain, "stage", os.path.join(plain, "p"), "planning")
+s.eq("stage in a folder outside a repository: exit code", r.returncode, 2)
+s.ok("stage in a folder outside a repository: no traceback", "Traceback" not in r.stderr, r.stderr[-300:])
 s.done()
