@@ -114,8 +114,10 @@ def _union(*lists):
 def merge(prof, names):
     """A copy of `prof` with what each plugin of `names` brings: its skills in `skills_keep` of a project that trims skills (one with
     `skills_keep`, or `plugins_keep` that is not empty; adding the list to an untrimmed project would trim it), and its rules and
-    directories in `permissions`, `<PLUGIN>` written `<ROOT>/plugins/<name>`. A plugin with no folder or that `load` refuses adds
-    nothing. `<ROOT>` is left for lib.resolved."""
+    directories in `permissions`, `<PLUGIN>` written `<ROOT>/plugins/<name>`. A checkout under HOME also gets each rule in the home
+    form (`~/.../plugins/<name>`): the system document's paragraph shows the script that way, and Claude Code matches a Bash rule by
+    the prefix of the typed command. A plugin with no folder or that `load` refuses adds nothing. `<ROOT>` is left for lib.resolved."""
+    from forge.system_doc import home_form  # here: a script that never merges (relink_skills.py) does not need system_doc
     out = dict(prof)
     trims = "skills_keep" in out or bool(out.get("plugins_keep"))
     for name in names:
@@ -123,12 +125,14 @@ def merge(prof, names):
         if spec is None:
             continue
         here = "%s/plugins/%s" % (lib.ROOT_TOKEN, name)
+        home = "%s/plugins/%s" % (home_form(lib.ROOT.replace("\\", "/")), name)  # as sync_system_doc.py names it
+        roots = [here, home] if home.startswith("~") else [here]  # outside HOME the two are the same path
         if trims and "*" not in out.get("skills_keep", []):
             out["skills_keep"] = _union(out.get("skills_keep", []), spec["skills"])
         if spec["allow"] or spec["additionalDirectories"]:
             perms = dict(out.get("permissions") or {})
             if spec["allow"]:
-                perms["allow"] = _union(perms.get("allow", []), [r.replace(TOKEN, here) for r in spec["allow"]])
+                perms["allow"] = _union(perms.get("allow", []), [r.replace(TOKEN, p) for r in spec["allow"] for p in roots])
             if spec["additionalDirectories"]:
                 perms["additionalDirectories"] = _union(perms.get("additionalDirectories", []),
                                                         [d.replace(TOKEN, here) for d in spec["additionalDirectories"]])
