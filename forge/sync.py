@@ -306,6 +306,8 @@ def _run(argv, rule):
                 merged, why = lib.with_shared(prof) if lib.project_error(prof) is None else (prof, None)
                 if why:
                     shared_refused[pf] = why
+                elif lib.project_error(prof) is None and lib.project_error(merged) is None:
+                    merged = lib._with_plugins(merged)  # a listed plugin's skills, rules and directories, as lib.projects() adds them
                 docs[pf] = lib.resolved(merged)
             read.append(docs)
         return read[0]
