@@ -43,10 +43,12 @@ OWNER_ONLY = {
 # the owner's commands: the model starts one when his own message asks for it in words, as well as when he types it, never
 # on its own judgement (premortem is his sign-off, execute starts the code), so each description says so
 ON_HIS_WORDS = ("catch-up", "discuss", "execute", "heal", "premortem")
+# the gates (premortem his sign-off, execute the code, heal the session) say "only": a plain "Use when" reads as a hint
+ONLY_ON_HIS_WORDS = ("execute", "heal", "premortem")
 
 
-def on_his_words(desc):
-    return "when the owner says" in (desc or "")
+def on_his_words(desc, only=False):
+    return ("only when the owner says" if only else "when the owner says") in (desc or "")
 
 
 def owner_only(text):
@@ -220,9 +222,12 @@ s.ok("wayfinder: from a heal gives the session back", heal_gives_session_back(sk
 
 s.ok("negative control: the typed-only premortem description is caught",
      not on_his_words("Closes the discussion and runs the checks before any code. Use only when the owner types /fwx:premortem."))
+s.ok("negative control: a premortem description without 'only' is caught",
+     not on_his_words("Closes the discussion. Use when the owner says 'premortem' or types /fwx:premortem.", only=True))
 for name in ON_HIS_WORDS:
-    s.ok("%s: started on the owner's words" % name, on_his_words(description(skill(name))),
-         "description does not say 'when the owner says'")
+    only = name in ONLY_ON_HIS_WORDS
+    s.ok("%s: started on the owner's words" % name, on_his_words(description(skill(name)), only),
+         "description does not say '%swhen the owner says'" % ("only " if only else ""))
 
 # the real skills
 probs, n = check(os.path.join(helpers.ROOT, "skills"))
