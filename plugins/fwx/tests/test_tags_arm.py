@@ -101,10 +101,10 @@ def scenario(**kw):
           "repo": {"default_branch": "master", "allow_auto_merge": True}, "rules": [GATE],
           "files": [{"filename": "README.md"}], "statuses": [], "enable": "ok"}
     for k, v in kw.items():
-        if k in sc["pull"]:
-            sc["pull"][k] = v
-        elif k == "labels":
+        if k == "labels":
             sc["pull"]["labels"] = [{"name": n} for n in v]
+        elif k in sc["pull"]:
+            sc["pull"][k] = v
         else:
             sc[k] = v
     return sc
