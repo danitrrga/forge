@@ -2,9 +2,9 @@
 
 One worktree per distinct repository the phase's parts work in (`part_repos` of `fwx session --json`; the workspace itself when the project has no
 `project.repos`), each on the phase branch `fwx/[<subproject>/]<milestone>-<phase>` from the repository's default branch, or on `--branch B` when that
-branch exists already (a factory job's). With `orca` on PATH Orca makes it (`--name`, `--branch`, `--base-branch`, `--no-parent`, `--setup skip`),
+branch exists already (a factory job's). With `orca` on PATH Orca makes a phase branch (`--name`, `--branch`, `--base-branch`, `--no-parent`, `--setup skip`),
 and its answer is the truth: path and id are Orca's, and an answer on another branch than the one asked (a taken branch comes back renamed) is removed
-and refused. Without `orca` it is the git worktree under `<main>/.claude/worktrees/`. A repository whose branch is already checked out somewhere is
+and refused. Without `orca`, or for `--branch`, it is the git worktree under `<main>/.claude/worktrees/`. A repository whose branch is already checked out somewhere is
 left as it is and reported, so a second call makes nothing; a repository that fails stops the command and leaves the ones already made, which the
 next call finds.
 
@@ -44,7 +44,7 @@ def _phase(path):
 def _made(repo, entry, name, branch, comment, existing):
     """Make the worktree of one repository: its `{path, branch, id}`."""
     base = entry["default_branch"]
-    if sysutil.find_program("orca") is not None:
+    if not existing and sysutil.find_program("orca") is not None:  # Orca makes a new branch at a base: it cannot take one that exists, here or only on origin
         orca.ensure_repo(repo)
         row = orca.worktree_create(repo, name, base, comment, branch)
         got = row.get("branch")

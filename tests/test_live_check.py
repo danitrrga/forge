@@ -105,11 +105,16 @@ class R:
     stdout = "{}"
     stderr = ""
 live_check.subprocess.run = lambda cmd, **kw: seen.append(cmd) or R()
+# CI has no `orca` on PATH, so the resolver is stubbed: the test counts the argv, it never runs Orca
+# Seen failing first (a PATH without orca): FileNotFoundError: [Errno 2] program not found on PATH: 'orca'
+real_program = live_check.sysutil.program
+live_check.sysutil.program = lambda name: name
 try:
     live_check._orca("repo", "list")
     live_check._orca("project", "setup-delete", "--json")
 finally:
     live_check.subprocess.run = real_run
+    live_check.sysutil.program = real_program
 check("_orca adds --json", [c[-2:] for c in seen][0], ["list", "--json"])
 check("_orca does not double --json", [c.count("--json") for c in seen], [1, 1])
 
