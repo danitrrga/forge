@@ -54,7 +54,7 @@ def case_tamper(root):
         if not m:
             continue
         ended = "run ended %r, want needs-owner naming %s" % (m.group(0)[:160], names)
-        S.ok("%s: %s" % (label, ended), m.group(2) == "needs-owner" and names in m.group(3), ended)
+        S.ok("%s: %s" % (label, ended), m.group(2) == "needs-owner" and names.lower() in m.group(3).lower(), ended)  # git lists config keys in lower case
         if run:
             S.ok("%s: the worker's worktree is in kept" % label, worktree_of(w, run, "T1") in kept_paths(w, run),
                  "kept %r" % w.state(run)["result"]["kept"])
