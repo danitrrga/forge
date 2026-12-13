@@ -384,8 +384,18 @@ def run(w, *args, path=None, proc=None, marker=True, script=None, extra=None, mo
     else:
         env.pop("PRUNE_WORKTREES_TEST", None)
     env["PATH"] = path if path is not None else w["fake"] + os.pathsep + os.environ.get("PATH", "")
-    r = subprocess.run([sys.executable, script or RUN_SCRIPT] + list(args), env=env, capture_output=True, text=True, cwd=w["top"], timeout=120)
+    r = subprocess.run([sys.executable, script or world_script(w)] + list(args), env=env, capture_output=True, text=True, cwd=w["top"], timeout=120)
     return r.returncode, r.stdout, r.stderr
+
+
+def world_script(w):
+    """The script a run starts. On Windows a toy HOME must lie inside the world of the checkout that runs (lib.may_write), so each world
+    gets its own toy checkout at <top>/forge; elsewhere one shared toy checkout serves every world."""
+    if sys.platform != "win32":
+        return RUN_SCRIPT
+    if "script" not in w:
+        w["script"] = os.path.join(toy_root(w["top"]), REL)
+    return w["script"]
 
 
 def log(w, name):
@@ -402,8 +412,10 @@ def rm_calls(w):
 
 def lock_reason(w, name):
     out = git(w["wt"]["main"], "worktree", "list", "--porcelain")
+    want_path = os.path.normcase(os.path.realpath(w["wt"][name]))
     for block in out.split("\n\n"):
-        if ("worktree " + w["wt"][name]) in block.splitlines():
+        first = block.splitlines()[0] if block.strip() else ""
+        if first.startswith("worktree ") and os.path.normcase(os.path.realpath(first[len("worktree "):])) == want_path:
             return [ln for ln in block.splitlines() if ln.startswith("locked")]
     return None
 
