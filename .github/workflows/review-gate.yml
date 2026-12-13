@@ -5,6 +5,11 @@ name: Review gate
 # merges). The tags are .github/tags.json, the rules fwx's core.tags and core.record, both read from this checkout by
 # .github/scripts/review_gate.py; `fwx tags record --post` posts the record.
 #
+# Another repository calls it with `workflow_call`, pinned to a commit of the engine's repository (inputs engine_repo and
+# engine_sha): the caller's default branch is checked out into repo/ and supplies the catalogue and the recipe, the engine commit
+# is fetched without a token into engine/ and supplies the script and the rules. forge's own runs pass no input, fetch nothing and
+# use repo/ as both. Either way the PR is never checked out.
+#
 # The gate must not be judged by the PR it judges, so it runs only on events whose workflow and checkout are the default branch's:
 # pull_request_target (not pull_request, where this file would be the PR's copy and could rewrite the step that checks out base)
 # and issue_comment (a record posted, edited or deleted; it runs the default branch's copy). The PR's code is never checked out
@@ -18,6 +23,16 @@ on:
     branches: [master]
   issue_comment: # zizmor: ignore[dangerous-triggers] the same: runs the default branch's copy, reads the PR through the API only
     types: [created, edited, deleted]
+  workflow_call:
+    inputs:
+      engine_repo:
+        description: owner/repo holding the engine (the gate script and fwx's rules)
+        type: string
+        default: ""
+      engine_sha:
+        description: the 40-hex commit of the engine to run; empty runs this repository's own checkout
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -69,16 +84,38 @@ jobs:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-      # The default branch on both events, never the PR's head: the gate runs only that branch's code (its script and the fwx
-      # modules it imports) and reads the catalogue and the recipe at HEAD of it. review_gate.py also refuses a PR whose base is
-      # not the default branch, the check issue_comment needs (it has no branch filter).
+      # The default branch on every event, never the PR's head: the catalogue and the recipe are read at HEAD of it, and for
+      # forge's own run its script and the fwx modules it imports are too. review_gate.py also refuses a PR whose base is not the
+      # default branch, the check issue_comment needs (it has no branch filter).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
+          path: repo
           persist-credentials: false
+      # A called run only: the engine at the commit the caller pinned, public so no token, and only what the gate imports.
+      - name: Engine checkout
+        if: ${{ inputs.engine_sha != '' }}
+        run: |
+          [[ "$ENGINE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "engine_repo is not owner/repo" >&2; exit 1; }
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "engine_sha is not a 40-hex commit" >&2; exit 1; }
+          git init -q engine
+          git -C engine remote add origin "https://github.com/$ENGINE_REPO.git"
+          git -C engine sparse-checkout set .github/scripts plugins/fwx/lib plugins/fwx/data
+          git -C engine fetch -q --depth 1 origin "$ENGINE_SHA"
+          git -C engine checkout -q FETCH_HEAD
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+          ENGINE_REPO: ${{ inputs.engine_repo }}
+          ENGINE_SHA: ${{ inputs.engine_sha }}
       - name: Review gate status
-        run: python3 .github/scripts/review_gate.py
+        run: |
+          if [ -n "$ENGINE_SHA" ]; then
+            GATE_REPO=repo python3 engine/.github/scripts/review_gate.py
+          else
+            python3 repo/.github/scripts/review_gate.py
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          ENGINE_SHA: ${{ inputs.engine_sha }}

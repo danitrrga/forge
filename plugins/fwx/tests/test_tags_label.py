@@ -34,8 +34,8 @@ BASE = "repos/{owner}/{repo}/issues/7/labels"
 class PR:
     """The labels of PR 7: `pages` lists them, POST adds, DELETE of one removes it; every call is recorded."""
 
-    def __init__(self, names=(), fail_post=False):
-        self.names, self.calls, self.fail_post = list(names), [], fail_post
+    def __init__(self, names=(), fail_post=False, armed=False):
+        self.names, self.calls, self.fail_post, self.armed = list(names), [], fail_post, armed
 
     def pages(self, path, key=None, cwd=None):
         self.calls.append(("pages", path))
@@ -43,7 +43,11 @@ class PR:
 
     def api(self, path, method="GET", body=None, cwd=None):
         self.calls.append((method, path, body))
-        if method == "POST" and path == BASE:
+        if method == "GET" and path == "repos/{owner}/{repo}/pulls/7":
+            return {"node_id": "PR_node7", "auto_merge": {"merge_method": "merge"} if self.armed else None}
+        if path == "graphql" and "disablePullRequestAutoMerge" in body["query"]:
+            self.armed = False
+        elif method == "POST" and path == BASE:
             if self.fail_post:
                 raise gh.GhError("gh api %s failed (1): HTTP 502" % path)
             # GitHub's label names ignore case: a label already there in another case is not added again
@@ -55,6 +59,9 @@ class PR:
 
     def writes(self):
         return [c[:2] for c in self.calls if c[0] not in ("pages", "GET")]
+
+    def disarms(self):
+        return [i for i, c in enumerate(self.calls) if c[1] == "graphql" and "disablePullRequestAutoMerge" in c[2]["query"]]
 
 
 class Linear:
@@ -68,8 +75,8 @@ class Linear:
         return {"added": list(add), "removed": [], "kept": []}
 
 
-def make_repo(origin="https://github.com/example/toy.git", fwx_json=None):
-    files = {"README.md": "toy\n", ".github/tags.json": json.dumps(CAT)}
+def make_repo(origin="https://github.com/example/toy.git", fwx_json=None, cat=CAT):
+    files = {"README.md": "toy\n", ".github/tags.json": json.dumps(cat)}
     if fwx_json:
         files[".claude/fwx.json"] = json.dumps(fwx_json) + "\n"
     repo = helpers.toy_repo(files)
@@ -183,5 +190,29 @@ s.ok("linear: the client may add the catalogue's tags and fwx's own", Linear.cal
 del Linear.calls[:]
 code, out, err = run(lin, "--pr", "7", "--issue", "TOY-3", "--base", "master", key=None)
 s.eq("linear with no key: NOT RUN, NOT ARMED, exit 0, no call", (code, "linear: NOT RUN, NOT ARMED" in out, Linear.calls), (0, True, []))
+
+# an armed PR that the label raises to or above the catalogue's owner_merges is disarmed first (DTC-180): the owner merges it now.
+# Red on _github_label before the disarm: FAIL armed PR raised to critical: no disablePullRequestAutoMerge in the gh calls [...]
+crit = make_repo(cat=dict(CAT, tags=dict(CAT["tags"], **{"area:app": {"floor": "critical", "paths": ["app/**"]}})))
+early = make_repo(cat=dict(CAT, owner_merges="medium"))  # the default threshold is critical; medium makes app/** reach it
+for label, where, armed, want in (("armed PR raised to critical", crit, True, 1), ("armed PR raised to owner_merges medium", early, True, 1),
+                                  ("unarmed PR raised to critical", crit, False, 0), ("armed PR kept below owner_merges", repo, True, 0)):
+    pr = PR(armed=armed)
+    use(pr)
+    code, out, err = run(where, "--pr", "7", "--base", "master")
+    post = [i for i, c in enumerate(pr.calls) if c[0] == "POST" and c[1] == BASE]
+    s.eq("%s: exit and the labels" % label, (code, len(post)), (0, 1))
+    s.eq("%s: disablePullRequestAutoMerge calls" % label, len(pr.disarms()), want)
+    if want:
+        first = (pr.disarms() or [None])[0]
+        s.ok("%s: the disarm comes before the labels are posted" % label, first is not None and first < post[0],
+             "no disablePullRequestAutoMerge in the gh calls %s" % pr.calls)
+        s.eq("%s: the PR ends disarmed" % label, pr.armed, False)
+        s.eq("%s: the mutation names the PR's node" % label, pr.calls[first][2]["variables"] if first is not None else None, {"id": "PR_node7"})
+pr = PR(armed=True, fail_post=True)
+use(pr)
+code, out, err = run(crit, "--pr", "7", "--base", "master")
+s.eq("a label POST that fails after the disarm: exit 2, the PR stays disarmed (never armed at a severity the owner merges)",
+     (code, pr.armed), (2, False))
 
 s.done()

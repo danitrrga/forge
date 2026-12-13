@@ -408,6 +408,7 @@ forge sync [NAME | --all] [--apply]                         what would change (o
 forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
 forge prune [--apply]                                       the worktrees whose pull request merged and Orca's hidden throwaway rows: what would go, or remove them (see Cleaning up)
+forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
 forge test [fwx] [--mutants]                                every tracked test_*.py but plugins/fwx's, up to 4 at once at nice 19 (--jobs N; 1 is serial); `fwx`: that suite alone (--jobs N, --expect-not-run P,..)
 forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise
 forge start NAME [ARGS...]                                  claude started with the environment a launcher of config/forge.json declares

@@ -1279,6 +1279,84 @@ def framework_tags_row(only=None):
     return framework.tags_row(only)
 
 
+def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None):
+    """The `pr guard` row: every guarded repository (forge/guard.py `find`) is read through GitHub and must have auto-merge on, a ruleset
+    at its stage (`plan` has nothing to change there), the caller on the default branch with one pin in `uses:` and in its input, and a
+    catalogue holding the protected paths and `owner_merges` its project file implies. A FAIL names `forge guard NAME --apply`. No
+    repository with the flag, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
+    from forge import guard
+    projects = lib.projects() if projects is None else projects
+    plugins_root = plugins_root or os.path.join(lib.ROOT, "plugins")
+    eng = eng or guard.Engine(lib.ROOT)
+    dead = []
+
+    def ask(method, path, body=None):
+        try:
+            return (gh or guard.gh_api)(method, path, body)
+        except guard.GhError as e:
+            if e.status in (0, 401):  # no gh, no login or no network: nothing GitHub says about a repository
+                dead.append(str(e))
+            raise
+
+    try:
+        found = guard.find(projects, plugins_root, ask, only)
+    except guard.GhError:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "GitHub could not be asked (%s), so no repository was looked at" % dead[0])
+    if not found.looked and not found.not_looked:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "no repository has default_branch_protected, so none was looked at")
+    skipped = found.not_looked + found.skipped
+    note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
+    if found.unreadable:
+        return lib.Result("FAIL", "pr guard", "looked at %d of %d repositories; GitHub would not show: %s | check the gh login's access to them"
+                          % (len(found.repos), len(found.looked), ", ".join(found.unreadable)))
+    if not found.repos:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "looked at 0 repositories%s" % note)
+    if eng.slug is None:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "forge's own checkout has no github.com origin, so the gate's caller cannot be judged")
+    bad, good = [], []
+    for r in found.repos:
+        try:
+            steps, notes = guard.plan(r, ask, eng, pr=False)
+            problems = [s.text for s in steps]
+            if guard.WAITS in notes:  # stage 1 only: no gate status was ever seen, so Review gate is not required and fwx tags arm skips
+                problems.append("Review gate is not required: the gate has not posted on a recent PR (startup_failure, no Actions minutes or a "
+                                "broken call?)")
+            if r.slug != eng.slug:
+                problems += _guard_pr_problems(guard, r, ask, eng)
+        except (guard.GhError, guard.GuardError, ValueError) as e:
+            problems = ["cannot be read: %s" % e]
+        (bad if problems else good).append("%s (%s)%s" % (r.slug, ", ".join(r.names), ": " + "; ".join(problems) if problems else ""))
+        if problems:
+            bad[-1] += " -- fix: forge guard %s --apply" % r.name
+    if bad:
+        return lib.Result("FAIL", "pr guard", "looked at %d repositor%s%s: %s | a private repository out of Actions minutes holds every PR "
+                          "(the gate never runs, so nothing merges): check the account's Actions minutes before blaming the guard"
+                          % (len(found.repos), "y" if len(found.repos) == 1 else "ies", note, " | ".join(bad + good)))
+    return lib.Result("PASS", "pr guard", "looked at %d repositor%s%s: %s" % (len(found.repos), "y" if len(found.repos) == 1 else "ies", note, ", ".join(good)))
+
+
+def _guard_pr_problems(guard, r, ask, eng):
+    """What the default branch lacks of the guard PR's files: the caller (one pin twice) and the catalogue's implied entries."""
+    base, problems = "repos/" + r.slug, []
+    caller = guard._text(ask, base, guard.CALLER, r.default)
+    if caller is None:
+        problems.append("no %s on %s" % (guard.CALLER, r.default))
+    else:
+        uses, sha = re.search(r"review-gate\.yml@(\S+)", caller[0]), re.search(r"engine_sha: (\S+)", caller[0])
+        if not (uses and sha and uses.group(1) == sha.group(1)):
+            problems.append("the caller's pins differ (uses: %s, engine_sha: %s)" % (uses and uses.group(1), sha and sha.group(1)))
+    have = guard._text(ask, base, guard.CATALOGUE, r.default)
+    if have is None:
+        return problems + ["no %s on %s" % (guard.CATALOGUE, r.default)]
+    have, want = json.loads(have[0]), guard._catalogue(r, ask, base, r.default, eng)
+    if want.get("owner_merges") and have.get("owner_merges") != want["owner_merges"]:
+        problems.append("the catalogue lacks owner_merges: %s" % want["owner_merges"])
+    paths = lambda cat: set(((cat.get("tags") or {}).get(guard.PROTECTED_TAG) or {}).get("paths", []))  # noqa: E731
+    if paths(want) - paths(have):
+        problems.append("the catalogue lacks the protected paths %s" % ", ".join(sorted(paths(want) - paths(have))))
+    return problems
+
+
 def local_plugins_row():
     """The `local plugins` row: every folder of config/forge.json `local_plugins` is registered in the machine's marketplace
     registry at its path (forge/marketplace.py); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
@@ -1669,6 +1747,8 @@ CHECKS = [
     ("framework fields", framework_fields_row, ""),
     # Its failures name the file to edit, so the row's fix is empty.
     ("framework tags", framework_tags_row, ""),
+    # Its failures name `forge guard NAME --apply`, so the row's fix is empty.
+    ("pr guard", pr_guard_row, ""),
     # Its failures carry their own cause (project/profile: why), so the row's fix is empty.
     ("profiles", profiles.doctor_row, ""),
     # config/forge.json's `doctor_extra` rows, each with the fix it names; the row's own fix is empty.
@@ -1763,6 +1843,7 @@ def project_checks(name, prof, why):
         ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
         ("framework tags", lambda: framework_tags_row(name), fix["framework tags"]),
+        ("pr guard", lambda: pr_guard_row(name), fix["pr guard"]),
         ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
         ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
          "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
@@ -2025,6 +2106,16 @@ def linux_only(name):
     if sysutil.LINUX or name not in LINUX_ONLY:
         return None
     return lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (LINUX_ONLY[name], sys.platform))
+
+
+def cmd_guard(a):
+    """forge guard [NAME | --all] [--apply]. A NAME is a project or a plugin; with no scope the dry-run looks at every guarded
+    repository, and --apply needs one (it writes to GitHub)."""
+    if a.apply and not a.project and not a.all:
+        print("! forge guard: --apply needs a NAME or --all (it writes to every guarded repository)")
+        return 2
+    from forge import guard
+    return guard.run(lib.projects(), os.path.join(lib.ROOT, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
 
 
 def cmd_doctor(a):
@@ -2681,6 +2772,12 @@ def build_parser():
                        formatter_class=RAW, epilog=examples("forge prune", "forge prune --apply"))
     r.add_argument("--apply", action="store_true", help="remove them; refused outside the installed checkout")
     r.set_defaults(fn=cmd_prune)
+    g = sub.add_parser("guard", help="set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings ask for it (a dry-run unless --apply)")
+    g.add_argument("--apply", action="store_true", help="write to GitHub, from the installed checkout only (needs NAME or --all)")
+    gscope = g.add_mutually_exclusive_group()
+    gscope.add_argument("project", nargs="?", help="this project or plugin's repository only")
+    gscope.add_argument("--all", action="store_true", help="every guarded repository")
+    g.set_defaults(fn=cmd_guard)
     d = sub.add_parser("doctor", help="what is broken")
     d.add_argument("project", nargs="?", help="this project only: each check scoped to it")
     d.set_defaults(fn=cmd_doctor)
