@@ -461,15 +461,23 @@ def _check_teardown(repo, wt, branch, run_id, label, failures):
     unreleased = [k for k, w in (st.get("workers") or {}).items() if w.get("dispatch") and not w.get("released")]
     if unreleased:
         failures.append("%s: worker dispatch(es) not released: %r" % (label, unreleased))
+    unreadable, read = [], 0
     for k, w in (st.get("workers") or {}).items():
         did = w.get("dispatch")
         if not did:
             continue
         rc, body, _, _ = _orca("orchestration", "worker-show", "--dispatch", did)
-        if rc == 0 and isinstance(body, dict):
-            res = body.get("result") or {}
-            if res.get("liveness") == "live":
-                failures.append("%s: worker %s (%s) still active after teardown: %r" % (label, k, did, res))
+        if rc != 0 or not isinstance(body, dict):
+            unreadable.append(k)
+            continue
+        read += 1
+        res = body.get("result") or {}
+        if res.get("liveness") == "live":
+            failures.append("%s: worker %s (%s) still active after teardown: %r" % (label, k, did, res))
+    if unreadable:
+        print("%s: read %d worker(s), %d unreadable: %s" % (label, read, len(unreadable), ", ".join(unreadable)), flush=True)
+        if not read:
+            failures.append("%s: every worker was unreadable (worker-show failed for %s), so no worker was checked for liveness" % (label, ", ".join(unreadable)))
     if fwx_cleanup.branch_locked(wt, branch):
         failures.append("%s: branch lock for %s is still held" % (label, branch))
     gate_lock = os.path.join(repo, ".git", "fwx", "gate.lock")
