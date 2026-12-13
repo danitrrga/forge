@@ -6,6 +6,9 @@ with it (a reviewer's heredoc once overwrote that file). A clone has its own `.g
 `origin` and no other remote, so `git push` has nowhere to go. (It does not stop `gh pr merge -R`: `gh` does
 not need a remote.)
 
+It is the opt-in fallback for a fully isolated review (its own `.git`, no remote). The default is an Orca worktree
+(`fwx worktree seat`, or `orca worktree create`); a clone made here must not be registered with Orca.
+
   review_clone.py create REF [--repo PATH] [--root DIR]
       Clone the repository of PATH (default: the one the current directory is in) at REF (a branch, a tag, a
       sha, or a remote-tracking ref such as origin/feat/x), detached, with every remote removed. Prints the

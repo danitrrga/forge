@@ -14,6 +14,7 @@ Controls, each seen red on commands/worktree.py changed in one place (first FAIL
   - a second call makes another worktree:                                  FAIL: second call: no worktree create: got 2, want 1
   - git fallback after an Orca failure:                                    FAIL: orca failing: git worktree list is unchanged: got 3 rows, want 2
 """
+import glob
 import json
 import os
 import sys
@@ -23,6 +24,7 @@ import helpers  # noqa: E402
 
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 from fwx import state  # noqa: E402
+from fwx.execute import guard  # noqa: E402
 
 for k in helpers.SESSION_VARS:
     os.environ.pop(k, None)
@@ -192,5 +194,152 @@ r = helpers.fwx(ws, "worktree", "phase", env=env)
 s.eq("no --phase: exit code", r.returncode, 2)
 r = helpers.fwx(ws, "worktree", "phase", "--phase", os.path.join(ws, "nowhere"), env=env)
 s.eq("a folder that is no phase: exit code", r.returncode, 1)
+
+# ---- fwx worktree seat / remove: a second model's critique seat (16.3 T2) -----------------------------------------------------
+# Seen red before the subcommands existed:
+#   FAIL: worktree seat: exit code: got 2, want 0 (stderr 'fwx worktree: argument subcommand: invalid choice' / usage)
+# and, with `remove` that skipped the guard:  FAIL: planted core.hooksPath: remove exited 0 and the worktree is gone, want exit 3 and kept
+# Controls: a remove with the guard's compare dropped fails "planted core.hooksPath"; with its stray check dropped fails "stray file".
+def seat_of(ws, phase, step, env):
+    """The seat's printed path, "" when the command printed none."""
+    try:
+        return js(helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", step, env=env).stdout).get("path", "")
+    except ValueError:
+        return ""
+
+
+ws, a, phase, d, env = world()
+r = helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", "premortem", env=env)
+s.eq("worktree seat: exit code", r.returncode, 0)
+seat = js(r.stdout) if r.returncode == 0 else {}
+c = calls(d, "worktree", "create")
+s.eq("seat before the phase worktree: top-level (--no-parent)", ("--no-parent" in c[0], flag(c[0], "--parent-worktree")) if c else None, (True, None))
+s.eq("seat: named for the phase and step", flag(c[0], "--name") if c else None, "v1-01-cross-premortem")
+s.eq("seat: made in the workspace's repository", flag(c[0], "--repo") if c else None, "path:" + ws)
+s.ok("seat: prints path, branch and id", bool(seat.get("path")) and bool(seat.get("branch")) and str(seat.get("id", "")).startswith("wt_"), repr(seat))
+sp = seat.get("path", "")
+s.eq("seat: at the default branch's head", helpers.git(sp, "rev-parse", "HEAD").strip() if sp else None, helpers.git(ws, "rev-parse", "master").strip())
+gitdir = helpers.git(sp, "rev-parse", "--absolute-git-dir").strip() if sp else ""
+try:
+    with open(os.path.join(gitdir, "fwx-worker.json"), encoding="utf-8") as f:
+        marker = json.load(f)
+except OSError:
+    marker = {}
+s.eq("seat: marker role", marker.get("role"), "pre-mortem")
+s.ok("seat: the settings copy is there", os.path.isfile(os.path.join(sp, ".claude", "settings.local.json")) if sp else False)
+kept = sorted(glob.glob(os.path.join(helpers.git(ws, "rev-parse", "--path-format=absolute", "--git-common-dir").strip(), "fwx", "seats", "*.json")))
+try:
+    with open(kept[0], encoding="utf-8") as f:
+        saved = json.load(f)
+except (IndexError, OSError):
+    saved = {}
+s.ok("seat: the guard's snapshot is saved under the fwx folder, not in the seat's git dir", isinstance((saved.get("snapshot") or {}).get("refs"), dict) and saved.get("head")
+     and not os.path.exists(os.path.join(gitdir, "fwx-seat-guard.json")), repr(saved)[:200])
+
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("clean seat: remove exit code", r.returncode, 0)
+s.ok("clean seat: the worktree is gone", not os.path.exists(sp))
+s.eq("clean seat: Orca asked to remove it once", len(calls(d, "worktree", "rm")), 1)
+
+# a planted core.hooksPath between seat and remove
+ws, a, phase, d, env = world()
+sp = seat_of(ws, phase, "postmortem", env)
+helpers.git(ws, "config", "core.hooksPath", os.path.join(ws, "evil"))
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("planted core.hooksPath: exit code", r.returncode, 3)
+s.ok("planted core.hooksPath: stderr names it", "core.hookspath" in r.stderr.lower(), r.stderr)
+s.ok("planted core.hooksPath: the worktree is kept", os.path.isdir(sp))
+s.eq("planted core.hooksPath: Orca was not asked to remove", len(calls(d, "worktree", "rm")), 0)
+
+# a stray file in a read-only seat: kept, named, exit 1
+ws, a, phase, d, env = world()
+sp = seat_of(ws, phase, "premortem", env)
+if sp:
+    helpers.write(sp, "notes-left-behind.txt", "x\n")
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("stray file: exit code", r.returncode, 1)
+s.ok("stray file: stderr names it", "notes-left-behind.txt" in r.stderr, r.stderr)
+s.ok("stray file: the worktree is kept", os.path.isdir(sp))
+
+# a relative core.hooksPath (forge's own `githooks`, husky's `.husky/_`) set before the seat and never touched: a clean seat is removed
+# Seen red before the fix: FAIL: relative hooksPath: remove exit code: got 3, want 0 (the hooks path changed to <seat>/githooks)
+ws, a, phase, d, env = world()
+helpers.write(ws, "githooks/pre-commit", "#!/bin/sh\n")
+helpers.git(ws, "config", "core.hooksPath", "githooks")
+sp = seat_of(ws, phase, "premortem", env)
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("relative hooksPath: remove exit code", r.returncode, 0)
+s.ok("relative hooksPath: the worktree is gone", sp != "" and not os.path.exists(sp), r.stderr)
+# and a change after the seat is still caught (negative control)
+ws, a, phase, d, env = world()
+helpers.git(ws, "config", "core.hooksPath", "githooks")
+sp = seat_of(ws, phase, "premortem", env)
+helpers.git(ws, "config", "core.hooksPath", "elsewhere")
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("relative hooksPath changed after the seat: exit code", r.returncode, 3)
+
+# a phase branch held by a worktree Orca does not list (a legacy .claude/worktrees one): the seat is top-level, and the repository is registered first
+# Seen red before the fix: FAIL: legacy holder: seat is top-level: got (False, 'path:<ws>/.claude/worktrees/v1-01-cross'), want (True, None)
+ws, a, phase, d, env = world()
+legacy = os.path.join(ws, ".claude", "worktrees", "v1-01-cross")
+helpers.git(ws, "worktree", "add", "-q", "-b", "fwx/v1-01-cross", legacy)
+r = helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", "postmortem", env=env)
+s.eq("legacy holder: seat exit code", r.returncode, 0)
+c = calls(d, "worktree", "create")
+s.eq("legacy holder: seat is top-level", ("--no-parent" in c[-1], flag(c[-1], "--parent-worktree")) if c else None, (True, None))
+s.eq("legacy holder: the repository was registered with Orca", len(calls(d, "repo", "add")), 1)
+
+# once the phase worktree holds the phase branch the seat is its child
+ws, a, phase, d, env = world()
+wts = {os.path.basename(x["path"]): x["path"] for x in lines(helpers.fwx(ws, "worktree", "phase", "--phase", phase, env=env).stdout)}
+r = helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", "premortem", env=env)
+s.eq("child seat: exit code", r.returncode, 0)
+c = calls(d, "worktree", "create")[-1]
+s.eq("child seat: --parent-worktree is the phase worktree", flag(c, "--parent-worktree"), "path:" + wts.get("v1-01-cross", ""))
+
+# no orca on PATH: a detached git worktree, removed by git
+ws, a, phase, d, env = world()
+env["PATH"] = helpers.git_tools(helpers.mkdtemp("fwx-wt-cli-git-"))
+r = helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", "premortem", env=env)
+s.eq("no orca seat: exit code", r.returncode, 0)
+sp = js(r.stdout)["path"] if r.returncode == 0 else ""
+s.ok("no orca seat: under .claude/worktrees, no id", os.sep + os.path.join(".claude", "worktrees") + os.sep in sp and "\"id\": null" in r.stdout, sp)
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("no orca seat: remove exit code", r.returncode, 0)
+s.ok("no orca seat: removed", not os.path.exists(sp))
+
+# the baseline is not in the seat's git dir (the shared .git/worktrees/<name>/, which the watched seat can rewrite): a file planted there is not read
+# Seen red before the fix: FAIL: forged baseline in the seat's git dir: remove exit code: got 0, want 3 (the worktree was removed)
+ws, a, phase, d, env = world()
+sp = seat_of(ws, phase, "premortem", env)
+helpers.git(ws, "config", "core.hooksPath", os.path.join(ws, "evil"))
+gd = helpers.git(sp, "rev-parse", "--absolute-git-dir").strip()
+forged = guard.snapshot(ws, "refs/heads/fwx/v1-01-cross", ["refs/heads/master"])  # the tampered state, passed off as the baseline
+with open(os.path.join(gd, "fwx-seat-guard.json"), "w", encoding="utf-8", newline="\n") as f:
+    json.dump({"head": helpers.git(sp, "rev-parse", "HEAD").strip(), "snapshot": forged}, f)
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("forged baseline in the seat's git dir: remove exit code", r.returncode, 3)
+s.ok("forged baseline in the seat's git dir: the worktree is kept", os.path.isdir(sp))
+
+# a path that is no seat: a directory outside any repository, and a path that does not exist (with a baseline file in the current folder)
+# Seen red before the fix: FAIL: remove of a directory outside any repository: stderr names it, no traceback: Traceback ... TypeError: expected str, bytes or os.PathLike object, not NoneType
+#   and: FAIL: remove of a path that does not exist: stderr names it and says it is no seat: ... the seat <path> is read-only and left HEAD moved ...
+ws, a, phase, d, env = world()
+outside = real_name(helpers.mkdtemp("fwx-wt-cli-outside-"))
+r = helpers.fwx(ws, "worktree", "remove", "--path", outside, env=env)
+s.eq("remove of a directory outside any repository: exit code", r.returncode, 1)
+s.ok("remove of a directory outside any repository: stderr names it, no traceback", outside in r.stderr and "Traceback" not in r.stderr, r.stderr)
+helpers.write(ws, "fwx-seat-guard.json", json.dumps({"head": "0" * 40, "snapshot": guard.snapshot(ws, "refs/heads/fwx/v1-01-cross", ["refs/heads/master"])}))
+missing = os.path.join(ws, "nowhere")
+r = helpers.fwx(ws, "worktree", "remove", "--path", missing, env=env)
+s.eq("remove of a path that does not exist: exit code", r.returncode, 1)
+s.ok("remove of a path that does not exist: stderr names it and says it is no seat", missing in r.stderr and "not a seat" in r.stderr, r.stderr)
+s.eq("remove of a path that does not exist: Orca was not asked to remove", len(calls(d, "worktree", "rm")), 0)
+
+# usage
+r = helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", "bogus", env=env)
+s.eq("seat with an unknown step: exit code", r.returncode, 2)
+r = helpers.fwx(ws, "worktree", "remove", "--path", os.path.join(ws, "nowhere"), env=env)
+s.eq("remove of a folder that is no seat: exit code", r.returncode, 1)
 
 s.done()

@@ -710,6 +710,7 @@ class Run:
         again with a note; the second time it stops the run naming what it left. The attempts are in the state: a resume keeps them."""
         changes = guard.compare(self.repo, snap)
         if changes:
+            self.st.pop("batch_snap", None)  # the owner takes it from here: a resume after they dealt with the change starts from a new baseline
             held = self.st.setdefault("held", {})
             for b in batch:
                 held[b["worktree"]] = "kept: a change to the shared git setup was found while it was live"
@@ -742,7 +743,10 @@ class Run:
         """Start and judge `jobs`, at most `cap` open at once (`width` fewer where the wave is serial); a worker is released as it settles."""
         queue, active, batch = list(jobs), [], []
         room = min(self.cap, width or self.cap)
-        snap = self.watch()
+        snap = self.st.get("batch_snap")  # kept in the state: a resume compares against the baseline of when the batch started, not one with a tamper planted before the cut
+        if snap is None:
+            snap = self.st["batch_snap"] = self.watch()
+            self.save()
         while queue or active:
             while queue and len(active) < room:
                 job = queue.pop(0)
@@ -775,6 +779,8 @@ class Run:
                     queue.insert(0, job)
             if active and not moved:
                 time.sleep(self.poll_s)
+        self.st.pop("batch_snap", None)
+        self.save()
 
     # ---- jobs ------------------------------------------------------------------------------------------------------------------
     def beside(self, unit):
