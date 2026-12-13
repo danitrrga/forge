@@ -711,7 +711,21 @@ def case_stage2_late():
     check(res.level == "FAIL" and "All checks" in res.detail, "Review gate required, All checks reported: row want FAIL naming All checks, got %s %s" % (res.level, res.detail))
 
 
-for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late):
+def case_bad_catalogue():
+    """r1-F4: one repository whose own .github/tags.json fails fwx's validation is reported and the others go on, for forge guard
+    and the row. Red before the fix: `TagsError: the catalogue of o/a: schema: is 999, want 1` escaped forge guard and the row."""
+    top, e, _ = toy()
+    hub, r, projects = guarded_world(top)
+    hub.add("o/b")
+    projects["b"] = prof(project_repo(top, "b", "https://github.com/o/b.git"))
+    r["files"]["main"][".github/tags.json"] = json.dumps({"schema": 999, "unmatched": "medium", "tags": {}})
+    code, out = run(top, hub, projects)
+    check(code == 1 and "o/a" in out and "schema" in out and "o/b (b)" in out, "a schema-invalid catalogue: forge guard exit %s, want 1 naming o/a and going on to o/b: %s" % (code, out))
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "o/a" in res.detail and "schema" in res.detail, "a schema-invalid catalogue: row want FAIL naming o/a, got %s %s" % (res.level, res.detail))
+
+
+for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

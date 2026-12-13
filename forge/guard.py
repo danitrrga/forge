@@ -300,8 +300,15 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
 
 def _catalogue(repo, gh, base, default, eng):
     """The catalogue the repository should have, as a dict: its own or fwx's default, plus the tracked protected paths no tag holds at
-    critical, plus owner_merges for a production branch."""
+    critical, plus owner_merges for a production branch. A catalogue fwx rejects is a GuardError."""
     tags, globs = _fwx()
+    try:
+        return _build_catalogue(repo, gh, base, default, eng, tags, globs)
+    except tags.TagsError as e:
+        raise GuardError(str(e))
+
+
+def _build_catalogue(repo, gh, base, default, eng, tags, globs):
     own = _text(gh, base, CATALOGUE, default)
     if own:
         cat = json.loads(own[0])
