@@ -229,6 +229,64 @@ def _dispatch(argv):
         state["repos"].append(os.path.realpath(flag(argv, "--path")))
         done_log()
         say({"repo": {"path": flag(argv, "--path")}})
+    if argv[:2] == ["worktree", "create"]:
+        repo = (flag(argv, "--repo") or "")[len("path:"):]
+        if behave.get("worktree_create_fail"):
+            done_log(refused="worktree_create_fail")
+            say(rc=1, error={"code": "internal", "message": behave["worktree_create_fail"]})
+        name, want, base = flag(argv, "--name"), flag(argv, "--branch") or "orca/" + flag(argv, "--name"), flag(argv, "--base-branch") or "HEAD"
+        root, k = os.path.join(DIR, "workspaces", os.path.basename(repo)), 1
+        while True:  # a taken name comes back with `-2` (Orca 1.4.291): the folder and the branch both
+            suffix = "" if k == 1 else "-%d" % k
+            path, branch = os.path.join(root, name + suffix), want + suffix
+            if not os.path.exists(path) and git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).returncode:
+                break
+            k += 1
+        os.makedirs(root, exist_ok=True)
+        made = git(repo, "worktree", "add", "-q", "-b", branch, path, base)
+        if made.returncode:
+            done_log(refused="worktree_add")
+            say(rc=1, error={"code": "internal", "message": made.stderr.strip()})
+        git(repo, "config", "branch.%s.base" % branch, base)  # Orca writes its own `branch.<name>.base` into the shared config
+        if behave.get("wrong_head"):  # a worktree that is not at the base asked for
+            git(path, "commit", "-q", "--allow-empty", "-m", "stray")
+        state["wt_n"] = state.get("wt_n", 0) + 1
+        row = {"id": "wt_%d" % state["wt_n"], "path": os.path.realpath(path), "branch": branch, "head": git(path, "rev-parse", "HEAD").stdout.strip(),
+               "displayName": name + suffix, "comment": flag(argv, "--comment") or "", "repo": repo,
+               "parent": flag(argv, "--parent-worktree"), "noParent": "--no-parent" in argv}
+        state.setdefault("wts", {})[row["id"]] = row
+        done_log(created=row["id"])
+        say({"worktree": row})
+    if argv[:2] == ["worktree", "list"]:
+        done_log()
+        say({"worktrees": list(state.get("wts", {}).values())})
+    if argv[:2] in (["worktree", "rm"], ["worktree", "set"]):
+        sel = flag(argv, "--worktree") or ""
+        row = next((w for w in state.get("wts", {}).values() if sel in ("id:" + w["id"], "path:" + w["path"])), None)
+        if row is None:
+            done_log(refused="selector_not_found")
+            say(rc=1, error={"code": "selector_not_found", "message": "No workspace matches --worktree %s." % sel})
+        if argv[1] == "set":
+            row["comment"] = flag(argv, "--comment") or row["comment"]
+            done_log(set=row["id"])
+            say({"worktree": row})
+        if behave.get("rm_fail"):
+            done_log(refused="rm_fail")
+            say(rc=1, error={"code": "internal", "message": behave["rm_fail"]})
+        if "--force" not in argv and git(row["path"], "status", "--porcelain").stdout.strip():  # as `git worktree remove` refuses a dirty one
+            done_log(refused="worktree_dirty")
+            say(rc=1, error={"code": "worktree_dirty", "message": "%s has uncommitted changes; pass --force" % row["path"]})
+        gone = git(row["repo"], "worktree", "remove", *(["--force"] if "--force" in argv else []), row["path"])
+        if gone.returncode:
+            done_log(refused="worktree_remove")
+            say(rc=1, error={"code": "internal", "message": gone.stderr.strip()})
+        deleted = False
+        default = behave.get("default_branch", "master")
+        if "--delete-branch" in argv and git(row["repo"], "merge-base", "--is-ancestor", row["branch"], default).returncode == 0:
+            deleted = git(row["repo"], "branch", "-D", row["branch"]).returncode == 0  # only a branch merged into the default branch: the others stay
+        del state["wts"][row["id"]]
+        done_log(removed=row["id"], branch_deleted=deleted)
+        say({"removed": True, "id": row["id"], "branchDeleted": deleted})
     if argv[:2] == ["worktree", "show"]:
         wt = (flag(argv, "--worktree") or "")[len("path:"):]
         seen = state.setdefault("shows", {})
