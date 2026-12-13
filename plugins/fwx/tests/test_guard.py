@@ -20,6 +20,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
+sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
+from fwx.execute import guard  # noqa: E402
 import test_wave_run as twr  # noqa: E402
 from test_wave_prepare import task  # noqa: E402
 
@@ -68,6 +70,26 @@ def case_quiet(root):
             S.ok("%s: run ended %r, want done" % (label, m.group(0)[:200]), m.group(2) == "done")
 
 
+def config_changes(setup, *sets):
+    """What guard.compare names after `sets` ((key, value) pairs of `git config`) on a toy repo that has origin, a phase branch and master."""
+    repo = helpers.toy_repo()
+    helpers.git(repo, "branch", "phase")
+    helpers.git(repo, "config", "remote.origin.url", "https://example.test/a.git")
+    snap = guard.snapshot(repo, "refs/heads/phase", ["refs/heads/master"])
+    for key, value in sets:
+        helpers.git(repo, "config", key, value)
+    return guard.compare(repo, snap)
+
+
+def case_config(root):
+    for label, sets, want in (
+            ("branch.autoSetupRebase", [("branch.autoSetupRebase", "always")], ["git config branch.autosetuprebase changed"]),
+            ("branch.<default>.rebase", [("branch.master.rebase", "true")], ["git config branch.master.rebase changed"]),
+            ("branch.<name>.pushRemote", [("branch.x.pushRemote", "https://example.test/b.git")], ["git config branch.x.pushremote changed"]),
+            ("branch.<name>.base", [("branch.x.base", "master")], [])):
+        S.eq("config %s" % label, config_changes(None, *sets), want)
+
+
 def case_stray(root):
     stray = {"tamper": ["stray"]}
     w, run, m = drive(root, {"r1": [stray, "ok"]}, "reviewer stray file")
@@ -84,7 +106,7 @@ def case_stray(root):
 
 if __name__ == "__main__":
     try:
-        for case in (case_tamper, case_quiet, case_stray):
+        for case in (case_config, case_tamper, case_quiet, case_stray):
             case(ROOT)
     finally:
         with twr.WORLDS_LOCK:

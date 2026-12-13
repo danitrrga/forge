@@ -20,7 +20,7 @@ from fwx.execute.base import git, out
 
 def _ours(key):
     """The branch.<name>.* keys: Orca writes `.base` at every worktree, and any worktree of the repository writes `.remote` and `.merge` with `git push -u`."""
-    return key.startswith("branch.")
+    return key.startswith("branch.") and key.count(".") >= 2 and key.rsplit(".", 1)[-1] in ("base", "remote", "merge")
 
 
 def _config(common):
