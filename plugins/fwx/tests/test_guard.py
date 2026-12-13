@@ -62,7 +62,7 @@ def case_tamper(root):
 
 
 def case_quiet(root):
-    for act, label in (("base_only", "branch.<name>.base only"), ("default_ff", "default ref fast-forward")):
+    for act, label in (("base_only", "branch.<name>.base only"), ("track_only", "branch.<name>.remote and .merge only"), ("default_ff", "default ref fast-forward")):
         w, run, m = drive(root, {"T1": {"tamper": [act]}}, label)
         if m:
             S.ok("%s: run ended %r, want done" % (label, m.group(0)[:200]), m.group(2) == "done")

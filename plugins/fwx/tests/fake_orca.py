@@ -135,6 +135,9 @@ def tamper(behave, wt, acts):
             git(wt, "update-ref", "refs/heads/" + default, new)
         elif act == "base_only":
             git(wt, "config", "branch.fwx-wt/x.base", default)
+        elif act == "track_only":  # what `git push -u` writes
+            git(wt, "config", "branch.fwx-wt/x.remote", "origin")
+            git(wt, "config", "branch.fwx-wt/x.merge", "refs/heads/fwx-wt/x")
         elif act == "stray":
             with open(os.path.join(wt, "stray.txt"), "w", encoding="utf-8") as f:
                 f.write("x\n")
