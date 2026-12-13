@@ -559,8 +559,19 @@ def case_sync_calls():
         bin_dir = os.path.join(w.top, "ghbin")
         fakebin.script(bin_dir, "gh", "import sys\nopen(%r, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nprint('{}')\n" % log)
         env = dict(w.env, PATH=fakebin.path_with(bin_dir, ("python3", "git")))
-        for argv in (["sync"], ["sync", "--all"], ["skills"], ["session-start"]):
+        # A world a guard step could act in: the checkout has a github.com origin and one project is guarded (a world with neither
+        # makes no gh call whatever the sequence holds, so the check below could not fail).
+        git(w.root, "remote", "add", "origin", "https://github.com/eng/forge.git")
+        proj = project_repo(w.top, "gp", "https://github.com/o/gp.git")
+        write(os.path.join(w.root, "config", "projects", "gp.claude.json"),
+              json.dumps({"project_path": proj, "framework": True, "default_branch_protected": True}))
+        code, out = w.forge("guard", env=env)
+        armed = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
+        check(any("repos/o/gp" in c for c in armed), "control: forge guard in this world made no gh call for the guarded project (exit %s): %s %s" % (code, armed, out))
+        open(log, "w").close()
+        for argv in (["sync"], ["sync", "--all"], ["skills"]):
             w.forge(*argv, env=env)
+        w.forge("session-start", env=env, cwd=proj)
         called = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
         check(not called, "forge sync dry-run called gh: %s" % called)
         subprocess.run([shutil.which("gh", path=env["PATH"]), "api", "repos/o/r"], env=env, capture_output=True)
@@ -657,7 +668,75 @@ def case_row():
     check("pr guard" in names, "forge doctor NAME has no pr guard row: %s" % names)
 
 
-for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row):
+def case_unreadable():
+    """r1-F1: a guarded repository GitHub will not show is not a SKIP (only a missing admin right is): `forge guard` exits 1 and the
+    row FAILs. Red before the fix: `row with one unreadable guarded repository: want FAIL naming o/gone, got PASS looked at 1
+    repository; not looked at: o/gone (cannot read it: Not Found): o/a (a)` and `forge guard exit 0, want 1`."""
+    top, e, _ = toy()
+    hub, r, projects = guarded_world(top)
+    hub.add("o/na", admin=False)
+    projects["na"] = prof(project_repo(top, "na", "https://github.com/o/na.git"))
+    res = row(top, hub, projects)
+    check(res.level == "PASS" and "o/na" in res.detail, "control: a repository without admin is the one allowed SKIP: %s %s" % (res.level, res.detail))
+    code, out = run(top, hub, projects)
+    check(code == 0 and "SKIP o/na" in out, "control: forge guard with a non-admin repository: exit %s: %s" % (code, out))
+    projects["gone"] = prof(project_repo(top, "gone", "https://github.com/o/gone.git"))
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "o/gone" in res.detail, "row with one unreadable guarded repository: want FAIL naming o/gone, got %s %s" % (res.level, res.detail))
+    code, out = run(top, hub, projects)
+    check(code == 1 and "o/gone" in out, "forge guard with an unreadable repository: exit %s, want 1: %s" % (code, out))
+    # r1-F1.x: a gh that is missing or not logged in is not a per-repository read failure: forge guard exits 1 and says NOT RUN, NOT ARMED
+    # (red: the output was `! o/a (cannot read it: gh is not installed)`, not `NOT RUN, NOT ARMED: forge guard: gh is not installed`)
+    for status, msg in ((0, "gh is not installed"), (401, "HTTP 401: Bad credentials")):
+        def dead(*a, **k):
+            raise guard.GhError(status, msg)
+        code, out = run(top, dead, {"a": projects["a"]})
+        check(code == 1 and "%sforge guard: %s" % (lib.NOT_ARMED, msg) in out, "forge guard with gh answering %r: exit %s, want 1 and NOT RUN, NOT ARMED: %s" % (msg, code, out))
+    # one repository answering 500 while another passes: the row FAILs (a 500 is not a missing right)
+    def flaky(method, path, body=None):
+        if path.startswith("repos/o/gone"):
+            raise guard.GhError(500, "HTTP 500: Internal Server Error")
+        return hub(method, path, body)
+    res = row(top, flaky, projects)
+    check(res.level == "FAIL" and "o/gone" in res.detail, "row with a 500 on one repository: want FAIL, got %s %s" % (res.level, res.detail))
+
+
+def case_stage2_late():
+    """r1-F2.x: once Review gate is required, All checks is still judged: a check run of that name on the default branch's head
+    that the ruleset lacks is a step, for forge guard and the row. Red before the fix: `Review gate required, All checks reported:
+    forge guard printed nothing to change` and `row PASS`."""
+    top, e, _ = toy()
+    for reported, want_step in ((["All checks"], True), (["lint"], False)):
+        hub, r, projects = stage_world(top)
+        rs = hub.ruleset("o/a", "p", ["pull_request"], checks=[{"context": "Review gate"}])
+        r["check_runs"]["sha-main"] = reported
+        code, out = run(top, hub, projects, apply=True)
+        got = checks_of(r["rulesets"][rs["id"]])
+        check(("All checks" in got) == want_step, "Review gate required, check runs %s: required %s, want All checks %s" % (reported, got, "added" if want_step else "left out"))
+        check(not (want_step and "nothing to change" in out), "Review gate required, All checks reported: forge guard printed nothing to change: %s" % out)
+        check("stage 2 waits" not in out, "a ruleset already requiring Review gate waits for a gate status: %s" % out)
+    hub, r, projects = stage_world(top)
+    hub.ruleset("o/a", "p", ["pull_request"], checks=[{"context": "Review gate"}])
+    r["check_runs"]["sha-main"] = ["All checks"]
+    res = cli.pr_guard_row(None, projects=projects, plugins_root=os.path.join(top, "plugins"), gh=hub, eng=guard.Engine(os.path.join(top, "engine")))
+    check(res.level == "FAIL" and "All checks" in res.detail, "Review gate required, All checks reported: row want FAIL naming All checks, got %s %s" % (res.level, res.detail))
+
+
+def case_bad_catalogue():
+    """r1-F4: one repository whose own .github/tags.json fails fwx's validation is reported and the others go on, for forge guard
+    and the row. Red before the fix: `TagsError: the catalogue of o/a: schema: is 999, want 1` escaped forge guard and the row."""
+    top, e, _ = toy()
+    hub, r, projects = guarded_world(top)
+    hub.add("o/b")
+    projects["b"] = prof(project_repo(top, "b", "https://github.com/o/b.git"))
+    r["files"]["main"][".github/tags.json"] = json.dumps({"schema": 999, "unmatched": "medium", "tags": {}})
+    code, out = run(top, hub, projects)
+    check(code == 1 and "o/a" in out and "schema" in out and "o/b (b)" in out, "a schema-invalid catalogue: forge guard exit %s, want 1 naming o/a and going on to o/b: %s" % (code, out))
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "o/a" in res.detail and "schema" in res.detail, "a schema-invalid catalogue: row want FAIL naming o/a, got %s %s" % (res.level, res.detail))
+
+
+for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

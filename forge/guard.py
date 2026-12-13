@@ -16,6 +16,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from urllib.parse import quote
@@ -84,7 +85,10 @@ class GuardError(Exception):
 
 def gh_api(method, path, body=None):
     """The real `gh api`: JSON in, JSON out, GhError on a failed call or a missing gh."""
-    cmd = ["gh", "api", "-X", method, path] + (["--input", "-"] if body is not None else [])
+    exe = shutil.which("gh")  # Windows resolves a bare name to an .exe only, never a .cmd on PATH
+    if exe is None:
+        raise GhError(0, "gh is not installed")
+    cmd = [exe, "api", "-X", method, path] + (["--input", "-"] if body is not None else [])
     try:
         r = subprocess.run(cmd, input=json.dumps(body) if body is not None else None, capture_output=True, text=True, encoding="utf-8")
     except FileNotFoundError:
@@ -134,7 +138,7 @@ class Repo:
 
 class Found:
     def __init__(self):
-        self.repos, self.looked, self.skipped, self.not_looked = [], [], [], []
+        self.repos, self.looked, self.skipped, self.unreadable, self.not_looked = [], [], [], [], []
 
 
 def _plugin_flag(folder):
@@ -151,7 +155,7 @@ def _plugin_flag(folder):
 
 def find(projects, plugins_root, gh, only=None):
     """Every guarded repository once, as a Found: `repos` (admin), `looked` (every distinct repository asked of GitHub), `skipped`
-    (looked at, not acted on, with why) and `not_looked` (a folder not on this machine, or no github.com origin)."""
+    (looked at, not acted on: the owner is not admin there), `unreadable` (GitHub would not show it: a failure, never a SKIP) and `not_looked` (a folder not on this machine, or no github.com origin)."""
     found = Found()
     candidates = []  # (name, path, project or None)
     for name, p in sorted(projects.items()):
@@ -185,7 +189,9 @@ def find(projects, plugins_root, gh, only=None):
         try:
             info = gh("GET", "repos/" + slug)
         except GhError as e:
-            found.skipped.append("%s (cannot read it: %s)" % (slug, e))
+            if e.status in (0, 401):  # no gh, no login or no network: nothing GitHub says about this repository
+                raise
+            found.unreadable.append("%s (cannot read it: %s)" % (slug, e))
             continue
         if not (info.get("permissions") or {}).get("admin"):
             found.skipped.append("%s (the owner is not admin there)" % slug)
@@ -263,17 +269,17 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
             and "~DEFAULT_BRANCH" in r["conditions"]["ref_name"]["include"] and _rule(r, "pull_request")]
     current = [c["context"] for c in ((_rule(mine[0], "required_status_checks") or {}).get("parameters") or {}).get("required_status_checks", [])] if mine else []
     added = []
-    if GATE not in current:
-        if gate_seen(gh, base):
+    if GATE in current or gate_seen(gh, base):
+        if GATE not in current:
             added.append({"context": GATE})
-            if ALL_CHECKS not in current:
-                head = gh("GET", "%s/branches/%s" % (base, quote(default, safe="")))["commit"]["sha"]
-                for run in gh("GET", "%s/commits/%s/check-runs?per_page=100" % (base, head)).get("check_runs", []):
-                    if run.get("name") == ALL_CHECKS:
-                        added.append({"context": ALL_CHECKS, "integration_id": run["app"]["id"]})
-                        break
-        else:
-            notes.append(WAITS)
+        if ALL_CHECKS not in current:
+            head = gh("GET", "%s/branches/%s" % (base, quote(default, safe="")))["commit"]["sha"]
+            for run in gh("GET", "%s/commits/%s/check-runs?per_page=100" % (base, head)).get("check_runs", []):
+                if run.get("name") == ALL_CHECKS:
+                    added.append({"context": ALL_CHECKS, "integration_id": run["app"]["id"]})
+                    break
+    else:
+        notes.append(WAITS)
     if not mine:
         steps.append(Step("create the ruleset (deletion, non_fast_forward, pull_request, admin bypass%s)" % (", " + ", ".join(c["context"] for c in added) + " required" if added else ""),
                           lambda: gh("POST", base + "/rulesets", new_ruleset(added))))
@@ -298,8 +304,15 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
 
 def _catalogue(repo, gh, base, default, eng):
     """The catalogue the repository should have, as a dict: its own or fwx's default, plus the tracked protected paths no tag holds at
-    critical, plus owner_merges for a production branch."""
+    critical, plus owner_merges for a production branch. A catalogue fwx rejects is a GuardError."""
     tags, globs = _fwx()
+    try:
+        return _build_catalogue(repo, gh, base, default, eng, tags, globs)
+    except tags.TagsError as e:
+        raise GuardError(str(e))
+
+
+def _build_catalogue(repo, gh, base, default, eng, tags, globs):
     own = _text(gh, base, CATALOGUE, default)
     if own:
         cat = json.loads(own[0])
@@ -402,7 +415,9 @@ def run(projects, plugins_root, gh, eng, name, apply, out):
     except GhError as e:
         out("%sforge guard: %s" % (lib.NOT_ARMED, e))
         return 1
-    failed = False
+    failed = bool(found.unreadable)
+    for line in found.unreadable:
+        out("! %s" % line)
     for line in found.skipped:
         out("SKIP %s" % line)
     if found.not_looked:

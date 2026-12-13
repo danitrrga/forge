@@ -1297,13 +1297,17 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
                 dead.append(str(e))
             raise
 
-    found = guard.find(projects, plugins_root, ask, only)
+    try:
+        found = guard.find(projects, plugins_root, ask, only)
+    except guard.GhError:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "GitHub could not be asked (%s), so no repository was looked at" % dead[0])
     if not found.looked and not found.not_looked:
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "no repository has default_branch_protected, so none was looked at")
-    if dead:
-        return lib.Result("SKIP", "pr guard", NOT_ARMED + "GitHub could not be asked (%s), so no repository was looked at" % dead[0])
     skipped = found.not_looked + found.skipped
     note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
+    if found.unreadable:
+        return lib.Result("FAIL", "pr guard", "looked at %d of %d repositories; GitHub would not show: %s | check the gh login's access to them"
+                          % (len(found.repos), len(found.looked), ", ".join(found.unreadable)))
     if not found.repos:
         return lib.Result("SKIP", "pr guard", NOT_ARMED + "looked at 0 repositories%s" % note)
     if eng.slug is None:
