@@ -20,7 +20,21 @@ from fwx.execute.base import git, out
 
 def _ours(key):
     """The branch.<name>.* keys: Orca writes `.base` at every worktree, and any worktree of the repository writes `.remote` and `.merge` with `git push -u`."""
-    return key.startswith("branch.")
+    return key.startswith("branch.") and key.count(".") >= 2 and key.endswith(".base")
+
+
+def _tracking(key, snap, old, new):
+    """Whether `key` is a tracking line `git push -u` adds for a worktree's branch: a new `.remote` naming a remote the snapshot already had, or a new `.merge`,
+    of a branch other than the phase and default ones."""
+    if not key.startswith("branch.") or key in old:
+        return False
+    name, _, leaf = key[len("branch."):].rpartition(".")
+    if name in {r[len("refs/heads/"):] for r in snap["refs"]}:
+        return False
+    if leaf == "merge":
+        return True
+    remotes = {k[len("remote."):-len(".url")] for k in old if k.startswith("remote.") and k.endswith(".url")}
+    return leaf == "remote" and len(new[key]) == 1 and new[key][0] in remotes
 
 
 def _config(common):
@@ -74,7 +88,7 @@ def compare(repo, snap):
     now, changes = snapshot(repo, snap["phase"], [r for r in snap["refs"] if r != snap["phase"]]), []
     old, new = snap["config"] or {}, now["config"] or {}
     for key in sorted(set(old) | set(new)):
-        if old.get(key) != new.get(key):
+        if old.get(key) != new.get(key) and not _tracking(key, snap, old, new):
             changes.append("git config %s changed" % key)
     if snap["hooks_path"] != now["hooks_path"]:
         changes.append("the hooks path changed to %s" % now["hooks_path"])

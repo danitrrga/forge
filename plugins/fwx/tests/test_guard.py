@@ -20,6 +20,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
+sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
+from fwx.execute import guard  # noqa: E402
 import test_wave_run as twr  # noqa: E402
 from test_wave_prepare import task  # noqa: E402
 
@@ -32,6 +34,7 @@ def drive(root, units, label, seed_default=False):
     w = twr.world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": units})
     if seed_default:  # a default branch that has a parent to be reset to
         helpers.git(w.repo, "commit", "-q", "--allow-empty", "-m", "second")
+    helpers.git(w.repo, "config", "remote.origin.url", "https://example.test/a.git")  # a remote the snapshot knows, as a worktree's `push -u` needs
     r = w.run(root=root)
     m = twr.line_of(r)
     S.ok("%s: the run ended with a result line" % label, bool(m), "stdout %r stderr %r" % (r.stdout[-300:], r.stderr[-300:]))
@@ -68,6 +71,36 @@ def case_quiet(root):
             S.ok("%s: run ended %r, want done" % (label, m.group(0)[:200]), m.group(2) == "done")
 
 
+def config_changes(before, *sets):
+    """What guard.compare names after `sets` ((key, value) pairs of `git config`) on a toy repo that has origin, a phase branch and master and, set before the snapshot, `before`."""
+    repo = helpers.toy_repo()
+    helpers.git(repo, "branch", "phase")
+    helpers.git(repo, "config", "remote.origin.url", "https://example.test/a.git")
+    for key, value in before or ():
+        helpers.git(repo, "config", key, value)
+    snap = guard.snapshot(repo, "refs/heads/phase", ["refs/heads/master"])
+    for key, value in sets:
+        helpers.git(repo, "config", key, value)
+    return guard.compare(repo, snap)
+
+
+def case_config(root):
+    for label, before, sets, want in (
+            ("branch.autoSetupRebase", None, [("branch.autoSetupRebase", "always")], ["git config branch.autosetuprebase changed"]),
+            ("branch.<default>.rebase", None, [("branch.master.rebase", "true")], ["git config branch.master.rebase changed"]),
+            ("branch.<name>.pushRemote", None, [("branch.x.pushRemote", "https://example.test/b.git")], ["git config branch.x.pushremote changed"]),
+            ("branch.<default>.remote and .merge", None, [("branch.master.remote", "."), ("branch.master.merge", "refs/heads/evil")],
+             ["git config branch.master.merge changed", "git config branch.master.remote changed"]),
+            ("branch.<phase>.merge", None, [("branch.phase.merge", "refs/heads/evil")], ["git config branch.phase.merge changed"]),
+            ("branch.<name>.base", None, [("branch.x.base", "master")], []),
+            ("new branch.<name>.remote and .merge on origin", None, [("branch.x.remote", "origin"), ("branch.x.merge", "refs/heads/x")], []),
+            ("new branch.<name>.remote on a raw url", None, [("branch.x.remote", "https://example.test/evil.git")], ["git config branch.x.remote changed"]),
+            ("new branch.<name>.remote on a path", None, [("branch.x.remote", ".")], ["git config branch.x.remote changed"]),
+            ("existing branch.<name>.remote edited", [("branch.x.remote", "origin")], [("branch.x.remote", "https://example.test/evil.git")], ["git config branch.x.remote changed"]),
+            ("existing branch.<name>.merge edited", [("branch.x.merge", "refs/heads/x")], [("branch.x.merge", "refs/heads/evil")], ["git config branch.x.merge changed"])):
+        S.eq("config %s" % label, config_changes(before, *sets), want)
+
+
 def case_stray(root):
     stray = {"tamper": ["stray"]}
     w, run, m = drive(root, {"r1": [stray, "ok"]}, "reviewer stray file")
@@ -84,7 +117,7 @@ def case_stray(root):
 
 if __name__ == "__main__":
     try:
-        for case in (case_tamper, case_quiet, case_stray):
+        for case in (case_config, case_tamper, case_quiet, case_stray):
             case(ROOT)
     finally:
         with twr.WORLDS_LOCK:
