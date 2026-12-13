@@ -133,7 +133,7 @@ def play(behave, wt, marker, launch, force=None):
         part = run.rsplit("-", 2)[0]
         findings = spec.get("findings") or []
         if spec.get("merge"):  # a resolver: merges the branch that conflicted, taking its side, and commits with the run's trailer
-            git(wt, "merge", "--no-ff", "-q", "-X", "theirs", "-m", "resolve", "worktree-%s-%s" % (run, spec["merge"]))
+            git(wt, "merge", "--no-ff", "-q", "-X", "theirs", "-m", "resolve", "fwx-wt/%s-%s" % (run, spec["merge"]))
             git(wt, "commit", "--amend", "-q", "-m", "resolve\n\nFwx-Run: " + run)
         elif findings:
             for i, f in enumerate(findings):
