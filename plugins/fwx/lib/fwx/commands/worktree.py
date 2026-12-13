@@ -1,4 +1,5 @@
-"""Make the worktrees of a phase, the only maker of them: fwx worktree phase --phase DIR [--branch B].
+"""Make the worktrees of a phase, the only maker of them: fwx worktree phase --phase DIR [--branch B]; and the seat of a second model's critique:
+fwx worktree seat --phase DIR --step premortem|postmortem, fwx worktree remove --path P.
 
 One worktree per distinct repository the phase's parts work in (`part_repos` of `fwx session --json`; the workspace itself when the project has no
 `project.repos`), each on the phase branch `fwx/[<subproject>/]<milestone>-<phase>` from the repository's default branch, or on `--branch B` when that
@@ -10,6 +11,12 @@ next call finds.
 
 Prints one JSON line `{path, branch, id}` per repository, `id` null for a git worktree. Exit 0 done, 1 refused or Orca failed (one line on stderr,
 nothing made for the repository that failed), 2 usage or no usable configuration.
+
+`seat` makes a worktree for a read-only critique worker through spawn, never in the main checkout: at the default branch's head, a child of the worktree
+that holds the phase branch (a top-level row `<milestone>-<phase>-<step>` when none does yet), prepared as a worker's (role `pre-mortem` or `post-mortem`),
+and saves the guard's snapshot of the shared git setup, with the HEAD, in its git dir (`fwx-seat-guard.json`). Prints `{path, branch, id}`. `remove` compares
+that snapshot first: a change to the shared git setup exits 3 naming it, a stray file or a moved HEAD exits 1 naming it, and either keeps the worktree; a
+clean seat is removed with its branch (exit 0). Exit 1 too for a folder that is no seat or that Orca refuses to remove.
 """
 import argparse
 import json
@@ -19,10 +26,17 @@ from pathlib import Path
 
 from fwx import config, state, sysutil
 from fwx.commands import state as phases
-from fwx.execute import orca
-from fwx.execute.base import WaveError, git
+from fwx.core import verify
+from fwx.execute import guard, orca, spawn
+from fwx.execute.base import WaveError, git, out
 
-PROG = "fwx worktree phase"
+PROG = "fwx worktree"
+SEAT_GUARD = "fwx-seat-guard.json"  # in the seat's git dir, beside orca.MARKER
+ROLES = {"premortem": "pre-mortem", "postmortem": "post-mortem"}
+
+
+class Changed(Exception):
+    """The shared git setup changed under a seat: exit 3."""
 
 
 class _Parser(argparse.ArgumentParser):
@@ -97,13 +111,70 @@ def cmd_phase(a):
     return 0
 
 
+def cmd_seat(a):
+    r = _phase(a.phase)
+    main = r["main_checkout"]
+    names = sorted(verify.default_names(main, config.load(main, quiet=True)))
+    base = next((n for n in names if git(main, "rev-parse", "--verify", "--quiet", n + "^{commit}").returncode == 0), None)
+    if base is None:
+        raise WaveError("no default branch of %s exists (looked for %s)" % (main, ", ".join(names)))
+    branch = phases.phase_branch(r)
+    holder = phases.branch_holder(main, branch)
+    parent = holder if holder and holder != os.path.realpath(main) else None
+    step = "%s-%s" % (phases.worktree_name(r, None), a.step)
+    st = {"worktrees": []}
+    rec = spawn.create(st, lambda: None, main=main, repo=main, run="seat", name=step, sha=base, branch=None, role=ROLES[a.step], unit=a.step,
+                       comment="fwx %s of %s" % (a.step, os.path.basename(r["phase_dir"])), parent=parent)
+    try:
+        orca.prepare_worker(main, rec["path"], ROLES[a.step], "seat", a.step)
+        snap = guard.snapshot(main, "refs/heads/" + branch, ["refs/heads/" + n for n in names])
+        gitdir = out(rec["path"], "rev-parse", "--absolute-git-dir")
+        with open(os.path.join(gitdir, SEAT_GUARD), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"head": out(rec["path"], "rev-parse", "HEAD"), "snapshot": snap}, f)
+    except (WaveError, OSError) as e:
+        try:
+            spawn.remove(rec, main)
+        except WaveError as again:
+            raise WaveError("%s; the seat %s could not be removed: %s" % (e, rec["path"], again))
+        raise WaveError("%s: the seat was removed" % e)
+    print(json.dumps({"path": rec["path"], "branch": rec["branch"], "id": rec["id"]}))
+    return 0
+
+
+def cmd_remove(a):
+    path = os.path.realpath(a.path)
+    gitdir = out(path, "rev-parse", "--absolute-git-dir") if os.path.isdir(path) else ""
+    try:
+        with open(os.path.join(gitdir, SEAT_GUARD), encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        raise WaveError("%s is not a seat made by `fwx worktree seat` (no %s in its git dir)" % (a.path, SEAT_GUARD))
+    changes = guard.compare(path, saved["snapshot"])
+    if changes:
+        raise Changed("the shared git setup changed while the seat %s lived: %s; the worktree is kept" % (path, "; ".join(changes)))
+    left = guard.stray(path, saved["head"])
+    if left:
+        raise WaveError("the seat %s is read-only and left %s; the worktree is kept" % (path, ", ".join(left)))
+    branch = out(path, "symbolic-ref", "--short", "-q", "HEAD") or None
+    notes = spawn.remove({"path": path, "branch": branch, "id": _id_of(path)}, os.path.dirname(saved["snapshot"]["common"]))
+    print(json.dumps({"removed": path, "notes": notes}))
+    return 0
+
+
 def main(argv):
     p = _Parser(prog="fwx worktree", description=__doc__.strip().splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True, metavar="subcommand")
-    sp = sub.add_parser("phase", help="make the worktree of each repository of a phase", prog=PROG)
+    sp = sub.add_parser("phase", help="make the worktree of each repository of a phase", prog="fwx worktree phase")
     sp.add_argument("--phase", required=True, help="the phase folder")
     sp.add_argument("--branch", help="an existing branch to check out instead of making the phase branch")
     sp.set_defaults(fn=cmd_phase)
+    se = sub.add_parser("seat", help="make the worktree of a second model's pre-mortem or post-mortem", prog="fwx worktree seat")
+    se.add_argument("--phase", required=True, help="the phase folder")
+    se.add_argument("--step", required=True, choices=sorted(ROLES), help="the step the seat serves")
+    se.set_defaults(fn=cmd_seat)
+    rm = sub.add_parser("remove", help="remove a seat if the shared git setup is unchanged and it is clean", prog="fwx worktree remove")
+    rm.add_argument("--path", required=True, help="the path `fwx worktree seat` printed")
+    rm.set_defaults(fn=cmd_remove)
     try:
         a = p.parse_args(argv)
     except SystemExit as e:
@@ -113,6 +184,9 @@ def main(argv):
     except (state.StateError, WaveError) as e:
         sys.stderr.write("%s: %s\n" % (PROG, str(e).replace("\n", " ")))
         return 1
+    except Changed as e:
+        sys.stderr.write("%s: %s\n" % (PROG, str(e).replace("\n", " ")))
+        return 3
     except config.ConfigError as e:
         sys.stderr.write("%s: %s\n" % (PROG, str(e).replace("\n", " ")))
         return 2
