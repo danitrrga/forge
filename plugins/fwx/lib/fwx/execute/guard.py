@@ -20,7 +20,14 @@ from fwx.execute.base import git, out
 
 def _ours(key):
     """The branch.<name>.* keys: Orca writes `.base` at every worktree, and any worktree of the repository writes `.remote` and `.merge` with `git push -u`."""
-    return key.startswith("branch.") and key.count(".") >= 2 and key.rsplit(".", 1)[-1] in ("base", "remote", "merge")
+    return key.startswith("branch.") and key.count(".") >= 2 and key.endswith(".base")
+
+
+def _tracking(key, snap):
+    """Whether `key` is the `.remote` or `.merge` of a branch other than the phase and default ones: what `git push -u` writes for a worktree's branch."""
+    if not key.startswith("branch.") or key.rsplit(".", 1)[-1] not in ("remote", "merge"):
+        return False
+    return key[len("branch."):key.rfind(".")] not in {r[len("refs/heads/"):] for r in snap["refs"]}
 
 
 def _config(common):
@@ -74,7 +81,7 @@ def compare(repo, snap):
     now, changes = snapshot(repo, snap["phase"], [r for r in snap["refs"] if r != snap["phase"]]), []
     old, new = snap["config"] or {}, now["config"] or {}
     for key in sorted(set(old) | set(new)):
-        if old.get(key) != new.get(key):
+        if old.get(key) != new.get(key) and not _tracking(key, snap):
             changes.append("git config %s changed" % key)
     if snap["hooks_path"] != now["hooks_path"]:
         changes.append("the hooks path changed to %s" % now["hooks_path"])

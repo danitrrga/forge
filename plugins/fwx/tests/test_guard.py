@@ -86,6 +86,9 @@ def case_config(root):
             ("branch.autoSetupRebase", [("branch.autoSetupRebase", "always")], ["git config branch.autosetuprebase changed"]),
             ("branch.<default>.rebase", [("branch.master.rebase", "true")], ["git config branch.master.rebase changed"]),
             ("branch.<name>.pushRemote", [("branch.x.pushRemote", "https://example.test/b.git")], ["git config branch.x.pushremote changed"]),
+            ("branch.<default>.remote and .merge", [("branch.master.remote", "."), ("branch.master.merge", "refs/heads/evil")],
+             ["git config branch.master.merge changed", "git config branch.master.remote changed"]),
+            ("branch.<phase>.merge", [("branch.phase.merge", "refs/heads/evil")], ["git config branch.phase.merge changed"]),
             ("branch.<name>.base", [("branch.x.base", "master")], [])):
         S.eq("config %s" % label, config_changes(None, *sets), want)
 
