@@ -24,7 +24,7 @@ import helpers  # noqa: E402
 
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 from fwx import config, state  # noqa: E402
-from fwx.execute import orca, run as run_mod  # noqa: E402
+from fwx.execute import orca, run as run_mod, spawn  # noqa: E402
 
 s = helpers.Suite()
 for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"):
@@ -107,17 +107,18 @@ try:
         del calls[:]
         r = run_mod.Run.__new__(run_mod.Run)
         r.args, r.counts, r.st = args, {}, {"workers": {}, "worktrees": [], "terminal": "term-1"}
-        r.main = r.repo = helpers.mkdtemp("fwx-launch-")
+        r.top = r.main = r.repo = helpers.mkdtemp("fwx-launch-")
         r.run, r.part, r.orca_run = "run-1", "/p/10.6-x", "orca-run-1"
         r._check_sender = r.save = lambda *a: None
         r.note = lambda *a: None
         r.spec = lambda job, k: "spec.md"
-        real_make, real_prep = orca.make_worktree, orca.prepare_worker
-        orca.make_worktree = orca.prepare_worker = lambda *a, **k: None
+        real_spawn, real_prep, real_list = spawn.create, orca.prepare_worker, orca.worktree_list
+        spawn.create = lambda st, save, **k: {"path": k["main"]}  # the worktree's maker is spawn's, tested in test_spawn.py
+        orca.prepare_worker, orca.worktree_list = (lambda *a, **k: None), (lambda *a, **k: [])
         try:
             r.launch(run_mod.Job("T1", "executor", "gemini-4-neon-high", "brief", "abc", None, branch=True))
         finally:
-            orca.make_worktree, orca.prepare_worker = real_make, real_prep
+            spawn.create, orca.prepare_worker, orca.worktree_list = real_spawn, real_prep, real_list
         start = [c for c in calls if c[:2] == ["orchestration", "worker-start"]][-1]
         s.eq(label, start[start.index("--agent"):start.index("--agent") + 4], ["--agent", want, "--model", "gemini-4-neon-high"])
 finally:

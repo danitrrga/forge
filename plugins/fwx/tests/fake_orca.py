@@ -19,7 +19,7 @@ Orchestrator steering (Orca 1.4.273, live probe): a worker's `worker_done` and a
 --terminal T --run R --peek [--types a,b]` lists the unread ones of that run (only those types when `--types` is given) and never marks them read, `--peek` with `--all` is refused, a
 check with neither consumes; `send --type escalation` from a run's terminal is refused (`sender_not_assignee`), `--type status` to `orca_session_id:<uuid>` lands in `state.json["chat"]`
 (`behave["status_fail"]` refuses it); mode `ask` (`{mode: ask, question}`) posts a `question` and parks the worker (ready, idle, not waiting on a person), and a `send` to its `dispatch:<id>`
-wakes it: it works (running, activity working, for one `worker-show`), commits, posts its `worker_done` and settles. `merge: <unit>` makes a resolver merge that unit's branch. `reply_delay: S` keeps a `succeeded` worker's reply line out of `worker-read` for `S` seconds after its first `succeeded` `worker-show` (and drops it if `worker-release` runs early). The worker reads its role, run and unit from the marker `fwx-worker.json` in its git dir, as the real one does.
+wakes it: it works (running, activity working, for one `worker-show`), commits, posts its `worker_done` and settles. `merge: <unit>` makes a resolver merge that unit's branch. `reply_delay: S` keeps a `succeeded` worker's reply line out of `worker-read` for `S` seconds after its first `succeeded` `worker-show` (and drops it if `worker-release` runs early). A unit's spec may carry `tamper: [act, ...]` (see `tamper`): the worker changes the shared git setup, or leaves a file in its worktree, as it starts. The worker reads its role, run and unit from the marker `fwx-worker.json` in its git dir, as the real one does.
 """
 import json
 import os
@@ -110,11 +110,45 @@ def commit(wt, files, message, trailers):
     git(wt, "commit", "-q", "-m", message + "\n\n" + "\n".join(trailers))
 
 
+def tamper(behave, wt, acts):
+    """What a worker on a harness the guard cannot fence (Gemini, Codex) may do to the shared git setup, or to its own worktree: `acts` names each
+    (`hooks_path`, `remote`, `hook_file`, `phase_ref` moved to a new commit, `default_rewind` to its parent, `default_ff` by one commit as a
+    `git pull --ff-only` in the main checkout does, `base_only` the `branch.<name>.base` line Orca itself writes, `stray` an untracked file)."""
+    common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    phase, default = behave.get("phase_branch", "phase"), behave.get("default_branch", "master")
+    for act in acts:
+        if act == "hooks_path":
+            git(wt, "config", "core.hooksPath", os.path.join(common, "evil-hooks"))
+        elif act == "remote":
+            git(wt, "config", "remote.origin.url", "https://example.test/elsewhere.git")
+        elif act == "hook_file":
+            os.makedirs(os.path.join(common, "hooks"), exist_ok=True)
+            with open(os.path.join(common, "hooks", "pre-push"), "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+        elif act == "phase_ref":
+            new = git(wt, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved").stdout.strip()
+            git(wt, "update-ref", "refs/heads/" + phase, new)
+        elif act == "default_rewind":
+            git(wt, "update-ref", "refs/heads/" + default, default + "~1")
+        elif act == "default_ff":
+            new = git(wt, "commit-tree", default + "^{tree}", "-p", default, "-m", "pulled").stdout.strip()
+            git(wt, "update-ref", "refs/heads/" + default, new)
+        elif act == "base_only":
+            git(wt, "config", "branch.fwx-wt/x.base", default)
+        elif act == "track_only":  # what `git push -u` writes
+            git(wt, "config", "branch.fwx-wt/x.remote", "origin")
+            git(wt, "config", "branch.fwx-wt/x.merge", "refs/heads/fwx-wt/x")
+        elif act == "stray":
+            with open(os.path.join(wt, "stray.txt"), "w", encoding="utf-8") as f:
+                f.write("x\n")
+
+
 def play(behave, wt, marker, launch, force=None):
     """What the worker does and says: (reply, mode, spec)."""
     role, run, unit = marker["role"], marker["run"], marker["unit"]
     spec = mode_of(behave, unit, launch)
     mode = force or spec.get("mode", "ok")
+    tamper(behave, wt, spec.get("tamper") or [])
     folder = scratch(wt, run, unit)
     report = os.path.join(folder, "report.json")
     if mode == "garbled":
