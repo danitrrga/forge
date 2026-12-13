@@ -82,9 +82,32 @@ def case_stray(root):
         S.eq("second stray file: two reviewer launches", len([u for u in twr.units(w) if u == "r1"]), 2)
 
 
+def case_resume(root):
+    """A tamper planted while a batch lives, then the run cut and resumed: the batch's baseline is the one taken when it started, kept in the state.
+    Seen red before the baseline was kept (a resume took a new one, with the tamper in it):
+      FAIL: resume after a planted core.hooksPath: run ended 'run <id> done: ...', want needs-owner naming core.hooksPath
+    Control: the same cut and resume with nothing planted ends done."""
+    for plant, label in ((True, "resume after a planted core.hooksPath"), (False, "resume with nothing planted")):
+        w = twr.world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
+        p = twr.start_run(w, root, FWX_RUN_LIMIT_S=str(60 * twr.T))
+        S.ok("%s: the first run recorded the worker" % label, bool(twr.wait_for(lambda: twr.recorded(w, "T1"))))
+        if plant:
+            helpers.git(w.repo, "config", "core.hooksPath", os.path.join(w.repo, "evil-hooks"))
+        twr.kill_group(p)
+        run = w.runs()[0] if w.runs() else ""
+        helpers.write(w.dir, "go-T1", "")
+        r = w.run("--resume", run, root=root)
+        m = twr.line_of(r)
+        ended = "run ended %r, want %s" % ((m.group(0)[:160] if m else r.stdout[-200:] + r.stderr[-200:]), "needs-owner naming core.hooksPath" if plant else "done")
+        if plant:
+            S.ok("%s: %s" % (label, ended), bool(m) and m.group(2) == "needs-owner" and "core.hookspath" in m.group(3).lower(), ended)
+        else:
+            S.ok("%s: %s" % (label, ended), bool(m) and m.group(2) == "done", ended)
+
+
 if __name__ == "__main__":
     try:
-        for case in (case_tamper, case_quiet, case_stray):
+        for case in (case_tamper, case_quiet, case_stray, case_resume):
             case(ROOT)
     finally:
         with twr.WORLDS_LOCK:
