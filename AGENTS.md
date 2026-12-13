@@ -97,8 +97,10 @@ The default branch takes changes by pull request only: work on a branch (`feat/.
 open a PR from the PR template, and merge when `All checks` is green. `.github/workflows/ci.yml` (from
 `repo-kit/`) aggregates the engine's own checks in `checks.yml`, a secrets scan and a workflow audit (actionlint,
 zizmor) into that one check; add a job to `checks.yml`, never to `ci.yml`. Every action is pinned by commit hash
-(`zizmor.yml` enforces it). `repo-kit/kit.py ruleset --repo danitrrga/forge --review-gate --apply` puts the same rule on GitHub, requiring
-`All checks` and the status `Review gate` (without `--review-gate` the base ruleset, which lacks it, is applied).
+(`zizmor.yml` enforces it). `forge guard NAME --apply` (a dry-run without `--apply`; `forge doctor` has the `pr guard` row) puts the guard on each
+repository whose own settings say `default_branch_protected`: `allow_auto_merge` on, the ruleset with a `pull_request` rule and the
+admin bypass, then (once the first `Review gate` status has been seen) `Review gate` and `All checks` required, and a PR with the
+caller of the gate workflow and the catalogue. A private repository out of Actions minutes holds every PR: the gate never runs.
 
 **Review gate.** Who reviews and who merges follows from the tags of what a PR changes. `.github/tags.json`, read from the base
 branch, gives each changed path (both names of a rename) the highest floor of the tags that match it, and a path no tag names is
@@ -112,13 +114,14 @@ branch at that head counts together: their labels and files united, the newest o
 
 | Severity | Review | Passes when (at the head) | Merges |
 |---|---|---|---|
-| low | none | at once | agent, on green |
-| medium | 1 reviewer, another session and model than the author | a valid review record | agent |
-| high | Claude + Gemini 4 Neon, blind to each other; else Opus + Sonnet, said in `fallback` (Haiku never) | a valid review record | agent |
+| low | none | at once | armed by fwx; GitHub merges |
+| medium | 1 reviewer, another session and model than the author | a valid review record | armed by fwx; GitHub merges |
+| high | Claude + Gemini 4 Neon, blind to each other; else Opus + Sonnet, said in `fallback` (Haiku never) | a valid review record | armed by fwx; GitHub merges |
 | critical | as high, one seat with the security lens | never: pending "owner merges" | the owner merges |
 
-Agents merge a low, medium or high PR once `Review gate` and `All checks` are green (`gh pr merge N --merge`); a `review`
-label makes the owner the merger at any severity. A Dependabot PR follows the tags like any other. The evidence is a
+Agents do not merge: the wave close arms the PR (auto-merge) and GitHub merges it once `Review gate` and `All checks` are green; an
+agent arms any other PR it opened or reviewed with `fwx tags arm --pr N`. A critical PR, one under `owner_merges` in the
+catalogue and one with a `review` label wait for the owner. A Dependabot PR follows the tags like any other. The evidence is a
 review record, a PR comment posted with `fwx tags record --post --pr N FILE` after the same rules pass locally (`--check FILE`): the
 newest collaborator record at the head decides, valid when every reviewer read every changed file (one GitHub shows no patch for included), no blocker is
 open and every fixed blocker was re-checked at that head; a new push makes the gate pending until the reviewers re-check. A record is
