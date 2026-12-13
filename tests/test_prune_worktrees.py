@@ -837,6 +837,20 @@ check("rows apply, one delete refused: its line says failed and why", len(row_li
       and "no such setup" not in row_lines(out, "clone-a")[0] and "Re-run with --force" in row_lines(out, "clone-a")[0], "got %r" % row_lines(out, "clone-a"))
 want("rows apply, one delete refused: the others still go", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
 
+# a row whose repo Orca still lists a worktree of is kept: setup-delete --force would take that worktree's record with it
+# Seen failing first (decide_row asked only the setup's own folder):
+#   FAIL rows with a listed worktree: line for clone-a is a keep naming 'still lists' -- got ['remove row clone-a (<path>, hidden throwaway)']
+# Negative control: the repo's own main worktree row, which Orca lists for every repo (hidden ones too, seen live), keeps nothing.
+w = rows_world()
+lst = w["fixture"]["orca_list"]["worktrees"]
+lst.append({"id": "clone-a::x", "path": os.path.join(w["top"], "Temp", "x"), "isMainWorktree": False, "repoId": "clone-a", "branch": "refs/heads/feat/x"})
+lst.append({"id": "toy-gone::main", "path": w["rows"]["toy-gone"], "isMainWorktree": True, "repoId": "toy-gone", "branch": "refs/heads/main"})
+set_fixture(w, orca_list={"worktrees": lst})
+rc, out, err = run(w, "--apply")
+check("rows with a listed worktree: line for clone-a is a keep naming 'still lists'",
+      len(row_lines(out, "clone-a")) == 1 and row_lines(out, "clone-a")[0].startswith("keep row ") and "still lists" in row_lines(out, "clone-a")[0], "got %r" % row_lines(out, "clone-a"))
+want("rows with a listed worktree: setup-delete is not called for it, the main-worktree-only row still goes", sorted(a[3] for a in deletes(w)), sorted(set(ROW_REMOVED) - {"clone-a"}))
+
 # a failed question keeps every row, and says it did not look
 w = rows_world()
 set_fixture(w, rows_fail=True)
