@@ -135,22 +135,22 @@ import json
 import subprocess
 
 
-def teardown_failures(result):
+def teardown_failures(result, rc=0, keyword="still active", dispatches=("ctx_1",)):
     top = tempfile.mkdtemp(prefix="lc-td-")
     try:
         subprocess.run(["git", "init", "-q", top], check=True)
         run_dir = os.path.join(top, ".git", "fwx", "runs", "r1")
         os.makedirs(run_dir)
         with open(os.path.join(run_dir, "state.json"), "w", encoding="utf-8") as f:
-            json.dump({"workers": {"a": {"dispatch": "ctx_1", "released": True}}, "worktrees": []}, f)
+            json.dump({"workers": {"w%d" % i: {"dispatch": d, "released": True} for i, d in enumerate(dispatches)}, "worktrees": []}, f)
         real = live_check._orca
-        live_check._orca = lambda *a, timeout=120: (0, {"ok": True, "result": result}, "", "")
+        live_check._orca = lambda *a, timeout=120: (rc, {"ok": True, "result": result} if rc == 0 else None, "", "")
         out = []
         try:
             live_check._check_teardown(top, os.path.join(top, "wt"), "b", "r1", "t", out)
         finally:
             live_check._orca = real
-        return [m for m in out if "still active" in m]
+        return [m for m in out if keyword in m]
     finally:
         live_check._rmtree(top)
 
@@ -159,6 +159,14 @@ check("a live worker in state ready is reported still active after teardown",
       len(teardown_failures({"state": "ready", "liveness": "live", "activity": "working"})), 1)
 check("an exited worker is not reported after teardown",
       teardown_failures({"state": "succeeded", "liveness": "exited"}), [])
+
+# A teardown that could read no worker proved nothing (AGENTS.md rule 4). Seen failing first (a worker whose `worker-show` failed was skipped
+# in silence, so the check passed having looked at nothing):
+#   FAIL: every worker-show fails: the teardown fails naming the unreadable workers: got [], want one failure
+check("every worker-show fails: the teardown fails naming the unreadable workers",
+      len(teardown_failures({}, rc=1, keyword="unreadable")), 1)
+check("no worker to read at all: nothing is unreadable", teardown_failures({}, rc=1, keyword="unreadable", dispatches=()), [])
+check("a readable worker: no unreadable report", teardown_failures({"state": "succeeded", "liveness": "exited"}, keyword="unreadable"), [])
 
 for f in failures:
     print("FAIL:", f)
