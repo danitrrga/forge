@@ -36,6 +36,7 @@ s = helpers.Suite()
 from fwx import sysutil  # noqa: E402
 
 TESTS = os.path.dirname(os.path.realpath(__file__))
+FAKE_ORCA = os.path.join(TESTS, "fake_orca.py")
 SCALE = helpers.time_scale()
 READY = "READY-TEXT"
 NO_DRIVER = "NOT RUN, NOT ARMED: no agent-browser 0.43.0 (found: %s): run forge toolchain --fix, or install agent-browser 0.43.0 on PATH"
@@ -118,7 +119,7 @@ def quit_app(url):
 class World:
     """A toy repo whose .claude/fwx.json names the toy app, a phase folder, a state folder for the app and the fake's log."""
 
-    def __init__(self, app_run=None, with_app_run=True, path=PATH, env=None):
+    def __init__(self, app_run=None, with_app_run=True, path=PATH, env=None, orca=False):
         self.port = helpers.free_port()
         self.url = "http://127.0.0.1:%d/" % self.port
         self.state = helpers.mkdtemp("fwx-walk-state-")
@@ -132,9 +133,26 @@ class World:
                "run": "", "url": self.url, "login": "demo user", "ready": READY, "ready_timeout_s": 20 * SCALE}
         app.update(app_run or {})
         cfg = {"project": {"app_run": app}} if with_app_run else {"project": {}}
-        self.repo = os.path.realpath(helpers.toy_repo({"README": "toy\n", ".claude/fwx.json": json.dumps(cfg)}))
+        files = {"README": "toy\n", ".claude/fwx.json": json.dumps(cfg)}
+        self.orca_dir = None
+        if orca:  # a fake orca first on PATH; the repository is named alpha, as Orca names the folder of its worktrees after it
+            self.orca_dir = helpers.mkdtemp("fwx-walk-orca-")
+            helpers.stub(os.path.join(self.orca_dir, "bin"), "orca", "import runpy, sys\nsys.argv[0] = %r\nrunpy.run_path(%r, run_name='__main__')\n" % (FAKE_ORCA, FAKE_ORCA))
+            path = os.path.join(self.orca_dir, "bin") + os.pathsep + path
+            self.repo = os.path.join(helpers.mkdtemp("fwx-walk-ws-"), "alpha")
+            os.makedirs(self.repo)
+            helpers.git(self.repo, "init", "-q", "-b", "master")
+            for rel, text in files.items():
+                helpers.write(self.repo, rel, text)
+            helpers.git(self.repo, "add", "-A")
+            helpers.git(self.repo, "commit", "-q", "-m", "toy")
+            self.repo = os.path.realpath(self.repo)
+        else:
+            self.repo = os.path.realpath(helpers.toy_repo(files))
         self.env = {"PATH": path, "TOY_STATE": self.state, "FAKE_AB_LOG": self.log, "FAKE_AB_DEFAULT_DIR": self.default_dir,
                     "TMPDIR": self.tmp, "TEMP": self.tmp, "TMP": self.tmp}
+        if self.orca_dir:
+            self.env["FAKE_ORCA_DIR"] = self.orca_dir
         self.env.update(env or {})
         self.run_dir = os.path.join(self.phase, "ui-walk", "1-1")
 
@@ -164,6 +182,29 @@ class World:
         except OSError:
             return []
 
+    def orca_calls(self, *prefix):
+        try:
+            with open(os.path.join(self.orca_dir, "calls.jsonl"), encoding="utf-8") as f:
+                rows = [json.loads(x)["argv"] for x in f if x.strip()]
+        except OSError:
+            rows = []
+        return [r for r in rows if r[:len(prefix)] == list(prefix)]
+
+    def phase_worktree(self, commit=True):
+        """An Orca worktree of the repository on a branch of its own, one commit ahead of master: what `--repo` names in a phase."""
+        r = subprocess.run([sys.executable, FAKE_ORCA, "worktree", "create", "--repo", "path:" + self.repo, "--name", "phase", "--branch", "fwx/phase",
+                            "--base-branch", "master", "--setup", "skip", "--comment", "", "--no-parent"],
+                           env=helpers.clean_env(**self.env), capture_output=True, text=True, encoding="utf-8")
+        wt = os.path.realpath(json.loads(r.stdout)["result"]["worktree"]["path"])
+        if commit:
+            self.advance(wt)
+        return wt
+
+    def advance(self, wt):
+        helpers.write(wt, "more-%d.txt" % len(os.listdir(wt)), "x\n")
+        helpers.git(wt, "add", "-A")
+        helpers.git(wt, "commit", "-q", "-m", "more")
+
     def count(self, name):
         try:
             with open(os.path.join(self.state, name), encoding="utf-8") as f:
@@ -190,7 +231,7 @@ def out(r):
 
 
 def up_cwd(w):
-    return open(os.path.join(w.state, "up-cwd.txt"), encoding="utf-8").read().strip() if w.count("up-count") else None
+    return open(os.path.join(w.state, "up-cwd.txt"), encoding="utf-8").read().strip().splitlines()[-1] if w.count("up-count") else None  # the last start's
 
 
 def same(a, b):
@@ -244,6 +285,7 @@ with World(env={"AGENT_BROWSER_SESSION": "evil", "AGENT_BROWSER_HEADED": "1", "A
     run = w.json("run.json") or {}
     s.ok("run.json: armed, with its fields", run.get("armed") is True and all(k in run for k in ("run_dir", "repo", "url", "binary", "version", "socket_dir", "capacity")), str(run))
     s.ok("run.json: the repo is the one --repo named", same(run.get("repo", "?"), wt), str(run))
+    s.ok("no orca on PATH: run.json has no worktree", "worktree" not in run, str(run))
     cwd_up = up_cwd(w)
     s.ok("up ran in %s, not %s" % (cwd_up, wt), cwd_up is not None and same(cwd_up, wt), "up ran in %r, want %r" % (cwd_up, wt))
     s.eq("up ran once", w.count("up-count"), 1)
@@ -706,5 +748,69 @@ for role, sizes in cmds:
     for size in sizes.split("|"):
         r = helpers.fwx(helpers.toy_repo(), "model", role, size)
         s.ok("`fwx model %s %s` exits %d, want 0: %s" % (role, size, r.returncode, out(r)[:120]), r.returncode == 0)
+
+# ---- the walk's own worktree (16.3 T1): with orca on PATH `up` runs in `<part>-ui-walk-r<K>`, a child row of the phase worktree --------------
+# Seen red before the code: FAIL walk worktree: up ran in <phase wt>, want <workspaces>/alpha/1-ui-walk-r1; orca calls: []
+with World(orca=True) as w:
+    phase = w.phase_worktree()
+    head = helpers.git(phase, "rev-parse", "HEAD").strip()
+    r = w.start("--repo", phase)
+    s.eq("orca: start exit %d, want 0: %s" % (r.returncode, out(r)[-300:]), r.returncode, 0)
+    want = os.path.join(w.orca_dir, "workspaces", "alpha", "1-ui-walk-r1")
+    cwd_up = up_cwd(w)
+    creates = [c for c in w.orca_calls("worktree", "create") if "--name" in c and c[c.index("--name") + 1] == "1-ui-walk-r1"]
+    s.ok("walk worktree: up ran in %s, want %s; orca calls: %s" % (cwd_up, want, creates), cwd_up is not None and same(cwd_up, want), "")
+    s.eq("orca asked for one 1-ui-walk-r1", len(creates), 1)
+    c = creates[0] if creates else []
+    flag = lambda n: c[c.index(n) + 1] if n in c else None
+    s.eq("orca asked: --parent-worktree is the phase worktree", flag("--parent-worktree"), "path:" + phase)
+    s.ok("orca asked: no --no-parent beside a parent", "--no-parent" not in c, " ".join(c))
+    s.eq("orca asked: --repo is the repository, not the phase worktree", flag("--repo"), "path:" + w.repo)
+    s.eq("orca asked: --base-branch is the phase worktree's HEAD", flag("--base-branch"), head)
+    s.eq("orca asked: --setup skip", flag("--setup"), "skip")
+    run = w.json("run.json") or {}
+    rec = run.get("worktree") or {}
+    s.ok("run.json: worktree has path, branch and id", same(rec.get("path", "?"), want) and rec.get("branch") and str(rec.get("id", "")).startswith("wt_"), str(run))
+    s.ok("run.json: repo is still the phase worktree", same(run.get("repo", "?"), phase), str(run))
+    s.eq("the worktree is at the phase worktree's HEAD", helpers.git(want, "rev-parse", "HEAD").strip() if os.path.isdir(want) else None, head)
+    r = w.stop()
+    s.eq("orca: stop exit %d, want 0: %s" % (r.returncode, out(r)[-300:]), r.returncode, 0)
+    s.ok("stop removed the worktree folder", not os.path.exists(want), want)
+    s.eq("stop asked Orca to remove it, once", len(w.orca_calls("worktree", "rm")), 1)
+    s.ok("stop deleted the branch (git branch -d)", bool(rec.get("branch")) and helpers.git(w.repo, "branch", "--list", rec["branch"]).strip() == "", helpers.git(w.repo, "branch", "--list"))
+    s.eq("down ran once, before the worktree went", w.count("down-count"), 1)
+    s.eq("down.json says the worktree is removed", (w.json("down.json") or {}).get("worktree"), "removed")
+    # the recheck after a fix: the phase branch moved, so the new worktree is at the new HEAD
+    w.advance(phase)
+    head2 = helpers.git(phase, "rev-parse", "HEAD").strip()
+    s.ok("the phase branch moved", head2 != head, head)
+    r = w.start("--repo", phase)
+    s.eq("orca: second start exit %d, want 0: %s" % (r.returncode, out(r)[-300:]), r.returncode, 0)
+    cwd2 = up_cwd(w)
+    s.ok("a second start: up ran in a worktree at the new HEAD", cwd2 is not None and os.path.isdir(cwd2) and helpers.git(cwd2, "rev-parse", "HEAD").strip() == head2, "up ran in %s" % cwd2)
+    s.eq("a second start asked Orca for a second worktree", len([x for x in w.orca_calls("worktree", "create") if "--name" in x and x[x.index("--name") + 1] == "1-ui-walk-r1"]), 2)
+    # a worktree that holds changes is kept, with why, and the app is down all the same
+    if cwd2 and os.path.isdir(cwd2):
+        helpers.write(cwd2, "stray.txt", "x\n")
+    r = w.stop()
+    s.eq("a worktree with changes: stop exit %d, want 0: %s" % (r.returncode, out(r)[-300:]), r.returncode, 0)
+    s.ok("a worktree with changes is kept", bool(cwd2) and os.path.exists(os.path.join(cwd2, "stray.txt")), cwd2)
+    kept = (w.json("down.json") or {}).get("worktree", "")
+    s.ok("down.json says it was kept and why: %s" % kept, kept.startswith("kept") and "uncommitted" in kept, kept)
+    s.ok("the app is down though the worktree stayed", not answers(w.url))
+    # a start after a kept one gets a fresh worktree of its own
+    r = w.start("--repo", phase)
+    s.eq("a start after a kept worktree: exit %d, want 0: %s" % (r.returncode, out(r)[-300:]), r.returncode, 0)
+    cwd3 = up_cwd(w)
+    s.ok("a start after a kept worktree: up ran in another one", cwd3 is not None and not same(cwd3, cwd2), "%s" % cwd3)
+    w.stop()
+
+# the part's repo is not an Orca worktree: a top-level row; a start that fails takes its worktree away again
+with World(orca=True, env={"FAKE_AB_NO_CHROME": "1"}) as w:
+    r = w.start()
+    s.eq("orca, no Chrome: exit %d, want 77" % r.returncode, r.returncode, 77)
+    creates = w.orca_calls("worktree", "create")
+    s.ok("a repo Orca does not list gets a top-level row", len(creates) == 1 and "--no-parent" in creates[0] and "--parent-worktree" not in creates[0], str(creates))
+    s.eq("a failed start removed its worktree", (len(w.orca_calls("worktree", "rm")), os.listdir(os.path.join(w.orca_dir, "workspaces", "alpha")) if os.path.isdir(os.path.join(w.orca_dir, "workspaces", "alpha")) else []), (1, []))
 
 s.done()
