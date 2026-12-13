@@ -1710,7 +1710,7 @@ def orca_leftovers_row():
         setups, hidden, projects = mod.row_world()
     except LookupError as e:
         return lib.Result("SKIP", name, NOT_ARMED + "hidden rows: %s" % e)
-    leftovers += sum(mod.decide_row(s, setups, hidden, projects)[0] == "remove" for s in setups)
+    leftovers += sum(mod.decide_row(s, setups, hidden, projects, orca_rows)[0] == "remove" for s in setups)
     if leftovers:
         return lib.Result("WARN", name, "%d leftover(s) forge prune would remove: run forge prune (counted offline from local git; "
                           "forge prune asks GitHub)" % leftovers)

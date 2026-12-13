@@ -485,8 +485,9 @@ def folder_blocker(path):
     return "its folder is not empty" if os.listdir(path) else None
 
 
-def decide_row(setup, setups, hidden, projects):
-    """('keep', reason) or ('remove', None) for one Orca project setup: a hidden throwaway row whose project id is its own."""
+def decide_row(setup, setups, hidden, projects, worktrees):
+    """('keep', reason) or ('remove', None) for one Orca project setup: a hidden throwaway row whose project id is its own and whose repo Orca lists
+    no worktree of but its main one (`worktrees`: Orca's worktree rows)."""
     sid, path, pid = setup["id"], setup.get("path"), setup.get("projectId")
     if setup.get("setupMethod") != "legacy-repo":
         return "keep", "setup method %s is not legacy-repo" % setup.get("setupMethod")
@@ -502,6 +503,9 @@ def decide_row(setup, setups, hidden, projects):
     sources = (projects.get(pid) or {}).get("sourceRepoIds")
     if sources != [setup.get("repoId")]:
         return "keep", "its project has %s source repos, want exactly itself" % (len(sources) if isinstance(sources, list) else "no list of")
+    linked = [r.get("path") for r in worktrees if isinstance(r, dict) and r.get("repoId") == setup.get("repoId") and r.get("isMainWorktree") is not True]
+    if linked:
+        return "keep", "Orca still lists %s of its repo (%s)" % ("a worktree" if len(linked) == 1 else "%d worktrees" % len(linked), ", ".join(map(str, linked[:3])))
     why = folder_blocker(path) or in_use_orca(path, False)
     return ("keep", why) if why else ("remove", None)
 
@@ -606,7 +610,7 @@ def main():
         setups = []
     for setup in setups:
         row_looked += 1
-        verdict, why = decide_row(setup, setups, hidden, projects)
+        verdict, why = decide_row(setup, setups, hidden, projects, orca_rows)
         line = "%s row %s (%s%s)" % (verdict, setup["id"], setup.get("path"), ", hidden throwaway" if verdict == "remove" else "")
         if verdict == "keep":
             print("%s: %s" % (line, why))
