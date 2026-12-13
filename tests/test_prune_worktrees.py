@@ -858,6 +858,18 @@ if LINUX:
     check("a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes'",
           isinstance(_got, str) and "cannot scan processes" in _got, "got %r" % (_got,))
 
+# -- a program's UTF-8 output is read as UTF-8 whatever the system's default encoding (Windows: cp1252) -------------------
+# Seen failing first (run() decoded with the locale: under cp1252 byte 0x8f of U+23F1 is undefined, the reader thread died and stdout was None):
+#   FAIL run() under a cp1252 default decodes UTF-8 output: got 'child exited 1: ... TypeError / AttributeError on None stdout'
+_child = ("import importlib.util, sys\n"
+          "spec = importlib.util.spec_from_file_location('pw', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+          "rc, out, err = m.run([sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b\"a\\\\xe2\\\\x8f\\\\xb1b\")'])\n"
+          "sys.stdout.buffer.write(('%d|' % rc).encode() + out.encode('utf-8'))\n")
+_env = dict(os.environ, PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", LC_ALL="C", PYTHONIOENCODING="utf-8")
+_r = subprocess.run([sys.executable, "-X", "utf8=0", "-c", _child, SCRIPT], capture_output=True, env=_env)
+check("run() under a cp1252/ascii default decodes UTF-8 output", _r.returncode == 0 and _r.stdout.decode("utf-8") == "0|a\u23f1b",
+      "child exited %d: %r %r" % (_r.returncode, _r.stdout[-200:], _r.stderr[-300:]))
+
 if failures:
     for f in failures:
         print("FAIL " + f)

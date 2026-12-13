@@ -87,7 +87,7 @@ def run(argv, cwd=None):
     exe = shutil.which(argv[0])  # Windows starts a program by its extension: orca is an orca.cmd or orca.exe
     argv = [exe] + list(argv[1:]) if exe else argv
     try:
-        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 127, "", "%s: %s" % (argv[0], e)
     return r.returncode, r.stdout, r.stderr.strip()
