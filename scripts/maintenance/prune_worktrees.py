@@ -31,7 +31,7 @@ hidden; its path is a direct child of `forge-review-clones/` or `fwx-live-*/toy-
 its own (`repo:<setup id>`, one source repo, no other setup on that project id: a row that shares one, such as the toy row git
 attached to a real project, is kept naming both setups and never deleted); its folder is gone or empty; no Orca terminal or worker
 is on it (asked of Orca on every system). Each row says `remove row <id> (<path>, hidden throwaway)` or `keep row <id> (<path>): <why>`,
-then `looked at N hidden row(s): R to remove, K kept` before the worktree summary. A failed Orca question prints `NOT RUN, NOT
+then `looked at N hidden row(s): R to remove, K kept` (`R removed, F failed, K kept` with --apply) before the worktree summary. A failed Orca question prints `NOT RUN, NOT
 ARMED: hidden rows: <why>` and keeps every row. The rows are re-checked right before each deletion.
 
 Dry-run by default: `remove <path> (<branch>, PR #N merged)` or `keep <path>: <reason>` per worktree, then
@@ -630,8 +630,10 @@ def main():
         else:
             row_failed += 1
             print("%s: failed: %s" % (line, err))
-    print("looked at %d hidden row(s): %d %s, %d kept" % (row_looked, row_remove - row_failed if args.apply else row_remove,
-                                                          "removed" if args.apply else "to remove", row_looked - row_remove))
+    if args.apply:
+        print("looked at %d hidden row(s): %d removed, %d failed, %d kept" % (row_looked, row_remove - row_failed, row_failed, row_looked - row_remove))
+    else:
+        print("looked at %d hidden row(s): %d to remove, %d kept" % (row_looked, row_remove, row_looked - row_remove))
     kept = looked - to_remove
     if args.apply:
         print("looked at %d worktree(s): %d removed, %d failed, %d kept" % (looked, removed, failed, kept))
