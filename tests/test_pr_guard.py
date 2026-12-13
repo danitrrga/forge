@@ -419,10 +419,10 @@ def case_pr():
     top, e, sha = toy()
     hub = Hub()
     r = hub.add("o/a")
-    files = {"README.md": "x\n", "infra/firewall/rules.v4": "r\n", ".gitignore": "secret/\n", "docs/a.md": "d\n"}
+    files = {"README.md": "x\n", "infra/firewall/rules.v4": "r\n", ".gitignore": "secret/\n", "docs/a.md": "d\n", ".claude/fwx.json": "{}\n"}
     p = project_repo(top, "a", "https://github.com/o/a.git", files)
     status_before = git(p, "status", "--porcelain")
-    projects = {"a": prof(p, protected_paths=["infra/firewall/**", "secret/**", "docs/**"],
+    projects = {"a": prof(p, protected_paths=["infra/firewall/**", "secret/**", "docs/**", ".claude/fwx.json"],
                           production={"branches": ["main"], "commands": []})}
     code, out = run(top, hub, projects, apply=True)
     caller = read_branch(r, ".github/workflows/review-gate.yml")
@@ -444,9 +444,13 @@ def case_pr():
     check(cat_json.get("owner_merges") == "medium", "a production branch did not give owner_merges: medium: %s" % cat_json.get("owner_merges"))
     sev = parcel(cat_json, "secret/key.txt") if cat else None
     check(sev != "critical", "an ignored protected path (never in a PR) was added to the catalogue")
-    check("docs/**" not in json.dumps(cat_json) or parcel(cat_json, "docs/a.md") == "critical", "a tracked protected path was not added as critical")
-    dumped = json.dumps(cat_json)
-    check(dumped.count(".github/**") <= 1, "a path a tag already holds at critical was added again")
+    # red against the mutated guard.py (the `< critical` filter deleted, so every tracked protected path is added): the second check
+    # printed `a path a tag already holds at critical (.claude/fwx.json, area:gate) was added again: ['.claude/fwx.json', 'docs/**', ...]`;
+    # the first is unconditional, so a catalogue that never gained docs/** fails it
+    sev = parcel(cat_json, "docs/a.md") if cat else None
+    check(sev == "critical", "a tracked protected path (docs/**) was not added as critical: docs/a.md classifies %s" % sev)
+    added = (cat_json.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths", [])
+    check(".claude/fwx.json" not in added, "a path a tag already holds at critical (.claude/fwx.json, area:gate) was added again: %s" % added)
     # reused while open: a second apply writes nothing
     n = len(hub.writes())
     code, out = run(top, hub, projects, apply=True)
