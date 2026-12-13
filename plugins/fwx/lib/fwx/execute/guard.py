@@ -1,7 +1,7 @@
 """The guard: what a worker may not change in the git setup it shares with the run, and what a read-only seat may not leave behind.
 
 `snapshot(repo, phase_ref, default_refs)` reads, from the repository's git common dir, the config's entries (`git config --file <common>/config --list -z`, except the
-`branch.<name>.base` lines Orca writes at every worktree it makes), the resolved hooks path and the name and sha256 of each file under it and under
+`branch.<name>.*` lines: Orca's `.base`, and the tracking lines of a push), the resolved hooks path and the name and sha256 of each file under it and under
 `<common>/hooks/`, and the shas of the phase branch and of the default branches that exist. `compare(repo, snap)` lists what differs now, one line each, naming the key, file
 or ref: a config entry, a hooks path or a hook file that changed; the phase ref moved at all (fwx's own merges happen between batches, never inside one); a default ref
 that is gone or whose new sha is not a descendant of the snapshot's, since the installed checkout fast-forwards the default branch by itself several times a day and a
@@ -19,8 +19,8 @@ from fwx.execute.base import git, out
 
 
 def _ours(key):
-    """The config keys Orca writes itself: branch.<name>.base."""
-    return key.startswith("branch.") and key.endswith(".base")
+    """The branch.<name>.* keys: Orca writes `.base` at every worktree, and any worktree of the repository writes `.remote` and `.merge` with `git push -u`."""
+    return key.startswith("branch.")
 
 
 def _config(common):
