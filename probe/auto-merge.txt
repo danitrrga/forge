@@ -1,2 +1,0 @@
-Probe of phase 15 (PR guard): an auto-merge armed as the owner waits on a pending Review gate.
-Removed by the next PR.
