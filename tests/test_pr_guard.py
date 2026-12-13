@@ -657,7 +657,26 @@ def case_row():
     check("pr guard" in names, "forge doctor NAME has no pr guard row: %s" % names)
 
 
-for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row):
+def case_unreadable():
+    """r1-F1: a guarded repository GitHub will not show is not a SKIP (only a missing admin right is): `forge guard` exits 1 and the
+    row FAILs. Red before the fix: `row with one unreadable guarded repository: want FAIL naming o/gone, got PASS looked at 1
+    repository; not looked at: o/gone (cannot read it: Not Found): o/a (a)` and `forge guard exit 0, want 1`."""
+    top, e, _ = toy()
+    hub, r, projects = guarded_world(top)
+    hub.add("o/na", admin=False)
+    projects["na"] = prof(project_repo(top, "na", "https://github.com/o/na.git"))
+    res = row(top, hub, projects)
+    check(res.level == "PASS" and "o/na" in res.detail, "control: a repository without admin is the one allowed SKIP: %s %s" % (res.level, res.detail))
+    code, out = run(top, hub, projects)
+    check(code == 0 and "SKIP o/na" in out, "control: forge guard with a non-admin repository: exit %s: %s" % (code, out))
+    projects["gone"] = prof(project_repo(top, "gone", "https://github.com/o/gone.git"))
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "o/gone" in res.detail, "row with one unreadable guarded repository: want FAIL naming o/gone, got %s %s" % (res.level, res.detail))
+    code, out = run(top, hub, projects)
+    check(code == 1 and "o/gone" in out, "forge guard with an unreadable repository: exit %s, want 1: %s" % (code, out))
+
+
+for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row, case_unreadable):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where

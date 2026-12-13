@@ -134,7 +134,7 @@ class Repo:
 
 class Found:
     def __init__(self):
-        self.repos, self.looked, self.skipped, self.not_looked = [], [], [], []
+        self.repos, self.looked, self.skipped, self.unreadable, self.not_looked = [], [], [], [], []
 
 
 def _plugin_flag(folder):
@@ -151,7 +151,7 @@ def _plugin_flag(folder):
 
 def find(projects, plugins_root, gh, only=None):
     """Every guarded repository once, as a Found: `repos` (admin), `looked` (every distinct repository asked of GitHub), `skipped`
-    (looked at, not acted on, with why) and `not_looked` (a folder not on this machine, or no github.com origin)."""
+    (looked at, not acted on: the owner is not admin there), `unreadable` (GitHub would not show it: a failure, never a SKIP) and `not_looked` (a folder not on this machine, or no github.com origin)."""
     found = Found()
     candidates = []  # (name, path, project or None)
     for name, p in sorted(projects.items()):
@@ -185,7 +185,7 @@ def find(projects, plugins_root, gh, only=None):
         try:
             info = gh("GET", "repos/" + slug)
         except GhError as e:
-            found.skipped.append("%s (cannot read it: %s)" % (slug, e))
+            found.unreadable.append("%s (cannot read it: %s)" % (slug, e))
             continue
         if not (info.get("permissions") or {}).get("admin"):
             found.skipped.append("%s (the owner is not admin there)" % slug)
@@ -402,7 +402,9 @@ def run(projects, plugins_root, gh, eng, name, apply, out):
     except GhError as e:
         out("%sforge guard: %s" % (lib.NOT_ARMED, e))
         return 1
-    failed = False
+    failed = bool(found.unreadable)
+    for line in found.unreadable:
+        out("! %s" % line)
     for line in found.skipped:
         out("SKIP %s" % line)
     if found.not_looked:
