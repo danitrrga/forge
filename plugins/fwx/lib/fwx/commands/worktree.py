@@ -14,11 +14,12 @@ nothing made for the repository that failed), 2 usage or no usable configuration
 
 `seat` makes a worktree for a read-only critique worker through spawn, never in the main checkout: at the default branch's head, a child of the worktree
 that holds the phase branch (a top-level row `<milestone>-<phase>-<step>` when none does yet), prepared as a worker's (role `pre-mortem` or `post-mortem`),
-and saves the guard's snapshot of the shared git setup, with the HEAD, in its git dir (`fwx-seat-guard.json`). Prints `{path, branch, id}`. `remove` compares
+and saves the guard's snapshot of the shared git setup, with the HEAD, under `<fwx dir>/seats/` (keyed by the seat's real path, out of the seat's reach). Prints `{path, branch, id}`. `remove` compares
 that snapshot first: a change to the shared git setup exits 3 naming it, a stray file or a moved HEAD exits 1 naming it, and either keeps the worktree; a
 clean seat is removed with its branch (exit 0). Exit 1 too for a folder that is no seat or that Orca refuses to remove.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -31,7 +32,6 @@ from fwx.execute import guard, orca, spawn
 from fwx.execute.base import WaveError, git, out
 
 PROG = "fwx worktree"
-SEAT_GUARD = "fwx-seat-guard.json"  # in the seat's git dir, beside orca.MARKER
 ROLES = {"premortem": "pre-mortem", "postmortem": "post-mortem"}
 
 
@@ -43,6 +43,12 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message):
         sys.stderr.write("%s: %s (%s --help)\n" % (self.prog, message.replace("\n", " "), self.prog))
         sys.exit(2)
+
+
+def _baseline(main, path):
+    """Where the baseline of the seat at `path` is kept: under the main checkout's fwx folder, which a seat has no reason to look in, never in the seat's
+    own git dir (inside the shared `.git/worktrees/`, which the watched seat can rewrite). Keyed by the seat's real path."""
+    return os.path.join(config.fwx_dir(main), "seats", "%s-%s.json" % (os.path.basename(path), hashlib.sha1(path.encode("utf-8")).hexdigest()[:12]))
 
 
 def _phase(path):
@@ -130,8 +136,9 @@ def cmd_seat(a):
     try:
         orca.prepare_worker(main, rec["path"], ROLES[a.step], "seat", a.step)
         snap = guard.snapshot(main, "refs/heads/" + branch, ["refs/heads/" + n for n in names])
-        gitdir = out(rec["path"], "rev-parse", "--absolute-git-dir")
-        with open(os.path.join(gitdir, SEAT_GUARD), "w", encoding="utf-8", newline="\n") as f:
+        keep = _baseline(main, os.path.realpath(rec["path"]))
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        with open(keep, "w", encoding="utf-8", newline="\n") as f:
             json.dump({"head": out(rec["path"], "rev-parse", "HEAD"), "snapshot": snap}, f)
     except (WaveError, OSError) as e:
         try:
@@ -145,13 +152,16 @@ def cmd_seat(a):
 
 def cmd_remove(a):
     path = os.path.realpath(a.path)
-    gitdir = out(path, "rev-parse", "--absolute-git-dir") if os.path.isdir(path) else ""
+    main = config.main_checkout()  # never taken from the baseline file: a relative core.hooksPath resolves against each worktree's own root, and the repository acted on is this one
+    keep = _baseline(main, path)
     try:
-        with open(os.path.join(gitdir, SEAT_GUARD), encoding="utf-8") as f:
+        with open(keep, encoding="utf-8") as f:
             saved = json.load(f)
-    except (OSError, ValueError):
-        raise WaveError("%s is not a seat made by `fwx worktree seat` (no %s in its git dir)" % (a.path, SEAT_GUARD))
-    main = os.path.dirname(saved["snapshot"]["common"])  # the repository the snapshot was taken in: a relative core.hooksPath resolves against each worktree's own root
+        saved["head"], saved["snapshot"]["phase"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise WaveError("%s is not a seat made by `fwx worktree seat` (no baseline for it under %s)" % (a.path, os.path.dirname(keep)))
+    if not os.path.isdir(path):
+        raise WaveError("the seat %s is not a folder any more" % path)
     changes = guard.compare(main, saved["snapshot"])
     if changes:
         raise Changed("the shared git setup changed while the seat %s lived: %s; the worktree is kept" % (path, "; ".join(changes)))
@@ -160,6 +170,7 @@ def cmd_remove(a):
         raise WaveError("the seat %s is read-only and left %s; the worktree is kept" % (path, ", ".join(left)))
     branch = out(path, "symbolic-ref", "--short", "-q", "HEAD") or None
     notes = spawn.remove({"path": path, "branch": branch, "id": _id_of(path)}, main)
+    os.remove(keep)
     print(json.dumps({"removed": path, "notes": notes}))
     return 0
 
