@@ -697,6 +697,16 @@ def case_row():
     hub2, r2, projects2 = guarded_world(top2, production=False)
     res = row(top2, hub2, projects2)
     check(res.level == "PASS", "a repository with no production branch FAILed for owner_merges: %s %s" % (res.level, res.detail))
+    # stage 1 only (the caller is on the default branch, Review gate is not required because no gate status was ever seen): a FAIL naming
+    # the fix, since fwx tags arm skips there. Red before the fix: PASS looked at 1 repository (plan's note was dropped).
+    top3, _, _ = toy()
+    hub3, r3, projects3 = guarded_world(top3)
+    r3["statuses"].clear()
+    for x in r3["rulesets"].values():
+        x["rules"] = [rule for rule in x["rules"] if rule["type"] != "required_status_checks"]
+    res = row(top3, hub3, projects3)
+    check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Review gate" in res.detail and "has not posted" in res.detail,
+          "a repository stuck at stage 1: want FAIL naming Review gate and forge guard a --apply, got %s %s" % (res.level, res.detail))
     # a checkout not on this machine is named, not counted
     gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
     res = row(top, hub, gone)
