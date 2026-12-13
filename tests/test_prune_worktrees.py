@@ -835,6 +835,13 @@ rc, out, err = run(w, "--apply")
 want("rows apply, one delete refused: exit code", rc, 1)
 check("rows apply, one delete refused: its line says failed and why", len(row_lines(out, "clone-a")) == 1 and ": failed: " in row_lines(out, "clone-a")[0]
       and "no such setup" not in row_lines(out, "clone-a")[0] and "Re-run with --force" in row_lines(out, "clone-a")[0], "got %r" % row_lines(out, "clone-a"))
+# Seen failing first (the failed row was left out of the summary, so removed + kept != looked at):
+#   FAIL rows apply, one delete refused: the summary counts removed, failed and kept -- (tail of the output; its line read 'looked at 12 hidden row(s): 2 removed, 9 kept')
+check("rows apply, one delete refused: the summary counts removed, failed and kept",
+      "looked at %d hidden row(s): %d removed, 1 failed, %d kept" % (len(w["rows"]), len(ROW_REMOVED) - 1, len(w["rows"]) - len(ROW_REMOVED)) in out, out[-700:])
+w2 = rows_world()
+rc, out2, err = run(w2, "--apply")
+check("rows apply, none refused: the summary says 0 failed", "looked at %d hidden row(s): %d removed, 0 failed, %d kept" % (len(w2["rows"]), len(ROW_REMOVED), len(w2["rows"]) - len(ROW_REMOVED)) in out2, out2[-700:])
 want("rows apply, one delete refused: the others still go", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
 
 # a row whose repo Orca still lists a worktree of is kept: setup-delete --force would take that worktree's record with it
