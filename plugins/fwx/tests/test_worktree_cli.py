@@ -188,6 +188,12 @@ for label, with_orca in (("orca", True), ("no orca", False)):
     s.eq("branch only on origin (%s): exit code" % label, r.returncode, 0)
     got = lines(r.stdout)
     s.eq("branch only on origin (%s): the worktree is at origin's commit" % label, got and helpers.git(got[0]["path"], "rev-parse", "HEAD").strip(), want)
+    if with_orca:
+        # Red before the fix: FAIL: branch only on origin (orca): an Orca worktree, with an id: got [(False, False)], want [(True, True)]; FAIL: existing branch (orca): orca created both: got 0, want 2
+        orca_made = [(os.path.realpath(x["path"]).startswith(os.path.realpath(os.path.join(d, "workspaces")) + os.sep), x["id"] is not None) for x in lines(r.stdout)]
+        s.eq("branch only on origin (orca): an Orca worktree, with an id", orca_made, [(True, True)])
+        s.eq("existing branch (orca): orca created both", len(calls(d, "worktree", "create")), 2)
+        s.ok("existing branch (orca): --branch B asked, B not renamed", [flag(c, "--branch") for c in calls(d, "worktree", "create")] == ["job/1", "job/2"])
 
 # ---- usage ---------------------------------------------------------------------------------------------------------------------
 r = helpers.fwx(ws, "worktree", "phase", env=env)

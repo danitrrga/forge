@@ -270,14 +270,16 @@ def _dispatch(argv):
             say(rc=1, error={"code": "internal", "message": behave["worktree_create_fail"]})
         name, want, base = flag(argv, "--name"), flag(argv, "--branch") or "orca/" + flag(argv, "--name"), flag(argv, "--base-branch") or "HEAD"
         root, k = os.path.join(DIR, "workspaces", os.path.basename(repo)), 1
+        taken = lambda b: git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + b).returncode == 0
+        existing = bool(flag(argv, "--branch")) and taken(want)  # an existing `--branch` is checked out as it is, never renamed (orca-probe.md step 4)
         while True:  # a taken name comes back with `-2` (Orca 1.4.291): the folder and the branch both
             suffix = "" if k == 1 else "-%d" % k
-            path, branch = os.path.join(root, name + suffix), want + suffix
-            if not os.path.exists(path) and git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).returncode:
+            path, branch = os.path.join(root, name + suffix), want if existing else want + suffix
+            if not os.path.exists(path) and (existing or not taken(branch)):
                 break
             k += 1
         os.makedirs(root, exist_ok=True)
-        made = git(repo, "worktree", "add", "-q", "-b", branch, path, base)
+        made = git(repo, "worktree", "add", "-q", path, branch) if existing else git(repo, "worktree", "add", "-q", "-b", branch, path, base)
         if made.returncode:
             done_log(refused="worktree_add")
             say(rc=1, error={"code": "internal", "message": made.stderr.strip()})
