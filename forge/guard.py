@@ -185,6 +185,8 @@ def find(projects, plugins_root, gh, only=None):
         try:
             info = gh("GET", "repos/" + slug)
         except GhError as e:
+            if e.status in (0, 401):  # no gh, no login or no network: nothing GitHub says about this repository
+                raise
             found.unreadable.append("%s (cannot read it: %s)" % (slug, e))
             continue
         if not (info.get("permissions") or {}).get("admin"):
