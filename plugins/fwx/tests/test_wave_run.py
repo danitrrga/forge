@@ -385,7 +385,7 @@ def case_nested(root, S):
          (os.path.realpath(os.path.join(lsc.nested["a"], ".git")), True))
     away = lsc.worktree("b")
     rr = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "wave", "remove", "--run", ml.group(1)], cwd=away,
-                        env=helpers.clean_env(CLAUDE_CONFIG_DIR=lsc.conf), capture_output=True, text=True)
+                        env=left.env(), capture_output=True, text=True)  # the fake orca on PATH: the worktree is Orca's, so Orca removes it
     S.eq("nested: `wave remove` from a worktree of repo b removes repo a's leftover worktree: exit", (rr.returncode, rr.stderr.strip()[-200:]), (0, ""))
     S.ok("nested: the leftover worktree is gone", not os.path.exists(reviewer), "still there")
 
@@ -397,8 +397,8 @@ def case_nested_resume(root, S):
     w = world(nested={"a": ["true"], "b": ["true"]}, tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
     sc = w.scene
     a, b = sc.nested["a"], sc.nested["b"]
-    p = start_run(w, root, FWX_RUN_LIMIT_S="60")
-    end = time.time() + 20
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
+    end = time.time() + 20 * T
     while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
         time.sleep(0.1)
     kill_group(p)  # the whole group: a fake orca call in flight would save a stale state.json after the kill
@@ -701,9 +701,9 @@ def case_list_order(root, S):
 
 def case_resume(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
-    p = subprocess.Popen(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = subprocess.Popen(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S=str(60 * T)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     w.procs.append(p)
-    end = time.time() + 20
+    end = time.time() + 20 * T
     while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
         time.sleep(0.1)
     S.eq("resume: the first run started T1", units(w), ["T1"])
