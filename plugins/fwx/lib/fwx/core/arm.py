@@ -57,12 +57,12 @@ def _catalogue(repo, default):
     try:
         got = gh.api(path, cwd=repo)
     except gh.GhError as e:
-        if "404" in str(e):
+        if "HTTP 404" in str(e):
             return tags.default()[0]
         raise
     try:
         return tags.validate(json.loads(base64.b64decode((got or {})["content"])), "%s:%s" % (default, tags.FILE))
-    except (KeyError, TypeError, ValueError, binascii.Error) as e:
+    except (KeyError, TypeError, ValueError, binascii.Error, tags.TagsError) as e:
         raise gh.GhError("%s at %s is not a catalogue (%s)" % (tags.FILE, default, e))
 
 
