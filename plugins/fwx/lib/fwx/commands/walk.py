@@ -278,7 +278,7 @@ def _make_worktree(run, run_dir, repo, part, rnd):
 def _drop_worktree(rec, repo):
     """What `down.json` says of the walk's worktree: removed (and a note of a branch that stayed), or kept and why."""
     if not rec.get("path"):
-        return "kept: run.json records no path, so Orca may hold a worktree of this walk (fwx worktree list)"
+        return "kept: run.json records no path, so Orca may hold a worktree of this walk (`orca worktree list` shows it)"
     try:
         notes = spawn.remove(rec, repo)
     except WaveError as e:
