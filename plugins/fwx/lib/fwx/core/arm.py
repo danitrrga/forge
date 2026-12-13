@@ -57,7 +57,7 @@ def _catalogue(repo, default):
     try:
         got = gh.api(path, cwd=repo)
     except gh.GhError as e:
-        if "404" in str(e):
+        if "HTTP 404" in str(e):
             return tags.default()[0]
         raise
     try:

@@ -66,6 +66,8 @@ if route == "graphql":
         if sc.get("enable") == "broken":
             fail("HTTP 502: Bad Gateway")
     out({"data": {}})
+if sc.get("contents_err") and route.endswith("/contents/.github/tags.json"):
+    fail(sc["contents_err"])
 table = {"repos/{owner}/{repo}/pulls/7": sc["pull"], "repos/{owner}/{repo}": sc["repo"],
          "repos/{owner}/{repo}/pulls/7/files": sc["files"],
          "repos/{owner}/{repo}/rules/branches/%s" % sc["repo"]["default_branch"]: sc["rules"],
@@ -193,6 +195,12 @@ case("a Review gate saying owner merges", plain, scenario(statuses=[{"context": 
                                                                      "description": "low [area:docs]: pending owner merges"}]), 1,
      "not armed: Review gate says owner merges", [])
 
+# the contents read: only a real HTTP 404 means "no catalogue, use fwx's own"; any other failure refuses, even when its text holds 404
+# Red before: FAIL a contents read failing with 404 inside another message: exit: got 0, want 2 (armed from fwx's default catalogue)
+case("a contents read failing with a 502 that mentions 404", high, scenario(files=[{"filename": "core/x.py"}], contents_err="HTTP 502: Bad Gateway, request 404abc"),
+     2, "502", [])
+case("control: a real HTTP 404 on the contents read falls back to fwx's own catalogue", plain, scenario(contents=""), 0, "armed",
+     ["graphql enablePullRequestAutoMerge"])
 # rule 4: a Review gate naming another severity is not trusted
 case("a Review gate naming another severity", plain, scenario(statuses=status("high", "success")), 1, "not armed: Review gate says high", [])
 case("a Review gate that is an error", plain, scenario(statuses=[{"context": "Review gate", "state": "error",
