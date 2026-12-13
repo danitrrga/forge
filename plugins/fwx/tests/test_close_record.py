@@ -59,12 +59,18 @@ def lookers(w):
 
 
 def fake_gh(d):
-    """A `gh` on PATH that logs each call's arguments and body to calls.log in `d` and answers [] to a GET and {} to anything else."""
+    """A `gh` on PATH that logs each call's arguments and body to calls.log in `d`. It answers a GET of PR 7 with a closed PR (so
+    `tags arm` says SKIP), any other GET with [] and anything else with {}; with FAKE_GH_FAIL_PULL set, the GET of PR 7 alone fails."""
     code = ("import json, os, sys\n"
             "a = sys.argv[1:]\n"
             "body = sys.stdin.read() if '--input' in a else ''\n"
             "open(os.path.join(%r, 'calls.log'), 'a').write(json.dumps({'argv': a, 'body': body}) + '\\n')\n"
-            "print('[]' if a[a.index('--method') + 1] == 'GET' else '{}')\n" % d)
+            "method = a[a.index('--method') + 1]\n"
+            "pull = a[a.index('--method') + 2].split('?')[0].endswith('/pulls/7')\n"
+            "if pull and os.environ.get('FAKE_GH_FAIL_PULL'):\n"
+            "    sys.stderr.write('HTTP 500')\n    sys.exit(1)\n"
+            "print(json.dumps({'state': 'closed', 'draft': False, 'base': {'ref': 'master'}, 'head': {'sha': 'a' * 40}, 'labels': []}) if method == 'GET' and pull else\n"
+            "      '[]' if method == 'GET' else '{}')\n" % d)
     helpers.stub(os.path.join(d, "bin"), "gh", code)
     return os.path.join(d, "bin"), os.path.join(d, "calls.log")
 
@@ -264,6 +270,7 @@ def case_post_fails(wr):
         r = close(w, "--pr", "7", PATH=os.path.join(d, "bin") + os.pathsep + w.env()["PATH"])
         s.eq("a failing gh: exit", r.returncode, 1)
         s.ok("a failing gh: the lines say which step failed", "post: " in r.stdout and "labels: " in r.stdout and "HTTP 500" in r.stdout, r.stdout[-400:])
+        s.ok("a failing gh: the arm says it failed too", any(x.startswith("merge: ") and "HTTP 500" in x for x in r.stdout.splitlines()), r.stdout[-400:])
     finally:
         wr._cleanup_world(w)
 
@@ -297,6 +304,17 @@ def case_github(wr):
         s.ok("github: the record is posted as a PR comment with the marker", len(comment) == 1 and "fwx:review-record" in json.loads(comment[0]["body"])["body"], str(posts)[:300])
         s.ok("github: the PR gets its labels", any("issues/7/labels" in " ".join(c["argv"]) for c in posts), str(posts)[:300])
         s.ok("github: the post and the labels are reported", "post: record valid; comment created on #7" in r.stdout and any(x.startswith("labels: github: #7 added") for x in r.stdout.splitlines()), r.stdout)
+        # the close labels, then posts the record, then arms: the order the gate and the arm need (the label raises the severity the
+        # arm reads; the arm reads the record's status). Red on close() before: FAIL close --pr 7: fwx calls ['record', 'label'], want ['label', 'record', 'arm']
+        def first(match):
+            return next((i for i, c in enumerate(calls) if match(c["argv"])), None)
+        seen = [(n, i) for n, i in (("label", first(lambda a: "POST" in a and any(x.endswith("issues/7/labels") for x in a))),
+                                    ("record", first(lambda a: "POST" in a and any(x.endswith("issues/7/comments") for x in a))),
+                                    ("arm", first(lambda a: "GET" in a and any(x.split("?")[0].endswith("/pulls/7") for x in a)))) if i is not None]
+        s.eq("close --pr 7: fwx calls", [n for n, _ in sorted(seen, key=lambda x: x[1])], ["label", "record", "arm"])
+        s.ok("github: the arm's answer is a merge: line, and a SKIP leaves the exit code 0", any(x.startswith("merge: ") and "SKIP" in x for x in r.stdout.splitlines()), r.stdout)
+        r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"], FAKE_GH_FAIL_PULL="1")
+        s.eq("github: control, a gh failure of the arm alone makes the close exit 1", (r.returncode, any(x.startswith("merge: ") and "HTTP 500" in x for x in r.stdout.splitlines())), (1, True))
     finally:
         wr._cleanup_world(w)
 

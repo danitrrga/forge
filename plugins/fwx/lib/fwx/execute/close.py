@@ -271,12 +271,15 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         emit("labels: SKIP (no --pr)")
         return 0
     common = ["--base", base, "--phase", phase]
-    code = 0
+    rc, text = _fwx(top, "tags", "label", "--pr", str(pr), *common, *(["--issue", issue] if issue else []))
+    for x in text.splitlines():
+        emit("labels: " + x)
+    code = 1 if rc else 0
     if rec is not None:
         rc, text = _fwx(top, "tags", "record", "--post", "--pr", str(pr), *common, os.path.join(phase, RECORD_FILE))
         emit("post: " + (text.splitlines() or [""])[-1])
         code = code or (1 if rc else 0)  # any failure, `NOT RUN, NOT ARMED` (exit 2) included: a close that did not post is not done
-    rc, text = _fwx(top, "tags", "label", "--pr", str(pr), *common, *(["--issue", issue] if issue else []))
+    rc, text = _fwx(top, "tags", "arm", "--pr", str(pr), "--base", base)
     for x in text.splitlines():
-        emit("labels: " + x)
-    return code or (1 if rc else 0)
+        emit("merge: " + x)
+    return code or (1 if rc not in (0, 1, 77) else 0)  # 1 (SKIP, owner merges, an untrusted gate) and 77 (NOT RUN) are not a failure; 2 (gh failed) is

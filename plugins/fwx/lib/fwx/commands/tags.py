@@ -7,6 +7,7 @@
     fwx tags audit  [--base REF]
     fwx tags sync   [--base REF] [--apply]
     fwx tags label  --pr N [--issue KEY] [--base REF] [--phase DIR]
+    fwx tags arm    --pr N [--base REF]
 
 The catalogue is the one `REF` holds (core.tags.load), `REF` being `--base` or the project's `default_branch`. `check` prints the
 parcel of REF...HEAD as `<severity> [<tags>]: <why>`, with the `tags` and `ui` of the phase's tasks (its plan.md and its
@@ -27,7 +28,12 @@ its login; Linear is NOT RUN, NOT ARMED without LINEAR_API_KEY or project.linear
 last line says how many labels it looked at. `label` computes the parcel of REF...HEAD (as `check`, without labels) and puts its
 tags and its `sev:` label on PR N and, with `--issue`, on that Linear issue, through Client.label: a severity is only raised, the
 lower `sev:` label removed in its place, an equal or higher one (a person's `sev:critical`) left alone, and no other label is
-removed. Linear is SKIP without `--issue`; otherwise GitHub and Linear say SKIP and NOT RUN as in `sync`.
+removed. Linear is SKIP without `--issue`; otherwise GitHub and Linear say SKIP and NOT RUN as in `sync`. A PR with auto-merge armed
+(see `arm`) whose severity `label` raises to the catalogue's `owner_merges` or above is disarmed first, before the labels are posted.
+`arm` turns GitHub's auto-merge on for PR N as the owner when the review gate would let it merge (core.arm says the four rules):
+exit 0 armed or merged, 1 not armed (SKIP, owner merges, an untrusted `Review gate`), 77 gh missing or without a login (NOT RUN, NOT ARMED).
+
+Without `--base`, the ref is the project's `default_branch`, else `origin/HEAD`: a repository with no fwx config works.
 
 Exit 0 done (a valid record), 1 the catalogue, the parcel or the record is wrong, or Linear refused, 2 a bad option, git cannot
 say, or gh failed.
@@ -41,14 +47,15 @@ import sys
 import urllib.parse
 
 from fwx import config, linear, plan
-from fwx.core import gh, reach, record, tags, trusted
+from fwx.core import arm, gh, reach, record, tags, trusted
 
 USAGE = ("usage: fwx tags list [--base REF] [--json]\n"
          "       fwx tags check [--base REF] [--phase DIR] [--labels a,b] [--json]\n"
          "       fwx tags record (--check FILE | --post --pr N FILE) [--head SHA] [--base REF] [--phase DIR] [--labels a,b]\n"
          "       fwx tags audit [--base REF]\n"
          "       fwx tags sync [--base REF] [--apply]\n"
-         "       fwx tags label --pr N [--issue KEY] [--base REF] [--phase DIR]\n")
+         "       fwx tags label --pr N [--issue KEY] [--base REF] [--phase DIR]\n"
+         "       fwx tags arm --pr N [--base REF]\n")
 VALUED = ("--base", "--phase", "--labels", "--check", "--pr", "--head", "--issue")
 
 
@@ -99,10 +106,16 @@ def _post(pr, body, repo):
 
 
 def _base(opts, cfg):
-    base = opts.get("--base") or cfg["project"].get("default_branch")
+    base = opts.get("--base") or cfg["project"].get("default_branch") or _origin_head()
     if not base:
-        raise Usage("no --base given and no project.default_branch configured: say which ref holds the catalogue")
+        raise Usage("no --base given, no project.default_branch configured and no origin/HEAD: say which ref holds the catalogue")
     return base
+
+
+def _origin_head():
+    """`origin/HEAD` when this repository has one (a clone does), else None: the default branch of a repository with no fwx config."""
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/HEAD^{commit}"], capture_output=True, text=True)
+    return None if r.returncode else "origin/HEAD"
 
 
 def _phase_inputs(dir_):
@@ -325,11 +338,12 @@ def _sync(opts):
     return 0
 
 
-def _github_label(repo, pr, want):
+def _github_label(repo, pr, want, owner):
     """Put the labels `want` (tags and one severity) on PR `pr`, names compared ignoring case as GitHub does. The PR ends with one
     severity, the highest of its own and the computed one: an equal or higher `sev:` label of the PR keeps the computed one off,
     and every other `sev:` label of the PR is removed after the POST, so a failed POST never leaves the PR without a severity.
-    Nothing else is removed."""
+    Nothing else is removed. A PR with auto-merge armed whose severity ends at `owner` or above is disarmed before the POST: the owner
+    merges it now, and the gate may not have run again by the time GitHub would."""
     if not gh.is_github(repo):
         print("github: SKIP (origin is not GitHub)")
         return
@@ -345,6 +359,11 @@ def _github_label(repo, pr, want):
     keep = top if top and linear.severity(top) >= linear.severity(sev) else sev
     if keep != sev:
         print("github: #%d keeps %s (the parcel is %s)" % (pr, keep, sev))
+    if linear.severity(keep) >= tags.rank(owner):
+        meta = gh.api("repos/{owner}/{repo}/pulls/%d" % pr, cwd=repo) or {}
+        if meta.get("auto_merge"):
+            arm.disarm(repo, meta["node_id"])
+            print("github: #%d disarmed (%s is at or above owner_merges %s)" % (pr, keep, owner))
     lower = {n.lower() for n in have}
     add = [n for n in want if n.lower() not in lower and (n != sev or keep == sev)]
     remove = [n for n in on if n != keep]
@@ -362,15 +381,15 @@ def _label(opts):
     p = _parcel(dict(opts, **{"--labels": ""}), cfg, repo, "HEAD")
     want = p["tags"] + [linear.SEV + p["severity"]]
     print("parcel: %s" % tags.line(p))
+    catalogue, _ = tags.load(repo, p["base"])
     try:
-        _github_label(repo, int(opts["--pr"]), want)
+        _github_label(repo, int(opts["--pr"]), want, tags.owner_merges(catalogue))
     except gh.GhError as e:
         sys.stderr.write("fwx tags label: %s\n" % e)
         return 2
     if not opts.get("--issue"):
         print("linear: SKIP (no --issue)")
         return 0
-    catalogue, _ = tags.load(repo, p["base"])
     client = _linear(cfg, catalogue)
     if client is None:
         return 0
@@ -382,6 +401,22 @@ def _label(opts):
     print("linear: %s added %s, removed %s%s" % (opts["--issue"], ", ".join(r["added"]) or "none", ", ".join(r["removed"]) or "none",
                                                  "; keeps %s" % r["kept"][0] if r.get("kept") else ""))
     return 0
+
+
+def _arm(opts):
+    if not re.fullmatch(r"[1-9][0-9]*", opts.get("--pr", ""), re.ASCII):
+        raise Usage("arm needs --pr N, a positive number")
+    cfg, repo = _cfg(), _here()
+    catalogue, _ = tags.load(repo, _base(opts, cfg))
+    try:
+        return arm.run(int(opts["--pr"]), repo, catalogue, cfg["project"]["checks"], cfg["project"]["worktree_setup"],
+                       lambda line: print(line))
+    except gh.GhNotArmed as e:
+        print("arm: NOT RUN, NOT ARMED (%s)" % e)
+        return 77
+    except gh.GhError as e:
+        sys.stderr.write("fwx tags arm: %s\n" % e)
+        return 2
 
 
 def main(argv):
@@ -400,6 +435,8 @@ def main(argv):
             return _sync(opts)
         if verb == "label" and not rest:
             return _label(opts)
+        if verb == "arm" and not rest:
+            return _arm(opts)
         raise Usage("unknown verb or argument")
     except Usage as e:
         sys.stderr.write("fwx tags: %s\n%s" % (e, USAGE))
