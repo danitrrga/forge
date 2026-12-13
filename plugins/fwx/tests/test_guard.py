@@ -71,16 +71,21 @@ def case_quiet(root):
             S.ok("%s: run ended %r, want done" % (label, m.group(0)[:200]), m.group(2) == "done")
 
 
-def config_changes(before, *sets):
-    """What guard.compare names after `sets` ((key, value) pairs of `git config`) on a toy repo that has origin, a phase branch and master and, set before the snapshot, `before`."""
+def config_changes(before, *sets, branches=(), drop=()):
+    """What guard.compare names after `sets` ((key, value) pairs of `git config`, a None value unsets) and the deletion of the branches `drop` on a toy repo that has
+    origin, a phase branch, master and the branches `branches` and, set before the snapshot, `before`."""
     repo = helpers.toy_repo()
     helpers.git(repo, "branch", "phase")
+    for name in branches:
+        helpers.git(repo, "branch", name)
     helpers.git(repo, "config", "remote.origin.url", "https://example.test/a.git")
     for key, value in before or ():
         helpers.git(repo, "config", key, value)
     snap = guard.snapshot(repo, "refs/heads/phase", ["refs/heads/master"])
     for key, value in sets:
-        helpers.git(repo, "config", key, value)
+        helpers.git(repo, "config", *(("--unset", key) if value is None else (key, value)))
+    for name in drop:
+        helpers.git(repo, "branch", "-D", name)
     return guard.compare(repo, snap)
 
 
@@ -99,6 +104,16 @@ def case_config(root):
             ("existing branch.<name>.remote edited", [("branch.x.remote", "origin")], [("branch.x.remote", "https://example.test/evil.git")], ["git config branch.x.remote changed"]),
             ("existing branch.<name>.merge edited", [("branch.x.merge", "refs/heads/x")], [("branch.x.merge", "refs/heads/evil")], ["git config branch.x.merge changed"])):
         S.eq("config %s" % label, config_changes(before, *sets), want)
+    pushed = [("branch.x.remote", "origin"), ("branch.x.merge", "refs/heads/x")]
+    # Red before the fix: FAIL config a pushed branch deleted: got ['git config branch.x.merge changed', 'git config branch.x.remote changed'], want []
+    S.eq("config a pushed branch deleted", config_changes(pushed, branches=["x"], drop=["x"]), [])
+    S.eq("config an existing branch's .remote edited while it exists", config_changes(pushed, ("branch.x.remote", "https://example.test/evil.git"), branches=["x"]),
+         ["git config branch.x.remote changed"])
+    S.eq("config an existing branch's .merge removed while it exists", config_changes(pushed, ("branch.x.merge", None), branches=["x"]), ["git config branch.x.merge changed"])
+    S.eq("config the phase branch's .merge removed", config_changes([("branch.phase.merge", "refs/heads/phase")], ("branch.phase.merge", None)),
+         ["git config branch.phase.merge changed"])
+    S.eq("config the default branch's .merge removed", config_changes([("branch.master.merge", "refs/heads/master")], ("branch.master.merge", None)),
+         ["git config branch.master.merge changed"])
 
 
 def case_stray(root):
