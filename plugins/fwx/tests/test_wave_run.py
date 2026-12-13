@@ -381,7 +381,7 @@ def case_nested(root, S):
         return
     lsc = left.scene
     common = os.path.realpath(helpers.git(reviewer, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
-    S.eq("nested: the worker's worktree is a worktree of a, under the workspace's .claude/worktrees", (common, os.path.realpath(reviewer).startswith(os.path.join(lsc.repo, ".claude", "worktrees") + os.sep)),
+    S.eq("nested: the worker's worktree is a worktree of a, in the folder Orca chose (its workspaces folder for a)", (common, os.path.realpath(reviewer).startswith(os.path.join(os.path.realpath(left.dir), "workspaces", os.path.basename(lsc.nested["a"])) + os.sep)),
          (os.path.realpath(os.path.join(lsc.nested["a"], ".git")), True))
     away = lsc.worktree("b")
     rr = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "wave", "remove", "--run", ml.group(1)], cwd=away,
@@ -861,7 +861,7 @@ def case_resume_cut_start(root, S):
     S.eq("cut start: T1's worktree is made and recorded, no worker is", (sorted(x["unit"] for x in st.get("worktrees", [])), sorted(st.get("workers", {}))), (["T1"], []))
     r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
     m = line_of(r)
-    S.ok("cut start: the resume fails closed on T1's worktree", bool(m) and m.group(2) == "failed" and "already exists" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.ok("cut start: the resume fails closed on T1's worktree", bool(m) and m.group(2) == "failed" and "no worker is" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     S.eq("cut start: no worker started", units(w), [])
 
 

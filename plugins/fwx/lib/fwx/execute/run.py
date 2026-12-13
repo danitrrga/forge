@@ -11,8 +11,7 @@ The review is `wave review`, the reviewers (and the security reviewer where `wav
 so, a fixer for what is to be fixed, `wave merge --final --findings`, and the next pass, until `wave findings` says `done`.
 
 Every agent is an Orca worker (execute/orca.py: the one module that talks to Orca) of one Orca run per part, never more at once than the cap.
-Each gets a worktree of the part's repository (the workspace's own, or the nested repository its plan names) made here under `<main checkout>/.claude/worktrees/` at the sha its brief names (a branch for an executor, detached for a
-reviewer and the verifier), prepared (the settings copy with the 5-minute cache switch, the marker), and a spec file: the body of its agent file
+Each gets a worktree of the part's repository (the workspace's own, or the nested repository its plan names) made through execute/spawn.py (an Orca child row of the phase worktree, `fwx-wt/<run>-<unit>[-a<k>]`; a git worktree under `<main checkout>/.claude/worktrees/` with no Orca) at the sha its brief names, prepared (the settings copy with the 5-minute cache switch, the marker), and a spec file: the body of its agent file
 (a worker has no agent type), its brief and the line asking it to send `worker_done`. What an executor reads besides is named in its brief
 (execute/brief.py): there is no shared base context.
 
@@ -65,7 +64,7 @@ import time
 
 from fwx import config, state as audit, sysutil
 from fwx.core import stages, tags
-from fwx.execute import cleanup, orca, report
+from fwx.execute import cleanup, orca, report, spawn
 from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
 
@@ -149,13 +148,13 @@ def load_state(top, run):
     return data if isinstance(data, dict) else None
 
 
-def copy_report(run, folder, worktree, unit, overwrite=True):
-    """Copy the report.json of the worker in `worktree` into the run's `folder`, `reports/<unit>[-<attempt>]/report.json` (named as the worktree is): `(path, None)`
+def copy_report(run, folder, worktree, unit, overwrite=True, attempt=1):
+    """Copy the report.json of the worker in `worktree` into the run's `folder`, `reports/<unit>[-<attempt>]/report.json` (the attempt only from the second; never named from the worktree's folder, which Orca chooses): `(path, None)`
     when copied, `(None, None)` when there is none to copy (or, with `overwrite` False, a copy is already there), `(None, why)` when it was not copied. Only a report
     the run would read is copied: its real path inside the worktree with no link or junction on the way (report.read_report_json), JSON, at most REPORT_MAX
     bytes. Never raises. One rule for `Run.keep_report` (a worker released) and `fwx wave cleanup` (a run that never got to release them)."""
     src = os.path.join(worktree, AGENT_DIR, run, unit, "report.json")
-    name = os.path.basename(worktree)[len(run) + 1:] or unit
+    name = unit if attempt == 1 else "%s-%d" % (unit, attempt)
     dest = os.path.join(folder, "reports", name, "report.json")
     try:
         if not os.path.isfile(src) or (not overwrite and os.path.exists(dest)):
@@ -179,13 +178,15 @@ def copy_report(run, folder, worktree, unit, overwrite=True):
 def keep_reports(top, run, paths):
     """Before `fwx wave cleanup` removes worktrees: copy the report.json of each worker worktree in `paths` that the run's state names, never over a copy
     already in the run's folder (DTC-190: a coordinator killed outright released nobody). The list of what was not copied, with why."""
-    units = {os.path.realpath(w["path"]): w["unit"] for w in (load_state(top, run) or {}).get("worktrees") or []
-             if isinstance(w, dict) and w.get("path") and w.get("unit")}
+    st = load_state(top, run) or {}
+    units = {os.path.realpath(w["path"]): (w["unit"], 1) for w in st.get("worktrees") or [] if isinstance(w, dict) and w.get("path") and w.get("unit")}
+    units.update({os.path.realpath(w["worktree"]): (w["unit"], w.get("attempt") or 1) for w in (st.get("workers") or {}).values()
+                  if isinstance(w, dict) and w.get("worktree") and w.get("unit")})
     errors = []
     for path in paths:
-        unit = units.get(os.path.realpath(path))
-        if unit:
-            errors.extend(e for e in [copy_report(run, os.path.join(runs_folder(top), run), path, unit, overwrite=False)[1]] if e)
+        got = units.get(os.path.realpath(path))
+        if got:
+            errors.extend(e for e in [copy_report(run, os.path.join(runs_folder(top), run), path, got[0], overwrite=False, attempt=got[1])[1]] if e)
     return errors
 
 
@@ -543,18 +544,22 @@ class Run:
         if rec:
             return rec
         self._check_sender()
-        name = job.unit if k == 1 else "%s-%d" % (job.unit, k)
-        worktree = os.path.join(self.main, ".claude", "worktrees", "%s-%s" % (self.run, name))
-        branch = "worktree-%s-%s" % (self.run, name) if job.branch else None
+        have = {w["worktree"] for w in self.st["workers"].values()}
+        orphan = [w for w in self.st["worktrees"] if w.get("unit") == job.unit and w.get("path") not in have and w.get("role") == job.role]
+        if orphan:
+            raise WaveError("the worktree %s of %s is recorded and no worker is: an earlier start was cut, and Orca may have started that worker already; "
+                            "no second worktree is made (remove it with `fwx wave remove`, then start the part again)" % (orphan[0].get("path") or "(not answered yet)", job.unit))
+        suffix = "" if k == 1 else "-a%d" % k
+        agent, model = self.seat(job)
         spec = self.spec(job, k)
-        orca.make_worktree(self.repo, worktree, job.head, branch)
-        self.st["worktrees"].append({"path": os.path.realpath(worktree), "branch": branch, "role": job.role, "unit": job.unit})
-        self.save()
+        wt = spawn.create(self.st, self.save, main=self.main, repo=self.repo, run=self.run, name="%s-%s%s" % (os.path.basename(self.part).split("-")[0], job.unit, suffix),
+                          sha=job.head, branch="fwx-wt/%s-%s%s" % (self.run, job.unit, suffix), role=job.role, unit=job.unit,
+                          comment="%s, %s, %s" % (job.role, agent, model), parent=self.phase_parent())
+        worktree = wt["path"]
         orca.prepare_worker(self.main, worktree, job.role, self.run, job.unit)
         rec = {"unit": job.unit, "role": job.role, "worktree": os.path.realpath(worktree), "dispatch": None, "state": None, "released": False,
-               "line": None, "started": time.time(), "idle_since": None, "agent": None, "model": None}
+               "line": None, "started": time.time(), "idle_since": None, "agent": None, "model": None, "attempt": k}
         title = "%s %s (%s%s)" % (os.path.basename(self.part), job.unit, job.role, ", #%d" % k if k > 1 else "")
-        agent, model = self.seat(job)
         try:
             rec["dispatch"] = orca.start(self.orca_run, spec, model, worktree, self.st["terminal"], title=title, agent=agent)
         except orca.OrcaError as e:
@@ -569,6 +574,13 @@ class Run:
         self.st["workers"][key] = rec
         self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
+
+    def phase_parent(self):
+        """The phase worktree when Orca lists it, so a worker's row goes under it; None (a top-level row) for a phase worktree Orca does not manage, or with no Orca."""
+        if sysutil.find_program("orca") is None:
+            return None
+        here = os.path.realpath(self.top)
+        return here if any(isinstance(r, dict) and r.get("path") and os.path.realpath(r["path"]) == here for r in orca.worktree_list()) else None
 
     def release(self, rec, state=None):
         """Stop (unless settled) and release a worker once, then keep its report (after the stop, so nothing it writes is missed; its worktree is still there);
@@ -589,11 +601,11 @@ class Run:
         self.save()
 
     def keep_report(self, rec):
-        """Copy the worker's report.json into the run's folder, `reports/<unit>[-<attempt>]/report.json` (named as its worktree is), and name it in `rec["report"]`:
+        """Copy the worker's report.json into the run's folder, `reports/<unit>[-<attempt>]/report.json` (the attempt only from the second), and name it in `rec["report"]`:
         the cleanup removes the worktree, and a failed or cut run must keep its reviewers' evidence (DTC-190). Only a report the run would read is copied: its real
         path inside the worktree with no link or junction on the way (report.read_report_json), JSON, and at most REPORT_MAX bytes. Never raises; a report not copied
         is in `report_errors`."""
-        dest, error = copy_report(self.run, self.folder, rec["worktree"], rec["unit"])
+        dest, error = copy_report(self.run, self.folder, rec["worktree"], rec["unit"], attempt=rec.get("attempt") or 1)
         if error:
             self.st.setdefault("report_errors", []).append(error)
         elif dest:
