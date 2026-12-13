@@ -99,10 +99,16 @@ def _post(pr, body, repo):
 
 
 def _base(opts, cfg):
-    base = opts.get("--base") or cfg["project"].get("default_branch")
+    base = opts.get("--base") or cfg["project"].get("default_branch") or _origin_head()
     if not base:
-        raise Usage("no --base given and no project.default_branch configured: say which ref holds the catalogue")
+        raise Usage("no --base given, no project.default_branch configured and no origin/HEAD: say which ref holds the catalogue")
     return base
+
+
+def _origin_head():
+    """`origin/HEAD` when this repository has one (a clone does), else None: the default branch of a repository with no fwx config."""
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/HEAD^{commit}"], capture_output=True, text=True)
+    return None if r.returncode else "origin/HEAD"
 
 
 def _phase_inputs(dir_):
