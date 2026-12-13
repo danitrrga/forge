@@ -597,10 +597,11 @@ def case_row():
     forge guard a --apply, got PASS looked at 1` below."""
     top, e, _ = toy()
     hub, r, projects = guarded_world(top)
+    setup_writes = len(hub.writes())
     res = row(top, hub, projects)
     check(res.level == "PASS" and res.detail.startswith("looked at 1"), "a repository guarded all the way: want PASS looked at 1, got %s %s" % (res.level, res.detail))
     check(res.name == "pr guard", "the row is named %r, want 'pr guard'" % res.name)
-    check(not hub.writes(), "the doctor row wrote to GitHub: %s" % hub.writes()[:2])
+    check(len(hub.writes()) == setup_writes, "the doctor row wrote to GitHub: %s" % hub.writes()[setup_writes:][:2])
     cat = json.loads(r["files"]["main"][".github/tags.json"])
     caller = r["files"]["main"][".github/workflows/review-gate.yml"]
     sha = guard.Engine(os.path.join(top, "engine")).pin()
