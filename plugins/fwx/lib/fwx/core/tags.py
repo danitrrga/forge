@@ -8,6 +8,8 @@ default. In a `repos` workspace each nested repository is asked for its own cata
     {"schema": 1, "unmatched": "medium", "about": "...",
      "tags": {"area:hooks": {"floor": "critical", "paths": ["hooks/**"], "description": "..."}}}
 
+`owner_merges` (optional, a severity, critical when absent) is the severity from which the owner merges; see owner_merges().
+
 A tag's name is its kind and a word (`area:` or `surface:`); its floor is a severity, low < medium < high < critical. A glob is
 fwx.core.globs's, the one engine (a `{` is refused, since it would be read literally). Every match of a catalogue, of GATE_PATHS and
 of `protected_paths` ignores case: a file system or a tool that folds case (`.ENV`, `.Claude/`, `.GITHUB/`) gets no way around a
@@ -44,7 +46,7 @@ BUILTIN = {"area:gate": "critical", "area:hooks": "critical", "area:secrets": "c
            "surface:ui": "medium"}
 NAME = re.compile(r"(area|surface):[a-z0-9][a-z0-9-]*\Z")
 PHASE = re.compile(r"phase:(to-place|v[0-9]+(\.[0-9]+)?-[0-9]+(\.[0-9]+){0,2})\Z")  # milestone vN or vN.M, phase NN, NN.M or NN.M.K
-TOP_KEYS = ("schema", "about", "unmatched", "tags")
+TOP_KEYS = ("schema", "about", "unmatched", "owner_merges", "tags")
 TAG_KEYS = ("floor", "paths", "description")
 
 
@@ -74,6 +76,8 @@ def validate(data, where):
         bad("schema", "is %r, want 1" % data.get("schema"))
     if data.get("unmatched") not in SEVERITIES:
         bad("unmatched", "is %r, not one of %s" % (data.get("unmatched"), "|".join(SEVERITIES)))
+    if "owner_merges" in data and data["owner_merges"] not in SEVERITIES:
+        bad("owner_merges", "is %r, not one of %s" % (data["owner_merges"], "|".join(SEVERITIES)))
     if not isinstance(data.get("tags"), dict):
         bad("tags", "not an object of tags")
     for name, t in data["tags"].items():
@@ -94,6 +98,11 @@ def validate(data, where):
             if "{" in g:
                 bad(field + ".paths", "%r: no braces (fwx's globs read `{` literally); write one glob per alternative" % g)
     return data
+
+
+def owner_merges(catalogue):
+    """The severity from which the owner merges: the catalogue's `owner_merges`, critical when it has none."""
+    return catalogue.get("owner_merges", "critical")
 
 
 def default():

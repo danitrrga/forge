@@ -51,6 +51,7 @@ ROWS = [
     ("tags audit", None, "tags", ["audit"], "warn where 10+ importers or a hook command put a file above its catalogue floor: [--base REF]"),
     ("tags sync", None, "tags", ["sync"], "list the catalogue's tags and severities missing as GitHub and Linear labels; --apply adds them, never edits or deletes: [--base REF] [--apply]"),
     ("tags label", None, "tags", ["label"], "put the parcel of base...HEAD on its PR and Linear issue as labels, a severity only raised: --pr N [--issue KEY] [--base REF] [--phase DIR]"),
+    ("tags arm", None, "tags", ["arm"], "arm GitHub's auto-merge on a PR as the owner when the review gate would let it merge, else say why not: --pr N [--base REF]"),
     ("tags record", None, "tags", ["record"], "check a review record, or post it on the PR: (--check FILE | --post --pr N FILE) [--head SHA] [--base REF]"),
     # the UI walk
     ("walk start", None, "walk", ["start"], "start the app and a headless browser for a part's walk, and arm the run: --dir D --part N --round K [--repo P]"),

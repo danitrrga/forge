@@ -371,6 +371,56 @@ def suite():
     st, desc = gate(med, [rec_c("medium", med)], labels=["Review"])
     check(st == "pending" and desc.endswith("owner merges"), "a medium PR labelled Review: want pending ...owner merges, got %s %s" % (st, desc))
 
+    # --- owner_merges: the catalogue's severity from which the owner merges ---
+    # Red before: FAIL owner_merges medium, a medium PR with a valid record: want pending ...; owner merges, got success medium []:
+    # review record valid at aaaaaaa
+    toy = {"schema": 1, "unmatched": "medium", "owner_merges": "medium",
+           "tags": {"area:docs": {"floor": "low", "paths": ["README.md"]}, "area:core": {"floor": "high", "paths": ["forge/sync.py"]}}}
+    toy_high = files_of("forge/sync.py")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        os.makedirs(os.path.join(tmp, ".github"))
+        with open(os.path.join(tmp, ".github", "tags.json"), "w") as f:
+            json.dump(toy, f)
+        commit_all(tmp)
+
+        def toy_gate(files, comments=()):
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    return review_gate.evaluate(meta(files), files, list(comments), catalogue_root=tmp)
+                except tags.TagsError as e:
+                    return "error", str(e)
+        st, desc = toy_gate(med, [rec_c("medium", med)])
+        check(st == "pending" and desc == "medium []: review record valid at aaaaaaa; owner merges",
+              "owner_merges medium, a medium PR with a valid record: want pending ...; owner merges, got %s %s" % (st, desc))
+        st, desc = toy_gate(toy_high, [rec_c("high", toy_high)])
+        check(st == "pending" and desc.endswith("; owner merges"), "owner_merges medium, a high PR: want pending ...; owner merges, got %s %s" % (st, desc))
+        st, desc = toy_gate(docs)
+        check(st == "success" and desc == "low [area:docs]: CI alone", "owner_merges medium, a low PR: want success, got %s %s" % (st, desc))
+    check(gate(med, [rec_c("medium", med)])[0] == "success", "no owner_merges, a medium PR with a valid record: want success (control)")
+
+    # --- GATE_REPO: the caller's catalogue and recipe, the rules still this checkout's ---
+    # Red before: FAIL GATE_REPO's catalogue: want pending critical [area:taste] ...; owner merges, got success low [area:docs]: CI alone
+    taste = files_of("taste/a.md")
+    caller = {"schema": 1, "unmatched": "low", "tags": {"area:taste": {"floor": "critical", "paths": ["taste/**"]}}}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        os.makedirs(os.path.join(tmp, ".github"))
+        with open(os.path.join(tmp, ".github", "tags.json"), "w") as f:
+            json.dump(caller, f)
+        commit_all(tmp)
+        before = os.environ.get("GATE_REPO")
+        os.environ["GATE_REPO"] = tmp
+        try:
+            st, desc = gate(taste)
+            check(st == "pending" and desc == "critical [area:taste]: no review record; owner merges",
+                  "GATE_REPO's catalogue: want pending critical [area:taste] ...; owner merges, got %s %s" % (st, desc))
+        finally:
+            if before is None:
+                del os.environ["GATE_REPO"]
+            else:
+                os.environ["GATE_REPO"] = before
+    st, desc = gate(taste)
+    check(st == "success" and desc.startswith("low [area:docs]"), "GATE_REPO unset: forge's own catalogue (control): got %s %s" % (st, desc))
+
     # --- what the gate executes is critical: every file it imports, and a module planted beside them ---
     rel = sorted(os.path.relpath(m.__file__, ROOT).replace(os.sep, "/") for m in list(sys.modules.values())
                  if getattr(m, "__file__", None) and os.path.realpath(m.__file__).startswith(ROOT + os.sep)
@@ -454,13 +504,15 @@ MUTANTS = [
     ("stale head accepted", "plugins/fwx/lib/fwx/core/record.py",
      'if not isinstance(rec.get("head"), str) or rec["head"] != head:', 'if not isinstance(rec.get("head"), str):'),
     ("critical passing", ".github/scripts/review_gate.py",
-     'owner = sev == "critical" or OWNER_LABEL in [x.lower() for x in labels]', "owner = OWNER_LABEL in [x.lower() for x in labels]"),
+     "owner = reaches or OWNER_LABEL in [x.lower() for x in labels]", "owner = OWNER_LABEL in [x.lower() for x in labels]"),
+    ("owner_merges ignored", ".github/scripts/review_gate.py",
+     'tags.rank(tags.owner_merges(catalogue))', 'tags.rank("critical")'),
     ("Haiku fallback accepted", "plugins/fwx/lib/fwx/core/record.py",
      'NEVER_SEAT = (("anthropic", "haiku"),)', "NEVER_SEAT = ()"),
     ("a label lowering severity", "plugins/fwx/lib/fwx/core/tags.py",
      "if best[0] is None or rank(severity) > rank(best[0]):", "if best[0] is None or name_lowers(severity):"),
     ("review label ignored", ".github/scripts/review_gate.py",
-     'owner = sev == "critical" or OWNER_LABEL in [x.lower() for x in labels]', 'owner = sev == "critical"'),
+     "owner = reaches or OWNER_LABEL in [x.lower() for x in labels]", "owner = reaches"),
     ("a PR into another branch judged", ".github/scripts/review_gate.py",
      ' and (m.get("base") or {}).get("ref") == default', ""),
     ("fwx's folder prepended to the import path", ".github/scripts/review_gate.py",

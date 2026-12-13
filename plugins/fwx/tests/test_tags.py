@@ -119,6 +119,25 @@ for change, field in BAD:
         s.ok("malformed (%s) is refused naming the field" % field, ("x.json: %s" % field) in str(e), str(e))
 s.ok("the default catalogue validates", tags.default()[1] == "default")
 
+# owner_merges: the severity from which the owner merges; one of the four, critical when absent.
+# Red before: FAIL a catalogue with owner_merges medium did not load: owner_merges: unknown field (known: schema, about, unmatched, tags)
+for sv in tags.SEVERITIES:
+    try:
+        got = tags.owner_merges(tags.validate(dict(json.loads(json.dumps(CAT)), owner_merges=sv), "x.json"))
+        s.eq("owner_merges %s is read back: got" % sv, got, sv)
+    except (tags.TagsError, AttributeError) as e:
+        s.ok("a catalogue with owner_merges %s did not load" % sv, False, str(e))
+try:
+    s.eq("owner_merges absent: want critical, got", tags.owner_merges(cat()), "critical")
+except AttributeError as e:
+    s.ok("owner_merges absent is critical", False, str(e))
+for bad_value in ("urgent", None, 3, ["high"]):
+    try:
+        tags.validate(dict(json.loads(json.dumps(CAT)), owner_merges=bad_value), "x.json")
+        s.ok("owner_merges %r is refused" % (bad_value,), False)
+    except tags.TagsError as e:
+        s.ok("owner_merges %r is refused naming the field" % (bad_value,), "x.json: owner_merges:" in str(e) and "not one of" in str(e), str(e))
+
 # load: from the ref, never the working tree
 repo = helpers.toy_repo({"README.md": "toy\n"})
 helpers.git(repo, "checkout", "-q", "-b", "work")

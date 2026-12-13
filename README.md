@@ -407,6 +407,8 @@ forge new PATH|NAME|@NAME [--stack S] [--profiles A,B] [--sets S] [--skills a,b]
 forge sync [NAME | --all] [--apply]                         what would change (or change it), per project
 forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
+forge prune [--apply]                                       the worktrees whose pull request merged and Orca's hidden throwaway rows: what would go, or remove them (see Cleaning up)
+forge guard [NAME | --all] [--apply]                        set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings say `default_branch_protected`: a dry-run unless `--apply`; `forge doctor` has the `pr guard` row (a FAIL names `forge guard NAME --apply`; a private repository out of Actions minutes holds every PR)
 forge test [fwx] [--mutants]                                every tracked test_*.py but plugins/fwx's, up to 4 at once at nice 19 (--jobs N; 1 is serial); `fwx`: that suite alone (--jobs N, --expect-not-run P,..)
 forge toolchain [--fix]                                     the third-party tools config/toolchain.json pins, installed by mise
 forge start NAME [ARGS...]                                  claude started with the environment a launcher of config/forge.json declares
@@ -444,6 +446,22 @@ table exits 2; no `claude` on PATH exits 127.
 ignore goes to the engine history, every other path to your data history when you have one (`--track`). `--all`
 takes what the two statuses show: a new engine file goes in, a new file of the data history only when you name it or a
 folder holding it.
+
+## Cleaning up
+
+Agents leave worktrees behind, and review clones and live tests leave hidden rows in Orca. `forge prune` lists what it would
+remove and why it keeps the rest (a dry-run); `forge prune --apply` removes it, only from the installed checkout. A worktree goes
+only when its status is clean, nothing is using it, it is not locked and GitHub says a pull request from its exact branch merged
+into the default branch with no later commit; nothing is ever forced. It needs `orca` and `gh` on PATH (otherwise `NOT RUN, NOT ARMED`,
+exit 77). `forge doctor` has an `orca leftovers` row that warns with the count and says `run forge prune`; it asks GitHub nothing, so
+it judges a merge by your local `origin/<default>`, so its count can differ from `forge prune`'s (a squash merge is missed there).
+
+To run it on a schedule, nothing is installed for you. Linux: a user systemd timer that runs `python3 bin/forge prune --apply` hourly.
+Windows, an hourly scheduled task, made once by hand from the checkout:
+
+```
+schtasks /create /tn "forge prune" /sc hourly /tr "python <checkout>\bin\forge prune --apply"
+```
 
 ## Requirements
 

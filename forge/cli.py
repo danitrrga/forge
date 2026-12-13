@@ -35,6 +35,7 @@ import argparse
 import contextlib
 import copy
 import glob
+import io
 import itertools
 import json
 import os
@@ -1278,6 +1279,84 @@ def framework_tags_row(only=None):
     return framework.tags_row(only)
 
 
+def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None):
+    """The `pr guard` row: every guarded repository (forge/guard.py `find`) is read through GitHub and must have auto-merge on, a ruleset
+    at its stage (`plan` has nothing to change there), the caller on the default branch with one pin in `uses:` and in its input, and a
+    catalogue holding the protected paths and `owner_merges` its project file implies. A FAIL names `forge guard NAME --apply`. No
+    repository with the flag, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
+    from forge import guard
+    projects = lib.projects() if projects is None else projects
+    plugins_root = plugins_root or os.path.join(lib.ROOT, "plugins")
+    eng = eng or guard.Engine(lib.ROOT)
+    dead = []
+
+    def ask(method, path, body=None):
+        try:
+            return (gh or guard.gh_api)(method, path, body)
+        except guard.GhError as e:
+            if e.status in (0, 401):  # no gh, no login or no network: nothing GitHub says about a repository
+                dead.append(str(e))
+            raise
+
+    try:
+        found = guard.find(projects, plugins_root, ask, only)
+    except guard.GhError:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "GitHub could not be asked (%s), so no repository was looked at" % dead[0])
+    if not found.looked and not found.not_looked:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "no repository has default_branch_protected, so none was looked at")
+    skipped = found.not_looked + found.skipped
+    note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
+    if found.unreadable:
+        return lib.Result("FAIL", "pr guard", "looked at %d of %d repositories; GitHub would not show: %s | check the gh login's access to them"
+                          % (len(found.repos), len(found.looked), ", ".join(found.unreadable)))
+    if not found.repos:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "looked at 0 repositories%s" % note)
+    if eng.slug is None:
+        return lib.Result("SKIP", "pr guard", NOT_ARMED + "forge's own checkout has no github.com origin, so the gate's caller cannot be judged")
+    bad, good = [], []
+    for r in found.repos:
+        try:
+            steps, notes = guard.plan(r, ask, eng, pr=False)
+            problems = [s.text for s in steps]
+            if guard.WAITS in notes:  # stage 1 only: no gate status was ever seen, so Review gate is not required and fwx tags arm skips
+                problems.append("Review gate is not required: the gate has not posted on a recent PR (startup_failure, no Actions minutes or a "
+                                "broken call?)")
+            if r.slug != eng.slug:
+                problems += _guard_pr_problems(guard, r, ask, eng)
+        except (guard.GhError, guard.GuardError, ValueError) as e:
+            problems = ["cannot be read: %s" % e]
+        (bad if problems else good).append("%s (%s)%s" % (r.slug, ", ".join(r.names), ": " + "; ".join(problems) if problems else ""))
+        if problems:
+            bad[-1] += " -- fix: forge guard %s --apply" % r.name
+    if bad:
+        return lib.Result("FAIL", "pr guard", "looked at %d repositor%s%s: %s | a private repository out of Actions minutes holds every PR "
+                          "(the gate never runs, so nothing merges): check the account's Actions minutes before blaming the guard"
+                          % (len(found.repos), "y" if len(found.repos) == 1 else "ies", note, " | ".join(bad + good)))
+    return lib.Result("PASS", "pr guard", "looked at %d repositor%s%s: %s" % (len(found.repos), "y" if len(found.repos) == 1 else "ies", note, ", ".join(good)))
+
+
+def _guard_pr_problems(guard, r, ask, eng):
+    """What the default branch lacks of the guard PR's files: the caller (one pin twice) and the catalogue's implied entries."""
+    base, problems = "repos/" + r.slug, []
+    caller = guard._text(ask, base, guard.CALLER, r.default)
+    if caller is None:
+        problems.append("no %s on %s" % (guard.CALLER, r.default))
+    else:
+        uses, sha = re.search(r"review-gate\.yml@(\S+)", caller[0]), re.search(r"engine_sha: (\S+)", caller[0])
+        if not (uses and sha and uses.group(1) == sha.group(1)):
+            problems.append("the caller's pins differ (uses: %s, engine_sha: %s)" % (uses and uses.group(1), sha and sha.group(1)))
+    have = guard._text(ask, base, guard.CATALOGUE, r.default)
+    if have is None:
+        return problems + ["no %s on %s" % (guard.CATALOGUE, r.default)]
+    have, want = json.loads(have[0]), guard._catalogue(r, ask, base, r.default, eng)
+    if want.get("owner_merges") and have.get("owner_merges") != want["owner_merges"]:
+        problems.append("the catalogue lacks owner_merges: %s" % want["owner_merges"])
+    paths = lambda cat: set(((cat.get("tags") or {}).get(guard.PROTECTED_TAG) or {}).get("paths", []))  # noqa: E731
+    if paths(want) - paths(have):
+        problems.append("the catalogue lacks the protected paths %s" % ", ".join(sorted(paths(want) - paths(have))))
+    return problems
+
+
 def local_plugins_row():
     """The `local plugins` row: every folder of config/forge.json `local_plugins` is registered in the machine's marketplace
     registry at its path (forge/marketplace.py); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
@@ -1573,6 +1652,71 @@ def portable_config_row():
     return lib.Result("PASS", "portable config", "read %d file(s), no absolute home path in a value" % read)
 
 
+def prune_module():
+    """scripts/maintenance/prune_worktrees.py loaded fresh (its caches are module globals), for the `orca leftovers` row."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("prune_worktrees", os.path.join(lib.ROOT, "scripts", "maintenance", "prune_worktrees.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def offline_merge(mod):
+    """mod.pr_list and mod.default_branch answering from local git alone, so the dry-run's own rules run with no `gh` call: a branch is
+    merged when its HEAD is an ancestor of origin/<default> and the branch has a commit of its own (a fresh branch is not)."""
+    def base_of(path):
+        rc, out, _ = mod.run(["git", "-C", path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        return out.strip()[len("origin/"):] if rc == 0 and out.strip().startswith("origin/") else None
+
+    def default_branch(path, repo):
+        return base_of(path) or "?no origin/HEAD, so no local default branch"
+
+    def pr_list(path, branch, state):
+        base = base_of(path)
+        if state != "merged" or not base:
+            return []
+        rc, head, _ = mod.run(["git", "-C", path, "rev-parse", "HEAD"])
+        if rc or mod.run(["git", "-C", path, "merge-base", "--is-ancestor", "HEAD", "origin/" + base])[0]:
+            return []
+        rc, log, _ = mod.run(["git", "-C", path, "reflog", "show", "--format=%gs", "refs/heads/" + branch])
+        if rc == 0 and len(log.splitlines()) == 1 and log.startswith("branch: Created from"):
+            return []
+        return [{"number": 0, "headRefName": branch, "headRefOid": head.strip(), "baseRefName": base, "isCrossRepository": False}]
+    mod.default_branch, mod.pr_list = default_branch, pr_list
+
+
+def orca_leftovers_row():
+    """The `orca leftovers` row: how many worktrees and hidden throwaway rows `forge prune` would remove, counted with its own rules but
+    offline (a merge is judged by local origin/<default>, not by GitHub). WARN with the count; a SKIP when orca is missing or will not
+    answer; a FAIL when orca lists no worktree at all (it always lists the main one of each repository)."""
+    name = "orca leftovers"
+    if not shutil.which("orca"):
+        return lib.Result("SKIP", name, NOT_ARMED + "orca is not on PATH")
+    mod = prune_module()
+    offline_merge(mod)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            orca_rows = mod.list_worktrees()
+            if not orca_rows:
+                return lib.Result("FAIL", name, "orca listed 0 worktrees, and a check that saw nothing is not a pass")
+            rows = orca_rows + mod.git_only_rows(orca_rows)
+    except SystemExit:  # not_run: it printed why
+        return lib.Result("SKIP", name, out.getvalue().strip() or NOT_ARMED + "orca did not answer")
+    rows = [r for r in rows if isinstance(r, dict)]
+    leftovers = sum(mod.decide(r)[0] == "remove" for r in rows)
+    setups = []
+    try:
+        setups, hidden, projects = mod.row_world()
+    except LookupError as e:
+        return lib.Result("SKIP", name, NOT_ARMED + "hidden rows: %s" % e)
+    leftovers += sum(mod.decide_row(s, setups, hidden, projects)[0] == "remove" for s in setups)
+    if leftovers:
+        return lib.Result("WARN", name, "%d leftover(s) forge prune would remove: run forge prune (counted offline from local git; "
+                          "forge prune asks GitHub)" % leftovers)
+    return lib.Result("PASS", name, "looked at %d worktree(s) and %d hidden row(s), none to remove" % (len(rows), len(setups)))
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1603,6 +1747,8 @@ CHECKS = [
     ("framework fields", framework_fields_row, ""),
     # Its failures name the file to edit, so the row's fix is empty.
     ("framework tags", framework_tags_row, ""),
+    # Its failures name `forge guard NAME --apply`, so the row's fix is empty.
+    ("pr guard", pr_guard_row, ""),
     # Its failures carry their own cause (project/profile: why), so the row's fix is empty.
     ("profiles", profiles.doctor_row, ""),
     # config/forge.json's `doctor_extra` rows, each with the fix it names; the row's own fix is empty.
@@ -1621,6 +1767,8 @@ CHECKS = [
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),
+    # Its warning names the fix and its skip says why it did not run, so the row's fix is empty.
+    ("orca leftovers", orca_leftovers_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one
@@ -1695,6 +1843,7 @@ def project_checks(name, prof, why):
         ("framework ignore", lambda: framework_ignore_row(name), fix["framework ignore"]),
         ("framework fields", lambda: framework_fields_row(name), fix["framework fields"]),
         ("framework tags", lambda: framework_tags_row(name), fix["framework tags"]),
+        ("pr guard", lambda: pr_guard_row(name), fix["pr guard"]),
         ("powershell deny", lambda: adapters.get("claude").deny_row(name), ""),
         ("memory", ["scripts/sync/memory_doctor.py", "--project", name],
          "python3 scripts/sync/memory_doctor.py --project %s --verbose" % name),
@@ -1832,6 +1981,11 @@ def cmd_sync(a):
     return run_steps("sync", steps, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
 
 
+def cmd_prune(a):
+    """forge prune [--apply]: remove the worktrees whose pull request merged and the hidden throwaway Orca rows (a dry-run unless --apply)."""
+    return lib.run(["scripts/maintenance/prune_worktrees.py"] + (["--apply"] if a.apply else [])).returncode
+
+
 def cmd_skills(a):
     return run_steps("skills", SKILLS, a.apply, ["--all"])  # --all: not scoped to the session that happens to run it
 
@@ -1952,6 +2106,16 @@ def linux_only(name):
     if sysutil.LINUX or name not in LINUX_ONLY:
         return None
     return lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (LINUX_ONLY[name], sys.platform))
+
+
+def cmd_guard(a):
+    """forge guard [NAME | --all] [--apply]. A NAME is a project or a plugin; with no scope the dry-run looks at every guarded
+    repository, and --apply needs one (it writes to GitHub)."""
+    if a.apply and not a.project and not a.all:
+        print("! forge guard: --apply needs a NAME or --all (it writes to every guarded repository)")
+        return 2
+    from forge import guard
+    return guard.run(lib.projects(), os.path.join(lib.ROOT, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
 
 
 def cmd_doctor(a):
@@ -2604,6 +2768,16 @@ def build_parser():
     k = sub.add_parser("skills", help="the online skills and the skill links (a dry-run unless --apply)")
     k.add_argument("--apply", action="store_true", help="write")
     k.set_defaults(fn=cmd_skills)
+    r = sub.add_parser("prune", help="remove the worktrees whose pull request merged and Orca's hidden throwaway rows (a dry-run unless --apply)",
+                       formatter_class=RAW, epilog=examples("forge prune", "forge prune --apply"))
+    r.add_argument("--apply", action="store_true", help="remove them; refused outside the installed checkout")
+    r.set_defaults(fn=cmd_prune)
+    g = sub.add_parser("guard", help="set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings ask for it (a dry-run unless --apply)")
+    g.add_argument("--apply", action="store_true", help="write to GitHub, from the installed checkout only (needs NAME or --all)")
+    gscope = g.add_mutually_exclusive_group()
+    gscope.add_argument("project", nargs="?", help="this project or plugin's repository only")
+    gscope.add_argument("--all", action="store_true", help="every guarded repository")
+    g.set_defaults(fn=cmd_guard)
     d = sub.add_parser("doctor", help="what is broken")
     d.add_argument("project", nargs="?", help="this project only: each check scoped to it")
     d.set_defaults(fn=cmd_doctor)

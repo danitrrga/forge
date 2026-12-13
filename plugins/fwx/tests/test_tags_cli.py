@@ -221,4 +221,29 @@ calls.clear()
 code, out, err = run_inproc("record", "--post", "--pr", "7", good, "--base", "master")
 s.eq("record --post ignores a non-collaborator's copy", (code, [c[0] for c in calls if c[0] != "pages"]), (0, ["POST"]))
 
+# a repository with no .claude/fwx.json (the gate's callers, any repo fwx was not set up in) names its default branch by origin/HEAD.
+# Red on the code before: FAIL check without fwx config: exit 2, fwx tags: no --base given and no project.default_branch configured:
+# say which ref holds the catalogue
+origin = helpers.toy_repo({"README.md": "toy\n"})
+helpers.git(origin, "checkout", "-q", "-b", "side")  # the clone's HEAD is then not the default branch's checked-out one
+clone = helpers.mkdtemp("fwx-clone-")
+helpers.git(origin, "clone", "-q", "--branch", "master", origin, clone)
+s.ok("the clone has origin/HEAD (control: the fixture is what the test says)",
+     helpers.git(clone, "rev-parse", "--verify", "origin/HEAD").strip() != "", "")
+helpers.git(clone, "checkout", "-q", "-b", "feature")
+helpers.write(clone, "README.md", "more\n")
+helpers.git(clone, "commit", "-qam", "docs")
+r = helpers.fwx(clone, "tags", "check")
+s.eq("check without fwx config: origin/HEAD is the base", first(r), (0, ["low [area:docs]: README.md is area:docs"], []))
+r = helpers.fwx(clone, "tags", "list")
+s.eq("list without fwx config: the catalogue at origin/HEAD", first(r)[:2], (0, ["catalogue: default"]))
+chead = helpers.git(clone, "rev-parse", "HEAD").strip()
+crec = {"version": 1, "head": chead, "severity": "low", "author": {"model": "opus", "session": "a"},
+        "reviewers": [{"model": "claude-sonnet-5-5", "session": "b", "lens": "general", "looked_at": ["README.md"]}], "findings": []}
+r = helpers.fwx(clone, "tags", "record", "--check", helpers.write(work, "clone.json", json.dumps(crec)))
+s.eq("record --check without fwx config: origin/HEAD is the base", first(r)[:2], (0, ["record valid"]))
+nohead = helpers.toy_repo({"README.md": "toy\n"})  # control: neither a config nor origin/HEAD keeps the usage error
+r = helpers.fwx(nohead, "tags", "check")
+s.eq("check with neither config nor origin/HEAD: the usage error stays", (r.returncode, "no --base given" in r.stderr), (2, True))
+
 s.done()
