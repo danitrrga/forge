@@ -49,7 +49,10 @@ key = {("worktree", "list"): "worktrees", ("repo", "list"): "repos", ("project",
 if key is None:
     sys.stderr.write("fake orca: unexpected %%r\\n" %% (args,))
     sys.exit(2)
-print(json.dumps({"id": "x", "ok": True, "result": {key: fx.get(key, []), "scope": {"run": None, "source": "all"}}}))  # the scope receipt of worker-list
+if key in fx.get("fail", []):
+    sys.stderr.write("fake orca: %%s is down\\n" %% key)
+    sys.exit(1)
+print(json.dumps({"id": "x", "ok": True, "result": dict({key: fx.get(key, []), "scope": {"run": None, "source": "all"}}, **fx.get("extra", {}).get(key, {}))}))  # the scope receipt of worker-list
 """
 
 FAKE_GH = """#!%(py)s
@@ -136,12 +139,14 @@ def world(merged=2, hidden_row=False, orca_empty=False, on_default=False):
     return {"top": top, "fake": fake, "repo": repo, "wt": wt}
 
 
-def env_of(w, path=None):
+def env_of(w, path=None, orca_mode=False):
     env = dict(os.environ, **GIT_ENV)
     env.update(HOME=w["top"], USERPROFILE=w["top"], FAKE_DIR=w["fake"], PYTHONIOENCODING="utf-8")
     env["PATH"] = path if path is not None else w["fake"] + os.pathsep + os.environ.get("PATH", "")
     for var in ("PRUNE_WORKTREES_TEST", "PRUNE_WORKTREES_PROC", "PRUNE_WORKTREES_PLATFORM"):
         env.pop(var, None)
+    if orca_mode:  # what Windows and macOS do natively: Orca says what is in use, not /proc
+        env.update(PRUNE_WORKTREES_TEST="1", PRUNE_WORKTREES_PLATFORM="win32")
     return env
 
 
@@ -157,9 +162,9 @@ ROW = ("import json, sys\nsys.path.insert(0, %r)\nfrom forge import cli\nr = cli
        "print(json.dumps([r.level, r.name, r.detail]))\n" % ROOT)
 
 
-def row(w, path=None):
+def row(w, path=None, orca_mode=False):
     """(level, name, detail) the row answers in a fresh process with the toy HOME and PATH; ('raised', stderr tail, '') when it does not."""
-    r = subprocess.run([sys.executable, "-c", ROW], env=env_of(w, path), capture_output=True, text=True, timeout=120, cwd=w["top"])
+    r = subprocess.run([sys.executable, "-c", ROW], env=env_of(w, path, orca_mode), capture_output=True, text=True, timeout=120, cwd=w["top"])
     if r.returncode:
         return ("raised", r.stderr.strip().splitlines()[-1:] or [""], "")
     return tuple(json.loads(r.stdout.strip().splitlines()[-1]))
@@ -238,6 +243,25 @@ w = world(orca_empty=True)
 lvl, name, detail = row(w)
 want("orca lists zero worktrees: level", lvl, "FAIL")
 check("orca lists zero worktrees: says why", "0 worktrees" in detail, detail)
+
+# Where Orca says what is in use (Windows, macOS), a question it cannot answer is not a pass: every worktree would be kept, and "none to remove" would be false.
+# Seen failing first: FAIL terminal list fails: level PASS, want SKIP (got "looked at 4 worktree(s) and 0 hidden row(s), none to remove")
+w = world(merged=2)
+lvl, name, detail = row(w, orca_mode=True)
+want("orca mode, everything answers: level", lvl, "WARN")  # negative control: the world has leftovers when Orca can say
+for label, fixture in (("terminal list fails", {"fail": ["terminals"]}),
+                       ("worker list fails", {"fail": ["workers"]}),
+                       ("terminal list is cut short", {"extra": {"terminals": {"truncated": True, "totalCount": 9}}}),
+                       ("worktree list holds no entry that is a mapping", {"worktrees": ["x", 3]})):
+    w = world(merged=2)
+    fx_path = os.path.join(w["fake"], "fixture.json")
+    with open(fx_path) as fh:
+        fx = json.load(fh)
+    fx.update(fixture)
+    put(fx_path, json.dumps(fx))
+    lvl, name, detail = row(w, orca_mode=True)
+    want("%s: level" % label, lvl, "SKIP")
+    check("%s: says NOT RUN, NOT ARMED and why" % label, detail.startswith("NOT RUN, NOT ARMED: ") and len(detail) > len("NOT RUN, NOT ARMED: "), detail)
 
 # The row is in the doctor's list, after the machine rows.
 check("cli.CHECKS has the orca leftovers row", any(n == "orca leftovers" for n, _, _ in cli.CHECKS))

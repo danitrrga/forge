@@ -1688,7 +1688,8 @@ def offline_merge(mod):
 def orca_leftovers_row():
     """The `orca leftovers` row: how many worktrees and hidden throwaway rows `forge prune` would remove, counted with its own rules but
     offline (a merge is judged by local origin/<default>, not by GitHub). WARN with the count; a SKIP when orca is missing or will not
-    answer; a FAIL when orca lists no worktree at all (it always lists the main one of each repository)."""
+    answer, lists no worktree that is a mapping or cannot say what is in use (Windows, macOS); a FAIL when orca lists no worktree at all (it always
+    lists the main one of each repository)."""
     name = "orca leftovers"
     if not shutil.which("orca"):
         return lib.Result("SKIP", name, NOT_ARMED + "orca is not on PATH")
@@ -1700,6 +1701,13 @@ def orca_leftovers_row():
             orca_rows = mod.list_worktrees()
             if not orca_rows:
                 return lib.Result("FAIL", name, "orca listed 0 worktrees, and a check that saw nothing is not a pass")
+            if not any(isinstance(r, dict) for r in orca_rows):
+                return lib.Result("SKIP", name, NOT_ARMED + "orca's worktree list holds no entry that is a mapping")
+            if mod.use_mode() == "orca":  # where Orca says what is in use, a question it cannot answer keeps every worktree: that is not "none to remove"
+                try:
+                    mod.orca_users()
+                except LookupError as e:
+                    return lib.Result("SKIP", name, NOT_ARMED + "orca cannot say who is using the worktrees: %s" % e)
             rows = orca_rows + mod.git_only_rows(orca_rows)
     except SystemExit:  # not_run: it printed why
         return lib.Result("SKIP", name, out.getvalue().strip() or NOT_ARMED + "orca did not answer")
