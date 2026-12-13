@@ -265,17 +265,17 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
             and "~DEFAULT_BRANCH" in r["conditions"]["ref_name"]["include"] and _rule(r, "pull_request")]
     current = [c["context"] for c in ((_rule(mine[0], "required_status_checks") or {}).get("parameters") or {}).get("required_status_checks", [])] if mine else []
     added = []
-    if GATE not in current:
-        if gate_seen(gh, base):
+    if GATE in current or gate_seen(gh, base):
+        if GATE not in current:
             added.append({"context": GATE})
-            if ALL_CHECKS not in current:
-                head = gh("GET", "%s/branches/%s" % (base, quote(default, safe="")))["commit"]["sha"]
-                for run in gh("GET", "%s/commits/%s/check-runs?per_page=100" % (base, head)).get("check_runs", []):
-                    if run.get("name") == ALL_CHECKS:
-                        added.append({"context": ALL_CHECKS, "integration_id": run["app"]["id"]})
-                        break
-        else:
-            notes.append(WAITS)
+        if ALL_CHECKS not in current:
+            head = gh("GET", "%s/branches/%s" % (base, quote(default, safe="")))["commit"]["sha"]
+            for run in gh("GET", "%s/commits/%s/check-runs?per_page=100" % (base, head)).get("check_runs", []):
+                if run.get("name") == ALL_CHECKS:
+                    added.append({"context": ALL_CHECKS, "integration_id": run["app"]["id"]})
+                    break
+    else:
+        notes.append(WAITS)
     if not mine:
         steps.append(Step("create the ruleset (deletion, non_fast_forward, pull_request, admin bypass%s)" % (", " + ", ".join(c["context"] for c in added) + " required" if added else ""),
                           lambda: gh("POST", base + "/rulesets", new_ruleset(added))))

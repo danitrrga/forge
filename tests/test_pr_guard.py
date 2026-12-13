@@ -690,7 +690,28 @@ def case_unreadable():
     check(res.level == "FAIL" and "o/gone" in res.detail, "row with a 500 on one repository: want FAIL, got %s %s" % (res.level, res.detail))
 
 
-for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row, case_unreadable):
+def case_stage2_late():
+    """r1-F2.x: once Review gate is required, All checks is still judged: a check run of that name on the default branch's head
+    that the ruleset lacks is a step, for forge guard and the row. Red before the fix: `Review gate required, All checks reported:
+    forge guard printed nothing to change` and `row PASS`."""
+    top, e, _ = toy()
+    for reported, want_step in ((["All checks"], True), (["lint"], False)):
+        hub, r, projects = stage_world(top)
+        rs = hub.ruleset("o/a", "p", ["pull_request"], checks=[{"context": "Review gate"}])
+        r["check_runs"]["sha-main"] = reported
+        code, out = run(top, hub, projects, apply=True)
+        got = checks_of(r["rulesets"][rs["id"]])
+        check(("All checks" in got) == want_step, "Review gate required, check runs %s: required %s, want All checks %s" % (reported, got, "added" if want_step else "left out"))
+        check(not (want_step and "nothing to change" in out), "Review gate required, All checks reported: forge guard printed nothing to change: %s" % out)
+        check("stage 2 waits" not in out, "a ruleset already requiring Review gate waits for a gate status: %s" % out)
+    hub, r, projects = stage_world(top)
+    hub.ruleset("o/a", "p", ["pull_request"], checks=[{"context": "Review gate"}])
+    r["check_runs"]["sha-main"] = ["All checks"]
+    res = cli.pr_guard_row(None, projects=projects, plugins_root=os.path.join(top, "plugins"), gh=hub, eng=guard.Engine(os.path.join(top, "engine")))
+    check(res.level == "FAIL" and "All checks" in res.detail, "Review gate required, All checks reported: row want FAIL naming All checks, got %s %s" % (res.level, res.detail))
+
+
+for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
