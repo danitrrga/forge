@@ -1954,6 +1954,16 @@ def linux_only(name):
     return lib.Result("SKIP", name, NOT_ARMED + "%s is Linux-only for now, not looked at on %s" % (LINUX_ONLY[name], sys.platform))
 
 
+def cmd_guard(a):
+    """forge guard [NAME | --all] [--apply]. A NAME is a project or a plugin; with no scope the dry-run looks at every guarded
+    repository, and --apply needs one (it writes to GitHub)."""
+    if a.apply and not a.project and not a.all:
+        print("! forge guard: --apply needs a NAME or --all (it writes to every guarded repository)")
+        return 2
+    from forge import guard
+    return guard.run(lib.projects(), os.path.join(lib.ROOT, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
+
+
 def cmd_doctor(a):
     rows, project = CHECKS, getattr(a, "project", None)
     if project is not None:
@@ -2604,6 +2614,12 @@ def build_parser():
     k = sub.add_parser("skills", help="the online skills and the skill links (a dry-run unless --apply)")
     k.add_argument("--apply", action="store_true", help="write")
     k.set_defaults(fn=cmd_skills)
+    g = sub.add_parser("guard", help="set up the PR guard (auto-merge, the ruleset, the gate's caller PR) in each repository whose settings ask for it (a dry-run unless --apply)")
+    g.add_argument("--apply", action="store_true", help="write to GitHub, from the installed checkout only (needs NAME or --all)")
+    gscope = g.add_mutually_exclusive_group()
+    gscope.add_argument("project", nargs="?", help="this project or plugin's repository only")
+    gscope.add_argument("--all", action="store_true", help="every guarded repository")
+    g.set_defaults(fn=cmd_guard)
     d = sub.add_parser("doctor", help="what is broken")
     d.add_argument("project", nargs="?", help="this project only: each check scoped to it")
     d.set_defaults(fn=cmd_doctor)

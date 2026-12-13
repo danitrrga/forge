@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+"""15.2 T1: `forge guard`, the setup of the PR guard in each repository whose own settings ask for it (forge/guard.py).
+
+A fake GitHub (Hub) answers the `gh` callable the guard takes, in a world of toy git repositories; nothing real is touched.
+Cases:
+  find     which repositories are guarded: a project with framework and the flag; a plugin folder that is its own git repository
+           with a github.com origin and a committed flag; not a plugin inside its parent's repository, an uncommitted flag, a
+           project without framework or with the flag off; two projects on one origin counted once; a repository the owner is
+           not admin of is skipped by name; a project folder not on this machine is listed as not looked at.
+  stages   the active ruleset with a pull_request rule is updated in place whatever its name, keeping its checks; none: one is
+           created from the engine's body; one with no pull_request rule is left alone; allow_auto_merge on; stage 2 only after
+           a `Review gate` status by github-actions[bot] on a recent PR (closed counts, a bounded page of pulls?state=all);
+           All checks only where a check run of that name reported on the default branch's head; a second apply changes nothing.
+  pr       the guard PR on forge/pr-guard through the API, reused while open, no working tree touched; one pin in `uses:` and
+           in the input; the catalogue (own or fwx's default, plus tracked protected paths no tag holds at critical, plus
+           owner_merges for a production branch); none for the engine's own repository; actionlint and zizmor when on PATH.
+  pin      the gate's file list is the import closure of review_gate.py plus the workflow and the default catalogue; the pin
+           is the newest commit of origin/<default> that touched one of them; no write from a checkout that is not the
+           installed one; forge sync and the session start call no gh.
+Seen failing first, on the tree before forge/guard.py existed: `ModuleNotFoundError: No module named 'forge.guard'` (the suite
+imports it at the top). The red messages each case names were written from the task's alternatives: a guard reading only
+config/projects is `plugin repository with its own flag not guarded: got ['proj-a'], want [...]`; one keyed by project `one
+repository counted twice`; one rebuilding the checks `required checks after apply: ['Review gate'], want ['All checks', 'Review gate']`.
+Negative controls are inside the cases (a status by another login, a PR with no gate status, a repository without the flag, a
+ruleset without pull_request, a gh that logs, may_write true): each one makes the opposite assertion."""
+import ast
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fakebin  # noqa: E402
+import sandbox  # noqa: E402
+
+sys.path.insert(0, sandbox.FORGE)
+from forge import guard, lib  # noqa: E402
+
+# This suite runs from a linked worktree, which lib.may_write refuses; the cases that apply need it open, and case_writes closes it.
+ALLOW = lambda: (True, "")  # noqa: E731
+lib.may_write = ALLOW
+
+fails = []
+checks = [0]
+
+
+def check(cond, msg):
+    checks[0] += 1
+    if not cond:
+        fails.append(msg)
+        print("FAIL " + msg)
+
+
+def git(cwd, *args):
+    return sandbox.git(cwd, *args)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def commit(path, message="c"):
+    git(path, "add", "-A")
+    env = dict(sandbox.GIT_ENV, PATH=os.environ["PATH"], GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+    for k in ("HOME", "SYSTEMROOT"):
+        if k in os.environ:
+            env[k] = os.environ[k]
+    r = subprocess.run(["git", "-C", path, "commit", "-q", "-m", message], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    return subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True, env=env).stdout.strip()
+
+
+def repo(path, origin=None, branch="main"):
+    os.makedirs(path, exist_ok=True)
+    git(path, "init", "-q", "-b", branch)
+    if origin:
+        git(path, "remote", "add", "origin", origin)
+    return path
+
+
+# ------------------------------------------------------------------------------------------------------------------ the fake GitHub
+
+class Hub:
+    """The REST calls the guard makes, answered from a dict per repository; every call is recorded in .calls."""
+
+    def __init__(self):
+        self.repos = {}
+        self.calls = []
+        self.pulls_queries = []
+
+    def add(self, slug, admin=True, default="main", **kw):
+        r = {"admin": admin, "allow_auto_merge": False, "default": default, "rulesets": {}, "next": 100,
+             "files": {default: {}}, "branches": {default: "sha-" + default}, "prs": [], "statuses": {}, "check_runs": {}}
+        r.update(kw)
+        self.repos[slug] = r
+        return r
+
+    def ruleset(self, slug, name, rules, checks=None, bypass=(), enforcement="active", include=("~DEFAULT_BRANCH",)):
+        r = self.repos[slug]
+        r["next"] += 1
+        rs = {"id": r["next"], "name": name, "target": "branch", "enforcement": enforcement,
+              "conditions": {"ref_name": {"include": list(include), "exclude": []}},
+              "rules": [{"type": t} if t != "pull_request" else
+                        {"type": "pull_request", "parameters": {"required_approving_review_count": 0}} for t in rules],
+              "bypass_actors": list(bypass), "source": slug, "created_at": "x"}
+        if checks is not None:
+            rs["rules"].append({"type": "required_status_checks",
+                                "parameters": {"required_status_checks": checks, "strict_required_status_checks_policy": False}})
+        r["rulesets"][rs["id"]] = rs
+        return rs
+
+    def __call__(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        route, _, query = path.partition("?")
+        q = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+        parts = route.split("/")
+        if parts[0] != "repos" or len(parts) < 3 or "/".join(parts[1:3]) not in self.repos:
+            raise guard.GhError(404, "Not Found")
+        slug = "/".join(parts[1:3])
+        r = self.repos[slug]
+        rest = parts[3:]
+        if not rest:
+            if method == "PATCH":
+                r.update({k: v for k, v in body.items() if k == "allow_auto_merge"})
+            return {"allow_auto_merge": r["allow_auto_merge"], "default_branch": r["default"], "permissions": {"admin": r["admin"]}}
+        if rest == ["rulesets"]:
+            if method == "POST":
+                r["next"] += 1
+                r["rulesets"][r["next"]] = dict(body, id=r["next"])
+                return {"id": r["next"]}
+            return [{"id": i, "name": x["name"], "target": x["target"], "enforcement": x["enforcement"]} for i, x in r["rulesets"].items()]
+        if rest[0] == "rulesets":
+            i = int(rest[1])
+            if method == "PUT":
+                r["rulesets"][i] = dict(r["rulesets"][i], **body)
+            return json.loads(json.dumps(r["rulesets"][i]))
+        if rest == ["pulls"]:
+            if method == "POST":
+                r["next"] += 1
+                sha = r["branches"][body["head"]]
+                pr = {"number": r["next"], "state": "open", "head": {"ref": body["head"], "sha": sha}, "base": {"ref": body["base"]}}
+                r["prs"].insert(0, pr)
+                return pr
+            self.pulls_queries.append(q)
+            out = [p for p in r["prs"] if q.get("state", "open") in ("all", p["state"])]
+            if "head" in q:
+                out = [p for p in out if q["head"].endswith(":" + p["head"]["ref"])]
+            return out[:int(q.get("per_page", 30))]
+        if rest[0] == "commits" and rest[2] == "statuses":
+            return r["statuses"].get(rest[1], [])
+        if rest[0] == "commits" and rest[2] == "check-runs":
+            return {"check_runs": [{"name": n, "app": {"id": 15368}} for n in r["check_runs"].get(rest[1], [])]}
+        if rest[0] == "branches":
+            return {"commit": {"sha": r["branches"][rest[1]]}}
+        if rest[:2] == ["git", "ref"]:
+            b = "/".join(rest[3:])
+            if b not in r["branches"]:
+                raise guard.GhError(404, "Not Found")
+            return {"object": {"sha": r["branches"][b]}}
+        if rest == ["git", "refs"]:
+            b = body["ref"][len("refs/heads/"):]
+            r["branches"][b] = body["sha"]
+            r["files"][b] = dict(r["files"][r["default"]])
+            return {}
+        if rest[0] == "contents":
+            f = "/".join(rest[1:])
+            ref = q.get("ref") or (body or {}).get("branch") or r["default"]
+            if method == "PUT":
+                r["files"][ref][f] = base64.b64decode(body["content"]).decode("utf-8")
+                return {}
+            if f not in r["files"].get(ref, {}):
+                raise guard.GhError(404, "Not Found")
+            text = r["files"][ref][f]
+            return {"content": base64.b64encode(text.encode("utf-8")).decode("ascii"), "encoding": "base64", "sha": "blob-%d" % len(text)}
+        raise AssertionError("fake hub: unrouted %s %s" % (method, path))
+
+    def writes(self):
+        return [c for c in self.calls if c[0] != "GET"]
+
+
+# ------------------------------------------------------------------------------------------------------------------ the toy engine
+
+GATE_SOURCE = [".github/workflows/review-gate.yml", ".github/scripts/review_gate.py", "plugins/fwx/data/tags.default.json"] + [
+    "plugins/fwx/lib/fwx/" + p for p in ("__init__.py", "core/__init__.py", "core/tags.py", "core/record.py", "core/trusted.py", "core/globs.py")]
+
+
+def engine(top, origin="https://github.com/eng/forge.git"):
+    """A checkout of the engine with the gate's files and origin/main at its tip: (path, sha of the commit that added the gate files)."""
+    e = repo(os.path.join(top, "engine"), origin)
+    for rel in GATE_SOURCE:
+        write(os.path.join(e, rel), open(os.path.join(sandbox.FORGE, rel), encoding="utf-8").read())
+    write(os.path.join(e, "README.md"), "x\n")
+    sha = commit(e, "gate")
+    git(e, "update-ref", "refs/remotes/origin/main", sha)
+    git(e, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    return e, sha
+
+
+def project_repo(top, name, origin, files=None, branch="main"):
+    p = repo(os.path.join(top, "projects", name), origin, branch)
+    for rel, text in (files or {"README.md": "x\n"}).items():
+        write(os.path.join(p, rel), text)
+    commit(p, "first")
+    return p
+
+
+def prof(path, **kw):
+    d = {"project_path": path, "framework": True, "default_branch_protected": True}
+    d.update(kw)
+    return d
+
+
+def checks_of(rs):
+    for rule in rs["rules"]:
+        if rule["type"] == "required_status_checks":
+            return [c["context"] for c in rule["parameters"]["required_status_checks"]]
+    return None
+
+
+def run(top, hub, projects, plugins_root=None, eng=None, apply=False, name=None):
+    out = []
+    eng = eng or guard.Engine(os.path.join(top, "engine"))
+    code = guard.run(projects, plugins_root or os.path.join(top, "plugins"), hub, eng, name, apply, out.append)
+    return code, "\n".join(out)
+
+
+def toy():
+    top = sandbox.mkdtemp("guard-")
+    e, sha = engine(top)
+    os.makedirs(os.path.join(top, "plugins"))
+    return top, e, sha
+
+
+# ------------------------------------------------------------------------------------------------------------------ find
+
+def case_find():
+    top, e, _ = toy()
+    hub = Hub()
+    for s in ("o/a", "o/b", "o/plug", "o/na"):
+        hub.add(s, admin=s != "o/na")
+    projects = {
+        "proj-a": prof(project_repo(top, "proj-a", "https://github.com/o/a.git")),
+        "proj-b": prof(project_repo(top, "proj-b", "https://github.com/o/b.git")),
+        "proj-b2": prof(project_repo(top, "proj-b2", "https://github.com/o/b.git")),
+        "proj-nofw": prof(project_repo(top, "proj-nofw", "https://github.com/o/nofw.git"), framework=False),
+        "proj-off": prof(project_repo(top, "proj-off", "https://github.com/o/off.git"), default_branch_protected=False),
+        "proj-na": prof(project_repo(top, "proj-na", "https://github.com/o/na.git")),
+        "proj-away": prof(os.path.join(top, "projects", "away")),
+    }
+    plugins = os.path.join(top, "plugins")
+    plug = repo(os.path.join(plugins, "plug"), "ssh://github.com/o/plug.git")
+    write(os.path.join(plug, "forge-plugin.json"), "{}\n")
+    write(os.path.join(plug, ".claude", "forge-project.json"), '{"default_branch_protected": true}\n')
+    commit(plug)
+    unc = repo(os.path.join(plugins, "uncommitted"), "https://github.com/o/unc.git")
+    write(os.path.join(unc, "forge-plugin.json"), "{}\n")
+    commit(unc)
+    write(os.path.join(unc, ".claude", "forge-project.json"), '{"default_branch_protected": true}\n')
+    off = repo(os.path.join(plugins, "flagoff"), "https://github.com/o/flagoff.git")
+    write(os.path.join(off, "forge-plugin.json"), "{}\n")
+    write(os.path.join(off, ".claude", "forge-project.json"), '{"default_branch_protected": false}\n')
+    commit(off)
+    # a plugin inside its parent's repository: the parent's flag is not the plugin's
+    inner = os.path.join(top, "parentplugins")
+    repo(inner, "https://github.com/o/parent.git")
+    write(os.path.join(inner, "inside", "forge-plugin.json"), "{}\n")
+    write(os.path.join(inner, "inside", ".claude", "forge-project.json"), '{"default_branch_protected": true}\n')
+    commit(inner)
+    found = guard.find(projects, plugins, hub)
+    names = sorted(r.name for r in found.repos)
+    check(names == ["plug", "proj-a", "proj-b"],
+          "plugin repository with its own flag not guarded: got %s, want %s" % (names, ["plug", "proj-a", "proj-b"]))
+    check(len(found.looked) == 4, "one repository counted twice: looked at %d, want 4 (a, b once, plug, na)" % len(found.looked))
+    check(any("o/na" in s and "admin" in s for s in found.skipped), "a repository without admin is not a SKIP naming it: %s" % found.skipped)
+    check(not any(r.slug == "o/na" for r in found.repos), "a repository the owner is not admin of is guarded")
+    check(any("proj-away" in s for s in found.not_looked), "a project folder not on this machine is not listed: %s" % found.not_looked)
+    inside = guard.find({}, inner, hub)
+    check(inside.repos == [], "a plugin inside its parent's repository was guarded: %s" % [r.name for r in inside.repos])
+    b = [r for r in found.repos if r.slug == "o/b"][0]
+    check(sorted(b.names) == ["proj-b", "proj-b2"], "the shared repository does not name both projects: %s" % b.names)
+    # control: the same world with the flag of proj-a off finds one fewer
+    projects["proj-a"]["default_branch_protected"] = False
+    again = sorted(r.name for r in guard.find(projects, plugins, hub).repos)
+    check(again == ["plug", "proj-b"], "a project with the flag off is guarded: %s" % again)
+    # the scope: a NAME runs one repository, an unknown one is an error
+    code, out = run(top, hub, projects, name="plug")
+    check(code == 0 and "o/plug" in out and "o/b" not in out, "forge guard NAME did not scope to that repository: %s %s" % (code, out))
+    code, out = run(top, hub, projects, name="nope")
+    check(code == 1 and "unknown" in out, "an unknown NAME was not refused: %s %s" % (code, out))
+    check(guard.find({}, plugins, hub).repos[0].slug == "o/plug", "a plugin alone is not found")
+
+
+# ------------------------------------------------------------------------------------------------------------------ stages
+
+_worlds = [0]
+
+
+def stage_world(top, **kw):
+    hub = Hub()
+    r = hub.add("o/a", **kw)
+    _worlds[0] += 1
+    p = project_repo(top, "a%d" % _worlds[0], "https://github.com/o/a.git")
+    return hub, r, {"a": prof(p)}
+
+
+def case_stages():
+    top, e, _ = toy()
+    gate_ok = [{"context": "Review gate", "creator": {"login": "github-actions[bot]"}}]
+    # an existing ruleset with another name, its checks kept with their integration_id
+    hub, r, projects = stage_world(top)
+    rs = hub.ruleset("o/a", "Some name", ["deletion", "non_fast_forward", "pull_request"], checks=[{"context": "All checks", "integration_id": 15368}])
+    other = hub.ruleset("o/a", "Only me updates", ["update"])
+    before_other = json.dumps(other, sort_keys=True)
+    code, out = run(top, hub, projects)
+    check(code == 0 and not hub.writes(), "the dry-run wrote: %s" % hub.writes())
+    check("stage 2 waits for the first gate status" in out, "stage 1 did not say stage 2 waits: %s" % out)
+    run(top, hub, projects, apply=True)
+    now = r["rulesets"][rs["id"]]
+    check(now["name"] == "Some name" and len(r["rulesets"]) == 2, "the ruleset was not updated in place: %s" % [x["name"] for x in r["rulesets"].values()])
+    check(ADMIN_OK(now), "the admin bypass in pull_request mode was not set: %s" % now["bypass_actors"])
+    check(checks_of(now) == ["All checks"], "stage 1 made Review gate required before any gate status was seen: %s" % checks_of(now))
+    kept = [c for c in now["rules"] if c["type"] == "required_status_checks"][0]["parameters"]["required_status_checks"]
+    check(kept == [{"context": "All checks", "integration_id": 15368}], "the integration_id of a kept check was lost: %s" % kept)
+    check(r["allow_auto_merge"] is True, "allow_auto_merge was not turned on")
+    check(json.dumps(r["rulesets"][other["id"]], sort_keys=True) == before_other, "a ruleset with no pull_request rule was touched")
+    # a Review gate status by another login does not open stage 2 (control); an unrelated status context neither
+    r["prs"].append({"number": 1, "state": "open", "head": {"ref": "x", "sha": "s1"}})
+    r["statuses"]["s1"] = [{"context": "Review gate", "creator": {"login": "someone"}}, {"context": "ci", "creator": {"login": "github-actions[bot]"}}]
+    run(top, hub, projects, apply=True)
+    check(checks_of(r["rulesets"][rs["id"]]) == ["All checks"], "a status by another login opened stage 2: %s" % checks_of(r["rulesets"][rs["id"]]))
+    # the only PR with the gate's status is closed: stage 2 runs, keeping All checks (the one rebuilt list would drop it)
+    r["prs"][0]["state"] = "closed"
+    r["statuses"]["s1"] = gate_ok
+    run(top, hub, projects, apply=True)
+    got = checks_of(r["rulesets"][rs["id"]])
+    check(got == ["All checks", "Review gate"],
+          "required checks after apply: %s, want %s" % (got, ["All checks", "Review gate"]))
+    check(not any(c.get("integration_id") for c in [c for c in r["rulesets"][rs["id"]]["rules"][-1]["parameters"]["required_status_checks"] if c["context"] == "Review gate"]),
+          "Review gate was pinned to an integration")
+    check(all(q.get("state") == "all" and 0 < int(q.get("per_page", 99)) <= 20 for q in hub.pulls_queries if "head" not in q),
+          "the gate status was looked for with an unbounded or open-only pulls call: %s" % hub.pulls_queries)
+    # a second apply: nothing to change, nothing written
+    n = len(hub.writes())
+    code, out = run(top, hub, projects, apply=True)
+    check(code == 0 and "nothing to change" in out and len(hub.writes()) == n, "a second apply did not print nothing to change: %s %s" % (out, hub.writes()[n:]))
+
+    # no ruleset with a pull_request rule at all: one is created from the engine's body
+    hub, r, projects = stage_world(top)
+    hub.ruleset("o/a", "update only", ["update"])
+    run(top, hub, projects, apply=True)
+    made = [x for x in r["rulesets"].values() if x["name"] != "update only"]
+    check(len(made) == 1, "no ruleset was created when none had a pull_request rule: %s" % list(r["rulesets"].values()))
+    if made:
+        m = made[0]
+        types = sorted(x["type"] for x in m["rules"])
+        check(types == ["deletion", "non_fast_forward", "pull_request"], "the created ruleset's rules: %s" % types)
+        pr = [x for x in m["rules"] if x["type"] == "pull_request"][0]["parameters"]
+        check(pr["required_approving_review_count"] == 0, "the created ruleset requires approvals: %s" % pr)
+        check(m["conditions"]["ref_name"]["include"] == ["~DEFAULT_BRANCH"] and m["enforcement"] == "active" and ADMIN_OK(m),
+              "the created ruleset's target, enforcement or bypass is wrong: %s" % m)
+        check(checks_of(m) is None, "the created ruleset requires checks at stage 1: %s" % checks_of(m))
+    # an inactive ruleset is not the one updated
+    hub, r, projects = stage_world(top)
+    hub.ruleset("o/a", "off", ["pull_request"], enforcement="disabled")
+    run(top, hub, projects, apply=True)
+    check(len(r["rulesets"]) == 2, "a disabled ruleset was updated instead of creating one: %s" % len(r["rulesets"]))
+
+    # All checks only where a check run of that name reported on the default branch's head
+    for reported, want in ((["All checks"], ["Review gate", "All checks"]), (["lint"], ["Review gate"])):
+        hub, r, projects = stage_world(top)
+        rs = hub.ruleset("o/a", "p", ["pull_request"], checks=[])
+        r["prs"].append({"number": 1, "state": "closed", "head": {"ref": "x", "sha": "s1"}})
+        r["statuses"]["s1"] = gate_ok
+        r["check_runs"]["sha-main"] = reported
+        run(top, hub, projects, apply=True)
+        got = sorted(checks_of(r["rulesets"][rs["id"]]))
+        check(got == sorted(want), "check runs %s: required checks %s, want %s" % (reported, got, want))
+    # a repository with no gate status anywhere, on a no-checks ruleset: still waits
+    hub, r, projects = stage_world(top)
+    hub.ruleset("o/a", "p", ["pull_request"])
+    code, out = run(top, hub, projects, apply=True)
+    check("stage 2 waits for the first gate status" in out, "a repository with no PR did not wait for stage 2: %s" % out)
+
+
+def ADMIN_OK(rs):
+    return {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"} in rs["bypass_actors"]
+
+
+# ------------------------------------------------------------------------------------------------------------------ the guard PR
+
+def read_branch(r, path, branch=guard.BRANCH):
+    return r["files"].get(branch, {}).get(path)
+
+
+def parcel(catalogue, path):
+    sys.path.insert(0, os.path.join(sandbox.FORGE, "plugins", "fwx", "lib"))
+    from fwx.core import tags
+    return tags.classify([path], tags.validate(catalogue, "test"))["severity"]
+
+
+def case_pr():
+    top, e, sha = toy()
+    hub = Hub()
+    r = hub.add("o/a")
+    files = {"README.md": "x\n", "infra/firewall/rules.v4": "r\n", ".gitignore": "secret/\n", "docs/a.md": "d\n"}
+    p = project_repo(top, "a", "https://github.com/o/a.git", files)
+    status_before = git(p, "status", "--porcelain")
+    projects = {"a": prof(p, protected_paths=["infra/firewall/**", "secret/**", "docs/**"],
+                          production={"branches": ["main"], "commands": []})}
+    code, out = run(top, hub, projects, apply=True)
+    caller = read_branch(r, ".github/workflows/review-gate.yml")
+    cat = read_branch(r, ".github/tags.json")
+    check(caller is not None and cat is not None, "the guard PR branch lacks the caller or the catalogue: %s" % list(r["files"].get(guard.BRANCH, {})))
+    open_prs = [x for x in r["prs"] if x["head"]["ref"] == guard.BRANCH and x["state"] == "open"]
+    check(len(open_prs) == 1 and open_prs[0]["base"]["ref"] == "main", "no guard PR into the default branch: %s" % r["prs"])
+    pin = guard.Engine(e).pin()
+    check(pin == sha, "the pin is %s, want the gate's commit %s" % (pin, sha))
+    check(caller and caller.count(pin) == 2 and "eng/forge/.github/workflows/review-gate.yml@" + pin in caller and "engine_sha: " + pin in caller,
+          "the caller does not carry the same pin in uses: and in its input: %s" % caller)
+    check(caller and "permissions: {}" in caller and "branches: [main]" in caller and caller.count("zizmor: ignore[dangerous-triggers]") == 2,
+          "the caller lacks permissions {}, the default-branch filter or the zizmor ignore on both triggers")
+    check(git(p, "status", "--porcelain") == status_before and not os.path.exists(os.path.join(p, ".github")),
+          "the guard touched the local working tree")
+    cat_json = json.loads(cat or "{}")
+    sev = parcel(cat_json, "infra/firewall/rules.v4") if cat else None
+    check(sev == "critical", "protected path infra/firewall/rules.v4 classifies %s under the guard's catalogue, want critical" % sev)
+    check(cat_json.get("owner_merges") == "medium", "a production branch did not give owner_merges: medium: %s" % cat_json.get("owner_merges"))
+    sev = parcel(cat_json, "secret/key.txt") if cat else None
+    check(sev != "critical", "an ignored protected path (never in a PR) was added to the catalogue")
+    check("docs/**" not in json.dumps(cat_json) or parcel(cat_json, "docs/a.md") == "critical", "a tracked protected path was not added as critical")
+    dumped = json.dumps(cat_json)
+    check(dumped.count(".github/**") <= 1, "a path a tag already holds at critical was added again")
+    # reused while open: a second apply writes nothing
+    n = len(hub.writes())
+    code, out = run(top, hub, projects, apply=True)
+    check("nothing to change" in out and len(hub.writes()) == n, "a second apply with the guard PR open wrote or did not say nothing to change: %s" % out)
+    # the PR is merged: the default branch holds the files, still nothing to change
+    r["files"]["main"].update(r["files"][guard.BRANCH])
+    r["prs"][0]["state"] = "closed"
+    code, out = run(top, hub, projects, apply=True)
+    check("nothing to change" in out and len(hub.writes()) == n, "after the merge the guard still had something to change: %s" % out)
+    # a changed pin re-pins through the same branch
+    write(os.path.join(e, ".github", "scripts", "review_gate.py"), open(os.path.join(e, ".github", "scripts", "review_gate.py")).read() + "# x\n")
+    new = commit(e, "gate again")
+    git(e, "update-ref", "refs/remotes/origin/main", new)
+    code, out = run(top, hub, projects, apply=True)
+    check(new in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a newer pin did not re-pin the caller: %s" % out)
+    check(len([x for x in r["prs"] if x["state"] == "open"]) == 1, "the re-pin did not open one PR: %s" % r["prs"])
+    # no production branch, no owner_merges
+    hub2 = Hub()
+    r2 = hub2.add("o/a")
+    run(top, hub2, {"a": prof(p)}, apply=True)
+    check("owner_merges" not in json.loads(read_branch(r2, ".github/tags.json") or "{}"), "owner_merges was set without a production branch")
+    # a repository's own catalogue is kept
+    own = {"schema": 1, "unmatched": "low", "tags": {"area:x": {"floor": "high", "paths": ["x/**"]}}}
+    hub3 = Hub()
+    r3 = hub3.add("o/a")
+    r3["files"]["main"][".github/tags.json"] = json.dumps(own)
+    run(top, hub3, {"a": prof(p)}, apply=True)
+    got = json.loads(read_branch(r3, ".github/tags.json") or "{}")
+    check(got.get("unmatched") == "low" and "area:x" in got.get("tags", {}), "the repository's own catalogue was not the base: %s" % got)
+    # the engine's own repository gets no caller
+    hub4 = Hub()
+    r4 = hub4.add("eng/forge")
+    ep = project_repo(top, "engproj", "https://github.com/eng/forge.git")
+    run(top, hub4, {"f": prof(ep)}, apply=True)
+    check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
+          "the engine's own repository got a caller: %s" % list(r4["files"].get(guard.BRANCH, {})))
+    # the rendered caller through actionlint and zizmor, when they are on PATH
+    for tool, args in (("actionlint", []), ("zizmor", ["--offline"])):
+        d = sandbox.mkdtemp("guard-lint-")
+        write(os.path.join(d, ".github", "workflows", "review-gate.yml"), caller or "")
+        if shutil.which(tool):
+            res = subprocess.run([tool] + args + [os.path.join(d, ".github", "workflows", "review-gate.yml")], capture_output=True, text=True)
+            check(res.returncode == 0, "the rendered caller fails %s: %s" % (tool, (res.stdout + res.stderr)[-400:]))
+        else:
+            print("NOT RUN, NOT ARMED: %s is not on PATH, so the rendered caller was not checked with it" % tool)
+
+
+# ------------------------------------------------------------------------------------------------------------------ pin, writes, sync
+
+def imports(rel, seen):
+    """The files of the fwx package a module imports, transitively (fwx/__init__ and each package's __init__ with it)."""
+    root = os.path.join(sandbox.FORGE, "plugins", "fwx", "lib")
+    tree = ast.parse(open(os.path.join(sandbox.FORGE, rel), encoding="utf-8").read())
+    for node in ast.walk(tree):
+        mods = []
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "fwx":
+            mods = [node.module] + [node.module + "." + a.name for a in node.names]
+        elif isinstance(node, ast.Import):
+            mods = [a.name for a in node.names if a.name.split(".")[0] == "fwx"]
+        for m in mods:
+            parts = m.split(".")
+            for i in range(1, len(parts) + 1):
+                base = os.path.join(root, *parts[:i])
+                for cand in (base + ".py", os.path.join(base, "__init__.py")):
+                    if os.path.isfile(cand):
+                        r = os.path.relpath(cand, sandbox.FORGE).replace(os.sep, "/")
+                        if r not in seen:
+                            seen.add(r)
+                            imports(r, seen)
+    return seen
+
+
+def case_pin():
+    want = sorted(imports(".github/scripts/review_gate.py", {".github/scripts/review_gate.py"}) |
+                  {".github/workflows/review-gate.yml", "plugins/fwx/data/tags.default.json"})
+    have = sorted(guard.GATE_FILES)
+    for f in want:
+        check(f in have, "pin files lack %s, which review_gate.py imports through core.tags" % f if f.endswith("globs.py") else
+              "pin files lack %s, which the gate runs" % f)
+    check(have == want, "the pin's file list is not the gate's import closure: extra %s" % sorted(set(have) - set(want)))
+    top, e, sha = toy()
+    eng = guard.Engine(e)
+    check(eng.pin() == sha, "pin %s, want %s" % (eng.pin(), sha))
+    write(os.path.join(e, "unrelated.txt"), "u\n")
+    unrelated = commit(e, "unrelated")
+    git(e, "update-ref", "refs/remotes/origin/main", unrelated)
+    check(guard.Engine(e).pin() == sha, "an unrelated commit moved the pin")
+    write(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py"), open(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py")).read() + "# y\n")
+    touched = commit(e, "globs")
+    git(e, "update-ref", "refs/remotes/origin/main", touched)
+    check(guard.Engine(e).pin() == touched, "a change to globs.py did not move the pin")
+    check(guard.Engine(e).slug == "eng/forge", "the engine's owner/repo is not read from its origin: %s" % guard.Engine(e).slug)
+    # a commit on the local branch that origin does not have is not the pin
+    write(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py"), open(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py")).read() + "# z\n")
+    commit(e, "local only")
+    check(guard.Engine(e).pin() == touched, "a commit origin lacks became the pin")
+
+
+def case_writes():
+    top, e, _ = toy()
+    hub, r, projects = stage_world(top)
+    hub.ruleset("o/a", "p", ["pull_request"])
+    real = ALLOW
+    try:
+        guard.lib.may_write = lambda: (False, "forge: not the installed checkout")
+        code, out = run(top, hub, projects, apply=True)
+        check(not hub.writes() and code != 0 and "not the installed checkout" in out,
+              "--apply from a checkout that is not the installed one made writes %s (exit %s): %s" % (hub.writes()[:2], code, out))
+        guard.lib.may_write = lambda: (True, "")
+        run(top, hub, projects, apply=True)
+        check(hub.writes(), "control: with may_write true the apply wrote nothing")
+    finally:
+        guard.lib.may_write = real
+
+
+def case_sync_calls():
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import test_new as tn
+    w = tn.World("guard")
+    try:
+        log = os.path.join(w.top, "gh.log")
+        bin_dir = os.path.join(w.top, "ghbin")
+        fakebin.script(bin_dir, "gh", "import sys\nopen(%r, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nprint('{}')\n" % log)
+        env = dict(w.env, PATH=fakebin.path_with(bin_dir, ("python3", "git")))
+        for argv in (["sync"], ["sync", "--all"], ["skills"], ["session-start"]):
+            w.forge(*argv, env=env)
+        called = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
+        check(not called, "forge sync dry-run called gh: %s" % called)
+        subprocess.run([shutil.which("gh", path=env["PATH"]), "api", "repos/o/r"], env=env, capture_output=True)
+        check(os.path.exists(log), "control: the fake gh on PATH logs nothing")
+    finally:
+        w.close()
+
+
+for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls):
+    try:
+        case()
+    except Exception as exc:  # a case that raises is a failure, with where
+        import traceback
+        check(False, "%s raised %s: %s" % (case.__name__, type(exc).__name__, traceback.format_exc(limit=-3)))
+
+print("%d checks, %d failed" % (checks[0], len(fails)))
+sys.exit(1 if fails else 0)
