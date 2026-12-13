@@ -14,7 +14,8 @@ nothing made for the repository that failed), 2 usage or no usable configuration
 
 `seat` makes a worktree for a read-only critique worker through spawn, never in the main checkout: at the default branch's head, a child of the worktree
 that holds the phase branch (a top-level row `<milestone>-<phase>-<step>` when none does yet), prepared as a worker's (role `pre-mortem` or `post-mortem`),
-and saves the guard's snapshot of the shared git setup, with the HEAD, under `<fwx dir>/seats/` (keyed by the seat's real path, out of the seat's reach). Prints `{path, branch, id}`. `remove` compares
+and saves the guard's snapshot of the shared git setup, with the HEAD, under `<fwx dir>/seats/` (keyed by the seat's real path; that folder is in the shared `.git`, outside the seat's own git dir, so not where a worker looks, but not out of reach: the guard
+detects a change to the shared setup, it does not prevent one by a seat it cannot confine). Prints `{path, branch, id}`. `remove` compares
 that snapshot first: a change to the shared git setup exits 3 naming it, a stray file or a moved HEAD exits 1 naming it, and either keeps the worktree; a
 clean seat is removed with its branch (exit 0). Exit 1 too for a folder that is no seat or that Orca refuses to remove.
 """
@@ -46,8 +47,9 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _baseline(main, path):
-    """Where the baseline of the seat at `path` is kept: under the main checkout's fwx folder, which a seat has no reason to look in, never in the seat's
-    own git dir (inside the shared `.git/worktrees/`, which the watched seat can rewrite). Keyed by the seat's real path."""
+    """Where the baseline of the seat at `path` is kept: under the main checkout's fwx folder (`<git common dir>/fwx`: inside the shared `.git`, but outside the seat's own git dir, so
+    not where a seat looks), never in the seat's own git dir (inside `.git/worktrees/`, which the watched seat can rewrite). A seat that can write anywhere in the shared
+    `.git` can still reach it: the guard detects, it does not prevent. Keyed by the seat's real path."""
     return os.path.join(config.fwx_dir(main), "seats", "%s-%s.json" % (os.path.basename(path), hashlib.sha1(path.encode("utf-8")).hexdigest()[:12]))
 
 
