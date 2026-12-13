@@ -258,6 +258,17 @@ helpers.git(ws, "config", "core.hooksPath", "elsewhere")
 r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
 s.eq("relative hooksPath changed after the seat: exit code", r.returncode, 3)
 
+# a phase branch held by a worktree Orca does not list (a legacy .claude/worktrees one): the seat is top-level, and the repository is registered first
+# Seen red before the fix: FAIL: legacy holder: seat is top-level: got (False, 'path:<ws>/.claude/worktrees/v1-01-cross'), want (True, None)
+ws, a, phase, d, env = world()
+legacy = os.path.join(ws, ".claude", "worktrees", "v1-01-cross")
+helpers.git(ws, "worktree", "add", "-q", "-b", "fwx/v1-01-cross", legacy)
+r = helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", "postmortem", env=env)
+s.eq("legacy holder: seat exit code", r.returncode, 0)
+c = calls(d, "worktree", "create")
+s.eq("legacy holder: seat is top-level", ("--no-parent" in c[-1], flag(c[-1], "--parent-worktree")) if c else None, (True, None))
+s.eq("legacy holder: the repository was registered with Orca", len(calls(d, "repo", "add")), 1)
+
 # once the phase worktree holds the phase branch the seat is its child
 ws, a, phase, d, env = world()
 wts = {os.path.basename(x["path"]): x["path"] for x in lines(helpers.fwx(ws, "worktree", "phase", "--phase", phase, env=env).stdout)}

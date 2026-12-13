@@ -120,7 +120,9 @@ def cmd_seat(a):
         raise WaveError("no default branch of %s exists (looked for %s)" % (main, ", ".join(names)))
     branch = phases.phase_branch(r)
     holder = phases.branch_holder(main, branch)
-    parent = holder if holder and holder != os.path.realpath(main) else None
+    if sysutil.find_program("orca") is not None:
+        orca.ensure_repo(main)
+    parent = holder if holder and holder != os.path.realpath(main) and _id_of(holder) else None  # a holder Orca does not list (a legacy worktree) cannot be a parent
     step = "%s-%s" % (phases.worktree_name(r, None), a.step)
     st = {"worktrees": []}
     rec = spawn.create(st, lambda: None, main=main, repo=main, run="seat", name=step, sha=base, branch=None, role=ROLES[a.step], unit=a.step,
