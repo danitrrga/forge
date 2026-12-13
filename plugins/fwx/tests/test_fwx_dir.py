@@ -26,6 +26,7 @@ ALLOWED = {
     "config.py": "the owner of fwx_dir",
     "execute/base.py": "`linked`: whether a folder is a linked worktree of its own repository",
     "execute/orca.py": "the worker's own git dir and its exclude file",
+    "execute/guard.py": "the guarded repository's own git config and hooks, not fwx's state folder",
 }
 
 s = helpers.Suite()
