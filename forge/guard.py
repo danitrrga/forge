@@ -366,19 +366,25 @@ def _pr_steps(repo, gh, base, default, eng, steps):
         if e.status != 404:
             raise
         branch_exists = False
-    on_branch = {p: _text(gh, base, p, BRANCH) if branch_exists else None for p in desired}
-    todo = [p for p in desired if not same(p, (on_branch[p] or (None,))[0])]
+    # With no open guard PR the branch is whatever an old one left (delete_branch_on_merge is off): it is reset to the default
+    # branch's head and everything that differs from the default branch is written again, never committed onto that history.
+    fresh = not open_pr
+    have = on_default if fresh else {p: _text(gh, base, p, BRANCH) if branch_exists else None for p in desired}
+    todo = [p for p in desired if not same(p, (have[p] or (None,))[0])]
     if open_pr and not todo:
         return
 
     def go():
-        if not branch_exists:
+        if fresh or not branch_exists:
             head = gh("GET", "%s/branches/%s" % (base, quote(default, safe="")))["commit"]["sha"]
-            gh("POST", base + "/git/refs", {"ref": "refs/heads/" + BRANCH, "sha": head})
+            if branch_exists:
+                gh("PATCH", "%s/git/refs/heads/%s" % (base, BRANCH), {"sha": head, "force": True})
+            else:
+                gh("POST", base + "/git/refs", {"ref": "refs/heads/" + BRANCH, "sha": head})
         for p in todo:
             body = {"message": "chore(guard): %s" % p, "branch": BRANCH, "content": base64.b64encode(desired[p].encode("utf-8")).decode("ascii")}
-            if on_branch[p]:
-                body["sha"] = on_branch[p][1]
+            if have[p]:
+                body["sha"] = have[p][1]
             gh("PUT", "%s/contents/%s" % (base, p), body)
         if not open_pr:
             gh("POST", base + "/pulls", {"title": "chore(guard): the PR guard", "head": BRANCH, "base": default,

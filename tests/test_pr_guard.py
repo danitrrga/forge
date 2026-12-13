@@ -162,6 +162,12 @@ class Hub:
             if b not in r["branches"]:
                 raise guard.GhError(404, "Not Found")
             return {"object": {"sha": r["branches"][b]}}
+        if rest[:3] == ["git", "refs", "heads"] and method == "PATCH":
+            b = "/".join(rest[3:])
+            assert b in r["branches"] and body.get("force") is True, "fake hub: a ref update needs an existing branch and force"
+            r["branches"][b] = body["sha"]
+            r["files"][b] = dict(r["files"][[k for k, v in r["branches"].items() if v == body["sha"] and k != b][0]])
+            return {}
         if rest == ["git", "refs"]:
             b = body["ref"][len("refs/heads/"):]
             r["branches"][b] = body["sha"]
@@ -457,6 +463,20 @@ def case_pr():
     code, out = run(top, hub, projects, apply=True)
     check(new in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a newer pin did not re-pin the caller: %s" % out)
     check(len([x for x in r["prs"] if x["state"] == "open"]) == 1, "the re-pin did not open one PR: %s" % r["prs"])
+    # the guard PR was closed unmerged and the branch lingers (delete_branch_on_merge is off): the branch is reset to the default
+    # branch's head and both files are written again, never committed onto the stale history. Red before the fix: with the files
+    # unchanged the plan said `open the guard PR on forge/pr-guard ()` (nothing to write) and a stale extra file stayed on the branch.
+    r["files"][guard.BRANCH]["stale.txt"] = "old\n"
+    for x in r["prs"]:
+        x["state"] = "closed"
+    r["files"]["main"].pop(".github/tags.json", None)
+    r["files"]["main"].pop(".github/workflows/review-gate.yml", None)
+    code, out = run(top, hub, projects, apply=True)
+    check(".github/workflows/review-gate.yml" in out and ".github/tags.json" in out,
+          "reopening a closed guard PR did not name the files it writes: %s" % out)
+    check("stale.txt" not in r["files"][guard.BRANCH], "the guard branch kept stale history instead of being reset to the default branch")
+    check(len([x for x in r["prs"] if x["state"] == "open"]) == 1, "no guard PR was opened again: %s" % r["prs"])
+    check(any(c[0] == "PATCH" and "git/refs/heads/" + guard.BRANCH in c[1] for c in hub.calls), "the guard branch was not reset with a ref update")
     # no production branch, no owner_merges
     hub2 = Hub()
     r2 = hub2.add("o/a")
