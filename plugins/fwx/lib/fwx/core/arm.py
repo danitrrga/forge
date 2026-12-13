@@ -62,7 +62,7 @@ def _catalogue(repo, default):
         raise
     try:
         return tags.validate(json.loads(base64.b64decode((got or {})["content"])), "%s:%s" % (default, tags.FILE))
-    except (KeyError, TypeError, ValueError, binascii.Error) as e:
+    except (KeyError, TypeError, ValueError, binascii.Error, tags.TagsError) as e:
         raise gh.GhError("%s at %s is not a catalogue (%s)" % (tags.FILE, default, e))
 
 
