@@ -123,6 +123,26 @@ if args[:2] == ["repo", "list"]:
         sys.exit(1)
     print(json.dumps({"id": "x", "ok": True, "result": {"repos": fx["repos"]}}))
     sys.exit(0)
+if args[:2] in (["project", "setups"], ["project", "list"]):
+    if fx.get("rows_fail"):
+        sys.stderr.write("orca: project list failed\\n")
+        sys.exit(1)
+    key = "setups" if args[1] == "setups" else "projects"
+    print(json.dumps({"id": "x", "ok": True, "result": {key: fx.get(key, [])}}))
+    sys.exit(0)
+if args[:2] == ["project", "setup-delete"]:
+    sid = args[args.index("--setup") + 1] if "--setup" in args else None
+    if sid is None or sid not in [s["id"] for s in fx.get("setups", [])]:
+        print(json.dumps({"id": "x", "ok": False, "error": {"code": "setup_not_found", "message": "no such setup"}}))
+        sys.exit(1)
+    if "--force" not in args or sid in fx.get("delete_fail", []):
+        print(json.dumps({"id": "x", "ok": False, "error": {"code": "setup_has_details", "message": "Re-run with --force"}}))
+        sys.exit(1)
+    fx["setups"] = [s for s in fx["setups"] if s["id"] != sid]
+    with open(os.path.join(d, "fixture.json"), "w") as f:
+        json.dump(fx, f)
+    print(json.dumps({"id": "x", "ok": True, "result": {"removed": True}}))
+    sys.exit(0)
 if args[:2] == ["terminal", "list"]:
     if fx.get("terminal_fail"):
         sys.stderr.write("orca: terminal list failed\\n")
@@ -469,8 +489,8 @@ check("dry-run: the ignored-files reason names the first three offenders only",
       any(".env" in ln and "extra.log" in ln and "local.db" in ln and "notes.md" not in ln
           for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["ignbad"] + ":")),
       "line: %r" % [ln for ln in out.splitlines() if w["wt"]["ignbad"] in ln])
-READS = (["worktree", "list"], ["repo", "list"], ["terminal", "list"], ["orchestration", "worker-list"])
-want("dry-run: orca calls other than the four lists", [a for a in log(w, "orca.log") if a[:2] not in READS], [])
+READS = (["worktree", "list"], ["repo", "list"], ["terminal", "list"], ["orchestration", "worker-list"], ["project", "setups"], ["project", "list"])
+want("dry-run: orca calls other than the lists", [a for a in log(w, "orca.log") if a[:2] not in READS], [])
 check("dry-run: orca rm never called", not rm_calls(w))
 want("dry-run: the stale lock is still there", bool(lock_reason(w, "stale")), True)
 for name in w["wt"]:
@@ -662,6 +682,117 @@ for label, bad in (("terminal list fails", {"terminal_fail": True}), ("worker li
           all(len(verdict_of(w, out, n)) == 1 and verdict_of(w, out, n)[0].startswith("keep ") for n in REMOVED)
           and any("cannot ask Orca" in ln for ln in verdict_of(w, out, "merged")), "got %r" % verdict_of(w, out, "merged"))
     check("orca mode, %s: nothing left disk" % label, all(os.path.isdir(p) for p in w["wt"].values()))
+
+# -- hidden throwaway rows: a review clone or a live test's toy repo that Orca still lists after its folder went -------------
+# Rows are Orca's `project setups` joined to its `repo list` (hiddenAt) and `project list` (sourceRepoIds). One is deleted with
+# `project setup-delete --setup <id> --force --json` only when it is hidden, a legacy-repo, its path is a direct child of
+# forge-review-clones/ or fwx-live-*/toy-repo or agy-live-*/toy-repo, its project id is its own (repo:<id>, one source repo, no
+# other setup on it), its folder is gone or empty and no Orca terminal or worker is on it.
+# Seen failing first (against the script of T1, which never asked for project setups; 12 FAIL lines):
+#   FAIL rows: no 'project setups' call and no line for setup clone-a, want 'remove row clone-a (<path>, hidden throwaway)'
+# Negative controls, mutants of the finished script (PRUNE_WORKTREES_SCRIPT), each seen to fail this suite and put back:
+#   without the project-id check:   FAIL shared project id: setup-delete was called for toy-shared, want no call and a keep naming forge-setup
+#   without the folder check:       FAIL rows: line for clone-file is a keep naming 'not empty' -- got ['remove row clone-file ...']
+#   without the pattern check:      FAIL rows: line for stray is a keep naming 'throwaway pattern' -- got ['remove row stray ...']
+#   without the hidden check:       FAIL rows: line for visible is a keep naming 'not hidden' -- got ['remove row visible ...']
+#   without the in-use check:       FAIL rows: line for toy-busy is a keep naming 'in use by Orca terminal term_busy' -- got ['remove row toy-busy ...']
+ROW_REMOVED = ("clone-a", "toy-gone", "toy-empty")
+ROW_KEPT = {"visible": "not hidden", "clone-file": "not empty", "stray": "throwaway pattern", "nested": "throwaway pattern",
+            "toy-shared": "forge-setup", "forge-setup": "not hidden", "toy-multi": "source repos", "toy-busy": "in use by Orca terminal term_busy",
+            "toy-clone": "setup method"}
+
+
+def rows_world():
+    w = build()
+    tmp = os.path.join(w["top"], "Temp")
+    paths = {"clone-a": os.path.join(tmp, "forge-review-clones", "forge-aaa111-bbbbbb"),
+             "toy-gone": os.path.join(tmp, "fwx-live-abc", "toy-repo"),
+             "toy-empty": os.path.join(tmp, "agy-live-xyz", "toy-repo"),
+             "visible": os.path.join(tmp, "forge-review-clones", "forge-visible-cccccc"),
+             "clone-file": os.path.join(tmp, "forge-review-clones", "forge-file-dddddd"),
+             "stray": os.path.join(tmp, "somewhere", "forge-aaa111-bbbbbb"),
+             "nested": os.path.join(tmp, "forge-review-clones", "a", "b"),
+             "toy-shared": os.path.join(tmp, "fwx-live-shared", "toy-repo"),
+             "forge-setup": w["wt"]["main"],
+             "toy-multi": os.path.join(tmp, "fwx-live-multi", "toy-repo"),
+             "toy-busy": os.path.join(tmp, "fwx-live-busy", "toy-repo"),
+             "toy-clone": os.path.join(tmp, "fwx-live-clone", "toy-repo")}
+    os.makedirs(paths["toy-empty"])
+    put(os.path.join(paths["clone-file"], "keep.txt"), "x\n")
+    setups, repos, projects = [], [], []
+    for sid, path in paths.items():
+        hidden = sid not in ("visible", "forge-setup")
+        pid = "github:example/forge" if sid in ("toy-shared", "forge-setup") else "repo:" + sid
+        setups.append({"id": sid, "projectId": pid, "hostId": "local", "repoId": sid, "path": path, "displayName": "toy-repo",
+                       "kind": "git", "setupState": "ready", "setupMethod": "setup-clone" if sid == "toy-clone" else "legacy-repo"})
+        repos.append(dict({"id": sid, "path": path, "displayName": "toy-repo", "kind": "git"}, **({"hiddenAt": 1} if hidden else {})))
+    for sid in paths:
+        if sid not in ("toy-shared", "forge-setup"):
+            projects.append({"id": "repo:" + sid, "displayName": "toy-repo", "kind": "git",
+                             "sourceRepoIds": [sid, "other"] if sid == "toy-multi" else [sid]})
+    projects.append({"id": "github:example/forge", "displayName": "forge", "kind": "git", "sourceRepoIds": ["forge-setup", "toy-shared"]})
+    term = {"handle": "term_busy", "title": "t", "worktreePath": paths["toy-busy"].replace(os.sep, "/"), "orphaned": False, "connected": True}
+    set_fixture(w, setups=setups, projects=projects, repos=w["fixture"]["repos"] + repos, terminals=w["fixture"]["terminals"] + [term])
+    w["rows"] = paths
+    return w
+
+
+def row_lines(out, sid):
+    return [ln for ln in out.splitlines() if ln.startswith(("remove row %s " % sid, "keep row %s " % sid))]
+
+
+def deletes(w):
+    return [a for a in log(w, "orca.log") if a[:2] == ["project", "setup-delete"]]
+
+
+w = rows_world()
+rc, out, err = run(w)
+want("rows dry-run: exit code", rc, 0)
+check("rows: a 'project setups' call was made", ["project", "setups"] in log(w, "orca.log"), "orca calls: %r" % log(w, "orca.log"))
+for sid in ROW_REMOVED:
+    want("rows: line for %s" % sid, row_lines(out, sid), ["remove row %s (%s, hidden throwaway)" % (sid, w["rows"][sid])])
+for sid, why in ROW_KEPT.items():
+    ls = row_lines(out, sid)
+    check("rows: line for %s is a keep naming %r" % (sid, why), len(ls) == 1 and ls[0].startswith("keep row ") and why in ls[0], "got %r" % ls)
+check("shared project id: the keep names both setups", any("forge-setup" in ln and "toy-shared" in ln for ln in row_lines(out, "toy-shared")),
+      "got %r" % row_lines(out, "toy-shared"))
+check("rows: it says how many it looked at", "looked at %d hidden row(s): %d to remove, %d kept" % (len(w["rows"]), len(ROW_REMOVED), len(w["rows"]) - len(ROW_REMOVED)) in out, out[-600:])
+want("rows dry-run: the last line is still the worktree summary", summary(out)[:len("looked at %d worktree(s)" % T)], "looked at %d worktree(s)" % T)
+want("rows dry-run: setup-delete never called", deletes(w), [])
+
+rc, out, err = run(w, "--apply")
+want("rows apply: exit code", rc, 0)
+want("shared project id: setup-delete calls are exactly the removable rows (never toy-shared)", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
+want("rows apply: each call is `project setup-delete --setup <id> --force --json`", sorted(deletes(w)),
+     sorted([["project", "setup-delete", "--setup", sid, "--force", "--json"] for sid in ROW_REMOVED]))
+for sid in ROW_REMOVED:
+    want("rows apply: line for %s" % sid, row_lines(out, sid), ["remove row %s (%s, hidden throwaway): removed" % (sid, w["rows"][sid])])
+check("rows apply: the clone folder with a file is untouched", os.path.isfile(os.path.join(w["rows"]["clone-file"], "keep.txt")))
+check("rows apply: the empty folder is not deleted by the script", os.path.isdir(w["rows"]["toy-empty"]))
+rc, out, err = run(w)
+check("rows: a second run has nothing to remove", all(not ln.startswith("remove row") for ln in out.splitlines()), out[-600:])
+
+w = rows_world()
+set_fixture(w, delete_fail=["clone-a"])
+rc, out, err = run(w, "--apply")
+want("rows apply, one delete refused: exit code", rc, 1)
+check("rows apply, one delete refused: its line says failed and why", len(row_lines(out, "clone-a")) == 1 and ": failed: " in row_lines(out, "clone-a")[0]
+      and "no such setup" not in row_lines(out, "clone-a")[0] and "Re-run with --force" in row_lines(out, "clone-a")[0], "got %r" % row_lines(out, "clone-a"))
+want("rows apply, one delete refused: the others still go", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
+
+# a failed question keeps every row, and says it did not look
+w = rows_world()
+set_fixture(w, rows_fail=True)
+rc, out, err = run(w, "--apply")
+check("rows, project list fails: no setup-delete", not deletes(w))
+check("rows, project list fails: says NOT RUN, NOT ARMED for the rows", any(ln.startswith("NOT RUN, NOT ARMED") and "hidden" in ln for ln in out.splitlines()), out[-600:])
+want("rows, project list fails: the worktrees are still looked at", summary(out)[:len("looked at %d worktree(s)" % T)], "looked at %d worktree(s)" % T)
+
+# the terminal question failing keeps the rows (Orca cannot say who is on them)
+w = rows_world()
+set_fixture(w, terminal_fail=True)
+rc, out, err = run(w, "--apply")
+check("rows, terminal list fails: no setup-delete", not deletes(w), "calls %r" % deletes(w))
 
 # -- looking at nothing ------------------------------------------------------------------------------------------
 w = build()
