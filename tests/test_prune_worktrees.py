@@ -663,16 +663,28 @@ def verdict_of(w, out, name):
 
 w = build()
 term = {"handle": "term_m", "title": "Terminal 1", "worktreePath": w["wt"]["merged"].replace(os.sep, "/"), "connected": True}
-set_fixture(w, terminals=w["fixture"]["terminals"] + [dict(term, orphaned=True)])
+# a background terminal not adopted by a UI pane reports orphaned: true while its PTY is live (connected: true), as `fwx wave run`'s own sender does;
+# only a closed PTY (connected: false) or, with no `connected`, an orphaned one frees the worktree (plugins/fwx/lib/fwx/execute/orca.py terminal_alive)
+# Seen red before the fix: FAIL orca mode: an orphaned terminal whose PTY is connected keeps the worktree: got ['remove ... merged ...']
+base_terms = w["fixture"]["terminals"]
+set_fixture(w, terminals=base_terms + [dict(term, orphaned=True)])
 rc, out, err = run(w, mode="orca")
-check("orca mode: an orphaned terminal does not keep a worktree", len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("remove "),
+check("orca mode: an orphaned terminal whose PTY is connected keeps the worktree, naming it",
+      len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("keep ") and "in use by Orca terminal term_m" in verdict_of(w, out, "merged")[0],
       "got %r" % verdict_of(w, out, "merged"))
-set_fixture(w, terminals=w["fixture"]["terminals"][:-1] + [dict(term, orphaned=False)])
+for label, row in (("an orphaned terminal whose PTY is not connected", dict(term, orphaned=True, connected=False)),
+                   ("a terminal that is not connected", dict(term, orphaned=False, connected=False)),
+                   ("an orphaned terminal that says nothing of a connection", {k: v for k, v in dict(term, orphaned=True).items() if k != "connected"})):
+    set_fixture(w, terminals=base_terms + [row])
+    rc, out, err = run(w, mode="orca")
+    check("orca mode: %s does not keep a worktree" % label, len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("remove "),
+          "got %r" % verdict_of(w, out, "merged"))
+set_fixture(w, terminals=base_terms + [dict(term, orphaned=False)])
 rc, out, err = run(w, mode="orca")
 check("orca mode: a terminal that is not orphaned keeps the worktree, naming it",
       len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("keep ") and "in use by Orca terminal term_m" in verdict_of(w, out, "merged")[0],
       "got %r" % verdict_of(w, out, "merged"))
-set_fixture(w, terminals=w["fixture"]["terminals"][:-1], workers=[{"dispatchId": "ctx_gone", "workspace": w["ids"]["merged"], "liveness": "exited", "state": "succeeded"},
+set_fixture(w, terminals=base_terms, workers=[{"dispatchId": "ctx_gone", "workspace": w["ids"]["merged"], "liveness": "exited", "state": "succeeded"},
                                                               {"dispatchId": "ctx_none", "state": "succeeded", "liveness": "live"}])
 rc, out, err = run(w, mode="orca")
 check("orca mode: an exited worker, and one with no workspace, do not keep a worktree",

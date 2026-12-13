@@ -15,7 +15,7 @@ by real path: a worktree only git lists (Orca hides one outside its own folders)
   - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (forge.sysutil.pid_alive; then it is
     unlocked first, and locked again with the same reason when the removal fails);
   - nothing is using it. On Linux no process has its cwd inside it (a CI runner can sit in a clean, merged worktree for days). On
-    Windows and macOS, which have no /proc, `orca terminal list --json` shows no terminal on it that is not orphaned and
+    Windows and macOS, which have no /proc, `orca terminal list --json` shows no live terminal on it (its PTY connected) and
     `orca orchestration worker-list --json` no live worker of any run (a list scoped to the bound run is repeated per run of
     `run-list`); when either question fails every worktree is kept;
   - `gh pr list --head <branch> --state merged` returns a same-repository PR into the repo's default branch whose
@@ -230,7 +230,9 @@ ORCA_USE = None  # the last answer of orca: [(path, 'Orca terminal T' or 'Orca w
 
 
 def orca_users():
-    """The places Orca has a terminal that is not orphaned or a live worker, as [(path, who)]; LookupError when it cannot say."""
+    """The places Orca has a live terminal or a live worker, as [(path, who)]; LookupError when it cannot say. A terminal is live as in
+    plugins/fwx/lib/fwx/execute/orca.py `terminal_alive`: `connected` says so when it is there (a background terminal not adopted by a UI pane is
+    `orphaned` with its PTY still connected), else it is live unless orphaned."""
     users = []
     res = orca_result(["terminal", "list", "--json"], "orca terminal list --json")
     terminals = res.get("terminals") if isinstance(res, dict) else None
@@ -239,7 +241,8 @@ def orca_users():
     if res.get("truncated"):
         raise LookupError("`orca terminal list --json` is cut short (%s of %s terminals)" % (len(terminals), res.get("totalCount")))
     for t in terminals:
-        if isinstance(t, dict) and isinstance(t.get("worktreePath"), str) and t.get("orphaned") is not True:
+        if isinstance(t, dict) and isinstance(t.get("worktreePath"), str) and not t.get("exitCause") and (
+                t["connected"] is True if "connected" in t else t.get("orphaned") is not True):
             users.append((t["worktreePath"], "Orca terminal %s" % t.get("handle")))
     live, source = worker_users()
     users += live
