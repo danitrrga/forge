@@ -241,6 +241,34 @@ s.eq("stray file: exit code", r.returncode, 1)
 s.ok("stray file: stderr names it", "notes-left-behind.txt" in r.stderr, r.stderr)
 s.ok("stray file: the worktree is kept", os.path.isdir(sp))
 
+# a relative core.hooksPath (forge's own `githooks`, husky's `.husky/_`) set before the seat and never touched: a clean seat is removed
+# Seen red before the fix: FAIL: relative hooksPath: remove exit code: got 3, want 0 (the hooks path changed to <seat>/githooks)
+ws, a, phase, d, env = world()
+helpers.write(ws, "githooks/pre-commit", "#!/bin/sh\n")
+helpers.git(ws, "config", "core.hooksPath", "githooks")
+sp = seat_of(ws, phase, "premortem", env)
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("relative hooksPath: remove exit code", r.returncode, 0)
+s.ok("relative hooksPath: the worktree is gone", sp != "" and not os.path.exists(sp), r.stderr)
+# and a change after the seat is still caught (negative control)
+ws, a, phase, d, env = world()
+helpers.git(ws, "config", "core.hooksPath", "githooks")
+sp = seat_of(ws, phase, "premortem", env)
+helpers.git(ws, "config", "core.hooksPath", "elsewhere")
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("relative hooksPath changed after the seat: exit code", r.returncode, 3)
+
+# a phase branch held by a worktree Orca does not list (a legacy .claude/worktrees one): the seat is top-level, and the repository is registered first
+# Seen red before the fix: FAIL: legacy holder: seat is top-level: got (False, 'path:<ws>/.claude/worktrees/v1-01-cross'), want (True, None)
+ws, a, phase, d, env = world()
+legacy = os.path.join(ws, ".claude", "worktrees", "v1-01-cross")
+helpers.git(ws, "worktree", "add", "-q", "-b", "fwx/v1-01-cross", legacy)
+r = helpers.fwx(ws, "worktree", "seat", "--phase", phase, "--step", "postmortem", env=env)
+s.eq("legacy holder: seat exit code", r.returncode, 0)
+c = calls(d, "worktree", "create")
+s.eq("legacy holder: seat is top-level", ("--no-parent" in c[-1], flag(c[-1], "--parent-worktree")) if c else None, (True, None))
+s.eq("legacy holder: the repository was registered with Orca", len(calls(d, "repo", "add")), 1)
+
 # once the phase worktree holds the phase branch the seat is its child
 ws, a, phase, d, env = world()
 wts = {os.path.basename(x["path"]): x["path"] for x in lines(helpers.fwx(ws, "worktree", "phase", "--phase", phase, env=env).stdout)}

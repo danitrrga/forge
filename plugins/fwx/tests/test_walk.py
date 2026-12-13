@@ -119,7 +119,7 @@ def quit_app(url):
 class World:
     """A toy repo whose .claude/fwx.json names the toy app, a phase folder, a state folder for the app and the fake's log."""
 
-    def __init__(self, app_run=None, with_app_run=True, path=PATH, env=None, orca=False):
+    def __init__(self, app_run=None, with_app_run=True, path=PATH, env=None, orca=False, setup=None):
         self.port = helpers.free_port()
         self.url = "http://127.0.0.1:%d/" % self.port
         self.state = helpers.mkdtemp("fwx-walk-state-")
@@ -132,8 +132,14 @@ class World:
                "down": "%s -c %s" % (shlex.quote(SHELL_SAFE), shlex.quote("import urllib.request; urllib.request.urlopen('%s__quit').read()" % self.url)),
                "run": "", "url": self.url, "login": "demo user", "ready": READY, "ready_timeout_s": 20 * SCALE}
         app.update(app_run or {})
+        if setup:  # an app that needs what worktree_setup installs: `up` refuses to start without it
+            app["up"] = "test -f deps.ok || exit 9; " + app["up"]
         cfg = {"project": {"app_run": app}} if with_app_run else {"project": {}}
+        if setup:
+            cfg["project"]["worktree_setup"] = setup
         files = {"README": "toy\n", ".claude/fwx.json": json.dumps(cfg)}
+        if setup:
+            files[".gitignore"] = "deps.ok\n"
         self.orca_dir = None
         if orca:  # a fake orca first on PATH; the repository is named alpha, as Orca names the folder of its worktrees after it
             self.orca_dir = helpers.mkdtemp("fwx-walk-orca-")
@@ -804,6 +810,22 @@ with World(orca=True) as w:
     cwd3 = up_cwd(w)
     s.ok("a start after a kept worktree: up ran in another one", cwd3 is not None and not same(cwd3, cwd2), "%s" % cwd3)
     w.stop()
+
+# the walk's worktree is prepared like any other: project.worktree_setup runs in it before `up`
+# Seen red before the fix: FAIL: setup: start exit 1, want 0: ... up exited 9 (deps.ok missing in the walk's worktree)
+with World(orca=True, setup=["echo ok > deps.ok"]) as w:
+    phase = w.phase_worktree()
+    r = w.start("--repo", phase)
+    s.eq("worktree_setup: start exit %d, want 0: %s" % (r.returncode, out(r)[-300:]), r.returncode, 0)
+    cwd_up = up_cwd(w)
+    s.ok("worktree_setup ran in the walk's worktree (%s)" % cwd_up, cwd_up is not None and os.path.isfile(os.path.join(cwd_up, "deps.ok")), "")
+    w.stop()
+# a failing setup fails the start and takes the worktree away (negative control of the check above)
+with World(orca=True, setup=["exit 5"]) as w:
+    phase = w.phase_worktree()
+    r = w.start("--repo", phase)
+    s.eq("failing worktree_setup: start exit %d, want 1" % r.returncode, r.returncode, 1)
+    s.eq("failing worktree_setup: the worktree was removed", len(w.orca_calls("worktree", "rm")), 1)
 
 # the part's repo is not an Orca worktree: a top-level row; a start that fails takes its worktree away again
 with World(orca=True, env={"FAKE_AB_NO_CHROME": "1"}) as w:

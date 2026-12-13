@@ -32,7 +32,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from fwx import config, sysutil
-from fwx.execute import orca, spawn
+from fwx.execute import orca, spawn, worktree_setup
 from fwx.execute.base import WaveError, out
 
 VERSION = "agent-browser 0.43.0"  # the version Orca bundles; any other is a NOT RUN
@@ -266,10 +266,12 @@ def _make_worktree(run, run_dir, repo, part, rnd):
         listed = any(isinstance(r, dict) and r.get("path") and os.path.realpath(r["path"]) == here for r in orca.worktree_list())
         if not listed:
             orca.ensure_repo(top)
-        return spawn.create(st, save, main=config.main_checkout(repo), repo=top, run="ui-walk", name="%s-ui-walk-r%s" % (part, rnd), sha=sha,
+        path = spawn.create(st, save, main=config.main_checkout(repo), repo=top, run="ui-walk", name="%s-ui-walk-r%s" % (part, rnd), sha=sha,
                             branch="fwx-wt/ui-walk-%s-r%s" % (part, rnd), role="ui-walk", unit="%s-%s" % (part, rnd), comment="fwx ui walk",
                             parent=here if listed else None)["path"]
-    except WaveError as e:
+        worktree_setup.run(path, config.setup_commands(path))  # Orca made it with --setup skip: the app's dependencies are not there yet
+        return path
+    except (WaveError, config.ConfigError, worktree_setup.SetupFailed) as e:
         raise Failed("the walk's worktree could not be made: %s" % e)
 
 
