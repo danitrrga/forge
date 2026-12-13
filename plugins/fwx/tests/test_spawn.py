@@ -86,7 +86,7 @@ s.eq("orca: the record was saved before Orca was asked (no path yet), and again 
      [(n, [w["path"] for w in rows]) for rows, n in saves], [(0, [None]), (1, [rec["path"]])])
 s.ok("orca: the pending record names the branch it will hold", saves and saves[0][0][0]["branch"] == "fwx-wt/r-1-T1", repr(saves[:1]))
 
-rec0 = make(repo, d, st, parent=None)  # no parent: `--no-parent`
+rec0 = make(repo, d, st, name="T0", branch="fwx-wt/r-1-T0", parent=None)  # no parent: `--no-parent`
 argv = asked(d, "worktree", "create")[-1]
 s.ok("orca: no parent asks `--no-parent` and no `--parent-worktree`", "--no-parent" in argv and "--parent-worktree" not in argv, repr(argv))
 
