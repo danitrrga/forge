@@ -16,6 +16,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from urllib.parse import quote
@@ -84,7 +85,10 @@ class GuardError(Exception):
 
 def gh_api(method, path, body=None):
     """The real `gh api`: JSON in, JSON out, GhError on a failed call or a missing gh."""
-    cmd = ["gh", "api", "-X", method, path] + (["--input", "-"] if body is not None else [])
+    exe = shutil.which("gh")  # Windows resolves a bare name to an .exe only, never a .cmd on PATH
+    if exe is None:
+        raise GhError(0, "gh is not installed")
+    cmd = [exe, "api", "-X", method, path] + (["--input", "-"] if body is not None else [])
     try:
         r = subprocess.run(cmd, input=json.dumps(body) if body is not None else None, capture_output=True, text=True, encoding="utf-8")
     except FileNotFoundError:

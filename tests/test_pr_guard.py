@@ -559,8 +559,19 @@ def case_sync_calls():
         bin_dir = os.path.join(w.top, "ghbin")
         fakebin.script(bin_dir, "gh", "import sys\nopen(%r, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nprint('{}')\n" % log)
         env = dict(w.env, PATH=fakebin.path_with(bin_dir, ("python3", "git")))
-        for argv in (["sync"], ["sync", "--all"], ["skills"], ["session-start"]):
+        # A world a guard step could act in: the checkout has a github.com origin and one project is guarded (a world with neither
+        # makes no gh call whatever the sequence holds, so the check below could not fail).
+        git(w.root, "remote", "add", "origin", "https://github.com/eng/forge.git")
+        proj = project_repo(w.top, "gp", "https://github.com/o/gp.git")
+        write(os.path.join(w.root, "config", "projects", "gp.claude.json"),
+              json.dumps({"project_path": proj, "framework": True, "default_branch_protected": True}))
+        code, out = w.forge("guard", env=env)
+        armed = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
+        check(any("repos/o/gp" in c for c in armed), "control: forge guard in this world made no gh call for the guarded project (exit %s): %s %s" % (code, armed, out))
+        open(log, "w").close()
+        for argv in (["sync"], ["sync", "--all"], ["skills"]):
             w.forge(*argv, env=env)
+        w.forge("session-start", env=env, cwd=proj)
         called = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
         check(not called, "forge sync dry-run called gh: %s" % called)
         subprocess.run([shutil.which("gh", path=env["PATH"]), "api", "repos/o/r"], env=env, capture_output=True)
