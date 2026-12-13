@@ -128,6 +128,38 @@ rows = [
 check("children of the phase worktree", live_check.children_of(rows, "p"), ["w1", "w2"])
 check("no children", live_check.children_of(rows, "w1"), [])
 
+# Teardown must see a worker that real Orca still reports live: `worker-show --json` answers state "ready", liveness "live" for an
+# active worker (never "running"/"alive"). Seen failing first (the check looked for state "running" or liveness "alive"):
+#   FAIL: a live worker in state ready is reported still active after teardown: got [], want one failure
+import json
+import subprocess
+
+
+def teardown_failures(result):
+    top = tempfile.mkdtemp(prefix="lc-td-")
+    try:
+        subprocess.run(["git", "init", "-q", top], check=True)
+        run_dir = os.path.join(top, ".git", "fwx", "runs", "r1")
+        os.makedirs(run_dir)
+        with open(os.path.join(run_dir, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"workers": {"a": {"dispatch": "ctx_1", "released": True}}, "worktrees": []}, f)
+        real = live_check._orca
+        live_check._orca = lambda *a, timeout=120: (0, {"ok": True, "result": result}, "", "")
+        out = []
+        try:
+            live_check._check_teardown(top, os.path.join(top, "wt"), "b", "r1", "t", out)
+        finally:
+            live_check._orca = real
+        return [m for m in out if "still active" in m]
+    finally:
+        live_check._rmtree(top)
+
+
+check("a live worker in state ready is reported still active after teardown",
+      len(teardown_failures({"state": "ready", "liveness": "live", "activity": "working"})), 1)
+check("an exited worker is not reported after teardown",
+      teardown_failures({"state": "succeeded", "liveness": "exited"}), [])
+
 for f in failures:
     print("FAIL:", f)
 sys.exit(1 if failures else 0)

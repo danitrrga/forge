@@ -147,13 +147,17 @@ if args[:2] == ["terminal", "list"]:
     if fx.get("terminal_fail"):
         sys.stderr.write("orca: terminal list failed\\n")
         sys.exit(1)
-    print(json.dumps({"id": "x", "ok": True, "result": {"terminals": fx.get("terminals", []), "totalCount": len(fx.get("terminals", []))}}))
+    res = {"terminals": fx.get("terminals", []), "totalCount": len(fx.get("terminals", [])), "truncated": bool(fx.get("terminals_truncated"))}
+    print(json.dumps({"id": "x", "ok": True, "result": res}))
     sys.exit(0)
 if args[:2] == ["orchestration", "worker-list"]:
     if fx.get("worker_fail"):
         print(json.dumps({"id": "x", "ok": False, "error": {"code": "runtime_unavailable", "message": "no runtime"}}))
         sys.exit(1)
-    print(json.dumps({"id": "x", "ok": True, "result": {"workers": fx.get("workers", [])}}))
+    pages = fx.get("worker_pages") or [fx.get("workers", [])]
+    n = int(args[args.index("--cursor") + 1][len("page"):]) if "--cursor" in args else 0
+    res = {"workers": pages[n], "nextCursor": "page%%d" %% (n + 1) if n + 1 < len(pages) or fx.get("worker_endless") else False}
+    print(json.dumps({"id": "x", "ok": True, "result": res}))
     sys.exit(0)
 if args[:2] == ["worktree", "rm"]:
     sel = args[args.index("--worktree") + 1]
@@ -683,6 +687,30 @@ for label, bad in (("terminal list fails", {"terminal_fail": True}), ("worker li
           and any("cannot ask Orca" in ln for ln in verdict_of(w, out, "merged")), "got %r" % verdict_of(w, out, "merged"))
     check("orca mode, %s: nothing left disk" % label, all(os.path.isdir(p) for p in w["wt"].values()))
 
+# -- Orca pages its answers: a live worker on page 2 keeps the worktree; a list that is cut short keeps every worktree -------
+# Seen failing first (orca_users read page 1 only and ignored `truncated`; live Orca: 100 of 614 dispatches, nextCursor set):
+#   FAIL worker on page 2 of worker-list: line for merged is a keep naming 'in use by Orca worker ctx_page2' -- got ['remove <path> (feat/merged, PR #11 merged)']
+#   FAIL terminal list truncated: every worktree is a keep naming 'cannot ask Orca' -- got ['remove <path> ...']
+#   FAIL worker list never ends: ... -- got ['remove <path> ...']
+w = build()
+live = {"dispatchId": "ctx_page2", "workspace": w["ids"]["merged"], "liveness": "live", "state": "ready"}
+set_fixture(w, worker_pages=[[{"dispatchId": "ctx_old", "workspace": w["ids"]["merged"], "liveness": "exited"}], [live]])
+rc, out, err = run(w, mode="orca")
+check("worker on page 2 of worker-list: line for merged is a keep naming 'in use by Orca worker ctx_page2'",
+      len(verdict_of(w, out, "merged")) == 1 and "in use by Orca worker ctx_page2" in verdict_of(w, out, "merged")[0], "got %r" % verdict_of(w, out, "merged"))
+asks = log(w, "orca.log")
+asked = [a for a in asks if a[:2] == ["orchestration", "worker-list"]]
+check("worker-list asks only for active terminals and follows the cursor", len(asked) == 2 and all("--terminal-state" in a and a[a.index("--terminal-state") + 1] == "active" for a in asked)
+      and asked[1][asked[1].index("--cursor") + 1] == "page1", "calls %r" % asked)
+for label, bad in (("terminal list truncated", {"terminals_truncated": True}), ("worker list never ends", {"worker_endless": True})):
+    w = build()
+    set_fixture(w, **bad)
+    rc, out, err = run(w, "--apply", mode="orca")
+    check("%s: not one worktree is removed" % label, not rm_calls(w) and not any(ln.startswith("remove ") for ln in out.splitlines()), out[-400:])
+    check("%s: every worktree is a keep naming 'cannot ask Orca'" % label,
+          all(len(verdict_of(w, out, n)) == 1 and verdict_of(w, out, n)[0].startswith("keep ") for n in REMOVED)
+          and any("cannot ask Orca" in ln for ln in verdict_of(w, out, "merged")), "got %r" % verdict_of(w, out, "merged"))
+
 # -- hidden throwaway rows: a review clone or a live test's toy repo that Orca still lists after its folder went -------------
 # Rows are Orca's `project setups` joined to its `repo list` (hiddenAt) and `project list` (sourceRepoIds). One is deleted with
 # `project setup-delete --setup <id> --force --json` only when it is hidden, a legacy-repo, its path is a direct child of
@@ -857,6 +885,18 @@ if LINUX:
     _got = _mod.in_use(os.path.join(_top, "elsewhere"))
     check("a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes'",
           isinstance(_got, str) and "cannot scan processes" in _got, "got %r" % (_got,))
+
+# -- a program's UTF-8 output is read as UTF-8 whatever the system's default encoding (Windows: cp1252) -------------------
+# Seen failing first (run() decoded with the locale: under cp1252 byte 0x8f of U+23F1 is undefined, the reader thread died and stdout was None):
+#   FAIL run() under a cp1252 default decodes UTF-8 output: got 'child exited 1: ... TypeError / AttributeError on None stdout'
+_child = ("import importlib.util, sys\n"
+          "spec = importlib.util.spec_from_file_location('pw', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+          "rc, out, err = m.run([sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b\"a\\\\xe2\\\\x8f\\\\xb1b\")'])\n"
+          "sys.stdout.buffer.write(('%d|' % rc).encode() + out.encode('utf-8'))\n")
+_env = dict(os.environ, PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", LC_ALL="C", PYTHONIOENCODING="utf-8")
+_r = subprocess.run([sys.executable, "-X", "utf8=0", "-c", _child, SCRIPT], capture_output=True, env=_env)
+check("run() under a cp1252/ascii default decodes UTF-8 output", _r.returncode == 0 and _r.stdout.decode("utf-8") == "0|a\u23f1b",
+      "child exited %d: %r %r" % (_r.returncode, _r.stdout[-200:], _r.stderr[-300:]))
 
 if failures:
     for f in failures:

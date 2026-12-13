@@ -468,7 +468,7 @@ def _check_teardown(repo, wt, branch, run_id, label, failures):
         rc, body, _, _ = _orca("orchestration", "worker-show", "--dispatch", did)
         if rc == 0 and isinstance(body, dict):
             res = body.get("result") or {}
-            if res.get("state") == "running" or res.get("liveness") == "alive":
+            if res.get("liveness") == "live":
                 failures.append("%s: worker %s (%s) still active after teardown: %r" % (label, k, did, res))
     if fwx_cleanup.branch_locked(wt, branch):
         failures.append("%s: branch lock for %s is still held" % (label, branch))
