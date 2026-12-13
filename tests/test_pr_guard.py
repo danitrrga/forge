@@ -310,7 +310,7 @@ def stage_world(top, **kw):
 
 def case_stages():
     top, e, _ = toy()
-    gate_ok = [{"context": "Review gate", "creator": {"login": "github-actions[bot]"}}]
+    gate_ok = [{"context": "Review gate", "state": "success", "creator": {"login": "github-actions[bot]"}}]
     # an existing ruleset with another name, its checks kept with their integration_id
     hub, r, projects = stage_world(top)
     rs = hub.ruleset("o/a", "Some name", ["deletion", "non_fast_forward", "pull_request"], checks=[{"context": "All checks", "integration_id": 15368}])
@@ -333,6 +333,12 @@ def case_stages():
     r["statuses"]["s1"] = [{"context": "Review gate", "creator": {"login": "someone"}}, {"context": "ci", "creator": {"login": "github-actions[bot]"}}]
     run(top, hub, projects, apply=True)
     check(checks_of(r["rulesets"][rs["id"]]) == ["All checks"], "a status by another login opened stage 2: %s" % checks_of(r["rulesets"][rs["id"]]))
+    # a gate that crashed posts `error`: that is no proof the call works, and requiring it would freeze the repository (negative control:
+    # with gate_seen counting any state this printed `required checks ['All checks', 'Review gate']` here, red before the fix)
+    r["prs"][0]["state"] = "closed"
+    r["statuses"]["s1"] = [{"context": "Review gate", "state": "error", "creator": {"login": "github-actions[bot]"}}]
+    run(top, hub, projects, apply=True)
+    check(checks_of(r["rulesets"][rs["id"]]) == ["All checks"], "a gate status in state error opened stage 2: %s" % checks_of(r["rulesets"][rs["id"]]))
     # the only PR with the gate's status is closed: stage 2 runs, keeping All checks (the one rebuilt list would drop it)
     r["prs"][0]["state"] = "closed"
     r["statuses"]["s1"] = gate_ok
@@ -585,7 +591,7 @@ def guarded_world(top, production=True):
     hub = Hub()
     r = hub.add("o/a")
     r["prs"].append({"number": 1, "state": "closed", "head": {"ref": "x", "sha": "s1"}})
-    r["statuses"]["s1"] = [{"context": "Review gate", "creator": {"login": "github-actions[bot]"}}]
+    r["statuses"]["s1"] = [{"context": "Review gate", "state": "success", "creator": {"login": "github-actions[bot]"}}]
     p = project_repo(top, "a", "https://github.com/o/a.git", {"README.md": "x\n", "infra/fw.v4": "r\n"})
     extra = {"production": {"branches": ["main"], "commands": []}} if production else {}
     projects = {"a": prof(p, protected_paths=["infra/**"], **extra)}

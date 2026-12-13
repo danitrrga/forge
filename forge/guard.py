@@ -255,10 +255,11 @@ def _rule(rs, kind):
 
 
 def gate_seen(gh, base):
-    """Whether a `Review gate` status by github-actions[bot] is on the head of one of the newest PRs, open or closed."""
+    """Whether a `Review gate` status by github-actions[bot] that ran (success or pending, never error or failure) is on the head of one
+    of the newest PRs, open or closed: a gate that crashed proves nothing, and requiring it would freeze the repository."""
     for pr in gh("GET", "%s/pulls?state=all&sort=created&direction=desc&per_page=%d" % (base, NEWEST)):
         for s in gh("GET", "%s/commits/%s/statuses?per_page=30" % (base, pr["head"]["sha"])):
-            if s.get("context") == GATE and (s.get("creator") or {}).get("login") == BOT:
+            if s.get("context") == GATE and s.get("state") in ("success", "pending") and (s.get("creator") or {}).get("login") == BOT:
                 return True
     return False
 
