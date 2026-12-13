@@ -13,9 +13,12 @@ records ordered by created_at, the newest at the head deciding (evaluate_head). 
 open into the default branch at that head, when the run starts and again right before the post; otherwise nothing is posted
 (a stacked, closed, retargeted or force-pushed PR: its own event decides).
 
+Called from another repository (GATE_REPO names its checkout), the catalogue and the recipe are that repository's, read at its
+HEAD, while the rules and this script are always the checkout this file is in (the engine's, pinned by the caller).
+
 Decision: low passes at once. Medium and high pass when the newest collaborator review record at the head passes
-fwx.core.record (judge). Critical, or any PR labelled `review`, never passes here: pending, "owner merges", and the owner's merge
-is what releases it. A bot's PR follows the same rules. The status reads `<severity> [<tags>]: <what passed or is owed>`.
+fwx.core.record (judge). A PR at or above the catalogue's `owner_merges` (critical when it has none), or labelled `review`, never
+passes here: pending, "owner merges", and the owner's merge is what releases it. A bot's PR follows the same rules. The status reads `<severity> [<tags>]: <what passed or is owed>`.
 
 Run with GH_TOKEN, REPO and PR in the environment. Once the head is known, any failure (a failed import of the rules, an
 unreadable catalogue or recipe, a file listing that falls short) posts `error`, so a status left by an earlier run cannot stand.
@@ -58,10 +61,11 @@ def describe(head_part, what, tail=""):
     return ("%s: %s%s" % (head_part, what, tail))[:140]
 
 
-def decide(parcel, labels, head, files, comments, record):
-    """(state, description) of the status for a classified parcel."""
+def decide(parcel, labels, head, files, comments, record, reaches):
+    """(state, description) of the status for a classified parcel; `reaches` says its severity is at or above the catalogue's
+    `owner_merges`."""
     sev = parcel["severity"]
-    owner = sev == "critical" or OWNER_LABEL in [x.lower() for x in labels]
+    owner = reaches or OWNER_LABEL in [x.lower() for x in labels]
     head_part = "%s [%s]" % (sev, ", ".join(parcel["tags"]))
     tail = "; owner merges" if owner else ""
     if sev == "low":
@@ -73,16 +77,17 @@ def decide(parcel, labels, head, files, comments, record):
     return ("success" if rec else "pending"), describe(head_part, what)
 
 
-def evaluate(meta, files, comments, catalogue_root=ROOT):
+def evaluate(meta, files, comments, catalogue_root=None):
     """(state, description) of a PR: `meta` GitHub's pull, `files` its file listing, `comments` its issue comments."""
     return evaluate_head([(meta, files, comments)], catalogue_root)
 
 
-def evaluate_head(prs, catalogue_root=ROOT):
+def evaluate_head(prs, catalogue_root=None):
     """(state, description) of one head commit from every open PR into the default branch at it, [(meta, files, comments)]: a
     status keys on the commit, not the PR, so their labels are united (a label only raises), their changed files too (the most
     restrictive class wins), and their collaborator records ordered by created_at (the newest at the head decides)."""
     tags, record, trusted = rules()
+    catalogue_root = catalogue_root or os.environ.get("GATE_REPO") or ROOT
     for meta, files, _ in prs:
         # A type change (a symlink made a regular file) is listed twice, removed and added, and counted once in changed_files:
         # compare distinct names. A short listing still refuses, and the merge below folds a repeated name into one file.
@@ -105,7 +110,8 @@ def evaluate_head(prs, catalogue_root=ROOT):
     changed = [{"path": f["filename"], "previous_path": f.get("previous_filename"), "patch": f.get("patch")} for f in files]
     parcel = tags.classify(paths, catalogue, labels=labels, trusted=trusted.trusted_edits(changed, checks, setup=setup))
     print("catalogue %s: %s" % (source, tags.line(parcel)))
-    return decide(parcel, labels, head, files, comments, record)
+    reaches = tags.rank(parcel["severity"]) >= tags.rank(tags.owner_merges(catalogue))
+    return decide(parcel, labels, head, files, comments, record, reaches)
 
 
 def gh(args):
