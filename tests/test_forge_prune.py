@@ -10,9 +10,9 @@ Nothing of this machine's orca, gh, HOME or repos is read, and nothing is remove
 Seen failing first, against forge/cli.py without the command and the row:
   FAIL forge prune: exit 2, "forge: error: argument cmd: invalid choice: 'prune'"
   FAIL doctor: no 'orca leftovers' row in the output
-Negative controls (each put back afterwards): the row counting a branch that has no commit of its own makes `fresh` a leftover
-("two merged worktrees = WARN 3 leftover(s)"); the row calling gh makes "the row made no gh call" fail; --apply not passed on makes
-"forge prune --apply runs the script with --apply" fail."""
+Negative controls (each put back afterwards): the row counting a branch with no commit of its own makes `fresh` a leftover ("two merged
+worktrees: the count and the fix -- 3 leftover(s) ..."); --apply not passed on makes "forge prune --apply: argv = [[...prune_worktrees.py]],
+want [[..., '--apply']]" and the refusal case fail."""
 import argparse
 import json
 import os

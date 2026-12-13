@@ -35,6 +35,7 @@ import argparse
 import contextlib
 import copy
 import glob
+import io
 import itertools
 import json
 import os
@@ -1573,6 +1574,71 @@ def portable_config_row():
     return lib.Result("PASS", "portable config", "read %d file(s), no absolute home path in a value" % read)
 
 
+def prune_module():
+    """scripts/maintenance/prune_worktrees.py loaded fresh (its caches are module globals), for the `orca leftovers` row."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("prune_worktrees", os.path.join(lib.ROOT, "scripts", "maintenance", "prune_worktrees.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def offline_merge(mod):
+    """mod.pr_list and mod.default_branch answering from local git alone, so the dry-run's own rules run with no `gh` call: a branch is
+    merged when its HEAD is an ancestor of origin/<default> and the branch has a commit of its own (a fresh branch is not)."""
+    def base_of(path):
+        rc, out, _ = mod.run(["git", "-C", path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        return out.strip()[len("origin/"):] if rc == 0 and out.strip().startswith("origin/") else None
+
+    def default_branch(path, repo):
+        return base_of(path) or "?no origin/HEAD, so no local default branch"
+
+    def pr_list(path, branch, state):
+        base = base_of(path)
+        if state != "merged" or not base:
+            return []
+        rc, head, _ = mod.run(["git", "-C", path, "rev-parse", "HEAD"])
+        if rc or mod.run(["git", "-C", path, "merge-base", "--is-ancestor", "HEAD", "origin/" + base])[0]:
+            return []
+        rc, log, _ = mod.run(["git", "-C", path, "reflog", "show", "--format=%gs", "refs/heads/" + branch])
+        if rc == 0 and len(log.splitlines()) == 1 and log.startswith("branch: Created from"):
+            return []
+        return [{"number": 0, "headRefName": branch, "headRefOid": head.strip(), "baseRefName": base, "isCrossRepository": False}]
+    mod.default_branch, mod.pr_list = default_branch, pr_list
+
+
+def orca_leftovers_row():
+    """The `orca leftovers` row: how many worktrees and hidden throwaway rows `forge prune` would remove, counted with its own rules but
+    offline (a merge is judged by local origin/<default>, not by GitHub). WARN with the count; a SKIP when orca is missing or will not
+    answer; a FAIL when orca lists no worktree at all (it always lists the main one of each repository)."""
+    name = "orca leftovers"
+    if not shutil.which("orca"):
+        return lib.Result("SKIP", name, NOT_ARMED + "orca is not on PATH")
+    mod = prune_module()
+    offline_merge(mod)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            orca_rows = mod.list_worktrees()
+            if not orca_rows:
+                return lib.Result("FAIL", name, "orca listed 0 worktrees, and a check that saw nothing is not a pass")
+            rows = orca_rows + mod.git_only_rows(orca_rows)
+    except SystemExit:  # not_run: it printed why
+        return lib.Result("SKIP", name, out.getvalue().strip() or NOT_ARMED + "orca did not answer")
+    rows = [r for r in rows if isinstance(r, dict)]
+    leftovers = sum(mod.decide(r)[0] == "remove" for r in rows)
+    setups = []
+    try:
+        setups, hidden, projects = mod.row_world()
+    except LookupError as e:
+        return lib.Result("SKIP", name, NOT_ARMED + "hidden rows: %s" % e)
+    leftovers += sum(mod.decide_row(s, setups, hidden, projects)[0] == "remove" for s in setups)
+    if leftovers:
+        return lib.Result("WARN", name, "%d leftover(s) forge prune would remove: run forge prune (counted offline from local git; "
+                          "forge prune asks GitHub)" % leftovers)
+    return lib.Result("PASS", name, "looked at %d worktree(s) and %d hidden row(s), none to remove" % (len(rows), len(setups)))
+
+
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
@@ -1621,6 +1687,8 @@ CHECKS = [
     ("long paths", long_paths_row, ""),
     # Its failure names the hooks and the fix, so the row's is empty.
     ("hook programs", hook_programs_row, ""),
+    # Its warning names the fix and its skip says why it did not run, so the row's fix is empty.
+    ("orca leftovers", orca_leftovers_row, ""),
 ]
 
 # What `forge sync NAME` (a dry-run) prints for a file its --apply would change: one
@@ -1830,6 +1898,11 @@ def cmd_sync(a):
             return 1
     steps = [("system doc migration", "scripts/sync/sync_system_doc.py", "--apply", ["--migrate"])] if getattr(a, "migrate", False) else SYNC
     return run_steps("sync", steps, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
+
+
+def cmd_prune(a):
+    """forge prune [--apply]: remove the worktrees whose pull request merged and the hidden throwaway Orca rows (a dry-run unless --apply)."""
+    return lib.run(["scripts/maintenance/prune_worktrees.py"] + (["--apply"] if a.apply else [])).returncode
 
 
 def cmd_skills(a):
@@ -2604,6 +2677,10 @@ def build_parser():
     k = sub.add_parser("skills", help="the online skills and the skill links (a dry-run unless --apply)")
     k.add_argument("--apply", action="store_true", help="write")
     k.set_defaults(fn=cmd_skills)
+    r = sub.add_parser("prune", help="remove the worktrees whose pull request merged and Orca's hidden throwaway rows (a dry-run unless --apply)",
+                       formatter_class=RAW, epilog=examples("forge prune", "forge prune --apply"))
+    r.add_argument("--apply", action="store_true", help="remove them; refused outside the installed checkout")
+    r.set_defaults(fn=cmd_prune)
     d = sub.add_parser("doctor", help="what is broken")
     d.add_argument("project", nargs="?", help="this project only: each check scoped to it")
     d.set_defaults(fn=cmd_doctor)
