@@ -305,7 +305,7 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
 
 def _catalogue(repo, gh, base, default, eng):
     """The catalogue the repository should have, as a dict: its own or fwx's default, plus the tracked protected paths no tag holds at
-    critical, plus owner_merges for a production branch. A catalogue fwx rejects is a GuardError."""
+    critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue fwx rejects is a GuardError."""
     tags, globs = _fwx()
     try:
         return _build_catalogue(repo, gh, base, default, eng, tags, globs)
@@ -330,8 +330,8 @@ def _build_catalogue(repo, gh, base, default, eng, tags, globs):
         if new:
             cat["tags"][PROTECTED_TAG] = {"floor": "critical", "paths": sorted(set(cat["tags"].get(PROTECTED_TAG, {}).get("paths", [])) | set(new)),
                                           "description": "the project's protected_paths, which the gate cannot read from forge's private project file"}
-        if default in ((prof.get("production") or {}).get("branches") or []):
-            cat["owner_merges"] = "medium"
+        if default in ((prof.get("production") or {}).get("branches") or []) and tags.rank(tags.owner_merges(cat)) > tags.rank("medium"):
+            cat["owner_merges"] = "medium"  # only tightened: a stricter threshold (low) is the repository's own
     return tags.validate(cat, "the catalogue of %s" % repo.slug)
 
 

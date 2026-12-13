@@ -462,6 +462,14 @@ def case_pr():
     r2 = hub2.add("o/a")
     run(top, hub2, {"a": prof(p)}, apply=True)
     check("owner_merges" not in json.loads(read_branch(r2, ".github/tags.json") or "{}"), "owner_merges was set without a production branch")
+    # a production branch never lowers a stricter owner_merges (low: the owner merges everything); red before the fix: the catalogue
+    # got `owner_merges: medium` over its own `low`
+    hub5 = Hub()
+    r5 = hub5.add("o/a")
+    r5["files"]["main"][".github/tags.json"] = json.dumps({"schema": 1, "unmatched": "low", "owner_merges": "low", "tags": {"area:x": {"floor": "high", "paths": ["x/**"]}}})
+    run(top, hub5, projects, apply=True)
+    got = json.loads(read_branch(r5, ".github/tags.json") or "{}")
+    check(got.get("owner_merges") == "low", "a production branch lowered a stricter owner_merges low: %s" % got.get("owner_merges"))
     # a repository's own catalogue is kept
     own = {"schema": 1, "unmatched": "low", "tags": {"area:x": {"floor": "high", "paths": ["x/**"]}}}
     hub3 = Hub()
@@ -647,6 +655,11 @@ def case_row():
         r["allow_auto_merge"] = saved[2]
         res = row(top, hub, projects)
         check(res.level == "PASS", "control: after undoing %s the row is %s %s" % (what, res.level, res.detail))
+    # a stricter owner_merges (low) is not a lack (red before the fix: FAIL the catalogue lacks owner_merges: medium)
+    r["files"]["main"][".github/tags.json"] = json.dumps(dict(cat, owner_merges="low"))
+    res = row(top, hub, projects)
+    check(res.level == "PASS", "a catalogue with owner_merges low in a production repository: want PASS, got %s %s" % (res.level, res.detail))
+    r["files"]["main"][".github/tags.json"] = json.dumps(cat)
     # no production branch: owner_merges is not wanted, so the same repository without it passes
     top2, _, _ = toy()
     hub2, r2, projects2 = guarded_world(top2, production=False)
