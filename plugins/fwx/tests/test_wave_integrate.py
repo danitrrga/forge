@@ -935,6 +935,109 @@ def summ(R, sc, *extra, cwd=None):
     return sc.call(R, "summary", "--run", sc.run, *extra, cwd=cwd)
 
 
+def orca_world(**behave):
+    """A fake orca on a PATH of its own (with the real one after it), for this process and the `fwx` it starts: (dir, restore)."""
+    from fwx.execute import spawn  # noqa: F401
+    d = helpers.mkdtemp("fwx-merge-orca-")
+    fake = os.path.join(helpers.ROOT, "tests", "fake_orca.py")
+    helpers.stub(os.path.join(d, "bin"), "orca", "import runpy, sys\nsys.argv[0] = %r\nrunpy.run_path(%r, run_name='__main__')\n" % (fake, fake))
+    helpers.write(d, "behave.json", json.dumps(behave))
+    before = {k: os.environ.get(k) for k in ("PATH", "FAKE_ORCA_DIR")}
+    os.environ["FAKE_ORCA_DIR"] = d
+    os.environ["PATH"] = os.path.join(d, "bin") + os.pathsep + os.environ["PATH"]
+
+    def restore():
+        for k, v in before.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return d, restore
+
+
+def orca_calls(d, *prefix):
+    try:
+        with open(os.path.join(d, "calls.jsonl"), encoding="utf-8") as f:
+            rows = [json.loads(x)["argv"] for x in f if x.strip()]
+    except OSError:
+        rows = []
+    return [a for a in rows if a[:len(prefix)] == list(prefix)]
+
+
+def orca_worker(sc, name, work):
+    """An Orca-made worktree of the run on `fwx-wt/<name>`, in the state the run keeps; one commit with the run's trailer when `work`."""
+    from fwx.execute import spawn
+    helpers.git(sc.repo, "config", "core.autocrlf", "false")  # the fake orca's git reads the user's config: a CRLF checkout would make a clean worktree dirty
+    st = {"worktrees": []}
+    folder = os.path.join(sc.common, "fwx", "runs", sc.run)
+    state_path = os.path.join(folder, "state.json")
+    if os.path.isfile(state_path):
+        with open(state_path, encoding="utf-8") as f:
+            st = json.load(f)
+
+    def save():
+        os.makedirs(folder, exist_ok=True)
+        helpers.write(folder, "state.json", json.dumps(dict(st, run=sc.run, state="done")))
+    rec = spawn.create(st, save, main=sc.repo, repo=sc.repo, run=sc.run, name=name, sha=sc.head(), branch="fwx-wt/" + name, role="executor", unit=name)
+    save()
+    if work:
+        helpers.write(rec["path"], "src/a.py", "orca\n")
+        helpers.git(rec["path"], "add", "-A")
+        helpers.git(rec["path"], "commit", "-q", "-m", "work\n\nFwx-Task: 01-alpha/%s\nFwx-Run: %s" % (name, sc.run))
+    return rec
+
+
+def case_orca_removal(R, S):
+    """A worktree Orca made is removed through Orca (`worktree rm --worktree id:<id> --delete-branch`) by `wave merge` and by `wave remove`, after the
+    checks of a git one; the branch Orca keeps (merged only into the phase branch, not the default one) goes with `git branch -d`; a reviewer's
+    commit-less branch goes too; Orca not answering keeps the worktree with the reason.
+    Seen red on the code before (git worktree remove for every worktree, so Orca's registry kept a row for a folder that was gone):
+      FAIL: orca merge: orca rm calls: got [], want [['worktree', 'rm', '--worktree', 'id:wt_1', '--delete-branch', '--json']]
+      FAIL: orca not answering: kept with the reason, folder still there: {'removed': [{'worktree': ..., 'branch': 'fwx-wt/dirty'}, ..."""
+    sc = Scene()
+    d, restore = orca_world()
+    try:
+        rec = orca_worker(sc, "T1", True)
+        v = ok_json(S, "orca merge", sc.integrate(R, rec["branch"]))
+        S.eq("orca merge: merged", v.get("merged"), [rec["branch"]])
+        S.eq("orca merge: orca rm calls", orca_calls(d, "worktree", "rm"), [["worktree", "rm", "--worktree", "id:" + rec["id"], "--delete-branch", "--json"]])
+        S.ok("orca merge: the folder is gone", not exists(rec["path"]))
+        S.eq("orca merge: branch %s still listed after the run, want gone" % rec["branch"], helpers.git(sc.repo, "branch", "--list", rec["branch"]).strip(), "")
+
+        # `wave remove`: a reviewer's commit-less worktree at the head, a dirty one, and Orca not answering
+        rev = orca_worker(sc, "rev", False)
+        dirty = orca_worker(sc, "dirty", False)
+        helpers.write(dirty["path"], "stray.txt", "x\n")
+        v = ok_json(S, "orca remove", sc.call(R, "cleanup", "--run", sc.run))
+        S.eq("orca remove: the commit-less one goes, the dirty one stays", ([x["branch"] for x in v.get("removed") or []], [x["branch"] for x in v.get("kept") or []]),
+             ([rev["branch"]], [dirty["branch"]]))
+        S.ok("orca remove: the dirty one stayed for being dirty and was never asked of Orca", "dirty" in (v.get("kept") or [{}])[0].get("why", "")
+             and all("id:" + dirty["id"] not in a for a in orca_calls(d, "worktree", "rm")[1:]), repr(v.get("kept")))
+        S.eq("orca remove: the reviewer's branch is gone", helpers.git(sc.repo, "branch", "--list", rev["branch"]).strip(), "")
+        os.remove(os.path.join(dirty["path"], "stray.txt"))
+        helpers.write(d, "behave.json", json.dumps({"rm_fail": "boom"}))
+        v = ok_json(S, "orca not answering", sc.call(R, "cleanup", "--run", sc.run))
+        why = (v.get("kept") or [{}])[0].get("why", "")
+        S.ok("orca not answering: kept with the reason, folder still there", "Orca did not answer" in why and exists(dirty["path"]), repr(v))
+        helpers.write(d, "behave.json", "{}")
+    finally:
+        restore()
+    sc.stop()
+
+    sg = Scene()  # a record with no Orca id goes through git, with orca on PATH
+    d, restore = orca_world()
+    try:
+        wt = sg.agent("plain", [("src/a.py", "a1\n", None)])
+        helpers.git(sg.cwd, "merge", "-q", "--no-ff", "-m", "merge " + wt, wt)
+        helpers.write(os.path.join(sg.common, "fwx", "runs", sg.run), "state.json",
+                      json.dumps({"run": sg.run, "state": "done", "worktrees": [{"path": sg.trees[wt], "branch": wt, "id": None}]}))
+        v = ok_json(S, "no orca id", sg.call(R, "cleanup", "--run", sg.run))
+        S.eq("no orca id: removed by git, orca not asked", ([x["branch"] for x in v.get("removed") or []], orca_calls(d, "worktree", "rm")), ([wt], []))
+    finally:
+        restore()
+    sg.stop()
+
+
 def case_summary(R, S):
     sc = Scene()
     sc.evidence(0, cmds=(("true", 0), ("python3 t.py", 0)))
@@ -1243,7 +1346,7 @@ def case_next_rules(R, S):
 
 CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_integrate_dirty, case_integrate_lock,
          case_integrate_findings, case_integrate_resume, case_findings_two_commits, case_integrate_final, case_integrate_default_merge, case_integrate_gate_only,
-         case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_summary,
+         case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_orca_removal, case_summary,
          case_step_files, case_next, case_next_rules]
 
 
