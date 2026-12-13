@@ -7,7 +7,7 @@
     fwx tags audit  [--base REF]
     fwx tags sync   [--base REF] [--apply]
     fwx tags label  --pr N [--issue KEY] [--base REF] [--phase DIR]
-    fwx tags arm    --pr N [--base REF]
+    fwx tags arm    --pr N
 
 The catalogue is the one `REF` holds (core.tags.load), `REF` being `--base` or the project's `default_branch`. `check` prints the
 parcel of REF...HEAD as `<severity> [<tags>]: <why>`, with the `tags` and `ui` of the phase's tasks (its plan.md and its
@@ -55,7 +55,7 @@ USAGE = ("usage: fwx tags list [--base REF] [--json]\n"
          "       fwx tags audit [--base REF]\n"
          "       fwx tags sync [--base REF] [--apply]\n"
          "       fwx tags label --pr N [--issue KEY] [--base REF] [--phase DIR]\n"
-         "       fwx tags arm --pr N [--base REF]\n")
+         "       fwx tags arm --pr N\n")
 VALUED = ("--base", "--phase", "--labels", "--check", "--pr", "--head", "--issue")
 
 
@@ -407,9 +407,8 @@ def _arm(opts):
     if not re.fullmatch(r"[1-9][0-9]*", opts.get("--pr", ""), re.ASCII):
         raise Usage("arm needs --pr N, a positive number")
     cfg, repo = _cfg(), _here()
-    catalogue, _ = tags.load(repo, _base(opts, cfg))
     try:
-        return arm.run(int(opts["--pr"]), repo, catalogue, cfg["project"]["checks"], cfg["project"]["worktree_setup"],
+        return arm.run(int(opts["--pr"]), repo, cfg["project"]["checks"], cfg["project"]["worktree_setup"],
                        lambda line: print(line))
     except gh.GhNotArmed as e:
         print("arm: NOT RUN, NOT ARMED (%s)" % e)

@@ -60,13 +60,15 @@ def lookers(w):
 
 def fake_gh(d):
     """A `gh` on PATH that logs each call's arguments and body to calls.log in `d`. It answers a GET of PR 7 with a closed PR (so
-    `tags arm` says SKIP), any other GET with [] and anything else with {}; with FAKE_GH_FAIL_PULL set, the GET of PR 7 alone fails."""
+    `tags arm` says SKIP), any other GET with [] and anything else with {}; with FAKE_GH_FAIL_PULL set, the GET of PR 7 alone fails, with FAKE_GH_FAIL_LABELS set the POST of its labels does."""
     code = ("import json, os, sys\n"
             "a = sys.argv[1:]\n"
             "body = sys.stdin.read() if '--input' in a else ''\n"
             "open(os.path.join(%r, 'calls.log'), 'a').write(json.dumps({'argv': a, 'body': body}) + '\\n')\n"
             "method = a[a.index('--method') + 1]\n"
             "pull = a[a.index('--method') + 2].split('?')[0].endswith('/pulls/7')\n"
+            "if method == 'POST' and a[a.index('--method') + 2].endswith('issues/7/labels') and os.environ.get('FAKE_GH_FAIL_LABELS'):\n"
+            "    sys.stderr.write('HTTP 500')\n    sys.exit(1)\n"
             "if pull and os.environ.get('FAKE_GH_FAIL_PULL'):\n"
             "    sys.stderr.write('HTTP 500')\n    sys.exit(1)\n"
             "print(json.dumps({'state': 'closed', 'draft': False, 'base': {'ref': 'master'}, 'head': {'sha': 'a' * 40}, 'labels': []}) if method == 'GET' and pull else\n"
@@ -270,7 +272,7 @@ def case_post_fails(wr):
         r = close(w, "--pr", "7", PATH=os.path.join(d, "bin") + os.pathsep + w.env()["PATH"])
         s.eq("a failing gh: exit", r.returncode, 1)
         s.ok("a failing gh: the lines say which step failed", "post: " in r.stdout and "labels: " in r.stdout and "HTTP 500" in r.stdout, r.stdout[-400:])
-        s.ok("a failing gh: the arm says it failed too", any(x.startswith("merge: ") and "HTTP 500" in x for x in r.stdout.splitlines()), r.stdout[-400:])
+        s.ok("a failing gh: the labels failed, so the arm is skipped and says why", "merge: SKIP (labels failed; not arming without the PR's labels)" in r.stdout.splitlines(), r.stdout[-400:])
     finally:
         wr._cleanup_world(w)
 
@@ -315,6 +317,15 @@ def case_github(wr):
         s.ok("github: the arm's answer is a merge: line, and a SKIP leaves the exit code 0", any(x.startswith("merge: ") and "SKIP" in x for x in r.stdout.splitlines()), r.stdout)
         r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"], FAKE_GH_FAIL_PULL="1")
         s.eq("github: control, a gh failure of the arm alone makes the close exit 1", (r.returncode, any(x.startswith("merge: ") and "HTTP 500" in x for x in r.stdout.splitlines())), (1, True))
+        # the labels carry what can raise a PR to owner-merges and the arm reads them from GitHub: no labels, no arm.
+        # Red before: FAIL github: control, labels failed: gh was asked for the PR the arm reads: got True, want False
+        open(log, "w").close()
+        r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"], FAKE_GH_FAIL_LABELS="1")
+        calls = [json.loads(x) for x in open(log).read().splitlines()]
+        asked = any("GET" in c["argv"] and any(x.split("?")[0].endswith("/pulls/7") for x in c["argv"]) for c in calls)
+        s.eq("github: labels failed, the arm is not asked", asked, False)
+        s.ok("github: labels failed, the close says so and exits 1",
+             r.returncode == 1 and "merge: SKIP (labels failed; not arming without the PR's labels)" in r.stdout.splitlines(), r.stdout[-400:])
     finally:
         wr._cleanup_world(w)
 
