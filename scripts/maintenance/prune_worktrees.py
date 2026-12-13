@@ -23,6 +23,16 @@ by real path: a worktree only git lists (Orca hides one outside its own folders)
     of the default branch, so git ancestry of the branch proves nothing).
 A worktree with a .gitmodules file is kept. The status and use checks and HEAD run again right before each removal.
 
+Hidden throwaway rows: a project setup Orca still lists after its folder went (a review clone, a live test's toy repository) is
+deleted with `orca project setup-delete --setup <id> --force --json`, the one --force of this script (Orca keeps a one-workspace
+record after the folder is gone and refuses without it), only when ALL hold: its setup method is legacy-repo and its repo row is
+hidden; its path is a direct child of `forge-review-clones/` or `fwx-live-*/toy-repo` or `agy-live-*/toy-repo`; its project id is
+its own (`repo:<setup id>`, one source repo, no other setup on that project id: a row that shares one, such as the toy row git
+attached to a real project, is kept naming both setups and never deleted); its folder is gone or empty; no Orca terminal or worker
+is on it (asked of Orca on every system). Each row says `remove row <id> (<path>, hidden throwaway)` or `keep row <id> (<path>): <why>`,
+then `looked at N hidden row(s): R to remove, K kept` before the worktree summary. A failed Orca question prints `NOT RUN, NOT
+ARMED: hidden rows: <why>` and keeps every row. The rows are re-checked right before each deletion.
+
 Dry-run by default: `remove <path> (<branch>, PR #N merged)` or `keep <path>: <reason>` per worktree, then
 `looked at N worktree(s): R to remove, K kept`. With --apply a row Orca lists is removed with `orca worktree rm --worktree
 id:<row id> --delete-branch --json` (`path:<path>` when the row has no id; Orca keeps a branch it cannot prove merged), a git-only
@@ -37,7 +47,7 @@ the installed checkout: then it exits 1 with the refusal, before orca is called,
 under a toy HOME passes, and since orca and gh act on the real machine it can remove the same clean merged worktrees the
 timer removes.
 
-Exit 0 done, 1 a removal failed, --apply was refused, or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
+Exit 0 done, 1 a removal or a row deletion failed, --apply was refused, or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
 missing, or orca's worktree or repo list failed)."""
 import argparse
 import fnmatch
@@ -67,6 +77,8 @@ MANIFESTS = ("package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.t
              "build.gradle.kts", "composer.json", "Gemfile")
 FRAMEWORK_DIRS = {".scratch", ".fwx-agent", ".evidence", ".playwright-mcp"}
 TOP_LEVEL_PATHS = (".claude/settings.local.json",)  # generated per worktree by the worktree guard
+# A throwaway project row's path: a direct child of forge-review-clones/, or the toy repository of a live test.
+THROWAWAY = (re.compile(r"(?:^|/)forge-review-clones/[^/]+$"), re.compile(r"(?:^|/)(?:fwx|agy)-live-[^/]+/toy-repo$"))
 DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
 
@@ -411,6 +423,61 @@ def decide(row):
     return "remove", (branch, max(p["number"] for p in good), stale, selector, head, repo)
 
 
+def row_world():
+    """(setups, hidden repo ids, projects by id) from Orca's `project setups`, `repo list` and `project list`; LookupError when one fails."""
+    setups = orca_result(["project", "setups", "--json"], "orca project setups --json")
+    setups = setups.get("setups") if isinstance(setups, dict) else setups
+    projects = orca_result(["project", "list", "--json"], "orca project list --json")
+    projects = projects.get("projects") if isinstance(projects, dict) else projects
+    repos = orca_result(["repo", "list", "--json"], "orca repo list --json")
+    repos = repos.get("repos") if isinstance(repos, dict) else repos
+    if not all(isinstance(x, list) for x in (setups, projects, repos)):
+        raise LookupError("orca's project setups, project list or repo list is not a list")
+    hidden = {r.get("id") for r in repos if isinstance(r, dict) and r.get("hiddenAt")}
+    return [x for x in setups if isinstance(x, dict) and isinstance(x.get("id"), str)], hidden, \
+        {x.get("id"): x for x in projects if isinstance(x, dict)}
+
+
+def folder_blocker(path):
+    """None when the folder is gone or empty, else why not."""
+    if not os.path.lexists(path):
+        return None
+    if not os.path.isdir(path):
+        return "its path is a file"
+    return "its folder is not empty" if os.listdir(path) else None
+
+
+def decide_row(setup, setups, hidden, projects):
+    """('keep', reason) or ('remove', None) for one Orca project setup: a hidden throwaway row whose project id is its own."""
+    sid, path, pid = setup["id"], setup.get("path"), setup.get("projectId")
+    if setup.get("setupMethod") != "legacy-repo":
+        return "keep", "setup method %s is not legacy-repo" % setup.get("setupMethod")
+    if setup.get("repoId") not in hidden:
+        return "keep", "not hidden"
+    if not isinstance(path, str) or not any(pat.search(path.replace("\\", "/").rstrip("/")) for pat in THROWAWAY):
+        return "keep", "path matches no throwaway pattern"
+    others = [o for o in setups if o is not setup and o.get("projectId") == pid]
+    if others:
+        return "keep", "shares project id %s with setup %s" % (pid, ", ".join("%s (%s)" % (o["id"], o.get("path")) for o in others))
+    if pid != "repo:" + sid:
+        return "keep", "project id %s is not its own (repo:%s)" % (pid, sid)
+    sources = (projects.get(pid) or {}).get("sourceRepoIds")
+    if sources != [setup.get("repoId")]:
+        return "keep", "its project has %s source repos, want exactly itself" % (len(sources) if isinstance(sources, list) else "no list of")
+    why = folder_blocker(path) or in_use_orca(path, False)
+    return ("keep", why) if why else ("remove", None)
+
+
+def delete_row(sid):
+    """The error text, or None when `orca project setup-delete --setup <id> --force --json` removed the row. The one --force of this script:
+    Orca keeps a one-workspace record after its folder is gone and refuses without it."""
+    try:
+        orca_result(["project", "setup-delete", "--setup", sid, "--force", "--json"], "orca project setup-delete")
+    except LookupError as e:
+        return str(e)
+    return None
+
+
 def changed_since(path, head):
     """The reason the worktree is no longer what decide() saw (a moved HEAD, changes, a process in it), or None."""
     rc, now, _ = run(["git", "-C", path, "rev-parse", "HEAD"])
@@ -493,6 +560,36 @@ def main():
         else:
             failed += 1
             print("%s: failed: %s" % (line, err))
+    row_looked = row_remove = row_failed = 0
+    try:
+        setups, hidden, projects = row_world()
+    except LookupError as e:
+        print("NOT RUN, NOT ARMED: hidden rows: %s" % e)
+        setups = []
+    for setup in setups:
+        row_looked += 1
+        verdict, why = decide_row(setup, setups, hidden, projects)
+        line = "%s row %s (%s%s)" % (verdict, setup["id"], setup.get("path"), ", hidden throwaway" if verdict == "remove" else "")
+        if verdict == "keep":
+            print("%s: %s" % (line, why))
+            continue
+        if not args.apply:
+            row_remove += 1
+            print(line)
+            continue
+        why = folder_blocker(setup["path"]) or in_use_orca(setup["path"], True)
+        if why:
+            print("keep row %s (%s): changed since the check: %s" % (setup["id"], setup["path"], why))
+            continue
+        row_remove += 1
+        err = delete_row(setup["id"])
+        if err is None:
+            print("%s: removed" % line)
+        else:
+            row_failed += 1
+            print("%s: failed: %s" % (line, err))
+    print("looked at %d hidden row(s): %d %s, %d kept" % (row_looked, row_remove - row_failed if args.apply else row_remove,
+                                                          "removed" if args.apply else "to remove", row_looked - row_remove))
     kept = looked - to_remove
     if args.apply:
         print("looked at %d worktree(s): %d removed, %d failed, %d kept" % (looked, removed, failed, kept))
@@ -501,7 +598,7 @@ def main():
     if orca_rows and not any(isinstance(r, dict) for r in orca_rows):
         print("orca listed %d entr(ies) and none was a worktree record" % len(orca_rows), file=sys.stderr)
         return 1
-    return 1 if failed else 0
+    return 1 if failed or row_failed else 0
 
 
 if __name__ == "__main__":

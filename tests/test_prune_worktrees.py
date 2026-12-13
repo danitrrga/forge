@@ -692,6 +692,7 @@ for label, bad in (("terminal list fails", {"terminal_fail": True}), ("worker li
 #   FAIL rows: no 'project setups' call and no line for setup clone-a, want 'remove row clone-a (<path>, hidden throwaway)'
 # Negative controls, mutants of the finished script (PRUNE_WORKTREES_SCRIPT), each seen to fail this suite and put back:
 #   without the project-id check:   FAIL shared project id: setup-delete was called for toy-shared, want no call and a keep naming forge-setup
+#                                   (and: FAIL rows: line for toy-multi is a keep naming 'source repos')
 #   without the folder check:       FAIL rows: line for clone-file is a keep naming 'not empty' -- got ['remove row clone-file ...']
 #   without the pattern check:      FAIL rows: line for stray is a keep naming 'throwaway pattern' -- got ['remove row stray ...']
 #   without the hidden check:       FAIL rows: line for visible is a keep naming 'not hidden' -- got ['remove row visible ...']
@@ -748,7 +749,7 @@ def deletes(w):
 w = rows_world()
 rc, out, err = run(w)
 want("rows dry-run: exit code", rc, 0)
-check("rows: a 'project setups' call was made", ["project", "setups"] in log(w, "orca.log"), "orca calls: %r" % log(w, "orca.log"))
+check("rows: a 'project setups' call was made", any(a[:2] == ["project", "setups"] for a in log(w, "orca.log")), "orca calls: %r" % log(w, "orca.log"))
 for sid in ROW_REMOVED:
     want("rows: line for %s" % sid, row_lines(out, sid), ["remove row %s (%s, hidden throwaway)" % (sid, w["rows"][sid])])
 for sid, why in ROW_KEPT.items():
@@ -762,7 +763,8 @@ want("rows dry-run: setup-delete never called", deletes(w), [])
 
 rc, out, err = run(w, "--apply")
 want("rows apply: exit code", rc, 0)
-want("shared project id: setup-delete calls are exactly the removable rows (never toy-shared)", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
+check("shared project id: setup-delete was called for toy-shared, want no call and a keep naming forge-setup", not any(a[3] == "toy-shared" for a in deletes(w)))
+want("rows apply: setup-delete calls are exactly the removable rows", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
 want("rows apply: each call is `project setup-delete --setup <id> --force --json`", sorted(deletes(w)),
      sorted([["project", "setup-delete", "--setup", sid, "--force", "--json"] for sid in ROW_REMOVED]))
 for sid in ROW_REMOVED:
