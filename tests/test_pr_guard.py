@@ -162,6 +162,12 @@ class Hub:
             if b not in r["branches"]:
                 raise guard.GhError(404, "Not Found")
             return {"object": {"sha": r["branches"][b]}}
+        if rest[:3] == ["git", "refs", "heads"] and method == "PATCH":
+            b = "/".join(rest[3:])
+            assert b in r["branches"] and body.get("force") is True, "fake hub: a ref update needs an existing branch and force"
+            r["branches"][b] = body["sha"]
+            r["files"][b] = dict(r["files"][[k for k, v in r["branches"].items() if v == body["sha"] and k != b][0]])
+            return {}
         if rest == ["git", "refs"]:
             b = body["ref"][len("refs/heads/"):]
             r["branches"][b] = body["sha"]
@@ -310,7 +316,7 @@ def stage_world(top, **kw):
 
 def case_stages():
     top, e, _ = toy()
-    gate_ok = [{"context": "Review gate", "creator": {"login": "github-actions[bot]"}}]
+    gate_ok = [{"context": "Review gate", "state": "success", "creator": {"login": "github-actions[bot]"}}]
     # an existing ruleset with another name, its checks kept with their integration_id
     hub, r, projects = stage_world(top)
     rs = hub.ruleset("o/a", "Some name", ["deletion", "non_fast_forward", "pull_request"], checks=[{"context": "All checks", "integration_id": 15368}])
@@ -333,6 +339,12 @@ def case_stages():
     r["statuses"]["s1"] = [{"context": "Review gate", "creator": {"login": "someone"}}, {"context": "ci", "creator": {"login": "github-actions[bot]"}}]
     run(top, hub, projects, apply=True)
     check(checks_of(r["rulesets"][rs["id"]]) == ["All checks"], "a status by another login opened stage 2: %s" % checks_of(r["rulesets"][rs["id"]]))
+    # a gate that crashed posts `error`: that is no proof the call works, and requiring it would freeze the repository (negative control:
+    # with gate_seen counting any state this printed `required checks ['All checks', 'Review gate']` here, red before the fix)
+    r["prs"][0]["state"] = "closed"
+    r["statuses"]["s1"] = [{"context": "Review gate", "state": "error", "creator": {"login": "github-actions[bot]"}}]
+    run(top, hub, projects, apply=True)
+    check(checks_of(r["rulesets"][rs["id"]]) == ["All checks"], "a gate status in state error opened stage 2: %s" % checks_of(r["rulesets"][rs["id"]]))
     # the only PR with the gate's status is closed: stage 2 runs, keeping All checks (the one rebuilt list would drop it)
     r["prs"][0]["state"] = "closed"
     r["statuses"]["s1"] = gate_ok
@@ -407,10 +419,10 @@ def case_pr():
     top, e, sha = toy()
     hub = Hub()
     r = hub.add("o/a")
-    files = {"README.md": "x\n", "infra/firewall/rules.v4": "r\n", ".gitignore": "secret/\n", "docs/a.md": "d\n"}
+    files = {"README.md": "x\n", "infra/firewall/rules.v4": "r\n", ".gitignore": "secret/\n", "docs/a.md": "d\n", ".claude/fwx.json": "{}\n"}
     p = project_repo(top, "a", "https://github.com/o/a.git", files)
     status_before = git(p, "status", "--porcelain")
-    projects = {"a": prof(p, protected_paths=["infra/firewall/**", "secret/**", "docs/**"],
+    projects = {"a": prof(p, protected_paths=["infra/firewall/**", "secret/**", "docs/**", ".claude/fwx.json"],
                           production={"branches": ["main"], "commands": []})}
     code, out = run(top, hub, projects, apply=True)
     caller = read_branch(r, ".github/workflows/review-gate.yml")
@@ -432,9 +444,13 @@ def case_pr():
     check(cat_json.get("owner_merges") == "medium", "a production branch did not give owner_merges: medium: %s" % cat_json.get("owner_merges"))
     sev = parcel(cat_json, "secret/key.txt") if cat else None
     check(sev != "critical", "an ignored protected path (never in a PR) was added to the catalogue")
-    check("docs/**" not in json.dumps(cat_json) or parcel(cat_json, "docs/a.md") == "critical", "a tracked protected path was not added as critical")
-    dumped = json.dumps(cat_json)
-    check(dumped.count(".github/**") <= 1, "a path a tag already holds at critical was added again")
+    # red against the mutated guard.py (the `< critical` filter deleted, so every tracked protected path is added): the second check
+    # printed `a path a tag already holds at critical (.claude/fwx.json, area:gate) was added again: ['.claude/fwx.json', 'docs/**', ...]`;
+    # the first is unconditional, so a catalogue that never gained docs/** fails it
+    sev = parcel(cat_json, "docs/a.md") if cat else None
+    check(sev == "critical", "a tracked protected path (docs/**) was not added as critical: docs/a.md classifies %s" % sev)
+    added = (cat_json.get("tags", {}).get(guard.PROTECTED_TAG) or {}).get("paths", [])
+    check(".claude/fwx.json" not in added, "a path a tag already holds at critical (.claude/fwx.json, area:gate) was added again: %s" % added)
     # reused while open: a second apply writes nothing
     n = len(hub.writes())
     code, out = run(top, hub, projects, apply=True)
@@ -451,11 +467,33 @@ def case_pr():
     code, out = run(top, hub, projects, apply=True)
     check(new in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a newer pin did not re-pin the caller: %s" % out)
     check(len([x for x in r["prs"] if x["state"] == "open"]) == 1, "the re-pin did not open one PR: %s" % r["prs"])
+    # the guard PR was closed unmerged and the branch lingers (delete_branch_on_merge is off): the branch is reset to the default
+    # branch's head and both files are written again, never committed onto the stale history. Red before the fix: with the files
+    # unchanged the plan said `open the guard PR on forge/pr-guard ()` (nothing to write) and a stale extra file stayed on the branch.
+    r["files"][guard.BRANCH]["stale.txt"] = "old\n"
+    for x in r["prs"]:
+        x["state"] = "closed"
+    r["files"]["main"].pop(".github/tags.json", None)
+    r["files"]["main"].pop(".github/workflows/review-gate.yml", None)
+    code, out = run(top, hub, projects, apply=True)
+    check(".github/workflows/review-gate.yml" in out and ".github/tags.json" in out,
+          "reopening a closed guard PR did not name the files it writes: %s" % out)
+    check("stale.txt" not in r["files"][guard.BRANCH], "the guard branch kept stale history instead of being reset to the default branch")
+    check(len([x for x in r["prs"] if x["state"] == "open"]) == 1, "no guard PR was opened again: %s" % r["prs"])
+    check(any(c[0] == "PATCH" and "git/refs/heads/" + guard.BRANCH in c[1] for c in hub.calls), "the guard branch was not reset with a ref update")
     # no production branch, no owner_merges
     hub2 = Hub()
     r2 = hub2.add("o/a")
     run(top, hub2, {"a": prof(p)}, apply=True)
     check("owner_merges" not in json.loads(read_branch(r2, ".github/tags.json") or "{}"), "owner_merges was set without a production branch")
+    # a production branch never lowers a stricter owner_merges (low: the owner merges everything); red before the fix: the catalogue
+    # got `owner_merges: medium` over its own `low`
+    hub5 = Hub()
+    r5 = hub5.add("o/a")
+    r5["files"]["main"][".github/tags.json"] = json.dumps({"schema": 1, "unmatched": "low", "owner_merges": "low", "tags": {"area:x": {"floor": "high", "paths": ["x/**"]}}})
+    run(top, hub5, projects, apply=True)
+    got = json.loads(read_branch(r5, ".github/tags.json") or "{}")
+    check(got.get("owner_merges") == "low", "a production branch lowered a stricter owner_merges low: %s" % got.get("owner_merges"))
     # a repository's own catalogue is kept
     own = {"schema": 1, "unmatched": "low", "tags": {"area:x": {"floor": "high", "paths": ["x/**"]}}}
     hub3 = Hub()
@@ -527,6 +565,18 @@ def case_pin():
     git(e, "update-ref", "refs/remotes/origin/main", touched)
     check(guard.Engine(e).pin() == touched, "a change to globs.py did not move the pin")
     check(guard.Engine(e).slug == "eng/forge", "the engine's owner/repo is not read from its origin: %s" % guard.Engine(e).slug)
+    # a pin whose review-gate.yml does not declare workflow_call (an origin that predates the gate) renders a caller that fails every
+    # run: refused, naming the fetch (red before the fix: the pin was returned)
+    old, _o, _s = toy()
+    wf = os.path.join(_o, ".github", "workflows", "review-gate.yml")
+    write(wf, open(wf, encoding="utf-8").read().replace("workflow_call", "workflow_dispatch"))
+    old_sha = commit(_o, "old gate")
+    git(_o, "update-ref", "refs/remotes/origin/main", old_sha)
+    try:
+        guard.Engine(_o).pin()
+        check(False, "a pin without workflow_call in review-gate.yml was accepted")
+    except guard.GuardError as exc:
+        check("workflow_call" in str(exc) and "fetch" in str(exc), "the refusal does not name workflow_call and the fetch: %s" % exc)
     # a commit on the local branch that origin does not have is not the pin
     write(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py"), open(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py")).read() + "# z\n")
     commit(e, "local only")
@@ -585,7 +635,7 @@ def guarded_world(top, production=True):
     hub = Hub()
     r = hub.add("o/a")
     r["prs"].append({"number": 1, "state": "closed", "head": {"ref": "x", "sha": "s1"}})
-    r["statuses"]["s1"] = [{"context": "Review gate", "creator": {"login": "github-actions[bot]"}}]
+    r["statuses"]["s1"] = [{"context": "Review gate", "state": "success", "creator": {"login": "github-actions[bot]"}}]
     p = project_repo(top, "a", "https://github.com/o/a.git", {"README.md": "x\n", "infra/fw.v4": "r\n"})
     extra = {"production": {"branches": ["main"], "commands": []}} if production else {}
     projects = {"a": prof(p, protected_paths=["infra/**"], **extra)}
@@ -641,11 +691,33 @@ def case_row():
         r["allow_auto_merge"] = saved[2]
         res = row(top, hub, projects)
         check(res.level == "PASS", "control: after undoing %s the row is %s %s" % (what, res.level, res.detail))
+    # a stricter owner_merges (low) is not a lack (red before the fix: FAIL the catalogue lacks owner_merges: medium)
+    r["files"]["main"][".github/tags.json"] = json.dumps(dict(cat, owner_merges="low"))
+    res = row(top, hub, projects)
+    check(res.level == "PASS", "a catalogue with owner_merges low in a production repository: want PASS, got %s %s" % (res.level, res.detail))
+    r["files"]["main"][".github/tags.json"] = json.dumps(cat)
     # no production branch: owner_merges is not wanted, so the same repository without it passes
     top2, _, _ = toy()
     hub2, r2, projects2 = guarded_world(top2, production=False)
     res = row(top2, hub2, projects2)
     check(res.level == "PASS", "a repository with no production branch FAILed for owner_merges: %s %s" % (res.level, res.detail))
+    # stage 1 only (the caller is on the default branch, Review gate is not required because no gate status was ever seen): a FAIL naming
+    # the fix, since fwx tags arm skips there. Red before the fix: PASS looked at 1 repository (plan's note was dropped).
+    top3, _, _ = toy()
+    hub3, r3, projects3 = guarded_world(top3)
+    r3["statuses"].clear()
+    for x in r3["rulesets"].values():
+        x["rules"] = [rule for rule in x["rules"] if rule["type"] != "required_status_checks"]
+    res = row(top3, hub3, projects3)
+    check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Review gate" in res.detail and "has not posted" in res.detail,
+          "a repository stuck at stage 1: want FAIL naming Review gate and forge guard a --apply, got %s %s" % (res.level, res.detail))
+    # the row does not depend on the pin (design: it does not check pin freshness): an unfetched forge checkout is no FAIL. Red before
+    # the fix: FAIL o/a (a): cannot be read: no commit of origin/main touched the gate's files
+    class NoPin(guard.Engine):
+        def pin(self):
+            raise guard.GuardError("no commit of origin/main touched the gate's files (fetch origin first)")
+    res = row(top, hub, projects, eng=NoPin(os.path.join(top, "engine")))
+    check(res.level == "PASS", "a forge checkout with no pin commit: want PASS, got %s %s" % (res.level, res.detail))
     # a checkout not on this machine is named, not counted
     gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
     res = row(top, hub, gone)

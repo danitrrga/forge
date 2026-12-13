@@ -124,6 +124,10 @@ class Engine:
         code, sha = _git(self.root, "log", "-1", "--format=%H", "refs/remotes/origin/" + self.default, "--", *GATE_FILES)
         if code or not re.fullmatch(r"[0-9a-f]{40}", sha):
             raise GuardError("no commit of origin/%s touched the gate's files (fetch origin first)" % self.default)
+        code, wf = _git(self.root, "show", "%s:%s" % (sha, CALLER))
+        if code or "workflow_call" not in wf:
+            raise GuardError("the gate workflow at the pin %s does not declare workflow_call, so a caller of it would fail every run "
+                             "(origin/%s predates the gate: fetch origin first)" % (sha[:10], self.default))
         return sha
 
 
@@ -255,10 +259,11 @@ def _rule(rs, kind):
 
 
 def gate_seen(gh, base):
-    """Whether a `Review gate` status by github-actions[bot] is on the head of one of the newest PRs, open or closed."""
+    """Whether a `Review gate` status by github-actions[bot] that ran (success or pending, never error or failure) is on the head of one
+    of the newest PRs, open or closed: a gate that crashed proves nothing, and requiring it would freeze the repository."""
     for pr in gh("GET", "%s/pulls?state=all&sort=created&direction=desc&per_page=%d" % (base, NEWEST)):
         for s in gh("GET", "%s/commits/%s/statuses?per_page=30" % (base, pr["head"]["sha"])):
-            if s.get("context") == GATE and (s.get("creator") or {}).get("login") == BOT:
+            if s.get("context") == GATE and s.get("state") in ("success", "pending") and (s.get("creator") or {}).get("login") == BOT:
                 return True
     return False
 
@@ -304,7 +309,7 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
 
 def _catalogue(repo, gh, base, default, eng):
     """The catalogue the repository should have, as a dict: its own or fwx's default, plus the tracked protected paths no tag holds at
-    critical, plus owner_merges for a production branch. A catalogue fwx rejects is a GuardError."""
+    critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue fwx rejects is a GuardError."""
     tags, globs = _fwx()
     try:
         return _build_catalogue(repo, gh, base, default, eng, tags, globs)
@@ -329,8 +334,8 @@ def _build_catalogue(repo, gh, base, default, eng, tags, globs):
         if new:
             cat["tags"][PROTECTED_TAG] = {"floor": "critical", "paths": sorted(set(cat["tags"].get(PROTECTED_TAG, {}).get("paths", [])) | set(new)),
                                           "description": "the project's protected_paths, which the gate cannot read from forge's private project file"}
-        if default in ((prof.get("production") or {}).get("branches") or []):
-            cat["owner_merges"] = "medium"
+        if default in ((prof.get("production") or {}).get("branches") or []) and tags.rank(tags.owner_merges(cat)) > tags.rank("medium"):
+            cat["owner_merges"] = "medium"  # only tightened: a stricter threshold (low) is the repository's own
     return tags.validate(cat, "the catalogue of %s" % repo.slug)
 
 
@@ -361,19 +366,25 @@ def _pr_steps(repo, gh, base, default, eng, steps):
         if e.status != 404:
             raise
         branch_exists = False
-    on_branch = {p: _text(gh, base, p, BRANCH) if branch_exists else None for p in desired}
-    todo = [p for p in desired if not same(p, (on_branch[p] or (None,))[0])]
+    # With no open guard PR the branch is whatever an old one left (delete_branch_on_merge is off): it is reset to the default
+    # branch's head and everything that differs from the default branch is written again, never committed onto that history.
+    fresh = not open_pr
+    have = on_default if fresh else {p: _text(gh, base, p, BRANCH) if branch_exists else None for p in desired}
+    todo = [p for p in desired if not same(p, (have[p] or (None,))[0])]
     if open_pr and not todo:
         return
 
     def go():
-        if not branch_exists:
+        if fresh or not branch_exists:
             head = gh("GET", "%s/branches/%s" % (base, quote(default, safe="")))["commit"]["sha"]
-            gh("POST", base + "/git/refs", {"ref": "refs/heads/" + BRANCH, "sha": head})
+            if branch_exists:
+                gh("PATCH", "%s/git/refs/heads/%s" % (base, BRANCH), {"sha": head, "force": True})
+            else:
+                gh("POST", base + "/git/refs", {"ref": "refs/heads/" + BRANCH, "sha": head})
         for p in todo:
             body = {"message": "chore(guard): %s" % p, "branch": BRANCH, "content": base64.b64encode(desired[p].encode("utf-8")).decode("ascii")}
-            if on_branch[p]:
-                body["sha"] = on_branch[p][1]
+            if have[p]:
+                body["sha"] = have[p][1]
             gh("PUT", "%s/contents/%s" % (base, p), body)
         if not open_pr:
             gh("POST", base + "/pulls", {"title": "chore(guard): the PR guard", "head": BRANCH, "base": default,
@@ -382,8 +393,9 @@ def _pr_steps(repo, gh, base, default, eng, steps):
     steps.append(Step("%s the guard PR on %s (%s, pin %s)" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10]), go))
 
 
-def plan(repo, gh, eng):
-    """([Step], [note]) for one repository: only reads GitHub."""
+def plan(repo, gh, eng, pr=True):
+    """([Step], [note]) for one repository: only reads GitHub. `pr` False leaves out the guard PR (and with it the pin), which is what
+    the doctor wants: it judges the settings and the files on the default branch, not the pin's freshness."""
     base = "repos/" + repo.slug
     info = gh("GET", base)
     default = info["default_branch"]
@@ -391,7 +403,8 @@ def plan(repo, gh, eng):
     if not info.get("allow_auto_merge"):
         steps.append(Step("turn allow_auto_merge on", lambda: gh("PATCH", base, {"allow_auto_merge": True})))
     _ruleset_steps(repo, gh, base, default, steps, notes)
-    _pr_steps(repo, gh, base, default, eng, steps)
+    if pr:
+        _pr_steps(repo, gh, base, default, eng, steps)
     return steps, notes
 
 
