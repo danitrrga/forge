@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """execute/spawn.py makes and removes a worker's worktree: with `orca` on PATH it is an Orca worktree (path and branch are what Orca's
-reply says, a taken name comes back `-2`), without it a git worktree under `<main>/.claude/worktrees/`; with orca on PATH and failing
+reply says, a taken name with a new branch comes back `-2`, an existing branch is checked out as it is), without it a git worktree under `<main>/.claude/worktrees/`; with orca on PATH and failing
 nothing is made and the error is Orca's. The record goes into the state before Orca is asked, so a run cut inside the call leaves a
 trace. The HEAD asked for is checked. `remove` of an Orca record is `worktree rm --worktree id:<id> --delete-branch`, never `--force`,
 then `git branch -d` of the branch Orca kept. The fake orca (tests/fake_orca.py) makes real git worktrees under $FAKE_ORCA_DIR/workspaces/.
@@ -8,6 +8,8 @@ then `git branch -d` of the branch Orca kept. The fake orca (tests/fake_orca.py)
 Seen red against a spawn that falls back to git when Orca fails and rebuilds the path from the name:
   FAIL orca failing: a worktree was made at <main>/.claude/worktrees/r-1-T1, want none and a WaveError naming orca
   FAIL taken name: record path .../01.1-T1, want .../01.1-T1-2
+CI at 77097d3e, after the fake checked an existing --branch out unrenamed (as Orca does): the taken-name case asked for the branch the first
+worktree held and got a git refusal, not `-2`; it now asks for a new branch.
 """
 import json
 import os
@@ -90,11 +92,20 @@ rec0 = make(repo, d, st, name="T0", branch="fwx-wt/r-1-T0", parent=None)  # no p
 argv = asked(d, "worktree", "create")[-1]
 s.ok("orca: no parent asks `--no-parent` and no `--parent-worktree`", "--no-parent" in argv and "--parent-worktree" not in argv, repr(argv))
 
-# a taken name: Orca answers `-2` and the record says so
-rec2 = make(repo, d, st, name="T1")
+# a taken name with a new branch: Orca answers `-2` on the folder and the branch (Orca 1.4.291), and the record says so
+rec2 = make(repo, d, st, name="T1", branch="fwx-wt/r-1-T1b")
 s.ok("taken name: record path %s, want %s" % (rec2["path"], rec["path"] + "-2"), real_name(rec2["path"]) == real_name(rec["path"]) + "-2")
-s.eq("taken name: the record's branch is the one Orca made", rec2["branch"], "fwx-wt/r-1-T1-2")
+s.eq("taken name: the record's branch is the one Orca made", rec2["branch"], "fwx-wt/r-1-T1b-2")
 s.ok("taken name: the folder of the record exists", os.path.isdir(rec2["path"]))
+
+# an existing branch is checked out as it is, never renamed: one already checked out in another worktree is refused and leaves no record
+n = len(st["worktrees"])
+try:
+    make(repo, d, st, name="T1", branch="fwx-wt/r-1-T1")
+    s.ok("branch checked out elsewhere: raised", False, "no WaveError")
+except WaveError as e:
+    s.ok("branch checked out elsewhere: a WaveError (%s)" % e, "orca" in str(e).lower())
+s.eq("branch checked out elsewhere: no record is left", len(st["worktrees"]), n)
 
 # ---- the HEAD asked for is checked ---------------------------------------------------------------------------------------
 repo, d, st = world(wrong_head=True)
