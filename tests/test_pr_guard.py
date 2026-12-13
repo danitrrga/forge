@@ -541,6 +541,18 @@ def case_pin():
     git(e, "update-ref", "refs/remotes/origin/main", touched)
     check(guard.Engine(e).pin() == touched, "a change to globs.py did not move the pin")
     check(guard.Engine(e).slug == "eng/forge", "the engine's owner/repo is not read from its origin: %s" % guard.Engine(e).slug)
+    # a pin whose review-gate.yml does not declare workflow_call (an origin that predates the gate) renders a caller that fails every
+    # run: refused, naming the fetch (red before the fix: the pin was returned)
+    old, _o, _s = toy()
+    wf = os.path.join(_o, ".github", "workflows", "review-gate.yml")
+    write(wf, open(wf, encoding="utf-8").read().replace("workflow_call", "workflow_dispatch"))
+    old_sha = commit(_o, "old gate")
+    git(_o, "update-ref", "refs/remotes/origin/main", old_sha)
+    try:
+        guard.Engine(_o).pin()
+        check(False, "a pin without workflow_call in review-gate.yml was accepted")
+    except guard.GuardError as exc:
+        check("workflow_call" in str(exc) and "fetch" in str(exc), "the refusal does not name workflow_call and the fetch: %s" % exc)
     # a commit on the local branch that origin does not have is not the pin
     write(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py"), open(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py")).read() + "# z\n")
     commit(e, "local only")

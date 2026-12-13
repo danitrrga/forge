@@ -124,6 +124,10 @@ class Engine:
         code, sha = _git(self.root, "log", "-1", "--format=%H", "refs/remotes/origin/" + self.default, "--", *GATE_FILES)
         if code or not re.fullmatch(r"[0-9a-f]{40}", sha):
             raise GuardError("no commit of origin/%s touched the gate's files (fetch origin first)" % self.default)
+        code, wf = _git(self.root, "show", "%s:%s" % (sha, CALLER))
+        if code or "workflow_call" not in wf:
+            raise GuardError("the gate workflow at the pin %s does not declare workflow_call, so a caller of it would fail every run "
+                             "(origin/%s predates the gate: fetch origin first)" % (sha[:10], self.default))
         return sha
 
 
