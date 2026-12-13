@@ -38,6 +38,10 @@ import sandbox  # noqa: E402
 sys.path.insert(0, sandbox.FORGE)
 from forge import guard, lib  # noqa: E402
 
+# This suite runs from a linked worktree, which lib.may_write refuses; the cases that apply need it open, and case_writes closes it.
+ALLOW = lambda: (True, "")  # noqa: E731
+lib.may_write = ALLOW
+
 fails = []
 checks = [0]
 
@@ -249,7 +253,7 @@ def case_find():
         "proj-away": prof(os.path.join(top, "projects", "away")),
     }
     plugins = os.path.join(top, "plugins")
-    plug = repo(os.path.join(plugins, "plug"), "git@github.com:o/plug.git")
+    plug = repo(os.path.join(plugins, "plug"), "ssh://github.com/o/plug.git")
     write(os.path.join(plug, "forge-plugin.json"), "{}\n")
     write(os.path.join(plug, ".claude", "forge-project.json"), '{"default_branch_protected": true}\n')
     commit(plug)
@@ -293,10 +297,14 @@ def case_find():
 
 # ------------------------------------------------------------------------------------------------------------------ stages
 
+_worlds = [0]
+
+
 def stage_world(top, **kw):
     hub = Hub()
     r = hub.add("o/a", **kw)
-    p = project_repo(top, "a", "https://github.com/o/a.git")
+    _worlds[0] += 1
+    p = project_repo(top, "a%d" % _worlds[0], "https://github.com/o/a.git")
     return hub, r, {"a": prof(p)}
 
 
@@ -529,7 +537,7 @@ def case_writes():
     top, e, _ = toy()
     hub, r, projects = stage_world(top)
     hub.ruleset("o/a", "p", ["pull_request"])
-    real = guard.lib.may_write
+    real = ALLOW
     try:
         guard.lib.may_write = lambda: (False, "forge: not the installed checkout")
         code, out = run(top, hub, projects, apply=True)
@@ -555,7 +563,7 @@ def case_sync_calls():
             w.forge(*argv, env=env)
         called = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
         check(not called, "forge sync dry-run called gh: %s" % called)
-        subprocess.run(["gh", "api", "repos/o/r"], env=env, capture_output=True)
+        subprocess.run([shutil.which("gh", path=env["PATH"]), "api", "repos/o/r"], env=env, capture_output=True)
         check(os.path.exists(log), "control: the fake gh on PATH logs nothing")
     finally:
         w.close()
