@@ -657,10 +657,15 @@ set_fixture(w, orca_list={"worktrees": [None, 3]})
 rc, out, err = run(w)
 want("non-empty list, nothing examined: exit code", rc, 1)
 w = build()
-set_fixture(w, orca_list={"worktrees": []})
+set_fixture(w, orca_list={"worktrees": []}, repos=[])
 rc, out, err = run(w)
 want("empty list: exit code", rc, 0)
 check("empty list: says it looked at 0", "looked at 0 worktree(s)" in out, out)
+w = build()
+set_fixture(w, orca_list={"worktrees": []})
+rc, out, err = run(w)
+want("empty Orca list but a repository: git's own worktrees are still looked at (all but the main one)", summary(out)[:len("looked at %d worktree(s)" % (T - 1))],
+     "looked at %d worktree(s)" % (T - 1))
 
 # -- a tool that is missing or broken: NOT RUN, NOT ARMED, 77 -----------------------------------------------------
 for label, setup in (
@@ -712,4 +717,4 @@ if failures:
     for f in failures:
         print("FAIL " + f)
     sys.exit(1)
-print("OK: dry-run, apply, late change, bare list, gh failing, zero looked at and 4 NOT RUN cases")
+print("OK: dry-run, apply, late change, bare list, gh failing, zero looked at and 5 NOT RUN cases")

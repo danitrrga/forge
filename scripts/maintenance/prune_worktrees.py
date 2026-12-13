@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Remove the git worktrees whose pull request is merged, so no agent or bot has to.
 
-Worktrees come from `orca worktree list --json`. One is removed only when ALL hold:
-  - it is not the main worktree and its real path is under `<that repo's main worktree>/.claude/worktrees/`;
+Rows come from `orca worktree list --json` and from `git worktree list` of every repository `orca repo list --json` names, joined
+by real path: a worktree only git lists (Orca hides one outside its own folders) is a row too. One is removed only when ALL hold:
+  - it is not the main worktree and its real path is under `<that repo's main worktree>/.claude/worktrees/` or under
+    `<home>/orca/workspaces/<the main worktree's folder name>/` (where Orca puts the folders it makes);
   - it has a branch (a detached HEAD or an empty branch is kept: `gh pr list --head "" --state merged` matches
     unrelated merged PRs, and 4 of 9 "merged" hits of one live scan were false for that reason);
   - `git status --porcelain --ignored --untracked-files=all --ignore-submodules=none` shows no change, and no ignored
@@ -10,20 +12,24 @@ Worktrees come from `orca worktree list --json`. One is removed only when ALL ho
     build/ and dist/ at the top level or next to a package manifest, framework names such as .fwx-agent/ and .evidence/ only
     at the top level): `.env`, local databases
     and notes are ignored by git and would go with the folder;
-  - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (then it is unlocked first,
-    and locked again with the same reason when the removal fails);
-  - no process has its cwd inside it (a CI runner can sit in a clean, merged worktree for days);
+  - it is not locked, unless the lock reason ends in `(pid P start T)` and P is not alive (forge.sysutil.pid_alive; then it is
+    unlocked first, and locked again with the same reason when the removal fails);
+  - nothing is using it. On Linux no process has its cwd inside it (a CI runner can sit in a clean, merged worktree for days). On
+    Windows and macOS, which have no /proc, `orca terminal list --json` shows no terminal on it that is not orphaned and
+    `orca orchestration worker-list --json` no live worker; when either question fails every worktree is kept;
   - `gh pr list --head <branch> --state merged` returns a same-repository PR into the repo's default branch whose
     headRefName equals the branch exactly and whose head commit is HEAD or a descendant of it (a commit after the merge,
     or a reused branch name, keeps it), and `--state open` returns none (a squash merge leaves the branch no ancestor
     of the default branch, so git ancestry of the branch proves nothing).
-A worktree with a .gitmodules file is kept. The status and process checks and HEAD run again right before each removal.
+A worktree with a .gitmodules file is kept. The status and use checks and HEAD run again right before each removal.
 
 Dry-run by default: `remove <path> (<branch>, PR #N merged)` or `keep <path>: <reason>` per worktree, then
-`looked at N worktree(s): R to remove, K kept`. With --apply each removal is `orca worktree rm --worktree id:<row id>
---delete-branch --json` (`path:<path>` when the row has no id; Orca keeps a branch it cannot prove merged) and its line
-ends `: removed` or `: failed: <error>`. A process scan that read no cwd at all keeps the worktree. PRUNE_WORKTREES_PROC replaces /proc for that scan (tests),
-only together with PRUNE_WORKTREES_TEST=1.
+`looked at N worktree(s): R to remove, K kept`. With --apply a row Orca lists is removed with `orca worktree rm --worktree
+id:<row id> --delete-branch --json` (`path:<path>` when the row has no id; Orca keeps a branch it cannot prove merged), a git-only
+one with `git worktree remove` (never --force) and `git branch -d` (a branch git will not delete is kept and said so); the line
+ends `: removed` or `: failed: <error>`. A process scan that read no cwd at all keeps the worktree. PRUNE_WORKTREES_PROC replaces
+/proc for that scan and PRUNE_WORKTREES_PLATFORM names the system whose way of asking applies (tests), each only together with
+PRUNE_WORKTREES_TEST=1.
 
 --apply runs only where lib.may_write() allows (rule 1). It refuses a linked worktree, a copy that is not the checkout
 the SessionStart hook names, and a toy HOME whose world points outside itself (a project or a WRITE_ENV variable) or holds
@@ -32,7 +38,7 @@ under a toy HOME passes, and since orca and gh act on the real machine it can re
 timer removes.
 
 Exit 0 done, 1 a removal failed, --apply was refused, or orca listed worktrees and none could be examined, 77 `NOT RUN, NOT ARMED` (orca or gh
-missing, or orca's list failed)."""
+missing, or orca's worktree or repo list failed)."""
 import argparse
 import fnmatch
 import json
@@ -43,12 +49,13 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
-from forge import lib  # noqa: E402
+from forge import lib, sysutil  # noqa: E402
 
 NOT_RUN = 77
 TIMEOUT = 120
 PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 LOCK_PID = re.compile(r"\(pid (\d+) start \d+\)\s*$")
+PID_MAX = 0x7FFFFFFF  # a lock naming more names no process the script could know is dead
 # Ignored files that are rebuilt or thrown away; any other ignored file may be the only copy of something.
 # Names that only a generator writes match at any depth; generic names (docs/build/, data/target/ may be real content)
 # match at the top level and next to a package manifest; the framework's and agents' own files only at the top level.
@@ -65,6 +72,8 @@ DEFAULT_BRANCH = {}  # repo main worktree -> its default branch, or '?<reason>'
 
 def run(argv, cwd=None):
     """(returncode, stdout, stderr); a command that cannot start or times out is (127, '', reason)."""
+    exe = shutil.which(argv[0])  # Windows starts a program by its extension: orca is an orca.cmd or orca.exe
+    argv = [exe] + list(argv[1:]) if exe else argv
     try:
         r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -77,25 +86,57 @@ def not_run(reason):
     sys.exit(NOT_RUN)
 
 
-def list_worktrees():
-    rc, out, err = run(["orca", "worktree", "list", "--json"])
+def orca_result(argv, what):
+    """The `result` of an orca --json call. LookupError with the reason when it failed, answered not ok or has no JSON object."""
+    rc, out, err = run(["orca"] + argv)
     if rc:
-        not_run("`orca worktree list --json` exited %d: %s" % (rc, (err or out.strip())[:200]))
+        raise LookupError("`%s` exited %d: %s" % (what, rc, (err or out.strip())[:200]))
     try:
         doc = json.loads(out)
     except ValueError:
-        not_run("`orca worktree list --json` printed no JSON")
+        raise LookupError("`%s` printed no JSON" % what)
     if isinstance(doc, dict) and doc.get("ok") is False:
-        not_run("`orca worktree list --json` answered not ok: %s" % json.dumps(doc.get("error"))[:200])
-    res = doc.get("result") if isinstance(doc, dict) else doc
-    rows = res.get("worktrees") if isinstance(res, dict) else res
+        raise LookupError("`%s` answered not ok: %s" % (what, json.dumps(doc.get("error"))[:200]))
+    return doc.get("result") if isinstance(doc, dict) else doc
+
+
+def orca_list(argv, key, what):
+    """The list under `key` of an orca call's result (the result itself when orca answers a bare list); not_run when it failed."""
+    try:
+        res = orca_result(argv, what)
+    except LookupError as e:
+        not_run(str(e))
+    rows = res.get(key) if isinstance(res, dict) else res
     if not isinstance(rows, list):
-        not_run("`orca worktree list --json` has no worktrees list")
+        not_run("`%s` has no %s list" % (what, key))
+    return rows
+
+
+def list_worktrees():
+    return orca_list(["worktree", "list", "--json"], "worktrees", "orca worktree list --json")
+
+
+def git_only_rows(orca_rows):
+    """Rows for the worktrees git lists in each repository Orca lists and Orca's own list lacks (Orca hides those outside its folders)."""
+    repos = orca_list(["repo", "list", "--json"], "repos", "orca repo list --json")
+    seen = {os.path.normcase(os.path.realpath(r["path"])) for r in orca_rows if isinstance(r, dict) and isinstance(r.get("path"), str)}
+    rows = []
+    for repo in repos:
+        if not isinstance(repo, dict) or not isinstance(repo.get("path"), str) or not os.path.isdir(repo["path"]):
+            continue
+        try:
+            trees = git_worktrees(repo["path"])
+        except LookupError:
+            continue  # a folder that is no git repository
+        for real, _, branch in trees[1:]:
+            if os.path.normcase(real) not in seen:
+                seen.add(os.path.normcase(real))
+                rows.append({"path": real, "branch": "refs/heads/" + branch if branch else "", "gitOnly": True})
     return rows
 
 
 def git_worktrees(path):
-    """[(realpath, lock reason or None)] of the repo `path` belongs to; the first is its main worktree."""
+    """[(realpath, lock reason or None, branch or '')] of the repo `path` belongs to; the first is its main worktree."""
     rc, out, err = run(["git", "-C", path, "worktree", "list", "--porcelain"])
     if rc:
         raise LookupError("git worktree list failed: %s" % err[:200])
@@ -104,11 +145,13 @@ def git_worktrees(path):
         lines = block.splitlines()
         if not lines or not lines[0].startswith("worktree "):
             continue
-        lock = None
+        lock, branch = None, ""
         for ln in lines[1:]:
             if ln == "locked" or ln.startswith("locked "):
                 lock = ln[len("locked "):]
-        found.append((os.path.realpath(lines[0][len("worktree "):]), lock))
+            elif ln.startswith("branch refs/heads/"):
+                branch = ln[len("branch refs/heads/"):]
+        found.append((os.path.realpath(lines[0][len("worktree "):]), lock, branch))
     if not found:
         raise LookupError("git lists no worktree")
     return found
@@ -157,7 +200,61 @@ def status_blocker(path):
     return None
 
 
-def in_use(path):
+def use_mode():
+    """'proc' where /proc says what runs (Linux), 'orca' elsewhere; PRUNE_WORKTREES_PLATFORM names another system, in tests."""
+    plat = os.environ.get("PRUNE_WORKTREES_PLATFORM") if os.environ.get("PRUNE_WORKTREES_TEST") == "1" else None
+    return "proc" if (plat or sys.platform).startswith("linux") else "orca"
+
+
+def in_use(path, fresh=False):
+    """None, or why the worktree is in use (or why that cannot be told): the first process whose cwd is inside it on Linux, an Orca
+    terminal or worker on it elsewhere. `fresh` asks Orca again instead of reusing its last answer."""
+    return in_use_proc(path) if use_mode() == "proc" else in_use_orca(path, fresh)
+
+
+ORCA_USE = None  # the last answer of orca: [(path, 'Orca terminal T' or 'Orca worker D')], or the reason it could not be had
+
+
+def orca_users():
+    """The places Orca has a terminal that is not orphaned or a live worker, as [(path, who)]; LookupError when it cannot say."""
+    users = []
+    res = orca_result(["terminal", "list", "--json"], "orca terminal list --json")
+    terminals = res.get("terminals") if isinstance(res, dict) else None
+    if not isinstance(terminals, list):
+        raise LookupError("`orca terminal list --json` has no terminals list")
+    for t in terminals:
+        if isinstance(t, dict) and isinstance(t.get("worktreePath"), str) and t.get("orphaned") is not True:
+            users.append((t["worktreePath"], "Orca terminal %s" % t.get("handle")))
+    res = orca_result(["orchestration", "worker-list", "--json"], "orca orchestration worker-list --json")
+    workers = res.get("workers") if isinstance(res, dict) else None
+    if not isinstance(workers, list):
+        raise LookupError("`orca orchestration worker-list --json` has no workers list")
+    for wk in workers:
+        if isinstance(wk, dict) and wk.get("liveness") == "live" and isinstance(wk.get("workspace"), str) and "::" in wk["workspace"]:
+            users.append((wk["workspace"].split("::", 1)[1], "Orca worker %s" % wk.get("dispatchId")))  # the id is <repo id>::<path>
+    return users
+
+
+def in_use_orca(path, fresh):
+    global ORCA_USE
+    if ORCA_USE is None or fresh:
+        try:
+            ORCA_USE = orca_users()
+        except LookupError as e:
+            ORCA_USE = str(e)
+    if isinstance(ORCA_USE, str):
+        return "cannot ask Orca who is using it: %s" % ORCA_USE
+    for where, who in ORCA_USE:
+        try:
+            inside = sysutil.is_inside(where, path)
+        except ValueError:
+            inside = True  # a path no comparison can be trusted for keeps the worktree
+        if inside:
+            return "in use by %s" % who
+    return None
+
+
+def in_use_proc(path):
     """None, or `in use by pid P (comm)` for the first process whose cwd is inside the worktree."""
     # The override stands in for /proc only together with the test marker: an empty dir must not switch the check off.
     root = os.environ.get("PRUNE_WORKTREES_PROC", "/proc") if os.environ.get("PRUNE_WORKTREES_TEST") == "1" else "/proc"
@@ -187,14 +284,10 @@ def in_use(path):
     return None
 
 
-def pid_alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except (PermissionError, OverflowError):
-        return True
-    return True
+def stale_lock(reason):
+    """Whether a lock reason ends in `(pid P start T)` of a process that is gone. One naming no pid, or one no process could have, is not."""
+    m = LOCK_PID.search(reason or "")
+    return bool(m) and 0 < int(m.group(1)) <= PID_MAX and not sysutil.pid_alive(int(m.group(1)))
 
 
 def pr_list(path, branch, state):
@@ -235,8 +328,14 @@ def head_vs_pr(path, oid):
     return {0: "behind", 1: "after"}.get(rc, "unknown")
 
 
+def under(real, root):
+    """Whether `real` is below `root`, not `root` itself."""
+    return sysutil.canonical(real) != sysutil.canonical(root) and sysutil.is_inside(real, root)
+
+
 def decide(row):
-    """('keep', reason) or ('remove', (branch, pr number, lock reason when stale else None, orca selector, HEAD))."""
+    """('keep', reason) or ('remove', (branch, pr number, lock reason when stale else None, orca selector or None for a git-only
+    row, HEAD, the repo's main worktree))."""
     path = row.get("path")
     if not isinstance(path, str) or not path:
         return "keep", "the entry has no path"
@@ -249,9 +348,10 @@ def decide(row):
     except LookupError as e:
         return "keep", str(e)
     repo, real = trees[0][0], os.path.realpath(path)
-    prefix = os.path.join(repo, ".claude", "worktrees") + os.sep
-    if not real.startswith(prefix) or len(real) == len(prefix):
-        return "keep", "not under %s" % prefix
+    roots = (os.path.join(repo, ".claude", "worktrees"),
+             os.path.join(os.path.expanduser("~"), "orca", "workspaces", os.path.basename(repo)))
+    if not any(under(real, root) for root in roots):
+        return "keep", "not under %s or %s" % tuple(r + os.sep for r in roots)
     ref = row.get("branch")
     branch = ref[len("refs/heads/"):] if isinstance(ref, str) and ref.startswith("refs/heads/") else (ref if isinstance(ref, str) else "")
     if not branch:
@@ -271,13 +371,12 @@ def decide(row):
     if rc:
         return "keep", "git rev-parse HEAD failed: %s" % err[:200]
     head = head.strip()
-    mine = [lock for p, lock in trees if p == real]
+    mine = [lock for p, lock, _ in trees if p == real]
     if not mine:
         return "keep", "git does not list this path"
     stale = None
     if mine[0] is not None:
-        m = LOCK_PID.search(mine[0])
-        if not m or pid_alive(int(m.group(1))):
+        if not stale_lock(mine[0]):
             return "keep", "locked%s" % (": " + mine[0] if mine[0] else "")
         stale = mine[0]
     merged = pr_list(path, branch, "merged")
@@ -308,8 +407,8 @@ def decide(row):
     if open_:
         return "keep", "open PR %s on the branch" % ", ".join("#%s" % p.get("number") for p in open_ if isinstance(p, dict))
     rid = row.get("id")
-    return "remove", (branch, max(p["number"] for p in good), stale,
-                      "id:" + rid if isinstance(rid, str) and rid else "path:" + path, head)
+    selector = None if row.get("gitOnly") else "id:" + rid if isinstance(rid, str) and rid else "path:" + path
+    return "remove", (branch, max(p["number"] for p in good), stale, selector, head, repo)
 
 
 def changed_since(path, head):
@@ -317,30 +416,42 @@ def changed_since(path, head):
     rc, now, _ = run(["git", "-C", path, "rev-parse", "HEAD"])
     if rc or now.strip() != head:
         return "HEAD moved"
-    return status_blocker(path) or in_use(path)
+    return status_blocker(path) or in_use(path, fresh=True)
 
 
-def remove(path, selector, stale):
-    """None on success, else the error text. `stale` is the old lock reason of a dead agent: taken off first, put back on failure."""
+def remove(path, selector, stale, repo, branch):
+    """(error text or None, note). `stale` is the old lock reason of a dead agent: taken off first, put back on failure. A row Orca
+    lists goes through `orca worktree rm`; a git-only one (selector None) through `git worktree remove` and `git branch -d`, never forced."""
     if stale is not None:
         rc, out, err = run(["git", "-C", path, "worktree", "unlock", path])
         if rc:
-            return "git worktree unlock failed: %s" % err[:200]
-    rc, out, err = run(["orca", "worktree", "rm", "--worktree", selector, "--delete-branch", "--json"])
-    try:
-        doc = json.loads(out)
-    except ValueError:
-        doc = None
-    if rc == 0 and not (isinstance(doc, dict) and doc.get("ok") is False):
-        return None
-    e = doc.get("error") if isinstance(doc, dict) else None
-    if isinstance(e, dict):
-        e = e.get("message") or e.get("code")
-    msg = str(e or err or out.strip() or "exit %d" % rc)[:300]
-    if stale is not None:
+            return "git worktree unlock failed: %s" % err[:200], ""
+    note = ""
+    if selector is None:
+        rc, out, err = run(["git", "-C", repo, "worktree", "remove", path])
+        msg = "git worktree remove failed: %s" % err[:300] if rc else None
+        if rc == 0:
+            rc, out, err = run(["git", "-C", repo, "branch", "-d", branch])
+            note = " (branch %s kept: %s)" % (branch, err[:200]) if rc else ""
+    else:
+        rc, out, err = run(["orca", "worktree", "rm", "--worktree", selector, "--delete-branch", "--json"])
+        try:
+            doc = json.loads(out)
+        except ValueError:
+            doc = None
+        if rc == 0 and not (isinstance(doc, dict) and doc.get("ok") is False):
+            msg = None
+            kept = (doc.get("result") or {}).get("preservedBranch") if isinstance(doc, dict) and isinstance(doc.get("result"), dict) else None
+            note = " (branch %s kept)" % kept.get("branchName") if isinstance(kept, dict) else ""
+        else:
+            e = doc.get("error") if isinstance(doc, dict) else None
+            if isinstance(e, dict):
+                e = e.get("message") or e.get("code")
+            msg = str(e or err or out.strip() or "exit %d" % rc)[:300]
+    if msg is not None and stale is not None:
         rc, out, err = run(["git", "-C", path, "worktree", "lock", "--reason", stale, path])
         msg += " (lock restored)" if rc == 0 else " (the lock could NOT be put back: %s)" % err[:200]
-    return msg
+    return msg, note
 
 
 def main():
@@ -352,7 +463,8 @@ def main():
             not_run("`%s` is not on PATH" % tool)
     if args.apply:
         lib.require_write()  # refuses a linked worktree, another copy, a toy world reaching outside itself: exit 1 naming why
-    rows = list_worktrees()
+    orca_rows = list_worktrees()
+    rows = orca_rows + git_only_rows(orca_rows)
     looked = to_remove = removed = failed = 0
     for row in rows:
         if not isinstance(row, dict):
@@ -363,7 +475,7 @@ def main():
         if verdict == "keep":
             print("keep %s: %s" % (path, info))
             continue
-        branch, number, stale, selector, head = info
+        branch, number, stale, selector, head, repo = info
         line = "remove %s (%s, PR #%d merged)" % (path, branch, number)
         if not args.apply:
             to_remove += 1
@@ -374,10 +486,10 @@ def main():
             print("keep %s: changed since the check: %s" % (path, why))
             continue
         to_remove += 1
-        err = remove(path, selector, stale)
+        err, note = remove(path, selector, stale, repo, branch)
         if err is None:
             removed += 1
-            print("%s: removed" % line)
+            print("%s: removed%s" % (line, note))
         else:
             failed += 1
             print("%s: failed: %s" % (line, err))
@@ -386,8 +498,8 @@ def main():
         print("looked at %d worktree(s): %d removed, %d failed, %d kept" % (looked, removed, failed, kept))
     else:
         print("looked at %d worktree(s): %d to remove, %d kept" % (looked, to_remove, kept))
-    if rows and not looked:
-        print("orca listed %d entr(ies) and none was a worktree record" % len(rows), file=sys.stderr)
+    if orca_rows and not any(isinstance(r, dict) for r in orca_rows):
+        print("orca listed %d entr(ies) and none was a worktree record" % len(orca_rows), file=sys.stderr)
         return 1
     return 1 if failed else 0
 
