@@ -1315,8 +1315,8 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
     bad, good = [], []
     for r in found.repos:
         try:
-            steps, notes = guard.plan(r, ask, eng)
-            problems = [s.text for s in steps if guard.BRANCH not in s.text]
+            steps, notes = guard.plan(r, ask, eng, pr=False)
+            problems = [s.text for s in steps]
             if guard.WAITS in notes:  # stage 1 only: no gate status was ever seen, so Review gate is not required and fwx tags arm skips
                 problems.append("Review gate is not required: the gate has not posted on a recent PR (startup_failure, no Actions minutes or a "
                                 "broken call?)")

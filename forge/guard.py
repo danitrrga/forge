@@ -393,8 +393,9 @@ def _pr_steps(repo, gh, base, default, eng, steps):
     steps.append(Step("%s the guard PR on %s (%s, pin %s)" % ("update" if open_pr else "open", BRANCH, ", ".join(todo), pin[:10]), go))
 
 
-def plan(repo, gh, eng):
-    """([Step], [note]) for one repository: only reads GitHub."""
+def plan(repo, gh, eng, pr=True):
+    """([Step], [note]) for one repository: only reads GitHub. `pr` False leaves out the guard PR (and with it the pin), which is what
+    the doctor wants: it judges the settings and the files on the default branch, not the pin's freshness."""
     base = "repos/" + repo.slug
     info = gh("GET", base)
     default = info["default_branch"]
@@ -402,7 +403,8 @@ def plan(repo, gh, eng):
     if not info.get("allow_auto_merge"):
         steps.append(Step("turn allow_auto_merge on", lambda: gh("PATCH", base, {"allow_auto_merge": True})))
     _ruleset_steps(repo, gh, base, default, steps, notes)
-    _pr_steps(repo, gh, base, default, eng, steps)
+    if pr:
+        _pr_steps(repo, gh, base, default, eng, steps)
     return steps, notes
 
 

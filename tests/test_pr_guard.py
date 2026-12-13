@@ -707,6 +707,13 @@ def case_row():
     res = row(top3, hub3, projects3)
     check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Review gate" in res.detail and "has not posted" in res.detail,
           "a repository stuck at stage 1: want FAIL naming Review gate and forge guard a --apply, got %s %s" % (res.level, res.detail))
+    # the row does not depend on the pin (design: it does not check pin freshness): an unfetched forge checkout is no FAIL. Red before
+    # the fix: FAIL o/a (a): cannot be read: no commit of origin/main touched the gate's files
+    class NoPin(guard.Engine):
+        def pin(self):
+            raise guard.GuardError("no commit of origin/main touched the gate's files (fetch origin first)")
+    res = row(top, hub, projects, eng=NoPin(os.path.join(top, "engine")))
+    check(res.level == "PASS", "a forge checkout with no pin commit: want PASS, got %s %s" % (res.level, res.detail))
     # a checkout not on this machine is named, not counted
     gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
     res = row(top, hub, gone)
