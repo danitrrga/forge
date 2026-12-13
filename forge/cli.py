@@ -1673,7 +1673,7 @@ def offline_merge(mod):
 
     def pr_list(path, branch, state):
         base = base_of(path)
-        if state != "merged" or not base:
+        if state != "merged" or not base or branch == base:  # the default branch itself is merged into itself: nothing to remove
             return []
         rc, head, _ = mod.run(["git", "-C", path, "rev-parse", "HEAD"])
         if rc or mod.run(["git", "-C", path, "merge-base", "--is-ancestor", "HEAD", "origin/" + base])[0]:
