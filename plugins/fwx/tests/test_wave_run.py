@@ -381,11 +381,11 @@ def case_nested(root, S):
         return
     lsc = left.scene
     common = os.path.realpath(helpers.git(reviewer, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
-    S.eq("nested: the worker's worktree is a worktree of a, under the workspace's .claude/worktrees", (common, os.path.realpath(reviewer).startswith(os.path.join(lsc.repo, ".claude", "worktrees") + os.sep)),
+    S.eq("nested: the worker's worktree is a worktree of a, in the folder Orca chose (its workspaces folder for a)", (common, os.path.realpath(reviewer).startswith(os.path.join(os.path.realpath(left.dir), "workspaces", os.path.basename(lsc.nested["a"])) + os.sep)),
          (os.path.realpath(os.path.join(lsc.nested["a"], ".git")), True))
     away = lsc.worktree("b")
     rr = subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "wave", "remove", "--run", ml.group(1)], cwd=away,
-                        env=helpers.clean_env(CLAUDE_CONFIG_DIR=lsc.conf), capture_output=True, text=True)
+                        env=left.env(), capture_output=True, text=True)  # the fake orca on PATH: the worktree is Orca's, so Orca removes it
     S.eq("nested: `wave remove` from a worktree of repo b removes repo a's leftover worktree: exit", (rr.returncode, rr.stderr.strip()[-200:]), (0, ""))
     S.ok("nested: the leftover worktree is gone", not os.path.exists(reviewer), "still there")
 
@@ -397,8 +397,8 @@ def case_nested_resume(root, S):
     w = world(nested={"a": ["true"], "b": ["true"]}, tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
     sc = w.scene
     a, b = sc.nested["a"], sc.nested["b"]
-    p = start_run(w, root, FWX_RUN_LIMIT_S="60")
-    end = time.time() + 20
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
+    end = time.time() + 20 * T
     while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
         time.sleep(0.1)
     kill_group(p)  # the whole group: a fake orca call in flight would save a stale state.json after the kill
@@ -701,9 +701,9 @@ def case_list_order(root, S):
 
 def case_resume(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
-    p = subprocess.Popen(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = subprocess.Popen(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S=str(60 * T)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     w.procs.append(p)
-    end = time.time() + 20
+    end = time.time() + 20 * T
     while time.time() < end and not (w.runs() and any(x.get("dispatch") for x in w.state(w.runs()[0])["workers"].values())):
         time.sleep(0.1)
     S.eq("resume: the first run started T1", units(w), ["T1"])
@@ -861,7 +861,7 @@ def case_resume_cut_start(root, S):
     S.eq("cut start: T1's worktree is made and recorded, no worker is", (sorted(x["unit"] for x in st.get("worktrees", [])), sorted(st.get("workers", {}))), (["T1"], []))
     r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
     m = line_of(r)
-    S.ok("cut start: the resume fails closed on T1's worktree", bool(m) and m.group(2) == "failed" and "already exists" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.ok("cut start: the resume fails closed on T1's worktree", bool(m) and m.group(2) == "failed" and "no worker is" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     S.eq("cut start: no worker started", units(w), [])
 
 
@@ -1707,7 +1707,66 @@ def case_stall_notice(root, S):
         S.ok("stall control: %s ends done" % label, bool(m) and m.group(2) == "done" and r.returncode == 0, "exit %d, %r" % (r.returncode, r.stdout[-200:]))
 
 
-CASES = [case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
+def seed_phase_row(w):
+    """The phase worktree as a row of the fake's `worktree list`, as Orca lists a worktree it manages."""
+    st = w.state_json() or {"repos": [], "runs": 0, "n": 0, "dispatches": {}, "launches": {}}
+    st.setdefault("wts", {})["wt_phase"] = {"id": "wt_phase", "path": os.path.realpath(w.cwd), "branch": "phase"}
+    helpers.write(w.dir, "state.json", json.dumps(st))
+
+
+def creates(w):
+    return [c["argv"] for c in w.calls() if c["argv"][:2] == ["worktree", "create"]]
+
+
+def flag_of(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+def case_spawn_worktrees(root, S):
+    """Each worker's worktree is made by Orca (execute/spawn.py), a child row of the phase worktree: `--parent-worktree path:<phase worktree>` when `worktree list` shows it,
+    `--no-parent` when it does not, `--name <part>-<unit>[-a<k>]`, `--branch fwx-wt/<run>-<unit>[-a<k>]`, `--base-branch <the job's head>`, `--setup skip` and a comment
+    naming role, agent and model. A report is copied to `reports/<unit>[-<k>]/` whatever folder Orca chose; a start cut after the record fails closed on resume
+    with no second `worktree create`. Seen red on the code before the change (launch made its worktree with git):
+      FAIL: child rows: orca was asked no 'worktree create' (calls: ['repo list', 'terminal create', ..., 'worktree show', 'orchestration worker-start'])
+      FAIL: report kept as reports/1-T1/report.json, want reports/T1/report.json"""
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": ["failed-report", "ok"]}})
+    seed_phase_row(w)
+    base = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("child rows: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    run = m.group(1) if m else "?"
+    made = creates(w)
+    S.ok("child rows: orca was asked a 'worktree create' per worker (T1, T1 again, r1) -> %d (calls: %r)" % (len(made), [c["argv"][:2] for c in w.calls()][:12]), len(made) == 3)
+    S.eq("child rows: the names", [flag_of(a, "--name") for a in made], ["01-T1", "01-T1-a2", "01-r1"])
+    S.eq("child rows: the branches", [flag_of(a, "--branch") for a in made], ["fwx-wt/%s-T1" % run, "fwx-wt/%s-T1-a2" % run, "fwx-wt/%s-r1" % run])
+    S.eq("child rows: the parent is the phase worktree", {flag_of(a, "--parent-worktree") for a in made}, {"path:" + os.path.realpath(w.cwd)})
+    S.ok("child rows: the first is based on the job's head, setup is skipped", bool(made) and flag_of(made[0], "--base-branch") == base and flag_of(made[0], "--setup") == "skip", "got %r" % made[:1])
+    comment = flag_of(made[0], "--comment") if made else ""
+    S.ok("child rows: the comment names role, agent and model -> %r" % comment, all(x in (comment or "") for x in ("executor", "claude")) and any(x in (comment or "") for x in ("sonnet", "opus")))
+    kept = sorted(os.path.relpath(os.path.join(d, f), os.path.join(w.common, "fwx", "runs", run)).replace(os.sep, "/")
+                  for d, _, fs in os.walk(os.path.join(w.common, "fwx", "runs", run, "reports")) for f in fs)
+    S.eq("report kept as reports/T1/report.json, whatever folder Orca chose (the second attempt reports/T1-2)", kept, ["reports/T1-2/report.json", "reports/T1/report.json", "reports/r1/report.json"])
+
+    w = world(tasks=[task("T1", 1, ["src/a.py"])])
+    r = w.run(root=root)
+    made = creates(w)
+    S.ok("no parent: a phase worktree `worktree list` does not show is asked with --no-parent", bool(made) and all("--no-parent" in a and "--parent-worktree" not in a for a in made), "got %r" % made)
+
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {}, "start_hang": ["T1"]})
+    seed_phase_row(w)
+    p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
+    wait_for(lambda: os.path.exists(os.path.join(w.dir, "hung-T1")) or p.poll() is not None)
+    kill_group(p)
+    run = w.runs()[0] if w.runs() else ""
+    before = len(creates(w))
+    r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
+    m = line_of(r)
+    S.ok("cut start: the resume fails closed on T1's recorded worktree", bool(m) and m.group(2) == "failed" and "T1" in m.group(3) and "no worker" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("cut start: no second `worktree create`, no worker", (len(creates(w)) - before, units(w)), (0, []))
+
+
+CASES = [case_spawn_worktrees, case_terminal_alive, case_reply_line, case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered,
          case_one_run, case_list_order, case_resume, case_resume_order, case_resume_retry, case_resume_retry_mirror, case_resume_cut_start, case_replay_merge_fence, case_report_kept, case_report_contained, case_cleanup_keeps_reports, case_lock, case_release, case_alive, case_settings_mode, case_transcript, case_review_fix, case_terminal, case_terminal_resume, case_discover,
          case_steer, case_steer_resume, case_steer_lines, case_steer_off, case_steer_unreachable, case_stall_notice,
          case_nested, case_nested_resume, case_own_terminal, case_fenced, case_terminal_discover, case_list_json, case_orca_missing]

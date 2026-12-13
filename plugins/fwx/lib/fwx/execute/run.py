@@ -11,8 +11,7 @@ The review is `wave review`, the reviewers (and the security reviewer where `wav
 so, a fixer for what is to be fixed, `wave merge --final --findings`, and the next pass, until `wave findings` says `done`.
 
 Every agent is an Orca worker (execute/orca.py: the one module that talks to Orca) of one Orca run per part, never more at once than the cap.
-Each gets a worktree of the part's repository (the workspace's own, or the nested repository its plan names) made here under `<main checkout>/.claude/worktrees/` at the sha its brief names (a branch for an executor, detached for a
-reviewer and the verifier), prepared (the settings copy with the 5-minute cache switch, the marker), and a spec file: the body of its agent file
+Each gets a worktree of the part's repository (the workspace's own, or the nested repository its plan names) made through execute/spawn.py (an Orca child row of the phase worktree, `fwx-wt/<run>-<unit>[-a<k>]`; a git worktree under `<main checkout>/.claude/worktrees/` with no Orca) at the sha its brief names, prepared (the settings copy with the 5-minute cache switch, the marker), and a spec file: the body of its agent file
 (a worker has no agent type), its brief and the line asking it to send `worker_done`. What an executor reads besides is named in its brief
 (execute/brief.py): there is no shared base context.
 
@@ -34,6 +33,9 @@ counted idle and its limit does not run, until Orca shows it working again (or i
 the run, before its terminal is closed. A send that fails ends the run needs-owner naming the orchestrator. Without the flag none of this happens.
 A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") is STALL_S (15 minutes) old or older is reported to the orchestrator once, as one `status` message: the run does not stop it, its limit goes on, and a send that fails is dropped (the run is not ended for it).
 
+The guard (execute/guard.py) is read around every batch of workers (`run_jobs`): a snapshot of the shared git setup when it starts, a comparison as each worker settles, before its line is judged.
+A change stops the run needs-owner naming it and holds the worktrees of the batch (`state["held"]`, kept); a read-only seat that left its worktree dirty is started once more, the second time stops the run.
+
 State is `<fwx folder>/runs/<run>/state.json`: the Orca run and the terminal made for it (the sender of `run-create`, closed after the workers when the run ends), the pid, the workers, the worktrees the run made, the journal of the `fwx wave`
 calls it made (in order, with their results) and the result. `--resume R` runs the same path again: a call the journal holds is not made again (its
 result is read from it: a call replays the first entry not yet replayed whose words equal it exactly, never looking past a `wave merge`, since a wave's
@@ -52,7 +54,7 @@ the gate and its CI wait as `gate: ...` lines, the review and its findings), and
 set ORCA_TERMINAL_HANDLE (`sender`; left open), else one it makes in the phase worktree it runs from (never in the main checkout, which would put a tab in the owner's own workspace) and closes.
 Its status mail to the orchestrator has a short subject and a body that adds to it, never the same text twice.
 
-Imports the standard library, fwx.config, fwx.state, fwx.sysutil, core.stages and execute.base, cleanup, orca and report.
+Imports the standard library, fwx.config, fwx.state, fwx.sysutil, core.stages, core.tags, core.verify and execute.base, cleanup, guard, orca, report and spawn.
 """
 import json
 import os
@@ -64,8 +66,8 @@ import threading
 import time
 
 from fwx import config, state as audit, sysutil
-from fwx.core import stages, tags
-from fwx.execute import cleanup, orca, report
+from fwx.core import stages, tags, verify
+from fwx.execute import cleanup, guard, orca, report, spawn
 from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
 
@@ -74,6 +76,7 @@ LIMIT_S = {"executor": 90 * 60, "reviewer": 30 * 60, "security-reviewer": 30 * 6
 STATES = ("done", "failed", "needs-owner")
 RELEASE_TRIES = 3
 REPLY_GRACE_S = 15.0
+READ_ONLY = ("reviewer", "security-reviewer", "review-verifier")  # the roles that write nothing in their worktree: `guard.stray` is checked for them
 REPORT_MAX = 1 << 20  # a worker's report.json over this many bytes is not copied into the run's folder (`keep_report`)
 STALL_S = 15 * 60  # a worker Orca shows as working whose `lastActivity` is this old is reported to the orchestrator, once (it is not stopped)
 _AGO = re.compile(r"(\d+)(m|h|d|mo|y) ago$")
@@ -149,13 +152,13 @@ def load_state(top, run):
     return data if isinstance(data, dict) else None
 
 
-def copy_report(run, folder, worktree, unit, overwrite=True):
-    """Copy the report.json of the worker in `worktree` into the run's `folder`, `reports/<unit>[-<attempt>]/report.json` (named as the worktree is): `(path, None)`
+def copy_report(run, folder, worktree, unit, overwrite=True, attempt=1):
+    """Copy the report.json of the worker in `worktree` into the run's `folder`, `reports/<unit>[-<attempt>]/report.json` (the attempt only from the second; never named from the worktree's folder, which Orca chooses): `(path, None)`
     when copied, `(None, None)` when there is none to copy (or, with `overwrite` False, a copy is already there), `(None, why)` when it was not copied. Only a report
     the run would read is copied: its real path inside the worktree with no link or junction on the way (report.read_report_json), JSON, at most REPORT_MAX
     bytes. Never raises. One rule for `Run.keep_report` (a worker released) and `fwx wave cleanup` (a run that never got to release them)."""
     src = os.path.join(worktree, AGENT_DIR, run, unit, "report.json")
-    name = os.path.basename(worktree)[len(run) + 1:] or unit
+    name = unit if attempt == 1 else "%s-%d" % (unit, attempt)
     dest = os.path.join(folder, "reports", name, "report.json")
     try:
         if not os.path.isfile(src) or (not overwrite and os.path.exists(dest)):
@@ -179,13 +182,15 @@ def copy_report(run, folder, worktree, unit, overwrite=True):
 def keep_reports(top, run, paths):
     """Before `fwx wave cleanup` removes worktrees: copy the report.json of each worker worktree in `paths` that the run's state names, never over a copy
     already in the run's folder (DTC-190: a coordinator killed outright released nobody). The list of what was not copied, with why."""
-    units = {os.path.realpath(w["path"]): w["unit"] for w in (load_state(top, run) or {}).get("worktrees") or []
-             if isinstance(w, dict) and w.get("path") and w.get("unit")}
+    st = load_state(top, run) or {}
+    units = {os.path.realpath(w["path"]): (w["unit"], 1) for w in st.get("worktrees") or [] if isinstance(w, dict) and w.get("path") and w.get("unit")}
+    units.update({os.path.realpath(w["worktree"]): (w["unit"], w.get("attempt") or 1) for w in (st.get("workers") or {}).values()
+                  if isinstance(w, dict) and w.get("worktree") and w.get("unit")})
     errors = []
     for path in paths:
-        unit = units.get(os.path.realpath(path))
-        if unit:
-            errors.extend(e for e in [copy_report(run, os.path.join(runs_folder(top), run), path, unit, overwrite=False)[1]] if e)
+        got = units.get(os.path.realpath(path))
+        if got:
+            errors.extend(e for e in [copy_report(run, os.path.join(runs_folder(top), run), path, got[0], overwrite=False, attempt=got[1])[1]] if e)
     return errors
 
 
@@ -543,18 +548,22 @@ class Run:
         if rec:
             return rec
         self._check_sender()
-        name = job.unit if k == 1 else "%s-%d" % (job.unit, k)
-        worktree = os.path.join(self.main, ".claude", "worktrees", "%s-%s" % (self.run, name))
-        branch = "worktree-%s-%s" % (self.run, name) if job.branch else None
+        have = {w["worktree"] for w in self.st["workers"].values()}
+        orphan = [w for w in self.st["worktrees"] if w.get("unit") == job.unit and w.get("path") not in have and w.get("role") == job.role]
+        if orphan:
+            raise WaveError("the worktree %s of %s is recorded and no worker is: an earlier start was cut, and Orca may have started that worker already; "
+                            "no second worktree is made (remove it with `fwx wave remove`, then start the part again)" % (orphan[0].get("path") or "(not answered yet)", job.unit))
+        suffix = "" if k == 1 else "-a%d" % k
+        agent, model = self.seat(job)
         spec = self.spec(job, k)
-        orca.make_worktree(self.repo, worktree, job.head, branch)
-        self.st["worktrees"].append({"path": os.path.realpath(worktree), "branch": branch, "role": job.role, "unit": job.unit})
-        self.save()
+        wt = spawn.create(self.st, self.save, main=self.main, repo=self.repo, run=self.run, name="%s-%s%s" % (os.path.basename(self.part).split("-")[0], job.unit, suffix),
+                          sha=job.head, branch="fwx-wt/%s-%s%s" % (self.run, job.unit, suffix), role=job.role, unit=job.unit,
+                          comment="%s, %s, %s" % (job.role, agent, model), parent=self.phase_parent())
+        worktree = wt["path"]
         orca.prepare_worker(self.main, worktree, job.role, self.run, job.unit)
         rec = {"unit": job.unit, "role": job.role, "worktree": os.path.realpath(worktree), "dispatch": None, "state": None, "released": False,
-               "line": None, "started": time.time(), "idle_since": None, "agent": None, "model": None}
+               "line": None, "started": time.time(), "idle_since": None, "agent": None, "model": None, "attempt": k}
         title = "%s %s (%s%s)" % (os.path.basename(self.part), job.unit, job.role, ", #%d" % k if k > 1 else "")
-        agent, model = self.seat(job)
         try:
             rec["dispatch"] = orca.start(self.orca_run, spec, model, worktree, self.st["terminal"], title=title, agent=agent)
         except orca.OrcaError as e:
@@ -569,6 +578,13 @@ class Run:
         self.st["workers"][key] = rec
         self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
+
+    def phase_parent(self):
+        """The phase worktree when Orca lists it, so a worker's row goes under it; None (a top-level row) for a phase worktree Orca does not manage, or with no Orca."""
+        if sysutil.find_program("orca") is None:
+            return None
+        here = os.path.realpath(self.top)
+        return here if any(isinstance(r, dict) and r.get("path") and os.path.realpath(r["path"]) == here for r in orca.worktree_list()) else None
 
     def release(self, rec, state=None):
         """Stop (unless settled) and release a worker once, then keep its report (after the stop, so nothing it writes is missed; its worktree is still there);
@@ -589,11 +605,11 @@ class Run:
         self.save()
 
     def keep_report(self, rec):
-        """Copy the worker's report.json into the run's folder, `reports/<unit>[-<attempt>]/report.json` (named as its worktree is), and name it in `rec["report"]`:
+        """Copy the worker's report.json into the run's folder, `reports/<unit>[-<attempt>]/report.json` (the attempt only from the second), and name it in `rec["report"]`:
         the cleanup removes the worktree, and a failed or cut run must keep its reviewers' evidence (DTC-190). Only a report the run would read is copied: its real
         path inside the worktree with no link or junction on the way (report.read_report_json), JSON, and at most REPORT_MAX bytes. Never raises; a report not copied
         is in `report_errors`."""
-        dest, error = copy_report(self.run, self.folder, rec["worktree"], rec["unit"])
+        dest, error = copy_report(self.run, self.folder, rec["worktree"], rec["unit"], attempt=rec.get("attempt") or 1)
         if error:
             self.st.setdefault("report_errors", []).append(error)
         elif dest:
@@ -683,20 +699,64 @@ class Run:
             rec["idle_since"] = None
         return None
 
+    def watch(self):
+        """The guard's snapshot of the repository's shared git setup, taken as a batch of workers starts."""
+        names = verify.default_names(self.top, config.load(self.top, quiet=True))
+        return guard.snapshot(self.repo, "refs/heads/" + self.args["branch"], ["refs/heads/" + n for n in sorted(names)])
+
+    def vet(self, job, rec, snap, batch):
+        """Whether the line of the settled worker `rec` may be judged. A change to the shared git setup since `snap` stops the run needs-owner, naming it and every worker
+        of the batch, whose worktrees are kept. A read-only seat that left its worktree dirty (or its HEAD moved) is False once, its review discarded and the job started
+        again with a note; the second time it stops the run naming what it left. The attempts are in the state: a resume keeps them."""
+        changes = guard.compare(self.repo, snap)
+        if changes:
+            self.st.pop("batch_snap", None)  # the owner takes it from here: a resume after they dealt with the change starts from a new baseline
+            held = self.st.setdefault("held", {})
+            for b in batch:
+                held[b["worktree"]] = "kept: a change to the shared git setup was found while it was live"
+            raise Stop("needs-owner", "the shared git setup changed while %s ran (%s): %s. Workers live since: %s; their worktrees are kept"
+                       % (rec["unit"], rec["role"], "; ".join(changes), ", ".join(b["unit"] for b in batch)))
+        if job.role not in READ_ONLY:
+            return True
+        left = guard.stray(rec["worktree"], job.head)
+        if not left:
+            return True
+        tries = self.st.setdefault("strays", [])
+        key = "%s/%d" % (rec["unit"], rec.get("attempt") or 1)
+        if key not in tries:
+            tries.append(key)
+        self.save()
+        shown = ", ".join(left[:5]) + (" and %d more" % (len(left) - 5) if len(left) > 5 else "")
+        if len([k for k in tries if k.split("/")[0] == job.unit]) >= 2:
+            raise Stop("needs-owner", "%s, a read-only seat, left changes in its worktree %s twice, the last time: %s (test output, or a write?)" % (rec["unit"], rec["worktree"], shown))
+        job.prev = None
+        job.note += ("\nYour last attempt left changes in its worktree (%s) and its review was discarded. You read and write nothing but your report: "
+                              "run nothing that writes in the worktree." % shown)
+        self.note("worker %s left changes in its worktree (%s): its review is discarded, it starts again" % (job.unit, shown))
+        return False
+
     def finished(self, job, line):
         ok = str(line).split(" ", 1)[0] in ("done", "reviewed", "verdicts")
         self.note("worker %s done" % job.unit if ok else "worker %s failed: %s" % (job.unit, str(line or "no reply")[:200]))
 
     def run_jobs(self, jobs, width=None):
         """Start and judge `jobs`, at most `cap` open at once (`width` fewer where the wave is serial); a worker is released as it settles."""
-        queue, active = list(jobs), []
+        queue, active, batch = list(jobs), [], []
         room = min(self.cap, width or self.cap)
+        snap = self.st.get("batch_snap")  # kept in the state: a resume compares against the baseline of when the batch started, not one with a tamper planted before the cut
+        if snap is None:
+            snap = self.st["batch_snap"] = self.watch()
+            self.save()
         while queue or active:
             while queue and len(active) < room:
                 job = queue.pop(0)
                 rec = self.launch(job)
+                batch.append(rec)
                 if rec["line"] is not None:
                     self.settle(rec)
+                    if not self.vet(job, rec, snap, batch):
+                        queue.insert(0, job)
+                        continue
                     self.finished(job, rec["line"])
                     if not job.on_line(rec["line"]):
                         queue.insert(0, job)
@@ -711,11 +771,16 @@ class Run:
                 moved = True
                 active.remove((job, rec))
                 self.save()
+                if not self.vet(job, rec, snap, batch):
+                    queue.insert(0, job)
+                    continue
                 self.finished(job, line)
                 if not job.on_line(line):
                     queue.insert(0, job)
             if active and not moved:
                 time.sleep(self.poll_s)
+        self.st.pop("batch_snap", None)
+        self.save()
 
     # ---- jobs ------------------------------------------------------------------------------------------------------------------
     def beside(self, unit):
@@ -1062,6 +1127,7 @@ def finish(r, st, folder, status, why):
         branches, paths = cleanup.recorded_of(config.fwx_dir(r.top), st["run"])
         hold = {os.path.realpath(w["worktree"]): "its worker could not be released, so it may still be using it"
                 for w in st["workers"].values() if w.get("dispatch") and not w["released"]}
+        hold.update({os.path.realpath(p): why for p, why in (st.get("held") or {}).items()})
         got = cleanup.cleanup(r.top, st["run"], branches, paths, hold)
     except (WaveError, config.ConfigError, OSError) as e:
         return {"removed": [], "kept": [{"worktree": w["path"], "branch": w.get("branch"), "why": "cleanup could not run: %s" % e} for w in st["worktrees"]], "leftover": []}

@@ -48,12 +48,39 @@ def _bound_to(r, bound):
     return bool(bound and bound["phase_dir"]) and os.path.normpath(os.path.join(os.path.dirname(r["plan_root"]), bound["phase_dir"])) == r["phase_dir"]
 
 
-def part_repos(r):
+def phase_branch(r):
+    """The branch of the phase's worktrees: `fwx/[<subproject>/]<milestone>-<phase folder name>`, the same in every repository."""
+    return "fwx/%s%s-%s" % (r["subproject"] + "/" if r.get("subproject") else "", r["milestone"], os.path.basename(r["phase_dir"]))
+
+
+def worktree_name(r, repo):
+    """What the phase worktree of `repo` (None: the workspace itself) is called: `[<repo>-][<subproject>-]<milestone>-<phase folder name>`,
+    so two repositories, and two subprojects' phases of one slug, never share a folder."""
+    base = "%s-%s" % (r["milestone"], os.path.basename(r["phase_dir"]))
+    if r.get("subproject"):
+        base = "%s-%s" % (r["subproject"], base)
+    return base if repo is None else "%s-%s" % (repo, base)
+
+
+def branch_holder(repo, branch):
+    """The path of the worktree of `repo` that has `branch` checked out, wherever it is, else None."""
+    r = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    path = None
+    for line in r.stdout.splitlines() if r.returncode == 0 else []:
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+        elif line == "branch refs/heads/" + branch:
+            return os.path.realpath(path)
+    return None
+
+
+def part_repos(r, always=False):
     """What `fwx session --json` prints as `part_repos`: one `{name, path, default_branch, worktree}` per part of the bound phase
-    (its subphases in order, or the phase itself), the repository of `project.repos` the part works in and the phase worktree
-    to make there, `<repo>-<milestone>-<phase>` so two repositories of one phase never share a folder, or the workspace itself
-    (name null) at `<milestone>-<phase>`. A repository the plan names and `project.repos` lacks has a null path and worktree
-    (`fwx plan lint` refuses that plan). Null with no phase and with no `project.repos`, where nothing changes."""
+    (its subphases in order, or the phase itself), the repository of `project.repos` the part works in and its phase worktree: the
+    one that holds the phase branch, else where `fwx worktree phase` would make it with git, `<repo>-<milestone>-<phase>` so two
+    repositories of one phase never share a folder (the workspace itself, name null, at `<milestone>-<phase>`). A repository the plan
+    names and `project.repos` lacks has a null path and worktree (`fwx plan lint` refuses that plan). Null with no phase and with no
+    `project.repos`, where nothing changes; `always` (the maker's) answers the workspace's own part then too."""
     main, phase = r["main_checkout"], r["phase_dir"]
     try:
         cfg = config.load(main, quiet=True)  # the workspace's own, not the nested repo's entry laid over it where the command runs
@@ -61,23 +88,23 @@ def part_repos(r):
         return None
     # any other ConfigError (a wrong `project.repos` entry) stops the command, as it does from inside the nested repo: null would read as "no nested repos"
     repos = cfg["project"]["repos"]
-    if not repos or not phase:
+    if not phase or not (repos or always):
         return None
-    base = "%s-%s" % (r["milestone"], os.path.basename(phase))
-    if r.get("subproject"):  # two subprojects with a phase of one slug must not share a worktree
-        base = "%s-%s" % (r["subproject"], base)
+    branch = phase_branch(r)
+
+    def entry(name, path, default_branch):
+        made = os.path.join(main, ".claude", "worktrees", worktree_name(r, name))
+        return {"name": name, "path": path, "default_branch": default_branch, "worktree": branch_holder(path, branch) or made}
+
     out = []
     for part in r["subphases"] or [phase]:
         name = plan_form.part_repo(part, cfg)
         if name is None:
-            out.append({"name": None, "path": main, "default_branch": cfg["project"]["default_branch"],
-                        "worktree": os.path.join(main, ".claude", "worktrees", base)})
+            out.append(entry(None, main, cfg["project"]["default_branch"]))
         elif name not in repos:
             out.append({"name": name, "path": None, "default_branch": None, "worktree": None})
         else:
-            out.append({"name": name, "path": os.path.normpath(os.path.join(main, repos[name]["path"])),
-                        "default_branch": repos[name].get("default_branch"),
-                        "worktree": os.path.join(main, ".claude", "worktrees", "%s-%s" % (name, base))})
+            out.append(entry(name, os.path.normpath(os.path.join(main, repos[name]["path"])), repos[name].get("default_branch")))
     return out
 
 

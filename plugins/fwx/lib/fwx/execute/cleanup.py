@@ -28,7 +28,8 @@ the driver) is held is another process's work in progress (a second session swee
 run of the repo would take the worktrees and report folders of a live one): `cleanup` refuses it with a WaveError naming the run and the
 pid. The one exempt is the pid of the caller itself, which is the live driver cleaning up at the end of its own run.
 
-Imports the standard library, fwx.config, fwx.sysutil and execute.base.
+Imports the standard library, fwx.config, fwx.sysutil and execute.base, orca and spawn. A worktree whose record in the run's state
+carries an Orca id is removed through spawn after the same checks; Orca refusing or not answering keeps it with `Orca did not answer`.
 """
 import hashlib
 import json
@@ -37,6 +38,7 @@ import re
 import shutil
 
 from fwx import config, sysutil
+from fwx.execute import orca, spawn
 from fwx.execute.base import AGENT_DIR, WaveError, git, out, require_top
 
 PROC = "/proc"
@@ -125,8 +127,9 @@ def merged(top, branch):
     return git(top, "merge-base", "--is-ancestor", "refs/heads/" + branch, "HEAD").returncode == 0
 
 
-def remove(top, wt):
-    """Remove an unlocked, clean, merged worktree and its branch: None when it is gone, else why it stayed. Never forces."""
+def remove(top, wt, rec=None):
+    """Remove an unlocked, clean, merged worktree and its branch: None when it is gone, else why it stayed. Never forces. `rec` is the run's record of
+    the worktree (`records`): one with an Orca id goes through spawn (Orca's `worktree rm`, which its registry needs), any other through git."""
     if dirty(wt["path"]):
         return "dirty: uncommitted or untracked files"
     if wt["branch"] and not merged(top, wt["branch"]):
@@ -135,6 +138,14 @@ def remove(top, wt):
         head = out(wt["path"], "rev-parse", "HEAD")
         if not head or git(top, "merge-base", "--is-ancestor", head, "HEAD").returncode:
             return "detached HEAD %s is not on the checkout's branch" % (head or "unknown")[:8]
+    if rec and rec.get("id"):
+        try:
+            notes = spawn.remove(rec, top)
+        except orca.OrcaError as e:
+            return "Orca did not answer: %s" % e
+        except WaveError as e:
+            return "worktree not removed: %s" % e
+        return "worktree removed, %s" % "; ".join(notes) if notes else None
     r = git(top, "worktree", "remove", wt["path"])
     if r.returncode:
         return "git worktree remove refused: %s" % r.stderr.strip()
@@ -205,6 +216,17 @@ def recorded_of(fwx_folder, run):
     return branches, paths
 
 
+def records(top, run):
+    """{realpath: record} of the worktrees the run's state.json names (spawn's `{path, branch, id, role, unit}`); {} when it has none or cannot be read."""
+    try:
+        with open(os.path.join(config.fwx_dir(top), "runs", run, "state.json"), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError, config.ConfigError):
+        return {}
+    found = st.get("worktrees") if isinstance(st, dict) else None
+    return {os.path.realpath(w["path"]): w for w in found or [] if isinstance(w, dict) and isinstance(w.get("path"), str)}
+
+
 def lock_path(top, branch):
     """The file of `branch`'s one-run lock, under the fwx folder's `runs/`."""
     return os.path.join(config.fwx_dir(top), "runs", ".lock-%s" % hashlib.sha1(branch.encode("utf-8")).hexdigest()[:16])
@@ -268,6 +290,7 @@ def cleanup(cwd, run, recorded=(), owned=(), hold=None, keep=None):
     base = base_of(top, run)
     _refuse_live(top, run)
     every = worktrees(top)
+    known = records(top, run)
     owned = {os.path.realpath(p) for p in owned}
     mine = [w for w in every[1:] if w["path"] != top and w["branch"] != phase
             and (w["branch"] and of_run(top, base, run, w["branch"], set(recorded)) or w["path"] in owned)]
@@ -293,7 +316,7 @@ def cleanup(cwd, run, recorded=(), owned=(), hold=None, keep=None):
                 result["kept"].append(dict(item, why="stale lock, could not unlock: %s" % r.stderr.strip()))
                 continue
             was_stale = True
-        why = remove(top, w)
+        why = remove(top, w, known.get(w["path"]))
         if why is None:
             result["removed"].append(item)
         else:

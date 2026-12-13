@@ -73,6 +73,9 @@ ROWS = [
     ("wave revert", None, "wave", ["revert"], "undo the commits of findings: --part-dir D --run R --findings IDS"),
     ("wave remove", "wave cleanup", "wave", ["cleanup"], "remove what a run's waves left: --run R"),
     ("wave setup", None, "wave", ["setup"], "run the project's worktree setup in the current linked worktree: [--force]"),
+    ("worktree phase", None, "worktree", ["phase"], "make the worktree of each repository of a phase, through Orca or git, and print {path, branch, id} per line: --phase D [--branch B]"),
+    ("worktree seat", None, "worktree", ["seat"], "make the worktree of a second model's pre-mortem or post-mortem, under the phase worktree when one holds the phase branch, and print {path, branch, id}: --phase D --step premortem|postmortem"),
+    ("worktree remove", None, "worktree", ["remove"], "remove a seat once the shared git setup is unchanged and it is clean; exit 3 on a change, 1 on a stray file: --path P"),
     ("base", "wave check-base", "wave", ["check-base"], "step 0 of an agent that writes: exit 42 unless the worktree starts at the commit: <sha> [--worktree P]"),
     ("scratch new", "wave scratch", "wave", ["scratch"], "the folder an agent writes its report and its TMPDIR in: <run> <unit>"),
 ]

@@ -4,10 +4,11 @@ This is the one module that starts a worker, the seam 01-factory adds `claude -p
   - every `orca` call loses ORCA_AGENT_SESSION_ID, ORCA_AGENT_SESSION_SPAWN_TOKEN and ORCA_STRUCTURED_SESSION, else Orca binds the launching
     session's run and sends every completion into the orchestrator's chat;
   - `worker-start` is always `--worktree path:<an existing worktree>` with no creation flag (`--name`, `--repo`, `--base-branch`,
-    `--display-name`, `--comment`, `--setup`): Orca refuses them together, and fwx made the worktree so that it could prepare it;
+    `--display-name`, `--comment`, `--setup`): Orca refuses them together, and the worktree was made beforehand (`worktree_create`, through execute/spawn.py,
+    which falls back to git only where `orca` is not on PATH) so that fwx could prepare it;
   - a worker is released only once it is settled: a dispatch that ended its turn without `worker_done` stays `ready` and idle, and Orca
     refuses its `worker-release` (`dispatch_inactive`) until `worker-stop` ran (research/orca-boundary.md): the caller stops it first;
-  - Orca knows a worktree only once it has discovered it, a few seconds after `git worktree add` (`selector_not_found` until then; no Orca command makes it
+  - Orca knows a worktree it made at once; one made with git (the fallback, a legacy phase worktree) only once it has discovered it, a few seconds after `git worktree add` (`selector_not_found` until then; no Orca command makes it
     discover a path at once), so `start` waits until `orca worktree show` finds it and retries a `selector_not_found` of `worker-start`, for DISCOVER_S;
   - `run-create` and `worker-start` are sent from the terminal the run itself runs in (`own_terminal`: `ORCA_TERMINAL_HANDLE`, never closed by fwx), else
     from one fwx made for the run (`terminal_create`, closed when the run ends), named with `--from`,
@@ -275,6 +276,32 @@ def agent_body(role):
         end = text.find("\n---\n", 4)
         text = text[end + 5:] if end >= 0 else text
     return text.strip()
+
+
+def worktree_create(repo, name, base, comment, branch=None, parent=None):
+    """`worktree create` of `repo` at `base`, named `name` (Orca answers `-2` for a taken name, on the folder and on the branch): the row Orca answers
+    with (id, path, branch, head). `parent` is the path of the worktree it is a child of, None for a top-level row. Setup is skipped: fwx prepares the worktree."""
+    args = ["worktree", "create", "--repo", "path:" + repo, "--name", name, "--base-branch", base, "--setup", "skip", "--comment", comment]
+    args += ["--branch", branch] if branch else []
+    args += ["--parent-worktree", "path:" + parent] if parent else ["--no-parent"]
+    got = result(*args)
+    row = got.get("worktree")
+    if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("id", "path")):
+        raise OrcaError("orca worktree create named no worktree: %s" % json.dumps(got)[:200])
+    return row
+
+
+def worktree_rm(wid):
+    """`worktree rm` by id with its branch, never `--force`: Orca refuses a dirty worktree or a live session, and that refusal stands."""
+    result("worktree", "rm", "--worktree", "id:" + wid, "--delete-branch")
+
+
+def worktree_list():
+    return result("worktree", "list").get("worktrees") or []
+
+
+def worktree_show(selector):
+    return result("worktree", "show", "--worktree", selector)
 
 
 def make_worktree(main, path, sha, branch=None):

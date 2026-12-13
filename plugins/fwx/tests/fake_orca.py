@@ -19,7 +19,7 @@ Orchestrator steering (Orca 1.4.273, live probe): a worker's `worker_done` and a
 --terminal T --run R --peek [--types a,b]` lists the unread ones of that run (only those types when `--types` is given) and never marks them read, `--peek` with `--all` is refused, a
 check with neither consumes; `send --type escalation` from a run's terminal is refused (`sender_not_assignee`), `--type status` to `orca_session_id:<uuid>` lands in `state.json["chat"]`
 (`behave["status_fail"]` refuses it); mode `ask` (`{mode: ask, question}`) posts a `question` and parks the worker (ready, idle, not waiting on a person), and a `send` to its `dispatch:<id>`
-wakes it: it works (running, activity working, for one `worker-show`), commits, posts its `worker_done` and settles. `merge: <unit>` makes a resolver merge that unit's branch. `reply_delay: S` keeps a `succeeded` worker's reply line out of `worker-read` for `S` seconds after its first `succeeded` `worker-show` (and drops it if `worker-release` runs early). The worker reads its role, run and unit from the marker `fwx-worker.json` in its git dir, as the real one does.
+wakes it: it works (running, activity working, for one `worker-show`), commits, posts its `worker_done` and settles. `merge: <unit>` makes a resolver merge that unit's branch. `reply_delay: S` keeps a `succeeded` worker's reply line out of `worker-read` for `S` seconds after its first `succeeded` `worker-show` (and drops it if `worker-release` runs early). A unit's spec may carry `tamper: [act, ...]` (see `tamper`): the worker changes the shared git setup, or leaves a file in its worktree, as it starts. The worker reads its role, run and unit from the marker `fwx-worker.json` in its git dir, as the real one does.
 """
 import json
 import os
@@ -110,11 +110,45 @@ def commit(wt, files, message, trailers):
     git(wt, "commit", "-q", "-m", message + "\n\n" + "\n".join(trailers))
 
 
+def tamper(behave, wt, acts):
+    """What a worker on a harness the guard cannot fence (Gemini, Codex) may do to the shared git setup, or to its own worktree: `acts` names each
+    (`hooks_path`, `remote`, `hook_file`, `phase_ref` moved to a new commit, `default_rewind` to its parent, `default_ff` by one commit as a
+    `git pull --ff-only` in the main checkout does, `base_only` the `branch.<name>.base` line Orca itself writes, `stray` an untracked file)."""
+    common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    phase, default = behave.get("phase_branch", "phase"), behave.get("default_branch", "master")
+    for act in acts:
+        if act == "hooks_path":
+            git(wt, "config", "core.hooksPath", os.path.join(common, "evil-hooks"))
+        elif act == "remote":
+            git(wt, "config", "remote.origin.url", "https://example.test/elsewhere.git")
+        elif act == "hook_file":
+            os.makedirs(os.path.join(common, "hooks"), exist_ok=True)
+            with open(os.path.join(common, "hooks", "pre-push"), "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+        elif act == "phase_ref":
+            new = git(wt, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved").stdout.strip()
+            git(wt, "update-ref", "refs/heads/" + phase, new)
+        elif act == "default_rewind":
+            git(wt, "update-ref", "refs/heads/" + default, default + "~1")
+        elif act == "default_ff":
+            new = git(wt, "commit-tree", default + "^{tree}", "-p", default, "-m", "pulled").stdout.strip()
+            git(wt, "update-ref", "refs/heads/" + default, new)
+        elif act == "base_only":
+            git(wt, "config", "branch.fwx-wt/x.base", default)
+        elif act == "track_only":  # what `git push -u` writes
+            git(wt, "config", "branch.fwx-wt/x.remote", "origin")
+            git(wt, "config", "branch.fwx-wt/x.merge", "refs/heads/fwx-wt/x")
+        elif act == "stray":
+            with open(os.path.join(wt, "stray.txt"), "w", encoding="utf-8") as f:
+                f.write("x\n")
+
+
 def play(behave, wt, marker, launch, force=None):
     """What the worker does and says: (reply, mode, spec)."""
     role, run, unit = marker["role"], marker["run"], marker["unit"]
     spec = mode_of(behave, unit, launch)
     mode = force or spec.get("mode", "ok")
+    tamper(behave, wt, spec.get("tamper") or [])
     folder = scratch(wt, run, unit)
     report = os.path.join(folder, "report.json")
     if mode == "garbled":
@@ -133,7 +167,7 @@ def play(behave, wt, marker, launch, force=None):
         part = run.rsplit("-", 2)[0]
         findings = spec.get("findings") or []
         if spec.get("merge"):  # a resolver: merges the branch that conflicted, taking its side, and commits with the run's trailer
-            git(wt, "merge", "--no-ff", "-q", "-X", "theirs", "-m", "resolve", "worktree-%s-%s" % (run, spec["merge"]))
+            git(wt, "merge", "--no-ff", "-q", "-X", "theirs", "-m", "resolve", "fwx-wt/%s-%s" % (run, spec["merge"]))
             git(wt, "commit", "--amend", "-q", "-m", "resolve\n\nFwx-Run: " + run)
         elif findings:
             for i, f in enumerate(findings):
@@ -229,6 +263,66 @@ def _dispatch(argv):
         state["repos"].append(os.path.realpath(flag(argv, "--path")))
         done_log()
         say({"repo": {"path": flag(argv, "--path")}})
+    if argv[:2] == ["worktree", "create"]:
+        repo = (flag(argv, "--repo") or "")[len("path:"):]
+        if behave.get("worktree_create_fail"):
+            done_log(refused="worktree_create_fail")
+            say(rc=1, error={"code": "internal", "message": behave["worktree_create_fail"]})
+        name, want, base = flag(argv, "--name"), flag(argv, "--branch") or "orca/" + flag(argv, "--name"), flag(argv, "--base-branch") or "HEAD"
+        root, k = os.path.join(DIR, "workspaces", os.path.basename(repo)), 1
+        taken = lambda b: git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + b).returncode == 0
+        existing = bool(flag(argv, "--branch")) and taken(want)  # an existing `--branch` is checked out as it is, never renamed (orca-probe.md step 4)
+        while True:  # a taken name comes back with `-2` (Orca 1.4.291): the folder and the branch both
+            suffix = "" if k == 1 else "-%d" % k
+            path, branch = os.path.join(root, name + suffix), want if existing else want + suffix
+            if not os.path.exists(path) and (existing or not taken(branch)):
+                break
+            k += 1
+        os.makedirs(root, exist_ok=True)
+        made = git(repo, "worktree", "add", "-q", path, branch) if existing else git(repo, "worktree", "add", "-q", "-b", branch, path, base)
+        if made.returncode:
+            done_log(refused="worktree_add")
+            say(rc=1, error={"code": "internal", "message": made.stderr.strip()})
+        git(repo, "config", "branch.%s.base" % branch, base)  # Orca writes its own `branch.<name>.base` into the shared config
+        if behave.get("wrong_head"):  # a worktree that is not at the base asked for
+            git(path, "commit", "-q", "--allow-empty", "-m", "stray")
+        state["wt_n"] = state.get("wt_n", 0) + 1
+        row = {"id": "wt_%d" % state["wt_n"], "path": os.path.realpath(path), "branch": branch, "head": git(path, "rev-parse", "HEAD").stdout.strip(),
+               "displayName": name + suffix, "comment": flag(argv, "--comment") or "", "repo": repo,
+               "parent": flag(argv, "--parent-worktree"), "noParent": "--no-parent" in argv}
+        state.setdefault("wts", {})[row["id"]] = row
+        done_log(created=row["id"])
+        say({"worktree": row})
+    if argv[:2] == ["worktree", "list"]:
+        done_log()
+        say({"worktrees": list(state.get("wts", {}).values())})
+    if argv[:2] in (["worktree", "rm"], ["worktree", "set"]):
+        sel = flag(argv, "--worktree") or ""
+        row = next((w for w in state.get("wts", {}).values() if sel in ("id:" + w["id"], "path:" + w["path"])), None)
+        if row is None:
+            done_log(refused="selector_not_found")
+            say(rc=1, error={"code": "selector_not_found", "message": "No workspace matches --worktree %s." % sel})
+        if argv[1] == "set":
+            row["comment"] = flag(argv, "--comment") or row["comment"]
+            done_log(set=row["id"])
+            say({"worktree": row})
+        if behave.get("rm_fail"):
+            done_log(refused="rm_fail")
+            say(rc=1, error={"code": "internal", "message": behave["rm_fail"]})
+        if "--force" not in argv and git(row["path"], "status", "--porcelain").stdout.strip():  # as `git worktree remove` refuses a dirty one
+            done_log(refused="worktree_dirty")
+            say(rc=1, error={"code": "worktree_dirty", "message": "%s has uncommitted changes; pass --force" % row["path"]})
+        gone = git(row["repo"], "worktree", "remove", *(["--force"] if "--force" in argv else []), row["path"])
+        if gone.returncode:
+            done_log(refused="worktree_remove")
+            say(rc=1, error={"code": "internal", "message": gone.stderr.strip()})
+        deleted = False
+        default = behave.get("default_branch", "master")
+        if "--delete-branch" in argv and git(row["repo"], "merge-base", "--is-ancestor", row["branch"], default).returncode == 0:
+            deleted = git(row["repo"], "branch", "-D", row["branch"]).returncode == 0  # only a branch merged into the default branch: the others stay
+        del state["wts"][row["id"]]
+        done_log(removed=row["id"], branch_deleted=deleted)
+        say({"removed": True, "id": row["id"], "branchDeleted": deleted})
     if argv[:2] == ["worktree", "show"]:
         wt = (flag(argv, "--worktree") or "")[len("path:"):]
         seen = state.setdefault("shows", {})

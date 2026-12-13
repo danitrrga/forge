@@ -16,8 +16,12 @@ Flags are structured by check leg so later parts can add `--probe` / `--harness`
      (`python -c "import sys; sys.exit(1)"`), verifying non-zero exit and `failed` state (if it ends `done`, the check
      is void and this script fails) plus clean lock/process teardown.
 
-In `finally`, the throwaway repo is hidden in Orca (`orca repo hide`) and its temporary directory is removed (unless
-`--keep` is passed).
+Each phase worktree is made by `fwx worktree phase`, so the pass case's workers are child rows of it in Orca: a snapshot of
+`orca worktree list` taken while the run is going must show them, and none may be left after it.
+
+In `finally`, the phase worktrees are removed, the temporary directory is removed (unless `--keep` is passed) and the
+throwaway repo's Orca setup is deleted (`orca project setup-delete --force`, only for a setup whose project is its own:
+`repo:<id>`; else `orca repo hide`). The Orca repo count must be the same before and after.
 """
 import argparse
 import csv
@@ -77,7 +81,7 @@ def _git(cwd, *args):
 
 def _orca(*args, timeout=120):
     r = subprocess.run(
-        [sysutil.program("orca")] + list(args) + ["--json"],
+        [sysutil.program("orca")] + list(args) + ([] if "--json" in args else ["--json"]),
         env=_clean_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
     )
     try:
@@ -85,6 +89,62 @@ def _orca(*args, timeout=120):
     except ValueError:
         body = None
     return r.returncode, body, r.stdout, r.stderr
+
+
+def children_of(rows, parent_id):
+    """Ids of the rows of an `orca worktree list` that are children of the worktree `parent_id`."""
+    return [r["id"] for r in rows if isinstance(r, dict) and r.get("parentWorktreeId") == parent_id]
+
+
+def _worktree_rows():
+    rc, body, _, _ = _orca("worktree", "list")
+    res = body.get("result") if rc == 0 and isinstance(body, dict) else None
+    return res.get("worktrees") or [] if isinstance(res, dict) else []
+
+
+def _repo_count():
+    rc, body, out, err = _orca("repo", "list")
+    res = body.get("result") if rc == 0 and isinstance(body, dict) else None
+    if not isinstance(res, dict) or not isinstance(res.get("repos"), list):
+        raise RuntimeError("orca repo list failed (exit %d): %s %s" % (rc, out.strip()[:200], err.strip()[:200]))
+    return len(res["repos"])
+
+
+def _setup_project_id(setup_id):
+    """The `projectId` Orca gives the setup `setup_id` (None when it lists no such setup)."""
+    rc, body, _, _ = _orca("project", "setups")
+    res = body.get("result") if rc == 0 and isinstance(body, dict) else None
+    for row in (res.get("setups") or []) if isinstance(res, dict) else []:
+        if isinstance(row, dict) and row.get("id") == setup_id:
+            return row.get("projectId")
+    return None
+
+
+def forget_toy(top, setup_id, project_id, keep=False):
+    """Remove the throwaway folder `top` (unless `keep`), then the Orca row of its setup: deleted, so no hidden row stays behind.
+    `--force` is needed because Orca keeps the saved details of the one workspace, and only a setup whose project is its own
+    (`repo:<id>`) gets it: a project shared with a real repo is hidden instead. Returns the failures, [] when clean."""
+    failures = []
+    if keep:
+        print("Kept temp dir: %s" % top, flush=True)
+    else:
+        try:
+            _rmtree(top)
+            print("Removed temp dir: %s" % top, flush=True)
+        except OSError as e:
+            print("Warning: could not fully remove %s: %s" % (top, e), flush=True)
+    if project_id == "repo:" + setup_id:
+        rc, body, out, err = _orca("project", "setup-delete", "--setup", setup_id, "--force", "--json")
+        if rc == 0 and isinstance(body, dict) and body.get("ok") is True:
+            print("Orca setup-delete (%s): ok" % setup_id, flush=True)
+            return failures
+        failures.append("orca setup-delete (%s) failed (exit %d): %s %s" % (setup_id, rc, out.strip()[:200], err.strip()[:200]))
+    else:
+        failures.append("orca setup %s has project %r, not its own repo:<id>: not deleted" % (setup_id, project_id))
+    rc, body, out, err = _orca("repo", "hide", "--repo", "id:" + setup_id)
+    if not (rc == 0 and isinstance(body, dict) and body.get("ok") is True):
+        failures.append("orca repo hide (%s) failed (exit %d): %s %s" % (setup_id, rc, out.strip()[:200], err.strip()[:200]))
+    return failures
 
 
 def _write(root, rel, text):
@@ -277,23 +337,20 @@ def _build_toy_repo(top, agent, model):
     _write(repo, p1 + "/plan.md", _front(plan1, plan1_body))
     _write(repo, p1 + "/postmortem.md", _front({"verdict": "ok", "security_review": False, "round": 1}))
     _write(repo, p1 + "/audit.tsv", AUDIT_HEADER)
+    return os.path.realpath(repo), os.path.join(os.path.realpath(repo), *p1.split("/"))
 
-    # Linked worktree on phase branch (under .claude/worktrees/ so Orca discovers it alongside worker worktrees).
-    wt_pass = os.path.join(repo, ".claude", "worktrees", "phase-01-toy")
-    _git(repo, "worktree", "add", "-q", "-b", "phase-01-toy", wt_pass, "main")
-    return os.path.realpath(repo), os.path.realpath(wt_pass), os.path.join(os.path.realpath(repo), *p1.split("/"))
+
+def _phase_worktree(repo, part_dir):
+    """The phase worktree, made by `fwx worktree phase` (a worktree Orca knows, so the workers become its child rows): {path, branch, id}."""
+    rc, out = _run_fwx_wave(repo, "worktree", "phase", "--phase", part_dir, timeout=180)
+    rows = [json.loads(l) for l in out.splitlines() if l.startswith("{")]
+    if rc != 0 or len(rows) != 1 or not rows[0].get("path"):
+        raise RuntimeError("fwx worktree phase failed (exit %d): %s" % (rc, out.strip()[-300:]))
+    return rows[0]
 
 
 def _setup_fail_phase(repo, agent, model):
-    """Prepare phase 02-fail on a second branch whose check is guaranteed to fail (`python -c "import sys; sys.exit(1)"`)."""
-    wt_fail = os.path.join(repo, ".claude", "worktrees", "phase-02-fail")
-    _git(repo, "worktree", "add", "-q", "-b", "phase-02-fail", wt_fail, "main")
-    base = _git(wt_fail, "rev-parse", "HEAD").strip()
-    seed_run = "02-fail-%s-1" % base[:7]
-    _write(wt_fail, "marker.txt", "done\n")
-    _git(wt_fail, "add", "-A")
-    _git(wt_fail, "commit", "-q", "-m", "work T1\n\nFwx-Task: 02-fail/T1\nFwx-Run: %s" % seed_run)
-
+    """Prepare phase 02-fail on a second phase worktree whose check is guaranteed to fail (`python -c "import sys; sys.exit(1)"`)."""
     # Switch project checks to guaranteed exit 1 with rounds=1 so `--from gate` hits the failing check and stops failed.
     _write(repo, ".claude/fwx.json",
            json.dumps(_fwx_config(['python -c "import sys; sys.exit(1)"'], agent, model, rounds=1), indent=2) + "\n")
@@ -325,7 +382,15 @@ def _setup_fail_phase(repo, agent, model):
     _write(repo, p2 + "/plan.md", _front(plan2, "# Plan: 02-fail\n"))
     _write(repo, p2 + "/postmortem.md", _front({"verdict": "ok", "security_review": False, "round": 1}))
     _write(repo, p2 + "/audit.tsv", AUDIT_HEADER)
-    return os.path.realpath(wt_fail), os.path.join(repo, *p2.split("/"))
+    part_fail = os.path.join(repo, *p2.split("/"))
+    row = _phase_worktree(repo, part_fail)
+    wt_fail = os.path.realpath(row["path"])
+    base = _git(wt_fail, "rev-parse", "HEAD").strip()
+    seed_run = "02-fail-%s-1" % base[:7]
+    _write(wt_fail, "marker.txt", "done\n")
+    _git(wt_fail, "add", "-A")
+    _git(wt_fail, "commit", "-q", "-m", "work T1\n\nFwx-Task: 02-fail/T1\nFwx-Run: %s" % seed_run)
+    return row, part_fail
 
 
 def _run_fwx_wave(cwd, *args, timeout=900):
@@ -396,15 +461,23 @@ def _check_teardown(repo, wt, branch, run_id, label, failures):
     unreleased = [k for k, w in (st.get("workers") or {}).items() if w.get("dispatch") and not w.get("released")]
     if unreleased:
         failures.append("%s: worker dispatch(es) not released: %r" % (label, unreleased))
+    unreadable, read = [], 0
     for k, w in (st.get("workers") or {}).items():
         did = w.get("dispatch")
         if not did:
             continue
         rc, body, _, _ = _orca("orchestration", "worker-show", "--dispatch", did)
-        if rc == 0 and isinstance(body, dict):
-            res = body.get("result") or {}
-            if res.get("state") == "running" or res.get("liveness") == "alive":
-                failures.append("%s: worker %s (%s) still active after teardown: %r" % (label, k, did, res))
+        if rc != 0 or not isinstance(body, dict):
+            unreadable.append(k)
+            continue
+        read += 1
+        res = body.get("result") or {}
+        if res.get("liveness") == "live":
+            failures.append("%s: worker %s (%s) still active after teardown: %r" % (label, k, did, res))
+    if unreadable:
+        print("%s: read %d worker(s), %d unreadable: %s" % (label, read, len(unreadable), ", ".join(unreadable)), flush=True)
+        if not read:
+            failures.append("%s: every worker was unreadable (worker-show failed for %s), so no worker was checked for liveness" % (label, ", ".join(unreadable)))
     if fwx_cleanup.branch_locked(wt, branch):
         failures.append("%s: branch lock for %s is still held" % (label, branch))
     gate_lock = os.path.join(repo, ".git", "fwx", "gate.lock")
@@ -428,8 +501,13 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
     top = os.path.realpath(tempfile.mkdtemp(prefix="fwx-live-"))
     repo_id = None
     repo = None
+    project_id = None
+    phase_ids = []
+    repos_before = None
     try:
-        repo, wt_pass, part_pass = _build_toy_repo(top, agent, model)
+        repos_before = _repo_count()
+        print("Orca repos before: %d" % repos_before, flush=True)
+        repo, part_pass = _build_toy_repo(top, agent, model)
         print("Toy repo: %s" % repo, flush=True)
 
         # Register throwaway repo in Orca upfront so we always have its ID to hide in finally.
@@ -438,13 +516,41 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
             failures.append("orca repo add failed (exit %d): %s %s" % (rc, out.strip(), err.strip()))
             return 1, failures
         repo_id = fwx_orca._first(body.get("result"), ("id", "repoId"))
-        print("Registered Orca toy repo: id=%s path=%s" % (repo_id, repo), flush=True)
+        project_id = _setup_project_id(repo_id)
+        print("Registered Orca toy repo: id=%s project=%s path=%s" % (repo_id, project_id, repo), flush=True)
 
         # 1. Pass case
         print("\n=== 1. PASS CASE (01-toy) ===", flush=True)
-        rc_pass, out_pass = _run_fwx_wave(
-            wt_pass, "wave", "run", "--part-dir", part_pass, "--plane", "session", "--branch", "phase-01-toy", timeout=900
-        )
+        row_pass = _phase_worktree(repo, part_pass)
+        wt_pass, branch_pass = os.path.realpath(row_pass["path"]), row_pass["branch"]
+        phase_ids.append(row_pass["id"])
+        if not row_pass["id"]:
+            failures.append("pass case: fwx worktree phase gave no Orca id: the workers cannot be child rows of it")
+        children_seen = set()
+        stop_snap = threading.Event()
+
+        def snapshot():
+            while not stop_snap.wait(5):
+                try:
+                    children_seen.update(children_of(_worktree_rows(), row_pass["id"]))
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    pass
+
+        snap = threading.Thread(target=snapshot, daemon=True)
+        snap.start()
+        try:
+            rc_pass, out_pass = _run_fwx_wave(
+                wt_pass, "wave", "run", "--part-dir", part_pass, "--plane", "session", "--branch", branch_pass, timeout=900
+            )
+        finally:
+            stop_snap.set()
+            snap.join(30)
+        print("Worker rows seen as children of the phase worktree mid-run: %d" % len(children_seen), flush=True)
+        if row_pass["id"] and not children_seen:
+            failures.append("pass case: no worker row was a child of the phase worktree %s in any mid-run `orca worktree list`" % row_pass["id"])
+        left_children = children_of(_worktree_rows(), row_pass["id"]) if row_pass["id"] else []
+        if left_children:
+            failures.append("pass case: child worktree row(s) left after the run: %r" % left_children)
         last_pass = (out_pass.strip().splitlines() or [""])[-1]
         m_pass = RESULT_LINE.match(last_pass)
         pass_run = m_pass.group(1) if m_pass else None
@@ -461,13 +567,15 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
             failures.append("pass case: T1 edit verification failed: %s" % (chk.stderr or chk.stdout).strip())
         _check_audit_lf(os.path.join(part_pass, "audit.tsv"), "pass case", failures)
         if pass_run:
-            _check_teardown(repo, wt_pass, "phase-01-toy", pass_run, "pass case", failures)
+            _check_teardown(repo, wt_pass, branch_pass, pass_run, "pass case", failures)
 
         # 2. Failing-check control
         print("\n=== 2. FAILING-CHECK CONTROL (02-fail) ===", flush=True)
-        wt_fail, part_fail = _setup_fail_phase(repo, agent, model)
+        row_fail, part_fail = _setup_fail_phase(repo, agent, model)
+        phase_ids.append(row_fail["id"])
+        wt_fail, branch_fail = os.path.realpath(row_fail["path"]), row_fail["branch"]
         rc_fail, out_fail = _run_fwx_wave(
-            wt_fail, "wave", "run", "--part-dir", part_fail, "--plane", "session", "--branch", "phase-02-fail", "--from", "gate", timeout=300
+            wt_fail, "wave", "run", "--part-dir", part_fail, "--plane", "session", "--branch", branch_fail, "--from", "gate", timeout=300
         )
         last_fail = (out_fail.strip().splitlines() or [""])[-1]
         m_fail = RESULT_LINE.match(last_fail)
@@ -479,7 +587,7 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
             failures.append(bad)
         _check_audit_lf(os.path.join(part_fail, "audit.tsv"), "failing-check control", failures)
         if fail_run:
-            st_fail = _check_teardown(repo, wt_fail, "phase-02-fail", fail_run, "failing-check control", failures)
+            st_fail = _check_teardown(repo, wt_fail, branch_fail, fail_run, "failing-check control", failures)
             if st_fail and st_fail.get("state") not in ("failed", "needs-owner"):
                 failures.append("failing-check control: state.json state is %r, want 'failed' or 'needs-owner'" % st_fail.get("state"))
 
@@ -490,26 +598,21 @@ def run_fwx(agent=DEFAULT_AGENT, model=DEFAULT_MODEL, keep=False):
         if dead_foreign:
             failures.append("foreign agy/claude/Orca PID(s) died during run: %s" % "; ".join(describe_dead(dead_foreign, foreign_cmd)))
     finally:
-        if repo_id or repo:
-            sel = ("id:" + repo_id) if repo_id else ("path:" + repo)
-            try:
-                rc_h, body_h, out_h, err_h = _orca("repo", "hide", "--repo", sel)
-            except Exception as e:
-                print("Orca repo hide (%s) raised: %s" % (sel, e), flush=True)
-                failures.append("orca repo hide (%s) failed: %s" % (sel, e))
-            else:
-                hidden_ok = rc_h == 0 and isinstance(body_h, dict) and body_h.get("ok") is True
-                print("Orca repo hide (%s): ok=%s" % (sel, hidden_ok), flush=True)
-                if not hidden_ok:
-                    failures.append("orca repo hide (%s) failed (exit %d): %s %s" % (sel, rc_h, out_h.strip(), err_h.strip()))
-        if keep:
+        for wid in phase_ids:
+            if wid:
+                rc_w, body_w, out_w, err_w = _orca("worktree", "rm", "--worktree", "id:" + wid, "--force", "--delete-branch")
+                if rc_w != 0:
+                    failures.append("orca worktree rm (%s) failed (exit %d): %s %s" % (wid, rc_w, out_w.strip()[:200], err_w.strip()[:200]))
+        if repo_id:
+            failures.extend(forget_toy(top, repo_id, project_id, keep=keep))
+            repos_after = _repo_count()
+            print("Orca repos after: %d (before %d)" % (repos_after, repos_before), flush=True)
+            if repos_after != repos_before:
+                failures.append("orca repo count changed from %d to %d: the toy repo left a row" % (repos_before, repos_after))
+        elif keep:
             print("Kept temp dir: %s" % top, flush=True)
         else:
-            try:
-                _rmtree(top)
-                print("Removed temp dir: %s" % top, flush=True)
-            except OSError as e:
-                print("Warning: could not fully remove %s: %s" % (top, e), flush=True)
+            _rmtree(top)
 
     print("\n=== SUMMARY ===", flush=True)
     for f in failures:

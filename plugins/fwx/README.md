@@ -81,6 +81,10 @@ Each agent gets, by path in its brief, only what its job needs; nothing is injec
 | `ui-verifier` | `/fwx:execute`, the UI walk | the mode (`tramos` or `verify`) and its inputs: the plan and the diff, or a tramo's findings files, `demo/` and `context.md` |
 | `skill-proposer` | `/fwx:execute` | `context.md`, `plan.md`, the phase branch and the base commit |
 
+## Where the worktrees live
+
+With Orca on the PATH every worktree fwx makes is an Orca worktree under `~/orca/workspaces/<project>/`, so each shows as a row in Orca: the phase's worktree (`fwx worktree phase`), each executor's, the UI walk's app (`<part>-ui-walk-r<K>`) and a second model's critique seat (`fwx worktree seat`, removed with `fwx worktree remove`). The executors, the walk and the seats are children of the phase's worktree when one holds the phase branch. Without Orca the same worktrees are plain git worktrees under `<main checkout>/.claude/worktrees/`. A reviewer reads an Orca worktree and never a clone; `scripts/dev/review_clone.py` remains only as the opt-in fallback for a fully isolated review.
+
 ## Orca plugin
 
 `orca/` is an Orca plugin (Orca 1.4.259 or later): a status bar chip (`<project> · <profile> · ▰▰▰▱▱▱▱▱`, the bar being `progress` of `fwx session --json`; hover shows the roadmap, click opens the "Session" panel) for the fwx session of the workspace in view.
