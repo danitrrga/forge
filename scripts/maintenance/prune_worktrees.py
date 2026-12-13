@@ -16,7 +16,8 @@ by real path: a worktree only git lists (Orca hides one outside its own folders)
     unlocked first, and locked again with the same reason when the removal fails);
   - nothing is using it. On Linux no process has its cwd inside it (a CI runner can sit in a clean, merged worktree for days). On
     Windows and macOS, which have no /proc, `orca terminal list --json` shows no terminal on it that is not orphaned and
-    `orca orchestration worker-list --json` no live worker; when either question fails every worktree is kept;
+    `orca orchestration worker-list --json` no live worker of any run (a list scoped to the bound run is repeated per run of
+    `run-list`); when either question fails every worktree is kept;
   - `gh pr list --head <branch> --state merged` returns a same-repository PR into the repo's default branch whose
     headRefName equals the branch exactly and whose head commit is HEAD or a descendant of it (a commit after the merge,
     or a reused branch name, keeps it), and `--state open` returns none (a squash merge leaves the branch no ancestor
@@ -240,20 +241,48 @@ def orca_users():
     for t in terminals:
         if isinstance(t, dict) and isinstance(t.get("worktreePath"), str) and t.get("orphaned") is not True:
             users.append((t["worktreePath"], "Orca terminal %s" % t.get("handle")))
-    cursor = None
+    live, source = worker_users()
+    users += live
+    if source != "all":  # a list without --run covers only the run bound to the calling terminal: every run is asked for itself
+        for run_id in run_ids():
+            users += worker_users(run_id)[0]
+    return users
+
+
+def worker_users(run_id=None):
+    """([(path, who)] of the live workers, scope source) of `orca orchestration worker-list` for one run or, with none, Orca's default scope."""
+    users, source, cursor = [], None, None
     for _ in range(WORKER_PAGES):
-        res = orca_result(["orchestration", "worker-list", "--terminal-state", "active", "--json"] + (["--cursor", cursor] if cursor else []),
-                          "orca orchestration worker-list --json")
+        res = orca_result(["orchestration", "worker-list", "--terminal-state", "active", "--json"] + (["--run", run_id] if run_id else [])
+                          + (["--cursor", cursor] if cursor else []), "orca orchestration worker-list --json")
         workers = res.get("workers") if isinstance(res, dict) else None
         if not isinstance(workers, list):
             raise LookupError("`orca orchestration worker-list --json` has no workers list")
+        if source is None:
+            scope = res.get("scope")
+            source = scope.get("source") if isinstance(scope, dict) else "unknown"
         for wk in workers:
             if isinstance(wk, dict) and wk.get("liveness") == "live" and isinstance(wk.get("workspace"), str) and "::" in wk["workspace"]:
                 users.append((wk["workspace"].split("::", 1)[1], "Orca worker %s" % wk.get("dispatchId")))  # the id is <repo id>::<path>
         cursor = res.get("nextCursor")
         if not cursor:
-            return users
+            return users, source
     raise LookupError("`orca orchestration worker-list --json` still has pages after %d" % WORKER_PAGES)
+
+
+def run_ids():
+    """The ids of every orchestration run Orca lists, following the cursor; LookupError when it cannot say."""
+    ids, cursor = [], None
+    for _ in range(WORKER_PAGES):
+        res = orca_result(["orchestration", "run-list", "--json"] + (["--cursor", cursor] if cursor else []), "orca orchestration run-list --json")
+        runs = res.get("runs") if isinstance(res, dict) else None
+        if not isinstance(runs, list):
+            raise LookupError("`orca orchestration run-list --json` has no runs list")
+        ids += [r["id"] for r in runs if isinstance(r, dict) and isinstance(r.get("id"), str)]
+        cursor = res.get("nextCursor")
+        if not cursor:
+            return ids
+    raise LookupError("`orca orchestration run-list --json` still has pages after %d" % WORKER_PAGES)
 
 
 def in_use_orca(path, fresh):
