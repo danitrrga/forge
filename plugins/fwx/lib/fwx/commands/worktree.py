@@ -149,14 +149,15 @@ def cmd_remove(a):
             saved = json.load(f)
     except (OSError, ValueError):
         raise WaveError("%s is not a seat made by `fwx worktree seat` (no %s in its git dir)" % (a.path, SEAT_GUARD))
-    changes = guard.compare(path, saved["snapshot"])
+    main = os.path.dirname(saved["snapshot"]["common"])  # the repository the snapshot was taken in: a relative core.hooksPath resolves against each worktree's own root
+    changes = guard.compare(main, saved["snapshot"])
     if changes:
         raise Changed("the shared git setup changed while the seat %s lived: %s; the worktree is kept" % (path, "; ".join(changes)))
     left = guard.stray(path, saved["head"])
     if left:
         raise WaveError("the seat %s is read-only and left %s; the worktree is kept" % (path, ", ".join(left)))
     branch = out(path, "symbolic-ref", "--short", "-q", "HEAD") or None
-    notes = spawn.remove({"path": path, "branch": branch, "id": _id_of(path)}, os.path.dirname(saved["snapshot"]["common"]))
+    notes = spawn.remove({"path": path, "branch": branch, "id": _id_of(path)}, main)
     print(json.dumps({"removed": path, "notes": notes}))
     return 0
 

@@ -241,6 +241,23 @@ s.eq("stray file: exit code", r.returncode, 1)
 s.ok("stray file: stderr names it", "notes-left-behind.txt" in r.stderr, r.stderr)
 s.ok("stray file: the worktree is kept", os.path.isdir(sp))
 
+# a relative core.hooksPath (forge's own `githooks`, husky's `.husky/_`) set before the seat and never touched: a clean seat is removed
+# Seen red before the fix: FAIL: relative hooksPath: remove exit code: got 3, want 0 (the hooks path changed to <seat>/githooks)
+ws, a, phase, d, env = world()
+helpers.write(ws, "githooks/pre-commit", "#!/bin/sh\n")
+helpers.git(ws, "config", "core.hooksPath", "githooks")
+sp = seat_of(ws, phase, "premortem", env)
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("relative hooksPath: remove exit code", r.returncode, 0)
+s.ok("relative hooksPath: the worktree is gone", sp != "" and not os.path.exists(sp), r.stderr)
+# and a change after the seat is still caught (negative control)
+ws, a, phase, d, env = world()
+helpers.git(ws, "config", "core.hooksPath", "githooks")
+sp = seat_of(ws, phase, "premortem", env)
+helpers.git(ws, "config", "core.hooksPath", "elsewhere")
+r = helpers.fwx(ws, "worktree", "remove", "--path", sp, env=env)
+s.eq("relative hooksPath changed after the seat: exit code", r.returncode, 3)
+
 # once the phase worktree holds the phase branch the seat is its child
 ws, a, phase, d, env = world()
 wts = {os.path.basename(x["path"]): x["path"] for x in lines(helpers.fwx(ws, "worktree", "phase", "--phase", phase, env=env).stdout)}
