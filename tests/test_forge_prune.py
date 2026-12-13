@@ -49,7 +49,7 @@ key = {("worktree", "list"): "worktrees", ("repo", "list"): "repos", ("project",
 if key is None:
     sys.stderr.write("fake orca: unexpected %%r\\n" %% (args,))
     sys.exit(2)
-print(json.dumps({"id": "x", "ok": True, "result": {key: fx.get(key, [])}}))
+print(json.dumps({"id": "x", "ok": True, "result": {key: fx.get(key, []), "scope": {"run": None, "source": "all"}}}))  # the scope receipt of worker-list
 """
 
 FAKE_GH = """#!%(py)s
