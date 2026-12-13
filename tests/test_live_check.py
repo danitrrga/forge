@@ -76,7 +76,7 @@ def forget(answers, project_id="repo:s1", keep=False):
 
 
 DELETE = ["project", "setup-delete", "--setup", "s1", "--force", "--json"]
-HIDE = ["repo", "hide", "--repo", "id:s1", "--json"]
+HIDE = ["repo", "hide", "--repo", "id:s1"]
 
 calls, bad, gone = forget({})
 check("teardown deletes the setup, no hide", calls, [DELETE])
