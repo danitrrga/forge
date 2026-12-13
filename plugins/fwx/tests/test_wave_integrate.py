@@ -967,6 +967,7 @@ def orca_calls(d, *prefix):
 def orca_worker(sc, name, work):
     """An Orca-made worktree of the run on `fwx-wt/<name>`, in the state the run keeps; one commit with the run's trailer when `work`."""
     from fwx.execute import spawn
+    helpers.git(sc.repo, "config", "core.autocrlf", "false")  # the fake orca's git reads the user's config: a CRLF checkout would make a clean worktree dirty
     st = {"worktrees": []}
     folder = os.path.join(sc.common, "fwx", "runs", sc.run)
     state_path = os.path.join(folder, "state.json")
@@ -992,7 +993,7 @@ def case_orca_removal(R, S):
     commit-less branch goes too; Orca not answering keeps the worktree with the reason.
     Seen red on the code before (git worktree remove for every worktree, so Orca's registry kept a row for a folder that was gone):
       FAIL: orca merge: orca rm calls: got [], want [['worktree', 'rm', '--worktree', 'id:wt_1', '--delete-branch', '--json']]
-      FAIL: orca merge: branch fwx-wt/T1 still listed after the run, want gone"""
+      FAIL: orca not answering: kept with the reason, folder still there: {'removed': [{'worktree': ..., 'branch': 'fwx-wt/dirty'}, ..."""
     sc = Scene()
     d, restore = orca_world()
     try:
