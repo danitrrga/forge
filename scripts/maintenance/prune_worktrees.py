@@ -63,6 +63,7 @@ from forge import lib, sysutil  # noqa: E402
 
 NOT_RUN = 77
 TIMEOUT = 120
+WORKER_PAGES = 50  # worker-list pages followed before the list counts as cut short (100 dispatches a page, newest first)
 PR_FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository"
 LOCK_PID = re.compile(r"\(pid (\d+) start \d+\)\s*$")
 PID_MAX = 0x7FFFFFFF  # a lock naming more names no process the script could know is dead
@@ -234,17 +235,25 @@ def orca_users():
     terminals = res.get("terminals") if isinstance(res, dict) else None
     if not isinstance(terminals, list):
         raise LookupError("`orca terminal list --json` has no terminals list")
+    if res.get("truncated"):
+        raise LookupError("`orca terminal list --json` is cut short (%s of %s terminals)" % (len(terminals), res.get("totalCount")))
     for t in terminals:
         if isinstance(t, dict) and isinstance(t.get("worktreePath"), str) and t.get("orphaned") is not True:
             users.append((t["worktreePath"], "Orca terminal %s" % t.get("handle")))
-    res = orca_result(["orchestration", "worker-list", "--json"], "orca orchestration worker-list --json")
-    workers = res.get("workers") if isinstance(res, dict) else None
-    if not isinstance(workers, list):
-        raise LookupError("`orca orchestration worker-list --json` has no workers list")
-    for wk in workers:
-        if isinstance(wk, dict) and wk.get("liveness") == "live" and isinstance(wk.get("workspace"), str) and "::" in wk["workspace"]:
-            users.append((wk["workspace"].split("::", 1)[1], "Orca worker %s" % wk.get("dispatchId")))  # the id is <repo id>::<path>
-    return users
+    cursor = None
+    for _ in range(WORKER_PAGES):
+        res = orca_result(["orchestration", "worker-list", "--terminal-state", "active", "--json"] + (["--cursor", cursor] if cursor else []),
+                          "orca orchestration worker-list --json")
+        workers = res.get("workers") if isinstance(res, dict) else None
+        if not isinstance(workers, list):
+            raise LookupError("`orca orchestration worker-list --json` has no workers list")
+        for wk in workers:
+            if isinstance(wk, dict) and wk.get("liveness") == "live" and isinstance(wk.get("workspace"), str) and "::" in wk["workspace"]:
+                users.append((wk["workspace"].split("::", 1)[1], "Orca worker %s" % wk.get("dispatchId")))  # the id is <repo id>::<path>
+        cursor = res.get("nextCursor")
+        if not cursor:
+            return users
+    raise LookupError("`orca orchestration worker-list --json` still has pages after %d" % WORKER_PAGES)
 
 
 def in_use_orca(path, fresh):
