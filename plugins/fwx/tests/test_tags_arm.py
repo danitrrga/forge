@@ -37,7 +37,7 @@ CAT = {"schema": 1, "unmatched": "medium",
        "tags": {"area:docs": {"floor": "low", "paths": ["**/*.md"]}, "area:app": {"floor": "medium", "paths": ["app/**"]},
                 "area:core": {"floor": "high", "paths": ["core/**"]}, "area:hooks": {"floor": "critical", "paths": ["hooks/**"]}}}
 FAKE = r'''
-import json, os, sys
+import base64, json, os, sys
 a = sys.argv[1:]
 sc = json.load(open(os.environ["FAKE_GH"]))
 body = sys.stdin.read() if "--input" in a else ""
@@ -69,8 +69,9 @@ if route == "graphql":
 table = {"repos/{owner}/{repo}/pulls/7": sc["pull"], "repos/{owner}/{repo}": sc["repo"],
          "repos/{owner}/{repo}/pulls/7/files": sc["files"],
          "repos/{owner}/{repo}/rules/branches/%s" % sc["repo"]["default_branch"]: sc["rules"],
+         "repos/{owner}/{repo}/contents/.github/tags.json": {"content": base64.b64encode(sc["contents"].encode()).decode()} if sc.get("contents") else None,
          "repos/{owner}/{repo}/commits/%s/status" % sc["pull"]["head"]["sha"]: {"statuses": sc["statuses"]}}
-if route in table:
+if table.get(route) is not None:
     out(table[route])
 fail("gh: Not Found (HTTP 404): %s" % route)
 '''
@@ -114,6 +115,8 @@ def arm(repo, sc, *argv, path=None):
     """(exit, stdout, stderr, the gh calls as [(argv, body)]) of `fwx tags arm --pr 7 --base master` in `repo`."""
     if os.path.exists(CALLS):
         os.remove(CALLS)
+    if "contents" not in sc:  # the catalogue the default branch holds: the repository's own, unless a case says otherwise
+        sc = dict(sc, contents=helpers.git(repo, "show", "master:.github/tags.json"))
     p = helpers.write(d, "scenario.json", json.dumps(sc))
     env = {"FAKE_GH": p, "PATH": path or (GBIN + os.pathsep + os.environ["PATH"])}
     r = helpers.fwx(repo, "tags", "arm", *(argv or ("--pr", "7", "--base", "master")), env=env)
@@ -176,6 +179,19 @@ status = lambda sev, state="pending": [{"context": "Review gate", "state": state
 case("a Review gate naming the same severity", plain, scenario(statuses=status("low")), 0, "armed", ["graphql enablePullRequestAutoMerge"])
 case("another context only", plain, scenario(statuses=[{"context": "All checks", "state": "success", "description": "ok"}]), 0, "armed",
      ["graphql enablePullRequestAutoMerge"])
+
+# the catalogue is the default branch's tip (the contents API), never --base: owner_merges gained after the branch was cut still counts.
+# Red before: FAIL a catalogue that gained owner_merges at the default tip: exit: got 0, want 1 (armed from the merge-base's catalogue)
+tip = json.dumps(dict(CAT, owner_merges="medium"))
+case("a catalogue that gained owner_merges at the default tip", plain, scenario(files=[{"filename": "app/x.py"}], contents=tip), 1,
+     "not armed: owner merges", [])
+case("control: the same PR under the old catalogue is armed", plain, scenario(files=[{"filename": "app/x.py"}]), 0, "armed",
+     ["graphql enablePullRequestAutoMerge"])
+# a Review gate that says `owner merges` is refused even when it names the parcel's severity
+# Red before: FAIL a Review gate saying owner merges: exit: got 0, want 1
+case("a Review gate saying owner merges", plain, scenario(statuses=[{"context": "Review gate", "state": "pending",
+                                                                     "description": "low [area:docs]: pending owner merges"}]), 1,
+     "not armed: Review gate says owner merges", [])
 
 # rule 4: a Review gate naming another severity is not trusted
 case("a Review gate naming another severity", plain, scenario(statuses=status("high", "success")), 1, "not armed: Review gate says high", [])
