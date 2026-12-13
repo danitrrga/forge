@@ -272,7 +272,7 @@ def case_post_fails(wr):
         r = close(w, "--pr", "7", PATH=os.path.join(d, "bin") + os.pathsep + w.env()["PATH"])
         s.eq("a failing gh: exit", r.returncode, 1)
         s.ok("a failing gh: the lines say which step failed", "post: " in r.stdout and "labels: " in r.stdout and "HTTP 500" in r.stdout, r.stdout[-400:])
-        s.ok("a failing gh: the arm says it failed too", any(x.startswith("merge: ") and "HTTP 500" in x for x in r.stdout.splitlines()), r.stdout[-400:])
+        s.ok("a failing gh: the labels failed, so the arm is skipped and says why", "merge: SKIP (labels failed; not arming without the PR's labels)" in r.stdout.splitlines(), r.stdout[-400:])
     finally:
         wr._cleanup_world(w)
 
