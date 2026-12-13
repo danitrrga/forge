@@ -36,7 +36,7 @@ import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
 sys.path.insert(0, sandbox.FORGE)
-from forge import guard, lib  # noqa: E402
+from forge import cli, guard, lib  # noqa: E402
 
 # This suite runs from a linked worktree, which lib.may_write refuses; the cases that apply need it open, and case_writes closes it.
 ALLOW = lambda: (True, "")  # noqa: E731
@@ -569,7 +569,95 @@ def case_sync_calls():
         w.close()
 
 
-for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls):
+def guarded_world(top, production=True):
+    """A repository guarded all the way: stage 1 and 2 applied, the guard PR merged. (hub, repo dict, projects)."""
+    hub = Hub()
+    r = hub.add("o/a")
+    r["prs"].append({"number": 1, "state": "closed", "head": {"ref": "x", "sha": "s1"}})
+    r["statuses"]["s1"] = [{"context": "Review gate", "creator": {"login": "github-actions[bot]"}}]
+    p = project_repo(top, "a", "https://github.com/o/a.git", {"README.md": "x\n", "infra/fw.v4": "r\n"})
+    extra = {"production": {"branches": ["main"], "commands": []}} if production else {}
+    projects = {"a": prof(p, protected_paths=["infra/**"], **extra)}
+    run(top, hub, projects, apply=True)
+    r["files"]["main"].update(r["files"][guard.BRANCH])
+    r["prs"][0]["state"] = "closed"
+    code, out = run(top, hub, projects, apply=True)
+    assert "nothing to change" in out, out
+    return hub, r, projects
+
+
+def row(top, hub, projects, only=None, eng=None):
+    return cli.pr_guard_row(only, projects=projects, plugins_root=os.path.join(top, "plugins"), gh=hub,
+                            eng=eng or guard.Engine(os.path.join(top, "engine")))
+
+
+def case_row():
+    """The `pr guard` doctor row. Red before cli.pr_guard_row existed: `AttributeError: module 'forge.cli' has no attribute
+    'pr_guard_row'`; a row that read only the ruleset would show `FAIL production repository without owner_merges: want FAIL ...
+    forge guard a --apply, got PASS looked at 1` below."""
+    top, e, _ = toy()
+    hub, r, projects = guarded_world(top)
+    setup_writes = len(hub.writes())
+    res = row(top, hub, projects)
+    check(res.level == "PASS" and res.detail.startswith("looked at 1"), "a repository guarded all the way: want PASS looked at 1, got %s %s" % (res.level, res.detail))
+    check(res.name == "pr guard", "the row is named %r, want 'pr guard'" % res.name)
+    check(len(hub.writes()) == setup_writes, "the doctor row wrote to GitHub: %s" % hub.writes()[setup_writes:][:2])
+    cat = json.loads(r["files"]["main"][".github/tags.json"])
+    caller = r["files"]["main"][".github/workflows/review-gate.yml"]
+    sha = guard.Engine(os.path.join(top, "engine")).pin()
+    other = "0" * 40
+    mutations = [
+        ("allow_auto_merge off", lambda: r.update(allow_auto_merge=False)),
+        ("a ruleset short of its stage", lambda: [x["rules"].remove(rule) for x in r["rulesets"].values() for rule in list(x["rules"])
+                                                  if rule["type"] == "required_status_checks"]),
+        ("no caller on the default branch", lambda: r["files"]["main"].pop(".github/workflows/review-gate.yml")),
+        ("a caller whose two pin values differ", lambda: r["files"]["main"].update(
+            {".github/workflows/review-gate.yml": caller.replace("engine_sha: " + sha, "engine_sha: " + other)})),
+        ("production repository without owner_merges", lambda: r["files"]["main"].update(
+            {".github/tags.json": json.dumps({k: v for k, v in cat.items() if k != "owner_merges"})})),
+        ("a catalogue lacking an implied protected path", lambda: r["files"]["main"].update(
+            {".github/tags.json": json.dumps(dict(cat, tags={k: v for k, v in cat["tags"].items() if k != guard.PROTECTED_TAG}))})),
+    ]
+    saved = (json.dumps(r["rulesets"], sort_keys=True), dict(r["files"]["main"]), r["allow_auto_merge"])
+    for what, mutate in mutations:
+        mutate()
+        for only in (None, "a"):
+            res = row(top, hub, projects, only)
+            check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Actions minutes" in res.detail,
+                  "%s: want FAIL ... forge guard a --apply (and the Actions minutes), got %s %s" % (what, res.level, res.detail))
+        r["rulesets"] = {int(k): v for k, v in json.loads(saved[0]).items()}
+        r["files"]["main"] = dict(saved[1])
+        r["allow_auto_merge"] = saved[2]
+        res = row(top, hub, projects)
+        check(res.level == "PASS", "control: after undoing %s the row is %s %s" % (what, res.level, res.detail))
+    # no production branch: owner_merges is not wanted, so the same repository without it passes
+    top2, _, _ = toy()
+    hub2, r2, projects2 = guarded_world(top2, production=False)
+    res = row(top2, hub2, projects2)
+    check(res.level == "PASS", "a repository with no production branch FAILed for owner_merges: %s %s" % (res.level, res.detail))
+    # a checkout not on this machine is named, not counted
+    gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
+    res = row(top, hub, gone)
+    check(res.level == "PASS" and "looked at 1" in res.detail and "; not looked at: away (not on this machine)" in res.detail,
+          "a checkout not on this machine: %s %s" % (res.level, res.detail))
+    # no repository has the flag: a SKIP; the flag off in the project is the same
+    for p in ({}, {"a": dict(projects["a"], default_branch_protected=False)}):
+        res = row(top, hub, p)
+        check(res.level == "SKIP" and res.detail.startswith(lib.NOT_ARMED), "no repository with the flag: want SKIP NOT RUN, NOT ARMED, got %s %s" % (res.level, res.detail))
+    # no gh, no login, no network: NOT RUN, NOT ARMED, never a PASS or a FAIL
+    for status, msg in ((0, "gh is not installed"), (401, "HTTP 401: Bad credentials"), (0, "error connecting to api.github.com")):
+        def dead(*a, **k):
+            raise guard.GhError(status, msg)
+        res = row(top, dead, projects)
+        check(res.level == "SKIP" and res.detail.startswith(lib.NOT_ARMED) and msg in res.detail,
+              "gh answering %r: want SKIP NOT RUN, NOT ARMED naming it, got %s %s" % (msg, res.level, res.detail))
+    # the row is in the doctor, whole and per project
+    check(any(x[0] == "pr guard" for x in cli.CHECKS), "pr guard is not in CHECKS")
+    names = [x[0] for x in cli.project_checks("a", projects["a"], "")]
+    check("pr guard" in names, "forge doctor NAME has no pr guard row: %s" % names)
+
+
+for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
