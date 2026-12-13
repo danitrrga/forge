@@ -825,6 +825,7 @@ with World(orca=True, setup=["exit 5"]) as w:
     phase = w.phase_worktree()
     r = w.start("--repo", phase)
     s.eq("failing worktree_setup: start exit %d, want 1" % r.returncode, r.returncode, 1)
+    s.ok("failing worktree_setup: the failure is the setup's (not an `up` that lacks deps.ok): %s" % out(r)[-300:], "worktree setup failed: exit 5" in out(r), "")
     s.eq("failing worktree_setup: the worktree was removed", len(w.orca_calls("worktree", "rm")), 1)
 
 # the part's repo is not an Orca worktree: a top-level row; a start that fails takes its worktree away again
