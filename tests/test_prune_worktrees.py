@@ -155,9 +155,15 @@ if args[:2] == ["orchestration", "worker-list"]:
         print(json.dumps({"id": "x", "ok": False, "error": {"code": "runtime_unavailable", "message": "no runtime"}}))
         sys.exit(1)
     pages = fx.get("worker_pages") or [fx.get("workers", [])]
+    if "--run" in args:  # the list of one run, as Orca's --run gives it
+        pages = [fx.get("workers_by_run", {}).get(args[args.index("--run") + 1], [])]
     n = int(args[args.index("--cursor") + 1][len("page"):]) if "--cursor" in args else 0
-    res = {"workers": pages[n], "nextCursor": "page%%d" %% (n + 1) if n + 1 < len(pages) or fx.get("worker_endless") else False}
+    source = "flag" if "--run" in args else fx.get("worker_scope", "all")  # without --run: the run bound to the terminal ("bound") or every run ("all")
+    res = {"workers": pages[n], "scope": {"run": None, "source": source}, "nextCursor": "page%%d" %% (n + 1) if n + 1 < len(pages) or fx.get("worker_endless") else False}
     print(json.dumps({"id": "x", "ok": True, "result": res}))
+    sys.exit(0)
+if args[:2] == ["orchestration", "run-list"]:
+    print(json.dumps({"id": "x", "ok": True, "result": {"runs": fx.get("runs", [])}}))
     sys.exit(0)
 if args[:2] == ["worktree", "rm"]:
     sel = args[args.index("--worktree") + 1]
@@ -493,7 +499,7 @@ check("dry-run: the ignored-files reason names the first three offenders only",
       any(".env" in ln and "extra.log" in ln and "local.db" in ln and "notes.md" not in ln
           for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["ignbad"] + ":")),
       "line: %r" % [ln for ln in out.splitlines() if w["wt"]["ignbad"] in ln])
-READS = (["worktree", "list"], ["repo", "list"], ["terminal", "list"], ["orchestration", "worker-list"], ["project", "setups"], ["project", "list"])
+READS = (["worktree", "list"], ["repo", "list"], ["terminal", "list"], ["orchestration", "worker-list"], ["orchestration", "run-list"], ["project", "setups"], ["project", "list"])
 want("dry-run: orca calls other than the lists", [a for a in log(w, "orca.log") if a[:2] not in READS], [])
 check("dry-run: orca rm never called", not rm_calls(w))
 want("dry-run: the stale lock is still there", bool(lock_reason(w, "stale")), True)
@@ -702,6 +708,27 @@ asks = log(w, "orca.log")
 asked = [a for a in asks if a[:2] == ["orchestration", "worker-list"]]
 check("worker-list asks only for active terminals and follows the cursor", len(asked) == 2 and all("--terminal-state" in a and a[a.index("--terminal-state") + 1] == "active" for a in asked)
       and asked[1][asked[1].index("--cursor") + 1] == "page1", "calls %r" % asked)
+# -- a worker-list without --run covers only the run bound to the terminal: every run is asked for itself ---------------------
+# Seen failing first (orca_users asked once with no --run, and a live worker of another run left its worktree free):
+#   FAIL worker list scoped to a bound run: line for merged is a keep naming 'in use by Orca worker ctx_other' -- got ['remove <path> (feat/merged, PR #11 merged)']
+# Negative control: the same live worker with a list that covers every run (scope all) is found by the one call, so no run is listed.
+w = build()
+other = {"dispatchId": "ctx_other", "workspace": w["ids"]["merged"], "liveness": "live", "state": "ready"}
+set_fixture(w, worker_scope="bound", workers=[], runs=[{"id": "run_mine"}, {"id": "run_other"}], workers_by_run={"run_other": [other]})
+rc, out, err = run(w, mode="orca")
+check("worker list scoped to a bound run: line for merged is a keep naming 'in use by Orca worker ctx_other'",
+      len(verdict_of(w, out, "merged")) == 1 and "in use by Orca worker ctx_other" in verdict_of(w, out, "merged")[0], "got %r" % verdict_of(w, out, "merged"))
+check("worker list scoped to a bound run: every listed run is asked with --run", sorted(a[a.index("--run") + 1] for a in log(w, "orca.log") if a[:2] == ["orchestration", "worker-list"] and "--run" in a) == ["run_mine", "run_other"])
+w = build()
+other = dict(other, workspace=w["ids"]["merged"])
+set_fixture(w, worker_scope="all", workers=[other], runs=[{"id": "run_other"}])
+rc, out, err = run(w, mode="orca")
+check("worker list over every run: the live worker keeps the worktree with no run listed",
+      "in use by Orca worker ctx_other" in " ".join(verdict_of(w, out, "merged")) and not [a for a in log(w, "orca.log") if a[:2] == ["orchestration", "run-list"]])
+w = build()
+set_fixture(w, worker_scope="bound", workers=[], runs=[], workers_by_run={})
+rc, out, err = run(w, mode="orca")
+check("worker list scoped to a bound run, no other run: not kept for it", len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("remove "), "got %r" % verdict_of(w, out, "merged"))
 for label, bad in (("terminal list truncated", {"terminals_truncated": True}), ("worker list never ends", {"worker_endless": True})):
     w = build()
     set_fixture(w, **bad)
