@@ -85,7 +85,7 @@ def write_exe(path, text):
     os.chmod(path, 0o755)
 
 
-def world(merged=2, hidden_row=False, orca_empty=False):
+def world(merged=2, hidden_row=False, orca_empty=False, on_default=False):
     """A toy repo with an origin; `merged` worktrees whose commit origin/main contains, `fresh` (no commit of its own), `open1` (a commit
     main lacks) and `dirty` (merged, with an untracked file). Returns the dict the cases read."""
     top = sandbox.mkdtemp("forge-prune-")
@@ -117,6 +117,11 @@ def world(merged=2, hidden_row=False, orca_empty=False):
     put(os.path.join(wt["dirty"], "scratch.txt"), "work\n")
     rows = [{"id": "r::main", "path": repo, "isMainWorktree": True, "branch": "refs/heads/main"}]
     rows += [{"id": "r::" + n, "path": p, "isMainWorktree": False, "branch": "refs/heads/feat/" + n} for n, p in wt.items()]
+    if on_default:  # a clean linked worktree on the default branch itself (the main checkout stepped off it): at origin/main, never a merged feature branch
+        git(repo, "checkout", "-q", "--detach")
+        wt["onmain"] = os.path.join(ws, "onmain")
+        git(repo, "worktree", "add", "-q", wt["onmain"], "main")
+        rows.append({"id": "r::onmain", "path": wt["onmain"], "isMainWorktree": False, "branch": "refs/heads/main"})
     repos = [{"id": "r1", "path": repo, "displayName": "repo", "kind": "git"}]
     fixture = {"worktrees": [] if orca_empty else rows, "repos": repos}
     if hidden_row:
@@ -210,6 +215,12 @@ check("the row removed nothing", all(a[:2] != ["worktree", "rm"] for a in calls(
 w = world(merged=0)  # main, fresh, open1, and dirty (merged but with an untracked file): nothing to remove
 lvl, name, detail = row(w)
 want("a clean world", (lvl, name, detail), ("PASS", "orca leftovers", "looked at 4 worktree(s) and 0 hidden row(s), none to remove"))
+
+# Seen failing first (the offline merge test took the default branch's own worktree for a merged branch):
+#   FAIL a clean worktree on the default branch itself is not a leftover -- got WARN '1 leftover(s) forge prune would remove: ...'
+w = world(merged=0, on_default=True)
+lvl, name, detail = row(w)
+check("a clean worktree on the default branch itself is not a leftover", lvl == "PASS" and "looked at 5 worktree(s)" in detail, "%s %s" % (lvl, detail))
 
 w = world(merged=1, hidden_row=True)
 lvl, name, detail = row(w)
