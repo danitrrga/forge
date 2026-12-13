@@ -468,6 +468,12 @@ web = js(st(ws, "session", "--json", session="sess-w").stdout).get("part_repos")
 s.eq("two subprojects, same phase slug, same repo: two worktrees", len({sub_a_wt, web[0].get("worktree")}), 2)
 s.eq("subproject phase: the worktree name carries the subproject", web[0].get("worktree"),
      os.path.join(ws, ".claude", "worktrees", "a-web-v1-01-feature"))
+# the worktree that holds the phase branch is the part's worktree, wherever it is (Orca puts it in its own workspaces folder)
+# Seen red before `part_repos` looked: FAIL: part_repos worktree = <ws>/.claude/worktrees/a-a-v1-01-feature, want <elsewhere>/a-a-v1-01-feature
+elsewhere = os.path.realpath(os.path.join(helpers.mkdtemp("fwx-state-held-"), "a-a-v1-01-feature"))
+helpers.git(a, "worktree", "add", "-q", "-b", "fwx/a/v1-01-feature", elsewhere, "main")
+held = js(st(ws, "session", "--json", **sid).stdout).get("part_repos") or [{}]
+s.eq("part_repos worktree: the one that holds the phase branch", held[0].get("worktree"), elsewhere)
 for label, cwd in (("the workspace", ws), ("repo a", a), ("a worktree of repo a", a_wt)):
     got = js(st(cwd, "session", "--json", **sid).stdout)
     s.eq("session --json, from %s: fwx_dir is the workspace's" % label, got.get("fwx_dir"), os.path.join(ws, ".git", "fwx"))
