@@ -161,15 +161,31 @@ s.eq("orca failing: nothing on stdout", r.stdout.strip(), "")
 s.eq("orca failing: git worktree list is unchanged", (rows(a), rows(ws)), before)
 s.ok("orca failing: no .claude/worktrees folder", not os.path.exists(os.path.join(ws, ".claude", "worktrees")))
 
-# ---- an existing branch (a factory job's): --branch B, no -b ----------------------------------------------------------------
-ws, a, phase, d, env = world()
-helpers.git(ws, "branch", "job/1")
-only_git = helpers.mkdtemp("fwx-wt-cli-git-")
-env["PATH"] = helpers.git_tools(only_git)
-solo = helpers.fwx(ws, "phase", "new", "solo", env=env).stdout.strip()
-r = helpers.fwx(ws, "worktree", "phase", "--phase", solo, "--branch", "job/1", env=env)
-s.eq("existing branch: exit code", r.returncode, 0)
-s.eq("existing branch: the worktree holds it", [x["branch"] for x in lines(r.stdout)], ["job/1"])
+# ---- an existing branch (a factory job's): --branch B, no -b, Orca on PATH or not ---------------------------------------------
+# Red before the fix: with Orca on PATH, `--branch job/2` (only on origin) came back at the default branch's commit, the factory's commit lost.
+for label, with_orca in (("orca", True), ("no orca", False)):
+    ws, a, phase, d, env = world()
+    if not with_orca:
+        env["PATH"] = helpers.git_tools(helpers.mkdtemp("fwx-wt-cli-git-"))
+    helpers.git(ws, "branch", "job/1")
+    helpers.git(ws, "checkout", "-q", "-b", "job/2")
+    helpers.write(ws, "factory.txt", "work\n")
+    helpers.git(ws, "add", "factory.txt")
+    helpers.git(ws, "commit", "-q", "-m", "factory")
+    want = helpers.git(ws, "rev-parse", "job/2").strip()
+    helpers.git(ws, "checkout", "-q", "master")
+    helpers.git(ws, "remote", "add", "origin", "https://example.test/x.git")
+    helpers.git(ws, "update-ref", "refs/remotes/origin/job/2", "job/2")  # as `git fetch origin` leaves it
+    helpers.git(ws, "branch", "-q", "-D", "job/2")  # now only origin/job/2 holds it
+    solo = helpers.fwx(ws, "phase", "new", "solo", env=env).stdout.strip()
+    r = helpers.fwx(ws, "worktree", "phase", "--phase", solo, "--branch", "job/1", env=env)
+    s.eq("existing local branch (%s): exit code" % label, r.returncode, 0)
+    s.eq("existing local branch (%s): the worktree holds it" % label, [x["branch"] for x in lines(r.stdout)], ["job/1"])
+    solo2 = helpers.fwx(ws, "phase", "new", "solo2", env=env).stdout.strip()
+    r = helpers.fwx(ws, "worktree", "phase", "--phase", solo2, "--branch", "job/2", env=env)
+    s.eq("branch only on origin (%s): exit code" % label, r.returncode, 0)
+    got = lines(r.stdout)
+    s.eq("branch only on origin (%s): the worktree is at origin's commit" % label, got and helpers.git(got[0]["path"], "rev-parse", "HEAD").strip(), want)
 
 # ---- usage ---------------------------------------------------------------------------------------------------------------------
 r = helpers.fwx(ws, "worktree", "phase", env=env)
