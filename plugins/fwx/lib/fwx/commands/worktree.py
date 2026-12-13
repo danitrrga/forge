@@ -3,9 +3,9 @@ fwx worktree seat --phase DIR --step premortem|postmortem, fwx worktree remove -
 
 One worktree per distinct repository the phase's parts work in (`part_repos` of `fwx session --json`; the workspace itself when the project has no
 `project.repos`), each on the phase branch `fwx/[<subproject>/]<milestone>-<phase>` from the repository's default branch, or on `--branch B` when that
-branch exists already (a factory job's). With `orca` on PATH Orca makes a phase branch (`--name`, `--branch`, `--base-branch`, `--no-parent`, `--setup skip`),
+branch exists already (a factory job's). With `orca` on PATH Orca makes the worktree (on `--branch B` it checks the existing branch out) (`--name`, `--branch`, `--base-branch`, `--no-parent`, `--setup skip`),
 and its answer is the truth: path and id are Orca's, and an answer on another branch than the one asked (a taken branch comes back renamed) is removed
-and refused. Without `orca`, or for `--branch`, it is the git worktree under `<main>/.claude/worktrees/`. A repository whose branch is already checked out somewhere is
+and refused. Without `orca` it is the git worktree under `<main>/.claude/worktrees/`. A repository whose branch is already checked out somewhere is
 left as it is and reported, so a second call makes nothing; a repository that fails stops the command and leaves the ones already made, which the
 next call finds.
 
@@ -61,10 +61,22 @@ def _phase(path):
             "subproject": phases._subproject_of(p), "subphases": [str(x) for x in state.subphases(Path(p))]}
 
 
+def _local_from_remote(repo, branch):
+    """The local branch `branch` at the one remote-tracking branch of that name."""
+    refs = git(repo, "for-each-ref", "--format=%(refname)", "refs/remotes/*/" + branch).stdout.split()
+    if len(refs) != 1:
+        raise WaveError("the branch %s is neither local nor on exactly one remote (%d found)" % (branch, len(refs)))
+    r = git(repo, "branch", "-q", branch, refs[0])
+    if r.returncode:
+        raise WaveError("git branch %s failed: %s" % (branch, r.stderr.strip()))
+
+
 def _made(repo, entry, name, branch, comment, existing):
     """Make the worktree of one repository: its `{path, branch, id}`."""
     base = entry["default_branch"]
-    if not existing and sysutil.find_program("orca") is not None:  # Orca makes a new branch at a base: it cannot take one that exists, here or only on origin
+    if sysutil.find_program("orca") is not None:  # an existing `--branch` is checked out by Orca as it is, never renamed (orca-probe.md step 4)
+        if existing and git(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).returncode:
+            _local_from_remote(repo, branch)  # Orca takes a local branch: one only on origin becomes local first, as `git worktree add` does
         orca.ensure_repo(repo)
         row = orca.worktree_create(repo, name, base, comment, branch)
         got = row.get("branch")
