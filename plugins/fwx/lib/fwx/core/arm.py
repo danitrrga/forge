@@ -1,17 +1,18 @@
 # referent: none, own code: no source arms GitHub's auto-merge from a review gate's own verdict
 """Arm GitHub's auto-merge on a PR as the owner, only when the review gate would let it merge.
 
-`run(pr, repo, catalogue, checks, setup, say)` applies four rules to PR `pr` of the repository checked out at `repo` and says,
+`run(pr, repo, checks, setup, say)` applies four rules to PR `pr` of the repository checked out at `repo` and says,
 one line through `say` each time it refuses; it returns the exit code the `fwx tags arm` verb exits with:
 
   1. `gh` is present and logged in: else GhNotArmed (the verb says NOT RUN, NOT ARMED, exit 77).
   2. The PR is open, not a draft and based on the default branch, `allow_auto_merge` is on, and the rules of the default branch
      require the status `Review gate`: else SKIP, exit 1.
-  3. The severity of the PR's files and its current labels is below the catalogue's `owner_merges` and the PR has no `review`
-     label (matched as the gate matches it, ignoring case): else `not armed: owner merges`, exit 1. The parcel is the gate's:
-     both names of a rename, the labels only raising, the trusted edits of the recipe.
-  4. `Review gate` on the head, when it has a status, names that same severity (its description opens with it): else
-     `not armed: Review gate says ...`, exit 1. A head with no status yet is armed: the gate has not run, and a new push has none.
+  3. The severity of the PR's files and its current labels is below the `owner_merges` of the catalogue the default branch holds
+     now (read through the contents API, as the gate reads it: never the PR's base) and the PR has no `review` label (matched as
+     the gate matches it, ignoring case): else `not armed: owner merges`, exit 1. The parcel is the gate's: both names of a
+     rename, the labels only raising, the trusted edits of the recipe.
+  4. `Review gate` on the head, when it has a status, names that same severity (its description opens with it) and does not say
+     `owner merges`: else `not armed: Review gate says ...`, exit 1. A head with no status yet is armed: the gate has not run, and a new push has none.
 
 All four hold: GraphQL `enablePullRequestAutoMerge` (MERGE, expecting this head). GitHub answers "clean status" when the PR could
 merge at once, and the mutation is then refused: `gh pr merge N --merge --match-head-commit <sha>` merges it, but only when `Review
@@ -22,6 +23,9 @@ failure (GhError) is the caller's, exit 2.
 
 Imports fwx.core.gh, tags, trusted and sysutil.
 """
+import base64
+import binascii
+import json
 import subprocess
 import urllib.parse
 
@@ -47,13 +51,29 @@ def _parcel(pr, repo, catalogue, labels, checks, setup):
     return tags.classify(paths, catalogue, labels=labels, trusted=trusted.trusted_edits(changed, checks or None, setup=setup or ()))
 
 
+def _catalogue(repo, default):
+    """The catalogue the default branch holds now, as the gate reads it; fwx's own when that branch has none."""
+    path = "repos/{owner}/{repo}/contents/%s?ref=%s" % (tags.FILE, urllib.parse.quote(default, safe=""))
+    try:
+        got = gh.api(path, cwd=repo)
+    except gh.GhError as e:
+        if "404" in str(e):
+            return tags.default()[0]
+        raise
+    try:
+        return tags.validate(json.loads(base64.b64decode((got or {})["content"])), "%s:%s" % (default, tags.FILE))
+    except (KeyError, TypeError, ValueError, binascii.Error) as e:
+        raise gh.GhError("%s at %s is not a catalogue (%s)" % (tags.FILE, default, e))
+
+
 def _gate(repo, sha):
-    """The newest status `Review gate` of `sha` as (state, severity it names), or (None, None) when it has none."""
+    """The newest status `Review gate` of `sha` as (state, severity it names, whether it says owner merges), or (None, None, False) when it has none."""
     got = gh.api("repos/{owner}/{repo}/commits/%s/status" % sha, cwd=repo) or {}
     for st in got.get("statuses") or []:
         if st.get("context") == GATE:
-            return st.get("state"), ((st.get("description") or "").split(" ", 1)[0])
-    return None, None
+            desc = st.get("description") or ""
+            return st.get("state"), desc.split(" ", 1)[0], "owner merges" in desc.lower()
+    return None, None, False
 
 
 def _merge(pr, repo, sha):
@@ -68,7 +88,7 @@ def _merge(pr, repo, sha):
         raise gh.GhError("gh pr merge %d failed (%d): %s" % (pr, r.returncode, r.stderr.strip() or r.stdout.strip() or "no output"))
 
 
-def run(pr, repo, catalogue, checks, setup, say):
+def run(pr, repo, checks, setup, say):
     meta = gh.api("repos/{owner}/{repo}/pulls/%d" % pr, cwd=repo) or {}
     info = gh.api("repos/{owner}/{repo}", cwd=repo) or {}
     default, sha = info.get("default_branch"), (meta.get("head") or {}).get("sha")
@@ -86,13 +106,17 @@ def run(pr, repo, catalogue, checks, setup, say):
     if why:
         say("SKIP (%s): nothing armed" % why)
         return 1
+    catalogue = _catalogue(repo, default)
     labels = [x.get("name") or "" for x in meta.get("labels") or []]
     parcel = _parcel(pr, repo, catalogue, labels, checks, setup)
     sev = parcel["severity"]
     if tags.rank(sev) >= tags.rank(tags.owner_merges(catalogue)) or OWNER_LABEL in [x.lower() for x in labels]:
         say("not armed: owner merges (%s)" % tags.line(parcel))
         return 1
-    state, named = _gate(repo, sha)
+    state, named, owner = _gate(repo, sha)
+    if owner:
+        say("not armed: %s says owner merges: the PR is the owner's" % GATE)
+        return 1
     if state is not None and named != sev:
         say("not armed: %s says %s, the parcel is %s: its verdict is not trusted until the gate has run again" % (GATE, named or "nothing", sev))
         return 1
