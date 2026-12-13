@@ -18,6 +18,20 @@ openpr (merged PR and an open one), mismatch (gh answers a merged PR of another 
 plain (locked, no reason), outside (not under .claude/worktrees), elsewhere (a .claude/worktrees folder that is not the
 repo's own). A second kind of world adds latedirty, lateproc and latecommit (a new commit), which change between the check and the rm.
 
+Seen failing first for the widened prune (both roots, git's own list, every platform; against the script of 09aae797 on Linux, 27 FAIL lines):
+  FAIL dry-run: line for orcaws = ['keep <path>: not under <repo>/.claude/worktrees/'], want ['remove <path> (feat/orcaws, PR #34 merged)']
+  FAIL dry-run: no line for hidden (git lists it, orca does not)
+  FAIL apply: its branch went with git branch -d = '+ feat/hidden', want ''
+  FAIL orca mode: line for inuse is a keep naming 'in use by Orca terminal term_inuse' -- got ['remove <path> (feat/inuse, PR #21 merged)']
+  FAIL orca mode: a live worker keeps the worktree, naming it -- got ['remove <path> (feat/merged, PR #11 merged)']
+  FAIL orca mode, terminal list fails: every worktree is a keep naming the failed question -- got ['remove <path> (feat/merged, PR #11 merged): removed']
+  FAIL orca repo list fails: exit code = 0, want 77
+  FAIL stale_lock answers -- raised AttributeError: module 'prune_worktrees' has no attribute 'stale_lock'
+  Off Linux that script cannot start the fake orca at all (it never resolves `orca.cmd`), so each worktree is `no line for ...`; the suite's
+  own `NOT RUN, NOT ARMED: the worktree prune timer is Linux-only` is what the old file printed there.
+The suite runs on every system: the /proc cases (a faked /proc) only on Linux, the rest on each; on Linux `PRUNE_WORKTREES_PLATFORM=win32`
+(honoured only with PRUNE_WORKTREES_TEST=1) makes the script ask Orca instead of /proc, which is what Windows and macOS do natively.
+
 Seen failing first for build output next to a package manifest, 7 FAIL lines (the monorepo worktree was kept):
   FAIL dry-run: line for monorepo = ['keep <path>: ignored files outside the allowlist: apps/x/dist/a.js'], want ['remove <path> (feat/monorepo, PR #33 merged)']
 Seen failing first for the last round (generic names only at the top level, HEAD re-checked, .gitmodules), 10 FAIL lines:
@@ -54,9 +68,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import sandbox  # noqa: E402
-if sys.platform != "linux":
-    sandbox.not_run("the worktree prune timer is Linux-only: a user systemd timer, and the suite fakes /proc")
 
+LINUX = sys.platform.startswith("linux")
+NATIVE = "proc" if LINUX else "orca"  # how the script asks whether a worktree is in use here: /proc on Linux, Orca elsewhere
 ROOT = sandbox.FORGE
 SCRIPT = os.environ.get("PRUNE_WORKTREES_SCRIPT") or os.path.join(ROOT, "scripts", "maintenance", "prune_worktrees.py")
 REL = os.path.join("scripts", "maintenance", "prune_worktrees.py")
@@ -103,12 +117,30 @@ if args[:2] == ["worktree", "list"]:
         sys.exit(0)
     print(json.dumps({"id": "x", "ok": True, "result": fx["orca_list"]}))
     sys.exit(0)
+if args[:2] == ["repo", "list"]:
+    if fx.get("repo_fail"):
+        sys.stderr.write("orca: repo list failed\\n")
+        sys.exit(1)
+    print(json.dumps({"id": "x", "ok": True, "result": {"repos": fx["repos"]}}))
+    sys.exit(0)
+if args[:2] == ["terminal", "list"]:
+    if fx.get("terminal_fail"):
+        sys.stderr.write("orca: terminal list failed\\n")
+        sys.exit(1)
+    print(json.dumps({"id": "x", "ok": True, "result": {"terminals": fx.get("terminals", []), "totalCount": len(fx.get("terminals", []))}}))
+    sys.exit(0)
+if args[:2] == ["orchestration", "worker-list"]:
+    if fx.get("worker_fail"):
+        print(json.dumps({"id": "x", "ok": False, "error": {"code": "runtime_unavailable", "message": "no runtime"}}))
+        sys.exit(1)
+    print(json.dumps({"id": "x", "ok": True, "result": {"workers": fx.get("workers", [])}}))
+    sys.exit(0)
 if args[:2] == ["worktree", "rm"]:
     sel = args[args.index("--worktree") + 1]
     if sel in fx.get("rm_fail", []):
         print(json.dumps({"id": "x", "ok": False, "error": {"code": "worktree_archive_hook_failed", "message": "archive hook failed"}}))
         sys.exit(1)
-    print(json.dumps({"id": "x", "ok": True, "result": {}}))
+    print(json.dumps({"id": "x", "ok": True, "result": {"removed": True}}))
     sys.exit(0)
 sys.stderr.write("fake orca: unexpected %%r\\n" %% (args,))
 sys.exit(2)
@@ -139,6 +171,10 @@ if state == "open":
     if head in fx.get("late_commit", {}):
         import subprocess
         subprocess.run(["git", "-C", fx["late_commit"][head], "commit", "-q", "--allow-empty", "-m", "late"], check=True)
+    if head in fx.get("late_terminal", {}):
+        fx.setdefault("terminals", []).append(fx["late_terminal"][head])
+        with open(os.path.join(d, "fixture.json"), "w") as f:
+            json.dump(fx, f)
     if head in fx.get("late_proc", {}):
         spec = fx["late_proc"][head]
         os.makedirs(os.path.join(spec["proc"], str(spec["pid"])))
@@ -162,13 +198,24 @@ def git(cwd, *args):
 
 
 def write_exe(path, text):
+    """An executable `path` that shutil.which finds: the script with mode 755, and on Windows a `.cmd` beside it that runs it."""
+    if sys.platform == "win32":
+        put(path + ".py", text)
+        put(path + ".cmd", '@"%s" "%%~dp0%s.py" %%*\r\n' % (sys.executable, os.path.basename(path)))
+        return
     put(path, text)
     os.chmod(path, 0o755)
 
 
+def remove_tool(w, name):
+    for ext in ("", ".py", ".cmd"):
+        if os.path.exists(os.path.join(w["fake"], name + ext)):
+            os.remove(os.path.join(w["fake"], name + ext))
+
+
 def put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
 
 
@@ -184,12 +231,14 @@ def fake_process(proc, pid, cwd, comm):
     put(os.path.join(proc, str(pid), "comm"), comm + "\n")
 
 
-NUMBERS = {"merged": 11, "stale": 12, "rmfail": 13, "dirty": 14, "openpr": 15, "live": 16, "plain": 17, "outside": 18,
+NUMBERS = {"orcaws": 34, "hidden": 35, "wrongdir": 36, "merged": 11, "stale": 12, "rmfail": 13, "dirty": 14, "openpr": 15, "live": 16, "plain": 17, "outside": 18,
            "ignok": 19, "ignbad": 20, "inuse": 21, "after": 22, "unknownoid": 23, "fork": 24, "basebase": 25, "elsewhere": 26,
            "latedirty": 27, "lateproc": 28, "fwxdisp": 29, "deepgen": 30, "submod": 31, "latecommit": 32, "monorepo": 33}
 BRANCHED = ["merged", "stale", "rmfail", "dirty", "nomerge", "openpr", "mismatch", "live", "plain", "ignok", "ignbad", "inuse",
             "fwxdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "fork", "basebase"]
 NO_ID = ("ignok",)
+ORCA_ROOT = "orca"  # <home>/orca/workspaces/<repo dir>/<name>: where Orca puts the folders it makes
+HIDDEN = ("hidden",)  # in git's worktree list, not in Orca's (Orca hides a worktree outside its own folders)
 
 
 def selector(w, name):
@@ -214,10 +263,14 @@ def build(rm_fail=(), bare=False, late=False):
     base = os.path.join(repo, ".claude", "worktrees")
     wt = {"main": repo}
     branches = {"main": "main", "outside": "feat/outside", "elsewhere": "feat/elsewhere"}
-    for name in BRANCHED + (["latedirty", "lateproc", "latecommit"] if late else []):
-        wt[name] = os.path.join(base, name)
+    ws = os.path.join(top, ORCA_ROOT, "workspaces")
+    for name in BRANCHED + ["orcaws", "hidden"] + (["latedirty", "lateproc", "latecommit"] if late else []):
+        wt[name] = os.path.join(ws, "repo", name) if name == "orcaws" else os.path.join(base, name)
         branches[name] = "feat/" + name
         git(repo, "worktree", "add", "-q", "-b", "feat/" + name, wt[name])
+    wt["wrongdir"] = os.path.join(ws, "other", "wrongdir")  # under Orca's root, but not in the folder of this repository
+    branches["wrongdir"] = "feat/wrongdir"
+    git(repo, "worktree", "add", "-q", "-b", "feat/wrongdir", wt["wrongdir"])
     for name in ("detached", "nokey"):
         wt[name] = os.path.join(base, name)
         git(repo, "worktree", "add", "-q", "--detach", wt[name])
@@ -262,6 +315,8 @@ def build(rm_fail=(), bare=False, late=False):
     ids = {n: "toy::" + p for n, p in wt.items()}
     rows = []
     for name, path in wt.items():
+        if name in HIDDEN:
+            continue
         row = {"id": ids[name], "path": path, "isMainWorktree": name == "main", "head": "0" * 40}
         if name in NO_ID:
             del row["id"]
@@ -277,14 +332,18 @@ def build(rm_fail=(), bare=False, late=False):
         d.update(kw)
         return [d]
     merged = {"feat/" + n: pr(n) for n in ("merged", "stale", "rmfail", "dirty", "openpr", "live", "plain", "outside", "ignok",
-                                          "ignbad", "inuse", "fwxdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "elsewhere") + (("latedirty", "lateproc", "latecommit") if late else ())}
+                                          "ignbad", "inuse", "fwxdisp", "deepgen", "submod", "monorepo", "after", "unknownoid", "elsewhere", "orcaws", "hidden", "wrongdir") + (("latedirty", "lateproc", "latecommit") if late else ())}
     merged["feat/fork"] = pr("fork", isCrossRepository=True)
     merged["feat/basebase"] = pr("basebase", baseRefName="release")
     merged["main"] = [{"number": 50, "headRefName": "main", "headRefOid": oid["main"], "baseRefName": "main", "isCrossRepository": False}]
     merged["feat/mismatch"] = [{"number": 60, "headRefName": "feat/mismatch-2", "headRefOid": oid["mismatch"], "baseRefName": "main",
                                 "isCrossRepository": False}]
     merged[""] = [{"number": 99, "headRefName": "unrelated", "headRefOid": "1" * 40, "baseRefName": "main", "isCrossRepository": False}]
-    fixture = {"orca_list": rows if bare else {"worktrees": rows}, "default_branch": "main",
+    terminals = [{"handle": "term_inuse", "title": "Terminal 1", "worktreePath": wt["inuse"].replace(os.sep, "/"), "orphaned": False, "connected": True},
+                 {"handle": "term_main", "title": "Terminal 1", "worktreePath": repo.replace(os.sep, "/"), "orphaned": False, "connected": True}]
+    fixture = {"orca_list": rows if bare else {"worktrees": rows}, "default_branch": "main", "terminals": terminals, "workers": [],
+               "repos": [{"id": "r1", "path": repo, "displayName": "repo", "kind": "git"},
+                         {"id": "r2", "path": top, "displayName": "plain", "kind": "folder"}],
                "gh": {"merged": merged, "open": {"feat/openpr": [{"number": 70, "headRefName": "feat/openpr"}]}}}
     w = {"top": top, "fake": fake, "wt": wt, "ids": ids, "proc": proc, "fixture": fixture, "stale_reason": stale_reason}
     fixture["rm_fail"] = [selector(w, n) for n in rm_fail]
@@ -292,6 +351,8 @@ def build(rm_fail=(), bare=False, late=False):
         fixture["late_dirty"] = {"feat/latedirty": wt["latedirty"]}
         fixture["late_commit"] = {"feat/latecommit": wt["latecommit"]}
         fixture["late_proc"] = {"feat/lateproc": {"proc": proc, "pid": 5151, "target": wt["lateproc"]}}
+        fixture["late_terminal"] = {"feat/lateproc": {"handle": "term_late", "title": "late", "worktreePath": wt["lateproc"].replace(os.sep, "/"),
+                                                      "orphaned": False, "connected": True}}
     set_fixture(w)
     return w
 
@@ -302,14 +363,22 @@ def set_fixture(w, **kw):
         json.dump(w["fixture"], fh)
 
 
-def run(w, *args, path=None, proc=None, marker=True, script=None, extra=None):
+def run(w, *args, path=None, proc=None, marker=True, script=None, extra=None, mode=None):
+    """mode "orca" on Linux makes the script ask Orca who is in use instead of reading /proc (the test-only platform switch)."""
     env = dict(os.environ, **GIT_ENV)
     for var in WRITE_ENV:
         env.pop(var, None)  # a toy HOME writes only while these point inside its world
     env.update(extra or {})
-    env["HOME"] = w["top"]
+    env["HOME"] = env["USERPROFILE"] = w["top"]
+    if (mode or NATIVE) == "orca" and LINUX:
+        env["PRUNE_WORKTREES_PLATFORM"] = "win32"
+    else:
+        env.pop("PRUNE_WORKTREES_PLATFORM", None)
     env["FAKE_DIR"] = w["fake"]
-    env["PRUNE_WORKTREES_PROC"] = proc or w["proc"]
+    if (mode or NATIVE) == "orca":
+        env.pop("PRUNE_WORKTREES_PROC", None)  # no /proc to read: Orca answers
+    else:
+        env["PRUNE_WORKTREES_PROC"] = proc or w["proc"]
     if marker:
         env["PRUNE_WORKTREES_TEST"] = "1"  # the override of /proc is honoured only together with this marker
     else:
@@ -339,13 +408,15 @@ def lock_reason(w, name):
     return None
 
 
-REMOVED = ("merged", "stale", "rmfail", "ignok", "fwxdisp", "monorepo")
+REMOVED = ("merged", "stale", "rmfail", "ignok", "fwxdisp", "monorepo", "orcaws", "hidden")
+GIT_ONLY = ("hidden",)  # removed by git, not by orca rm
 KEPT_WHY = {"main": "main worktree", "outside": "not under", "elsewhere": "not under", "dirty": "uncommitted",
             "detached": "no branch", "nokey": "no branch", "nomerge": "no merged", "openpr": "open PR", "mismatch": "no merged",
             "live": "locked", "plain": "locked", "after": "commits after the merged PR", "unknownoid": "not known locally",
-            "fork": "no merged", "basebase": "no merged", "inuse": "in use by pid 4242 (fakerunner)", "ignbad": "ignored", "deepgen": "ignored files outside the allowlist: data/target/x, docs/build/notes.md, sub/.evidence/e.json",
+            "fork": "no merged", "basebase": "no merged", "wrongdir": "not under", "ignbad": "ignored", "deepgen": "ignored files outside the allowlist: data/target/x, docs/build/notes.md, sub/.evidence/e.json",
             "submod": "has submodules"}
-ALL_BUT_LATE = len(KEPT_WHY) + len(REMOVED)
+INUSE_WHY = {"proc": "in use by pid 4242 (fakerunner)", "orca": "in use by Orca terminal term_inuse"}
+ALL_BUT_LATE = len(KEPT_WHY) + len(REMOVED) + 1  # + inuse
 
 
 def summary(out):
@@ -353,10 +424,14 @@ def summary(out):
     return ls[-1] if ls else None
 
 
-def expect_lines(label, w, out, applied, failing=()):
+def expect_lines(label, w, out, applied, failing=(), mode=None):
     ls = out.splitlines()
+    kept_why = dict(KEPT_WHY, inuse=INUSE_WHY[mode or NATIVE])
     for name, path in w["wt"].items():
         mine = [ln for ln in ls if ln.startswith(("remove " + path + " ", "keep " + path + ":"))]
+        if not mine:
+            failures.append("%s: no line for %s%s" % (label, name, " (git lists it, orca does not)" if name in HIDDEN else ""))
+            continue
         if name in REMOVED:
             suffix = ""
             if applied:
@@ -366,8 +441,8 @@ def expect_lines(label, w, out, applied, failing=()):
             want("%s: line for %s" % (label, name), mine,
                  ["remove %s (feat/%s, PR #%d merged)%s" % (path, name, NUMBERS[name], suffix)])
         else:
-            check("%s: line for %s is a keep naming %r" % (label, name, KEPT_WHY[name]),
-                  len(mine) == 1 and mine[0].startswith("keep ") and KEPT_WHY[name] in mine[0], "got %r" % mine)
+            check("%s: line for %s is a keep naming %r" % (label, name, kept_why[name]),
+                  len(mine) == 1 and mine[0].startswith("keep ") and kept_why[name] in mine[0], "got %r" % mine)
 
 
 # -- dry run (default): everything decided, nothing touched ------------------------------------------------------
@@ -382,7 +457,8 @@ check("dry-run: the ignored-files reason names the first three offenders only",
       any(".env" in ln and "extra.log" in ln and "local.db" in ln and "notes.md" not in ln
           for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["ignbad"] + ":")),
       "line: %r" % [ln for ln in out.splitlines() if w["wt"]["ignbad"] in ln])
-want("dry-run: orca calls", [a for a in log(w, "orca.log") if a[:2] != ["worktree", "list"]], [])
+READS = (["worktree", "list"], ["repo", "list"], ["terminal", "list"], ["orchestration", "worker-list"])
+want("dry-run: orca calls other than the four lists", [a for a in log(w, "orca.log") if a[:2] not in READS], [])
 check("dry-run: orca rm never called", not rm_calls(w))
 want("dry-run: the stale lock is still there", bool(lock_reason(w, "stale")), True)
 for name in w["wt"]:
@@ -405,7 +481,7 @@ want("apply (two rm fail): exit code", rc, 1)
 want("apply: the summary line", summary(out), "looked at %d worktree(s): %d removed, 2 failed, %d kept" % (T, len(REMOVED) - 2, T - len(REMOVED)))
 expect_lines("apply", w, out, applied=True, failing=("rmfail", "stale"))
 want("apply: orca rm calls (id: from the row, path: when the row has none)", sorted(rm_calls(w)),
-     sorted([["worktree", "rm", "--worktree", selector(w, n), "--delete-branch", "--json"] for n in REMOVED]))
+     sorted([["worktree", "rm", "--worktree", selector(w, n), "--delete-branch", "--json"] for n in REMOVED if n not in GIT_ONLY]))
 want("apply: the stale lock is put back with its reason after the failed rm", lock_reason(w, "stale"), ["locked " + w["stale_reason"]])
 want("apply: the live pid's lock is untouched", len(lock_reason(w, "live") or []), 1)
 want("apply: the lock without a reason is untouched", len(lock_reason(w, "plain") or []), 1)
@@ -452,11 +528,12 @@ want("dry-run from a linked worktree: the summary line", summary(out), "looked a
 w = build(late=True)
 rc, out, err = run(w, "--apply")
 want("late change: exit code", rc, 0)
-for name, why in (("latedirty", "uncommitted"), ("lateproc", "in use by pid 5151 (latecomer)"), ("latecommit", "HEAD moved")):
+for name, why in (("latedirty", "uncommitted"), ("lateproc", {"proc": "in use by pid 5151 (latecomer)", "orca": "in use by Orca terminal term_late"}[NATIVE]),
+                  ("latecommit", "HEAD moved")):
     mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"][name] + ":")]
     check("late change: %s is kept, naming %r" % (name, why), len(mine) == 1 and why in mine[0], "got %r" % (mine,))
     check("late change: %s never reaches orca rm" % name, not any(a[3] == selector(w, name) for a in rm_calls(w)))
-want("late change: the other removals still happen", len(rm_calls(w)), len(REMOVED))
+want("late change: the other removals still happen", len(rm_calls(w)), len(REMOVED) - len(GIT_ONLY))
 
 # -- the list as a bare array, the other shape orca has answered --------------------------------------------------
 w = build(bare=True)
@@ -475,18 +552,19 @@ check("gh failing: the merged candidates are kept with the reason", "keep %s: " 
 # Seen failing first (the script skipped every unreadable entry, so an empty /proc said "not in use"):
 #   FAIL empty process dir: line for merged is a keep naming 'cannot scan processes' -- got ['remove <path> (feat/merged, PR #11 merged)']
 #   FAIL override without the test marker is ignored: the output names 'cannot scan processes' -- ... 'cannot scan processes in <dir>: ...'
-w = build()
-empty = os.path.join(w["top"], "empty-proc")
-os.makedirs(empty)
-rc, out, err = run(w, proc=empty)
-mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["merged"] + ":")]
-check("empty process dir: line for merged is a keep naming 'cannot scan processes'", len(mine) == 1 and "cannot scan processes" in mine[0], "got %r" % (out,))
-check("empty process dir: nothing is removed", not any(ln.startswith("remove ") for ln in out.splitlines()), out)
-os.makedirs(os.path.join(empty, "4244"))  # an entry whose cwd cannot be read is not a read either
-rc, out, err = run(w, proc=empty)
-check("only unreadable entries: still a keep naming 'cannot scan processes'", "cannot scan processes" in out and "remove " not in out, out)
-rc, out, err = run(w, proc=os.path.join(w["top"], "no-such-dir"), marker=False)
-check("override without the test marker is ignored: the real /proc is read", "cannot scan processes" not in out, out)
+if LINUX:  # the /proc cases: no other system has a /proc to fake
+    w = build()
+    empty = os.path.join(w["top"], "empty-proc")
+    os.makedirs(empty)
+    rc, out, err = run(w, proc=empty)
+    mine = [ln for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["merged"] + ":")]
+    check("empty process dir: line for merged is a keep naming 'cannot scan processes'", len(mine) == 1 and "cannot scan processes" in mine[0], "got %r" % (out,))
+    check("empty process dir: nothing is removed", not any(ln.startswith("remove ") for ln in out.splitlines()), out)
+    os.makedirs(os.path.join(empty, "4244"))  # an entry whose cwd cannot be read is not a read either
+    rc, out, err = run(w, proc=empty)
+    check("only unreadable entries: still a keep naming 'cannot scan processes'", "cannot scan processes" in out and "remove " not in out, out)
+    rc, out, err = run(w, proc=os.path.join(w["top"], "no-such-dir"), marker=False)
+    check("override without the test marker is ignored: the real /proc is read", "cannot scan processes" not in out, out)
 
 # -- gh's headRefOid goes into git argv only when it is a commit id ------------------------------------------------
 # Seen failing first (the value reached `git cat-file -e` and the run said the head was "not known locally"):
@@ -514,6 +592,65 @@ mine = [ln for ln in out.splitlines() if ln.startswith(("keep " + w["wt"]["merge
 check("branch differs: line for merged is a keep naming \"branch differs from Orca's\"", len(mine) == 1 and mine[0].startswith("keep ") and "branch differs from Orca's" in mine[0], "got %r" % mine)
 check("branch differs: merged never reaches orca rm", not any(a[3] == selector(w, "merged") for a in rm_calls(w)))
 
+# -- a worktree only git lists (Orca hides it): git removes it, never forced, and `git branch -d` its branch ------------
+w = build()
+rc, out, err = run(w)
+check("dry-run: the hidden worktree is still there", os.path.isdir(w["wt"]["hidden"]))
+check("dry-run: its branch is still there", bool(git(w["wt"]["main"], "branch", "--list", "feat/hidden")))
+rc, out, err = run(w, "--apply")
+check("apply: the hidden worktree is gone from disk", not os.path.exists(w["wt"]["hidden"]))
+check("apply: git no longer lists it", w["wt"]["hidden"] not in git(w["wt"]["main"], "worktree", "list", "--porcelain").replace("/", os.sep))
+want("apply: its branch went with git branch -d", git(w["wt"]["main"], "branch", "--list", "feat/hidden"), "")
+check("apply: orca rm is not asked for the hidden worktree", not any(a[3] == "path:" + w["wt"]["hidden"] or w["wt"]["hidden"] in a[3] for a in rm_calls(w)))
+check("apply: the worktree under Orca's own root went through orca rm", any(a[3] == selector(w, "orcaws") for a in rm_calls(w)))
+check("apply: a worktree under neither root is untouched", os.path.isdir(w["wt"]["wrongdir"]) and os.path.isdir(w["wt"]["outside"]))
+
+# -- off Linux Orca says what is in use: a terminal that is not orphaned, a worker that is live; a failed question keeps all ----
+# `mode="orca"` is native on Windows and macOS; on Linux it is the script's test-only platform switch.
+if LINUX:
+    w = build()
+    rc, out, err = run(w, mode="orca")
+    want("orca mode: exit code", rc, 0)
+    want("orca mode: the summary line", summary(out), "looked at %d worktree(s): %d to remove, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
+    expect_lines("orca mode", w, out, applied=False, mode="orca")
+
+
+def verdict_of(w, out, name):
+    return [ln for ln in out.splitlines() if ln.startswith(("keep " + w["wt"][name] + ":", "remove " + w["wt"][name] + " "))]
+
+
+w = build()
+term = {"handle": "term_m", "title": "Terminal 1", "worktreePath": w["wt"]["merged"].replace(os.sep, "/"), "connected": True}
+set_fixture(w, terminals=w["fixture"]["terminals"] + [dict(term, orphaned=True)])
+rc, out, err = run(w, mode="orca")
+check("orca mode: an orphaned terminal does not keep a worktree", len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("remove "),
+      "got %r" % verdict_of(w, out, "merged"))
+set_fixture(w, terminals=w["fixture"]["terminals"][:-1] + [dict(term, orphaned=False)])
+rc, out, err = run(w, mode="orca")
+check("orca mode: a terminal that is not orphaned keeps the worktree, naming it",
+      len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("keep ") and "in use by Orca terminal term_m" in verdict_of(w, out, "merged")[0],
+      "got %r" % verdict_of(w, out, "merged"))
+set_fixture(w, terminals=w["fixture"]["terminals"][:-1], workers=[{"dispatchId": "ctx_gone", "workspace": w["ids"]["merged"], "liveness": "exited", "state": "succeeded"},
+                                                              {"dispatchId": "ctx_none", "state": "succeeded", "liveness": "live"}])
+rc, out, err = run(w, mode="orca")
+check("orca mode: an exited worker, and one with no workspace, do not keep a worktree",
+      len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("remove "), "got %r" % verdict_of(w, out, "merged"))
+set_fixture(w, workers=[{"dispatchId": "ctx_live", "workspace": w["ids"]["merged"], "liveness": "live", "state": "ready"}])
+rc, out, err = run(w, mode="orca")
+check("orca mode: a live worker keeps the worktree, naming it",
+      len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("keep ") and "in use by Orca worker ctx_live" in verdict_of(w, out, "merged")[0],
+      "got %r" % verdict_of(w, out, "merged"))
+for label, bad in (("terminal list fails", {"terminal_fail": True}), ("worker list fails", {"worker_fail": True})):
+    w = build()
+    set_fixture(w, **bad)
+    rc, out, err = run(w, "--apply", mode="orca")
+    want("orca mode, %s: exit code" % label, rc, 0)
+    check("orca mode, %s: not one worktree is removed or sent to orca rm" % label, not rm_calls(w) and not any(ln.startswith("remove ") for ln in out.splitlines()), out[-400:])
+    check("orca mode, %s: every worktree is a keep naming the failed question" % label,
+          all(len(verdict_of(w, out, n)) == 1 and verdict_of(w, out, n)[0].startswith("keep ") for n in REMOVED)
+          and any("cannot ask Orca" in ln for ln in verdict_of(w, out, "merged")), "got %r" % verdict_of(w, out, "merged"))
+    check("orca mode, %s: nothing left disk" % label, all(os.path.isdir(p) for p in w["wt"].values()))
+
 # -- looking at nothing ------------------------------------------------------------------------------------------
 w = build()
 set_fixture(w, orca_list={"worktrees": [None, 3]})
@@ -527,9 +664,10 @@ check("empty list: says it looked at 0", "looked at 0 worktree(s)" in out, out)
 
 # -- a tool that is missing or broken: NOT RUN, NOT ARMED, 77 -----------------------------------------------------
 for label, setup in (
-    ("orca missing", lambda w: os.remove(os.path.join(w["fake"], "orca"))),
-    ("gh missing", lambda w: os.remove(os.path.join(w["fake"], "gh"))),
+    ("orca missing", lambda w: remove_tool(w, "orca")),
+    ("gh missing", lambda w: remove_tool(w, "gh")),
     ("orca list fails", lambda w: set_fixture(w, list_fail=True)),
+    ("orca repo list fails", lambda w: set_fixture(w, repo_fail=True)),
     ("orca list is not json", lambda w: set_fixture(w, list_garbage=True)),
 ):
     w = build()
@@ -542,27 +680,33 @@ for label, setup in (
 # -- a lock reason naming a pid out of pid_t's range: the worktree stays locked, and the run does not crash ----------
 # CodeRabbit on PR 291: os.kill raised OverflowError, which pid_alive did not catch. Seen red before the fix:
 #   FAIL pid_alive(10**20) treats an out-of-range pid as alive -- raised OverflowError: Python int too large to convert to C int
+# The liveness question is forge.sysutil.pid_alive's now, which says an out-of-range pid is not alive: the script must still keep such
+# a lock (it names no process it could know is dead), so it never unlocks and removes on that answer.
 import importlib.util  # noqa: E402
 _spec = importlib.util.spec_from_file_location("prune_worktrees", RUN_SCRIPT)
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 try:
-    check("pid_alive(10**20) treats an out-of-range pid as alive", _mod.pid_alive(10 ** 20) is True)
+    check("a lock naming pid 10**20 is not stale", _mod.stale_lock("agent (pid %d start 1)" % 10 ** 20) is False)
+    check("a lock naming this live process is not stale", _mod.stale_lock("agent (pid %d start 1)" % os.getpid()) is False)
+    check("a lock naming a dead process is stale", _mod.stale_lock("agent (pid %d start 1)" % dead_pid()) is True)
+    check("a lock with no pid is not stale", _mod.stale_lock("by hand") is False)
 except Exception as e:  # noqa: BLE001
-    check("pid_alive(10**20) treats an out-of-range pid as alive", False, "raised %s: %s" % (type(e).__name__, e))
+    check("stale_lock answers", False, "raised %s: %s" % (type(e).__name__, e))
 
-# -- the script's own cwd is always readable, so it is not a read of the process list ------------------------------------
-# Seen failing first (in_use counted its own pid as a read, so on a real /proc "read nothing" could never fire):
-#   FAIL a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes' -- got None
-_top = sandbox.mkdtemp("prune-wt-own-")
-_proc = os.path.join(_top, "proc")
-os.makedirs(os.path.join(_proc, str(os.getpid())))
-os.symlink(_top, os.path.join(_proc, str(os.getpid()), "cwd"))
-os.makedirs(os.path.join(_proc, "4244"))  # unreadable
-os.environ["PRUNE_WORKTREES_PROC"], os.environ["PRUNE_WORKTREES_TEST"] = _proc, "1"
-_got = _mod.in_use(os.path.join(_top, "elsewhere"))
-check("a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes'",
-      isinstance(_got, str) and "cannot scan processes" in _got, "got %r" % (_got,))
+if LINUX:
+    # -- the script's own cwd is always readable, so it is not a read of the process list ------------------------------------
+    # Seen failing first (in_use counted its own pid as a read, so on a real /proc "read nothing" could never fire):
+    #   FAIL a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes' -- got None
+    _top = sandbox.mkdtemp("prune-wt-own-")
+    _proc = os.path.join(_top, "proc")
+    os.makedirs(os.path.join(_proc, str(os.getpid())))
+    os.symlink(_top, os.path.join(_proc, str(os.getpid()), "cwd"))
+    os.makedirs(os.path.join(_proc, "4244"))  # unreadable
+    os.environ["PRUNE_WORKTREES_PROC"], os.environ["PRUNE_WORKTREES_TEST"] = _proc, "1"
+    _got = _mod.in_use(os.path.join(_top, "elsewhere"))
+    check("a /proc with only the script's own pid readable: in_use keeps the worktree naming 'cannot scan processes'",
+          isinstance(_got, str) and "cannot scan processes" in _got, "got %r" % (_got,))
 
 if failures:
     for f in failures:
