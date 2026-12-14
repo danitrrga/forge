@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fake `orca` for tests/test_wave_run.py: it records every call with the Orca variables it carried, answers the calls `fwx wave run`
+"""A fake `orca` for tests/wave_run_world.py (the toy world of the test_wave_run_* files): it records every call with the Orca variables it carried, answers the calls `fwx wave run`
 makes in the JSON envelope Orca prints (`{"ok": true, "result": {...}}`), refuses what Orca was seen to refuse (the creation flags beside
 `--worktree`, `worker-release` of a dispatch that is not settled: `dispatch_inactive`), and plays the worker at `worker-start`.
 

@@ -132,7 +132,7 @@ jobs:
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
 
   # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
-  # push to the default branch, `full_other_os` below). Each names its own red line in its docstring. A suite added to this list is
+  # nightly, full-suites.yml). Each names its own red line in its docstring. A suite added to this list is
   # one that runs on both systems.
   #   tests/test_gitattributes.py: every text file checks out LF with core.autocrlf=true, a .cmd file CRLF; no tracked link.
   #   tests/test_sandbox_env.py: a toy world's home is the toy home for expanduser and Path.home().
@@ -178,7 +178,7 @@ jobs:
           exit $rc
       # fwx's portability suites (part 6 of phase 10): its sysutil, LF state files, the fwx.cmd entry and the check shell, process
       # groups and jobs, the harness-neutral CLI, the worker settings copy. A case one system cannot run prints
-      # NOT RUN, NOT ARMED and the file goes on; the whole fwx group runs on these systems in `full_other_os`.
+      # NOT RUN, NOT ARMED and the file goes on; the whole fwx group runs on these systems nightly in full-suites.yml.
       - name: fwx
         if: ${{ !cancelled() }}
         shell: bash
@@ -269,54 +269,6 @@ jobs:
             set -- --named-in "$RUNNER_TEMP/pr-body.txt"
           fi
           python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD "$@"
-
-  # A push to the default branch runs the whole engine suite and the fwx group on Windows and macOS too (the ubuntu ones are the
-  # `suite` and `fwx` jobs above); so does a manual run of this workflow, which is how each list below is built. A test file that
-  # cannot run on one of them is named in that system's `expect` value, the output of such a run, never a hand list: an unlisted
-  # one exits 77, red, and a listed one that fails exits 1.
-  full_other_os:
-    name: Full suites (${{ matrix.os }})
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-        # Each system's --expect-not-run value: the files a run of the whole suite there showed cannot run (exit 77), each for a
-        # Linux-only feature or a tool the system lacks. Empty: every file runs. From dispatched runs 47594464028 and 47595896089:
-        # consent, memory, profiles and switching (launch, messages, run, shim, doctor_profiles), the termios screens
-        # (selector, configure), shell completion (discover), toolchain and update (skillpins, toy_home_env), the prune timer;
-        # tools/features the system lacks: unshare (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows,
-        # test_framework_ignore_block.py exits 77). fwx_expect: test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running
-        # `fwx wave run` (Windows has no POSIX signals).
-        include:
-          - os: windows-latest
-            fwx_expect: "tests/test_wave_run_signals.py"
-            expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_messages.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
-          - os: macos-latest
-            fwx_expect: ""
-            expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: engine suite
-        shell: bash
-        env:
-          EXPECT_NOT_RUN: ${{ matrix.expect }}
-        run: python bin/forge test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
-      # fwx's --expect-not-run value per system (fwx_expect above), the output of a run of the whole fwx group there, as for the engine.
-      - name: fwx suite
-        if: ${{ !cancelled() }}
-        shell: bash
-        env:
-          FWX_EXPECT_NOT_RUN: ${{ matrix.fwx_expect }}
-        run: python bin/forge test fwx ${FWX_EXPECT_NOT_RUN:+--expect-not-run "$FWX_EXPECT_NOT_RUN"}
 
   # Verifies the documented Python floor (3.11; forge/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
   # the fresh-install suite, and importing every module under plugins/fwx/lib/fwx/.

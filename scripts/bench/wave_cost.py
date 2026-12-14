@@ -6,7 +6,7 @@
 Old arm: workflows/execute.js of REV (the part's base, before the part deletes it) under tests/workflow_stub.mjs, with the answers of
 `green()` in REV's tests/test_execute_workflow.py: two tasks in parallel, a third, a clean review, `--final`. It is counted by the
 launches the script made; any count but 13 (3 executors, 1 reviewer, 9 runners) is exit 1, since a different count is a different run.
-New arm: `fwx wave run` of REV on the toy repo of tests/test_wave_run.py (the same three tasks, no GitHub origin, so a local gate),
+New arm: `fwx wave run` of REV on the toy repo of tests/wave_run_world.py (the same three tasks, no GitHub origin, so a local gate),
 against the fake `orca` of tests/fake_orca.py, which plays each worker; both come from the checkout this script is in, REV only
 supplies the fwx under test. It is counted by the workers it started, and the write price of each is read from the settings copy
 the run put in its worktree: 5 minutes where that copy carries D31's FORCE_PROMPT_CACHING_5M=1, 1 hour otherwise or with `--write-ttl 1h`.
@@ -116,7 +116,7 @@ def new_arm(root):
     """({role: workers}, {role: [write ttl of each worker]}) of `fwx wave run` at `root` against the fake orca."""
     sys.path.insert(0, TESTS)
     import helpers
-    import test_wave_run as t
+    import wave_run_world as t
     w = t.World(tasks=t.THREE, cap=3)
     try:
         r = w.run(root=os.path.join(root, "plugins", "fwx"))

@@ -1,0 +1,61 @@
+name: Full suites
+
+# The whole engine suite and the whole fwx group on Windows and macOS (the ubuntu ones are the `suite` and `fwx` jobs of checks.yml,
+# on every pull request). They are not part of ci.yml's `All checks`: a push to the default branch used to wait 26 minutes for them
+# (Windows 26, macOS 13), and fwx's base check judges that push run, so every run started after a merge waited on them or fell back
+# around them, and a macOS-only failure turned the base red. Windows bills 2x and macOS 10x on a private repository, so they run once a
+# night and on demand; a platform break shows up the next morning. A test file that cannot run on one system is named in that
+# system's `expect` value, the output of a manual run of this workflow, never a hand list: an unlisted one exits 77, red, and a listed
+# one that fails exits 1.
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # 03:17 UTC, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    name: Full suites (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        # Each system's --expect-not-run value: the files a run of the whole suite there showed cannot run (exit 77), each for a
+        # Linux-only feature or a tool the system lacks. Empty: every file runs. From dispatched runs 47594464028 and 47595896089:
+        # consent, memory, profiles and switching (launch, messages, run, shim, doctor_profiles), the termios screens
+        # (selector, configure), shell completion (discover), toolchain and update (skillpins, toy_home_env), the prune timer;
+        # tools/features the system lacks: unshare (sync_fixture), fish (macOS), POSIX SIGTERM/symlink/filename cases (Windows,
+        # test_framework_ignore_block.py exits 77). fwx_expect: test_wave_run_signals sends SIGHUP, SIGTERM and SIGINT to a running
+        # `fwx wave run` (Windows has no POSIX signals).
+        include:
+          - os: windows-latest
+            fwx_expect: "tests/test_wave_run_signals.py"
+            expect: "hooks/test_consent_guard.py,scripts/sync/test_memory_doctor.py,tests/test_configure.py,tests/test_consent_adapter.py,tests/test_consent_doctor.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_framework_ignore_block.py,tests/test_launch.py,tests/test_messages.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_selector.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_switch.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py,tests/test_update.py"
+          - os: macos-latest
+            fwx_expect: ""
+            expect: "hooks/test_consent_guard.py,tests/test_consent_adapter.py,tests/test_discover.py,tests/test_doctor_profiles.py,tests/test_launch.py,tests/test_prune_worktrees.py,tests/test_run.py,tests/test_shim.py,tests/test_skillpins.py,tests/test_sync_fixture.py,tests/test_toolchain.py,tests/test_toy_home_env.py"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: engine suite
+        shell: bash
+        env:
+          EXPECT_NOT_RUN: ${{ matrix.expect }}
+        run: python bin/forge test --jobs 4 ${EXPECT_NOT_RUN:+--expect-not-run "$EXPECT_NOT_RUN"}
+      # fwx's --expect-not-run value per system (fwx_expect above), the output of a run of the whole fwx group there, as for the engine.
+      - name: fwx suite
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          FWX_EXPECT_NOT_RUN: ${{ matrix.fwx_expect }}
+        run: python bin/forge test fwx ${FWX_EXPECT_NOT_RUN:+--expect-not-run "$FWX_EXPECT_NOT_RUN"}
