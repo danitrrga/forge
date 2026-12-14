@@ -933,7 +933,7 @@ def case_run_seats(R, S):
     critical one. Seen red on the code before it:
       FAIL: run, low part (README.md): the workers started -> got ['T1', 'r1'], want ['T1']
       FAIL: run, critical part (hooks/a.py): the three seats -> got ['T1', 'r1'], want ['T1', 'r1', 'r1-council', 'r1-sec']"""
-    import test_wave_run as wr
+    import wave_run_world as wr
     for label, f, want in (("low part (README.md)", "README.md", ["T1"]),
                            ("critical part (hooks/a.py)", "hooks/a.py", ["T1", "r1", "r1-council", "r1-sec"])):
         w = wr.world(tasks=[wp.task("T1", 1, [f])], behave={"files": {"T1": {f: "x\n"}}})
@@ -998,7 +998,7 @@ def case_verifier_low(R, S):
 def case_owner_record(R, S):
     """A part that ends done with a high finding that is blocker plus consider says at the end of the part that its record cannot pass without the owner
     (council fix O7). Seen red on 53df866: FAIL: the run's line says the record cannot pass -> got 'run ... done: the gate and the review passed on ...'"""
-    import test_wave_run as wr
+    import wave_run_world as wr
     f = finding("F1", file=".fwx/x.txt", severity="high", line=1)
     w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "ok", "findings": [f]}}})
     try:

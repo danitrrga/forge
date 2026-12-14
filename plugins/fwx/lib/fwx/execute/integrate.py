@@ -11,7 +11,7 @@ given. It refuses (exit 2, nothing merged) a checkout with uncommitted changes, 
 it aborts that merge and stops (the earlier ones stay). Then it runs the project's `worktree_setup` again in the checkout (a no-op unless a merge changed a dependency file; a failure
 stops here with `setup` in the result and exit 1) and then `project.checks_quick`, removes the
 worktrees of the branches it merged (only unlocked, clean ones: a stale lock is `cleanup`'s), and, with `final` and everything
-green, runs the gate (`core.verify` with `ci=True`: GitHub CI when it can answer, else the project's checks here) and reports the trusted edits (with a `worktree_setup`, also the files it installs from: core.trusted) and the protected paths of
+green, runs the gate (`core.verify` with `ci=True`: GitHub CI; the project's checks here only when the project has no CI; a conflicting pull request gets the default branch merged in, any other CI failure to answer is exit 2, `owner`) and reports the trusted edits (with a `worktree_setup`, also the files it installs from: core.trusted) and the protected paths of
 `<base>..HEAD`, `base` being the sha in the run id. It reports; it spends no round. With `final` and no branch nothing is merged: it is the gate on the head as it
 is (the re-entry of `prepare --from gate`).
 
@@ -35,7 +35,7 @@ import os
 import re
 
 from fwx import config, plan, plan_form, plan_step, state
-from fwx.core import evidence, globs, rounds, trusted, verify
+from fwx.core import ci_gate, evidence, globs, rounds, trusted, verify
 from fwx.execute import brief, cleanup, worktree_setup
 from fwx.execute.base import WaveError, git, linked, out, require_top
 
@@ -310,6 +310,56 @@ def integrate(cwd, part_dir, run, branches, findings=(), final=False, say=lambda
     return code, result
 
 
+def _default_branch(top, cfg):
+    """The default branch's name: `project.default_branch`, else the one of `verify.default_names` that has an `origin/` ref here, else None."""
+    named = cfg["project"].get("default_branch")
+    if isinstance(named, str) and named:
+        return named
+    there = [n for n in sorted(verify.default_names(top, cfg)) if git(top, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/%s^{commit}" % n).returncode == 0]
+    return there[0] if len(there) == 1 else None
+
+
+def _update_from_default(top, cfg, run, result, say):
+    """Merge `origin/<default branch>` into the phase branch, `--no-ff` with the run's `Fwx-Run:` trailer (DTC-324: a pull request that conflicts
+    gets no CI, and the answer is this merge, not the checks here). None when it merged clean (the quick checks and the setup ran again on the new head;
+    `result["ok"]` says whether they passed), else `(1, result)` with `result["verify"]` rc 2 when it could not be done (no default branch,
+    no `origin/<it>`, a failed merge that is no conflict), or, for a real conflict, the merge aborted and `result["conflict"]` = {branch:
+    `origin/<default>`, files}: `next_step` calls for a resolver, whose branch is merged next as for any conflict. A fetch that fails is said
+    and the `origin/<default>` the checkout already has is merged: a stale one leaves the pull request conflicting, which stops the next round."""
+    def stop(why):
+        say(why)
+        result["ok"], result["verify"] = False, {"ran": True, "rc": 2, "line": why}
+        return 1, result
+
+    name = _default_branch(top, cfg)
+    if not name:
+        return stop("the pull request conflicts with its base, and the default branch is not known: set project.default_branch")
+    ref = "refs/remotes/origin/" + name
+    fetched = ci_gate._git(top, "fetch", "origin", name, timeout=ci_gate.PUSH_TIMEOUT_S)  # never asks for a password, no stdin, bounded: a timeout is a failed fetch
+    if fetched.returncode:
+        say("could not fetch origin %s (%s): merging the origin/%s this checkout has" % (name, (fetched.stderr.strip().splitlines() or ["exit %d" % fetched.returncode])[0][:120], name))
+    if git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}").returncode:
+        return stop("the pull request conflicts with its base, and there is no origin/%s here to merge" % name)
+    if git(top, "merge-base", "--is-ancestor", ref, "HEAD").returncode == 0:
+        return stop("the pull request conflicts with its base, but origin/%s is already in the phase branch: the owner decides" % name)
+    r = git(top, "merge", "--no-ff", "--no-edit", "-m", "Merge branch '%s' into %s" % (name, _branch(top)), "-m", "Fwx-Run: %s" % run, ref)
+    if r.returncode:
+        files = _unmerged(top)
+        git(top, "merge", "--abort")
+        if not files:
+            return stop("git merge origin/%s failed, not for a conflict: %s" % (name, r.stderr.strip() or r.stdout.strip()))
+        say("origin/%s conflicts with the phase branch in %s" % (name, ", ".join(files)))
+        result["ok"], result["conflict"], result["remaining"] = False, {"branch": "origin/" + name, "files": files}, []
+        return 1, result
+    say("merged origin/%s into the phase branch" % name)
+    result["head"] = verify.head(top)
+    if _setup_again(top, cfg["project"]["worktree_setup"], result, say):
+        return 1, result
+    result["quick"] = _quick(top, cfg, say)
+    result["ok"] = result["quick"]["rc"] == 0
+    return None
+
+
 def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda line: None):
     """(exit code, result). The result is C.2's: {ok, head, merged, conflict, remaining (the branches after the one that conflicted,
     not merged yet: the caller merges them after the resolver), locked, findings_check, quick, verify, trusted,
@@ -382,8 +432,24 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     result["quick"] = _quick(top, cfg, say)
     result["ok"] = result["quick"]["rc"] == 0
     if final and result["ok"]:
-        code, ev = verify.verify(top, part_dir, say, ci=True)
-        line = verify.evidence_line(ev["sha"], ev["commands"]) if ev else ""
+        told = []
+
+        def tell(line):
+            told.append(line)
+            say(line)
+        code, ev = verify.verify(top, part_dir, tell, ci=True)
+        if code == verify.CONFLICT:  # the pull request conflicts with the default branch, so CI does not run on it: merge that branch in, then CI again
+            result["verify"] = {"ran": False, "rc": None, "line": ""}  # the conflict is no gate result: what the step leaves is what is reported
+            step = _update_from_default(top, cfg, run, result, say)
+            if step:
+                return step
+            if not result["ok"]:  # the quick checks failed on the merged head: that failure is the result, and `next_step` sends a fixer
+                return 1, result
+            code, ev = verify.verify(top, part_dir, tell, ci=True)
+            if code == verify.CONFLICT:
+                code = 2
+                tell("the pull request still conflicts with its base after the merge of the default branch")
+        line = verify.evidence_line(ev["sha"], ev["commands"]) if ev else (told[-1] if code == 2 and told else "")
         urls = [u for u in (ev or {}).get("urls") or [] if isinstance(u, str) and u]
         result["verify"] = {"ran": True, "rc": code, "line": line + (" (%s)" % ", ".join(urls) if urls else "")}
         result["ok"] = code == 0

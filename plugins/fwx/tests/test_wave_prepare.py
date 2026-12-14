@@ -889,6 +889,93 @@ def case_base_ci(R, S):
     S.eq("ci not used, the query names the configured branch (main), the stub wants master: the checks run here", (r.returncode, n), (0, 1))
 
 
+def case_base_ci_stops(R, S):
+    """DTC-324: a project that has CI (a GitHub origin and `.github/workflows/ci.yml` at the base sha) never runs the recipe here as a fallback for
+    the base check. The recipe is a sentinel (`counting`): a run of it is a line in `runs`. A run of the base that is queued or in progress is
+    waited for (`FWX_CI_POLL_S`, bounded by `project.check_timeout_s`) and then judged; a run that completed red, no run, a gh that is missing or
+    that does not answer, a run still going at the limit: `RedBase` (exit 1, needs-owner, the reason on stderr, no row, no round). Without
+    ci.yml at the sha the recipe runs as before (the negative control).
+    Seen failing on the code before this change (the fallback ran the recipe at every one of these):
+      FAIL: ci red: needs-owner, exit 1, the recipe is not run: got (0, 1), want (1, 0)
+      FAIL: ci in progress, then success: the base passes on CI and the recipe is not run: got (0, 1), want (0, 0)
+      FAIL: ci no run: needs-owner, exit 1, the recipe is not run: got (0, 1), want (1, 0)
+      FAIL: ci gh not installed: needs-owner, exit 1, the recipe is not run: got (0, 1), want (1, 0)
+      FAIL: ci still in progress at the limit: needs-owner, exit 1, the recipe is not run: got (0, 1), want (1, 0)"""
+    url = "https://github.com/example/toy.git"
+    runs = os.path.join(helpers.mkdtemp("fwx-runs-"), "runs")
+    CI = ".github/workflows/ci.yml"
+    RUN = "https://github.com/example/toy/actions/runs/55"
+
+    def scene(ci=True, timeout=None):
+        project = {"checks": [counting(runs)], "default_branch": "master"}
+        if timeout:
+            project["check_timeout_s"] = timeout
+        sc = Scene(recipe=[counting(runs)], config={"project": project})
+        helpers.git(sc.repo, "remote", "add", "origin", url)
+        if ci:
+            helpers.write(sc.cwd, CI, "name: CI\n")
+            helpers.git(sc.cwd, "add", "-A")
+            helpers.git(sc.cwd, "commit", "-q", "-m", "the CI workflow")
+        return sc
+
+    def stub(rows, jobs="", other=(), commit=False):
+        """The fake gh: the push query answers `rows` in turn (one list of (status, conclusion) per call, the last one for every later call), the
+        jobs query answers `jobs`, the query of the sha in any event (the push query found nothing) answers `other`, anything else is an error."""
+        count = os.path.join(helpers.mkdtemp("fwx-count-"), "n").replace("\\", "/")
+        text = ""
+        for i, row in enumerate(rows, 1):
+            text += 'if [ "$n" -ge %d ]; then out=\'%s\'; fi\n' % (i, "".join("%s\\t%s\\t%s\\t55\\t%s\\n" % (CI, st, co, RUN) for st, co in row))
+        return ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n"api repos/example/toy/actions/runs?head_sha="*) printf \'%s\'; exit 0;;\n'
+                '*) echo "unexpected query: $*" >&2; exit 1;; esac\n'
+                '%sn=0; if [ -f %s ]; then read n < %s; fi; n=$((n+1)); echo $n > %s\nout=\'\'\n%sprintf "$out"\n' % (jobs, "".join("%s\\t%s\\t%s\\t56\\t%s\\n" % (CI, st, co, RUN) for st, co in other),
+                "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m moved\n" if commit else "", count, count, count, text))  # builtins only: the PATH has no cat
+
+    def go(sc, gh, **env):
+        before = ran(runs)
+        tools = tool_dir(gh)
+        r = sc.prepare(R, env=dict({"PATH": tools, "FWX_CI_POLL_S": "0.05"}, **env))
+        return r, ran(runs) - before
+
+    sc = scene()
+    jobs = '{"jobs":[{"name":"suite","conclusion":"failure"},{"name":"lint","conclusion":"success"}]}'
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))
+    S.eq("ci red: needs-owner, exit 1, the recipe is not run", (r.returncode, n), (1, 0))
+    S.ok("ci red: the reason names the run's URL and the failed job", RUN in r.stderr and "suite" in r.stderr and "needs-owner" in r.stdout, "stdout %r stderr %r" % (r.stdout, r.stderr))
+    S.eq("ci red: no evidence row", [x for x in evidence_rows(sc) if x.get("kind") == "evidence"], []) if sc.audit_exists() else None
+    sc = scene()
+    r, n = go(sc, stub([[("in_progress", "")], [("queued", "")], [("completed", "success")]]))
+    S.eq("ci in progress, then success: the base passes on CI and the recipe is not run", (r.returncode, n), (0, 0))
+    S.ok("ci in progress, then success: says CI passed", "base checks: CI passed" in r.stderr, r.stderr)
+    sc = scene()
+    r, n = go(sc, stub([[]]))
+    S.eq("ci no run: needs-owner, exit 1, the recipe is not run", (r.returncode, n), (1, 0))
+    S.ok("ci no run: the reason says the base is a phase-branch commit with no CI run, and the remedy", "phase-branch commit" in r.stderr and "--from gate" in r.stderr, r.stderr)
+    # A base on a side branch (a phase-branch merge) never gets a push run on the default branch: the green run of its pull request counts.
+    # Seen failing on d9b05e14: FAIL: ci base with only a green pull request run: the base passes on CI, the recipe is not run: got (1, 0), want (0, 0)
+    # HEAD moving while the base waits on CI (the wait can be long): the base answer proves a commit that is no longer the head, so nothing is recorded.
+    # Seen failing on d9b05e14: FAIL: ci base answer while HEAD moves: refused, 'HEAD moved': got (0, False), want (2, True)
+    sc = scene()
+    r, n = go(sc, stub([[("completed", "success")]], commit=True))
+    S.eq("ci base answer while HEAD moves: refused, 'HEAD moved'", (r.returncode, "HEAD moved" in r.stderr), (2, True))
+    sc = scene()
+    r, n = go(sc, stub([[]], other=[("completed", "success")]))
+    S.eq("ci base with only a green pull request run: the base passes on CI, the recipe is not run", (r.returncode, n), (0, 0))
+    sc = scene()
+    r, n = go(sc, stub([[]], other=[("completed", "failure")]))
+    S.eq("ci base with only a red pull request run: needs-owner, the recipe is not run", (r.returncode, n), (1, 0))
+    sc = scene()
+    r, n = go(sc, None)
+    S.eq("ci gh not installed: needs-owner, exit 1, the recipe is not run", (r.returncode, n), (1, 0))
+    S.ok("ci gh not installed: the reason says to install or log in to gh", "gh" in r.stderr and "install" in r.stderr, r.stderr)
+    sc = scene(timeout=1)
+    r, n = go(sc, stub([[("in_progress", "")]]))
+    S.eq("ci still in progress at the limit: needs-owner, exit 1, the recipe is not run", (r.returncode, n), (1, 0))
+    S.ok("ci still in progress at the limit: the reason names project.check_timeout_s", "check_timeout_s" in r.stderr, r.stderr)
+    sc = scene(ci=False)  # the negative control: no ci.yml at the base sha, so the project has no CI to wait for
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))
+    S.eq("no ci.yml at the sha: a red push run does not stop it, the recipe runs here", (r.returncode, n), (0, 1))
+
+
 def case_nested(R, S):
     """A workspace whose code lives in nested repos (DTC-64): a part is prepared in a worktree of the repo it works in, and in no other.
     Seen red on the code before the check existed (the toy has `a` and `b` declared, the part names `a`):
@@ -994,7 +1081,7 @@ def case_run_id_claimed(R, S):
 
 CASES = [case_base, case_models, case_clash, case_red_base, case_ignored, case_default_branch, case_plan, case_base_ref,
          case_unattended, case_cap, case_security, case_small_plan, case_done, case_worktree_checks, case_subphase, case_fix_options, case_from_gate, case_check_base,
-         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_nested, case_run_id_claimed, case_orca_missing]
+         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_base_ci_stops, case_nested, case_run_id_claimed, case_orca_missing]
 
 
 

@@ -11,8 +11,9 @@ repository run nothing and write nothing (exit 2). Every check runs, even after 
 read again at the end: a HEAD that moved proves neither commit, so the row says `clean: false` and the run exits 2.
 
 With `ci=True` (the final merge of `wave merge`, not `fwx verify` by hand and not a revert) the gate is first GitHub CI on the pushed
-branch (`core.ci_gate`): its answer is the evidence, `source: ci`, and no local check runs; when CI cannot give one, a line says why
-and the checks run here as before.
+branch (`core.ci_gate`): its answer is the evidence, `source: ci`, and no local check runs. The local gate runs only when the project has no CI (no GitHub
+origin, no workflow file at the sha, no branch or a protected one); with CI, a CI that cannot answer is exit 2 (a line says why) and a pull request
+that conflicts with its base is `CONFLICT`, which `execute.integrate` answers by merging the default branch in.
 
 The row is written through `state.append_audit`: the sha, `rc` 0 or 1, and as its detail the JSON of the evidence,
 `{sha, clean, source, commands: [{cmd, rc}], rc}`, which is the shape of `facts.evidence`. `rc` is null for a check
@@ -251,8 +252,11 @@ def _destination(root, dir):
     return state.resolve(root)["phase_dir"]
 
 
+CONFLICT = 3  # `verify(ci=True)`'s code when the pull request conflicts with its base: nothing ran, `execute.integrate` merges the default branch in
+
+
 def verify(cwd, dir=None, say=lambda line: None, timeout=None, environ=None, ci=False):
-    """Run the gate. Returns `(code, ev)`: code 0 green, 1 a red check, 2 it could not prove the commit; `ev` the evidence
+    """Run the gate. Returns `(code, ev)`: code 0 green, 1 a red check, 2 it could not prove the commit, `CONFLICT` (with `ci`) a pull request that conflicts with its base; `ev` the evidence
     dict (None when nothing ran). `say` receives each progress line. State and config problems raise
     state.StateError or config.ConfigError before anything runs. `timeout` is each check's limit in seconds, the
     project's `check_timeout_s` when None. `ci` takes GitHub CI as the gate when it can (module docstring)."""
@@ -270,7 +274,13 @@ def verify(cwd, dir=None, say=lambda line: None, timeout=None, environ=None, ci=
             "typecheck or build script")
         return 2, None
     protected = default_names(root, cfg) | set((cfg["project"].get("production") or {}).get("branches") or [])
-    ev = ci_gate.run(root, sha, cfg, say, timeout, protected) if ci else None
+    try:
+        ev = ci_gate.run(root, sha, cfg, say, timeout, protected) if ci else None
+    except ci_gate.CiStop:  # the project has CI and it cannot answer: it was said, and the checks are not run here in its place
+        return 2, None
+    except ci_gate.Conflict as e:
+        say("CI gate: %s" % e)
+        return CONFLICT, None
     moved = False
     if ev is not None and head(root) != sha:  # the wait for CI can be long: the local path below compares HEAD the same way
         moved = True
