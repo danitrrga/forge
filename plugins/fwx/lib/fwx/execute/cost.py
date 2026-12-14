@@ -17,11 +17,11 @@ never $0; a worker of another agent is a Gemini seat, counted and never priced. 
 
 `orchestrator_cost(sessions, phase_rel, audit, projects, env_sid=None)` reads the chat of the phase: its session is a file of the sessions folder bound to the phase
 (`phase_rel`, the folder relative to the checkout) or CLAUDE_CODE_SESSION_ID (`env_sid`), its transcript is `<sid>.jsonl` in any project folder. Only the main-chat
-calls from the phase's first `audit.tsv` row count, a wake's reads included; its subagents are summed by agent type (their meta file) and model. A cache rewrite is
+calls from the first row of the phase's audit file count, a wake's reads included; its subagents are summed by agent type (their meta file) and model. A cache rewrite is
 a call more than 5 minutes after the previous one that wrote at least half of its context; they are one line (count, tokens written, $). None when no session
 or no first row is found. Only numbers, models, agent types and session ids are kept, never text.
 
-Imports only the standard library.
+Imports only the standard library and `fwx.state` (which names the audit file).
 """
 import glob
 import datetime
@@ -29,6 +29,8 @@ import json
 import os
 import re
 import time
+
+from fwx import state
 
 PRICE = {"opus": (4.0, 20.0, 0.20), "sonnet": (2.0, 10.0, 0.10), "haiku": (0.10, 0.50, 0.01), "fable": (8.0, 40.0, 0.20)}
 WRITE_5M, WRITE_1H = 1.25, 2.0
@@ -335,7 +337,7 @@ def _usds(*figures):
 def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None, now=None):
     """`{wall, orchestrator, workers, total, readable}` of a phase folder: workers_cost and orchestrator_cost together. `total` is `{usd, unread}`: the $ of
     what could be priced and what could not be read (`orchestrator`, a role); `readable` is whether any Claude token was read at all."""
-    audit = os.path.join(phase, "audit.tsv")
+    audit = str(state.phase_paths(phase)["audit"])
     workers = workers_cost(runs_dir, phase, projects)
     orch = orchestrator_cost(sessions, phase_rel, audit, projects, env_sid)
     start = _first_row(audit)
