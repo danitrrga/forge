@@ -14,6 +14,7 @@ Seen red on the code before it (`wave cost` was no verb, and the close printed n
 import datetime
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -57,7 +58,7 @@ def check_block(label, r, w, code):
          bool(lines) and lines[0].startswith("cost: total ") and len(lines) <= 8 and all(x.startswith("cost: ") for x in lines), "got %r" % lines)
     s.ok("%s: the close's own lines come first" % label, bool(own) and own[0].startswith("Parcel: "), r.stdout[:200])
     s.ok("%s: the orchestrator is priced from the planted calls (2 after the first row: 2M cache reads of opus at $0.20)" % label,
-         any(x.startswith("cost: orchestrator $") and "2 calls" in x for x in lines), "got %r" % lines)
+         any(x.startswith("cost: orchestrator 2.0M tok $0.40, 2 calls") for x in lines), "got %r" % lines)
     path = os.path.join(w.part, "research", "cost.json")
     text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
     s.ok("%s: research/cost.json holds the figures and no transcript text" % label,
@@ -81,7 +82,9 @@ def case_close(wr):
         # no chat found and no worker transcript: nothing could be read (control: the same call with the session above exits 0)
         r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, env=w.env())
         s.eq("wave cost, nothing readable: exit", r.returncode, 77)
-        s.ok("wave cost, nothing readable: it says NOT RUN, NOT ARMED, never $0", "NOT RUN, NOT ARMED" in r.stdout and "$0.00" not in r.stdout, r.stdout)
+        s.ok("wave cost, nothing readable: the one NOT RUN, NOT ARMED line says what was looked for, never $0",
+             len(r.stdout.splitlines()) == 1 and re.fullmatch(r"cost: NOT RUN, NOT ARMED \(orchestrator: looked for 0, found 0; .+\)", r.stdout.strip()) is not None
+             and "$0.00" not in r.stdout, r.stdout)
         r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, "--bogus", env=w.env())
         s.eq("wave cost: a usage error exits 2", r.returncode, 2)
         # the reader fails (a folder where cost.json goes): the close keeps exit 0 and says so in one line
@@ -90,7 +93,9 @@ def case_close(wr):
         os.makedirs(os.path.join(w.part, "research", "cost.json"), exist_ok=True)
         r = cr.close(w, CLAUDE_CODE_SESSION_ID=SID)
         s.eq("close, the reader fails: exit stays 0", r.returncode, 0)
-        s.ok("close, the reader fails: one NOT RUN, NOT ARMED line", "cost: NOT RUN, NOT ARMED" in r.stdout.splitlines(), r.stdout[-300:])
+        s.ok("close, the reader fails: one NOT RUN, NOT ARMED line that says why (r1-F3.x)",
+             [x for x in r.stdout.splitlines() if x.startswith("cost: ")] == [x for x in r.stdout.splitlines() if re.fullmatch(r"cost: NOT RUN, NOT ARMED \(\S.*\)", x)] != [],
+             r.stdout[-300:])
         # a reviewer that read one file only: the close exits 1 and still ends with the block
         w2 = cr.two_part(wr)
         try:

@@ -91,14 +91,82 @@ s.eq("subagents", {k: {m: x["input"] for m, x in v["tokens"].items()} for k, v i
      {"fwx:reviewer": {"claude-opus-5-5": 2 * M}, "Explore": {"claude-sonnet-5-5": 1 * M}})
 s.eq("subagent $", {k: round(v["usd"], 2) for k, v in got["subagents"].items()}, {"fwx:reviewer": 8.0, "Explore": 2.0})
 s.ok("no transcript text kept", "SECRET" not in json.dumps(got))
-s.ok("line", cost.orchestrator_text(got).startswith("$"), cost.orchestrator_text(got))
+# r1-F4: the chat shows its tokens (4 + 600 + 580,000 + 210,000) beside the $
+s.ok("line", cost.orchestrator_text(got).startswith("790.6k tok $"), cost.orchestrator_text(got))
+
+# r1-F5.x: two sessions bound to the phase (a resumed chat) are both its orchestrator: their calls and $ add up
+put("C--toy-main", "sid-main2.jsonl", [msg("m1", DAY + "T10:03:00Z", inp=1, read=100_000), msg("m2", DAY + "T10:04:00Z", inp=1, read=100_000)])
+bind("sid-main2", PHASE)
+g = cost.orchestrator_cost(sess, PHASE, audit, proj)
+s.eq("two bound sessions: calls and sessions", (g["calls"], g["sessions"]), (6, ["sid-main", "sid-main2"]))
+s.eq("two bound sessions: $ add up", round(g["usd"], 4), round(got["usd"] + 200_000 * 0.20 / 1e6 + 2 * 4.0 / 1e6, 4))
+os.remove(os.path.join(sess, "sid-main2.json"))
+
+# r1-F1: the chat that runs `wave cost` is not the phase's orchestrator: the bound session wins over a different CLAUDE_CODE_SESSION_ID,
+# whether that one has a transcript of its own (sid-env, unbound) or is bound to another phase (sid-other)
+put("C--toy-main", "sid-env.jsonl", [msg("e1", DAY + "T10:05:00Z", inp=1 * M)])
+for label, env in (("an unbound chat", "sid-env"), ("a chat bound to another phase", "sid-other")):
+    g = cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid=env)
+    s.eq("bound session beats the environment's: " + label, (g["session"], g["calls"]), ("sid-main", 4))
 
 # no file binds the session: CLAUDE_CODE_SESSION_ID finds it, in any project folder
 os.remove(os.path.join(sess, "sid-main.json"))
 s.eq("no session bound", cost.orchestrator_cost(sess, PHASE, audit, proj), None)
 s.eq("session from the environment", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-main")["calls"], 4)
+# r1-F1.x: a chat bound to another phase is that phase's orchestrator, never this one's fallback
+s.eq("environment session bound to another phase", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-other"), None)
 s.eq("environment session without a transcript", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-gone"), None)
-s.eq("text with no session", cost.orchestrator_text(None), "NOT RUN, NOT ARMED")
+s.eq("text with no session", cost.orchestrator_text(None, 0), "NOT RUN, NOT ARMED (looked for 0, found 0)")
+s.eq("text with a session looked for and not found", cost.orchestrator_text(None, 2), "NOT RUN, NOT ARMED (looked for 2, found 0)")
 s.eq("no audit row", cost.orchestrator_cost(sess, PHASE, os.path.join(tmp, "none.tsv"), proj, env_sid="sid-main"), None)
+
+# r1-F3: the wall of a closed phase ends at its close row, not at now (a later call must give the same wall)
+def toy_phase(name, *rows):
+    d = os.path.join(tmp, name)
+    os.makedirs(d)
+    with open(os.path.join(d, "audit.tsv"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("date\tkind\tsha\tdetail\trc\n" + "".join("%sT%s\t%s\tabc\t%s\t\n" % (DAY, at, kind, detail) for at, kind, detail in rows))
+    return d
+
+
+def wall(d, now=None):
+    return cost.phase_cost(os.path.join(tmp, "no-runs"), sess, d, PHASE, proj, now=now)["wall"]
+
+
+NOW = datetime.datetime(2031, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
+closed = toy_phase("closed-phase", ("10:00:00Z", "stage", "executing"), ("11:00:00Z", "stage", "closed"), ("11:30:00Z", "evidence", "late note"))
+s.eq("closed phase: wall ends at the close row", wall(closed, NOW), 3600.0)
+s.eq("closed phase: the same wall at any later time", wall(closed, NOW + 86400), 3600.0)
+open_ = toy_phase("open-phase", ("10:00:00Z", "stage", "executing"))
+s.eq("open phase: wall runs to now", wall(open_, NOW), NOW - cost._when(DAY + "T10:00:00Z"))
+
+# r1-F7: a cancelled phase ends at its row too, and a phase reopened after a close is open again
+cancelled = toy_phase("cancelled-phase", ("10:00:00Z", "stage", "executing"), ("12:00:00Z", "stage", "cancelled"))
+s.eq("cancelled phase: wall ends at the cancel row", wall(cancelled, NOW), 7200.0)
+reopened = toy_phase("reopened-phase", ("10:00:00Z", "stage", "executing"), ("11:00:00Z", "stage", "closed"), ("12:00:00Z", "stage", "executing"))
+s.eq("reopened phase: wall runs to now", wall(reopened, NOW), NOW - cost._when(DAY + "T10:00:00Z"))
+
+# r1-F2.x: the block names the models of the chat's subagents (an unpriced one with its tokens, beside the priced one of the same type) and each run's wall
+tk = lambda n: dict.fromkeys(cost.FIELDS, 0) | {"input": n}  # noqa: E731
+subs = {"Explore": {"tokens": {"claude-sonnet-5-5": tk(M), "claude-mystery-9": tk(500_000)}, "usd": 2.0},
+        "fwx:planner": {"tokens": {"claude-mystery-9": tk(500_000)}, "usd": None}}
+c = {"wall": 3600.0, "orchestrator": dict(got, subagents=subs), "sessions_looked": 1, "readable": True, "total": {"usd": 4.0, "unread": []},
+     "workers": {"roles": {}, "gemini": {"seats": 0, "failed": []}, "fallbacks": [], "passes": {},
+                 "runs": [{"run": "20.1-first-aaa-1", "wall": 4200.0}, {"run": "20.2-second-bbb-1", "wall": None}]}}
+lines = cost.block(c)
+s.eq("subagents line", [x for x in lines if "subagents" in x],
+     ["cost: orchestrator's subagents Explore 1.0M tok $2.00 + no price for claude-mystery-9 (500.0k tok), fwx:planner no price for claude-mystery-9 (500.0k tok)"])
+s.eq("runs line", [x for x in lines if x.startswith("cost: runs")], ["cost: runs 20.1-first-aaa-1 1h10m, 20.2-second-bbb-1 unknown"])
+s.ok("at most 8 lines", len(lines) <= 8, "got %d" % len(lines))
+
+# r1-F5: with nothing readable the block is the one line, with what was looked for and found
+nothing = {"wall": None, "orchestrator": None, "sessions_looked": 1, "readable": False, "total": {"usd": None, "unread": ["orchestrator", "executor"]},
+           "workers": {"roles": {"executor": {"looked": 1, "found": 0, "tokens": {}, "usd": None, "unpriced": []}}, "runs": [],
+                       "gemini": {"seats": 0, "failed": []}, "fallbacks": [], "passes": {}}}
+s.eq("nothing readable: one line", cost.block(nothing),
+     ["cost: NOT RUN, NOT ARMED (orchestrator: looked for 1, found 0; executor: looked for 1, found 0)"])
+s.eq("a chat not found: the orchestrator line says how many were looked for",
+     [x for x in cost.block(dict(c, orchestrator=None, sessions_looked=2, readable=True)) if x.startswith("cost: orchestrator ")],
+     ["cost: orchestrator NOT RUN, NOT ARMED (looked for 2, found 0)"])
 
 s.done()

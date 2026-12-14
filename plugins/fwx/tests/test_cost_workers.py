@@ -78,7 +78,7 @@ run("20.1-first-aaa-1", sub1, 1000.0, [
     worker("r1-council", "reviewer", model="sonnet", attempt=2, tokens=("claude-sonnet-5-5", 2 * M)),  # the fallback: $4.00, billed once
     worker("r2", "reviewer", model="sonnet", tokens=("claude-sonnet-5-5", 1 * M)),       # $2.00
     worker("r2-council", "reviewer", agent="antigravity", model="gemini-4-neon"),        # Gemini, no tokens to read, not a failure
-], steps=[("1-review.json", 1300.0), ("2-findings.json", 1600.0), ("4-cleanup.json", 1500.0)],
+], steps=[("1-review.json", 1300.0), ("2-findings.json", 1600.0), ("4-cleanup.json", 9000.0)],
     fallback={"model": "sonnet", "why": why})
 run("20.2-second-bbb-1", sub2, 5000.0, [
     worker("T2", "executor"),  # a folder that is gone (another HOME, or already removed)
@@ -90,13 +90,15 @@ got = cost.workers_cost(runs, phase, proj)
 r = got["roles"]
 text = lambda k: cost.role_text(r[k])  # noqa: E731
 s.eq("runs of the phase", [x["run"] for x in got["runs"]], ["20.1-first-aaa-1", "20.2-second-bbb-1"])
+# r1-F2: the cleanup step is written when the phase closes, long after the run ended: it is no end of the run
 s.eq("wall time of each run", [x["wall"] for x in got["runs"]], [600.0, 120.0])
 s.eq("executor", text("executor"), "NOT RUN, NOT ARMED (looked for 3, found 2)")
-s.eq("fixer", text("fixer"), "$2.00")
-s.eq("reviewer", text("reviewer"), "$10.00")
-s.eq("security", text("security"), "$2.00")
-s.eq("verifier", text("verifier"), "no price for claude-mystery-9")
-s.eq("council fallback $", text("council fallback"), "$4.00")
+# r1-F4: a role shows its tokens beside the $ (the priced models), and an unpriced model its tokens beside `no price for`
+s.eq("fixer", text("fixer"), "1.0M tok $2.00")
+s.eq("reviewer", text("reviewer"), "3.0M tok $10.00")
+s.eq("security", text("security"), "1.0M tok $2.00")
+s.eq("verifier", text("verifier"), "no price for claude-mystery-9 (1.0M tok)")
+s.eq("council fallback $", text("council fallback"), "2.0M tok $4.00")
 s.eq("council fallback: one worker", (r["council fallback"]["looked"], r["council fallback"]["found"]), (1, 1))
 s.eq("reviewer tokens", r["reviewer"]["tokens"], {"claude-opus-5-5": {"input": 2 * M, "output": 0, "cache_read": 0, "write_5m": 0, "write_1h": 0},
                                                   "claude-sonnet-5-5": {"input": 1 * M, "output": 0, "cache_read": 0, "write_5m": 0, "write_1h": 0}})

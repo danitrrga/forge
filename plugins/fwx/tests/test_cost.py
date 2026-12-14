@@ -58,12 +58,15 @@ s.eq("unknown tokens", (u.get("input"), u.get("output"), u.get("write_5m")), (3 
 s.eq("fixture $", {m: round(cost.price(m, got[m]), 4) for m in ("claude-opus-5-5", "claude-sonnet-5-5")},
      {"claude-opus-5-5": 19.2, "claude-sonnet-5-5": 13.0})
 s.eq("unknown model: price", cost.price("claude-mystery-9", u), None)
-text = cost.describe("claude-mystery-9", u)
-s.eq("unknown model", text.split(" | ")[-1], "no price for claude-mystery-9")
-s.ok("unknown model: tokens shown", "3,000,000" in text and "50,000" in text, text)
+# r1-F4: the one-line form shows tokens beside the $, and an unknown model's tokens beside `no price for` (never a $)
+text = cost.figure({"claude-mystery-9": u})
+s.eq("unknown model", text, "no price for claude-mystery-9 (3.1M tok)")
 s.ok("unknown model: no $", "$" not in text, text)
-ot = cost.describe("claude-opus-5-5", o)
-s.eq("opus line", ot.split(" | ")[-1], "$19.20")
+s.eq("opus line", cost.figure({"claude-opus-5-5": o}), "4.1M tok $19.20")
+s.eq("mixed models: the tokens of the priced ones, then the unpriced", cost.figure({"claude-opus-5-5": o, "claude-mystery-9": u}),
+     "4.1M tok $19.20 + no price for claude-mystery-9 (3.1M tok)")
+s.eq("no tokens", cost.figure({}), "no tokens")
+s.eq("human", [cost.human(n) for n in (999, 1000, 790_604, 1_000_000)], ["999", "1.0k", "790.6k", "1.0M"])
 
 # no transcript line of a model, no usage: nothing priced as zero
 s.eq("empty file", cost.read_transcript(os.path.join(tmp, "missing.jsonl")), None)

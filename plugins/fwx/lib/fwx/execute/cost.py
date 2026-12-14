@@ -3,7 +3,7 @@
 Read-only. `read_transcript(path)` gives `{model id: {input, output, cache_read, write_5m, write_1h}}` from the usage of each assistant message,
 each message counted once at its last line (Claude Code writes one message on a line per content block, and a streamed one grows).
 `price(model, tokens)` is the $ or None: a model whose name holds no family of PRICE has no price, never $0 and never another model's rate.
-`describe` is the one-line form. `projects_dir()` follows CLAUDE_CONFIG_DIR and `folder_key(path)` is the folder Claude Code keeps a working
+`figure(tokens)` is the one-line form: tokens beside the $, `no price for <model>` with its tokens for a model without one. `projects_dir()` follows CLAUDE_CONFIG_DIR and `folder_key(path)` is the folder Claude Code keeps a working
 directory's transcripts in.
 
 PRICE is $ per million tokens (input, output, cache read) of the API list price, from the claude-api skill's table cached in November 2026; a
@@ -89,11 +89,16 @@ def price(model, t):
     return (t["input"] * pin + t["output"] * pout + t["cache_read"] * pread + t["write_5m"] * pin * WRITE_5M + t["write_1h"] * pin * WRITE_1H) / 1e6
 
 
-def describe(model, t):
-    p = price(model, t)
-    tail = "no price for %s" % model if p is None else "$%.2f" % p
-    return "%s: in %s, out %s, cache read %s, write 5m %s, write 1h %s | %s" % (
-        model, *("{:,}".format(t[k]) for k in FIELDS), tail)
+def human(n):
+    return "%.1fM" % (n / 1e6) if n >= 1e6 else "%.1fk" % (n / 1e3) if n >= 1e3 else str(n)
+
+
+def figure(tokens):
+    """`{model: tokens}` as `<n> tok $x` for the models with a price, then `no price for <model> (<n> tok)` for each without; `no tokens` for none."""
+    got = {m: price(m, t) for m, t in tokens.items()}
+    priced = [m for m in sorted(tokens) if got[m] is not None]
+    parts = ["%s tok $%.2f" % (human(sum(sum(tokens[m].values()) for m in priced)), sum(got[m] for m in priced))] if priced else []
+    return " + ".join(parts + ["no price for %s (%s tok)" % (m, human(sum(tokens[m].values()))) for m in sorted(tokens) if got[m] is None]) or "no tokens"
 
 
 def _role(unit):
@@ -117,7 +122,7 @@ def _one_line(text):
 def _states(runs_dir, part_dir):
     """The states of the runs whose part is `part_dir` or inside it, oldest first."""
     part = os.path.normcase(os.path.normpath(part_dir))
-    found = []
+    found, elsewhere = [], set()
     for name in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
         try:
             with open(os.path.join(runs_dir, name, "state.json"), encoding="utf-8") as f:
@@ -132,7 +137,9 @@ def _states(runs_dir, part_dir):
 
 
 def _wall(runs_dir, name, st):
-    ends = [os.path.getmtime(p) for p in glob.glob(os.path.join(runs_dir, name, "*.json")) if re.match(r"\d+-", os.path.basename(p))]
+    """From the run's start to its newest numbered step but the cleanup, which the phase's close writes long after the run ended."""
+    ends = [os.path.getmtime(p) for p in glob.glob(os.path.join(runs_dir, name, "*.json"))
+            if re.match(r"\d+-", os.path.basename(p)) and not re.match(r"\d+-cleanup\.json", os.path.basename(p))]
     return round(max(ends) - st["started"], 1) if ends and isinstance(st.get("started"), (int, float)) else None
 
 
@@ -198,11 +205,10 @@ def workers_cost(runs_dir, part_dir, projects=None):
 
 
 def role_text(r):
-    """The figure of a role: `$x`, `no price for <model>` for the models without one (after the $ of the rest), or NOT RUN, NOT ARMED with what was looked for."""
+    """The figure of a role (see `figure`), or NOT RUN, NOT ARMED with what was looked for."""
     if r["found"] < r["looked"]:
         return "%s (looked for %d, found %d)" % (NOT_ARMED, r["looked"], r["found"])
-    parts = ["$%.2f" % r["usd"]] if r["usd"] is not None else []
-    return " + ".join(parts + ["no price for %s" % m for m in r["unpriced"]]) or "no tokens"
+    return figure(r["tokens"])
 
 
 GAP = 300
@@ -263,9 +269,20 @@ def _first_row(audit):
     return _when(rows[0]) if rows else None
 
 
+def _closed_at(audit):
+    """When the phase's last stage row names a closed stage (`closed`, `cancelled`), else None."""
+    try:
+        with open(audit, encoding="utf-8") as f:
+            rows = [r.split("\t") for r in f.read().splitlines()[1:] if r.strip()]
+    except OSError:
+        return None
+    stages = [r for r in rows if len(r) > 3 and r[1] == "stage"]
+    return _when(stages[-1][0]) if stages and stages[-1][3].split(" ", 1)[0] in state.CLOSED_STAGES else None
+
+
 def _sessions(sessions, phase_rel, env_sid):
     want = os.path.normpath(phase_rel).replace(os.sep, "/")
-    found = [env_sid] if env_sid else []
+    found, elsewhere = [], set()
     for name in sorted(os.listdir(sessions)) if os.path.isdir(sessions) else []:
         if not SESSION_FILE.fullmatch(name) or name.endswith(".budget.json"):
             continue
@@ -275,56 +292,82 @@ def _sessions(sessions, phase_rel, env_sid):
         except (OSError, ValueError):
             continue
         there = data.get("phase_dir") if isinstance(data, dict) else None
-        if isinstance(there, str) and os.path.normpath(there).replace(os.sep, "/") == want and name[:-5] not in found:
+        if not isinstance(there, str):
+            continue
+        if os.path.normpath(there).replace(os.sep, "/") == want:
             found.append(name[:-5])
-    return found
+        else:
+            elsewhere.add(name[:-5])
+    return found or ([env_sid] if env_sid and env_sid not in elsewhere else [])
+
+
+def _add(into, tokens):
+    for model, t in tokens.items():
+        total = into.setdefault(model, dict.fromkeys(FIELDS, 0))
+        for k in FIELDS:
+            total[k] += t[k]
+
+
+def _session(sid, start, projects):
+    """`(calls, rewrites, subagents)` of one session's transcript from `start`, or None when it has none."""
+    files = glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl"))
+    calls = _calls(files[0], start, True) if files else None
+    if calls is None:
+        return None
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
+    for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
+        written = t["write_5m"] + t["write_1h"]
+        if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
+            rewrites["count"] += 1
+            rewrites["tokens"] += written
+            rewrites["usd"] += price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"])) or 0.0
+    subs = {}
+    for meta in glob.glob(os.path.join(glob.escape(os.path.dirname(files[0])), glob.escape(sid), "subagents", "*.meta.json")):
+        try:
+            with open(meta, encoding="utf-8") as f:
+                kind = json.load(f).get("agentType")
+        except (OSError, ValueError, AttributeError):
+            continue
+        got = _calls(meta[:-len(".meta.json")] + ".jsonl", start, False)
+        if got and isinstance(kind, str):
+            _add(subs.setdefault(kind, {}), _sum(got))
+    return calls, rewrites, subs
 
 
 def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
-    """`{session, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd}, subagents: {type: {tokens, usd}}}`, or None."""
+    """`{session, sessions, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
+    that has a transcript (`session` is the first), or None."""
     projects = projects or projects_dir()
     start = _first_row(audit)
     if start is None:
         return None
+    found, tokens, subs = [], {}, {}
+    n = 0
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
     for sid in _sessions(sessions, phase_rel, env_sid):
-        files = glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl"))
-        calls = _calls(files[0], start, True) if files else None
-        if calls is None:
+        got = _session(sid, start, projects)
+        if got is None:
             continue
-        tokens = _sum(calls)
-        rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
-        for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
-            written = t["write_5m"] + t["write_1h"]
-            if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
-                rewrites["count"] += 1
-                rewrites["tokens"] += written
-                rewrites["usd"] += price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"])) or 0.0
-        subs = {}
-        for meta in glob.glob(os.path.join(glob.escape(os.path.dirname(files[0])), glob.escape(sid), "subagents", "*.meta.json")):
-            try:
-                with open(meta, encoding="utf-8") as f:
-                    kind = json.load(f).get("agentType")
-            except (OSError, ValueError, AttributeError):
-                continue
-            got = _calls(meta[:-len(".meta.json")] + ".jsonl", start, False)
-            if got and isinstance(kind, str):
-                total = subs.setdefault(kind, {})
-                for model, t in _sum(got).items():
-                    into = total.setdefault(model, dict.fromkeys(FIELDS, 0))
-                    for k in FIELDS:
-                        into[k] += t[k]
-        return {"session": sid, "calls": len(calls), "tokens": tokens, "usd": _usd(tokens),
-                "unpriced": sorted(m for m, t in tokens.items() if price(m, t) is None), "rewrites": rewrites,
-                "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
-    return None
+        calls, rw, sub = got
+        found.append(sid)
+        n += len(calls)
+        _add(tokens, _sum(calls))
+        for k in rewrites:
+            rewrites[k] += rw[k]
+        for kind, tk in sub.items():
+            _add(subs.setdefault(kind, {}), tk)
+    if not found:
+        return None
+    return {"session": found[0], "sessions": found, "calls": n, "tokens": tokens, "usd": _usd(tokens),
+            "unpriced": sorted(m for m, t in tokens.items() if price(m, t) is None), "rewrites": rewrites,
+            "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
 
 
-def orchestrator_text(o):
-    """The chat's figure like a role's: `$x` (and `no price for <model>`), then the rewrites; NOT RUN, NOT ARMED with no session."""
+def orchestrator_text(o, looked=0):
+    """The chat's figure like a role's, then the rewrites; NOT RUN, NOT ARMED with how many sessions were looked for when none was found."""
     if o is None:
-        return NOT_ARMED
-    parts = ["$%.2f" % o["usd"]] if o["usd"] is not None else []
-    text = " + ".join(parts + ["no price for %s" % m for m in o["unpriced"]]) or "no tokens"
+        return "%s (looked for %d, found 0)" % (NOT_ARMED, looked)
+    text = figure(o["tokens"])
     r = o["rewrites"]
     return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, $%.2f" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), r["usd"])
 
@@ -335,39 +378,49 @@ def _usds(*figures):
 
 
 def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None, now=None):
-    """`{wall, orchestrator, workers, total, readable}` of a phase folder: workers_cost and orchestrator_cost together. `total` is `{usd, unread}`: the $ of
+    """`{wall, orchestrator, sessions_looked, workers, total, readable}` of a phase folder: workers_cost and orchestrator_cost together. `total` is `{usd, unread}`: the $ of
     what could be priced and what could not be read (`orchestrator`, a role); `readable` is whether any Claude token was read at all."""
     audit = str(state.phase_paths(phase)["audit"])
     workers = workers_cost(runs_dir, phase, projects)
     orch = orchestrator_cost(sessions, phase_rel, audit, projects, env_sid)
     start = _first_row(audit)
-    wall = round((now if now is not None else time.time()) - start, 1) if start is not None else None
+    end = _closed_at(audit)
+    wall = round((end if end is not None else now if now is not None else time.time()) - start, 1) if start is not None else None
     unread = [] if orch else ["orchestrator"]
     unread += [k for k, r in workers["roles"].items() if r["found"] < r["looked"]]
     usd = _usds(*(r["usd"] for r in workers["roles"].values() if r["found"] == r["looked"]))
     if orch:
         usd = _usds(usd, orch["usd"], *(s["usd"] for s in orch["subagents"].values()))
     read = bool(orch) or any(r["found"] for r in workers["roles"].values())
-    return {"wall": wall, "orchestrator": orch, "workers": workers, "total": {"usd": usd, "unread": unread}, "readable": read}
+    return {"wall": wall, "orchestrator": orch, "sessions_looked": len(_sessions(sessions, phase_rel, env_sid)), "workers": workers,
+            "total": {"usd": usd, "unread": unread}, "readable": read}
+
+
+def _hm(sec):
+    if sec is None:
+        return "unknown"
+    m = int(sec // 60)
+    return "%dh%02dm" % (m // 60, m % 60)
 
 
 def _span(sec):
-    if sec is None:
-        return "wall unknown"
-    m = int(sec // 60)
-    return "wall %dh%02dm" % (m // 60, m % 60)
+    return "wall " + _hm(sec)
 
 
 def block(c):
-    """The printed lines of a phase cost, at most 8: total, orchestrator, its subagents, the workers by role, the Gemini seats, the council fallbacks."""
+    """The printed lines of a phase cost, at most 8 (with nothing readable, the one NOT RUN, NOT ARMED line): total, orchestrator, its subagents, the wall of each run, the workers by role, the Gemini seats, the council fallbacks."""
     w, orch, tot = c["workers"], c["orchestrator"], c["total"]
+    if not c["readable"]:
+        return ["cost: %s (%s)" % (NOT_ARMED, "; ".join(["orchestrator: looked for %d, found 0" % c["sessions_looked"]] +
+                                                       ["%s: looked for %d, found %d" % (k, r["looked"], r["found"]) for k, r in w["roles"].items()]))]
     total = "$%.2f" % tot["usd"] if tot["usd"] is not None else "no price"
     tail = "; not read: %s" % ", ".join(tot["unread"]) if tot["unread"] else ""
     lines = ["cost: total %s (Claude API list price, tokens as the transcripts say), %s%s" % (total, _span(c["wall"]), tail),
-             "cost: orchestrator %s" % orchestrator_text(orch)]
+             "cost: orchestrator %s" % orchestrator_text(orch, c["sessions_looked"])]
     if orch and orch["subagents"]:
-        lines.append("cost: orchestrator's subagents " + ", ".join("%s %s" % (k, "$%.2f" % v["usd"] if v["usd"] is not None else "no price")
-                                                                   for k, v in orch["subagents"].items()))
+        lines.append("cost: orchestrator's subagents " + ", ".join("%s %s" % (k, figure(v["tokens"])) for k, v in orch["subagents"].items()))
+    if w["runs"]:
+        lines.append("cost: runs " + ", ".join("%s %s" % (r["run"], _hm(r["wall"])) for r in w["runs"]))
     roles = [(k, w["roles"][k]) for k in ROLES if k in w["roles"]]
     lines.append("cost: workers " + (", ".join("%s %s" % (k, role_text(r)) for k, r in roles) if roles else "none run"))
     g = w["gemini"]
