@@ -174,8 +174,9 @@ def workers_cost(runs_dir, part_dir, projects=None):
             unit, role = w["unit"], _role(w["unit"])
             if w["agent"] != "claude":
                 out["gemini"]["seats"] += 1
-                if w.get("state") == "failed":
-                    out["gemini"]["failed"].append({"unit": unit, "why": _one_line(w.get("line"))})
+                if w.get("state") in ("failed", "stopped"):  # a seat out of quota is stopped, then the run falls back
+                    why = _one_line(w.get("line")) or (fb.get("why") if isinstance(fb, dict) else "")
+                    out["gemini"]["failed"].append({"unit": unit, "why": _one_line(why)})
             if role in ("reviewer", "council fallback", "security"):
                 m = re.match(r"r(\d+)", unit)
                 if m:
