@@ -576,7 +576,12 @@ with World() as w:
     s.ok("two sessions, two daemons and two cookie jars", all(os.path.exists(os.path.join(sock, "1-1-%s.%s" % (n, k))) for n in ("w1", "w2") for k in ("pid", "cookies")), str(ls(sock)))
     s.eq("the default agent-browser folder gets nothing", ls(w.default_dir), [])
 
-    # D4: what a walker needs passes; what leaves the app, the run or the machine is refused with exit 2 and nothing run
+    # D4: what a walker needs passes; what leaves the app, the run or the machine is refused with exit 2 and nothing run.
+    # Representative pass/refuse cases run through `w.browser` (subprocess); the full allowlist/denylist matrix calls
+    # `walk._vet` directly in-process (the exact gate `_browser` invokes before launching the driver).
+    from fwx.commands import walk as walk_cmd
+    run_doc = {"run_dir": os.path.realpath(w.run_dir), "url": w.url}
+
     def refused(label, *args, session="w1"):
         before = len(w.calls())
         r = w.browser(session, *args)
@@ -586,13 +591,28 @@ with World() as w:
         r = w.browser("w1", *args)
         s.ok("%s refused" % label, r.returncode == 0, "exit %d: %s" % (r.returncode, out(r)))
 
+    def vet_passes(label, *args):
+        try:
+            walk_cmd._vet(run_doc, "w1", list(args))
+            s.ok("%s refused" % label, True)
+        except walk_cmd.Usage as e:
+            s.ok("%s refused" % label, False, str(e))
+
+    def vet_refused(label, *args):
+        try:
+            got = walk_cmd._vet(run_doc, "w1", list(args))
+            s.ok("%s ran" % label, False, "allowed: %r" % (got,))
+        except walk_cmd.Usage:
+            s.ok("%s ran" % label, True)
+
     other = "http://127.0.0.1:%d/" % (w.port + 1)
+    passes("click @e1", "click", "@e1")
     for args in (("click", "@e1"), ("fill", "@e2", "hello"), ("get", "box", "@e3"), ("get", "title"), ("is", "visible", "#x"), ("eval", "document.title"),
                  ("console",), ("errors",), ("network", "requests"), ("scroll", "down", "300"), ("wait", "--text", READY), ("set", "viewport", "390", "844"),
                  ("set", "media", "dark"), ("set", "device", "iPhone 14"), ("tab", "list"), ("tab", "2"), ("tab", "close"), ("tab", "new", w.url + "x"),
                  ("open", w.url + "other"), ("reload",), ("back",), ("snapshot", "-i"), ("find", "role", "button", "click"), ("press", "Tab"),
                  ("a11y", "--selector", "main"), ("a11y", "--selector", "a.btn"), ("a11y", "--selector", "#nav.item"), ("a11y", "--selector", "div.content"), ("a11y", "--selector", "#main.nav"), ("vitals", "127.0.0.1:%d" % w.port), ("a11y", "--tags", "wcag2a"), ("vitals", "--json", w.url + "x")):
-        passes(" ".join(args), *args)
+        vet_passes(" ".join(args), *args)
     inside = os.path.join(w.run_dir, "fixture.txt")
     helpers.write(w.run_dir, "fixture.txt", "x\n")
     passes("upload @e5 <run>/fixture.txt", "upload", "@e5", inside)
@@ -601,36 +621,38 @@ with World() as w:
     s.ok("download's path is under <run>/downloads", len(dl) == 3 and same(os.path.dirname(dl[2]), os.path.join(w.run_dir, "downloads")), str(dl))
 
     refused("open https://example.com", "open", "https://example.com")
-    refused("open another port", "open", other)
-    refused("open with the app's host as the user name", "open", "http://127.0.0.1:%d@example.com/" % w.port)
+    refused("snapshot --session", "snapshot", "--session", "x")
+    refused("cookies get", "cookies", "get")
+    vet_refused("open another port", "open", other)
+    vet_refused("open with the app's host as the user name", "open", "http://127.0.0.1:%d@example.com/" % w.port)
     # r1-S1/S2, red before: FAIL: open with a backslash in the authority ran: exit 0, 0 new calls ...; vitals --json an other port ran
-    refused("open with a backslash in the authority", "open", "http://127.0.0.1:%d\\@127.0.0.1:%d/" % (w.port + 1, w.port))
-    refused("pushstate with a backslash", "pushstate", "/\\127.0.0.1:%d/" % (w.port + 1))
+    vet_refused("open with a backslash in the authority", "open", "http://127.0.0.1:%d\\@127.0.0.1:%d/" % (w.port + 1, w.port))
+    vet_refused("pushstate with a backslash", "pushstate", "/\\127.0.0.1:%d/" % (w.port + 1))
     for verb in ("vitals", "a11y"):
-        refused("%s --json an other port" % verb, verb, "--json", other)
+        vet_refused("%s --json an other port" % verb, verb, "--json", other)
     # r2c-3: a scheme-less target is an url too; the value of a flag is not. Red at b9cb2f8: each form below ran (exit 0, 1 new call), and
     # `a11y --selector a.btn` was refused
     for host in ("127.0.0.1:%d" % (w.port + 1), "127.0.0.1:%d/v" % (w.port + 1), "localhost:%d" % (w.port + 1), "[::1]:%d" % (w.port + 1), "192.0.2.5",
                  "intranet", "HTTP:/x", "http:/127.0.0.1:%d/" % (w.port + 1), "http:127.0.0.1:%d" % (w.port + 1)):
-        refused("vitals %s" % host, "vitals", host)
-        refused("a11y --json %s" % host, "a11y", "--json", host)
-    refused("tab new https://example.com", "tab", "new", "https://example.com")
+        vet_refused("vitals %s" % host, "vitals", host)
+        vet_refused("a11y --json %s" % host, "a11y", "--json", host)
+    vet_refused("tab new https://example.com", "tab", "new", "https://example.com")
     for flag, val in (("--session", "x"), ("--profile", "/x"), ("--headed", None), ("--cdp", "9222"), ("--executable-path", "/x"), ("--extension", "/x"),
                       ("--state", "/x"), ("--proxy", "http://x"), ("--profile=/x", None)):
-        refused("snapshot %s" % flag, "snapshot", flag, *([val] if val else []))
-    refused("a flag before the verb", "--session", "x", "snapshot")
+        vet_refused("snapshot %s" % flag, "snapshot", flag, *([val] if val else []))
+    vet_refused("a flag before the verb", "--session", "x", "snapshot")
     for verb in (("cookies", "get"), ("state", "save", "/x"), ("close",), ("connect", "9222"), ("session", "list"), ("install",), ("doctor",),
                  ("record", "start", "/x"), ("clipboard", "read"), ("set", "headers", "{}"), ("set", "credentials", "u", "p"), ("read", w.url),
                  ("batch", "open https://example.com"), ("frobnicate",), ("get", "cdp-url"), ("network", "har", "start", "/x")):
-        refused(" ".join(verb), *verb)
-    refused("upload ~/notes.txt", "upload", "@e5", "~/notes.txt")
-    refused("upload from outside the run", "upload", "@e5", helpers.write(helpers.mkdtemp("fwx-walk-elsewhere-"), "n.txt", "x"))
-    refused("upload next to the run through ..", "upload", "@e5", os.path.join(w.run_dir, "..", "n.txt"))
-    refused("download to a path", "download", "@e6", "/x/y")
+        vet_refused(" ".join(verb), *verb)
+    vet_refused("upload ~/notes.txt", "upload", "@e5", "~/notes.txt")
+    vet_refused("upload from outside the run", "upload", "@e5", helpers.write(helpers.mkdtemp("fwx-walk-elsewhere-"), "n.txt", "x"))
+    vet_refused("upload next to the run through ..", "upload", "@e5", os.path.join(w.run_dir, "..", "n.txt"))
+    vet_refused("download to a path", "download", "@e6", "/x/y")
     # heal 08 lane C: `wait --download` is refused by its name, with or without `=path`. Red at 5c74626: FAIL: wait --download=/x ran: exit 0, 1 new calls
-    refused("wait --download", "wait", "--download")
-    refused("wait --download=/x", "wait", "--download=/x")
-    refused("wait --download /x", "wait", "--download", "/x")
+    vet_refused("wait --download", "wait", "--download")
+    vet_refused("wait --download=/x", "wait", "--download=/x")
+    vet_refused("wait --download /x", "wait", "--download", "/x")
 
     # captures: the wrapper chooses the path, under <run>/shots, numbered per session
     shots = os.path.join(w.run_dir, "shots")
@@ -674,11 +696,20 @@ def row(id, verdict, **kw):
     return r
 
 
-def converge(rows_by_file):
+import contextlib, io  # noqa: E402
+from fwx.commands import walk as walk_cmd  # noqa: E402
+
+
+def converge(rows_by_file, via_cli=False):
     d = helpers.mkdtemp("fwx-walk-conv-")
     for name, rows in rows_by_file.items():
         helpers.write(d, name, json.dumps(rows))
-    return d, helpers.fwx(d, "walk", "converge", "--run", d)
+    if via_cli:
+        return d, helpers.fwx(d, "walk", "converge", "--run", d)
+    so, se = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+        rc = walk_cmd.main(["converge", "--run", d])
+    return d, subprocess.CompletedProcess(["fwx", "walk", "converge", "--run", d], rc, so.getvalue(), se.getvalue())
 
 
 def load(d, name):
@@ -688,7 +719,7 @@ def load(d, name):
 
 d, r = converge({"verified-a.json": [row("T1-1", "CONFIRMED"), row("T1-2", "PLAUSIBLE", line=None, file="src/b.js"),
                                      row("T1-3", "CONTRADICTED", file=None), row("T1-5", "UNVERIFIED")],
-                 "verified-b.json": [row("T2-1", "CONFIRMED", severity="high")]})
+                 "verified-b.json": [row("T2-1", "CONFIRMED", severity="high")]}, via_cli=True)
 s.eq("converge: exit %d, want 0" % r.returncode, r.returncode, 0)
 fix = load(d, "fix.json") if os.path.exists(os.path.join(d, "fix.json")) else []
 ids = [f.get("id") for f in fix]
@@ -750,9 +781,10 @@ for sev in prescribed:
 ref = open(os.path.join(ROOT, "skills", "execute", "references", "ui-walk.md"), encoding="utf-8").read()
 cmds = re.findall(r"`fwx model ([\w-]+) ([\w|]+)`", ref)
 s.ok("ui-walk.md names its model commands", len(cmds) >= 3, str(cmds))
+model_repo = helpers.toy_repo()
 for role, sizes in cmds:
     for size in sizes.split("|"):
-        r = helpers.fwx(helpers.toy_repo(), "model", role, size)
+        r = helpers.fwx(model_repo, "model", role, size)
         s.ok("`fwx model %s %s` exits %d, want 0: %s" % (role, size, r.returncode, out(r)[:120]), r.returncode == 0)
 
 # ---- the walk's own worktree (16.3 T1): with orca on PATH `up` runs in `<part>-ui-walk-r<K>`, a child row of the phase worktree --------------
