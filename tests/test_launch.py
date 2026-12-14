@@ -119,6 +119,8 @@ def profile_cases():
     tp.DEFS["toy-sec"] = {"description": "has a secret", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
                           "permissions": {"allow": ["Read"]}, "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-sec"] = {"servers": {"vault": "toy-sec"}}
+    tp.DEFS["toy-ins"] = {"description": "has instructions", "skills": ["toy-a"], "instructions": ["Line one.", "Tools are in ~/toy-tools."]}
+    tp.PROJECTS["multi"]["profiles"]["offered"]["toy-ins"] = {}
     w = tp.World(["multi", "errs", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
     cfg = os.path.join(w.forge, "config")
     tp.write_json(os.path.join(cfg, "mcp-registry.json"), {"servers": {
@@ -230,6 +232,20 @@ def profile_cases():
          [c for c in changed if not c.startswith(os.path.join("home", ".local", "state", "forge", "profile-"))], [])
     for x in under_state:
         want("2: %s is private (0600), it can hold a secret" % os.path.basename(x), oct(os.stat(x).st_mode & 0o777), "0o600")
+
+    want("1: a profile without instructions adds no --append-system-prompt", argv and "--append-system-prompt" in argv, False)
+    # (7) A profile's instructions reach that session only, as one --append-system-prompt: the lines joined, `~` as this machine's home.
+    # Written first, against the code without the field: "FAIL 7: toy-ins: exit: (2, \"! forge start: profile 'toy-ins' of project 'multi':
+    # config/profile-defs/toy-ins.json: instructions is not a key of a definition ...\")" and "FAIL 7: toy-ins: the instructions arrive as
+    # --append-system-prompt: None". The "without instructions" line passed then too: it is the negative control of case 7.
+    user = ["a prompt"]
+    code, so, se, d, _ = start(["@toy-ins"] + user)
+    argv = d and d["argv"]
+    want("7: toy-ins: exit", (code, se), (0, ""))
+    want("7: toy-ins: the instructions arrive as --append-system-prompt", flag(argv, "--append-system-prompt"),
+         "Line one.\nTools are in %s." % os.path.join(home, "toy-tools"))
+    want("7: toy-ins: the profile's files and the prompt still arrive, the prompt not swallowed",
+         (bool(flag(argv, "--settings")), argv and argv[-1:], (gap(argv, len(user)) or 0) > 0), (True, user, True))
 
     # A resume gets no --session-id and no record; so does a session whose id the user gave.
     n_records = len(lists("profile-sessions"))

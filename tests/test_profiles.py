@@ -96,12 +96,13 @@ DEFS = {
     "perm-str": {"permissions": {"allow": "Read"}}, "perm-int": {"permissions": {"allow": 5}},
     "perm-mixed": {"permissions": {"allow": [1, {"a": 1}]}}, "perm-deny": {"permissions": {"deny": "x"}},
     "perm-dirs": {"permissions": {"additionalDirectories": 1}},
+    "ins-str": {"instructions": "one line"}, "ins-mixed": {"instructions": ["a", 1]},
     "err-registry": {"server_kinds": ["analytics"]},
 }
 DEFS["from-example"] = read_json(os.path.join(ROOT, "examples", "profile-def.json"))  # the shape a stranger copies
 ERRS_ROWS = {"from-example": {}, "err-set": {}, "err-skill": {}, "err-kind": {"servers": {"analytics": "toy-echo"}},
              "err-extra": {"servers": {"analytics": "toy-echo", "search": "toy-echo"}}, "err-nodef": {},
-             "perm-str": {}, "perm-int": {}, "perm-mixed": {}, "perm-deny": {}, "perm-dirs": {}, "err-registry": {"servers": {"analytics": "no-such-server"}}}
+             "perm-str": {}, "perm-int": {}, "perm-mixed": {}, "perm-deny": {}, "perm-dirs": {}, "ins-str": {}, "ins-mixed": {}, "err-registry": {"servers": {"analytics": "no-such-server"}}}
 PROJECTS = {
     "multi": {"skills_keep": ["toy-common", "toy-a"], "plugins_keep": ["p-def@m", "p-only-default@m"], "servers": [], "env": {"TOY": "1"},
               "profiles": {"default": "code", "offered": {
@@ -292,6 +293,9 @@ def main():
                            ("perm-mixed", "permissions.allow is not a list of strings"),
                            ("perm-deny", "permissions.deny is not a list of strings"),
                            ("perm-dirs", "permissions.additionalDirectories is not a list of strings"),
+                           # instructions are lines joined for --append-system-prompt: a bare string or a number is refused, not joined.
+                           ("ins-str", "instructions is not a list"),
+                           ("ins-mixed", "instructions is not a list of strings"),
                            ("err-registry", "server 'no-such-server' (kind 'analytics') is not in config/mcp-registry.json")):
         code, out, err = w.forge_cmd(["list", "@" + profile], cwd=w.pp("errs"))
         check("c: %s is exit 2" % profile, code == 2, "exit %d, stderr %r" % (code, err))

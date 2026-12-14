@@ -6,7 +6,7 @@ claude and nothing of forge stays behind.
 
 forge start @NAME [--dry-run] [ARGS...]  claude started in the project of the current directory with its session profile
 NAME (forge/profiles.py), through per-process flags and no shared file: `--settings` carries the skills, plugins,
-permissions and env of the profile, `--strict-mcp-config --mcp-config` its servers, and a new session gets `--session-id` and
+permissions and env of the profile, `--strict-mcp-config --mcp-config` its servers, `--append-system-prompt` the definition's instructions when it has any, and a new session gets `--session-id` and
 a record (profiles.session_record). Nothing of the project is written and neither is ~/.claude.json, so two sessions of one
 project can run two profiles at once. Both files are state under lib.STATE, regenerated at every start (the servers' file
 holds resolved secrets, so both are 0600). ARGS may not carry --settings, --mcp-config or --strict-mcp-config: the profile sets them
@@ -357,11 +357,14 @@ def _flags(project, prof, profile):
     Nothing is written."""
     if profile == prof["profiles"]["default"]:
         return [], None, None, None, None, None
-    settings, mcp_file, from_secrets = session_files(project, prof, profile, profiles.resolve(project, prof, profile))
+    lists = profiles.resolve(project, prof, profile)
+    settings, mcp_file, from_secrets = session_files(project, prof, profile, lists)
     base = os.path.join(lib.STATE, "profile-settings", project)
     settings_path, mcp_path = os.path.join(base, profile + ".json"), os.path.join(base, profile + ".mcp.json")
+    # The definition's instructions reach this session only; none, no flag, so a profile without them starts as it always did.
+    told = ["--append-system-prompt", lists["instructions"]] if lists["instructions"] else []
     # --mcp-config takes any number of values and would swallow a prompt that follows it: a flag with one value comes after.
-    return ["--strict-mcp-config", "--mcp-config", mcp_path, "--settings", settings_path], settings, mcp_file, from_secrets, settings_path, mcp_path
+    return told + ["--strict-mcp-config", "--mcp-config", mcp_path, "--settings", settings_path], settings, mcp_file, from_secrets, settings_path, mcp_path
 
 
 def _write_files(settings, mcp_file, settings_path, mcp_path):
