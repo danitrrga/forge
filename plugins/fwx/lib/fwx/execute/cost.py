@@ -37,6 +37,7 @@ WRITE_5M, WRITE_1H = 1.25, 2.0
 FIELDS = ("input", "output", "cache_read", "write_5m", "write_1h")
 ROLES = ("executor", "fixer", "reviewer", "security", "verifier", "council fallback")
 NOT_ARMED = "NOT RUN, NOT ARMED"
+SYNTHETIC = "<synthetic>"  # Claude Code's local placeholder row: no API call, every count 0
 
 
 def projects_dir():
@@ -70,7 +71,7 @@ def read_transcript(path):
                 m = json.loads(line).get("message")
             except (ValueError, AttributeError):
                 continue
-            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str):
+            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str) or m["model"] == SYNTHETIC:
                 continue
             seen[m.get("id") or "line%d" % n] = (m["model"], _tokens(m["usage"]))
     out = {}
@@ -231,7 +232,7 @@ def _calls(path, since, main_only):
                 m = d.get("message")
             except (ValueError, AttributeError):
                 continue
-            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str):
+            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str) or m["model"] == SYNTHETIC:
                 continue
             if main_only and d.get("isSidechain"):
                 continue
@@ -310,7 +311,7 @@ def _session(sid, start, projects):
     rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
     for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
         written = t["write_5m"] + t["write_1h"]
-        if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
+        if at - before > GAP and written > 0 and written * 2 >= written + t["input"] + t["cache_read"]:
             rewrites["count"] += 1
             rewrites["tokens"] += written
             cost = price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"]))
