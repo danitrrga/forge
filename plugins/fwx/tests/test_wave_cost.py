@@ -93,7 +93,9 @@ def case_close(wr):
         os.makedirs(os.path.join(w.part, "research", "cost.json"), exist_ok=True)
         r = cr.close(w, CLAUDE_CODE_SESSION_ID=SID)
         s.eq("close, the reader fails: exit stays 0", r.returncode, 0)
-        s.ok("close, the reader fails: one NOT RUN, NOT ARMED line", "cost: NOT RUN, NOT ARMED" in r.stdout.splitlines(), r.stdout[-300:])
+        s.ok("close, the reader fails: one NOT RUN, NOT ARMED line that says why (r1-F3.x)",
+             [x for x in r.stdout.splitlines() if x.startswith("cost: ")] == [x for x in r.stdout.splitlines() if re.fullmatch(r"cost: NOT RUN, NOT ARMED \(\S.*\)", x)] != [],
+             r.stdout[-300:])
         # a reviewer that read one file only: the close exits 1 and still ends with the block
         w2 = cr.two_part(wr)
         try:
