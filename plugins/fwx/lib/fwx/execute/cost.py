@@ -306,13 +306,17 @@ def _session(sid, start, projects):
     calls = _calls(files[0], start, True) if files else None
     if calls is None:
         return None
-    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
     for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
         written = t["write_5m"] + t["write_1h"]
         if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
             rewrites["count"] += 1
             rewrites["tokens"] += written
-            rewrites["usd"] += price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"])) or 0.0
+            cost = price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"]))
+            if cost is None:
+                rewrites["unpriced"] = sorted(set(rewrites["unpriced"]) | {model})
+            else:
+                rewrites["usd"] += cost
     subs = {}
     for meta in glob.glob(os.path.join(glob.escape(os.path.dirname(files[0])), glob.escape(sid), "subagents", "*.meta.json")):
         try:
@@ -327,7 +331,7 @@ def _session(sid, start, projects):
 
 
 def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
-    """`{session, sessions, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
+    """`{session, sessions, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd, unpriced}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
     that has a transcript (`session` is the first), or None."""
     projects = projects or projects_dir()
     start = _first_row(audit)
@@ -335,7 +339,7 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
         return None
     found, tokens, subs = [], {}, {}
     n = 0
-    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
     for sid in _sessions(sessions, phase_rel, env_sid):
         got = _session(sid, start, projects)
         if got is None:
@@ -344,8 +348,9 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
         found.append(sid)
         n += len(calls)
         _add(tokens, _sum(calls))
-        for k in rewrites:
+        for k in ("count", "tokens", "usd"):
             rewrites[k] += rw[k]
+        rewrites["unpriced"] = sorted(set(rewrites["unpriced"]) | set(rw["unpriced"]))
         for kind, tk in sub.items():
             _add(subs.setdefault(kind, {}), tk)
     if not found:
@@ -361,7 +366,9 @@ def orchestrator_text(o, looked=0):
         return "%s (looked for %d, found 0)" % (NOT_ARMED, looked)
     text = figure(o["tokens"])
     r = o["rewrites"]
-    return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, $%.2f" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), r["usd"])
+    priced = ["$%.2f" % r["usd"]] if r["usd"] or not r["unpriced"] else []
+    cost = " + ".join(priced + ["no price for " + m for m in r["unpriced"]])
+    return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, %s" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), cost)
 
 
 def _usds(*figures):

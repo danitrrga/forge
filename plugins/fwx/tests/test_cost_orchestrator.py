@@ -120,6 +120,16 @@ s.eq("text with no session", cost.orchestrator_text(None, 0), "NOT RUN, NOT ARME
 s.eq("text with a session looked for and not found", cost.orchestrator_text(None, 2), "NOT RUN, NOT ARMED (looked for 2, found 0)")
 s.eq("no audit row", cost.orchestrator_cost(sess, PHASE, os.path.join(tmp, "none.tsv"), proj, env_sid="sid-main"), None)
 
+# o-r2-CO2: a cache rewrite of a model without a price says so, never $0.00
+put("C--toy-mys", "sid-mys.jsonl", [msg("y1", DAY + "T10:01:00Z", model="claude-mystery-9", inp=1, read=200_000),
+                                    msg("y2", DAY + "T10:30:00Z", model="claude-mystery-9", inp=1, write=200_000)])
+bind("sid-mys", ".fwx/milestones/v2/phases/22-mys")
+my = cost.orchestrator_cost(sess, ".fwx/milestones/v2/phases/22-mys", audit, proj)
+# red: ... 2 calls; cache rewrites after a gap: 1, 200,000 tokens written, $0.00
+s.eq("unpriced rewrite", cost.orchestrator_text(my).split("; ")[-1], "cache rewrites after a gap: 1, 200,000 tokens written, no price for claude-mystery-9")
+s.ok("priced rewrite keeps its $", cost.orchestrator_text(got).endswith("200,000 tokens written, $1.60"), cost.orchestrator_text(got))
+os.remove(os.path.join(sess, "sid-mys.json"))
+
 # r1-F3: the wall of a closed phase ends at its close row, not at now (a later call must give the same wall)
 def toy_phase(name, *rows):
     d = os.path.join(tmp, name)
