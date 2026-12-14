@@ -178,6 +178,21 @@ s.eq("cancelled phase: wall ends at the cancel row", wall(cancelled, NOW), 7200.
 reopened = toy_phase("reopened-phase", ("10:00:00Z", "stage", "executing"), ("11:00:00Z", "stage", "closed"), ("12:00:00Z", "stage", "executing"))
 s.eq("reopened phase: wall runs to now", wall(reopened, NOW), NOW - cost._when(DAY + "T10:00:00Z"))
 
+# r1-F1 (close review): a bound chat's calls, and its subagents', after the close row are no cost of the closed phase
+# red: FAIL: closed phase: calls after the close row: got (2, 2000000), want (1, 1000000)
+LATE = ".fwx/milestones/v2/phases/24-late"
+put("C--toy-late", "sid-late.jsonl", [msg("l1", DAY + "T10:30:00Z", inp=1), msg("l2", DAY + "T11:30:00Z", inp=1)])
+put(os.path.join("C--toy-late", "sid-late", "subagents"), "agent-1.jsonl",
+    [msg("ls1", DAY + "T10:40:00Z", inp=1 * M), msg("ls2", DAY + "T11:40:00Z", inp=1 * M)])
+with open(os.path.join(proj, "C--toy-late", "sid-late", "subagents", "agent-1.meta.json"), "w", encoding="utf-8") as f:
+    json.dump({"agentType": "Explore"}, f)
+bind("sid-late", LATE)
+late = cost.orchestrator_cost(sess, LATE, os.path.join(closed, "audit.tsv"), proj)
+s.eq("closed phase: calls after the close row", (late["calls"], late["subagents"]["Explore"]["tokens"]["claude-opus-5-5"]["input"]), (1, 1 * M))
+lo = cost.orchestrator_cost(sess, LATE, os.path.join(open_, "audit.tsv"), proj)
+s.eq("open phase: every call counts", (lo["calls"], lo["subagents"]["Explore"]["tokens"]["claude-opus-5-5"]["input"]), (2, 2 * M))  # negative control
+os.remove(os.path.join(sess, "sid-late.json"))
+
 # r1-F2.x: the block names the models of the chat's subagents (an unpriced one with its tokens, beside the priced one of the same type) and each run's wall
 tk = lambda n: dict.fromkeys(cost.FIELDS, 0) | {"input": n}  # noqa: E731
 subs = {"Explore": {"tokens": {"claude-sonnet-5-5": tk(M), "claude-mystery-9": tk(500_000)}, "usd": 2.0},

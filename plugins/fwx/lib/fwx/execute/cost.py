@@ -220,8 +220,8 @@ def _when(text):
         return None
 
 
-def _calls(path, since, main_only):
-    """`[(time, model, tokens)]` of the calls at or after `since`, a message once at its last line, oldest first; None when unreadable."""
+def _calls(path, since, main_only, until=None):
+    """`[(time, model, tokens)]` of the calls at or after `since` (and at or before `until`, when given), a message once at its last line, oldest first; None when unreadable."""
     try:
         f = open(path, encoding="utf-8", errors="replace")
     except OSError:
@@ -239,7 +239,7 @@ def _calls(path, since, main_only):
             if main_only and d.get("isSidechain"):
                 continue
             at = _when(d.get("timestamp"))
-            if at is not None and at >= since:
+            if at is not None and at >= since and (until is None or at <= until):
                 seen[m.get("id") or "line%d" % n] = (at, m["model"], _tokens(m["usage"]))
     return sorted(seen.values(), key=lambda c: c[0])
 
@@ -304,10 +304,10 @@ def _add(into, tokens):
             total[k] += t[k]
 
 
-def _session(sid, start, projects):
-    """`(calls, rewrites, subagents)` of one session's transcript from `start`, or None when it has none."""
+def _session(sid, start, projects, until=None):
+    """`(calls, rewrites, subagents)` of one session's transcript from `start` to `until` (None: no end), or None when it has none."""
     files = glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl"))
-    calls = _calls(files[0], start, True) if files else None
+    calls = _calls(files[0], start, True, until) if files else None
     if calls is None:
         return None
     rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
@@ -328,7 +328,7 @@ def _session(sid, start, projects):
                 kind = json.load(f).get("agentType")
         except (OSError, ValueError, AttributeError):
             continue
-        got = _calls(meta[:-len(".meta.json")] + ".jsonl", start, False)
+        got = _calls(meta[:-len(".meta.json")] + ".jsonl", start, False, until)
         if got and isinstance(kind, str):
             _add(subs.setdefault(kind, {}), _sum(got))
     return calls, rewrites, subs
@@ -346,7 +346,7 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
     rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
     bound = _sessions(sessions, phase_rel, env_sid)
     for sid in bound:
-        got = _session(sid, start, projects)
+        got = _session(sid, start, projects, _closed_at(audit))
         if got is None:
             continue
         calls, rw, sub = got
