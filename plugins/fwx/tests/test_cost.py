@@ -66,7 +66,8 @@ s.eq("opus line", cost.figure({"claude-opus-5-5": o}), "4.1M tok $19.20")
 s.eq("mixed models: the tokens of the priced ones, then the unpriced", cost.figure({"claude-opus-5-5": o, "claude-mystery-9": u}),
      "4.1M tok $19.20 + no price for claude-mystery-9 (3.1M tok)")
 s.eq("no tokens", cost.figure({}), "no tokens")
-s.eq("human", [cost.human(n) for n in (999, 1000, 790_604, 1_000_000)], ["999", "1.0k", "790.6k", "1.0M"])
+s.eq("human", [cost.human(n) for n in (999, 1000, 790_604, 999_949, 999_950, 999_999, 1_000_000)],
+     ["999", "1.0k", "790.6k", "999.9k", "1.0M", "1.0M", "1.0M"])  # o-r2-F2 red: got '1000.0k' for 999_950 and 999_999
 
 # no transcript line of a model, no usage: nothing priced as zero
 s.eq("empty file", cost.read_transcript(os.path.join(tmp, "missing.jsonl")), None)

@@ -90,7 +90,7 @@ def price(model, t):
 
 
 def human(n):
-    return "%.1fM" % (n / 1e6) if n >= 1e6 else "%.1fk" % (n / 1e3) if n >= 1e3 else str(n)
+    return "%.1fM" % (n / 1e6) if n >= 999_950 else "%.1fk" % (n / 1e3) if n >= 1e3 else str(n)
 
 
 def figure(tokens):
