@@ -266,14 +266,14 @@ def _first_row(audit):
 
 
 def _closed_at(audit):
-    """When the phase's last stage row names the `closed` stage, else None."""
+    """When the phase's last stage row names a closed stage (`closed`, `cancelled`), else None."""
     try:
         with open(audit, encoding="utf-8") as f:
             rows = [r.split("\t") for r in f.read().splitlines()[1:] if r.strip()]
     except OSError:
         return None
     stages = [r for r in rows if len(r) > 3 and r[1] == "stage"]
-    return _when(stages[-1][0]) if stages and stages[-1][3].split(" ", 1)[0] == "closed" else None
+    return _when(stages[-1][0]) if stages and stages[-1][3].split(" ", 1)[0] in state.CLOSED_STAGES else None
 
 
 def _sessions(sessions, phase_rel, env_sid):
