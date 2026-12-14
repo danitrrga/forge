@@ -3,7 +3,7 @@
 Read-only. `read_transcript(path)` gives `{model id: {input, output, cache_read, write_5m, write_1h}}` from the usage of each assistant message,
 each message counted once at its last line (Claude Code writes one message on a line per content block, and a streamed one grows).
 `price(model, tokens)` is the $ or None: a model whose name holds no family of PRICE has no price, never $0 and never another model's rate.
-`describe` is the one-line form. `projects_dir()` follows CLAUDE_CONFIG_DIR and `folder_key(path)` is the folder Claude Code keeps a working
+`figure(tokens)` is the one-line form: tokens beside the $, `no price for <model>` with its tokens for a model without one. `projects_dir()` follows CLAUDE_CONFIG_DIR and `folder_key(path)` is the folder Claude Code keeps a working
 directory's transcripts in.
 
 PRICE is $ per million tokens (input, output, cache read) of the API list price, from the claude-api skill's table cached in November 2026; a
@@ -89,11 +89,16 @@ def price(model, t):
     return (t["input"] * pin + t["output"] * pout + t["cache_read"] * pread + t["write_5m"] * pin * WRITE_5M + t["write_1h"] * pin * WRITE_1H) / 1e6
 
 
-def describe(model, t):
-    p = price(model, t)
-    tail = "no price for %s" % model if p is None else "$%.2f" % p
-    return "%s: in %s, out %s, cache read %s, write 5m %s, write 1h %s | %s" % (
-        model, *("{:,}".format(t[k]) for k in FIELDS), tail)
+def human(n):
+    return "%.1fM" % (n / 1e6) if n >= 1e6 else "%.1fk" % (n / 1e3) if n >= 1e3 else str(n)
+
+
+def figure(tokens):
+    """`{model: tokens}` as `<n> tok $x` for the models with a price, then `no price for <model> (<n> tok)` for each without; `no tokens` for none."""
+    got = {m: price(m, t) for m, t in tokens.items()}
+    priced = [m for m in sorted(tokens) if got[m] is not None]
+    parts = ["%s tok $%.2f" % (human(sum(sum(tokens[m].values()) for m in priced)), sum(got[m] for m in priced))] if priced else []
+    return " + ".join(parts + ["no price for %s (%s tok)" % (m, human(sum(tokens[m].values()))) for m in sorted(tokens) if got[m] is None]) or "no tokens"
 
 
 def _role(unit):
@@ -200,11 +205,10 @@ def workers_cost(runs_dir, part_dir, projects=None):
 
 
 def role_text(r):
-    """The figure of a role: `$x`, `no price for <model>` for the models without one (after the $ of the rest), or NOT RUN, NOT ARMED with what was looked for."""
+    """The figure of a role (see `figure`), or NOT RUN, NOT ARMED with what was looked for."""
     if r["found"] < r["looked"]:
         return "%s (looked for %d, found %d)" % (NOT_ARMED, r["looked"], r["found"])
-    parts = ["$%.2f" % r["usd"]] if r["usd"] is not None else []
-    return " + ".join(parts + ["no price for %s" % m for m in r["unpriced"]]) or "no tokens"
+    return figure(r["tokens"])
 
 
 GAP = 300
@@ -360,11 +364,10 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
 
 
 def orchestrator_text(o):
-    """The chat's figure like a role's: `$x` (and `no price for <model>`), then the rewrites; NOT RUN, NOT ARMED with no session."""
+    """The chat's figure like a role's, then the rewrites; NOT RUN, NOT ARMED with no session."""
     if o is None:
         return NOT_ARMED
-    parts = ["$%.2f" % o["usd"]] if o["usd"] is not None else []
-    text = " + ".join(parts + ["no price for %s" % m for m in o["unpriced"]]) or "no tokens"
+    text = figure(o["tokens"])
     r = o["rewrites"]
     return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, $%.2f" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), r["usd"])
 
