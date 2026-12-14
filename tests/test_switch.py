@@ -337,6 +337,11 @@ def scenario_b(c):
         with open(pfile) as fh:
             text = fh.read()
     want("b: a switch to a profile with instructions relaunches with its prompt file", (len(rs), text and text.startswith("- a rule\n")), (2, True))
+    # Review of PR 419: a resumed conversation reuses the system prompt of its first request (claude's snapshot), so without
+    # `--system-prompt-snapshot off` the new profile's instructions would not apply, nor the old one's go, until compaction. Every
+    # relaunch rebuilds the prompt from its own flags (A -> B -> C would otherwise bring A's back).
+    want("b: the relaunch rebuilds the system prompt from the new flags", rs[1:] and flag(rs[1]["argv"], "--system-prompt-snapshot"), "off")
+    want("b: the first run keeps claude's snapshot (a new conversation)", "--system-prompt-snapshot" in rs[0]["argv"], False)
     # a /clear gave the conversation a new id: that one is resumed; a value that is not an id is not passed to claude
     new = str(uuid.uuid4())
     code, so, se, log, _ = c.run([{"do": [["switch", ["@list"], {"CLAUDE_CODE_SESSION_ID": new}], ["sleep", 60]]}, {}])

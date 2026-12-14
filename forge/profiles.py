@@ -278,8 +278,9 @@ def resolve(project, prof, profile):
 
 
 def instructions(d):
-    """The text a session of definition `d` gets appended to its system prompt (--append-system-prompt): its `instructions` lines
-    joined, each `~/` that starts a word as this machine's home, or "" when it has none (no flag then). A definition `forge new @NAME`
+    """The text a session of definition `d` gets appended to its system prompt (launch writes it to a 0600 file, passed as
+    --append-system-prompt-file): its `instructions` lines joined, each `~/` that is not inside a word or a path (HOME_WORD) as this
+    machine's home, or "" when it has none (no flag and no file then). A definition `forge new @NAME`
     holds in memory (pending_definitions) has only the keys it wrote, so a missing key is none."""
     return "\n".join(HOME_WORD.sub(lambda m: lib.HOME, line) for line in d.get("instructions") or [])
 
