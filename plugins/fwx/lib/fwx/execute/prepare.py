@@ -496,8 +496,9 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
         reason = "base %s is red: %s" % (base[:8], ", ".join("%s=%s" % (r["cmd"], "none" if r["rc"] is None else r["rc"]) for r in red))
         raise RedBase({"status": "needs-owner", "reason": reason, "phase_dir": phase, "rounds": "%d/%d" % (used, cap)},
                       "\n".join("--- %s\n%s" % (r["cmd"], verify.tail(r["output"])) for r in red))
+    if not gating:
+        _unmoved(top, base)  # also after a CI answer: the wait for a run can be long
     if not gating and red is None:
-        _unmoved(top, base)
         _remember(part, base, recipe, {part, phase}, cfg)
     _write(made, folder)
     if not gating and not revert and not fixing and tasks and len(_done(top, branch, name, tasks)) == len(tasks):
