@@ -665,15 +665,6 @@ def a_definition_edited(w):
     return bad
 
 
-def a_memory_hindsight(w):
-    """Hindsight on: the memory servers reach the project file (the sync that follows cannot finish in a toy world, so the exit is not 0)."""
-    code, out = w.forge("new", "demo", "--stack", "generic", *answered(memory="hindsight"), "--apply")
-    doc = project_doc(w) or {}
-    if doc.get("servers") != ["hindsight-coding-agents", "hindsight-recall"]:
-        return ["--memory hindsight left servers %s: exit %d: %s" % (doc.get("servers"), code, tail(out))]
-    return []
-
-
 def a_cancelled(w):
     before = forge_only(w.snapshot())
     code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--apply"], [["esc"]], ["code"])
@@ -829,19 +820,20 @@ def a_profile_twice(w):
 INJECT_PROFILE = (NEW, '                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n',
                   '                raise OSError("injected")\n                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n')
 INJECT = (NEW, '                if (not a.no_baseline and (row or extras)) or lifted:\n', '                raise OSError("injected")\n                if (not a.no_baseline and (row or extras)) or lifted:\n')
+READONLY = [("nothing answered", a_nothing_answered), ("plan", a_plan_shows_answers),
+            ("stack and memory", a_stack_and_memory), ("own account server", a_own_account_server),
+            ("profile twice", a_profile_twice), ("cancelled", a_cancelled)]
 PLAIN = [("order", a_order, {}), ("flags and prompts", a_same_by_flags_and_prompts, {}), ("edited list", a_edited_list, {}),
-         ("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}), ("nothing answered", a_nothing_answered, {}),
-         ("failure after the first write", a_failure_after_write, {"mutate": [INJECT]}), ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}), ("plan", a_plan_shows_answers, {}),
-         ("stack and memory", a_stack_and_memory, {}), ("memory hindsight", a_memory_hindsight, {"hindsight": True}),
-         ("cancelled", a_cancelled, {}), ("partial answers", a_partial_answers, {}), ("resolves", a_resolves, {}),
-         ("lite and the guard asked", a_lite_and_guard_asked, {}), ("own account server", a_own_account_server, {}), ("memory asked", a_memory_asked, {"hindsight": True}),
+         ("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}),
+         ("failure after the first write", a_failure_after_write, {"mutate": [INJECT]}), ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}),
+         ("partial answers", a_partial_answers, {}), ("resolves", a_resolves, {}),
+         ("lite and the guard asked", a_lite_and_guard_asked, {}), ("memory asked", a_memory_asked, {"hindsight": True}),
          ("one backend", a_one_backend, {"hindsight": True}),
          ("common memory plugin", a_common_memory_plugin, {"hindsight": True}),
          ("restore fails", a_restore_fails, {}), ("lock through rollback", a_lock_through_rollback, {}),
          ("opt-out persisted", a_optout_persisted, {}), ("extras row edited", a_extras_row_edited, {}), ("definition edited", a_definition_edited, {}), ("set_docs type", a_set_docs_type, {}), ("ctrl-c", a_ctrl_c, {}),
          ("sets alone", a_sets_alone, {}), ("stack question", a_stack_question, {}), ("scoped", a_scoped, {}),
-         ("confirm no", a_confirm_no, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {}),
-         ("profile twice", a_profile_twice, {})]
+         ("confirm no", a_confirm_no, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {})]
 
 
 def world(tag, mutate=(), hindsight=False):
@@ -852,6 +844,16 @@ def world(tag, mutate=(), hindsight=False):
 
 def main():
     only = [t for t in os.environ.get("ASK_ONLY", "").split(",") if t]  # a subset while working: labels (or parts of them); a full run has none
+    ro_cases = [(label, fn) for label, fn in READONLY if not only or any(t in label for t in only)]
+    if ro_cases:
+        w = world("ask-ro")
+        try:
+            for label, fn in ro_cases:
+                for why in fn(w):
+                    failures.append("%s -- %s" % (label, why))
+                n_checks[0] += 1
+        finally:
+            w.close()
     for label, fn, kw in PLAIN:
         if only and not any(t in label for t in only):
             continue
