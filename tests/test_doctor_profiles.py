@@ -84,6 +84,7 @@ sys.exit(cli.cmd_doctor(argparse.Namespace(project=only)))
 
 DEFS = {
     "empty": {"description": "contributes nothing"},
+    "notes": {"description": "only instructions", "instructions": ["Be terse."]},  # review of PR 419: was 'resolves to nothing'
     "toy-sec": {"description": "a server and an env that name a missing secret", "color": "green", "skills": ["toy-a"],
                 "server_kinds": ["vault"], "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}},
     "toy-sec-ok": {"description": "secrets the store has", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
@@ -94,6 +95,7 @@ PROJECTS = {
         "toy-b": {"skills": ["toy-c"], "plugins": ["toy-plugin@x"], "servers": {"analytics": "toy-echo"}}, "list": {}}}},
     "skillbad": {"profiles": {"default": "code", "offered": {"err-skill": {}}}},
     "emptyp": {"profiles": {"default": "code", "offered": {"empty": {}}}},
+    "notesp": {"profiles": {"default": "code", "offered": {"notes": {}}}},
     "secbad": {"profiles": {"default": "code", "offered": {"toy-sec": {"servers": {"vault": "toy-sec"}}}}},
     "secok": {"profiles": {"default": "code", "offered": {"toy-sec-ok": {"servers": {"vault": "toy-sec-ok"}}}}},
     "noof": {"profiles": {"default": "code", "offered": {}}},
@@ -163,7 +165,7 @@ def row(w, only=None, whole=False, claude=True):
 def main():
     try:
         # World A: every way a profile fails, and a secret that resolves.
-        a = world(["good", "none", "skillbad", "emptyp", "secbad", "secok"])
+        a = world(["good", "none", "skillbad", "emptyp", "secbad", "secok", "notesp"])
         for label, only, whole in (("child, aggregate", None, False), ("forge doctor", None, True),
                                    ("child, project", "skillbad", False), ("forge doctor skillbad", "skillbad", True)):
             lvl, det, out = row(a, only, whole)
@@ -184,6 +186,9 @@ def main():
                   lvl == "FAIL" and "emptyp/empty" in det and "nothing" in det, "got %s %r" % (lvl, det))
         lvl, det, out = row(a, None, False)
         check("4: ... and the aggregate names it", "emptyp/empty" in det, "got %s %r" % (lvl, det))
+        lvl, det, out = row(a, "notesp", False)
+        check("4: a profile whose only content is instructions adds something: PASS", lvl == "PASS" and "1 profile(s)" in det,
+              "got %s %r" % (lvl, det))
 
         for label, only, whole in (("child, aggregate", None, False), ("forge doctor", None, True),
                                    ("child, project", "secbad", False), ("forge doctor secbad", "secbad", True)):

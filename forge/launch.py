@@ -6,7 +6,8 @@ claude and nothing of forge stays behind.
 
 forge start @NAME [--dry-run] [ARGS...]  claude started in the project of the current directory with its session profile
 NAME (forge/profiles.py), through per-process flags and no shared file: `--settings` carries the skills, plugins,
-permissions and env of the profile, `--strict-mcp-config --mcp-config` its servers, `--append-system-prompt` the definition's instructions when it has any, and a new session gets `--session-id` and
+permissions and env of the profile, `--strict-mcp-config --mcp-config` its servers, `--append-system-prompt-file` the definition's instructions when it has any (a third
+file, so the text is never in argv), and a new session gets `--session-id` and
 a record (profiles.session_record). Nothing of the project is written and neither is ~/.claude.json, so two sessions of one
 project can run two profiles at once. Both files are state under lib.STATE, regenerated at every start (the servers' file
 holds resolved secrets, so both are 0600). ARGS may not carry --settings, --mcp-config or --strict-mcp-config: the profile sets them
@@ -43,7 +44,7 @@ from forge import framework, lib, mcp, profiles, skills
 
 # claude's own flags that mean the session is not a new one, or already has the id the user chose: no `--session-id` of ours.
 NOT_NEW = ("-r", "--resume", "-c", "--continue", "--session-id", "--from-pr")
-PROFILE_FLAGS = ("--settings", "--mcp-config", "--strict-mcp-config")  # the flags a profile start sets itself
+PROFILE_FLAGS = ("--settings", "--mcp-config", "--strict-mcp-config", "--append-system-prompt-file")  # the flags a profile start sets itself
 # What a relaunch repeats of the arguments the session was started with: an allowlist, not a parser of claude's command line. A prompt,
 # -p and the session flags are never repeated; every other flag is named on the launcher's line. --add-dir takes every value up to
 # the next flag, as claude's own parser does, and so do the tool lists: dropping a restriction would fail open.
@@ -353,24 +354,29 @@ def _target(who, text):
 
 def _flags(project, prof, profile):
     """(the claude flags of `profile`, the --settings document, the --mcp-config document, the env keys that are secrets, the two
-    paths they go to), or raises profiles.ProfileError. The default label is the project file as it is: no flags, no documents.
-    Nothing is written."""
+    paths they go to, the instructions file as (path, text) or None), or raises profiles.ProfileError. The default label is the
+    project file as it is: no flags, no documents. Nothing is written."""
     if profile == prof["profiles"]["default"]:
-        return [], None, None, None, None, None
+        return [], None, None, None, None, None, None
     lists = profiles.resolve(project, prof, profile)
     settings, mcp_file, from_secrets = session_files(project, prof, profile, lists)
     base = os.path.join(lib.STATE, "profile-settings", project)
     settings_path, mcp_path = os.path.join(base, profile + ".json"), os.path.join(base, profile + ".mcp.json")
-    # The definition's instructions reach this session only; none, no flag, so a profile without them starts as it always did.
-    told = ["--append-system-prompt", lists["instructions"]] if lists["instructions"] else []
+    # The definition's instructions reach this session only, through a file: argv is readable by every local user (`ps`), has a
+    # length limit, and a first line that starts with `-` would read as a flag. None, no flag and no file, as before the field.
+    prompt = (os.path.join(base, profile + ".prompt.md"), lists["instructions"]) if lists["instructions"] else None
+    told = ["--append-system-prompt-file", prompt[0]] if prompt else []
     # --mcp-config takes any number of values and would swallow a prompt that follows it: a flag with one value comes after.
-    return told + ["--strict-mcp-config", "--mcp-config", mcp_path, "--settings", settings_path], settings, mcp_file, from_secrets, settings_path, mcp_path
+    return (told + ["--strict-mcp-config", "--mcp-config", mcp_path, "--settings", settings_path], settings, mcp_file, from_secrets,
+            settings_path, mcp_path, prompt)
 
 
-def _write_files(settings, mcp_file, settings_path, mcp_path):
+def _write_files(settings, mcp_file, settings_path, mcp_path, prompt=None):
     if settings is not None:
         lib.write_text(settings_path, json.dumps(settings, indent=2) + "\n", mode=0o600)
         lib.write_text(mcp_path, json.dumps(mcp_file, indent=2) + "\n", mode=0o600)
+    if prompt:
+        lib.write_text(prompt[0], prompt[1] + "\n", mode=0o600)
 
 
 def _resume_id(req, sid):
@@ -414,8 +420,8 @@ def _session(claude, argv, env, sid, project, profile, flags, carry=(), dropped=
             given = now.get("profiles")
             if now.get("frozen") or not isinstance(given, dict) or target not in [given.get("default")] + list(given.get("offered") or []):
                 raise profiles.ProfileError("project '%s' has no profile '%s'" % (project, target))
-            new_flags, settings, mcp_file, _, settings_path, mcp_path = _flags(project, now, target)
-            _write_files(settings, mcp_file, settings_path, mcp_path)
+            new_flags, settings, mcp_file, _, settings_path, mcp_path, prompt = _flags(project, now, target)
+            _write_files(settings, mcp_file, settings_path, mcp_path, prompt)
             rec = profiles.read_session(sid) or profiles.session_record(profile, project, me)
             rec.update(profile=target, at=round(time.time(), 3))
             profiles.write_session(sid, rec)
@@ -454,7 +460,7 @@ def _profile(a):
     if not profile:
         return profiles.cmd_list(argparse.Namespace(target="@", json=False, names=False, session=None))
     given = prof["profiles"]
-    settings = mcp_file = from_secrets = settings_path = mcp_path = None
+    settings = mcp_file = from_secrets = settings_path = mcp_path = prompt = None
     flags = []
     if profile != given["default"]:  # the default is the project file as it is: claude with no profile flags
         # Two --settings: claude keeps the last, so the user's would silently replace the profile while FORGE_PROFILE says it is on.
@@ -464,7 +470,7 @@ def _profile(a):
                 return _refuse("%s is set by the profile: a profile start refuses it in ARGS; run `forge start @%s` without it" % (
                     arg.split("=", 1)[0], profile))
         try:
-            flags, settings, mcp_file, from_secrets, settings_path, mcp_path = _flags(project, prof, profile)
+            flags, settings, mcp_file, from_secrets, settings_path, mcp_path, prompt = _flags(project, prof, profile)
         except profiles.ProfileError as e:
             return _refuse(str(e) + profiles.doctor_hint(project))
     fresh, resumes = new_session(args), resumed_id(args)
@@ -495,6 +501,8 @@ def _profile(a):
             for line in _describe(settings, from_secrets):
                 print("      %s" % line)
             print("  %s  (--mcp-config: %s)" % (mcp_path, ", ".join(mcp_file["mcpServers"]) or "no server"))
+        if prompt:
+            print("  %s  (--append-system-prompt-file: %d line(s) of instructions)" % (prompt[0], len(prompt[1].split("\n"))))
         if record:
             print("  %s  (the session record; the id is %s)" % (profiles.session_path(SESSION_ID if own else sid),
                                                               "a new uuid4" if own else "the one of --resume"))
@@ -503,7 +511,7 @@ def _profile(a):
                   else "continued, resumed by a title or has an id of the user's"))
         return 0
     try:
-        _write_files(settings, mcp_file, settings_path, mcp_path)
+        _write_files(settings, mcp_file, settings_path, mcp_path, prompt)
         if record:
             profiles.write_session(sid, record)
     except OSError as e:
