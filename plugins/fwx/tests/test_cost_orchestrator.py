@@ -93,6 +93,13 @@ s.eq("subagent $", {k: round(v["usd"], 2) for k, v in got["subagents"].items()},
 s.ok("no transcript text kept", "SECRET" not in json.dumps(got))
 s.ok("line", cost.orchestrator_text(got).startswith("$"), cost.orchestrator_text(got))
 
+# r1-F1: the chat that runs `wave cost` is not the phase's orchestrator: the bound session wins over a different CLAUDE_CODE_SESSION_ID,
+# whether that one has a transcript of its own (sid-env, unbound) or is bound to another phase (sid-other)
+put("C--toy-main", "sid-env.jsonl", [msg("e1", DAY + "T10:05:00Z", inp=1 * M)])
+for label, env in (("an unbound chat", "sid-env"), ("a chat bound to another phase", "sid-other")):
+    g = cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid=env)
+    s.eq("bound session beats the environment's: " + label, (g["session"], g["calls"]), ("sid-main", 4))
+
 # no file binds the session: CLAUDE_CODE_SESSION_ID finds it, in any project folder
 os.remove(os.path.join(sess, "sid-main.json"))
 s.eq("no session bound", cost.orchestrator_cost(sess, PHASE, audit, proj), None)
