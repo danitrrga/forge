@@ -248,9 +248,10 @@ def _missed(steps, tag, misses, **kw):
 # ---------------------------------------------------------------------------------------------------- the items of a pass
 
 def _as_finding(ident, o):
-    """An `outside` item as the finding a fixer or the verifier takes."""
+    """An `outside` item as the finding a fixer or the verifier takes, of severity low: a defect the diff did not make is considered, not fixed, unless the
+    verifier raises it."""
     return {"id": ident, "file": norm_path(re.sub(r":\d+\Z", "", o["where"])), "line": int(o["where"].rsplit(":", 1)[1]), "claim": o["what"],
-            "evidence": "seen outside the diff or the task, not made by it; the fix its finder proposes: " + o["fix"], "severity": "medium"}
+            "evidence": "seen outside the diff or the task, not made by it; the fix its finder proposes: " + o["fix"], "severity": "low"}
 
 
 def _items(tag, units, reports, control):
