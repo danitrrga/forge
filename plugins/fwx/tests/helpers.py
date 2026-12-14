@@ -302,7 +302,7 @@ _TOY_CACHE = {}
 
 def toy_repo(files=None):
     """A new repo on master with one commit holding `files` ({path: text}, default one README)."""
-    items = tuple(sorted((files or {"README": "toy\n"}).items()))
+    items = tuple((files or {"README": "toy\n"}).items())
     tmpl = _TOY_CACHE.get(items)
     if tmpl is None or not os.path.isdir(tmpl):
         tmpl = mkdtemp("fwx-toy-base-")
