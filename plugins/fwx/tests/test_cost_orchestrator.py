@@ -118,4 +118,30 @@ s.eq("environment session without a transcript", cost.orchestrator_cost(sess, PH
 s.eq("text with no session", cost.orchestrator_text(None), "NOT RUN, NOT ARMED")
 s.eq("no audit row", cost.orchestrator_cost(sess, PHASE, os.path.join(tmp, "none.tsv"), proj, env_sid="sid-main"), None)
 
+# r1-F3: the wall of a closed phase ends at its close row, not at now (a later call must give the same wall)
+def toy_phase(name, *rows):
+    d = os.path.join(tmp, name)
+    os.makedirs(d)
+    with open(os.path.join(d, "audit.tsv"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("date\tkind\tsha\tdetail\trc\n" + "".join("%sT%s\t%s\tabc\t%s\t\n" % (DAY, at, kind, detail) for at, kind, detail in rows))
+    return d
+
+
+def wall(d, now=None):
+    return cost.phase_cost(os.path.join(tmp, "no-runs"), sess, d, PHASE, proj, now=now)["wall"]
+
+
+NOW = datetime.datetime(2031, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
+closed = toy_phase("closed-phase", ("10:00:00Z", "stage", "executing"), ("11:00:00Z", "stage", "closed"), ("11:30:00Z", "evidence", "late note"))
+s.eq("closed phase: wall ends at the close row", wall(closed, NOW), 3600.0)
+s.eq("closed phase: the same wall at any later time", wall(closed, NOW + 86400), 3600.0)
+open_ = toy_phase("open-phase", ("10:00:00Z", "stage", "executing"))
+s.eq("open phase: wall runs to now", wall(open_, NOW), NOW - cost._when(DAY + "T10:00:00Z"))
+
+# r1-F7: a cancelled phase ends at its row too, and a phase reopened after a close is open again
+cancelled = toy_phase("cancelled-phase", ("10:00:00Z", "stage", "executing"), ("12:00:00Z", "stage", "cancelled"))
+s.eq("cancelled phase: wall ends at the cancel row", wall(cancelled, NOW), 7200.0)
+reopened = toy_phase("reopened-phase", ("10:00:00Z", "stage", "executing"), ("11:00:00Z", "stage", "closed"), ("12:00:00Z", "stage", "executing"))
+s.eq("reopened phase: wall runs to now", wall(reopened, NOW), NOW - cost._when(DAY + "T10:00:00Z"))
+
 s.done()
