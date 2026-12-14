@@ -169,7 +169,7 @@ _INPROC = helpers.inproc_runner(ROOT)
 
 def cli(root, cwd, fake, *args, stdin=None, **kw):
     if root == ROOT:
-        return _INPROC(cwd, "linear", *args, env=env(fake, **kw), input=stdin)
+        return _INPROC(cwd, "linear", *args, env=env(fake, **kw), input=stdin, replace_env=True)
     return subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "linear"] + list(args), cwd=cwd,
                           env=env(fake, **kw), input=stdin, capture_output=True, text=True, timeout=60)
 
@@ -400,6 +400,22 @@ def case_no_key(s, root, repo, bare):
     r = cli(root, repo, f, "comment", "TOY-1", "--kind", "claim", stdin="x", key=None)
     s.eq("no key, a write: exit 2", r.returncode, 2)
     s.eq("no key: no request reached Linear", len(f.requests), 0)
+    # Seen red before replace_env=True: inproc_runner merged clean_env() over os.environ, leaking LINEAR_API_KEY back:
+    #   FAIL: no key (host env has LINEAR_API_KEY): exit 2: got 0, want 2
+    #   FAIL: no key (host env has LINEAR_API_KEY): no request reached Linear: got 1, want 0
+    prev = os.environ.get("LINEAR_API_KEY")
+    os.environ["LINEAR_API_KEY"] = "leaked-host-key"
+    try:
+        r = cli(root, repo, f, "list", "--label", "factory", key=None)
+        s.eq("no key (host env has LINEAR_API_KEY): exit 2", r.returncode, 2)
+        s.ok("no key (host env has LINEAR_API_KEY): says LINEAR_API_KEY is not set",
+             r.stderr.startswith("LINEAR_API_KEY is not set: "), "stderr %r" % r.stderr)
+        s.eq("no key (host env has LINEAR_API_KEY): no request reached Linear", len(f.requests), 0)
+    finally:
+        if prev is None:
+            os.environ.pop("LINEAR_API_KEY", None)
+        else:
+            os.environ["LINEAR_API_KEY"] = prev
     f.close()
 
 

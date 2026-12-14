@@ -407,9 +407,9 @@ class Suite:
 
 def inproc_runner(root=ROOT):
     """In-process equivalent of `runner(root)` for tests against `ROOT`: switches cwd and env cleanly,
-    dispatches via bin/fwx's routes + fwx.commands.<mod>.main, and returns subprocess.CompletedProcess."""
+    calls bin/fwx's own main(argv) (with text_streams neutralised and config._warned reset), and returns
+    subprocess.CompletedProcess. With `replace_env=True`, `env` is used verbatim instead of merging into clean_env()."""
     import contextlib
-    import importlib
     import importlib.machinery
     import importlib.util
     import io
@@ -422,14 +422,14 @@ def inproc_runner(root=ROOT):
     )
     fwx_bin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fwx_bin)
+    fwx_bin.text_streams = lambda: None
 
-    def run(cwd, *args, env=None, input=None):
-        from fwx import routes
+    def run(cwd, *args, env=None, input=None, replace_env=False):
         argv = list(args)
         old_cwd = os.getcwd()
         old_env = os.environ.copy()
         old_stdin = sys.stdin
-        new_env = clean_env(**(env or {}))
+        new_env = dict(env) if (replace_env and env is not None) else clean_env(**(env or {}))
         so, se = io.StringIO(), io.StringIO()
         rc = 0
         try:
@@ -438,34 +438,20 @@ def inproc_runner(root=ROOT):
             os.environ.update(new_env)
             if input is not None:
                 sys.stdin = io.StringIO(input)
+            cfg = sys.modules.get("fwx.config")
+            if cfg is not None:
+                cfg._warned = False
             with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
-                if not argv or argv[0] in ("help", "-h", "--help"):
-                    fwx_bin.usage(sys.stdout)
-                    rc = 0
-                else:
-                    old = routes.refusal(argv)
-                    if old:
-                        sys.stderr.write(old + "\n")
-                        rc = 2
+                try:
+                    rc = fwx_bin.main(argv) or 0
+                except SystemExit as e:
+                    if e.code is None:
+                        rc = 0
+                    elif isinstance(e.code, int):
+                        rc = e.code
                     else:
-                        got = routes.route(argv) if fwx_bin.NAME.match(argv[0]) else None
-                        if got is None:
-                            sys.stderr.write("fwx: unknown command: %s\n\n" % argv[0])
-                            fwx_bin.usage(sys.stderr)
-                            rc = 2
-                        elif got[0] == "help":
-                            fwx_bin.usage(sys.stdout, got[1])
-                            rc = 0
-                        elif got[0] == "verb?":
-                            verbs = sorted({r[0].split()[1] for r in routes.objects()[got[1]] if len(r[0].split()) > 1 and not r[0].split()[1].startswith("--")})
-                            sys.stderr.write("fwx %s: %s (%s)\n" % (got[1], "unknown verb: %s" % argv[1] if len(argv) > 1 else "needs a verb", "|".join(verbs)))
-                            rc = 2
-                        else:
-                            mod = importlib.import_module("fwx.commands." + got[0])
-                            try:
-                                rc = mod.main(got[1]) or 0
-                            except SystemExit as e:
-                                rc = e.code if isinstance(e.code, int) else 1
+                        sys.stderr.write(str(e.code) + "\n")
+                        rc = 1
         finally:
             sys.stdin = old_stdin
             os.chdir(old_cwd)
