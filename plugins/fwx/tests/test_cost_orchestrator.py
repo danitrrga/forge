@@ -91,7 +91,8 @@ s.eq("subagents", {k: {m: x["input"] for m, x in v["tokens"].items()} for k, v i
      {"fwx:reviewer": {"claude-opus-5-5": 2 * M}, "Explore": {"claude-sonnet-5-5": 1 * M}})
 s.eq("subagent $", {k: round(v["usd"], 2) for k, v in got["subagents"].items()}, {"fwx:reviewer": 8.0, "Explore": 2.0})
 s.ok("no transcript text kept", "SECRET" not in json.dumps(got))
-s.ok("line", cost.orchestrator_text(got).startswith("$"), cost.orchestrator_text(got))
+# r1-F4: the chat shows its tokens (4 + 600 + 580,000 + 210,000) beside the $
+s.ok("line", cost.orchestrator_text(got).startswith("790.6k tok $"), cost.orchestrator_text(got))
 
 # r1-F5.x: two sessions bound to the phase (a resumed chat) are both its orchestrator: their calls and $ add up
 put("C--toy-main", "sid-main2.jsonl", [msg("m1", DAY + "T10:03:00Z", inp=1, read=100_000), msg("m2", DAY + "T10:04:00Z", inp=1, read=100_000)])
