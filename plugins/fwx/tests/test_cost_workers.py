@@ -7,8 +7,8 @@ fallback and a failed Gemini seat with their one-line reasons, review seats per 
 Gemini to Claude billed once, and a role whose worker has no transcript folder `NOT RUN, NOT ARMED (looked for 2, found 1)`.
 
 Seen red on the code before it: `AttributeError: module 'fwx.execute.cost' has no attribute 'workers_cost'`; then, on variants of cost.py:
-  matching a worker by unit and role and taking the last worktree (heal 09's analyze.py):  FAIL: council fallback $: got '$8.00', want '$4.00'
-  a missing folder summed as zero:                                                          FAIL: executor: got '$4.00', want 'NOT RUN, NOT ARMED (looked for 2, found 1)'
+  matching a worker by unit and role and taking the last worktree (heal 09's analyze.py):  FAIL: council fallback $: got 'NOT RUN, NOT ARMED (looked for 3, found 2)', want '$4.00'
+  a missing folder counted as found, so summed as zero:                                     FAIL: executor: got '$8.00', want 'NOT RUN, NOT ARMED (looked for 3, found 2)'
   an unpriced model summed as $0:                                                           FAIL: verifier: got '$0.00', want 'no price for claude-mystery-9'
 """
 import json
