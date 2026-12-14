@@ -15,9 +15,16 @@ billed from its own folder and never twice. A Claude worker whose folder or tran
 never $0; a worker of another agent is a Gemini seat, counted and never priced. Roles come from the unit: `fix*` fixer, `*-verifier` verifier, `rN-council` council
 (a Claude one is the council fallback), `rN-sec` security, `rN` reviewer, `T*` executor.
 
+`orchestrator_cost(sessions, phase_rel, audit, projects, env_sid=None)` reads the chat of the phase: its session is a file of the sessions folder bound to the phase
+(`phase_rel`, the folder relative to the checkout) or CLAUDE_CODE_SESSION_ID (`env_sid`), its transcript is `<sid>.jsonl` in any project folder. Only the main-chat
+calls from the phase's first `audit.tsv` row count, a wake's reads included; its subagents are summed by agent type (their meta file) and model. A cache rewrite is
+a call more than 5 minutes after the previous one that wrote at least half of its context; they are one line (count, tokens written, $). None when no session
+or no first row is found. Only numbers, models, agent types and session ids are kept, never text.
+
 Imports only the standard library.
 """
 import glob
+import datetime
 import json
 import os
 import re
@@ -193,3 +200,127 @@ def role_text(r):
         return "%s (looked for %d, found %d)" % (NOT_ARMED, r["looked"], r["found"])
     parts = ["$%.2f" % r["usd"]] if r["usd"] is not None else []
     return " + ".join(parts + ["no price for %s" % m for m in r["unpriced"]]) or "no tokens"
+
+
+GAP = 300
+SESSION_FILE = re.compile(r"[A-Za-z0-9._-]+\.json")
+
+
+def _when(text):
+    try:
+        return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _calls(path, since, main_only):
+    """`[(time, model, tokens)]` of the calls at or after `since`, a message once at its last line, oldest first; None when unreadable."""
+    try:
+        f = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    seen = {}
+    with f:
+        for n, line in enumerate(f):
+            try:
+                d = json.loads(line)
+                m = d.get("message")
+            except (ValueError, AttributeError):
+                continue
+            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str):
+                continue
+            if main_only and d.get("isSidechain"):
+                continue
+            at = _when(d.get("timestamp"))
+            if at is not None and at >= since:
+                seen[m.get("id") or "line%d" % n] = (at, m["model"], _tokens(m["usage"]))
+    return sorted(seen.values(), key=lambda c: c[0])
+
+
+def _sum(calls):
+    out = {}
+    for _, model, t in calls:
+        total = out.setdefault(model, dict.fromkeys(FIELDS, 0))
+        for k in FIELDS:
+            total[k] += t[k]
+    return out
+
+
+def _usd(tokens):
+    priced = [price(m, t) for m, t in tokens.items()]
+    return sum(p for p in priced if p is not None) if any(p is not None for p in priced) else None
+
+
+def _first_row(audit):
+    try:
+        with open(audit, encoding="utf-8") as f:
+            rows = [r.split("\t")[0] for r in f.read().splitlines()[1:] if r.strip()]
+    except OSError:
+        return None
+    return _when(rows[0]) if rows else None
+
+
+def _sessions(sessions, phase_rel, env_sid):
+    want = os.path.normpath(phase_rel).replace(os.sep, "/")
+    found = [env_sid] if env_sid else []
+    for name in sorted(os.listdir(sessions)) if os.path.isdir(sessions) else []:
+        if not SESSION_FILE.fullmatch(name) or name.endswith(".budget.json"):
+            continue
+        try:
+            with open(os.path.join(sessions, name), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        there = data.get("phase_dir") if isinstance(data, dict) else None
+        if isinstance(there, str) and os.path.normpath(there).replace(os.sep, "/") == want and name[:-5] not in found:
+            found.append(name[:-5])
+    return found
+
+
+def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
+    """`{session, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd}, subagents: {type: {tokens, usd}}}`, or None."""
+    projects = projects or projects_dir()
+    start = _first_row(audit)
+    if start is None:
+        return None
+    for sid in _sessions(sessions, phase_rel, env_sid):
+        files = glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl"))
+        calls = _calls(files[0], start, True) if files else None
+        if calls is None:
+            continue
+        tokens = _sum(calls)
+        rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
+        for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
+            written = t["write_5m"] + t["write_1h"]
+            if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
+                rewrites["count"] += 1
+                rewrites["tokens"] += written
+                rewrites["usd"] += price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"])) or 0.0
+        subs = {}
+        for meta in glob.glob(os.path.join(glob.escape(os.path.dirname(files[0])), glob.escape(sid), "subagents", "*.meta.json")):
+            try:
+                with open(meta, encoding="utf-8") as f:
+                    kind = json.load(f).get("agentType")
+            except (OSError, ValueError, AttributeError):
+                continue
+            got = _calls(meta[:-len(".meta.json")] + ".jsonl", start, False)
+            if got and isinstance(kind, str):
+                total = subs.setdefault(kind, {})
+                for model, t in _sum(got).items():
+                    into = total.setdefault(model, dict.fromkeys(FIELDS, 0))
+                    for k in FIELDS:
+                        into[k] += t[k]
+        return {"session": sid, "calls": len(calls), "tokens": tokens, "usd": _usd(tokens),
+                "unpriced": sorted(m for m, t in tokens.items() if price(m, t) is None), "rewrites": rewrites,
+                "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
+    return None
+
+
+def orchestrator_text(o):
+    """The chat's figure like a role's: `$x` (and `no price for <model>`), then the rewrites; NOT RUN, NOT ARMED with no session."""
+    if o is None:
+        return NOT_ARMED
+    parts = ["$%.2f" % o["usd"]] if o["usd"] is not None else []
+    text = " + ".join(parts + ["no price for %s" % m for m in o["unpriced"]]) or "no tokens"
+    r = o["rewrites"]
+    return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, $%.2f" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), r["usd"])

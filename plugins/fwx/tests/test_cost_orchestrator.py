@@ -82,7 +82,8 @@ s.eq("orchestrator session", got["session"], "sid-main")
 s.eq("orchestrator calls", got["calls"], 4)
 t = got["tokens"]["claude-opus-5-5"]
 s.eq("orchestrator tokens", (t["input"], t["output"], t["cache_read"], t["write_1h"]), (4, 600, 580_000, 210_000))
-s.eq("cache rewrites", (got["rewrites"]["count"], got["rewrites"]["tokens"]), (1, 200_000))
+s.eq("cache rewrites", got["rewrites"]["count"], 1)
+s.eq("rewrite tokens", got["rewrites"]["tokens"], 200_000)
 s.eq("rewrite $", round(got["rewrites"]["usd"], 4), round(200_000 * 4.0 * 2.0 / 1e6, 4))
 s.eq("subagents", {k: {m: x["input"] for m, x in v["tokens"].items()} for k, v in got["subagents"].items()},
      {"fwx:reviewer": {"claude-opus-5-5": 2 * M}, "Explore": {"claude-sonnet-5-5": 1 * M}})
