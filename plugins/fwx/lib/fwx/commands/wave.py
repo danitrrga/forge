@@ -277,7 +277,7 @@ def _close_cost(phase_dir):
             f.write("\n")
     except Exception as e:  # noqa: BLE001
         sys.stderr.write("fwx wave close: cost: %s\n" % e)
-        lines = ["cost: " + cost.NOT_ARMED]
+        lines = ["cost: %s (the reader failed: %s)" % (cost.NOT_ARMED, (str(e).splitlines() or [type(e).__name__])[0])]
     for line in lines:
         print(line, flush=True)
 
