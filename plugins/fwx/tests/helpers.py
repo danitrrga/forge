@@ -393,3 +393,57 @@ class Suite:
         print("%d checks" % self.checks)
         cleanup(bool(self.fails))
         sys.exit(1 if self.fails else 0)
+
+
+def inproc_runner(root=ROOT):
+    """In-process equivalent of `runner(root)` for tests against `ROOT`: switches cwd and env cleanly,
+    dispatches via fwx.routes + fwx.commands.<mod>.main, and returns subprocess.CompletedProcess."""
+    import contextlib
+    import importlib
+    import io
+    lib_dir = os.path.join(root, "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from fwx import routes
+
+    def run(cwd, *args, env=None):
+        argv = list(args)
+        old_cwd = os.getcwd()
+        old_env = os.environ.copy()
+        new_env = clean_env(**(env or {}))
+        so, se = io.StringIO(), io.StringIO()
+        rc = 0
+        try:
+            os.chdir(cwd)
+            os.environ.clear()
+            os.environ.update(new_env)
+            with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+                old = routes.refusal(argv) if argv else None
+                if old:
+                    sys.stderr.write(old + "\n")
+                    rc = 2
+                else:
+                    got = routes.route(argv) if argv else None
+                    if got is None:
+                        sys.stderr.write("fwx: unknown command: %s\n" % (argv[0] if argv else ""))
+                        rc = 2
+                    elif got[0] == "help":
+                        rc = 0
+                    elif got[0] == "verb?":
+                        verbs = sorted({r[0].split()[1] for r in routes.objects()[got[1]] if len(r[0].split()) > 1 and not r[0].split()[1].startswith("--")})
+                        sys.stderr.write("fwx %s: %s (%s)\n" % (got[1], "unknown verb: %s" % argv[1] if len(argv) > 1 else "needs a verb", "|".join(verbs)))
+                        rc = 2
+                    else:
+                        mod = importlib.import_module("fwx.commands." + got[0])
+                        try:
+                            rc = mod.main(got[1]) or 0
+                        except SystemExit as e:
+                            rc = e.code if isinstance(e.code, int) else 1
+        finally:
+            os.chdir(old_cwd)
+            os.environ.clear()
+            os.environ.update(old_env)
+        return subprocess.CompletedProcess(["fwx"] + argv, rc, so.getvalue(), se.getvalue())
+
+    run.root = root
+    return run
