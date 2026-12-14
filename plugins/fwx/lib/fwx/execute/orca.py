@@ -348,7 +348,7 @@ def _object(path, field):
 
 def _lean(settings, worktree):
     """A review role's settings: every plugin off but REVIEW_PLUGINS (the user's and the project's too, which the local file overrides), no project MCP server,
-    and every global skill off (the user skills folder and the keys already in `skillOverrides`; a plugin's skills follow their plugin)."""
+    and every global skill off (each non-dot folder holding a SKILL.md in the user skills folder, and the keys already in `skillOverrides`; a plugin's skills follow their plugin)."""
     home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     obj = lambda k: settings.get(k) if isinstance(settings.get(k), dict) else {}  # noqa: E731
     plugins = dict(_object(os.path.join(home, "settings.json"), "enabledPlugins"))  # layered as Claude Code does: user, then project, then the local file
@@ -357,7 +357,8 @@ def _lean(settings, worktree):
     settings["enabledPlugins"] = {k: (v if k in REVIEW_PLUGINS else False) for k, v in plugins.items()}
     settings["enableAllProjectMcpServers"], settings["enabledMcpjsonServers"] = False, []
     skills = os.path.join(home, "skills")
-    names = list(obj("skillOverrides")) + sorted(n for n in (os.listdir(skills) if os.path.isdir(skills) else []) if os.path.isdir(os.path.join(skills, n)))
+    names = list(obj("skillOverrides")) + sorted(n for n in (os.listdir(skills) if os.path.isdir(skills) else [])
+                                                 if not n.startswith(".") and os.path.isfile(os.path.join(skills, n, "SKILL.md")))  # as forge/skills.py skill_dirs
     settings["skillOverrides"] = {n: "off" for n in names}
 
 

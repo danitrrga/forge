@@ -173,6 +173,8 @@ def case_review_roles():
     home = helpers.mkdtemp("fwx-home-")
     for name in ("alpha", "beta"):
         helpers.write(os.path.join(home, "skills", name), "SKILL.md", "---\nname: %s\n---\n" % name)
+    helpers.write(os.path.join(home, "skills", ".hidden"), "SKILL.md", "x")  # a dot folder and a folder with no SKILL.md are no skill
+    helpers.write(os.path.join(home, "skills", "synced"), "notes.txt", "x")
     helpers.write(home, "settings.json", json.dumps({"enabledPlugins": {"global@shop": True, "fwx@fwx": True}}))
     source = {"env": {"TOKEN": "fake-secret"}, "enabledPlugins": {"fwx@fwx": True, "ponytail@ponytail": True, "design@shop": True},
               "enableAllProjectMcpServers": True, "enabledMcpjsonServers": ["db"], "skillOverrides": {"gamma": "off"}, "model": "opus"}
