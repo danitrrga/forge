@@ -12,7 +12,7 @@ PRICE is $ per million tokens (input, output, cache read) of the API list price,
 `workers_cost(runs_dir, part_dir, projects)` reads the runs of a phase (a run whose part is the folder or sits inside it) and attributes each worker the run
 state holds to a role: its tokens from the transcripts in the folder of its own worktree, each worktree counted once, so a relaunched or fallen-back seat is
 billed from its own folder and never twice. A Claude worker whose folder or transcript is missing makes its whole role `NOT RUN, NOT ARMED (looked for N, found M)`,
-never $0; a worker of another agent is a Gemini seat, counted and never priced. Roles come from the unit: `fix*` fixer, `*-verifier` verifier, `rN-council` council
+never $0; a worker of another agent is a Gemini seat, counted and never priced. Roles come from the unit: `fix*` and `resolve*` fixer, `*-verifier` verifier, `rN-council` council
 (a Claude one is the council fallback), `rN-sec` security, `rN` reviewer, `T*` executor.
 
 `orchestrator_cost(sessions, phase_rel, audit, projects, env_sid=None)` reads the chat of the phase: its session is a file of the sessions folder bound to the phase
@@ -37,6 +37,7 @@ WRITE_5M, WRITE_1H = 1.25, 2.0
 FIELDS = ("input", "output", "cache_read", "write_5m", "write_1h")
 ROLES = ("executor", "fixer", "reviewer", "security", "verifier", "council fallback")
 NOT_ARMED = "NOT RUN, NOT ARMED"
+SYNTHETIC = "<synthetic>"  # Claude Code's local placeholder row: no API call, every count 0
 
 
 def projects_dir():
@@ -70,7 +71,7 @@ def read_transcript(path):
                 m = json.loads(line).get("message")
             except (ValueError, AttributeError):
                 continue
-            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str):
+            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str) or m["model"] == SYNTHETIC:
                 continue
             seen[m.get("id") or "line%d" % n] = (m["model"], _tokens(m["usage"]))
     out = {}
@@ -102,7 +103,7 @@ def figure(tokens):
 
 
 def _role(unit):
-    if unit.startswith("fix"):
+    if unit.startswith(("fix", "resolve")):  # a conflict resolver runs on the fixer's model
         return "fixer"
     if unit.endswith("-verifier"):
         return "verifier"
@@ -174,8 +175,9 @@ def workers_cost(runs_dir, part_dir, projects=None):
             unit, role = w["unit"], _role(w["unit"])
             if w["agent"] != "claude":
                 out["gemini"]["seats"] += 1
-                if w.get("state") == "failed":
-                    out["gemini"]["failed"].append({"unit": unit, "why": _one_line(w.get("line"))})
+                if w.get("state") in ("failed", "stopped"):  # a seat out of quota is stopped, then the run falls back
+                    why = _one_line(w.get("line")) or (fb.get("why") if isinstance(fb, dict) else "")
+                    out["gemini"]["failed"].append({"unit": unit, "why": _one_line(why)})
             if role in ("reviewer", "council fallback", "security"):
                 m = re.match(r"r(\d+)", unit)
                 if m:
@@ -230,7 +232,7 @@ def _calls(path, since, main_only):
                 m = d.get("message")
             except (ValueError, AttributeError):
                 continue
-            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str):
+            if not isinstance(m, dict) or not isinstance(m.get("usage"), dict) or not isinstance(m.get("model"), str) or m["model"] == SYNTHETIC:
                 continue
             if main_only and d.get("isSidechain"):
                 continue
@@ -309,7 +311,7 @@ def _session(sid, start, projects):
     rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
     for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
         written = t["write_5m"] + t["write_1h"]
-        if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
+        if at - before > GAP and written > 0 and written * 2 >= written + t["input"] + t["cache_read"]:
             rewrites["count"] += 1
             rewrites["tokens"] += written
             cost = price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"]))

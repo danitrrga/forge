@@ -140,6 +140,18 @@ s.eq("unpriced rewrite", cost.orchestrator_text(my).split("; ")[-1], "cache rewr
 s.ok("priced rewrite keeps its $", cost.orchestrator_text(got).endswith("200,000 tokens written, $1.60"), cost.orchestrator_text(got))
 os.remove(os.path.join(sess, "sid-mys.json"))
 
+# r1-F1.x: Claude Code's '<synthetic>' zero-token placeholder is no call, no unpriced model and no cache rewrite, and it hides no real rewrite after it
+# red: calls 3 != 2, unpriced ['<synthetic>'], rewrites count 1 with 0 tokens and the real 200k-token one missed
+put("C--toy-syn", "sid-syn.jsonl", [msg("n1", DAY + "T10:01:00Z", inp=1, read=200_000),
+                                    msg("n2", DAY + "T10:16:00Z", model="<synthetic>"),
+                                    msg("n3", DAY + "T10:16:05Z", inp=1, write=200_000)])
+bind("sid-syn", ".fwx/milestones/v2/phases/23-syn")
+sy = cost.orchestrator_cost(sess, ".fwx/milestones/v2/phases/23-syn", audit, proj)
+s.eq("synthetic: calls and unpriced", (sy["calls"], sy["unpriced"]), (2, []))
+s.eq("synthetic: the real rewrite is found", (sy["rewrites"]["count"], sy["rewrites"]["tokens"], sy["rewrites"]["unpriced"]), (1, 200_000, []))
+os.remove(os.path.join(sess, "sid-syn.json"))
+s.eq("synthetic: not a model of read_transcript", cost.read_transcript(os.path.join(proj, "C--toy-syn", "sid-syn.jsonl")).keys(), {"claude-opus-5-5"})
+
 # r1-F3: the wall of a closed phase ends at its close row, not at now (a later call must give the same wall)
 def toy_phase(name, *rows):
     d = os.path.join(tmp, name)

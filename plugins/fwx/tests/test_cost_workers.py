@@ -74,7 +74,7 @@ run("20.1-first-aaa-1", sub1, 1000.0, [
     worker("r1", "reviewer", tokens=("claude-opus-5-5", 2 * M)),                         # $8.00
     worker("r1-sec", "security-reviewer", model="sonnet", tokens=("claude-sonnet-5-5", 1 * M)),  # $2.00
     worker("r1-verifier", "review-verifier", model="sonnet", tokens=("claude-mystery-9", 1 * M)),
-    worker("r1-council", "reviewer", agent="antigravity", model="gemini-4-neon", state="failed", why=why),   # Gemini, failed
+    worker("r1-council", "reviewer", agent="antigravity", model="gemini-4-neon", state="stopped", why=why),  # Gemini, hit its quota: Orca stops it (never "failed") and falls back
     worker("r1-council", "reviewer", model="sonnet", attempt=2, tokens=("claude-sonnet-5-5", 2 * M)),  # the fallback: $4.00, billed once
     worker("r2", "reviewer", model="sonnet", tokens=("claude-sonnet-5-5", 1 * M)),       # $2.00
     worker("r2-council", "reviewer", agent="antigravity", model="gemini-4-neon"),        # Gemini, no tokens to read, not a failure
@@ -84,17 +84,19 @@ run("20.2-second-bbb-1", sub2, 5000.0, [
     worker("T2", "executor"),  # a folder that is gone (another HOME, or already removed)
     worker("T3", "executor", tokens=("claude-opus-5-5", 1 * M)),
 ], steps=[("1-x.json", 5120.0)])
+# r1-F3: a conflict resolver (unit resolve-N, role executor) is a fixer's work: its tokens are counted
+run("20.3-third-ddd-1", os.path.join(phase, "20.3-third"), 7000.0, [worker("resolve-1", "executor", model="sonnet", tokens=("claude-sonnet-5-5", 2 * M))])  # $4.00
 run("21-other-ccc-1", other, 100.0, [worker("T1", "executor", tokens=("claude-opus-5-5", 9 * M))])
 
 got = cost.workers_cost(runs, phase, proj)
 r = got["roles"]
 text = lambda k: cost.role_text(r[k])  # noqa: E731
-s.eq("runs of the phase", [x["run"] for x in got["runs"]], ["20.1-first-aaa-1", "20.2-second-bbb-1"])
+s.eq("runs of the phase", [x["run"] for x in got["runs"]], ["20.1-first-aaa-1", "20.2-second-bbb-1", "20.3-third-ddd-1"])
 # r1-F2: the cleanup step is written when the phase closes, long after the run ended: it is no end of the run
-s.eq("wall time of each run", [x["wall"] for x in got["runs"]], [600.0, 120.0])
+s.eq("wall time of each run", [x["wall"] for x in got["runs"]][:2], [600.0, 120.0])
 s.eq("executor", text("executor"), "NOT RUN, NOT ARMED (looked for 3, found 2)")
 # r1-F4: a role shows its tokens beside the $ (the priced models), and an unpriced model its tokens beside `no price for`
-s.eq("fixer", text("fixer"), "claude-sonnet-5-5 1.0M tok $2.00")
+s.eq("fixer", text("fixer"), "claude-sonnet-5-5 3.0M tok $6.00")  # red: 1.0M tok $2.00, the resolver is dropped
 s.eq("reviewer", text("reviewer"), "claude-opus-5-5 2.0M tok $8.00 + claude-sonnet-5-5 1.0M tok $2.00")
 s.eq("security", text("security"), "claude-sonnet-5-5 1.0M tok $2.00")
 s.eq("verifier", text("verifier"), "no price for claude-mystery-9 (1.0M tok)")

@@ -127,9 +127,31 @@ def case_no_run(wr):
         wr._cleanup_world(w)
 
 
+def case_protected_worktree():
+    """r1-F2.x: in a repo with default_branch_protected and a tracked .fwx/, the phase lives in the worktree and the session stores its folder
+    relative to that worktree: the orchestrator is found from the bound session alone, no CLAUDE_CODE_SESSION_ID needed on `wave cost`.
+    red: wave cost exits 77 with `cost: NOT RUN, NOT ARMED (orchestrator: looked for 0, found 0)` (the session reads `.fwx/...`, the lookup `../wt/.fwx/...`)."""
+    main = helpers.toy_repo({"README": "toy\n", ".fwx/PROJECT.md": "# toy\n"})
+    helpers.write(main, ".claude/fwx.json", json.dumps({"schema": 1, "project": {"default_branch_protected": True}}))
+    wt = helpers.add_worktree(main, "phase-branch")
+    conf = helpers.mkdtemp("fwx-conf-")
+    part = os.path.join(wt, ".fwx", "milestones", "v1", "phases", "01-toy")
+    helpers.write(part, "audit.tsv", "date\tkind\tsha\tdetail\trc\n" + DAY + "T10:00:00Z\tstage\tabc\texecuting\t\n")
+    helpers.write(os.path.join(conf, "projects", "toy-orchestrator"), SID + ".jsonl", line("b", "T10:01:00Z", read=1_000_000) + "\n")
+    env = {"CLAUDE_CONFIG_DIR": conf}
+    r = helpers.fwx(wt, "session", "attach", part, env=dict(env, CLAUDE_CODE_SESSION_ID=SID))
+    s.eq("protected: session attach", r.returncode, 0)
+    runs = os.path.join(main, ".git", "fwx", "runs", "r-1")
+    helpers.write(runs, "state.json", json.dumps({"run": "r-1", "part_dir": part, "started": 1.0, "workers": {}}))
+    r = helpers.fwx(wt, "wave", "cost", "--phase", part, env=env)
+    s.ok("protected: the bound session finds the orchestrator", r.returncode == 0 and "cost: orchestrator claude-opus-5-5 1.0M tok $0.20, 1 calls" in r.stdout,
+         "exit %d %s %s" % (r.returncode, r.stdout[:300], r.stderr[-200:]))
+
+
 if __name__ == "__main__":
     import test_wave_run as wr
     case_close(wr)
     case_needs_owner(wr)
     case_no_run(wr)
+    case_protected_worktree()
     s.done()
