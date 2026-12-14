@@ -117,7 +117,7 @@ def _one_line(text):
 def _states(runs_dir, part_dir):
     """The states of the runs whose part is `part_dir` or inside it, oldest first."""
     part = os.path.normcase(os.path.normpath(part_dir))
-    found = []
+    found, elsewhere = [], set()
     for name in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
         try:
             with open(os.path.join(runs_dir, name, "state.json"), encoding="utf-8") as f:
@@ -265,7 +265,7 @@ def _first_row(audit):
 
 def _sessions(sessions, phase_rel, env_sid):
     want = os.path.normpath(phase_rel).replace(os.sep, "/")
-    found = []
+    found, elsewhere = [], set()
     for name in sorted(os.listdir(sessions)) if os.path.isdir(sessions) else []:
         if not SESSION_FILE.fullmatch(name) or name.endswith(".budget.json"):
             continue
@@ -275,9 +275,13 @@ def _sessions(sessions, phase_rel, env_sid):
         except (OSError, ValueError):
             continue
         there = data.get("phase_dir") if isinstance(data, dict) else None
-        if isinstance(there, str) and os.path.normpath(there).replace(os.sep, "/") == want and name[:-5] not in found:
+        if not isinstance(there, str):
+            continue
+        if os.path.normpath(there).replace(os.sep, "/") == want:
             found.append(name[:-5])
-    return found or ([env_sid] if env_sid else [])
+        else:
+            elsewhere.add(name[:-5])
+    return found or ([env_sid] if env_sid and env_sid not in elsewhere else [])
 
 
 def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
