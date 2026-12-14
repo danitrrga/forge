@@ -32,7 +32,8 @@ NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FIELDS = ("skills", "plugins", "servers")
 # The keys of a definition, and the type of each (lists of strings, objects of strings are checked by definition_error).
 DEFINITION = {"description": str, "color": str, "skills": list, "plugins": list, "server_kinds": list,
-              "permissions": dict, "env": dict}
+              "permissions": dict, "env": dict, "instructions": list}
+HOME_WORD = re.compile(r"(^|[\s`'\"(\[])~(?=/)")  # a `~/` that starts a word of an instruction line: this machine's home
 ANSI = {"black": 30, "red": 31, "green": 32, "yellow": 33, "blue": 34, "magenta": 35, "cyan": 36, "white": 37}
 DEFAULT_TEXT = "the project file as it is"
 
@@ -181,7 +182,7 @@ def definition(name):
     for key, kind in DEFINITION.items():
         if key in doc and not isinstance(doc[key], kind):
             raise ProfileError("%s: %s is not a %s" % (rel, key, "string" if kind is str else "list" if kind is list else "JSON object"))
-    for key in ("skills", "plugins", "server_kinds"):
+    for key in ("skills", "plugins", "server_kinds", "instructions"):
         if not _strings(doc.get(key, [])):
             raise ProfileError("%s: %s is not a list of strings" % (rel, key))
     if not all(isinstance(v, str) for v in doc.get("env", {}).values()):
@@ -190,7 +191,7 @@ def definition(name):
         if key in doc.get("permissions", {}) and not _strings(doc["permissions"][key]):
             raise ProfileError("%s: permissions.%s is not a list of strings" % (rel, key))
     return {"description": "", "color": "", "skills": [], "plugins": [], "server_kinds": [], "permissions": {}, "env": {},
-            **{k: v for k, v in doc.items() if k in DEFINITION}}
+            "instructions": [], **{k: v for k, v in doc.items() if k in DEFINITION}}
 
 
 def _skill_keep():
@@ -271,7 +272,15 @@ def resolve(project, prof, profile):
     out["env"] = {**out.get("env", {}), **d["env"]}  # the definition's env last: it wins over the common layer's
     out = lib.resolved(out)  # `~` and `<ROOT>` (a common_env value, a plugin's rules) as this machine's paths, as a project's are
     return {"description": d["description"], "color": d["color"], "skills_keep": out["skills_keep"],
-            "plugins_keep": out["plugins_keep"], "servers": servers, "permissions": out["permissions"], "env": out["env"]}
+            "plugins_keep": out["plugins_keep"], "servers": servers, "permissions": out["permissions"], "env": out["env"],
+            "instructions": instructions(d)}
+
+
+def instructions(d):
+    """The text a session of definition `d` gets appended to its system prompt (--append-system-prompt): its `instructions` lines
+    joined, each `~/` that starts a word as this machine's home, or "" when it has none (no flag then). A definition `forge new @NAME`
+    holds in memory (pending_definitions) has only the keys it wrote, so a missing key is none."""
+    return "\n".join(HOME_WORD.sub(lambda m: m.group(1) + lib.HOME, line) for line in d.get("instructions") or [])
 
 
 def _flat(lists):
@@ -392,6 +401,8 @@ def _card(a, name, prof, profile):
         _say("  %-13s %s" % (f, ", ".join(lists[f])))
     _say("  permissions   %s" % json.dumps(lists["permissions"], sort_keys=True))
     _say("  env           %s" % json.dumps(lists["env"], sort_keys=True))
+    if lists.get("instructions"):
+        _say("  instructions  %s" % lists["instructions"].replace("\n", "\n                "))
     if not is_default:
         _say("differs from the default (%s):" % DEFAULT_TEXT)
         for f, d in diff.items():
