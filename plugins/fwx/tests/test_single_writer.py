@@ -149,9 +149,8 @@ def message(hit):
 
 
 def tree_with(module_text):
-    """A copy of lib/ with one more module, `lib/fwx/zz_planted.py`."""
+    """A minimal temp tree holding only `lib/fwx/zz_planted.py` (real lib/ is already scanned once above)."""
     dest = helpers.mkdtemp("fwx-writer-")
-    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(dest, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
     helpers.write(dest, "lib/fwx/zz_planted.py", module_text)
     return dest
 
@@ -200,12 +199,14 @@ if __name__ == "__main__":
         s.eq("not code, not git: %s" % name, got, [])
     # the allowed path may merge and revert, never rebase
     def appended(rel, text):
-        """The messages for a copy of lib/ whose `rel` has `text` added at its end; None when `rel` is not there."""
-        dest = helpers.mkdtemp("fwx-writer-")
-        shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(dest, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
-        p = os.path.join(dest, rel)
-        if not os.path.exists(p):
+        """The messages for a minimal tree holding only `rel` with `text` added at its end; None when `rel` is not there."""
+        src = os.path.join(ROOT, rel)
+        if not os.path.exists(src):
             return None
+        dest = helpers.mkdtemp("fwx-writer-")
+        p = os.path.join(dest, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        shutil.copy2(src, p)
         with open(p, "a", encoding="utf-8") as f:
             f.write("\n\n" + text)
         return [message(h) for h in scan(dest)[0]]

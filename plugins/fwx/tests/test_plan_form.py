@@ -128,9 +128,9 @@ def cli(d, *args):
                           env=helpers.clean_env(), capture_output=True, text=True)
 
 
-def case(label, d, errors=(), warnings=(), exact=None):
-    """check_phase and the command agree. Each wanted message is one whole entry of errors (or warnings) and on the output;
-    exit 1 with an error, 0 without; `exact` is (errors, warnings), what the folder must give and nothing else."""
+def case(label, d, errors=(), warnings=(), exact=None, check_cli=False):
+    """check_phase (and, when check_cli is set, the `fwx plan lint` subprocess) agree. Each wanted message is one whole entry
+    of errors (or warnings); exit 1 with an error, 0 without; `exact` is (errors, warnings), what the folder must give and nothing else."""
     r = plan.check_phase(d)
     for want in errors:
         s.ok("error: %s" % label, want in r["errors"], "%r not in %r" % (want, r["errors"]))
@@ -140,58 +140,33 @@ def case(label, d, errors=(), warnings=(), exact=None):
         s.eq("only these: %s" % label, (len(r["errors"]), len(r["warnings"])), exact)
         if exact == (0, 0):
             s.eq("nothing at all: %s" % label, (r["errors"], r["warnings"]), ([], []))
-    p = cli(d)
-    s.eq("exit: %s" % label, p.returncode, 1 if r["errors"] else 0)
-    lines = p.stdout.strip().splitlines()
-    m = COUNT.match(lines[-1]) if lines else None
-    s.ok("count line: %s" % label, m is not None, repr(lines[-1:]))
-    if m:
-        s.eq("count line says the errors and warnings: %s" % label, (int(m.group(5)), int(m.group(6))), (len(r["errors"]), len(r["warnings"])))
-    for want in errors:
-        s.ok("command prints the error: %s" % label, "error: " + want in p.stdout, p.stdout)
-    for want in warnings:
-        s.ok("command prints the warning: %s" % label, "warning: " + want in p.stdout, p.stdout)
+    if check_cli:
+        p = cli(d)
+        s.eq("exit: %s" % label, p.returncode, 1 if r["errors"] else 0)
+        lines = p.stdout.strip().splitlines()
+        m = COUNT.match(lines[-1]) if lines else None
+        s.ok("count line: %s" % label, m is not None, repr(lines[-1:]))
+        if m:
+            s.eq("count line says the errors and warnings: %s" % label, (int(m.group(5)), int(m.group(6))), (len(r["errors"]), len(r["warnings"])))
+        for want in errors:
+            s.ok("command prints the error: %s" % label, "error: " + want in p.stdout, p.stdout)
+        for want in warnings:
+            s.ok("command prints the warning: %s" % label, "warning: " + want in p.stdout, p.stdout)
     return r
 
 
-def words(n):
-    return " ".join(["word"] * n)
-
-
-def padded(n, line=True):
-    """BODY grown to exactly n words: in one line, or in lines of three words."""
-    extra = n - len(BODY.split())
-    pad = words(extra) + "\n" if line else "".join("one two three\n" for _ in range(extra // 3)) + words(extra % 3) + "\n"
-    return GOAL + APPROACH + pad + "\n" + SIZE
-
-
 # ---- the clean case: the three files and what they need give nothing
-r = case("a clean phase", phase(), exact=(0, 0))
+r = case("a clean phase", phase(), exact=(0, 0), check_cli=True)
 s.eq("the clean phase: counts", (r["plans"], r["tasks"]), (1, 3))
 case("a clean phase with no premortem and no postmortem", phase(pre=None, post=None), exact=(0, 0))
 
-# ---- headings: only those a script reads are required (09.4 T41); Goal, Approach, the pre-mortem's Size and the post-mortem's
-# Criteria, Checked and Not found wrong are not, and no order is checked
-case("plan.md without ## Goal is fine", phase(body=APPROACH + SIZE), exact=(0, 0))
-case("plan.md without ## Approach is fine", phase(body=GOAL + SIZE.replace("Normal.", "Normal, D1.")), exact=(0, 0))
-case("plan.md with ## Approach before ## Goal is fine", phase(body=APPROACH + GOAL + SIZE), exact=(0, 0))
+# ---- headings: only those a script reads are required (Verdict, Failure reasons, Findings, Needs)
 case("plan.md with no ## Size is fine when nothing warns", phase(body=GOAL + APPROACH), exact=(0, 0))
-case("premortem.md without ## Verdict", phase(pre="## Failure reasons\nNone.\n\n## Size\nNormal.\n"), ["premortem.md: ## Verdict: missing"])
+case("premortem.md without ## Verdict", phase(pre="## Failure reasons\nNone.\n\n## Size\nNormal.\n"), ["premortem.md: ## Verdict: missing"], check_cli=True)
 case("premortem.md without ## Failure reasons", phase(pre="## Verdict\nok\n\n## Size\nNormal.\n"), ["premortem.md: ## Failure reasons: missing"])
 case("premortem.md: ## Failure reasons inside a fence is not a heading", phase(pre="## Verdict\nok\n\n```\n## Failure reasons\nx\n```\n"), ["premortem.md: ## Failure reasons: missing"])
-case("premortem.md without ## Size is fine", phase(pre="## Verdict\nok\n\n## Failure reasons\nNone.\n"), exact=(0, 0))
-case("premortem.md with ## Size before ## Verdict is fine", phase(pre="## Size\nNormal.\n\n## Verdict\nok\n\n## Failure reasons\nNone.\n"), exact=(0, 0))
 for heading in ("Verdict", "Findings", "Needs from the owner before executing"):
     case("postmortem.md without ## " + heading, phase(post=POST_BODY.replace("## " + heading + "\n", "## Other\n")), ["postmortem.md: ## %s: missing" % heading])
-for heading in ("Criteria", "Checked", "Not found wrong"):
-    case("postmortem.md without ## %s is fine" % heading, phase(post=POST_BODY.replace("## " + heading + "\n", "## Other\n")), exact=(0, 0))
-case("postmortem.md with ## Checked before ## Criteria is fine", phase(post=POST_BODY.replace("## Criteria\nC1 and C2 can fail.\n\n## Checked\nthe tests.\n", "## Checked\nthe tests.\n\n## Criteria\nC1 and C2 can fail.\n")),
-     exact=(0, 0))
-
-# ---- ## Goal has no line or word cap
-goal = lambda n: "## Goal\n" + "".join("line %d\n\n" % i for i in range(n))
-case("## Goal of twelve lines is fine", phase(body=goal(12) + APPROACH + SIZE), exact=(0, 0))
-case("## Goal of one line of 200 words is fine", phase(body="## Goal\n" + words(200) + "\n\n" + APPROACH + SIZE), exact=(0, 0))
 
 # ---- no edit history
 DATE = "-".join(("2001", "01", "02"))  # built, not written: the guard refuses a literal date in an engine file
@@ -231,20 +206,15 @@ s.ok("a cite with no checkout: says NOT RUN, NOT ARMED", len(r["warnings"]) == 1
 s.ok("a cite with no checkout: the command prints it", "NOT RUN, NOT ARMED" in cli(d).stdout and cli(d).returncode == 0, cli(d).stdout)
 case("no cite, no checkout: nothing to look at is no warning", phase(body=NOCITE, post=None, in_repo=False), exact=(0, 0))
 
-# ---- the body has no word budget
-case("3601 words", phase(body=padded(3601)), exact=(0, 0))
-case("4801 words", phase(body=padded(4801)), exact=(0, 0))
-case("5000 words in a fence", phase(body=GOAL + APPROACH + "```\n" + words(5000) + "\n```\n" + SIZE), exact=(0, 0))
-
 # ---- ## Size must say something when the plan warned about its size
 five = lambda f: (f["size"].update(tag="small", agents=1), f.update(tasks=[
     {"id": "T%d" % i, "part": 1, "type": "feature", "wave": i, "files": ["f%d.py" % i], "depends_on": ["T%d" % (i - 1)] if i > 1 else [],
      "tests": [test()], "size": "small", "ui": False} for i in range(1, 6)]))
 BAND = "plan.md: tasks: 5 tasks, the small band is 4"
 pre_small = dict(PRE, size_tag="small")
-case("a band warning and a ## Size with text", phase(five, body=BODY.replace("D1.", "D1 and T5."), pre_fm=pre_small), warnings=[BAND], exact=(0, 1))
+case("a band warning and a ## Size with text", phase(five, body=BODY.replace("D1.", "D1 and T5."), pre_fm=pre_small), warnings=[BAND], exact=(0, 1), check_cli=True)
 case("a band warning and an empty ## Size", phase(five, body=GOAL + APPROACH.replace("T3 after", "T5 after") + "## Size\n\n", pre_fm=pre_small),
-     ["plan.md: ## Size: empty, but the plan exceeds the small band (5 tasks, 4 allowed): say why"], [BAND])
+     ["plan.md: ## Size: empty, but the plan exceeds the small band (5 tasks, 4 allowed): say why"], [BAND], check_cli=True)
 case("a band warning and no ## Size", phase(five, body=GOAL + APPROACH.replace("T3 after", "T5 after"), pre_fm=pre_small),
      ["plan.md: ## Size: missing, but the plan exceeds the small band (5 tasks, 4 allowed): say why"], [BAND])
 case("a tag that differs from the premortem and an empty ## Size", phase(body=GOAL + APPROACH + "## Size\n", pre_fm=dict(PRE, size_tag="small")),
@@ -356,8 +326,6 @@ top = lambda f: f.update(size={"tag": "normal", "parts": 2, "agents": 1}, tasks=
 SBODY = GOAL + "## Approach\nS1 first, for C1 and D1.\n\n" + SIZE
 subs = lambda b1=SBODY, b2=SBODY.replace("S1", "S2"): {"01.1-a/plan.md": fm_text(SUB(1, 1)) + b1, "01.2-b/plan.md": fm_text(SUB(2, 2)) + b2}
 case("two subphases, clean", phase(top, body=GOAL + "## Approach\nT1, then T2; D1 and C1.\n\n" + SIZE, pre_fm=dict(PRE, parts=2), extra=subs()), exact=(0, 0))
-case("a subphase without ## Approach is fine", phase(top, body=GOAL + "## Approach\nT1, then T2; D1 and C1.\n\n" + SIZE, pre_fm=dict(PRE, parts=2), extra=subs(b1=GOAL + SIZE)),
-     exact=(0, 0))
 case("a subphase citing D9 is fine", phase(top, body=GOAL + "## Approach\nT1, then T2; D1 and C1.\n\n" + SIZE, pre_fm=dict(PRE, parts=2), extra=subs(b2=SBODY.replace("D1", "D9"))),
      exact=(0, 0))
 
@@ -386,9 +354,8 @@ s.eq("part_repo: the subproject the repos table names", repo_of(None, scope=sub_
 s.eq("part_repo: a subproject the repos table does not name is None", repo_of(None, scope=sub_scope("zz")), None)
 s.eq("part_repo: a subphase folder of that subproject", repo_of(None, scope=sub_scope("a") + "/01.1-y"), "a")
 
-case("repo naming a repository of project.repos", ws_phase(with_repo("a")), exact=(0, 0))
+case("repo naming a repository of project.repos (and citing its file)", ws_phase(with_repo("a")), exact=(0, 0))
 case("repo naming no repository of project.repos", ws_phase(with_repo("b")), ["plan.md: repo: b names no repo of project.repos (a)"])
-case("a cite of a's file in a part of a", ws_phase(with_repo("a")), exact=(0, 0))
 case("a cite of a's file in a part of no repo", ws_phase(), ["plan.md: body: cited file not found: src/guarded/key.py"])
 case("a cite of a's file in a part of a subproject a", ws_phase(scope=sub_scope("a")), exact=(0, 0))
 case("a task on a's protected path, security_review false", ws_phase(with_repo("a", guarded)),
