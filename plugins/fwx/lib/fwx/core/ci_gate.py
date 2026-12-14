@@ -273,7 +273,8 @@ def run(root, sha, cfg, say, timeout, protected):
         say("waiting for CI on pull request #%d" % number)
         told = False
         while True:
-            if (gh.api("repos/%s/%s/pulls/%d" % (owner, repo, number), cwd=root) or {}).get("mergeable") is False:
+            pr = gh.api("repos/%s/%s/pulls/%d" % (owner, repo, number), cwd=root) or {}
+            if pr.get("mergeable") is False and (pr.get("head") or {}).get("sha") == sha:  # right after a push GitHub may still answer for the old head
                 raise Conflict(number)
             runs = _runs(root, owner, repo, sha)
             if runs and not told:  # the run exists: its address, for whoever watches the wait

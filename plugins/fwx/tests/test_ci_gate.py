@@ -41,7 +41,7 @@ CI = ".github/workflows/ci.yml"
 RUN_URL = "https://github.com/example/toy/actions/runs/%d"
 
 FAKE_GH = '''#!__PY__
-import json, os, sys
+import json, os, subprocess, sys
 D = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
 with open(os.path.join(D, "calls"), "a") as f:
@@ -93,7 +93,10 @@ if route == P + "/pulls/7":
     state["reads"] = state.get("reads", 0) + 1
     if SC.get("merge_fixes") and state["reads"] > 1:  # the first read finds the conflict; the merge that answers it makes the pull request mergeable
         mergeable = True
-    done({"number": 7, "mergeable": mergeable, "head": {"ref": "phase"}})
+    tip = subprocess.run(["git", "--git-dir", SC["bare"], "rev-parse", "refs/heads/phase"], capture_output=True, text=True).stdout.strip()
+    if state["reads"] <= SC.get("stale_reads", 0):  # right after a push GitHub still answers for the old head, which conflicts
+        tip, mergeable = "0" * 40, False
+    done({"number": 7, "mergeable": mergeable, "head": {"ref": "phase", "sha": tip}})
 if route == P:
     done({"default_branch": SC.get("default_branch", "master")})
 if route == P + "/actions/runs":
@@ -119,7 +122,7 @@ class World:
     that pushes into a bare repository, and a PATH of git, bash, sh and a fake `gh` that answers from `scenario`."""
 
     def __init__(self, polls=GREEN, quick=False, gh=True, origin=URL, ci_file=True, project=None, check_timeout_s=None, mergeable=True,
-                 jobs=None, sha="head", down=False, env=None):
+                 jobs=None, sha="head", down=False, env=None, stale_reads=0):
         d = helpers.mkdtemp("fwx-ci-")
         self.runs, self.qruns = os.path.join(d, "runs"), os.path.join(d, "qruns")
         self.sc = Scene(quick=[counting(self.qruns, "q")] if quick else (), checks=[counting(self.runs)], check_timeout_s=check_timeout_s)
@@ -144,7 +147,7 @@ class World:
         self.path = helpers.git_tools(self.tools)
         if gh:
             helpers.stub(self.tools, "gh", FAKE_GH.split("\n", 1)[1])
-        self.scenario = {"sha": sc.head() if sha == "head" else sha, "polls": polls, "mergeable": mergeable, "jobs": jobs or {}, "down": down}
+        self.scenario = {"sha": sc.head() if sha == "head" else sha, "polls": polls, "mergeable": mergeable, "jobs": jobs or {}, "down": down, "bare": self.bare, "stale_reads": stale_reads}
         helpers.write(self.tools, "scenario.json", json.dumps(self.scenario))
         self.extra_env = env or {}
 
@@ -322,6 +325,13 @@ def case_conflict(R, S):
         if remote:
             helpers.git(w.sc.repo, "update-ref", "refs/remotes/origin/master", "master")
 
+    # Right after a push GitHub may answer for the old head with `mergeable: false`: that is not a conflict of the sha just pushed, so the wait goes on.
+    # Seen failing on d9b05e14: FAIL: a stale `mergeable: false` of the old head is no conflict: CI green, no local check, no merge: got (1, 0), want (0, 0)
+    w = World(polls=GREEN, sha="*", stale_reads=1)
+    r = w.final(R)
+    S.eq("a stale `mergeable: false` of the old head is no conflict: CI green, no local check, no merge", (r.returncode, w.ran()), (0, 0))
+    S.eq("a stale `mergeable: false`: the head is the one pushed, no merge commit", len(helpers.git(w.sc.cwd, "rev-list", "--parents", "-n", "1", "HEAD").split()) - 1, 1)
+    stop_scenes()
     w = World(mergeable=False, polls=GREEN, sha="*")
     helpers.write(w.tools, "scenario.json", json.dumps(dict(w.scenario, merge_fixes=True)))
     before = w.sc.head()
