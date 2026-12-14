@@ -75,7 +75,7 @@ import re
 import sys
 
 from fwx import config, plan_step, routes, state, textopts
-from fwx.execute import base, cleanup, close, cost, facts, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
+from fwx.execute import base, cleanup, close, cost, facts, integrate, prepare as prep, relaunch, report, review, run as run_mod, worktree_setup
 
 PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --branch W [--unattended] [--security] "
                  "[--fix F] [--revert IDS] [--control-findings F] [--from gate]\n")
@@ -167,6 +167,7 @@ def do_prepare(argv):
     return 0
 
 
+@relaunch.reporting
 def do_run(argv):
     """`wave run`: the flags of `wave new`, or `--resume R`. Exit 0 a run that ended done, 1 failed, 3 needs-owner (its line on stdout);
     before any worker: what `wave new` exits with (1 a red base, 77 a base check out of time, 2 a refusal), and 2 for a live run on the branch."""
@@ -187,6 +188,8 @@ def do_run(argv):
         sys.stderr.write("fwx wave run: %s\n" % line)
     try:
         top = base.require_top(os.getcwd())
+        if relaunch.wanted(orch, top, got):  # the run moves into an Orca terminal of its own, where the owner watches it (execute/relaunch.py)
+            return relaunch.run_in_terminal(top, argv, got)
         saved = None
         if "--resume" in got:
             if not _RUN_NAME.match(got["--resume"]) or run_mod.load_state(top, got["--resume"]) is None:
