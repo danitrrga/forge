@@ -72,13 +72,14 @@ def task_facts(task, wave_tasks, ctx):
 
 def fix_facts(findings, source, tasks, checks, size, ctx, unit=None):
     """The facts of the fixer's task: every finding, in one brief. Its files are the findings' and the plan's; its tests are the quick `checks` and the tests of
-    the tasks whose files hold a finding (every task's when a finding lies in none). `unit` (`fix-2`, from
+    the tasks whose files hold a finding (every task's when a finding lies in none, or when that leaves no test). `unit` (`fix-2`, from
     `next_unit`) is the fixer of a review pass, whose brief is `_fix-2.md` beside the others; with none it is `prepare --fix`'s, `_fix.md`."""
     files = sorted({plan._norm(f["file"]) for f in findings if isinstance(f.get("file"), str)})
     facts = _common("fix" if unit is None else "fixer " + unit, FIX if unit is None else "_" + unit, ctx["part"], ctx, size, files + [TESTS_OF_FINDINGS])
     named = [[t for t in tasks if any(plan._overlap(f, plan._norm(g)) for g in t["files"])] for f in files]
-    if named and all(named):
-        tasks = [t for t in tasks if any(t in n for n in named)]
+    mine = [t for t in tasks if any(t in n for n in named)]
+    if named and all(named) and (checks or any(t["tests"] for t in mine)):  # a narrowing to no test at all leaves VERIFY empty
+        tasks = mine
     runs = []
     for t in tasks:
         runs += [x["run"] for x in t["tests"] if x["run"] not in runs]

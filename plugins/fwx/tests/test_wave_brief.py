@@ -528,6 +528,17 @@ def case_fix_tests(R, S):
     S.eq("fix tests: a finding on T1's file gets the quick check and T1's test only", runs.get("one"), ["q", "python3 ta.py"])
     S.eq("fix tests: a finding inside T2's folder gets T2's test", runs.get("folder"), ["q", "python3 tb.py"])
     S.eq("fix tests, control: a finding no task names keeps every task's tests", runs.get("none"), ["q", "python3 ta.py", "python3 tb.py"])
+    # PR 421 F1: findings all in a UI task (no tests) with no quick checks narrowed to no test at all, so missing() said VERIFY is empty and the round stopped.
+    # Seen red before the fallback: FAIL: fix tests: findings in a UI task with no quick checks keep the other tasks' tests: got {'tests': [], 'missing': ['fix: VERIFY is empty']}, ...
+    code = module_facts(
+        "ui = dict(task, id='T1', ui=True, files=['web/page.html'], tests=[])\n"
+        "t2 = dict(task, id='T2', files=['src/b.py'], tests=[{'run': 'python3 tb.py', 'measures': 'm', 'red': 'r'}])\n"
+        "f = {'id': 'F1', 'file': 'web/page.html', 'line': 1, 'claim': 'c', 'evidence': 'e', 'severity': 'medium'}\n"
+        "fx = brief.fix_facts([f], 'f.json', [ui, t2], [], 'normal', ctx)\n"
+        "print(json.dumps({'tests': [t['run'] for t in fx['tests']], 'missing': [m for m in brief.missing(fx) if 'CONTEXT' not in m]}))\n")
+    rc, got, err = child(R.root, code)
+    S.eq("fix tests: findings in a UI task with no quick checks keep the other tasks' tests", json.loads(got) if rc == 0 and got.strip() else err[-300:],
+         {"tests": ["python3 tb.py"], "missing": []})
 
 
 CASES = [case_review_evidence, case_fix_tests, case_review_files, case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
