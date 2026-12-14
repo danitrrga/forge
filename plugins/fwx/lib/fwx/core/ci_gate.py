@@ -60,7 +60,8 @@ def _repo(root):
     """((owner, repo), why not): the GitHub repository of `origin`."""
     r = _git(root, "remote", "get-url", "origin")
     url = r.stdout.strip() if r.returncode == 0 else ""
-    found = _GITHUB.match(url)
+    configured = _git(root, "config", "--get", "remote.origin.url").stdout.strip()  # `get-url` applies `insteadOf`: a GitHub URL rewritten to a mirror still names the repository
+    found = _GITHUB.match(url) or _GITHUB.match(configured)
     if not found:
         return None, "the origin is not a GitHub repository" if url else "no origin remote"
     return found.groups(), None

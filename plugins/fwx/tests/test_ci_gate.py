@@ -143,6 +143,8 @@ class World:
         if origin:
             helpers.git(sc.repo, "remote", "add", "origin", origin)
             helpers.git(sc.repo, "config", "remote.origin.pushurl", self.bare)
+            # A fetch of the GitHub URL reaches the bare repository, never the network (`ci_gate._repo` reads the URL as configured, not as rewritten)
+            helpers.git(sc.repo, "config", "url.%s.insteadOf" % self.bare.replace("\\", "/"), origin)
         self.tools = helpers.mkdtemp("fwx-tools-")
         self.path = helpers.git_tools(self.tools)
         if gh:
@@ -317,13 +319,13 @@ def case_conflict(R, S):
     Seen failing on the code before (the gate returned None at the conflict and the recipe ran here):
       FAIL: a conflicting pull request, clean merge: a merge commit with the run's trailer, CI green, no local check: got (0, 1, 1), want (0, 0, 2)
       FAIL: a conflicting pull request, real conflict: next is resolve: got 'owner', want 'resolve'"""
-    def moved(w, rel, text, remote=True):
-        """`master` gets a commit; `origin/master` is made to point at it (the fetch of a toy that has no GitHub to reach fails, and is said)."""
+    def moved(w, rel, text):
+        """`master` gets a commit and the bare repository (the toy's GitHub) gets `master`: the phase branch's fetch must bring it."""
         helpers.write(w.sc.repo, rel, text)
         helpers.git(w.sc.repo, "add", "-A")
         helpers.git(w.sc.repo, "commit", "-q", "-m", "master moved on")
-        if remote:
-            helpers.git(w.sc.repo, "update-ref", "refs/remotes/origin/master", "master")
+        helpers.git(w.sc.repo, "push", "-q", w.bare, "master:refs/heads/master")
+        helpers.git(w.sc.repo, "update-ref", "-d", "refs/remotes/origin/master")  # git knows the bare path as origin and recorded the push: the fetch must make it
 
     # Right after a push GitHub may answer for the old head with `mergeable: false`: that is not a conflict of the sha just pushed, so the wait goes on.
     # Seen failing on d9b05e14: FAIL: a stale `mergeable: false` of the old head is no conflict: CI green, no local check, no merge: got (1, 0), want (0, 0)
@@ -332,10 +334,12 @@ def case_conflict(R, S):
     S.eq("a stale `mergeable: false` of the old head is no conflict: CI green, no local check, no merge", (r.returncode, w.ran()), (0, 0))
     S.eq("a stale `mergeable: false`: the head is the one pushed, no merge commit", len(helpers.git(w.sc.cwd, "rev-list", "--parents", "-n", "1", "HEAD").split()) - 1, 1)
     stop_scenes()
-    w = World(mergeable=False, polls=GREEN, sha="*")
+    w = World(mergeable=False, polls=GREEN, sha="*", project={"default_branch": "master"})
     helpers.write(w.tools, "scenario.json", json.dumps(dict(w.scenario, merge_fixes=True)))
     before = w.sc.head()
     moved(w, "src/other.py", "other\n")
+    S.eq("no origin/master before the gate: the fetch has to bring it", subprocess.run(["git", "-C", w.sc.repo, "rev-parse", "--verify", "-q", "refs/remotes/origin/master"],
+                                                                                       env=helpers.clean_env(), capture_output=True, text=True).returncode, 1)
     r = w.final(R)
     v = J(r) or {}
     head = w.sc.head()
@@ -347,7 +351,7 @@ def case_conflict(R, S):
     S.eq("the merge is on the phase branch and pushed", (w.pushed(), v.get("head")), (head, head))
     S.eq("the row is CI's", [x["source"] for x in w.rows()], ["ci"])
     stop_scenes()
-    w = World(mergeable=False, polls=GREEN, sha="*")
+    w = World(mergeable=False, polls=GREEN, sha="*", project={"default_branch": "master"})
     helpers.write(w.sc.cwd, "src/a.py", "mine\n")
     helpers.git(w.sc.cwd, "add", "-A")
     helpers.git(w.sc.cwd, "commit", "-q", "-m", "phase edits a.py\n\nFwx-Run: %s" % w.sc.run)
@@ -360,10 +364,35 @@ def case_conflict(R, S):
     S.eq("the merge was aborted: the head is as it was and the tree is clean", (w.sc.head(), helpers.git(w.sc.cwd, "status", "--porcelain").strip()), (mine, ""))
     S.ok("a resolver's brief was written for it", bool(v.get("brief")) and "origin/master" in open(v["brief"], encoding="utf-8").read(), repr(v.get("brief")))
     stop_scenes()
+    # Quick checks that fail on the merged head: that failure is the result (a fixer), not the stale CONFLICT code of the gate before the merge.
+    # Seen failing on d9b05e14: FAIL: the quick checks fail after the merge: next is fix and the gate result is not the conflict: got ('fix', 3), want ('fix', None)
+    w = World(mergeable=False, polls=GREEN, sha="*", project={"default_branch": "master", "checks_quick": ["test ! -f src/other.py"]})
+    helpers.write(w.tools, "scenario.json", json.dumps(dict(w.scenario, merge_fixes=True)))
+    moved(w, "src/other.py", "other\n")
+    r = w.final(R)
+    v = J(r) or {}
+    S.eq("the quick checks fail after the merge: next is fix and the gate result is not the conflict", (r.returncode, v.get("next"), (v.get("verify") or {}).get("rc"), w.ran()), (1, "fix", None, 0))
+    S.ok("the quick check is what the fixer is told", "checks_quick failed" in (v.get("why") or ""), repr(v.get("why")))
+    stop_scenes()
+    # A conflict that outlives the merge of the default branch: the reason handed to the owner says the merge was done.
+    # Seen failing on d9b05e14: FAIL: a conflict after the merge: the owner's reason says the default branch was merged: 'verify could not run (exit 2): CI gate: pull request #7 conflicts ...'
+    w = World(mergeable=False, polls=GREEN, sha="*", project={"default_branch": "master"})
+    moved(w, "src/other.py", "other\n")
+    r = w.final(R)
+    v = J(r) or {}
+    S.eq("a conflict after the merge: exit 1, owner, no local check", (r.returncode, v.get("next"), w.ran()), (1, "owner", 0))
+    S.ok("a conflict after the merge: the owner's reason says the default branch was merged", "after the merge of the default branch" in (v.get("why") or ""), repr(v.get("why")))
+    stop_scenes()
+    w = World(mergeable=False, project={"default_branch": "master"})
+    r = w.final(R)
+    v = J(r) or {}
+    S.eq("the bare repository has no master to fetch: exit 1, owner, no local check", (r.returncode, v.get("next"), w.ran()), (1, "owner", 0))
+    S.ok("the line says there is no origin/master", "no origin/master" in (v.get("why") or ""), repr(v.get("why")))
+    stop_scenes()
     w = World(mergeable=False)
     r = w.final(R)
     v = J(r) or {}
-    S.eq("no origin/master here to merge: exit 1, owner, no local check", (r.returncode, v.get("next"), w.ran()), (1, "owner", 0))
+    S.eq("no default branch known: exit 1, owner, no local check", (r.returncode, v.get("next"), w.ran()), (1, "owner", 0))
     S.ok("the line says the default branch is not known here", "not known" in (v.get("why") or ""), repr(v.get("why")))
     stop_scenes()
 

@@ -35,7 +35,7 @@ import os
 import re
 
 from fwx import config, plan, plan_form, plan_step, state
-from fwx.core import evidence, globs, rounds, trusted, verify
+from fwx.core import ci_gate, evidence, globs, rounds, trusted, verify
 from fwx.execute import brief, cleanup, worktree_setup
 from fwx.execute.base import WaveError, git, linked, out, require_top
 
@@ -335,7 +335,7 @@ def _update_from_default(top, cfg, run, result, say):
     if not name:
         return stop("the pull request conflicts with its base, and the default branch is not known: set project.default_branch")
     ref = "refs/remotes/origin/" + name
-    fetched = git(top, "fetch", "origin", name)
+    fetched = ci_gate._git(top, "fetch", "origin", name, timeout=ci_gate.PUSH_TIMEOUT_S)  # never asks for a password, no stdin, bounded: a timeout is a failed fetch
     if fetched.returncode:
         say("could not fetch origin %s (%s): merging the origin/%s this checkout has" % (name, (fetched.stderr.strip().splitlines() or ["exit %d" % fetched.returncode])[0][:120], name))
     if git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}").returncode:
@@ -439,14 +439,16 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
             say(line)
         code, ev = verify.verify(top, part_dir, tell, ci=True)
         if code == verify.CONFLICT:  # the pull request conflicts with the default branch, so CI does not run on it: merge that branch in, then CI again
+            result["verify"] = {"ran": False, "rc": None, "line": ""}  # the conflict is no gate result: what the step leaves is what is reported
             step = _update_from_default(top, cfg, run, result, say)
             if step:
                 return step
-            if result["ok"]:
-                code, ev = verify.verify(top, part_dir, tell, ci=True)
-                if code == verify.CONFLICT:
-                    code = 2
-                    say("the pull request still conflicts with its base after the merge of the default branch")
+            if not result["ok"]:  # the quick checks failed on the merged head: that failure is the result, and `next_step` sends a fixer
+                return 1, result
+            code, ev = verify.verify(top, part_dir, tell, ci=True)
+            if code == verify.CONFLICT:
+                code = 2
+                tell("the pull request still conflicts with its base after the merge of the default branch")
         line = verify.evidence_line(ev["sha"], ev["commands"]) if ev else (told[-1] if code == 2 and told else "")
         urls = [u for u in (ev or {}).get("urls") or [] if isinstance(u, str) and u]
         result["verify"] = {"ran": True, "rc": code, "line": line + (" (%s)" % ", ".join(urls) if urls else "")}
