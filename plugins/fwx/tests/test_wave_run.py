@@ -87,7 +87,10 @@ class World:
              "FWX_RUN_POLL_S": "0.05", "FWX_RUN_IDLE_S": str(IDLE), "FWX_RUN_LIMIT_S": str(LIMIT),
              "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
              "ORCA_AGENT_SESSION_ID": "leak", "ORCA_AGENT_SESSION_SPAWN_TOKEN": "leak", "ORCA_STRUCTURED_SESSION": "leak",
-             "FWX_WAVE_RUN_RESULT": os.path.join(self.dir, "result.json")}  # as a relaunched run: `--orchestrator` stays in this process (test_wave_run_terminal.py has the relaunch)
+             # Every run here is a relaunched one (execute/relaunch.py), so `--orchestrator` stays in this process: this fake orca never runs a
+             # `terminal create --command`, and a relaunch would wait on it forever. In production a run with `--orchestrator` always arrives with
+             # a terminal handle of its own (the one it relaunched itself into); test_wave_run_terminal.py has the relaunch.
+             "FWX_WAVE_RUN_RESULT": os.path.join(self.dir, "result.json")}
         e.update(extra)
         env = helpers.clean_env(**e)
         if "ORCA_TERMINAL_HANDLE" not in extra:  # a suite run inside a real Orca terminal inherits its handle: only a case that sets it may have it

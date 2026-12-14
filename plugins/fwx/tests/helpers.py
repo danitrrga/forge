@@ -29,9 +29,9 @@ _nogit = []  # the dirs mkdtemp_nogit made: git must not climb out of them
 
 def clean_env(**extra):
     """This process's environment without GIT_* (a hook or a test run inside a repo exports GIT_DIR
-    and GIT_INDEX_FILE, which would send a toy repo's commit into that repo) or harness session ID
-    variables, plus the two variables that turn off the user's and the system's git configuration. `extra` goes on top."""
-    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in SESSION_VARS}
+    and GIT_INDEX_FILE, which would send a toy repo's commit into that repo), harness session ID
+    variables or FWX_WAVE_RUN_RESULT (execute/relaunch.py), plus the two variables that turn off the user's and the system's git configuration. `extra` goes on top."""
+    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in SESSION_VARS and k != "FWX_WAVE_RUN_RESULT"}  # a relaunched run's result file is its own
     e.update(GIT_ENV)
     if _nogit:
         e["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(_nogit)

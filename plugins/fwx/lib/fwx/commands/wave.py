@@ -187,7 +187,7 @@ def do_run(argv):
         sys.stderr.write("fwx wave run: %s\n" % line)
     try:
         top = base.require_top(os.getcwd())
-        if relaunch.wanted(orch):  # the run moves into an Orca terminal of its own, where the owner watches it (execute/relaunch.py)
+        if relaunch.wanted(orch, top, got):  # the run moves into an Orca terminal of its own, where the owner watches it (execute/relaunch.py)
             return relaunch.run_in_terminal(top, argv, got)
         saved = None
         if "--resume" in got:

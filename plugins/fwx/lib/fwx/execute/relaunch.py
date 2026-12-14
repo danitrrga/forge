@@ -5,13 +5,24 @@ The orchestrator chat starts the run as a background process, so whatever the ru
 `--orchestrator` from outside a live Orca terminal (`orca.own_terminal()` is None) with `orca` on PATH starts itself again in a new terminal of the
 checkout it runs from, `fwx run <part folder or resumed run>` (`orca terminal create --command`: Orca types the command into the terminal's shell,
 PowerShell on Windows, and sets ORCA_TERMINAL_HANDLE there, so `Run.sender` adopts that terminal and leaves it open with the run's last line). The
-relaunched run carries FWX_WAVE_RUN_RESULT, the path of a result file in a temp folder of its own: it never relaunches again, and `reporting` writes
-`{"code": N, "line": ...}` there however `do_run` ends. The first process waits for that file (every POLL_S; FWX_TERMINAL_POLL_S), prints the line on stdout,
-removes the folder and exits with the code, so the chat's background command ends as it did when the run was its own.
+refusals that cost nothing to see (`--resume` of a run that does not exist or has ended, a live run on the branch) stay in the chat's process, so they
+open no terminal.
 
-Orca present and the terminal not made is exit 2 naming the error, never a run in the chat's process (with Orca there, fwx does not fall back
-silently). The terminal seen closed on two polls in a row with no result yet is exit 3 naming the run to resume. Imports the standard library,
-fwx.sysutil, fwx.util and execute.orca and run.
+The run's temp folder (`fwx-wave-run-*` in the temp dir) holds launch.json, private to the user: the run's arguments, its folder, and the settings of
+the chat's process it must keep, since the terminal has Orca's environment (every FWX_* variable, CLAUDE_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN, PATH: only
+variables the process already has). So the typed command names only the interpreter, bin/fwx and FWX_WAVE_RUN_RESULT, the folder's result.json, and
+nothing of the run is quoted into a shell. On Windows it sets that variable for the one call and removes it after (the owner's session keeps nothing);
+on POSIX it runs `sh <folder>/run.sh`, which works from any login shell. Either way, when the run ends with no result (an interpreter that never
+reached `do_run`, a hard kill), the command writes `the run exited <code> without a result` itself.
+
+In the relaunched run, `reporting` reads FWX_WAVE_RUN_RESULT once and takes it out of the environment (nothing it starts, nor a `do_run` inside it,
+writes that file), marks its start with its pid (started.json), takes launch.json's arguments, folder and settings, and writes `{"code": N, "line": ...}`
+to the result however `do_run` ends. The first process waits (every POLL_S; FWX_TERMINAL_POLL_S), prints the line on stdout, removes the folder and exits
+with the code, so the chat's background command ends with the run's last line and exit code; the progress, stderr and a red base's JSON stay in the
+terminal. Orca present and the terminal not made is exit 2 naming the error, never a run in the chat's process (with Orca there, fwx does not fall back
+silently). No start marker within START_S (FWX_TERMINAL_START_S) is exit 2 naming the terminal. The terminal said closed (or, once seen live, no longer
+connected), or the marked pid gone, on two polls in a row with no result is exit 3 naming the run to resume; an Orca that does not answer is never
+taken for a closed terminal. Imports the standard library, fwx.sysutil, fwx.util and execute.orca and run.
 """
 import functools
 import json
@@ -28,20 +39,32 @@ from fwx.execute import orca
 from fwx.util import env_seconds
 
 RESULT = "FWX_WAVE_RUN_RESULT"
-POLL_S = 2.0
+POLL_S, START_S = 2.0, 120.0
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
 LINE = re.compile(r"run \S+ (done|failed|needs-owner): ")
-CLOSED = "fwx wave run: the run's terminal was closed before the run ended: see `fwx wave list`; resume with `fwx wave run --resume %s`\n"
-PS_QUOTES = "'\u2018\u2019\u201a\u201b"  # PowerShell ends a single-quoted string at any of these: each is doubled inside one
+FORWARDED = ("CLAUDE_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "PATH")  # with every FWX_* but RESULT: what the run keeps of the chat's environment
+ENDED = "fwx wave run: the run's terminal was closed or its process ended before the run ended: see `fwx wave list`; "
+PS_QUOTES = "'‘’‚‛"  # PowerShell ends a single-quoted string at any of these: each is doubled inside one
+_relaunched = False  # this process is the relaunched run: it never relaunches again
 
 
-def wanted(orchestrator):
-    """Whether this `wave run` moves into a terminal of its own: an orchestrator, `orca` on PATH, not already in a live Orca terminal, not the relaunched run."""
-    if not orchestrator or os.environ.get(RESULT):
+def wanted(orchestrator, top, got):
+    """Whether this `wave run` moves into a terminal of its own: an orchestrator, `orca` on PATH, not already in a live Orca terminal, not the relaunched
+    run, and none of the refusals `do_run` sees at once (`--resume` of no run or of an ended one, a live run on the branch)."""
+    if not orchestrator or _relaunched or os.environ.get(RESULT):
         return False
     try:
         sysutil.program("orca")
     except FileNotFoundError:
+        return False
+    from fwx.execute import run as run_mod
+    branch = got.get("--branch")
+    if "--resume" in got:
+        saved = run_mod.load_state(top, got["--resume"]) if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", got["--resume"]) else None
+        if not saved or saved.get("state") != "active":
+            return False
+        branch = saved.get("branch")
+    if isinstance(branch, str) and run_mod.holder(top, branch):
         return False
     return orca.own_terminal() is None
 
@@ -50,13 +73,25 @@ def _ps(s):
     return "'" + "".join(c * 2 if c in PS_QUOTES else c for c in s) + "'"
 
 
-def command(cwd, result, argv):
-    """The line typed into the terminal's shell: from `cwd`, this interpreter runs bin/fwx `wave run` with `argv`, FWX_WAVE_RUN_RESULT=`result`."""
+def command(folder):
+    """The line typed into the terminal's shell for the run whose temp folder is `folder`."""
+    res, tmp = os.path.join(folder, "result.json"), os.path.join(folder, "fallback.json")
     if os.name == "nt":
-        return "Set-Location -LiteralPath %s; $env:%s=%s; $env:PYTHONIOENCODING='utf-8'; & %s" % (
-            _ps(cwd), RESULT, _ps(result), " ".join(_ps(a) for a in [sys.executable, FWX, "wave", "run"] + list(argv)))
-    return "cd %s && %s=%s PYTHONIOENCODING=utf-8 %s" % (shlex.quote(cwd), RESULT, shlex.quote(result),
-                                                         " ".join(shlex.quote(a) for a in [sys.executable, FWX, "wave", "run"] + list(argv)))
+        return ("try { $fwxEnc=$env:PYTHONIOENCODING; $fwxRc=1; $env:%(var)s=%(res)s; $env:PYTHONIOENCODING='utf-8'; & %(exe)s %(fwx)s 'wave' 'run'; $fwxRc=$LASTEXITCODE } "
+                "finally { Remove-Item Env:%(var)s -ErrorAction SilentlyContinue; $env:PYTHONIOENCODING=$fwxEnc; "
+                "if ((Test-Path -LiteralPath %(dir)s) -and -not (Test-Path -LiteralPath %(res)s)) { "
+                "Set-Content -LiteralPath %(tmp)s -Encoding Ascii -ErrorAction SilentlyContinue "
+                "-Value ('{\"code\": ' + [int]$fwxRc + ', \"line\": \"fwx wave run: the run exited ' + [int]$fwxRc + ' without a result\"}'); "
+                "Move-Item -LiteralPath %(tmp)s -Destination %(res)s -Force -ErrorAction SilentlyContinue } }") % {
+                    "var": RESULT, "res": _ps(res), "tmp": _ps(tmp), "dir": _ps(folder), "exe": _ps(sys.executable), "fwx": _ps(FWX)}
+    q = shlex.quote
+    script = ("env %s=%s PYTHONIOENCODING=utf-8 %s %s wave run\nrc=$?\n"
+              "if [ -d %s ] && [ ! -e %s ]; then\n"
+              "  printf '{\"code\": %%d, \"line\": \"fwx wave run: the run exited %%d without a result\"}\\n' \"$rc\" \"$rc\" > %s 2>/dev/null && mv -f %s %s 2>/dev/null\n"
+              "fi\n") % (RESULT, q(res), q(sys.executable), q(FWX), q(folder), q(res), q(tmp), q(tmp), q(res))
+    with open(os.path.join(folder, "run.sh"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(script)
+    return "sh %s" % q(os.path.join(folder, "run.sh"))
 
 
 def _read(path):
@@ -72,6 +107,15 @@ def _read(path):
     return got
 
 
+def _pid(folder):
+    try:
+        with open(os.path.join(folder, "started.json"), encoding="utf-8") as f:
+            pid = json.load(f).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+
+
 def _run_on(top, branch, since):
     """The newest active run on `branch` started since `since`: the one the closed terminal held."""
     from fwx.execute import run as run_mod
@@ -79,31 +123,48 @@ def _run_on(top, branch, since):
     return found[-1].get("run") if found else None
 
 
+def _say(line, code):
+    """`line` on stderr and on stdout, whose last line is what the chat reads."""
+    sys.stderr.write(line + "\n")
+    print(line, flush=True)
+    return code
+
+
 def run_in_terminal(top, argv, got):
-    """Start `wave run argv` in a new Orca terminal of `top` and wait for it: (prints its line) its exit code; 2 when the terminal cannot be made, 3 when it
-    was closed before the run ended. `got` is the parsed flags (the title and the run to resume)."""
+    """Start `wave run argv` in a new Orca terminal of `top` and wait for it: (prints its line) its exit code; 2 when the terminal cannot be made or
+    nothing starts in it, 3 when it was closed or the run's process ended before the run did. `got` is the parsed flags (the title, the run to resume)."""
     began = time.time()
     name = got.get("--resume") or os.path.basename(os.path.normpath(got["--part-dir"]))
+    title = "fwx run %s" % name
     folder = tempfile.mkdtemp(prefix="fwx-wave-run-")
     res = os.path.join(folder, "result.json")
     try:
+        env = {k: v for k, v in os.environ.items() if (k.upper().startswith("FWX_") and k.upper() != RESULT) or k.upper() in FORWARDED}
+        sysutil.write_private(os.path.join(folder, "launch.json"), json.dumps({"argv": list(argv), "cwd": os.getcwd(), "env": env}))
         try:
-            handle = orca.terminal_create(top, "fwx run %s" % name, command(os.getcwd(), res, argv))
+            handle = orca.terminal_create(top, title, command(folder))
         except orca.OrcaError as e:
             sys.stderr.write("fwx wave run: could not open the run's terminal in Orca: %s\n" % e)
             return 2
-        poll, gone = env_seconds("FWX_TERMINAL_POLL_S", POLL_S), 0
+        poll, start_s = env_seconds("FWX_TERMINAL_POLL_S", POLL_S), env_seconds("FWX_TERMINAL_START_S", START_S)
+        waited, seen, gone, pid = time.monotonic(), False, 0, None
         while True:
             done = _read(res)
             if done is None:
-                gone = 0 if orca.terminal_alive(handle) else gone + 1
+                pid = pid or _pid(folder)
+                state = orca.terminal_state(handle)
+                seen = seen or state == "alive"
+                ended = state == "closed" or (seen and state == "detached") or (pid is not None and not sysutil.pid_alive(pid))
+                gone = gone + 1 if ended else 0
                 done = _read(res)  # the run may have ended between the two reads
             if done is not None:
                 print(done["line"], flush=True)
                 return done["code"]
-            if gone >= 2:  # two polls in a row: one failed `terminal show` does not end a run that goes on
-                sys.stderr.write(CLOSED % (got.get("--resume") or _run_on(top, got.get("--branch"), began) or "<run>"))
-                return 3
+            if gone >= 2:  # two polls in a row, so that the command's own line about an exit without a result lands first
+                run = got.get("--resume") or _run_on(top, got.get("--branch"), began)
+                return _say(ENDED + ("resume with `fwx wave run --resume %s`" % run if run else "no run was recorded yet: start it again with the same command"), 3)
+            if pid is None and time.monotonic() - waited > start_s:
+                return _say("fwx wave run: the run never started in its terminal `%s` within %d s: see that terminal in Orca" % (title, start_s), 2)
             time.sleep(poll)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -134,36 +195,59 @@ def _line(code, out, err):
     return first[0] if first else lines[-1] if lines else "fwx wave run: exit %s" % code
 
 
-def _write(path, code, line):
+def _write(path, data):
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"code": code, "line": line}, f)
+            json.dump(data, f)
         os.replace(tmp, path)
     except OSError as e:
-        sys.stderr.write("fwx wave run: cannot write the result for the waiting process to %s: %s\n" % (path, e))
+        sys.stderr.write("fwx wave run: cannot write %s for the waiting process: %s\n" % (path, e))
+
+
+def _launch(folder):
+    """launch.json of the run's folder: (argv, cwd, env), or None when there is none (a test, or a run started by hand with the variable)."""
+    try:
+        with open(os.path.join(folder, "launch.json"), encoding="utf-8") as f:
+            got = json.load(f)
+    except FileNotFoundError:
+        return None
+    if not isinstance(got, dict) or not isinstance(got.get("argv"), list) or not isinstance(got.get("cwd"), str) or not isinstance(got.get("env"), dict):
+        raise ValueError("launch.json is not {argv, cwd, env}")
+    return [str(a) for a in got["argv"]], got["cwd"], {str(k): str(v) for k, v in got["env"].items()}
 
 
 def reporting(fn):
-    """`fn` (`do_run`) as it is; in the relaunched run (FWX_WAVE_RUN_RESULT set) it also writes its code and line to that file, however it ends."""
+    """`fn` (`do_run`) as it is; in the relaunched run (FWX_WAVE_RUN_RESULT set) it also takes launch.json and writes its code and line to that file,
+    however it ends. The variable is taken out of the environment first: what the run starts must never write the parent's result."""
     @functools.wraps(fn)
     def wrapped(argv):
-        path = os.environ.get(RESULT)
+        global _relaunched
+        path = os.environ.pop(RESULT, None)
         if not path:
             return fn(argv)
+        _relaunched = True
+        folder = os.path.dirname(path)
+        _write(os.path.join(folder, "started.json"), {"pid": os.getpid()})
         out, err = _Tee(sys.stdout), _Tee(sys.stderr)
         sys.stdout, sys.stderr = out, err
         code, line = 1, None
         try:
+            launch = _launch(folder)
+            if launch:
+                argv, cwd, env = launch
+                os.chdir(cwd)
+                os.environ.update(env)
             code = fn(argv)
             return code
         except SystemExit as e:
             code = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
+            line = None if isinstance(e.code, int) or e.code is None else str(e.code)
             raise
         except BaseException as e:
             line = "fwx wave run: %s: %s" % (type(e).__name__, e)
             raise
         finally:
             sys.stdout, sys.stderr = out.stream, err.stream
-            _write(path, code, line or _line(code, out, err))
+            _write(path, {"code": code, "line": line or _line(code, out, err)})
     return wrapped

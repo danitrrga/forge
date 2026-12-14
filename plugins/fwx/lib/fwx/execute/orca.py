@@ -54,7 +54,7 @@ class OrcaError(WaveError):
 
 
 def _env():
-    return {k: v for k, v in os.environ.items() if k not in SESSION_VARS and k != "ORCA_TERMINAL_HANDLE"}
+    return {k: v for k, v in os.environ.items() if k not in SESSION_VARS and k not in ("ORCA_TERMINAL_HANDLE", "FWX_WAVE_RUN_RESULT")}
 
 
 def call(*args, timeout=120):
@@ -133,6 +133,24 @@ def terminal_alive(handle):
     if "connected" in term:
         return term.get("connected") is True
     return term.get("orphaned") is not True
+
+
+def terminal_state(handle):
+    """What Orca says of the terminal, for a caller that must not take a doubt for an end (execute/relaunch.py): "alive"; "closed" when it says the
+    terminal ended (`exitCause`, `terminal_not_found`); "detached" when it is not connected or orphaned with no exit cause (closed, or made in the
+    background and not yet adopted by a pane); None when Orca did not answer (restarting, a CLI time-out)."""
+    try:
+        got = result("terminal", "show", "--terminal", handle)
+    except OrcaError as e:
+        return "closed" if "terminal_not_found" in str(e) else None
+    term = got.get("terminal")
+    if not isinstance(term, dict):
+        return None
+    if term.get("exitCause"):
+        return "closed"
+    if "connected" in term:
+        return "alive" if term.get("connected") is True else "detached"
+    return "detached" if term.get("orphaned") is True else "alive"
 
 
 def terminal_close(handle):
