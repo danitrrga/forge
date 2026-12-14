@@ -395,23 +395,28 @@ def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None
     return {"wall": wall, "orchestrator": orch, "workers": workers, "total": {"usd": usd, "unread": unread}, "readable": read}
 
 
-def _span(sec):
+def _hm(sec):
     if sec is None:
-        return "wall unknown"
+        return "unknown"
     m = int(sec // 60)
-    return "wall %dh%02dm" % (m // 60, m % 60)
+    return "%dh%02dm" % (m // 60, m % 60)
+
+
+def _span(sec):
+    return "wall " + _hm(sec)
 
 
 def block(c):
-    """The printed lines of a phase cost, at most 8: total, orchestrator, its subagents, the workers by role, the Gemini seats, the council fallbacks."""
+    """The printed lines of a phase cost, at most 8: total, orchestrator, its subagents, the wall of each run, the workers by role, the Gemini seats, the council fallbacks."""
     w, orch, tot = c["workers"], c["orchestrator"], c["total"]
     total = "$%.2f" % tot["usd"] if tot["usd"] is not None else "no price"
     tail = "; not read: %s" % ", ".join(tot["unread"]) if tot["unread"] else ""
     lines = ["cost: total %s (Claude API list price, tokens as the transcripts say), %s%s" % (total, _span(c["wall"]), tail),
              "cost: orchestrator %s" % orchestrator_text(orch)]
     if orch and orch["subagents"]:
-        lines.append("cost: orchestrator's subagents " + ", ".join("%s %s" % (k, "$%.2f" % v["usd"] if v["usd"] is not None else "no price")
-                                                                   for k, v in orch["subagents"].items()))
+        lines.append("cost: orchestrator's subagents " + ", ".join("%s %s" % (k, figure(v["tokens"])) for k, v in orch["subagents"].items()))
+    if w["runs"]:
+        lines.append("cost: runs " + ", ".join("%s %s" % (r["run"], _hm(r["wall"])) for r in w["runs"]))
     roles = [(k, w["roles"][k]) for k in ROLES if k in w["roles"]]
     lines.append("cost: workers " + (", ".join("%s %s" % (k, role_text(r)) for k, r in roles) if roles else "none run"))
     g = w["gemini"]
