@@ -54,10 +54,13 @@ s = helpers.Suite()
 NOSESSION = {k: "" for k in helpers.SESSION_VARS}
 
 
-def st(cwd, *args, session="sess-1", env=None):
+_INPROC = helpers.inproc_runner(helpers.ROOT)
+
+
+def st(cwd, *args, session="sess-1", env=None, via_cli=False):
     e = dict(NOSESSION, CLAUDE_CODE_SESSION_ID=session) if session else dict(NOSESSION)
     e.update(env or {})
-    return helpers.fwx(cwd, *args, env=e)
+    return helpers.fwx(cwd, *args, env=e) if via_cli else _INPROC(cwd, *args, env=e)
 
 
 def clean(label, r, code, out=None):
@@ -131,7 +134,7 @@ s.eq("usage errors write nothing", tree(repo), ["README"])
 main = helpers.toy_repo({"README": "toy\n", ".gitignore": ".fwx/\n"})
 wt = helpers.add_worktree(main, "feat")
 before_wt = tree(wt)
-r = st(wt, "phase", "new", "alpha", session="sess-a")
+r = st(wt, "phase", "new", "alpha", session="sess-a", via_cli=True)
 phase1 = os.path.join(main, ".fwx", "milestones", "v1", "phases", "01-alpha")
 clean("new-phase from a linked worktree", r, 0, phase1)
 s.ok("new-phase from a worktree: the folder is in the main checkout", os.path.isdir(phase1))

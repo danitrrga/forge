@@ -310,16 +310,25 @@ def data_history():
     return histories()[-1]
 
 
+_LS_CACHE = {}
+_ENGINE_FILES = None
+
+
 def ls_files(*args):
     """`git ls-files -z *args` over every history, as one sorted list of paths: before the split
     the one `.git`, after it `.git` and `.forge-data.git`, so a copy built from this list holds the
     private files too. A path both list (none does) comes out once."""
+    key = tuple(args)
+    if key in _LS_CACHE:
+        return list(_LS_CACHE[key])
     out = set()
     for h in histories():
         r = subprocess.run(["git"] + h + ["ls-files", "-z"] + list(args),
                            env=dict(os.environ, **GIT_ENV), capture_output=True, text=True, check=True)
         out.update(f for f in r.stdout.split("\0") if f and f.split("/")[0] not in (".git", DATA_GIT))
-    return sorted(out)
+    res = sorted(out)
+    _LS_CACHE[key] = res
+    return list(res)
 
 
 def copy_checkout(dst, untracked=True, skip=ASSETS):
@@ -367,13 +376,16 @@ def copy_engine(dst, trees=()):
     `git init` itself. Where there is no publish/engine.gitignore (a checkout that is already an engine, after
     the split, or a copy of one that a suite is running in) every tracked file is an engine file:
     copy_checkout(untracked=False)."""
+    global _ENGINE_FILES
     left_out = SPARE - set(trees)
     if not os.path.exists(os.path.join(FORGE, "publish", "engine.gitignore")):
         return copy_checkout(dst, untracked=False, skip=left_out)
 
-    def listed(*args):
-        return {f for f in git(FORGE, "ls-files", "-z", "-c", *args).split("\0") if f}
-    _copy_files(sorted(listed() - listed("-i", "--exclude-from=publish/engine.gitignore")), dst, NEVER_COPY | left_out)
+    if _ENGINE_FILES is None:
+        def listed(*args):
+            return {f for f in git(FORGE, "ls-files", "-z", "-c", *args).split("\0") if f}
+        _ENGINE_FILES = sorted(listed() - listed("-i", "--exclude-from=publish/engine.gitignore"))
+    _copy_files(_ENGINE_FILES, dst, NEVER_COPY | left_out)
 
 
 def seed(dst):

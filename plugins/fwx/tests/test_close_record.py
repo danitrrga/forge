@@ -262,21 +262,6 @@ def case_reuse_failed(wr):
             wr._cleanup_world(w)
 
 
-def case_post_fails(wr):
-    """A post or a label call that fails makes the close fail (council fix O3). Seen red on 53df866: FAIL: a failing gh: exit: got 0, want 1"""
-    w = two_part(wr)
-    try:
-        helpers.git(w.cwd, "remote", "add", "origin", "https://" + "github" + ".com/o/r.git")
-        d = helpers.mkdtemp("fwx-gh-")
-        helpers.stub(os.path.join(d, "bin"), "gh", "import sys\nsys.stderr.write('HTTP 500')\nsys.exit(1)\n")
-        r = close(w, "--pr", "7", PATH=os.path.join(d, "bin") + os.pathsep + w.env()["PATH"])
-        s.eq("a failing gh: exit", r.returncode, 1)
-        s.ok("a failing gh: the lines say which step failed", "post: " in r.stdout and "labels: " in r.stdout and "HTTP 500" in r.stdout, r.stdout[-400:])
-        s.ok("a failing gh: the labels failed, so the arm is skipped and says why", "merge: SKIP (labels failed; not arming without the PR's labels)" in r.stdout.splitlines(), r.stdout[-400:])
-    finally:
-        wr._cleanup_world(w)
-
-
 def case_low(wr):
     w = wr.world(tasks=[wp.task("T1", 1, ["README.md"])], behave={"files": {"T1": {"README.md": "x\n"}}})
     try:
@@ -326,6 +311,13 @@ def case_github(wr):
         s.eq("github: labels failed, the arm is not asked", asked, False)
         s.ok("github: labels failed, the close says so and exits 1",
              r.returncode == 1 and "merge: SKIP (labels failed; not arming without the PR's labels)" in r.stdout.splitlines(), r.stdout[-400:])
+        # A post or a label call that fails makes the close fail (council fix O3). Seen red on 53df866: FAIL: a failing gh: exit: got 0, want 1
+        d_fail = helpers.mkdtemp("fwx-gh-fail-")
+        helpers.stub(os.path.join(d_fail, "bin"), "gh", "import sys\nsys.stderr.write('HTTP 500')\nsys.exit(1)\n")
+        r = close(w, "--pr", "7", PATH=os.path.join(d_fail, "bin") + os.pathsep + w.env()["PATH"])
+        s.eq("a failing gh: exit", r.returncode, 1)
+        s.ok("a failing gh: the lines say which step failed", "post: " in r.stdout and "labels: " in r.stdout and "HTTP 500" in r.stdout, r.stdout[-400:])
+        s.ok("a failing gh: the labels failed, so the arm is skipped and says why", "merge: SKIP (labels failed; not arming without the PR's labels)" in r.stdout.splitlines(), r.stdout[-400:])
     finally:
         wr._cleanup_world(w)
 
@@ -350,5 +342,4 @@ if __name__ == "__main__":
     case_low(wr)
     case_github(wr)
     case_reuse_failed(wr)
-    case_post_fails(wr)
     s.done()
