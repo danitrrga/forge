@@ -99,8 +99,8 @@ def _failed_jobs(top, found, run_id):
 
 def base_green(top, base, say, cfg):
     """True when GitHub has run `CI_WORKFLOW` on a push of the sha `base` to `project.default_branch` (that one name), at least once, and
-    every such run is completed with the conclusion success. A pull request run of the same sha does not count: it may skip suites, and the
-    sha of a merged pull request head has only that. A run queued or in progress is polled until it completes (`FWX_CI_POLL_S`), for at most
+    every such run is completed with the conclusion success. Only when that push query finds no run is the sha asked for in any event (a
+    base that is a phase-branch commit, never pushed to the default branch, has the run of its pull request). A run queued or in progress is polled until it completes (`FWX_CI_POLL_S`), for at most
     `project.check_timeout_s`, and then judged. When the project has no CI (`has_ci` false: no GitHub origin, no workflow at `base`) any other
     answer is False with one stderr line saying why, and the caller runs the checks here. When it has CI, a red run, no run, a gh that is missing
     or fails, or a run still going at the limit raises CiStop: the checks are never run here in its place. No row is written for a CI answer."""
@@ -121,12 +121,15 @@ def base_green(top, base, say, cfg):
         return undecided("project.default_branch is not set", hint=": set it so CI can be asked")
     limit = ((cfg or {}).get("project") or {}).get("check_timeout_s") or 1200
     poll, started = env_seconds("FWX_CI_POLL_S", POLL_S), time.monotonic()
-    api = "repos/%s/%s/actions/runs?head_sha=%s&event=push&branch=%s&per_page=100" % (found[0], found[1], base, quote(branch, safe=""))
+    root = "repos/%s/%s/actions/runs?head_sha=%s" % (found[0], found[1], base)
+    api = "%s&event=push&branch=%s&per_page=100" % (root, quote(branch, safe=""))  # the base of a run that came from the default branch
+    anywhere = "%s&per_page=100" % root  # the base is a phase-branch commit that never got a push run: its pull request's run counts
     jq = '.workflow_runs[] | [.path, .status, (.conclusion // ""), (.id | tostring), (.html_url // "")] | @tsv'
     told = False
-    while True:
+
+    def rows_of(query):
         try:
-            r = subprocess.run([sysutil.program("gh"), "api", api, "--jq", jq], cwd=top,
+            r = subprocess.run([sysutil.program("gh"), "api", query, "--jq", jq], cwd=top,
                                capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return undecided("gh did not answer in %d s" % CI_TIMEOUT_S)
@@ -135,9 +138,19 @@ def base_green(top, base, say, cfg):
         if r.returncode != 0:
             return undecided("gh failed: %s" % ((r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[0][:120]), hint=" (install or log in to gh)")
         rows = [line.split("\t") + ["", "", "", "", ""] for line in r.stdout.splitlines()]
-        got = [x for x in rows if x[0].split("@")[0] == CI_WORKFLOW]  # a path may carry its ref, as in `_runs`
+        return [x for x in rows if x[0].split("@")[0] == CI_WORKFLOW]  # a path may carry its ref, as in `_runs`
+
+    while True:
+        got = rows_of(api)
+        if got is False:
+            return False
         if not got:
-            return undecided("no push run of %s for %s on %s" % (CI_WORKFLOW, base[:7], branch))
+            got = rows_of(anywhere)
+            if got is False:
+                return False
+        if not got:
+            return undecided("no run of %s for %s on %s or on any pull request: the base is a phase-branch commit that no CI has run" % (CI_WORKFLOW, base[:7], branch),
+                             hint="; run `fwx wave run ... --from gate` to judge the head, or push it so the pull request's CI runs")
         if any(x[1] != "completed" for x in got):
             if not has_ci(top, base):
                 return no("%s on %s is %s" % (CI_WORKFLOW, branch, ", ".join(sorted({x[1] for x in got if x[1] != "completed"}))))

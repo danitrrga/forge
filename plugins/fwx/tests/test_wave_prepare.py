@@ -918,16 +918,16 @@ def case_base_ci_stops(R, S):
             helpers.git(sc.cwd, "commit", "-q", "-m", "the CI workflow")
         return sc
 
-    def stub(rows, jobs=""):
+    def stub(rows, jobs="", other=()):
         """The fake gh: the push query answers `rows` in turn (one list of (status, conclusion) per call, the last one for every later call), the
-        jobs query answers `jobs`, anything else is an error."""
+        jobs query answers `jobs`, the query of the sha in any event (the push query found nothing) answers `other`, anything else is an error."""
         count = os.path.join(helpers.mkdtemp("fwx-count-"), "n").replace("\\", "/")
         text = ""
         for i, row in enumerate(rows, 1):
             text += 'if [ "$n" -ge %d ]; then out=\'%s\'; fi\n' % (i, "".join("%s\\t%s\\t%s\\t55\\t%s\\n" % (CI, st, co, RUN) for st, co in row))
-        return ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n'
+        return ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n"api repos/example/toy/actions/runs?head_sha="*) printf \'%s\'; exit 0;;\n'
                 '*) echo "unexpected query: $*" >&2; exit 1;; esac\n'
-                'n=0; if [ -f %s ]; then read n < %s; fi; n=$((n+1)); echo $n > %s\nout=\'\'\n%sprintf "$out"\n' % (jobs, count, count, count, text))  # builtins only: the PATH has no cat
+                'n=0; if [ -f %s ]; then read n < %s; fi; n=$((n+1)); echo $n > %s\nout=\'\'\n%sprintf "$out"\n' % (jobs, "".join("%s\\t%s\\t%s\\t56\\t%s\\n" % (CI, st, co, RUN) for st, co in other), count, count, count, text))  # builtins only: the PATH has no cat
 
     def go(sc, gh, **env):
         before = ran(runs)
@@ -948,7 +948,15 @@ def case_base_ci_stops(R, S):
     sc = scene()
     r, n = go(sc, stub([[]]))
     S.eq("ci no run: needs-owner, exit 1, the recipe is not run", (r.returncode, n), (1, 0))
-    S.ok("ci no run: the reason says there is no push run", "no push run" in r.stderr, r.stderr)
+    S.ok("ci no run: the reason says the base is a phase-branch commit with no CI run, and the remedy", "phase-branch commit" in r.stderr and "--from gate" in r.stderr, r.stderr)
+    # A base on a side branch (a phase-branch merge) never gets a push run on the default branch: the green run of its pull request counts.
+    # Seen failing on d9b05e14: FAIL: ci base with only a green pull request run: the base passes on CI, the recipe is not run: got (1, 0), want (0, 0)
+    sc = scene()
+    r, n = go(sc, stub([[]], other=[("completed", "success")]))
+    S.eq("ci base with only a green pull request run: the base passes on CI, the recipe is not run", (r.returncode, n), (0, 0))
+    sc = scene()
+    r, n = go(sc, stub([[]], other=[("completed", "failure")]))
+    S.eq("ci base with only a red pull request run: needs-owner, the recipe is not run", (r.returncode, n), (1, 0))
     sc = scene()
     r, n = go(sc, None)
     S.eq("ci gh not installed: needs-owner, exit 1, the recipe is not run", (r.returncode, n), (1, 0))
