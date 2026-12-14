@@ -96,6 +96,7 @@ DEFS = {
     "perm-str": {"permissions": {"allow": "Read"}}, "perm-int": {"permissions": {"allow": 5}},
     "perm-mixed": {"permissions": {"allow": [1, {"a": 1}]}}, "perm-deny": {"permissions": {"deny": "x"}},
     "perm-dirs": {"permissions": {"additionalDirectories": 1}},
+    "ins-only": {"description": "only instructions", "instructions": ["- a rule", "Tools: ~/t,~/u, **~/v**, x~/y, ~user/z"]},
     "ins-str": {"instructions": "one line"}, "ins-mixed": {"instructions": ["a", 1]},
     "err-registry": {"server_kinds": ["analytics"]},
 }
@@ -108,6 +109,7 @@ PROJECTS = {
               "profiles": {"default": "code", "offered": {
                   "toy-b": {"skills": ["toy-c"], "plugins": ["toy-plugin@x"], "servers": {"analytics": "toy-echo"}},
                   "list": {}}}},
+    "insp": {"profiles": {"default": "code", "offered": {"ins-only": {}}}},  # a profile of instructions only, in a project of its own
     "errs": {"profiles": {"default": "code", "offered": ERRS_ROWS}},
     "none": {"skills_keep": ["toy-common"]},
     "frozen-p": {"frozen": True, "profiles": {"default": "code", "offered": {"list": {}}}},
@@ -252,7 +254,7 @@ def lists_of(w, profile, project="multi"):
 
 
 def main():
-    w = World(["multi", "errs", "none", "frozen-p", "bad"])
+    w = World(["multi", "errs", "none", "frozen-p", "bad", "insp"])
     sandbox.git(w.pp("multi"), "commit", "-q", "--allow-empty", "-m", "c")
     tree = os.path.join(w.root, "linked")
     sandbox.git(w.pp("multi"), "worktree", "add", "-q", tree)
@@ -281,6 +283,22 @@ def main():
         "skills_keep": {"added": ["toy-b", "toy-c"], "removed": []}, "plugins_keep": {"added": ["toy-plugin@x"], "removed": ["p-only-default@m"]},
         "servers": {"added": ["toy-echo"], "removed": []}, "permissions": {"added": ["allow:Read"], "removed": []},
         "env": {"added": ["MCPORTER_CONFIG=" + mcporter, "TOY_B=1", "TOY_ENV=from-def"], "removed": ["TOY=1"]}}, got and got["differs_from_default"])
+
+    # b: instructions (review of PR 419). Joined lines; a `~/` that starts a word (after a space, a comma, `*`) is the home, one inside
+    # a word or `~user/` is not; they are a field of the difference with the default; the default's JSON has the key too.
+    code, got, err = lists_of(w, "ins-only", "insp")
+    h = "@S@/home"  # forge_cmd names the world's root @S@ in its output
+    ins = "- a rule\nTools: %s/t,%s/u, **%s/v**, x~/y, ~user/z" % (h, h, h)
+    check("b: ins-only: the instructions, joined, `~/` at a word start as the home",
+          bool(got) and got.get("instructions") == ins, "got %r, want %r (%s)" % (got and got.get("instructions"), ins, err))
+    diff = {"added": ins.split("\n"), "removed": []}
+    check("b: ins-only: instructions are a field of the difference with the default",
+          bool(got) and got["differs_from_default"].get("instructions") == diff, "got %r, want %r" % (got and got["differs_from_default"], diff))
+    code, got, err = lists_of(w, "code", "insp")
+    check("b: the default's JSON has instructions too, empty", bool(got) and got.get("instructions") == "", "got %r (%s)" % (got, err))
+    code, out, err = w.forge_cmd(["list", "@ins-only"], cwd=w.pp("insp"))
+    check("b: ins-only: the card shows the instructions and their difference", code == 0 and "instructions  - a rule" in out
+          and "+- a rule" in out, "exit %d %r" % (code, out))
 
     # c: each way a resolution fails is exit 2 naming the profile and the cause.
     for profile, cause in (("err-set", "unknown skill set '@NOPE'"), ("err-skill", "unknown skill 'toy-missing'"),

@@ -87,7 +87,7 @@ def cmd(a):
     if not profile:
         return launch._refuse("name a profile: forge run @NAME \"PROMPT\" (`forge list @` lists them)", WHO)
     try:
-        flags, settings, mcp_file, _, settings_path, mcp_path = launch._flags(project, prof, profile)
+        flags, settings, mcp_file, _, settings_path, mcp_path, instructions = launch._flags(project, prof, profile)
     except profiles.ProfileError as e:
         return launch._refuse(str(e) + profiles.doctor_hint(project), WHO)
     sid = str(uuid.uuid4())
@@ -103,7 +103,7 @@ def cmd(a):
     argv += ["--output-format", "json", "-p"]
     record = profiles.session_record(profile, project, os.getpid(), parent=os.environ.get("CLAUDE_CODE_SESSION_ID"), print_mode=True)
     try:
-        launch._write_files(settings, mcp_file, settings_path, mcp_path)
+        launch._write_files(settings, mcp_file, settings_path, mcp_path, instructions)
         profiles.write_session(sid, record)
     except OSError as e:
         return launch._refuse("cannot write the session's files under %s: %s%s" % (lib.STATE, e.strerror or e, profiles.state_hint()), WHO)

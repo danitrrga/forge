@@ -4,7 +4,8 @@ the two commands that read them, `forge list @` and `forge list @NAME`, and the 
 
 Two layers (in the data history: docs/modes-design.md, "Where modes live"). A definition, shared by every project, is
 config/profile-defs/<name>.json (examples/profile-def.json has its shape): description, color, skills (names or `@SET` of
-config/forge.json skill_keep.sets), plugins, the kinds of MCP server it needs, permissions and env. A project file chooses
+config/forge.json skill_keep.sets), plugins, the kinds of MCP server it needs, permissions, env and the instructions its sessions
+get appended to their system prompt. A project file chooses
 among them in its `profiles` field:
 
     "profiles": {"default": "<label>",
@@ -33,7 +34,7 @@ FIELDS = ("skills", "plugins", "servers")
 # The keys of a definition, and the type of each (lists of strings, objects of strings are checked by definition_error).
 DEFINITION = {"description": str, "color": str, "skills": list, "plugins": list, "server_kinds": list,
               "permissions": dict, "env": dict, "instructions": list}
-HOME_WORD = re.compile(r"(^|[\s`'\"(\[])~(?=/)")  # a `~/` that starts a word of an instruction line: this machine's home
+HOME_WORD = re.compile(r"(?<![\w~/.\\-])~(?=/)")  # a `~/` not inside a word or a path (`x~/y`, `a/~/b`): this machine's home
 ANSI = {"black": 30, "red": 31, "green": 32, "yellow": 33, "blue": 34, "magenta": 35, "cyan": 36, "white": 37}
 DEFAULT_TEXT = "the project file as it is"
 
@@ -215,12 +216,12 @@ def default_lists(prof):
     """The default profile: the project file as it is, in the shape resolve() returns."""
     return {"skills_keep": list(prof.get("skills_keep", [])), "plugins_keep": list(prof.get("plugins_keep", [])),
             "servers": list(prof.get("servers", [])), "permissions": dict(prof.get("permissions", {})),
-            "env": dict(prof.get("env", {}))}
+            "env": dict(prof.get("env", {})), "instructions": ""}
 
 
 def resolve(project, prof, profile):
     """The lists one session of `profile` runs with: {"description", "color", "skills_keep", "plugins_keep", "servers",
-    "permissions", "env"}. The base is the one skills.resolve_lists gives every project (the common skills, plugins,
+    "permissions", "env", "instructions"} (instructions: the text of instructions(), "" for none). The base is the one skills.resolve_lists gives every project (the common skills, plugins,
     permissions and env), then the definition, then the project's row, then what the forge plugins the project lists bring (their skills,
     rules and directories); the `@SET` of a skill is expanded from skill_keep.sets. Nothing is read from the project's own lists (a profile does not inherit from
     the default) and nothing is written. ProfileError, naming the project, the profile and the cause, when it cannot."""
@@ -280,7 +281,7 @@ def instructions(d):
     """The text a session of definition `d` gets appended to its system prompt (--append-system-prompt): its `instructions` lines
     joined, each `~/` that starts a word as this machine's home, or "" when it has none (no flag then). A definition `forge new @NAME`
     holds in memory (pending_definitions) has only the keys it wrote, so a missing key is none."""
-    return "\n".join(HOME_WORD.sub(lambda m: m.group(1) + lib.HOME, line) for line in d.get("instructions") or [])
+    return "\n".join(HOME_WORD.sub(lambda m: lib.HOME, line) for line in d.get("instructions") or [])
 
 
 def _flat(lists):
@@ -292,7 +293,8 @@ def _flat(lists):
         else:
             perms.add("%s=%s" % (k, json.dumps(v, sort_keys=True)))
     return {"skills_keep": set(lists["skills_keep"]), "plugins_keep": set(lists["plugins_keep"]), "servers": set(lists["servers"]),
-            "permissions": perms, "env": {"%s=%s" % kv for kv in lists["env"].items()}}
+            "permissions": perms, "env": {"%s=%s" % kv for kv in lists["env"].items()},
+            "instructions": {x for x in lists.get("instructions", "").split("\n") if x}}
 
 
 def differences(lists, default):
@@ -433,14 +435,14 @@ def cmd_list(a):
 
 def _contributes(prof, profile, lists):
     """Whether the profile adds anything of its own to the common layer every project starts from: a skill (a `@SET` expanded),
-    a plugin or a server. The common layer is in resolve()'s lists, so they cannot say it."""
+    a plugin, a server or instructions. The common layer is in resolve()'s lists, so they cannot say it."""
     d, row, sk = definition(profile), prof["profiles"]["offered"][profile], _skill_keep()
     names = d["skills"] + row.get("skills", [])
     return bool(skills.expand_extras({profile: names}, sk.get("sets") or {})[profile]
-                or d["plugins"] or row.get("plugins") or lists["servers"])
+                or d["plugins"] or row.get("plugins") or lists["servers"] or lists.get("instructions"))
 
 
-NOTHING = "resolves to nothing: no skill, plugin or server of its own, only what every project has"
+NOTHING = "resolves to nothing: no skill, plugin, server or instructions of its own, only what every project has"
 
 
 @contextlib.contextmanager
