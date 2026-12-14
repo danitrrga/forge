@@ -12,7 +12,7 @@ PRICE is $ per million tokens (input, output, cache read) of the API list price,
 `workers_cost(runs_dir, part_dir, projects)` reads the runs of a phase (a run whose part is the folder or sits inside it) and attributes each worker the run
 state holds to a role: its tokens from the transcripts in the folder of its own worktree, each worktree counted once, so a relaunched or fallen-back seat is
 billed from its own folder and never twice. A Claude worker whose folder or transcript is missing makes its whole role `NOT RUN, NOT ARMED (looked for N, found M)`,
-never $0; a worker of another agent is a Gemini seat, counted and never priced. Roles come from the unit: `fix*` fixer, `*-verifier` verifier, `rN-council` council
+never $0; a worker of another agent is a Gemini seat, counted and never priced. Roles come from the unit: `fix*` and `resolve*` fixer, `*-verifier` verifier, `rN-council` council
 (a Claude one is the council fallback), `rN-sec` security, `rN` reviewer, `T*` executor.
 
 `orchestrator_cost(sessions, phase_rel, audit, projects, env_sid=None)` reads the chat of the phase: its session is a file of the sessions folder bound to the phase
@@ -103,7 +103,7 @@ def figure(tokens):
 
 
 def _role(unit):
-    if unit.startswith("fix"):
+    if unit.startswith(("fix", "resolve")):  # a conflict resolver runs on the fixer's model
         return "fixer"
     if unit.endswith("-verifier"):
         return "verifier"
