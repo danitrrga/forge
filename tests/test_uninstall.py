@@ -788,7 +788,13 @@ e = World("empty", sync=False)
 code, out = e.forge("uninstall")
 check("an empty world, whole: exit 0, nothing left of forge -- exit %d: %s" % (code, sandbox.tail(out, 3)),
       code == 0 and "nothing left of forge" in out and "FAIL" not in out, out)
-code, out = e.forge("uninstall", "--integration", "caveman")  # removed: no longer a choice; exact choices list pins that retired names (caveman, gsd, mempalace) are absent
+# Retired integrations (caveman, gsd, mempalace) are no longer valid choices; the exact choices list pins all three are absent.
+# Red with "caveman" put back in lib.INTEGRATIONS: "exit 1: looked at 0 claim(s) and 0 item(s) forge made by construction | FAIL: looked at zero".
+# D5: gsd is no longer an integration either. On 987388c it was a valid choice and this command exited 1 with "looked at zero", so this check read
+# "FAIL --integration gsd: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
+# MemPalace is retired: no longer a choice either. Red on 70059b8 (a valid choice): the command exits 1 with "looked at zero", so this check read
+# "FAIL --integration mempalace: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
+code, out = e.forge("uninstall", "--integration", "caveman")
 check("--integration caveman: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
       code == 2 and "invalid choice: 'caveman' (choose from codex, agy, hindsight, consent)" in unquoted(out), out)
 code, out = e.forge("uninstall", "--integration", "consent")
