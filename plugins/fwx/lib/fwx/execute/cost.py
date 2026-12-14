@@ -265,7 +265,7 @@ def _first_row(audit):
 
 def _sessions(sessions, phase_rel, env_sid):
     want = os.path.normpath(phase_rel).replace(os.sep, "/")
-    found = [env_sid] if env_sid else []
+    found = []
     for name in sorted(os.listdir(sessions)) if os.path.isdir(sessions) else []:
         if not SESSION_FILE.fullmatch(name) or name.endswith(".budget.json"):
             continue
@@ -277,7 +277,7 @@ def _sessions(sessions, phase_rel, env_sid):
         there = data.get("phase_dir") if isinstance(data, dict) else None
         if isinstance(there, str) and os.path.normpath(there).replace(os.sep, "/") == want and name[:-5] not in found:
             found.append(name[:-5])
-    return found
+    return found or ([env_sid] if env_sid else [])
 
 
 def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
