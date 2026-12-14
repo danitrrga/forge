@@ -174,7 +174,7 @@ def case_terminal(root, S):
         S.eq("terminal (%s): run-create objective names the part and the run" % name, objectives, ["fwx %s (%s)" % (os.path.basename(w.part), m.group(1))] if m else [])
         S.ok("the terminal is closed after a %s -> open" % name, bool(terms) and not any(t["open"] for t in terms.values()), "terminals %r" % terms)
         sent = [c["sender"] for c in w.calls() if c["argv"][:2] == ["orchestration", "run-create"] and "sender" in c]
-        S.eq("terminal (%s): run-create names that terminal" % name, list(terms)[:1])
+        S.eq("terminal (%s): run-create names that terminal" % name, sent, list(terms)[:1])
         starts = [c["start"]["sender"] for c in w.calls() if c["argv"][:2] == ["orchestration", "worker-start"] and "start" in c]
         S.ok("terminal (%s): every worker-start names that terminal" % name, bool(starts) and starts == [list(terms)[0]] * len(starts), "got %r, terminals %r" % (starts, list(terms)))
         S.ok("terminal (%s): no call carries an Orca session variable" % name, all(not any(c["env"].values()) for c in w.calls()))
@@ -260,7 +260,7 @@ def case_own_terminal(root, S):
         made = [c["terminal"] for c in calls if c["argv"][:2] == ["terminal", "create"]]
         S.eq("own terminal (%s): no terminal was created -> got %r" % (name, made), made, [])
         sent = [c["sender"] for c in calls if c["argv"][:2] == ["orchestration", "run-create"] and "sender" in c]
-        S.eq("own terminal (%s): run-create names the terminal of the environment" % name, ["term_ext"])
+        S.eq("own terminal (%s): run-create names the terminal of the environment" % name, sent, ["term_ext"])
         starts = [c["start"]["sender"] for c in calls if c["argv"][:2] == ["orchestration", "worker-start"] and "start" in c]
         S.ok("own terminal (%s): every worker-start names it" % name, bool(starts) and set(starts) == {"term_ext"}, "got %r" % starts)
         closed = [c for c in calls if c["argv"][:2] == ["terminal", "close"]]
@@ -287,7 +287,7 @@ def case_own_terminal(root, S):
         made = [c["terminal"] for c in w.calls() if c["argv"][:2] == ["terminal", "create"]]
         S.eq("own terminal (%s): created its own terminal instead of adopting %s" % (label, handle), len(made), 1)
         sent = [c["sender"] for c in w.calls() if c["argv"][:2] == ["orchestration", "run-create"] and "sender" in c]
-        S.eq("own terminal (%s): run-create used the created terminal" % label, made)
+        S.eq("own terminal (%s): run-create used the created terminal" % label, sent, made)
 
 
 def case_fenced(root, S):
