@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Signal handling in `fwx wave run` (SIGTERM, SIGHUP, SIGINT): lib/fwx/execute/run.py `drive()`.
 
-Reuses World and fake_orca helpers from tests/test_wave_run.py without modifying it. Each signal is sent to a live
+Reuses World and fake_orca helpers from tests/wave_run_world.py without modifying it. Each signal is sent to a live
 `fwx wave run` subprocess holding an active worker and a created sender terminal; the run must exit 1 cleanly, stop and
 release every active dispatch, close its sender terminal, and persist `state == "failed"` with `why` naming the signal.
 
@@ -36,7 +36,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
-import test_wave_run as twr  # noqa: E402
+import wave_run_world as twr  # noqa: E402
 
 ROOT = helpers.ROOT
 T = twr.T

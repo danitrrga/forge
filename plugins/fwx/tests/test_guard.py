@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 sys.path.insert(0, os.path.join(helpers.ROOT, "lib"))
 from fwx.execute import guard  # noqa: E402
-import test_wave_run as twr  # noqa: E402
+import wave_run_world as twr  # noqa: E402
 from test_wave_prepare import task  # noqa: E402
 
 ROOT = helpers.ROOT

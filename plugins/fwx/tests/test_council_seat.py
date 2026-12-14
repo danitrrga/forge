@@ -123,7 +123,7 @@ def refusing_orca(w):
 
 
 def case_run(S):
-    import test_wave_run as wr
+    import wave_run_world as wr
     for refuse in (False, True):
         label = "run, Orca %s antigravity" % ("refuses" if refuse else "accepts")
         w = wr.world(tasks=[wp.task("T1", 1, ["hooks/a.py"])], behave={"files": {"T1": {"hooks/a.py": "x\n"}}})
@@ -164,7 +164,7 @@ def case_seat_record(S):
       FAIL: a relaunched council seat starts on antigravity again -> got [('antigravity', 'gemini-4-neon'), ('claude', 'opus')]
       FAIL: a Haiku reviewer is raised on a critical parcel -> got 'haiku'
       FAIL: a council configured on Claude: the record carries `fallback` -> got None"""
-    import test_wave_run as wr
+    import wave_run_world as wr
     sys.path.insert(0, os.path.join(ROOT, "lib"))
     from fwx.execute import close
     crit = [wp.task("T1", 1, ["hooks/a.py"])]

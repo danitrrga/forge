@@ -341,7 +341,7 @@ def case_text(S=s):
 
 
 if __name__ == "__main__":
-    import test_wave_run as wr
+    import wave_run_world as wr
     case_text()
     case_two_part(wr)
     case_reuse(wr)
