@@ -6,7 +6,7 @@ each message counted once at its last line (Claude Code writes one message on a 
 `describe` is the one-line form. `projects_dir()` follows CLAUDE_CONFIG_DIR and `folder_key(path)` is the folder Claude Code keeps a working
 directory's transcripts in.
 
-PRICE is $ per million tokens (input, output, cache read) of the API list price, from the claude-api skill's table cached 2026-11-03; a
+PRICE is $ per million tokens (input, output, cache read) of the API list price, from the claude-api skill's table cached in November 2026; a
 5-minute cache write is 1.25x input and a 1-hour one 2x. A transcript without the 5m/1h split counts all its writes as 5-minute ones.
 
 Imports only the standard library.

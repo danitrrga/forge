@@ -92,8 +92,8 @@ try:
 finally:
     os.environ.clear()
     os.environ.update(env)
-s.eq("key, posix worktree", cost.folder_key("/home/u/orca/workspaces/p/17-T1"), "-home-u-orca-workspaces-p-17-T1")
-s.eq("key, windows worktree", cost.folder_key("C:\\Users\\u\\orca\\workspaces\\p\\17-T1"), "C--Users-u-orca-workspaces-p-17-T1")
+s.eq("key, posix worktree", cost.folder_key("/srv/work/p/17-T1"), "-srv-work-p-17-T1")
+s.eq("key, windows worktree", cost.folder_key("D:\\work\\p\\17-T1"), "D--work-p-17-T1")
 s.eq("key, dots and underscores", cost.folder_key("/a/b.c/d_e"), "-a-b-c-d-e")
 
 s.done()
