@@ -93,6 +93,14 @@ s.eq("subagent $", {k: round(v["usd"], 2) for k, v in got["subagents"].items()},
 s.ok("no transcript text kept", "SECRET" not in json.dumps(got))
 s.ok("line", cost.orchestrator_text(got).startswith("$"), cost.orchestrator_text(got))
 
+# r1-F5.x: two sessions bound to the phase (a resumed chat) are both its orchestrator: their calls and $ add up
+put("C--toy-main", "sid-main2.jsonl", [msg("m1", DAY + "T10:03:00Z", inp=1, read=100_000), msg("m2", DAY + "T10:04:00Z", inp=1, read=100_000)])
+bind("sid-main2", PHASE)
+g = cost.orchestrator_cost(sess, PHASE, audit, proj)
+s.eq("two bound sessions: calls and sessions", (g["calls"], g["sessions"]), (6, ["sid-main", "sid-main2"]))
+s.eq("two bound sessions: $ add up", round(g["usd"], 4), round(got["usd"] + 200_000 * 0.20 / 1e6 + 2 * 4.0 / 1e6, 4))
+os.remove(os.path.join(sess, "sid-main2.json"))
+
 # r1-F1: the chat that runs `wave cost` is not the phase's orchestrator: the bound session wins over a different CLAUDE_CODE_SESSION_ID,
 # whether that one has a transcript of its own (sid-env, unbound) or is bound to another phase (sid-other)
 put("C--toy-main", "sid-env.jsonl", [msg("e1", DAY + "T10:05:00Z", inp=1 * M)])
