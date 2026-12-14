@@ -997,6 +997,7 @@ CASES = [case_run, case_none, case_second_call, case_failing, case_dirty, case_m
 if __name__ == "__main__":
     real = runner(ROOT)
     real.root = ROOT
+    fast = helpers.inproc_runner(ROOT)
     for case in CASES:
-        case(real, s)
+        case(real if case is case_run else fast, s)
     s.done()

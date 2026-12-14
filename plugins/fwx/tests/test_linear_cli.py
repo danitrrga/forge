@@ -164,7 +164,12 @@ def env(fake=None, key="key-123", **extra):
     return e
 
 
+_INPROC = helpers.inproc_runner(ROOT)
+
+
 def cli(root, cwd, fake, *args, stdin=None, **kw):
+    if root == ROOT:
+        return _INPROC(cwd, "linear", *args, env=env(fake, **kw), input=stdin)
     return subprocess.run([sys.executable, os.path.join(root, "bin", "fwx"), "linear"] + list(args), cwd=cwd,
                           env=env(fake, **kw), input=stdin, capture_output=True, text=True, timeout=60)
 
