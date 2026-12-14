@@ -13,7 +13,7 @@ reuses it. `--from gate` is the way back
 into the checks once every task is on the phase branch (the tree's n_C7F loops to n_C7): execute/prepare.py says what it changes.
 
 `wave run` takes the flags of `wave new` (or `--resume R`) and `--orchestrator orca_session_id:<uuid>` (the chat that started it: the run sends it each worker's question
-and escalation, one line per wave and one at the end, and the chat answers a worker with `orca orchestration send --to dispatch:<D>`; saved with the run, accepted again
+and escalation, a stall notice and one line at the end, and the chat answers a worker with `orca orchestration send --to dispatch:<D>`; saved with the run, accepted again
 on `--resume` to refresh it, refused with `--plane factory` and `--unattended`; execute/run.py says how), prepares the part in process, exits as `wave new` does (1, 77, 2) before it
 starts anyone, then drives the part to its end with every agent an Orca worker (execute/run.py says how, execute/orca.py is the one module that
 talks to Orca) and prints one line, `run <R> <done|failed|needs-owner>: <why>`, exit 0, 1 and 3 for the three; it exits 2 when a live run already

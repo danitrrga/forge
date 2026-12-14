@@ -101,9 +101,11 @@ def case_steer_resume(root, S):
 
 
 def case_steer_lines(root, S):
-    """Routine `worker_done` mail never reaches the orchestrator (the peek asks for `question,escalation` only and Orca keeps the rest unread); it gets one line per wave's
-    merge and one final line sent before the run's terminal is closed; executors are told to `ask`, reviewers are not.
+    """Routine `worker_done` mail never reaches the orchestrator (the peek asks for `question,escalation` only and Orca keeps the rest unread); it gets no line for a
+    wave's merge (routine: heal 09, item 5; the panel still notes it) and one final line sent before the run's terminal is closed; executors are told to `ask`,
+    reviewers are not. A stall still mails: case_stall_notice.
     Seen red before the code: FAIL: lines: the run is done -> got 'usage: fwx wave run ...'
+    Seen red while each wave's merge mailed: FAIL: lines: the orchestrator got the final line, nothing else: got [('[01-alpha] wave 1/2 merged', ...), ...]
     Control, seen red when written (its MUTANTS row is cut: only security and data-loss mutants are kept): the peek types read
     `question,escalation,worker_done`: FAIL: routine worker_done never reaches the orchestrator -> ['done T1', ...]"""
     w = world()
@@ -115,9 +117,8 @@ def case_steer_lines(root, S):
     run, part = m.group(1), os.path.basename(w.part)
     heads = [x["result"]["head"][:8] for x in w.steps(run, "integrate")]
     got = sent(w, ORCH)
-    S.eq("lines: the orchestrator got the wave lines and the final line, nothing else", [(x["subject"], (x["body"] or "").rstrip("\n")) for x in got],
-         [("[%s] wave 1/2 merged" % part, "2/2 tasks -> %s" % heads[0]), ("[%s] wave 2/2 merged" % part, "1/1 tasks -> %s" % heads[1]),
-          ("[%s] run %s done" % (part, run), "the gate and the review passed on %s\n\nDetails: fwx wave --run %s --json" % (heads[-1], run))])
+    S.eq("lines: the orchestrator got the final line, nothing else", [(x["subject"], (x["body"] or "").rstrip("\n")) for x in got],
+         [("[%s] run %s done" % (part, run), "the gate and the review passed on %s\n\nDetails: fwx wave --run %s --json" % (heads[-1], run))])
     dup = [x["subject"] for x in got if (x["body"] or "").strip() == x["subject"].strip() or x["subject"] in (x["body"] or "")]
     S.ok("lines: no status mail repeats its subject in its body (Orca shows both as one duplicated card) -> %s" % dup, not dup)
     S.ok("lines: no subject is a long dump (at most 80 characters) -> %s" % [len(x["subject"]) for x in got], all(len(x["subject"]) <= 80 for x in got))

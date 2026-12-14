@@ -67,7 +67,7 @@ def world(**behave):
     d = helpers.mkdtemp("fwx-wt-cli-orca-")
     helpers.stub(os.path.join(d, "bin"), "orca", "import runpy, sys\nsys.argv[0] = %r\nrunpy.run_path(%r, run_name='__main__')\n" % (FAKE, FAKE))
     helpers.write(d, "behave.json", json.dumps(behave))
-    env.update(FAKE_ORCA_DIR=d, PATH=os.path.join(d, "bin") + os.pathsep + REAL_PATH)
+    env.update(FAKE_ORCA_DIR=d, PATH=os.path.join(d, "bin") + os.pathsep + REAL_PATH, CLAUDE_CONFIG_DIR=helpers.mkdtemp("fwx-wt-cli-conf-"))  # a seat's lean copy reads it
     return ws, a, phase, d, env
 
 

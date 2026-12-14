@@ -303,16 +303,19 @@ def case_threshold(R, S):
 
 
 def case_outside(R, S):
-    """A reviewer's `outside` items become findings (O<k>, SO<k> for the security reviewer); a large one is returned to file."""
+    """A reviewer's `outside` items become findings (O<k>, SO<k> for the security reviewer) of severity low, so a pre-existing nit is considered, not fixed
+    (heal 09, item 2); a large one is returned to file. Seen red while every outside item was medium (python3 tests/test_wave_review.py):
+      FAIL: an outside item is low: considered, not fixed: got ['r1-F1', 'r1-O1'], want ['r1-F1']
+      FAIL: an outside item as a finding: file, line, claim, severity: got ('src/z.py', 7, 'z drops the last row', 'medium'), want (..., 'low')"""
     W = World()
     W.review(R)
     r, v = W.find(R, W.reply("r1", [finding("F1")], out=[outside(), outside(where="docs/x.md:2", size="large", what="x is wrong")]))
     nxt(S, "a finding and two outside items (3 items) go to the fixer", v, "fix")
     S.eq("the outside items are numbered O1, O2 after the findings", [i["id"] for i in v.get("items") or []], ["r1-F1", "r1-O1", "r1-O2"])
-    S.eq("a large outside item is not fixed: it is for the session to file", v.get("ids"), ["r1-F1", "r1-O1"])
+    S.eq("an outside item is low: considered, not fixed", v.get("ids"), ["r1-F1"])
     S.eq("a large outside item is returned in `file`", [o.get("where") for o in v.get("file") or []], ["docs/x.md:2"])
     one = next((i for i in v.get("items") or [] if i["id"] == "r1-O1"), {})
-    S.eq("an outside item as a finding: file, line, claim, severity", (one.get("file"), one.get("line"), one.get("claim"), one.get("severity")), ("src/z.py", 7, "z drops the last row", "medium"))
+    S.eq("an outside item as a finding: file, line, claim, severity", (one.get("file"), one.get("line"), one.get("claim"), one.get("severity")), ("src/z.py", 7, "z drops the last row", "low"))
     S.ok("an outside item as a finding: the fix its finder proposes is in the evidence", "read to the end" in str(one.get("evidence")), str(one))
     W = World()
     W.review(R, "--security")
