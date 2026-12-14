@@ -374,11 +374,14 @@ def _flags(project, prof, profile):
 
 
 def _write_files(settings, mcp_file, settings_path, mcp_path, prompt=None):
+    """The session's files, each 0600 (the servers' file holds resolved secrets): settings and servers, and the instructions."""
+    files = []
     if settings is not None:
-        lib.write_text(settings_path, json.dumps(settings, indent=2) + "\n", mode=0o600)
-        lib.write_text(mcp_path, json.dumps(mcp_file, indent=2) + "\n", mode=0o600)
+        files += [(settings_path, json.dumps(settings, indent=2) + "\n"), (mcp_path, json.dumps(mcp_file, indent=2) + "\n")]
     if prompt:
-        lib.write_text(prompt[0], prompt[1] + "\n", mode=0o600)
+        files.append((prompt[0], prompt[1] + "\n"))
+    for path, text in files:
+        lib.write_text(path, text, mode=0o600)
 
 
 def _resume_id(req, sid):
