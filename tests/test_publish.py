@@ -145,23 +145,30 @@ def write(root, rel, text, mode=None):
         os.chmod(p, mode)
 
 
+_TOY_BASE = None
+
+
 def toy(name, overlay=False, deny=False, hooks=False, fwx_lib=False):
     """A toy checkout with the real bin/forge, forge/ package and githooks/ in it. With `overlay`: an
     engine history that tracks what its allowlist un-ignores, and a data history beside it."""
+    global _TOY_BASE
+    if _TOY_BASE is None:
+        base = os.path.join(TMP, "_toy_base")
+        os.makedirs(os.path.join(base, "bin"))
+        shutil.copy2(os.path.join(FORGE, "bin", "forge"), os.path.join(base, "bin", "forge"))
+        shutil.copytree(os.path.join(FORGE, "forge"), os.path.join(base, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
+        if os.path.isdir(os.path.join(FORGE, "githooks")):
+            shutil.copytree(os.path.join(FORGE, "githooks"), os.path.join(base, "githooks"))
+        git_out(base, "init", "-q")
+        _TOY_BASE = base
     _n[0] += 1
     root = os.path.join(TMP, "%s-%d" % (name, _n[0]))
-    os.makedirs(root)
-    os.makedirs(os.path.join(root, "bin"))
-    shutil.copy2(os.path.join(FORGE, "bin", "forge"), os.path.join(root, "bin", "forge"))
-    shutil.copytree(os.path.join(FORGE, "forge"), os.path.join(root, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
-    if os.path.isdir(os.path.join(FORGE, "githooks")):
-        shutil.copytree(os.path.join(FORGE, "githooks"), os.path.join(root, "githooks"))
+    shutil.copytree(_TOY_BASE, root)
     if fwx_lib:
         shutil.copytree(os.path.join(FORGE, "plugins", "fwx", "lib"), os.path.join(root, "plugins", "fwx", "lib"),
                         ignore=shutil.ignore_patterns("__pycache__"))
     if deny and os.path.exists(DENY):
         write(root, "config/publish-deny.txt", open(DENY, "rb").read())
-    git_out(root, "init", "-q")
     if overlay:
         write(root, ".gitignore", "/*\n!/bin/\n!/forge/\n!/githooks/\n!/.gitignore\n/.forge-data.git\n__pycache__/\n")
         data = os.path.join(root, ".forge-data.git")
@@ -294,8 +301,22 @@ PUBLIC_CASES = [
 
 
 def public_cases():
+    # Every pattern runs in-process through forge_publish.scan (the exact function `forge lint` calls).
     for label, name, content, rule in PUBLIC_CASES:
-        root = toy("pub")
+        data = content if isinstance(content, bytes) else content.encode("utf-8")
+        hits = forge_publish.scan("docs/" + name, data, None)
+        if rule is None:
+            want("%s, scan" % label, hits, [])
+        else:
+            want("%s, scan rules" % label, sorted({r for _, r, _ in hits}), [rule])
+    # Representative end-to-end CLI checks (`--all` and `--staged`) covering text hit, clean text,
+    # binary asset, and >1 MiB size limit.
+    root = toy("pub")
+    for label, name, content, rule in (
+            ("home path", "a.txt", "x = " + HOME_DIR + "alice/dev\n", "home path"),
+            ("a text extension passes", "t.md", "plain\n", None),
+            ("font extension", "f.woff2", b"\x00\x01", "binary asset"),
+            ("a file over 1 MiB", "big.txt", "a" * (1024 * 1024 + 1), "size")):
         write(root, "docs/" + name, content)
         git_out(root, "add", "docs/" + name)
         for mode in ("--all", "--staged"):
@@ -305,6 +326,7 @@ def public_cases():
                 has("%s, %s" % (label, mode), out, "docs/" + name, "[" + rule + "]")
             else:
                 has("%s, %s" % (label, mode), out, "PASS lint")
+        git_out(root, "rm", "-qf", "--", "docs/" + name)
     # A file is named with its line.
     root = toy("pub-line")
     write(root, "a.txt", "ok\nok\n" + HOME_DIR + "alice/x\n")
@@ -456,20 +478,21 @@ def private_cases():
     # A skill-bench task holds dates as data (a calendar, a leap day): in its files a private pattern that matches a bare
     # ISO date is not applied. Every other private pattern still is, and a date anywhere else is still refused.
     task, day = "benchmarks/skill-bench/tasks/t-01/repo/cal.txt", j("2026-03", "-09")
+    root = toy("deny-dated")
+    write(root, "config/publish-deny.txt", "20\\d\\d-\\d\\d-\\d\\d\nsecret-word\n")
     for label, rel, line, hits in (
             ("a date in a task file", task, day + " 09:00", False),
             ("a private word in a task file", task, "secret-word on " + day, True),
             ("a date outside the tasks", "forge/x.py", "# decided " + day, True),
             ("a date in the benchmark's own docs", "benchmarks/skill-bench/SOURCES.md", "Researched " + day, True),
             ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True)):
-        root = toy("deny-dated")
-        write(root, "config/publish-deny.txt", "20\\d\\d-\\d\\d-\\d\\d\nsecret-word\n")
         write(root, rel, line + "\n")
         git_out(root, "add", rel)
         code, out = forge(root, "lint", "--all")
         want("dated data, %s = exit" % label, code, 1 if hits else 0)
         if hits:
             has("dated data, %s" % label, out, rel + ":1 [private list]")
+        git_out(root, "rm", "-qf", "--", rel)
     # An allowed token is one exact string a project's file format requires (forge/publish.py PRIVATE_ALLOW):
     # it passes the private list where it stands alone, and the same word anywhere else is still refused.
     marker = j("LIFE", "OS-SYSTEM-POINTER")
@@ -497,12 +520,12 @@ def private_cases():
     want("private allow, the public list still runs = exit", code, 1)
     has("private allow, the public list still runs", out, "a.txt:1 [home path]")
     # A broken list is an error, never a pass.
+    root = toy("deny-bad")
+    write(root, "a.txt", "clean\n")
+    git_out(root, "add", "a.txt")
     for label, body, needle in (("an invalid pattern", "ok\n(unclosed\n", "publish-deny.txt:2"),
                                 ("an empty list", "# only a comment\n\n", "no pattern")):
-        root = toy("deny-bad")
         write(root, "config/publish-deny.txt", body)
-        write(root, "a.txt", "clean\n")
-        git_out(root, "add", "a.txt")
         code, out = forge(root, "lint", "--all")
         want("%s = exit" % label, code, 2)
         has(label, out, needle)
