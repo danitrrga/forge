@@ -27,7 +27,7 @@ there is no second file to forget.
 
 `--shard I/N` runs only the I-th of N slices of the files (1 <= I <= N), so CI can run the slices on separate runners: a suite that is
 CPU-bound on one runner gets shorter only with more runners, never with more files at once. The files are dealt one by one, largest
-first, to slices 1, 2, .. N, 1, 2, ..: the slices together are every file, once, and the few big files land in different slices. The
+first, to slices 1, 2, .. N, N, .. 2, 1, 1, 2, ..: the slices together are every file, once, and the few big files land in different slices. The
 first line printed says how much the slice looked at (`shard I/N: K of M test file(s)`); a slice that gets no file is a failure.
 `--shard` is a usage error (exit 2) for anything but `I/N` of whole numbers, and given twice.
 
@@ -171,11 +171,12 @@ def parse_shard(values):
     return None, "%s: --shard wants I/N with 1 <= I <= N (both whole numbers), got %r" % (NAME, values[0])
 
 
-# The slowest fwx files (measured per file in CI: test_wave_run 272 s, test_wave_review 163 s, then smaller ones) are dealt first, in this
-# order, round-robin to the 3 shards: the three heaviest are in three different shards. Files of the list left with their commands (the UI
+# The slowest fwx files (measured per file in CI: test_wave_run 272 s, now split into the four test_wave_run_* files, test_wave_review 163 s,
+# then smaller ones) are dealt first, in this order, in a snake to the 3 shards (take_shard): the heaviest are in different shards. Files of the list left with their commands (the UI
 # walk's four suites went with the walk), so the shard sums are not re-measured. A stale name costs minutes, never a result.
 FWX_SLOW_FIRST = (
-    "tests/test_wave_run.py", "tests/test_wave_review.py", "tests/test_ci_gate.py",
+    "tests/test_wave_review.py", "tests/test_wave_run_core.py", "tests/test_wave_run_resume.py", "tests/test_wave_run_steer.py",
+    "tests/test_wave_run_spawn.py", "tests/test_ci_gate.py",
     "tests/test_wave_integrate.py", "tests/test_wave_report.py",
     "tests/test_wave_prepare.py", "tests/test_worktree_setup.py",
 )
@@ -189,12 +190,13 @@ def start_order(files, root, slow_first=FWX_SLOW_FIRST):
 
 
 def take_shard(order, shard):
-    """The files of slice (I, N) of `order`: every N-th from the I-th, so `order`'s big files at its head are spread over the slices.
-    None is the whole list."""
+    """The files of slice (I, N) of `order`, dealt as a snake: the first N files to slices 1..N, the next N to N..1, and so on, so the
+    slice that got the heaviest file of one round gets the lightest of the next (a plain 1..N, 1..N deal gave the first and the N+1-th, both
+    heavy, to slice 1). None is the whole list."""
     if shard is None:
         return list(order)
     i, n = shard
-    return list(order)[i - 1::n]
+    return [f for p, f in enumerate(order) if (p % n if (p // n) % 2 == 0 else n - 1 - p % n) == i - 1]
 
 
 def default_jobs(cap=MAX_DEFAULT_JOBS):
