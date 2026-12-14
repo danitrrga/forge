@@ -152,10 +152,7 @@ def _folder_tokens(projects, worktree):
         if got is None:
             continue
         read += 1
-        for model, t in got.items():
-            total = out.setdefault(model, dict.fromkeys(FIELDS, 0))
-            for k in FIELDS:
-                total[k] += t[k]
+        _add(out, got)
     return out if read else None
 
 
@@ -192,10 +189,7 @@ def workers_cost(runs_dir, part_dir, projects=None):
             if tokens is None:
                 continue
             r["found"] += 1
-            for model, t in tokens.items():
-                total = r["tokens"].setdefault(model, dict.fromkeys(FIELDS, 0))
-                for k in FIELDS:
-                    total[k] += t[k]
+            _add(r["tokens"], tokens)
     for r in out["roles"].values():
         priced = [price(m, t) for m, t in r["tokens"].items()]
         r["unpriced"] = sorted(m for m, p in zip(r["tokens"], priced) if p is None)
@@ -249,9 +243,7 @@ def _calls(path, since, main_only):
 def _sum(calls):
     out = {}
     for _, model, t in calls:
-        total = out.setdefault(model, dict.fromkeys(FIELDS, 0))
-        for k in FIELDS:
-            total[k] += t[k]
+        _add(out, {model: t})
     return out
 
 
