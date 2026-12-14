@@ -146,6 +146,11 @@ def case_protected_worktree():
     r = helpers.fwx(wt, "wave", "cost", "--phase", part, env=env)
     s.ok("protected: the bound session finds the orchestrator", r.returncode == 0 and "cost: orchestrator claude-opus-5-5 1.0M tok $0.20, 1 calls" in r.stdout,
          "exit %d %s %s" % (r.returncode, r.stdout[:300], r.stderr[-200:]))
+    # r2-F1.x: the same phase named from another checkout (the main one): the lookup follows the phase's own root, not the caller's
+    # red: exit 77 `cost: NOT RUN, NOT ARMED (orchestrator: looked for 0, found 0)` (the lookup read `../<wt>/.fwx/...`)
+    r = helpers.fwx(main, "wave", "cost", "--phase", part, env=env)
+    s.ok("protected: the phase named from the main checkout finds the orchestrator", r.returncode == 0 and "cost: orchestrator claude-opus-5-5 1.0M tok $0.20, 1 calls" in r.stdout,
+         "exit %d %s %s" % (r.returncode, r.stdout[:300], r.stderr[-200:]))
 
 
 if __name__ == "__main__":

@@ -264,7 +264,7 @@ def do_close(argv):
 def _phase_cost(phase_dir):
     top = base.require_top(os.getcwd())
     phase = plan_step.resolve(phase_dir)
-    return phase, cost.phase_cost(run_mod.runs_folder(top), state.sessions_dir(top), phase, os.path.relpath(phase, str(state.plan_root(top).parent)),
+    return phase, cost.phase_cost(run_mod.runs_folder(top), state.sessions_dir(top), phase, os.path.relpath(phase, str(state.plan_root(phase).parent)),
                                   env_sid=os.environ.get("CLAUDE_CODE_SESSION_ID") or None)
 
 
