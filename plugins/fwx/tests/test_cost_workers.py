@@ -10,6 +10,8 @@ Seen red on the code before it: `AttributeError: module 'fwx.execute.cost' has n
   matching a worker by unit and role and taking the last worktree (heal 09's analyze.py):  FAIL: council fallback $: got 'NOT RUN, NOT ARMED (looked for 3, found 2)', want '$4.00'
   a missing folder counted as found, so summed as zero:                                     FAIL: executor: got '$8.00', want 'NOT RUN, NOT ARMED (looked for 3, found 2)'
   an unpriced model summed as $0:                                                           FAIL: verifier: got '$0.00', want 'no price for claude-mystery-9'
+r2-F1, a stopped seat's reason read from its last progress line instead of the run's fallback why:
+  FAIL: failed gemini seats: got [('r1-council', 'Waiting for test_wave_run.py to finish.')], want [('r1-council', 'Orca could not start the council seat (antigravity, gemini-4-neon): quota')]
 """
 import json
 import os
@@ -74,7 +76,7 @@ run("20.1-first-aaa-1", sub1, 1000.0, [
     worker("r1", "reviewer", tokens=("claude-opus-5-5", 2 * M)),                         # $8.00
     worker("r1-sec", "security-reviewer", model="sonnet", tokens=("claude-sonnet-5-5", 1 * M)),  # $2.00
     worker("r1-verifier", "review-verifier", model="sonnet", tokens=("claude-mystery-9", 1 * M)),
-    worker("r1-council", "reviewer", agent="antigravity", model="gemini-4-neon", state="stopped", why=why),  # Gemini, hit its quota: Orca stops it (never "failed") and falls back
+    worker("r1-council", "reviewer", agent="antigravity", model="gemini-4-neon", state="stopped", why="Waiting for test_wave_run.py to finish."),  # Gemini, hit its quota: Orca stops it (never "failed") and falls back
     worker("r1-council", "reviewer", model="sonnet", attempt=2, tokens=("claude-sonnet-5-5", 2 * M)),  # the fallback: $4.00, billed once
     worker("r2", "reviewer", model="sonnet", tokens=("claude-sonnet-5-5", 1 * M)),       # $2.00
     worker("r2-council", "reviewer", agent="antigravity", model="gemini-4-neon"),        # Gemini, no tokens to read, not a failure
