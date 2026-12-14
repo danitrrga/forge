@@ -29,8 +29,8 @@ through it. Every poll tick it peeks the run's inbox for `question` and `escalat
 read) and sends each new one, once (`state.json["forwarded"]` holds the ids, recorded after the send exited 0), to the orchestrator as one `status` message
 whose subject is `[<part> <unit> dispatch:<D>] <the question on one line>` and whose body has the whole text and the command that answers: `orca orchestration
 send --to dispatch:<D> --subject "Answer" --body "..."` wakes the worker, which carries on in its worktree. While a worker has such a question open it is not
-counted idle and its limit does not run, until Orca shows it working again (or it settles). One more `status` line follows each wave's merge and one the end of
-the run, before its terminal is closed. A send that fails ends the run needs-owner naming the orchestrator. Without the flag none of this happens.
+counted idle and its limit does not run, until Orca shows it working again (or it settles). One more `status` line ends
+the run, before its terminal is closed; a wave's merge sends none (the panel notes it). A send that fails ends the run needs-owner naming the orchestrator. Without the flag none of this happens.
 A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") is STALL_S (15 minutes) old or older is reported to the orchestrator once, as one `status` message: the run does not stop it, its limit goes on, and a send that fails is dropped (the run is not ended for it).
 
 The guard (execute/guard.py) is read around every batch of workers (`run_jobs`): a snapshot of the shared git setup when it starts, a comparison as each worker settles, before its line is judged.
