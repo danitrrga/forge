@@ -284,43 +284,66 @@ def _sessions(sessions, phase_rel, env_sid):
     return found or ([env_sid] if env_sid and env_sid not in elsewhere else [])
 
 
+def _add(into, tokens):
+    for model, t in tokens.items():
+        total = into.setdefault(model, dict.fromkeys(FIELDS, 0))
+        for k in FIELDS:
+            total[k] += t[k]
+
+
+def _session(sid, start, projects):
+    """`(calls, rewrites, subagents)` of one session's transcript from `start`, or None when it has none."""
+    files = glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl"))
+    calls = _calls(files[0], start, True) if files else None
+    if calls is None:
+        return None
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
+    for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
+        written = t["write_5m"] + t["write_1h"]
+        if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
+            rewrites["count"] += 1
+            rewrites["tokens"] += written
+            rewrites["usd"] += price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"])) or 0.0
+    subs = {}
+    for meta in glob.glob(os.path.join(glob.escape(os.path.dirname(files[0])), glob.escape(sid), "subagents", "*.meta.json")):
+        try:
+            with open(meta, encoding="utf-8") as f:
+                kind = json.load(f).get("agentType")
+        except (OSError, ValueError, AttributeError):
+            continue
+        got = _calls(meta[:-len(".meta.json")] + ".jsonl", start, False)
+        if got and isinstance(kind, str):
+            _add(subs.setdefault(kind, {}), _sum(got))
+    return calls, rewrites, subs
+
+
 def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
-    """`{session, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd}, subagents: {type: {tokens, usd}}}`, or None."""
+    """`{session, sessions, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
+    that has a transcript (`session` is the first), or None."""
     projects = projects or projects_dir()
     start = _first_row(audit)
     if start is None:
         return None
+    found, tokens, subs = [], {}, {}
+    n = 0
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
     for sid in _sessions(sessions, phase_rel, env_sid):
-        files = glob.glob(os.path.join(glob.escape(projects), "*", glob.escape(sid) + ".jsonl"))
-        calls = _calls(files[0], start, True) if files else None
-        if calls is None:
+        got = _session(sid, start, projects)
+        if got is None:
             continue
-        tokens = _sum(calls)
-        rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
-        for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
-            written = t["write_5m"] + t["write_1h"]
-            if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
-                rewrites["count"] += 1
-                rewrites["tokens"] += written
-                rewrites["usd"] += price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"])) or 0.0
-        subs = {}
-        for meta in glob.glob(os.path.join(glob.escape(os.path.dirname(files[0])), glob.escape(sid), "subagents", "*.meta.json")):
-            try:
-                with open(meta, encoding="utf-8") as f:
-                    kind = json.load(f).get("agentType")
-            except (OSError, ValueError, AttributeError):
-                continue
-            got = _calls(meta[:-len(".meta.json")] + ".jsonl", start, False)
-            if got and isinstance(kind, str):
-                total = subs.setdefault(kind, {})
-                for model, t in _sum(got).items():
-                    into = total.setdefault(model, dict.fromkeys(FIELDS, 0))
-                    for k in FIELDS:
-                        into[k] += t[k]
-        return {"session": sid, "calls": len(calls), "tokens": tokens, "usd": _usd(tokens),
-                "unpriced": sorted(m for m, t in tokens.items() if price(m, t) is None), "rewrites": rewrites,
-                "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
-    return None
+        calls, rw, sub = got
+        found.append(sid)
+        n += len(calls)
+        _add(tokens, _sum(calls))
+        for k in rewrites:
+            rewrites[k] += rw[k]
+        for kind, tk in sub.items():
+            _add(subs.setdefault(kind, {}), tk)
+    if not found:
+        return None
+    return {"session": found[0], "sessions": found, "calls": n, "tokens": tokens, "usd": _usd(tokens),
+            "unpriced": sorted(m for m, t in tokens.items() if price(m, t) is None), "rewrites": rewrites,
+            "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
 
 
 def orchestrator_text(o):
