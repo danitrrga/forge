@@ -199,9 +199,9 @@ def _line(code, out, err):
 def _write(path, data):
     tmp = path + ".tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f)
-        os.replace(tmp, path)
+        sysutil.replace(tmp, path)
     except OSError as e:
         sys.stderr.write("fwx wave run: cannot write %s for the waiting process: %s\n" % (path, e))
 
