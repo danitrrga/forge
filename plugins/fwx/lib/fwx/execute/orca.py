@@ -336,14 +336,14 @@ def make_worktree(main, path, sha, branch=None):
         raise WaveError("git worktree add %s failed: %s" % (path, r.stderr.strip()))
 
 
-def _keys(path, field):
-    """The keys of the object `field` of the settings file at `path`; none when it cannot be read."""
+def _object(path, field):
+    """The object `field` of the settings file at `path`; {} when it cannot be read."""
     try:
         with open(path, encoding="utf-8") as f:
             got = json.load(f).get(field)
     except (OSError, ValueError, AttributeError):
-        return []
-    return list(got) if isinstance(got, dict) else []
+        return {}
+    return got if isinstance(got, dict) else {}
 
 
 def _lean(settings, worktree):
@@ -351,9 +351,9 @@ def _lean(settings, worktree):
     and every global skill off (the user skills folder and the keys already in `skillOverrides`; a plugin's skills follow their plugin)."""
     home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     obj = lambda k: settings.get(k) if isinstance(settings.get(k), dict) else {}  # noqa: E731
-    plugins = dict(obj("enabledPlugins"))
-    for name in _keys(os.path.join(home, "settings.json"), "enabledPlugins") + _keys(os.path.join(worktree, ".claude", "settings.json"), "enabledPlugins"):
-        plugins.setdefault(name, True)
+    plugins = dict(_object(os.path.join(home, "settings.json"), "enabledPlugins"))  # layered as Claude Code does: user, then project, then the local file
+    plugins.update(_object(os.path.join(worktree, ".claude", "settings.json"), "enabledPlugins"))
+    plugins.update(obj("enabledPlugins"))
     settings["enabledPlugins"] = {k: (v if k in REVIEW_PLUGINS else False) for k, v in plugins.items()}
     settings["enableAllProjectMcpServers"], settings["enabledMcpjsonServers"] = False, []
     skills = os.path.join(home, "skills")

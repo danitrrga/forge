@@ -193,6 +193,15 @@ def case_review_roles():
             s.eq("review roles: %s: no project MCP server" % role, (got.get("enableAllProjectMcpServers"), got.get("enabledMcpjsonServers")), (False, []))
             s.eq("review roles: %s: every global skill off" % role, got.get("skillOverrides"), {"alpha": "off", "beta": "off", "gamma": "off"})
             s.eq("review roles: %s: the rest is kept" % role, (got.get("model"), got.get("env")), ("opus", {"TOKEN": "fake-secret", "FORCE_PROMPT_CACHING_5M": "1"}))
+        # PR 421 F2: a plugin the user scope sets false, with no local entry, stays false (it was read as a key and set true). Seen red before:
+        #   FAIL: review roles: a plugin the user turned off stays off: got {'fwx@fwx': True, 'ponytail@ponytail': True}, want {'fwx@fwx': True, 'ponytail@ponytail': False}
+        helpers.write(home, "settings.json", json.dumps({"enabledPlugins": {"ponytail@ponytail": False, "fwx@fwx": False}}))
+        main = helpers.toy_repo()
+        helpers.write(main, ".claude/settings.local.json", json.dumps({"enabledPlugins": {"fwx@fwx": True}}), 0o600)
+        wt = helpers.add_worktree(main, "lean-user-off")
+        orca.prepare_worker(main, wt, "reviewer", "run-1", "r1")
+        got = json.load(open(os.path.join(wt, ".claude", "settings.local.json"), encoding="utf-8"))
+        s.eq("review roles: a plugin the user turned off stays off", got.get("enabledPlugins"), {"fwx@fwx": True, "ponytail@ponytail": False})
     finally:
         if old_dir is None:
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
