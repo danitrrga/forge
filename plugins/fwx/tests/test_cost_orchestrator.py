@@ -104,6 +104,8 @@ for label, env in (("an unbound chat", "sid-env"), ("a chat bound to another pha
 os.remove(os.path.join(sess, "sid-main.json"))
 s.eq("no session bound", cost.orchestrator_cost(sess, PHASE, audit, proj), None)
 s.eq("session from the environment", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-main")["calls"], 4)
+# r1-F1.x: a chat bound to another phase is that phase's orchestrator, never this one's fallback
+s.eq("environment session bound to another phase", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-other"), None)
 s.eq("environment session without a transcript", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-gone"), None)
 s.eq("text with no session", cost.orchestrator_text(None), "NOT RUN, NOT ARMED")
 s.eq("no audit row", cost.orchestrator_cost(sess, PHASE, os.path.join(tmp, "none.tsv"), proj, env_sid="sid-main"), None)
