@@ -35,8 +35,7 @@ Negative controls, each a mutation made by hand in the engine, run once and not 
   c  need() raising with no suggestion -> "FAIL c: config plain --off skill:toy-comon names the closest skill -- no suggestion in:
      forge config: no skill 'toy-comon'"
   d  render.color_on() always true -> "FAIL d: no escape code into a pipe -- escape codes in piped output: '\x1b[1mbare\x1b[0m ..."
-  e  skill_on doing nothing (and the verify step out) -> "FAIL e: a common skill: settings.local.json is the same after the undo --
-     settings.local.json differs after undo"
+  k  skill_on doing nothing (and the verify step out) -> caught by case k ("FAIL k: ... after the undo every file is what it was")
   f  the write decision `go = yes` made `go = True` -> "FAIL f: and the world did not change -- dry-run wrote: ['forge/config', ...]" and
      "FAIL f: in a terminal, n writes nothing -- wrote without asking: [...]"
   f  the staleness check of commit() out -> "FAIL f: a file changed while the owner decided is refused, exit 1, and not written over";
