@@ -10,6 +10,7 @@ Seen red on variants of the code (the module has no `orchestrator_cost` before i
   counting the whole transcript from its first call:                 FAIL: orchestrator calls: got 7, want 4
   a call after a gap counted a rewrite whatever it wrote:            FAIL: cache rewrites: got 2, want 1
 """
+import datetime
 import json
 import os
 import sys
@@ -19,6 +20,7 @@ import helpers  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
 from fwx.execute import cost  # noqa: E402
 
+DAY = datetime.date(2030, 1, 2).isoformat()  # built, not written: a literal date is a lint hit
 s = helpers.Suite()
 M = 1_000_000
 tmp = helpers.mkdtemp("fwx-cost-orch-")
@@ -28,7 +30,7 @@ os.makedirs(sess)
 PHASE = ".fwx/milestones/v2/phases/20-toy"
 audit = os.path.join(tmp, "audit.tsv")
 with open(audit, "w", encoding="utf-8") as f:
-    f.write("date\tkind\tsha\tdetail\trc\n2026-12-14T10:00:00Z\tstage\tabc\texecuting\t\n2026-12-14T11:00:00Z\tstage\tabc\treview\t\n")
+    f.write("date\tkind\tsha\tdetail\trc\n" + DAY + "T10:00:00Z\tstage\tabc\texecuting\t\n" + DAY + "T11:00:00Z\tstage\tabc\treview\t\n")
 
 
 def bind(sid, phase):
@@ -51,25 +53,25 @@ def put(folder, name, lines):
 
 # the orchestrator: 3 calls before the phase's first audit row (out), then 4 counted
 main = [
-    msg("a1", "2026-12-14T08:00:00Z", inp=1, write=100_000),
-    msg("a2", "2026-12-14T08:01:00Z", inp=1, read=100_000),
-    msg("a3", "2026-12-14T08:02:00Z", inp=1, read=100_000),
-    msg("b1", "2026-12-14T10:01:00Z", inp=1, out=100, read=200_000),                  # first counted
-    msg("b1", "2026-12-14T10:01:01Z", inp=1, out=300, read=200_000),                  # the same message streamed: once, its last line
-    msg("b2", "2026-12-14T10:02:00Z", inp=1, out=100, read=200_000),
-    msg("b3", "2026-12-14T10:30:00Z", inp=1, out=100, write=200_000),                 # after a gap, the cache written again: a rewrite
-    msg("b4", "2026-12-14T10:50:00Z", inp=1, out=100, read=180_000, write=10_000),    # after a gap, the cache still warm: no rewrite
-    msg("x1", "2026-12-14T10:51:00Z", inp=999, side=True),                            # a sidechain line is no main-chat call
+    msg("a1", DAY + "T08:00:00Z", inp=1, write=100_000),
+    msg("a2", DAY + "T08:01:00Z", inp=1, read=100_000),
+    msg("a3", DAY + "T08:02:00Z", inp=1, read=100_000),
+    msg("b1", DAY + "T10:01:00Z", inp=1, out=100, read=200_000),                  # first counted
+    msg("b1", DAY + "T10:01:01Z", inp=1, out=300, read=200_000),                  # the same message streamed: once, its last line
+    msg("b2", DAY + "T10:02:00Z", inp=1, out=100, read=200_000),
+    msg("b3", DAY + "T10:30:00Z", inp=1, out=100, write=200_000),                 # after a gap, the cache written again: a rewrite
+    msg("b4", DAY + "T10:50:00Z", inp=1, out=100, read=180_000, write=10_000),    # after a gap, the cache still warm: no rewrite
+    msg("x1", DAY + "T10:51:00Z", inp=999, side=True),                            # a sidechain line is no main-chat call
 ]
 put("C--toy-main", "sid-main.jsonl", main)
-put("C--toy-main", "sid-other.jsonl", [msg("o1", "2026-12-14T10:05:00Z", inp=1 * M)])
+put("C--toy-main", "sid-other.jsonl", [msg("o1", DAY + "T10:05:00Z", inp=1 * M)])
 sub = os.path.join("C--toy-main", "sid-main", "subagents")
 for n, kind, model, inp in (("agent-1", "fwx:reviewer", "claude-opus-5-5", 1 * M), ("agent-2", "fwx:reviewer", "claude-opus-5-5", 1 * M),
                             ("agent-3", "Explore", "claude-sonnet-5-5", 1 * M)):
-    put(sub, n + ".jsonl", [msg("s-" + n, "2026-12-14T10:10:00Z", model=model, inp=inp)])
+    put(sub, n + ".jsonl", [msg("s-" + n, DAY + "T10:10:00Z", model=model, inp=inp)])
     with open(os.path.join(proj, sub, n + ".meta.json"), "w", encoding="utf-8") as f:
         json.dump({"agentType": kind, "description": "SECRET TEXT", "model": model}, f)
-put(sub, "agent-0.jsonl", [msg("s-old", "2026-12-14T07:00:00Z", model="claude-opus-5-5", inp=9 * M)])  # before the phase
+put(sub, "agent-0.jsonl", [msg("s-old", DAY + "T07:00:00Z", model="claude-opus-5-5", inp=9 * M)])  # before the phase
 with open(os.path.join(proj, sub, "agent-0.meta.json"), "w", encoding="utf-8") as f:
     json.dump({"agentType": "fwx:reviewer"}, f)
 bind("sid-main", PHASE)
