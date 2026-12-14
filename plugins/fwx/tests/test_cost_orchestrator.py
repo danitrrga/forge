@@ -145,4 +145,17 @@ s.eq("cancelled phase: wall ends at the cancel row", wall(cancelled, NOW), 7200.
 reopened = toy_phase("reopened-phase", ("10:00:00Z", "stage", "executing"), ("11:00:00Z", "stage", "closed"), ("12:00:00Z", "stage", "executing"))
 s.eq("reopened phase: wall runs to now", wall(reopened, NOW), NOW - cost._when(DAY + "T10:00:00Z"))
 
+# r1-F2.x: the block names the models of the chat's subagents (an unpriced one with its tokens, beside the priced one of the same type) and each run's wall
+tk = lambda n: dict.fromkeys(cost.FIELDS, 0) | {"input": n}  # noqa: E731
+subs = {"Explore": {"tokens": {"claude-sonnet-5-5": tk(M), "claude-mystery-9": tk(500_000)}, "usd": 2.0},
+        "fwx:planner": {"tokens": {"claude-mystery-9": tk(500_000)}, "usd": None}}
+c = {"wall": 3600.0, "orchestrator": dict(got, subagents=subs), "readable": True, "total": {"usd": 4.0, "unread": []},
+     "workers": {"roles": {}, "gemini": {"seats": 0, "failed": []}, "fallbacks": [], "passes": {},
+                 "runs": [{"run": "20.1-first-aaa-1", "wall": 4200.0}, {"run": "20.2-second-bbb-1", "wall": None}]}}
+lines = cost.block(c)
+s.eq("subagents line", [x for x in lines if "subagents" in x],
+     ["cost: orchestrator's subagents Explore 1.0M tok $2.00 + no price for claude-mystery-9 (500.0k tok), fwx:planner no price for claude-mystery-9 (500.0k tok)"])
+s.eq("runs line", [x for x in lines if x.startswith("cost: runs")], ["cost: runs 20.1-first-aaa-1 1h10m, 20.2-second-bbb-1 unknown"])
+s.ok("at most 8 lines", len(lines) <= 8, "got %d" % len(lines))
+
 s.done()
