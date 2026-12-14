@@ -18,6 +18,12 @@ security lens whose model is neither Haiku nor the author's. Every finding that 
 disposition; a blocker is never `consider`, a dismissal says why, a fixed blocker was re-checked at the head. The record's own
 severity is at least the parcel's.
 
+A reviewer may carry `read_at` (the head it read). One whose `read_at` is not the head counts only beside `"recheck": true`
+reviewers who read at the head (their `read_at` is the head) and whose `looked_at` together hold every owed file that seat's own
+lacks; at least one is owed. A recheck is a fresh session (not the author's, not another reviewer's), of a known family, not Haiku,
+not the author's model, and counts toward neither the two families, nor the security lens, nor the "one reviewer" owed. `version` stays 1:
+a record with no `read_at` and no `recheck` is judged as before.
+
 Models are named by id and read by one parser, model_id, through the table MODELS: an alias, a dated or versioned id, or a
 provider's variant suffix (`claude-3-5-haiku-20241022`, `gemini-4-neon-0520`) gives (provider, family, tier), and an id no row
 reads has no family and cannot count. Two ids of one (provider, tier) are one model; a new id is one row of the table. The newest collaborator record at the head decides (judge), malformed or not: a malformed
@@ -123,6 +129,14 @@ def _council(revs, sev, fallback):
     return []
 
 
+def _names(paths):
+    return ", ".join(paths[:3]) + (" and %d more" % (len(paths) - 3) if len(paths) > 3 else "")
+
+
+def _unread(who, unread):
+    return "%s did not read %s" % (who, _names(unread))
+
+
 def record_problems(rec, severity, head, files):
     """What makes `rec` fail as the review of a `severity` parcel at `head` changing `files`; empty when it passes."""
     if not isinstance(rec, dict):
@@ -153,6 +167,7 @@ def record_problems(rec, severity, head, files):
     need = owed(files)
     mine = author.get("session").strip() if isinstance(author.get("session"), str) else None
     sessions = []
+    seats, rechecks, stale = [], [], []
     for i, r in enumerate(revs):
         who = "reviewer %d (%s)" % (i + 1, r.get("model"))
         sid = r.get("session").strip() if isinstance(r.get("session"), str) else ""
@@ -165,16 +180,39 @@ def record_problems(rec, severity, head, files):
             out.append("%s: no known model family" % who)
         looked = r.get("looked_at") if isinstance(r.get("looked_at"), list) else []
         unread = [f for f in need if f not in looked]
-        if unread:
-            out.append("%s did not read %s" % (who, ", ".join(unread[:3]) + (" and %d more" % (len(unread) - 3) if len(unread) > 3 else "")))
-    if revs and all(same(r.get("model")) is not None and same(r.get("model")) == same(author.get("model")) for r in revs):
+        if "recheck" in r and type(r["recheck"]) is not bool:
+            out.append("%s: recheck is %r, want true or false" % (who, r["recheck"]))
+        if r.get("recheck") is True:
+            rechecks.append(looked)
+            if r.get("read_at") != head:
+                out.append("%s: a recheck reads at the head, read_at is %r" % (who, r.get("read_at")))
+            if same(r.get("model")) in NEVER_SEAT:
+                out.append("%s: a Claude Haiku recheck never counts" % who)
+            elif same(r.get("model")) is not None and same(r.get("model")) == same(author.get("model")):
+                out.append("%s: a recheck of the author's own model" % who)
+            continue
+        seats.append(r)
+        if "read_at" in r and r["read_at"] != head:
+            stale.append((who, unread))
+        elif unread:
+            out.append(_unread(who, unread))
+    if stale and not rechecks:
+        out.append("%s read an earlier head: a recheck reviewer at %s is owed" % (stale[0][0], head[:7]))
+    covered = {f for looked in rechecks for f in looked}
+    for who, unread in stale:
+        left = [f for f in unread if f not in covered] if rechecks else []
+        if left:
+            out.append("%s read an earlier head and no recheck read %s" % (who, _names(left)))
+    if not seats:
+        out.append("no reviewer who is not a recheck")
+    if seats and all(same(r.get("model")) is not None and same(r.get("model")) == same(author.get("model")) for r in seats):
         out.append("every reviewer is the author's own model (%s)" % author.get("model"))
     if rank(severity) >= rank("high"):
-        out += _council(revs, severity, fallback)
+        out += _council(seats, severity, fallback)
     if rank(severity) >= rank("critical") and not any(
             r.get("lens") == "security" and same(r.get("model")) is not None and same(r.get("model")) not in NEVER_SEAT
             and same(r.get("model")) != same(author.get("model"))
-            for r in revs):
+            for r in seats):
         out.append("critical owes one reviewer with the security lens, of a model that is neither Claude Haiku nor the author's")
     findings = rec.get("findings", [])
     if not isinstance(findings, list):
