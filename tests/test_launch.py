@@ -252,12 +252,15 @@ def profile_cases():
     want("7: toy-ins: the file holds the instructions, joined, `~/` as the home", d and d.get("prompt"), ins + "\n")
     want("7: toy-ins: the file is private (0600)", pfile and os.path.exists(pfile) and oct(os.stat(pfile).st_mode & 0o777), "0o600")
     want("7: toy-ins: the text is in no argument", argv and [a for a in argv if "Line one" in a], [])
-    # A resume of a profile with instructions rebuilds the system prompt (review of PR 419): the conversation's recorded one may be
-    # another profile's. A new session, and a resume of a profile without instructions, keep claude's snapshot.
+    # Every resume or continue through forge start rebuilds the system prompt (review of PR 419): the conversation's recorded one may
+    # hold another profile's instructions, whatever this one has, the default label included (and the fork of a `forge switch` with no
+    # launcher above it is such a start). A new session keeps claude's snapshot.
     code, so, se, d, _ = start(["@toy-ins", "--resume", "abc"])
     want("7: toy-ins --resume: the system prompt is rebuilt", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
     code, so, se, d, _ = start(["@toy-b", "--resume", "abc"])
-    want("7: toy-b --resume (no instructions): claude's snapshot stays", d and "--system-prompt-snapshot" in d["argv"], False)
+    want("7: toy-b --resume (no instructions): the system prompt is rebuilt too", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
+    code, so, se, d, _ = start(["@code", "--resume", "abc"])
+    want("7: the default label's resume rebuilds it too", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
     want("7: toy-ins, a new session: claude's snapshot stays", "--system-prompt-snapshot" in (argv or []), False)
     code, so, se, d, _ = start(["@toy-ins", "--dry-run"])
     want("7: toy-ins: the dry-run names the prompt file it would write", (code, "toy-ins.prompt.md" in so and "Line one" not in so), (0, True))

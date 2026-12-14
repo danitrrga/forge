@@ -49,7 +49,9 @@ PROFILE_FLAGS = ("--settings", "--mcp-config", "--strict-mcp-config", "--append-
 # -p and the session flags are never repeated; every other flag is named on the launcher's line. --add-dir takes every value up to
 # the next flag, as claude's own parser does, and so do the tool lists: dropping a restriction would fail open.
 VARIADIC = ("--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools")
-CARRY_VALUE = ("--model", "--permission-mode", "--effort") + VARIADIC
+# The user's own system-prompt flags too: a relaunch rebuilds the prompt from its flags (--system-prompt-snapshot off), so one left
+# behind would be gone from what the model is told.
+CARRY_VALUE = ("--model", "--permission-mode", "--effort", "--append-system-prompt", "--system-prompt", "--system-prompt-file") + VARIADIC
 CARRY_BOOL = ("--dangerously-skip-permissions",)
 PRINT_FLAGS = ("-p", "--print")
 RESUME_FLAGS = ("-r", "--resume")  # the relaunch has its own --resume: the one the user gave is neither repeated nor named as dropped
@@ -487,8 +489,8 @@ def _profile(a):
     if not claude:
         print(profiles.claude_missing("forge start"), file=sys.stderr)
         return 127
-    # A resume or continue of a profile with instructions rebuilds the system prompt: the recorded one may be another profile's.
-    snap = ["--system-prompt-snapshot", "off"] if prompt and not fresh else []
+    # A resume or continue rebuilds the system prompt from this start's flags: the recorded one may hold another profile's instructions.
+    snap = [] if fresh else ["--system-prompt-snapshot", "off"]
     argv = flags + snap + (["--session-id", sid] if own else []) + args
     carry, dropped, printing = carry_args(args)
     record = profiles.session_record(profile, project, os.getpid(), print_mode=printing) if sid else None

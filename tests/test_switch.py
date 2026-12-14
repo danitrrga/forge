@@ -518,6 +518,15 @@ def scenario_i(c):
     rs = runs(log)
     want("i: a second switch carries the options again", rs[2:] and flag(rs[2]["argv"], "--model"), "haiku")
     want("i: nothing to drop, nothing said", "not carried over" in so, False)
+    # The user's own system-prompt flags are carried (review of PR 419): the relaunch rebuilds the prompt from its flags
+    # (--system-prompt-snapshot off), so one left behind would be gone from what the model is told.
+    code, so, se, log, _ = c.run([{"do": [["switch", ["@list"]], ["sleep", 60]]}, {}],
+                                 args=("@toy-b", "--append-system-prompt", "read only", "--system-prompt-file=/p.md", "the prompt"))
+    rs = runs(log)
+    second = rs[1]["argv"] if len(rs) > 1 else []
+    want("i: the user's --append-system-prompt is carried", flag(second, "--append-system-prompt"), "read only")
+    want("i: the user's --system-prompt-file=VALUE is carried", "--system-prompt-file=/p.md" in second, True)
+    want("i: ... and neither is named as dropped", "not carried over" in so, False)
     return out
 
 
