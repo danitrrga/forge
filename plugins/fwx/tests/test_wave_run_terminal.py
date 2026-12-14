@@ -37,6 +37,14 @@ The review round (PR 415), seen red on the first version of the relaunch (0b1ccd
   FAIL: launch: the start marker names the relaunched run's pid: got None, want {'pid': ...}
 `off (no orca on PATH)` held on that version too; its control is `wanted` without the PATH check, which makes it fail:
   FAIL: off (no orca on PATH): in process, no terminal asked for: got 2 '' "fwx wave run: could not open the run's terminal in Orca: orca terminal create: [Errno 2] program not found on PATH: 'orca'\n"
+
+The last round (PR 415, on 82620e87), seen red there:
+  FAIL: detach while live: the run's line and code come back: got (3, "fwx wave run: the run's terminal was closed or its process ended ..."), want (2, "fwx wave new: ... is not a folder")
+  FAIL: create fails: the line is on stdout too: got ''
+  FAIL: launch: launch.json (it may hold a token) is removed as soon as it is read: got True, want False
+  FAIL: gave up: a run whose folder the waiting process removed runs nothing and says so, exit 2: got 0 [[]] "fwx wave run: cannot write ...started.json ..."
+The PowerShell session check held there; its control is the typed command without its `Remove-Item Env:FWX_WAVE_RUN_RESULT`:
+  FAIL: relaunch: the owner's PowerShell session keeps no FWX_WAVE_RUN_RESULT and gets its PYTHONIOENCODING back: got '[...\\result.json|owner]', want '[|owner]'
 """
 import io
 import json
@@ -127,6 +135,9 @@ if argv[:2] == ["terminal", "create"]:
                     g.write(f.read())
             except (OSError, TypeError):
                 pass
+            if behave.get("session_probe") and os.name == "nt":  # what the owner's session holds once the typed command is done
+                env["PYTHONIOENCODING"] = "owner"
+                cmd += "; Set-Content -LiteralPath '%s' -Value ('[' + $env:FWX_WAVE_RUN_RESULT + '|' + $env:PYTHONIOENCODING + ']')" % os.path.join(d, h + ".session").replace("'", "''")
             shell = ["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd] if os.name == "nt" else ["sh", "-c", cmd]
             with open(os.path.join(d, h + ".log"), "w", encoding="utf-8") as log:
                 p = subprocess.Popen(shell, cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
@@ -142,6 +153,8 @@ if argv[:2] == ["terminal", "show"]:
         info = json.load(f)
     if behave.get("show") == "error":
         say(error={"code": "runtime_unavailable", "message": "Orca is restarting"})
+    if behave.get("show") == "detach_after_start" and info.get("folder") and os.path.exists(os.path.join(info["folder"], "started.json")):
+        say({"terminal": {"handle": h, "connected": False}})  # live until the run started, then a pane let it go (an Orca reload)
     if behave.get("show") == "detached":  # made in the background, no pane has adopted it yet
         say({"terminal": {"handle": h, "connected": False}})
     say({"terminal": dict({"handle": h, "connected": not info["closed"]}, **({"exitCause": "closed"} if info["closed"] else {}))})
@@ -206,6 +219,13 @@ class World:
         except OSError:
             return ""
 
+    def slow_git(self):
+        """A folder holding a `git` that waits 1.5 s and then runs the real one."""
+        real = sysutil.find_program("git")
+        d = os.path.join(self.dir, "slowgit")
+        helpers.stub(d, "git", "import subprocess, sys, time\ntime.sleep(1.5)\nsys.exit(subprocess.call([%r] + sys.argv[1:]))\n" % real)
+        return d
+
     def plant(self, name, branch, state="active", started=None, pid=None):
         """A run's state.json in the toy's fwx folder."""
         folder = os.path.join(self.repo, ".git", "fwx", "runs", name)
@@ -268,6 +288,15 @@ def case_relaunch(w):
     S.ok("relaunch: launch.json forwards the chat's FWX_* settings and PATH, and nothing else -> %r" % sorted(env),
          env.get("FWX_PROBE") == "forwarded" and env.get("FWX_TERMINAL_POLL_S") == "0.2" and "PATH" in {k.upper() for k in env}
          and all(k.upper().startswith("FWX_") or k.upper() in ("PATH", "CLAUDE_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN") for k in env) and "FWX_WAVE_RUN_RESULT" not in env)
+    if WINDOWS:  # run.sh on POSIX is a process of its own: it leaves nothing in the owner's session to check
+        session, deadline = None, time.monotonic() + 30
+        while session is None and time.monotonic() < deadline:
+            try:
+                with open(os.path.join(w.fake, "term_1.session"), encoding="utf-8-sig") as f:
+                    session = f.read().strip()
+            except OSError:
+                time.sleep(0.2)
+        S.eq("relaunch: the owner's PowerShell session keeps no FWX_WAVE_RUN_RESULT and gets its PYTHONIOENCODING back", session, "[|owner]")
     folder = w.terminal("term_1").get("folder")
     S.ok("relaunch: the run's temp folder is named in the command and removed once read -> %r" % folder, bool(folder) and not os.path.exists(folder))
 
@@ -355,6 +384,7 @@ def case_create_fails(w):
     r = w.new_run("--orchestrator", ORCH)
     S.eq("create fails: exit 2", r.returncode, 2)
     S.ok("create fails: stderr names it", r.stderr.startswith(CREATE_FAILED) and "runtime_unavailable" in r.stderr and "is not a folder" not in r.stderr, "got %r" % r.stderr)
+    S.ok("create fails: the line is on stdout too", last(r.stdout).startswith(CREATE_FAILED), "got %r" % r.stdout)
 
 
 def case_no_result(w):
@@ -387,6 +417,14 @@ def case_unsure(w, label, why):
     the run goes on and its line comes back."""
     r = w.new_run("--orchestrator", ORCH)
     S.eq("%s: %s" % (label, why), (r.returncode, last(r.stdout)), (2, "fwx wave new: %s is not a folder" % w.part))
+
+
+def case_detach_live(w):
+    """A pane lets the terminal go (Orca reloads) while the run is live: once the start marker names a pid, the pid decides, so the line and the code
+    still come back. Every git call here takes a second and a half (a slow git first on the chat's PATH, which the relaunched run gets), so the run
+    is live for several polls after its marker."""
+    r = w.new_run("--orchestrator", ORCH, PATH=w.slow_git() + os.pathsep + w.bin + os.pathsep + os.environ["PATH"])
+    S.eq("detach while live: the run's line and code come back", (r.returncode, last(r.stdout)), (2, "fwx wave new: %s is not a folder" % w.part))
 
 
 def case_reporter():
@@ -439,6 +477,7 @@ def case_reporter():
 
     def launched(argv):
         seen["argv"], seen["cwd"], seen["probe"] = argv, os.getcwd(), os.environ.get("FWX_PROBE2")
+        seen["launch_left"] = os.path.exists(os.path.join(d, "launch.json"))
         try:
             with open(os.path.join(d, "started.json"), encoding="utf-8") as f:
                 seen["started"] = json.load(f)
@@ -482,6 +521,15 @@ def case_reporter():
         relaunch.reporting(launched)(["ignored"])
         S.eq("launch: argv, folder and settings come from launch.json", (seen.get("argv"), same_path(seen.get("cwd"), repo), seen.get("probe")), (["--part-dir", "it's x"], True, "yes"))
         S.eq("launch: the start marker names the relaunched run's pid", seen.get("started"), {"pid": os.getpid()})
+        S.eq("launch: launch.json (it may hold a token) is removed as soon as it is read", seen.get("launch_left"), False)
+
+        called = []
+        sys.stderr = io.StringIO()
+        os.environ["FWX_WAVE_RUN_RESULT"] = os.path.join(d, "gone", "result.json")
+        code = relaunch.reporting(lambda a: called.append(a) or 0)([])
+        said = sys.stderr.getvalue()
+        S.ok("gave up: a run whose folder the waiting process removed runs nothing and says so, exit 2",
+             code == 2 and not called and "the waiting process gave up" in said, "got %r %r %r" % (code, called, said))
     finally:
         sys.stdout, sys.stderr = streams
         os.chdir(cwd)
@@ -495,7 +543,7 @@ def case_reporter():
 if __name__ == "__main__":
     worlds = []
     try:
-        for case, behave in ((case_relaunch, None), (case_off, None), (case_closed, {"closed": True}), (case_create_fails, {"create_fail": True}),
+        for case, behave in ((case_relaunch, {"session_probe": True}), (case_detach_live, {"show": "detach_after_start"}), (case_off, None), (case_closed, {"closed": True}), (case_create_fails, {"create_fail": True}),
                              (case_no_result, {"env": {"PYTHONHOME": os.path.join(os.sep, "no", "such", "python-home")}}),
                              (case_never_started, {"no_run": True}), (case_dead_pid, {"dead_marker": True}),
                              (lambda w: case_unsure(w, "detached", "a terminal that never showed live is not taken for closed"), {"show": "detached"}),

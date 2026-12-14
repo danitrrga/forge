@@ -20,9 +20,10 @@ writes that file), marks its start with its pid (started.json), takes launch.jso
 to the result however `do_run` ends. The first process waits (every POLL_S; FWX_TERMINAL_POLL_S), prints the line on stdout, removes the folder and exits
 with the code, so the chat's background command ends with the run's last line and exit code; the progress, stderr and a red base's JSON stay in the
 terminal. Orca present and the terminal not made is exit 2 naming the error, never a run in the chat's process (with Orca there, fwx does not fall back
-silently). No start marker within START_S (FWX_TERMINAL_START_S) is exit 2 naming the terminal. The terminal said closed (or, once seen live, no longer
-connected), or the marked pid gone, on two polls in a row with no result is exit 3 naming the run to resume; an Orca that does not answer is never
-taken for a closed terminal. Imports the standard library, fwx.sysutil, fwx.util and execute.orca and run.
+silently). No start marker within START_S (FWX_TERMINAL_START_S) is exit 2 naming the terminal, and a run that starts after that, its folder gone,
+runs nothing. Two polls in a row with no result where the terminal is said closed, or the marked pid is gone (once the run marked its start, its pid
+decides; before, a terminal no longer connected after a live answer counts), is exit 3 naming the run to resume; an Orca that does not answer is never
+taken for a closed terminal. launch.json is removed as soon as the run read it. Imports the standard library, fwx.sysutil, fwx.util and execute.orca and run.
 """
 import functools
 import json
@@ -144,8 +145,7 @@ def run_in_terminal(top, argv, got):
         try:
             handle = orca.terminal_create(top, title, command(folder))
         except orca.OrcaError as e:
-            sys.stderr.write("fwx wave run: could not open the run's terminal in Orca: %s\n" % e)
-            return 2
+            return _say("fwx wave run: could not open the run's terminal in Orca: %s" % e, 2)
         poll, start_s = env_seconds("FWX_TERMINAL_POLL_S", POLL_S), env_seconds("FWX_TERMINAL_START_S", START_S)
         waited, seen, gone, pid = time.monotonic(), False, 0, None
         while True:
@@ -154,7 +154,8 @@ def run_in_terminal(top, argv, got):
                 pid = pid or _pid(folder)
                 state = orca.terminal_state(handle)
                 seen = seen or state == "alive"
-                ended = state == "closed" or (seen and state == "detached") or (pid is not None and not sysutil.pid_alive(pid))
+                # once the run marked its start, its pid decides (a pane that lets the terminal go on an Orca reload is no end); before, a detach after a live answer
+                ended = state == "closed" or (not sysutil.pid_alive(pid) if pid is not None else seen and state == "detached")
                 gone = gone + 1 if ended else 0
                 done = _read(res)  # the run may have ended between the two reads
             if done is not None:
@@ -163,7 +164,7 @@ def run_in_terminal(top, argv, got):
             if gone >= 2:  # two polls in a row, so that the command's own line about an exit without a result lands first
                 run = got.get("--resume") or _run_on(top, got.get("--branch"), began)
                 return _say(ENDED + ("resume with `fwx wave run --resume %s`" % run if run else "no run was recorded yet: start it again with the same command"), 3)
-            if pid is None and time.monotonic() - waited > start_s:
+            if pid is None and time.monotonic() - waited > start_s and _pid(folder) is None:
                 return _say("fwx wave run: the run never started in its terminal `%s` within %d s: see that terminal in Orca" % (title, start_s), 2)
             time.sleep(poll)
     finally:
@@ -212,6 +213,10 @@ def _launch(folder):
             got = json.load(f)
     except FileNotFoundError:
         return None
+    try:  # it may hold the chat's tokens: gone as soon as it is read, even if the waiting process is killed before its own cleanup
+        os.remove(os.path.join(folder, "launch.json"))
+    except OSError:
+        pass
     if not isinstance(got, dict) or not isinstance(got.get("argv"), list) or not isinstance(got.get("cwd"), str) or not isinstance(got.get("env"), dict):
         raise ValueError("launch.json is not {argv, cwd, env}")
     return [str(a) for a in got["argv"]], got["cwd"], {str(k): str(v) for k, v in got["env"].items()}
@@ -228,6 +233,9 @@ def reporting(fn):
             return fn(argv)
         _relaunched = True
         folder = os.path.dirname(path)
+        if not os.path.isdir(folder):  # the waiting process gave up (its start bound) and removed the folder: nobody waits for this run
+            sys.stderr.write("fwx wave run: the waiting process gave up and removed %s, so this run does not start: start it again from the chat\n" % folder)
+            return 2
         _write(os.path.join(folder, "started.json"), {"pid": os.getpid()})
         out, err = _Tee(sys.stdout), _Tee(sys.stderr)
         sys.stdout, sys.stderr = out, err
