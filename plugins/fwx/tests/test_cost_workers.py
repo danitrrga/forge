@@ -94,11 +94,11 @@ s.eq("runs of the phase", [x["run"] for x in got["runs"]], ["20.1-first-aaa-1", 
 s.eq("wall time of each run", [x["wall"] for x in got["runs"]], [600.0, 120.0])
 s.eq("executor", text("executor"), "NOT RUN, NOT ARMED (looked for 3, found 2)")
 # r1-F4: a role shows its tokens beside the $ (the priced models), and an unpriced model its tokens beside `no price for`
-s.eq("fixer", text("fixer"), "1.0M tok $2.00")
-s.eq("reviewer", text("reviewer"), "3.0M tok $10.00")
-s.eq("security", text("security"), "1.0M tok $2.00")
+s.eq("fixer", text("fixer"), "claude-sonnet-5-5 1.0M tok $2.00")
+s.eq("reviewer", text("reviewer"), "claude-opus-5-5 2.0M tok $8.00 + claude-sonnet-5-5 1.0M tok $2.00")
+s.eq("security", text("security"), "claude-sonnet-5-5 1.0M tok $2.00")
 s.eq("verifier", text("verifier"), "no price for claude-mystery-9 (1.0M tok)")
-s.eq("council fallback $", text("council fallback"), "2.0M tok $4.00")
+s.eq("council fallback $", text("council fallback"), "claude-sonnet-5-5 2.0M tok $4.00")
 s.eq("council fallback: one worker", (r["council fallback"]["looked"], r["council fallback"]["found"]), (1, 1))
 s.eq("reviewer tokens", r["reviewer"]["tokens"], {"claude-opus-5-5": {"input": 2 * M, "output": 0, "cache_read": 0, "write_5m": 0, "write_1h": 0},
                                                   "claude-sonnet-5-5": {"input": 1 * M, "output": 0, "cache_read": 0, "write_5m": 0, "write_1h": 0}})
@@ -118,5 +118,12 @@ s.eq("prefix is not a parent", [x["run"] for x in cost.workers_cost(runs, phase[
 none = cost.workers_cost(runs, os.path.join(tmp, "phases", "99-none"), proj)
 s.eq("no run of the phase", (none["runs"], none["roles"], none["gemini"]["seats"]), ([], {}, 0))
 s.eq("no runs folder", cost.workers_cost(os.path.join(tmp, "nothing"), phase, proj)["runs"], [])
+
+# o-r2-CO1: the seats of a pass add up over the runs of a phase (seats keyed by run and unit, not by unit alone)
+seats_phase = os.path.join(tmp, "phases", "22-seats")
+for n in (1, 2):
+    run("22-seats-%d" % n, seats_phase, 10.0 * n, [worker("r1", "reviewer", agent="antigravity", model="gemini-4-neon"),
+                                                    worker("r1-sec", "security-reviewer", agent="antigravity", model="gemini-4-neon")])
+s.eq("seats per pass over two runs", cost.workers_cost(runs, seats_phase, proj)["passes"], {"r1": 4})  # red: got {'r1': 2}
 
 s.done()

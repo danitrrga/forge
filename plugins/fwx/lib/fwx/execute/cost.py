@@ -90,15 +90,15 @@ def price(model, t):
 
 
 def human(n):
-    return "%.1fM" % (n / 1e6) if n >= 1e6 else "%.1fk" % (n / 1e3) if n >= 1e3 else str(n)
+    return "%.1fM" % (n / 1e6) if n >= 999_950 else "%.1fk" % (n / 1e3) if n >= 1e3 else str(n)
 
 
 def figure(tokens):
-    """`{model: tokens}` as `<n> tok $x` for the models with a price, then `no price for <model> (<n> tok)` for each without; `no tokens` for none."""
+    """`{model: tokens}` as `<model> <n> tok $x` for each model with a price, then `no price for <model> (<n> tok)` for each without; `no tokens` for none."""
     got = {m: price(m, t) for m, t in tokens.items()}
-    priced = [m for m in sorted(tokens) if got[m] is not None]
-    parts = ["%s tok $%.2f" % (human(sum(sum(tokens[m].values()) for m in priced)), sum(got[m] for m in priced))] if priced else []
-    return " + ".join(parts + ["no price for %s (%s tok)" % (m, human(sum(tokens[m].values()))) for m in sorted(tokens) if got[m] is None]) or "no tokens"
+    parts = ["%s %s tok $%.2f" % (m, human(sum(tokens[m].values())), got[m]) for m in sorted(tokens) if got[m] is not None]
+    parts += ["no price for %s (%s tok)" % (m, human(sum(tokens[m].values()))) for m in sorted(tokens) if got[m] is None]
+    return " + ".join(parts) or "no tokens"
 
 
 def _role(unit):
@@ -122,7 +122,7 @@ def _one_line(text):
 def _states(runs_dir, part_dir):
     """The states of the runs whose part is `part_dir` or inside it, oldest first."""
     part = os.path.normcase(os.path.normpath(part_dir))
-    found, elsewhere = [], set()
+    found = []
     for name in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
         try:
             with open(os.path.join(runs_dir, name, "state.json"), encoding="utf-8") as f:
@@ -152,10 +152,7 @@ def _folder_tokens(projects, worktree):
         if got is None:
             continue
         read += 1
-        for model, t in got.items():
-            total = out.setdefault(model, dict.fromkeys(FIELDS, 0))
-            for k in FIELDS:
-                total[k] += t[k]
+        _add(out, got)
     return out if read else None
 
 
@@ -182,7 +179,7 @@ def workers_cost(runs_dir, part_dir, projects=None):
             if role in ("reviewer", "council fallback", "security"):
                 m = re.match(r"r(\d+)", unit)
                 if m:
-                    seats.setdefault("r" + m.group(1), set()).add(unit)
+                    seats.setdefault("r" + m.group(1), set()).add((name, unit))
             if w["agent"] != "claude" or role is None or not w.get("worktree") or w["worktree"] in seen:
                 continue
             seen.add(w["worktree"])
@@ -192,10 +189,7 @@ def workers_cost(runs_dir, part_dir, projects=None):
             if tokens is None:
                 continue
             r["found"] += 1
-            for model, t in tokens.items():
-                total = r["tokens"].setdefault(model, dict.fromkeys(FIELDS, 0))
-                for k in FIELDS:
-                    total[k] += t[k]
+            _add(r["tokens"], tokens)
     for r in out["roles"].values():
         priced = [price(m, t) for m, t in r["tokens"].items()]
         r["unpriced"] = sorted(m for m, p in zip(r["tokens"], priced) if p is None)
@@ -249,9 +243,7 @@ def _calls(path, since, main_only):
 def _sum(calls):
     out = {}
     for _, model, t in calls:
-        total = out.setdefault(model, dict.fromkeys(FIELDS, 0))
-        for k in FIELDS:
-            total[k] += t[k]
+        _add(out, {model: t})
     return out
 
 
@@ -314,13 +306,17 @@ def _session(sid, start, projects):
     calls = _calls(files[0], start, True) if files else None
     if calls is None:
         return None
-    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
     for (before, _, _), (at, model, t) in zip(calls, calls[1:]):
         written = t["write_5m"] + t["write_1h"]
         if at - before > GAP and written * 2 >= written + t["input"] + t["cache_read"]:
             rewrites["count"] += 1
             rewrites["tokens"] += written
-            rewrites["usd"] += price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"])) or 0.0
+            cost = price(model, dict(dict.fromkeys(FIELDS, 0), write_5m=t["write_5m"], write_1h=t["write_1h"]))
+            if cost is None:
+                rewrites["unpriced"] = sorted(set(rewrites["unpriced"]) | {model})
+            else:
+                rewrites["usd"] += cost
     subs = {}
     for meta in glob.glob(os.path.join(glob.escape(os.path.dirname(files[0])), glob.escape(sid), "subagents", "*.meta.json")):
         try:
@@ -335,7 +331,7 @@ def _session(sid, start, projects):
 
 
 def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
-    """`{session, sessions, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
+    """`{session, sessions, looked, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd, unpriced}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
     that has a transcript (`session` is the first), or None."""
     projects = projects or projects_dir()
     start = _first_row(audit)
@@ -343,8 +339,9 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
         return None
     found, tokens, subs = [], {}, {}
     n = 0
-    rewrites = {"count": 0, "tokens": 0, "usd": 0.0}
-    for sid in _sessions(sessions, phase_rel, env_sid):
+    rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
+    bound = _sessions(sessions, phase_rel, env_sid)
+    for sid in bound:
         got = _session(sid, start, projects)
         if got is None:
             continue
@@ -352,24 +349,27 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
         found.append(sid)
         n += len(calls)
         _add(tokens, _sum(calls))
-        for k in rewrites:
+        for k in ("count", "tokens", "usd"):
             rewrites[k] += rw[k]
+        rewrites["unpriced"] = sorted(set(rewrites["unpriced"]) | set(rw["unpriced"]))
         for kind, tk in sub.items():
             _add(subs.setdefault(kind, {}), tk)
     if not found:
         return None
-    return {"session": found[0], "sessions": found, "calls": n, "tokens": tokens, "usd": _usd(tokens),
+    return {"session": found[0], "sessions": found, "looked": len(bound), "calls": n, "tokens": tokens, "usd": _usd(tokens),
             "unpriced": sorted(m for m, t in tokens.items() if price(m, t) is None), "rewrites": rewrites,
             "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
 
 
 def orchestrator_text(o, looked=0):
     """The chat's figure like a role's, then the rewrites; NOT RUN, NOT ARMED with how many sessions were looked for when none was found."""
-    if o is None:
-        return "%s (looked for %d, found 0)" % (NOT_ARMED, looked)
+    if o is None or o["looked"] > len(o["sessions"]):
+        return "%s (looked for %d, found %d)" % (NOT_ARMED, o["looked"] if o else looked, len(o["sessions"]) if o else 0)
     text = figure(o["tokens"])
     r = o["rewrites"]
-    return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, $%.2f" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), r["usd"])
+    priced = ["$%.2f" % r["usd"]] if r["usd"] or not r["unpriced"] else []
+    cost = " + ".join(priced + ["no price for " + m for m in r["unpriced"]])
+    return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, %s" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), cost)
 
 
 def _usds(*figures):
@@ -386,10 +386,11 @@ def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None
     start = _first_row(audit)
     end = _closed_at(audit)
     wall = round((end if end is not None else now if now is not None else time.time()) - start, 1) if start is not None else None
-    unread = [] if orch else ["orchestrator"]
+    whole = bool(orch) and orch["looked"] == len(orch["sessions"])
+    unread = [] if whole else ["orchestrator"]
     unread += [k for k, r in workers["roles"].items() if r["found"] < r["looked"]]
     usd = _usds(*(r["usd"] for r in workers["roles"].values() if r["found"] == r["looked"]))
-    if orch:
+    if whole:
         usd = _usds(usd, orch["usd"], *(s["usd"] for s in orch["subagents"].values()))
     read = bool(orch) or any(r["found"] for r in workers["roles"].values())
     return {"wall": wall, "orchestrator": orch, "sessions_looked": len(_sessions(sessions, phase_rel, env_sid)), "workers": workers,

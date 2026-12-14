@@ -92,7 +92,7 @@ s.eq("subagents", {k: {m: x["input"] for m, x in v["tokens"].items()} for k, v i
 s.eq("subagent $", {k: round(v["usd"], 2) for k, v in got["subagents"].items()}, {"fwx:reviewer": 8.0, "Explore": 2.0})
 s.ok("no transcript text kept", "SECRET" not in json.dumps(got))
 # r1-F4: the chat shows its tokens (4 + 600 + 580,000 + 210,000) beside the $
-s.ok("line", cost.orchestrator_text(got).startswith("790.6k tok $"), cost.orchestrator_text(got))
+s.ok("line", cost.orchestrator_text(got).startswith("claude-opus-5-5 790.6k tok $"), cost.orchestrator_text(got))
 
 # r1-F5.x: two sessions bound to the phase (a resumed chat) are both its orchestrator: their calls and $ add up
 put("C--toy-main", "sid-main2.jsonl", [msg("m1", DAY + "T10:03:00Z", inp=1, read=100_000), msg("m2", DAY + "T10:04:00Z", inp=1, read=100_000)])
@@ -100,6 +100,16 @@ bind("sid-main2", PHASE)
 g = cost.orchestrator_cost(sess, PHASE, audit, proj)
 s.eq("two bound sessions: calls and sessions", (g["calls"], g["sessions"]), (6, ["sid-main", "sid-main2"]))
 s.eq("two bound sessions: $ add up", round(g["usd"], 4), round(got["usd"] + 200_000 * 0.20 / 1e6 + 2 * 4.0 / 1e6, 4))
+
+# o-r2-F2.x: one of three bound sessions has no transcript: the orchestrator is NOT RUN, NOT ARMED (looked for 3, found 2), never the readable one's $ alone
+bind("sid-gone", PHASE)
+p = cost.orchestrator_cost(sess, PHASE, audit, proj)
+s.eq("a bound session without a transcript: text", cost.orchestrator_text(p, 0), "NOT RUN, NOT ARMED (looked for 3, found 2)")  # red: '790.6k tok ...'
+os.makedirs(os.path.join(tmp, "partial"))
+open(os.path.join(tmp, "partial", "audit.tsv"), "w", encoding="utf-8", newline="\n").write(open(audit, encoding="utf-8").read())
+pc = cost.phase_cost(os.path.join(tmp, "no-runs"), sess, os.path.join(tmp, "partial"), PHASE, proj)
+s.ok("a bound session without a transcript: orchestrator is unread", "orchestrator" in pc["total"]["unread"] and pc["total"]["usd"] is None, str(pc["total"]))
+os.remove(os.path.join(sess, "sid-gone.json"))
 os.remove(os.path.join(sess, "sid-main2.json"))
 
 # r1-F1: the chat that runs `wave cost` is not the phase's orchestrator: the bound session wins over a different CLAUDE_CODE_SESSION_ID,
@@ -119,6 +129,16 @@ s.eq("environment session without a transcript", cost.orchestrator_cost(sess, PH
 s.eq("text with no session", cost.orchestrator_text(None, 0), "NOT RUN, NOT ARMED (looked for 0, found 0)")
 s.eq("text with a session looked for and not found", cost.orchestrator_text(None, 2), "NOT RUN, NOT ARMED (looked for 2, found 0)")
 s.eq("no audit row", cost.orchestrator_cost(sess, PHASE, os.path.join(tmp, "none.tsv"), proj, env_sid="sid-main"), None)
+
+# o-r2-CO2: a cache rewrite of a model without a price says so, never $0.00
+put("C--toy-mys", "sid-mys.jsonl", [msg("y1", DAY + "T10:01:00Z", model="claude-mystery-9", inp=1, read=200_000),
+                                    msg("y2", DAY + "T10:30:00Z", model="claude-mystery-9", inp=1, write=200_000)])
+bind("sid-mys", ".fwx/milestones/v2/phases/22-mys")
+my = cost.orchestrator_cost(sess, ".fwx/milestones/v2/phases/22-mys", audit, proj)
+# red: ... 2 calls; cache rewrites after a gap: 1, 200,000 tokens written, $0.00
+s.eq("unpriced rewrite", cost.orchestrator_text(my).split("; ")[-1], "cache rewrites after a gap: 1, 200,000 tokens written, no price for claude-mystery-9")
+s.ok("priced rewrite keeps its $", cost.orchestrator_text(got).endswith("200,000 tokens written, $1.60"), cost.orchestrator_text(got))
+os.remove(os.path.join(sess, "sid-mys.json"))
 
 # r1-F3: the wall of a closed phase ends at its close row, not at now (a later call must give the same wall)
 def toy_phase(name, *rows):
@@ -155,7 +175,7 @@ c = {"wall": 3600.0, "orchestrator": dict(got, subagents=subs), "sessions_looked
                  "runs": [{"run": "20.1-first-aaa-1", "wall": 4200.0}, {"run": "20.2-second-bbb-1", "wall": None}]}}
 lines = cost.block(c)
 s.eq("subagents line", [x for x in lines if "subagents" in x],
-     ["cost: orchestrator's subagents Explore 1.0M tok $2.00 + no price for claude-mystery-9 (500.0k tok), fwx:planner no price for claude-mystery-9 (500.0k tok)"])
+     ["cost: orchestrator's subagents Explore claude-sonnet-5-5 1.0M tok $2.00 + no price for claude-mystery-9 (500.0k tok), fwx:planner no price for claude-mystery-9 (500.0k tok)"])
 s.eq("runs line", [x for x in lines if x.startswith("cost: runs")], ["cost: runs 20.1-first-aaa-1 1h10m, 20.2-second-bbb-1 unknown"])
 s.ok("at most 8 lines", len(lines) <= 8, "got %d" % len(lines))
 
