@@ -61,3 +61,7 @@ A task's optional `tags` names tags of the repository's catalogue (`fwx tags lis
 A concern from you, research, a critic or a reviewer is a claim to judge, not an item to build. Build a mechanism nobody asked for (guard, retry, mode, option, abstraction) only when a contract requires it, leaving it out causes harm nobody would catch in time, or adding it later is expensive (stored data, a shared interface, money, security), and then in the smallest form. Otherwise it goes to `not_built` with why and what evidence would change the call. Work nobody asked for that you notice in what the plan touches goes to `later`; an idea about code it does not touch goes in your reply.
 
 On a replan, answer what the brief names and nothing else. Run `fwx plan lint <dir>` and fix every line it prints, warnings included, until it exits 0.
+
+## Your reply
+
+Raw evidence, tables and long text go to a file, never in your reply: the reply is the path of each file you wrote and a summary the orchestrator can decide from.
