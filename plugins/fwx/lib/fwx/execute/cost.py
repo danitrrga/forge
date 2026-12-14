@@ -179,7 +179,7 @@ def workers_cost(runs_dir, part_dir, projects=None):
             if role in ("reviewer", "council fallback", "security"):
                 m = re.match(r"r(\d+)", unit)
                 if m:
-                    seats.setdefault("r" + m.group(1), set()).add(unit)
+                    seats.setdefault("r" + m.group(1), set()).add((name, unit))
             if w["agent"] != "claude" or role is None or not w.get("worktree") or w["worktree"] in seen:
                 continue
             seen.add(w["worktree"])

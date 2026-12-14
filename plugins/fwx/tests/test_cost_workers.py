@@ -119,4 +119,11 @@ none = cost.workers_cost(runs, os.path.join(tmp, "phases", "99-none"), proj)
 s.eq("no run of the phase", (none["runs"], none["roles"], none["gemini"]["seats"]), ([], {}, 0))
 s.eq("no runs folder", cost.workers_cost(os.path.join(tmp, "nothing"), phase, proj)["runs"], [])
 
+# o-r2-CO1: the seats of a pass add up over the runs of a phase (seats keyed by run and unit, not by unit alone)
+seats_phase = os.path.join(tmp, "phases", "22-seats")
+for n in (1, 2):
+    run("22-seats-%d" % n, seats_phase, 10.0 * n, [worker("r1", "reviewer", agent="antigravity", model="gemini-4-neon"),
+                                                    worker("r1-sec", "security-reviewer", agent="antigravity", model="gemini-4-neon")])
+s.eq("seats per pass over two runs", cost.workers_cost(runs, seats_phase, proj)["passes"], {"r1": 4})  # red: got {'r1': 2}
+
 s.done()
