@@ -416,6 +416,7 @@ def main_world():
     named = tuple(os.path.normpath(s) for s in ("config/forge.json", "config/projects/forge.claude.json", "config/mcp-registry.json",
                                                "credentials/secrets.json", "config/AGENT-SYSTEM.md"))  # printed with the system's separator
     check("the init output names what it wrote", all(s in out for s in named), "missing %s in: %s" % ([s for s in named if s not in out], tail(out, 30)))
+    check("init has no gsd step", "== forge init: gsd ==" not in out, tail(out, 12))
 
     fj = read_json(w.path("config", "forge.json")) or {}
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
@@ -490,6 +491,7 @@ def main_world():
     # Control: a ("gsd runtime", ...) step put back into cli.SKILLS gives "111 check(s), 2 failure(s)": "FAIL forge skills
     # has no gsd runtime step" and "FAIL forge skills with gsd on has no gsd runtime step and no '!' line".
     check("forge skills has no gsd runtime step", "gsd runtime" not in out, tail(out, 12))
+    want("forge skills called no stub (npm, pnpm, codex, systemctl)", w.stub_calls(), {"npm": [], "pnpm": [], "codex": [], "systemctl": []})
 
     code, out = w.forge("new", w.demo)
     check("forge new exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
