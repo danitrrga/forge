@@ -94,11 +94,11 @@ s.eq("runs of the phase", [x["run"] for x in got["runs"]], ["20.1-first-aaa-1", 
 s.eq("wall time of each run", [x["wall"] for x in got["runs"]], [600.0, 120.0])
 s.eq("executor", text("executor"), "NOT RUN, NOT ARMED (looked for 3, found 2)")
 # r1-F4: a role shows its tokens beside the $ (the priced models), and an unpriced model its tokens beside `no price for`
-s.eq("fixer", text("fixer"), "1.0M tok $2.00")
-s.eq("reviewer", text("reviewer"), "3.0M tok $10.00")
-s.eq("security", text("security"), "1.0M tok $2.00")
+s.eq("fixer", text("fixer"), "claude-sonnet-5-5 1.0M tok $2.00")
+s.eq("reviewer", text("reviewer"), "claude-opus-5-5 2.0M tok $8.00 + claude-sonnet-5-5 1.0M tok $2.00")
+s.eq("security", text("security"), "claude-sonnet-5-5 1.0M tok $2.00")
 s.eq("verifier", text("verifier"), "no price for claude-mystery-9 (1.0M tok)")
-s.eq("council fallback $", text("council fallback"), "2.0M tok $4.00")
+s.eq("council fallback $", text("council fallback"), "claude-sonnet-5-5 2.0M tok $4.00")
 s.eq("council fallback: one worker", (r["council fallback"]["looked"], r["council fallback"]["found"]), (1, 1))
 s.eq("reviewer tokens", r["reviewer"]["tokens"], {"claude-opus-5-5": {"input": 2 * M, "output": 0, "cache_read": 0, "write_5m": 0, "write_1h": 0},
                                                   "claude-sonnet-5-5": {"input": 1 * M, "output": 0, "cache_read": 0, "write_5m": 0, "write_1h": 0}})

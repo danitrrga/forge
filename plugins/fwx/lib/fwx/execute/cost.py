@@ -94,11 +94,11 @@ def human(n):
 
 
 def figure(tokens):
-    """`{model: tokens}` as `<n> tok $x` for the models with a price, then `no price for <model> (<n> tok)` for each without; `no tokens` for none."""
+    """`{model: tokens}` as `<model> <n> tok $x` for each model with a price, then `no price for <model> (<n> tok)` for each without; `no tokens` for none."""
     got = {m: price(m, t) for m, t in tokens.items()}
-    priced = [m for m in sorted(tokens) if got[m] is not None]
-    parts = ["%s tok $%.2f" % (human(sum(sum(tokens[m].values()) for m in priced)), sum(got[m] for m in priced))] if priced else []
-    return " + ".join(parts + ["no price for %s (%s tok)" % (m, human(sum(tokens[m].values()))) for m in sorted(tokens) if got[m] is None]) or "no tokens"
+    parts = ["%s %s tok $%.2f" % (m, human(sum(tokens[m].values())), got[m]) for m in sorted(tokens) if got[m] is not None]
+    parts += ["no price for %s (%s tok)" % (m, human(sum(tokens[m].values()))) for m in sorted(tokens) if got[m] is None]
+    return " + ".join(parts) or "no tokens"
 
 
 def _role(unit):

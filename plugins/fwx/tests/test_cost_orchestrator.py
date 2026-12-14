@@ -92,7 +92,7 @@ s.eq("subagents", {k: {m: x["input"] for m, x in v["tokens"].items()} for k, v i
 s.eq("subagent $", {k: round(v["usd"], 2) for k, v in got["subagents"].items()}, {"fwx:reviewer": 8.0, "Explore": 2.0})
 s.ok("no transcript text kept", "SECRET" not in json.dumps(got))
 # r1-F4: the chat shows its tokens (4 + 600 + 580,000 + 210,000) beside the $
-s.ok("line", cost.orchestrator_text(got).startswith("790.6k tok $"), cost.orchestrator_text(got))
+s.ok("line", cost.orchestrator_text(got).startswith("claude-opus-5-5 790.6k tok $"), cost.orchestrator_text(got))
 
 # r1-F5.x: two sessions bound to the phase (a resumed chat) are both its orchestrator: their calls and $ add up
 put("C--toy-main", "sid-main2.jsonl", [msg("m1", DAY + "T10:03:00Z", inp=1, read=100_000), msg("m2", DAY + "T10:04:00Z", inp=1, read=100_000)])
@@ -155,7 +155,7 @@ c = {"wall": 3600.0, "orchestrator": dict(got, subagents=subs), "sessions_looked
                  "runs": [{"run": "20.1-first-aaa-1", "wall": 4200.0}, {"run": "20.2-second-bbb-1", "wall": None}]}}
 lines = cost.block(c)
 s.eq("subagents line", [x for x in lines if "subagents" in x],
-     ["cost: orchestrator's subagents Explore 1.0M tok $2.00 + no price for claude-mystery-9 (500.0k tok), fwx:planner no price for claude-mystery-9 (500.0k tok)"])
+     ["cost: orchestrator's subagents Explore claude-sonnet-5-5 1.0M tok $2.00 + no price for claude-mystery-9 (500.0k tok), fwx:planner no price for claude-mystery-9 (500.0k tok)"])
 s.eq("runs line", [x for x in lines if x.startswith("cost: runs")], ["cost: runs 20.1-first-aaa-1 1h10m, 20.2-second-bbb-1 unknown"])
 s.ok("at most 8 lines", len(lines) <= 8, "got %d" % len(lines))
 

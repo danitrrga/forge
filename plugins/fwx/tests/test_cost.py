@@ -62,9 +62,9 @@ s.eq("unknown model: price", cost.price("claude-mystery-9", u), None)
 text = cost.figure({"claude-mystery-9": u})
 s.eq("unknown model", text, "no price for claude-mystery-9 (3.1M tok)")
 s.ok("unknown model: no $", "$" not in text, text)
-s.eq("opus line", cost.figure({"claude-opus-5-5": o}), "4.1M tok $19.20")
-s.eq("mixed models: the tokens of the priced ones, then the unpriced", cost.figure({"claude-opus-5-5": o, "claude-mystery-9": u}),
-     "4.1M tok $19.20 + no price for claude-mystery-9 (3.1M tok)")
+s.eq("opus line", cost.figure({"claude-opus-5-5": o}), "claude-opus-5-5 4.1M tok $19.20")
+s.eq("each model by name: the priced ones, then the unpriced", cost.figure({"claude-opus-5-5": o, "claude-mystery-9": u, "claude-sonnet-5-5": sn}),
+     "claude-opus-5-5 4.1M tok $19.20 + claude-sonnet-5-5 3.5M tok $13.00 + no price for claude-mystery-9 (3.1M tok)")  # o-r2-F1.x red: got '7.6M tok $32.20 + ...'
 s.eq("no tokens", cost.figure({}), "no tokens")
 s.eq("human", [cost.human(n) for n in (999, 1000, 790_604, 999_949, 999_950, 999_999, 1_000_000)],
      ["999", "1.0k", "790.6k", "999.9k", "1.0M", "1.0M", "1.0M"])  # o-r2-F2 red: got '1000.0k' for 999_950 and 999_999

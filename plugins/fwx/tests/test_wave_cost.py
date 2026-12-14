@@ -58,7 +58,7 @@ def check_block(label, r, w, code):
          bool(lines) and lines[0].startswith("cost: total ") and len(lines) <= 8 and all(x.startswith("cost: ") for x in lines), "got %r" % lines)
     s.ok("%s: the close's own lines come first" % label, bool(own) and own[0].startswith("Parcel: "), r.stdout[:200])
     s.ok("%s: the orchestrator is priced from the planted calls (2 after the first row: 2M cache reads of opus at $0.20)" % label,
-         any(x.startswith("cost: orchestrator 2.0M tok $0.40, 2 calls") for x in lines), "got %r" % lines)
+         any(x.startswith("cost: orchestrator claude-opus-5-5 2.0M tok $0.40, 2 calls") for x in lines), "got %r" % lines)
     path = os.path.join(w.part, "research", "cost.json")
     text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
     s.ok("%s: research/cost.json holds the figures and no transcript text" % label,
