@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+r"""`fwx wave cost --phase D [--json]` and the block `fwx wave close` ends with (17 T4): lib/fwx/commands/wave.py, lib/fwx/routes.py, lib/fwx/execute/cost.py.
+
+The toy world of test_close_record holds a two-part phase; its orchestrator is a planted transcript (found by CLAUDE_CODE_SESSION_ID, calls after the first
+row of the phase's audit.tsv). A close must end with at most 8 `cost:` lines after its own, on exit 0, 1 and 3, write research/cost.json (numbers, roles,
+models, session ids and paths: none of the planted transcript's text), and keep its exit code when the cost reader fails (a directory where cost.json goes).
+`wave cost` prints the same block (exit 0), `--json` the saved figures, exit 2 with no run of the phase and 77 when no Claude token could be read.
+
+Seen red on the code before it (`wave cost` was no verb, and the close printed no cost):
+  FAIL: wave cost: exit and the block: got (2, []), want (0, [...])   (stderr: usage: fwx wave --run R [--part-dir D] [--json] | ...)
+  FAIL: close 0: cost lines: a 'cost: total' line, at most 8, all after the close's own lines: got []
+  FAIL: wave cost, nothing readable: exit: got 2, want 77
+"""
+import datetime
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import helpers  # noqa: E402
+import test_close_record as cr  # noqa: E402
+import test_wave_prepare as wp  # noqa: E402
+
+s = cr.s
+DAY = datetime.date(2030, 1, 2).isoformat()  # built, not written: a literal date is a lint hit
+SID = "sid-orch"
+SECRET = "SECRET TRANSCRIPT TEXT"
+
+
+def line(mid, at, **tok):
+    usage = {"input_tokens": 1, "output_tokens": 10, "cache_read_input_tokens": tok.get("read", 0), "cache_creation_input_tokens": 0,
+             "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0}}
+    return json.dumps({"isSidechain": False, "timestamp": DAY + at, "type": "assistant", "message": {
+        "id": mid, "model": "claude-opus-5-5", "usage": usage, "content": [{"type": "text", "text": SECRET}]}})
+
+
+def plant(w):
+    """The phase's audit.tsv, and the orchestrator's transcript in the world's Claude config."""
+    with open(os.path.join(w.part, "audit.tsv"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("date\tkind\tsha\tdetail\trc\n" + DAY + "T10:00:00Z\tstage\tabc\texecuting\t\n")
+    folder = os.path.join(w.scene.conf, "projects", "toy-orchestrator")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, SID + ".jsonl"), "w", encoding="utf-8") as f:
+        f.write("\n".join([line("a", "T09:00:00Z", read=5_000_000), line("b", "T10:01:00Z", read=1_000_000), line("c", "T10:02:00Z", read=1_000_000)]) + "\n")
+
+
+def tail(r):
+    out = r.stdout.splitlines()
+    n = next((i for i, x in enumerate(out) if x.startswith("cost: ")), len(out))
+    return out[:n], out[n:]
+
+
+def check_block(label, r, w, code):
+    own, lines = tail(r)
+    s.eq("%s: exit" % label, r.returncode, code)
+    s.ok("%s: cost lines: a 'cost: total' line, at most 8, all after the close's own lines" % label,
+         bool(lines) and lines[0].startswith("cost: total ") and len(lines) <= 8 and all(x.startswith("cost: ") for x in lines), "got %r" % lines)
+    s.ok("%s: the close's own lines come first" % label, bool(own) and own[0].startswith("Parcel: "), r.stdout[:200])
+    s.ok("%s: the orchestrator is priced from the planted calls (2 after the first row: 2M cache reads of opus at $0.20)" % label,
+         any(x.startswith("cost: orchestrator $") and "2 calls" in x for x in lines), "got %r" % lines)
+    path = os.path.join(w.part, "research", "cost.json")
+    text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+    s.ok("%s: research/cost.json holds the figures and no transcript text" % label,
+         bool(text) and json.loads(text)["orchestrator"]["session"] == SID and SECRET not in text, text[:200])
+    return lines
+
+
+def case_close(wr):
+    w = cr.two_part(wr)
+    try:
+        plant(w)
+        lines = check_block("close 0", cr.close(w, CLAUDE_CODE_SESSION_ID=SID), w, 0)
+        s.ok("close 0: the workers line names the roles it looked for", any(x.startswith("cost: workers ") for x in lines), "got %r" % lines)
+        # `wave cost` of the same phase prints the same block, and --json the saved figures
+        r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, env=w.env(CLAUDE_CODE_SESSION_ID=SID))
+        got = [x for x in r.stdout.splitlines() if x.startswith("cost: ")]
+        s.eq("wave cost: exit and the block", (r.returncode, got[:2]), (0, lines[:2]))
+        s.eq("wave cost: at most 8 lines", len(got) <= 8, True)
+        r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, "--json", env=w.env(CLAUDE_CODE_SESSION_ID=SID))
+        s.eq("wave cost --json: the saved figures", (r.returncode, json.loads(r.stdout)["orchestrator"]["calls"] if r.returncode == 0 else r.stderr[-200:]), (0, 2))
+        # no chat found and no worker transcript: nothing could be read (control: the same call with the session above exits 0)
+        r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, env=w.env())
+        s.eq("wave cost, nothing readable: exit", r.returncode, 77)
+        s.ok("wave cost, nothing readable: it says NOT RUN, NOT ARMED, never $0", "NOT RUN, NOT ARMED" in r.stdout and "$0.00" not in r.stdout, r.stdout)
+        r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, "--bogus", env=w.env())
+        s.eq("wave cost: a usage error exits 2", r.returncode, 2)
+        # the reader fails (a folder where cost.json goes): the close keeps exit 0 and says so in one line
+        if os.path.isfile(os.path.join(w.part, "research", "cost.json")):
+            os.remove(os.path.join(w.part, "research", "cost.json"))
+        os.makedirs(os.path.join(w.part, "research", "cost.json"), exist_ok=True)
+        r = cr.close(w, CLAUDE_CODE_SESSION_ID=SID)
+        s.eq("close, the reader fails: exit stays 0", r.returncode, 0)
+        s.ok("close, the reader fails: one NOT RUN, NOT ARMED line", "cost: NOT RUN, NOT ARMED" in r.stdout.splitlines(), r.stdout[-300:])
+        # a reviewer that read one file only: the close exits 1 and still ends with the block
+        w2 = cr.two_part(wr)
+        try:
+            plant(w2)
+            check_block("close 1", cr.close(w2, looked=("src/a.py",), CLAUDE_CODE_SESSION_ID=SID), w2, 1)
+        finally:
+            wr._cleanup_world(w2)
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_needs_owner(wr):
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "ok", "findings": [cr.FINDING]}, "fix-1": ["failed-report"]}})
+    cr.lookers(w)
+    try:
+        w.run(root=cr.ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
+        plant(w)
+        check_block("close 3", cr.close(w, looked=("src/a.py",), CLAUDE_CODE_SESSION_ID=SID), w, 3)
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_no_run(wr):
+    w = wr.world(tasks=[wp.task("T1", 1, ["README.md"])])
+    try:
+        r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, env=w.env())
+        s.eq("wave cost, no run of the phase: exit 2", r.returncode, 2)
+    finally:
+        wr._cleanup_world(w)
+
+
+if __name__ == "__main__":
+    import test_wave_run as wr
+    case_close(wr)
+    case_needs_owner(wr)
+    case_no_run(wr)
+    s.done()
