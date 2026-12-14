@@ -485,7 +485,52 @@ def case_review_files(R, S):
     S.ok("review files, control: a fix-only pass lists no file", "the commits of a fix only" in diff2 and "- n.txt" not in diff2, diff2)
 
 
-CASES = [case_review_files, case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
+def case_review_evidence(R, S):
+    """A reviewer's and a security reviewer's brief state the gate evidence that passed at the head (the run's last `wave merge --final`), so a criterion it
+    covers is cited as met, not re-run (heal 09: seats spent 29% of their calls on tests). Evidence of another commit is not stated. Seen red before the brief
+    carried it (python3 tests/test_wave_brief.py):
+      FAIL: review evidence: the reviewer's brief states the gate evidence at the head and the rule: <no GATE section; SUCCESS CRITERIA said `run the measure of each`>"""
+    import test_wave_review as wr
+    W = wr.World()
+    line = "evidence %s t=0" % W.to
+    W.step_file("1-integrate.json", {"step": "integrate", "exit": 0, "args": {"part_dir": W.S.part, "run": wr.RUN, "branches": [], "findings": [], "final": True},
+                                     "result": {"ok": True, "protected": [], "verify": {"ran": True, "rc": 0, "line": line}}})
+    _r, v = W.review(R, "--security")
+    texts = {x.get("role"): read(x.get("brief") or os.devnull) for x in v.get("reviewers") or []}
+    for role in ("reviewer", "security-reviewer"):
+        gate = sections(texts.get(role, ""))[0].get("GATE", "")
+        S.ok("review evidence: the %s's brief states the gate evidence at the head and the rule" % role,
+             line in gate and "cited as met, not re-run" in gate, repr(sections(texts.get(role, ""))[1]) + gate)
+    S.ok("review evidence: the success criteria no longer say to run each measure",
+         "SUCCESS CRITERIA" in texts.get("reviewer", "") and "run the measure of each" not in texts.get("reviewer", ""), texts.get("reviewer", "")[-600:])
+    W = wr.World()
+    W.step_file("1-integrate.json", {"step": "integrate", "exit": 0, "args": {"part_dir": W.S.part, "run": wr.RUN, "branches": [], "findings": [], "final": True},
+                                     "result": {"ok": True, "protected": [], "verify": {"ran": True, "rc": 0, "line": "evidence %s t=0" % W.frm}}})
+    _r, v = W.review(R)
+    gate = sections(read((v.get("reviewers") or [{}])[0].get("brief") or os.devnull))[0].get("GATE", "")
+    S.ok("review evidence, control: evidence of another commit is not stated", W.frm not in gate and "no gate evidence" in gate.lower(), gate)
+
+
+def case_fix_tests(R, S):
+    """A fixer gets the quick checks and the tests of the tasks its findings touch, not every task's suite (heal 09: fixers spent 54% of their calls on tests);
+    a finding on a file no task names keeps every task's tests. Seen red before (python3 tests/test_wave_brief.py):
+      FAIL: fix tests: a finding on T1's file gets the quick check and T1's test only: got ['q', 'python3 ta.py', 'python3 tb.py'], want ['q', 'python3 ta.py']"""
+    code = module_facts(
+        "t1 = dict(task, id='T1', files=['src/a.py'], tests=[{'run': 'python3 ta.py', 'measures': 'm', 'red': 'r'}])\n"
+        "t2 = dict(task, id='T2', files=['src/b/'], tests=[{'run': 'python3 tb.py', 'measures': 'm', 'red': 'r'}])\n"
+        "f = {'id': 'F1', 'file': 'src/a.py', 'line': 1, 'claim': 'c', 'evidence': 'e', 'severity': 'medium'}\n"
+        "out = {}\n"
+        "for k, where in (('one', 'src/a.py'), ('folder', 'src/b/c.py'), ('none', 'src/z.py')):\n"
+        "    out[k] = [t['run'] for t in brief.fix_facts([dict(f, file=where)], 'f.json', [t1, t2], ['q'], 'normal', ctx)['tests']]\n"
+        "print(json.dumps(out))\n")
+    rc, got, err = child(R.root, code)
+    runs = json.loads(got) if rc == 0 and got.strip() else {}
+    S.eq("fix tests: a finding on T1's file gets the quick check and T1's test only", runs.get("one"), ["q", "python3 ta.py"])
+    S.eq("fix tests: a finding inside T2's folder gets T2's test", runs.get("folder"), ["q", "python3 tb.py"])
+    S.eq("fix tests, control: a finding no task names keeps every task's tests", runs.get("none"), ["q", "python3 ta.py", "python3 tb.py"])
+
+
+CASES = [case_review_evidence, case_fix_tests, case_review_files, case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
 
 if __name__ == "__main__":
     real = wp.runner(ROOT)

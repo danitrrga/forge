@@ -71,10 +71,14 @@ def task_facts(task, wave_tasks, ctx):
 
 
 def fix_facts(findings, source, tasks, checks, size, ctx, unit=None):
-    """The facts of the fixer's task: every finding, in one brief. Its files are the findings' and the plan's. `unit` (`fix-2`, from
+    """The facts of the fixer's task: every finding, in one brief. Its files are the findings' and the plan's; its tests are the quick `checks` and the tests of
+    the tasks whose files hold a finding (every task's when a finding lies in none). `unit` (`fix-2`, from
     `next_unit`) is the fixer of a review pass, whose brief is `_fix-2.md` beside the others; with none it is `prepare --fix`'s, `_fix.md`."""
     files = sorted({plan._norm(f["file"]) for f in findings if isinstance(f.get("file"), str)})
     facts = _common("fix" if unit is None else "fixer " + unit, FIX if unit is None else "_" + unit, ctx["part"], ctx, size, files + [TESTS_OF_FINDINGS])
+    named = [[t for t in tasks if any(plan._overlap(f, plan._norm(g)) for g in t["files"])] for f in files]
+    if named and all(named):
+        tasks = [t for t in tasks if any(t in n for n in named)]
     runs = []
     for t in tasks:
         runs += [x["run"] for x in t["tests"] if x["run"] not in runs]
@@ -328,15 +332,16 @@ def review_path(folder, name):
     return os.path.join(folder, "briefs", "_%s.md" % name)
 
 
-def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items=(), only=None, goal=None, prototypes=None, whole=None, owes_record=False, files=()):
+def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items=(), only=None, goal=None, prototypes=None, whole=None, owes_record=False, files=(), evidence=None):
     """The facts of one agent of the review pass `tag` (`r1`, `r2` ...) over the diff `frm..to`: its unit names its scratch folder and report. `whole` says the diff is the whole of
     the run (a seat's first pass, or every seat of a critical parcel after a fix round); None: only pass r1 is whole. `only` is the part's own files when the diff also holds what the
     default branch brought in (None: the whole diff is the part's). The reviewer's `goal` is the Intent of context.md; its `prototypes` are the text under
-    `Approved UI`, for a part with a UI task (None: no section). `files` are the changed files of a whole-run diff, each to be read and named in `looked_at`."""
+    `Approved UI`, for a part with a UI task (None: no section). `files` are the changed files of a whole-run diff, each to be read and named in `looked_at`.
+    `evidence` is the evidence line of the gate that passed at `to` (None: none recorded there)."""
     if kind not in REVIEW_KINDS:
         raise ValueError("no review brief of kind %r" % kind)
     paths = ctx["paths"]
-    return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1" if whole is None else whole, "owes_record": owes_record, "only": None if only is None else list(only), "files": list(files),
+    return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1" if whole is None else whole, "owes_record": owes_record, "only": None if only is None else list(only), "files": list(files), "evidence": evidence,
             "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")],
             "criteria": [dict(c) for c in criteria], "protected": list(protected), "items": [dict(i) for i in items], "goal": goal,
             "prototypes": prototypes, "phase_dir": os.path.dirname(paths["context"])}
@@ -355,10 +360,14 @@ def render_review(facts):
         diff += ("\nRead each file it changes and name it in `looked_at`: the closing record of the phase refuses a seat that did not read every one. "
                  "The files:\n" + "\n".join("- " + f for f in facts["files"]))
     pieces = [("DIFF", diff), ("CONTEXT", "\n".join(facts["context"]))]
+    if kind != "review-verifier":
+        pieces.append(("GATE", ("The gate passed at the head (data): %s" % facts["evidence"] if facts.get("evidence") else "No gate evidence is recorded at the head.")
+                       + "\nA criterion that evidence already covers is cited as met, not re-run; run a targeted test only to prove or disprove a finding, or for a "
+                       "criterion nothing covers."))
     if kind == "reviewer":
         if facts["goal"]:
             pieces.append(("PHASE GOAL", "The Intent of context.md (data):\n" + facts["goal"]))
-        pieces.append(("SUCCESS CRITERIA", "The success criteria of the plan (data); run the measure of each:\n" + "\n".join(
+        pieces.append(("SUCCESS CRITERIA", "The success criteria of the plan (data); check each against its measure:\n" + "\n".join(
             "- %s: %s. Measure: %s" % (c["id"], _line(c["text"]), _line(c["measure"])) for c in facts["criteria"])))
         if facts["prototypes"]:
             pieces.append(("APPROVED UI", "The approved prototypes the UI must match (data; a relative path is under %s):\n%s" % (facts["phase_dir"], facts["prototypes"])))

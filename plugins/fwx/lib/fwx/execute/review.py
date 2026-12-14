@@ -62,6 +62,16 @@ def _protected(steps):
     return []
 
 
+def _evidence(steps, head):
+    """The evidence line of the run's last `wave merge --final` when its gate passed at `head`, else None."""
+    for rec in reversed(steps):
+        if rec.get("step") == "integrate" and (rec.get("args") or {}).get("final"):
+            ran = (rec.get("result") or {}).get("verify") or {}
+            line = ran.get("line") if rec.get("exit") == 0 and ran.get("rc") == 0 else None
+            return line if isinstance(line, str) and line.split()[1:2] == [head] else None
+    return None
+
+
 def _context(top, part_dir, run):
     """(plan data, ctx) of the part, as the briefs of `wave merge` take them."""
     part = integrate._resolve_part(part_dir)
@@ -134,6 +144,7 @@ def review(cwd, part_dir, run, frm, to, security, steps):
     p = parcel(top, data, cfg, base, to)
     tag = "r%d" % (1 + len(prior))
     protected = _protected(steps)
+    gate_line = _evidence(steps, out(top, "rev-parse", "--verify", "--quiet", to + "^{commit}"))
     why = (["--security"] if security else []) + asked + (["the last final merge named a protected path"] if protected else [])
     wants = bool(why)
     why += ["the parcel is critical"] * (p["severity"] == "critical")
@@ -149,7 +160,7 @@ def review(cwd, part_dir, run, frm, to, security, steps):
         own = integrate._changed(top, start, cfg, to)
         only = own if own != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
         facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
-                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=(not prior) or moved, files=own)
+                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=(not prior) or moved, files=own, evidence=gate_line)
         row = {"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name % tag), facts, brief.render_review(facts))}
         made.append(dict(row, seat=seat) if seat == "council" else row)
         seen.append(seat)
