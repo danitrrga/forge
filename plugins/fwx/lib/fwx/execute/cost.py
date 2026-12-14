@@ -28,6 +28,7 @@ import datetime
 import json
 import os
 import re
+import time
 
 PRICE = {"opus": (4.0, 20.0, 0.20), "sonnet": (2.0, 10.0, 0.10), "haiku": (0.10, 0.50, 0.01), "fable": (8.0, 40.0, 0.20)}
 WRITE_5M, WRITE_1H = 1.25, 2.0
@@ -324,3 +325,54 @@ def orchestrator_text(o):
     text = " + ".join(parts + ["no price for %s" % m for m in o["unpriced"]]) or "no tokens"
     r = o["rewrites"]
     return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, $%.2f" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), r["usd"])
+
+
+def _usds(*figures):
+    got = [x for x in figures if x is not None]
+    return sum(got) if got else None
+
+
+def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None, now=None):
+    """`{wall, orchestrator, workers, total, readable}` of a phase folder: workers_cost and orchestrator_cost together. `total` is `{usd, unread}`: the $ of
+    what could be priced and what could not be read (`orchestrator`, a role); `readable` is whether any Claude token was read at all."""
+    audit = os.path.join(phase, "audit.tsv")
+    workers = workers_cost(runs_dir, phase, projects)
+    orch = orchestrator_cost(sessions, phase_rel, audit, projects, env_sid)
+    start = _first_row(audit)
+    wall = round((now if now is not None else time.time()) - start, 1) if start is not None else None
+    unread = [] if orch else ["orchestrator"]
+    unread += [k for k, r in workers["roles"].items() if r["found"] < r["looked"]]
+    usd = _usds(*(r["usd"] for r in workers["roles"].values() if r["found"] == r["looked"]))
+    if orch:
+        usd = _usds(usd, orch["usd"], *(s["usd"] for s in orch["subagents"].values()))
+    read = bool(orch) or any(r["found"] for r in workers["roles"].values())
+    return {"wall": wall, "orchestrator": orch, "workers": workers, "total": {"usd": usd, "unread": unread}, "readable": read}
+
+
+def _span(sec):
+    if sec is None:
+        return "wall unknown"
+    m = int(sec // 60)
+    return "wall %dh%02dm" % (m // 60, m % 60)
+
+
+def block(c):
+    """The printed lines of a phase cost, at most 8: total, orchestrator, its subagents, the workers by role, the Gemini seats, the council fallbacks."""
+    w, orch, tot = c["workers"], c["orchestrator"], c["total"]
+    total = "$%.2f" % tot["usd"] if tot["usd"] is not None else "no price"
+    tail = "; not read: %s" % ", ".join(tot["unread"]) if tot["unread"] else ""
+    lines = ["cost: total %s (Claude API list price, tokens as the transcripts say), %s%s" % (total, _span(c["wall"]), tail),
+             "cost: orchestrator %s" % orchestrator_text(orch)]
+    if orch and orch["subagents"]:
+        lines.append("cost: orchestrator's subagents " + ", ".join("%s %s" % (k, "$%.2f" % v["usd"] if v["usd"] is not None else "no price")
+                                                                   for k, v in orch["subagents"].items()))
+    roles = [(k, w["roles"][k]) for k in ROLES if k in w["roles"]]
+    lines.append("cost: workers " + (", ".join("%s %s" % (k, role_text(r)) for k, r in roles) if roles else "none run"))
+    g = w["gemini"]
+    seats = ", ".join("%s: %d" % kv for kv in w["passes"].items())
+    lines.append("cost: gemini %d seats (not priced: no token data)%s; %d ended failed%s" % (
+        g["seats"], " [" + seats + " review seats per pass]" if seats else "", len(g["failed"]),
+        ": " + "; ".join("%s %s" % (f["unit"], f["why"]) for f in g["failed"]) if g["failed"] else ""))
+    fb = w["fallbacks"]
+    lines.append("cost: council fallbacks %d%s" % (len(fb), ": " + "; ".join("%s %s" % (f["run"], f["why"]) for f in fb) if fb else ""))
+    return lines

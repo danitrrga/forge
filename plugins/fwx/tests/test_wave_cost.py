@@ -7,8 +7,9 @@ models, session ids and paths: none of the planted transcript's text), and keep 
 `wave cost` prints the same block (exit 0), `--json` the saved figures, exit 2 with no run of the phase and 77 when no Claude token could be read.
 
 Seen red on the code before it (`wave cost` was no verb, and the close printed no cost):
-  FAIL: wave cost: exit and the block: got (2, 'usage: fwx wave [new|run|close|list|merge|fix|revert|remove|setup] ...'), want 0
-  FAIL: close: cost lines: got [], want a 'cost: total' line
+  FAIL: wave cost: exit and the block: got (2, []), want (0, [...])   (stderr: usage: fwx wave --run R [--part-dir D] [--json] | ...)
+  FAIL: close 0: cost lines: a 'cost: total' line, at most 8, all after the close's own lines: got []
+  FAIL: wave cost, nothing readable: exit: got 2, want 77
 """
 import datetime
 import json

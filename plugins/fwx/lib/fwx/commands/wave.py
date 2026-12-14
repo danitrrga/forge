@@ -1,5 +1,5 @@
 """Prepare a part, run it, check an executor's base, and join, fix, undo and clean up its waves:
-fwx wave [new|run|list|merge|fix|revert|remove|setup] ..., `fwx base`, `fwx scratch new`. `fwx wave` alone is the summary.
+fwx wave [new|run|close|cost|list|merge|fix|revert|remove|setup] ..., `fwx base`, `fwx scratch new`. `fwx wave` alone is the summary.
 The steps keep their old names inside: in the run's files (`<n>-<step>.json`), in the `step` of a call, in this file's functions.
 
 `wave new --part-dir D --plane session|factory --branch W [--unattended] [--security] [--fix F] [--revert IDS]
@@ -75,7 +75,7 @@ import re
 import sys
 
 from fwx import config, plan_step, routes, state, textopts
-from fwx.execute import base, cleanup, close, facts, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
+from fwx.execute import base, cleanup, close, cost, facts, integrate, prepare as prep, report, review, run as run_mod, worktree_setup
 
 PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --branch W [--unattended] [--security] "
                  "[--fix F] [--revert IDS] [--control-findings F] [--from gate]\n")
@@ -83,6 +83,7 @@ RUN_USAGE = ("usage: fwx wave run --part-dir D --plane session|factory --branch 
              "[--control-findings F] [--from gate] [--orchestrator orca_session_id:<uuid>]   |   fwx wave run --resume R [--orchestrator orca_session_id:<uuid>]\n")
 LIST_USAGE = "usage: fwx wave list [--json]\n"
 CLOSE_USAGE = "usage: fwx wave close --phase D [--pr N] [--issue KEY]\n"
+COST_USAGE = "usage: fwx wave cost --phase D [--json]\n"
 CHECK_USAGE = "usage: fwx base <sha> [--worktree P]   (sha: 7 to 40 hex digits)\n"
 SETUP_USAGE = "usage: fwx wave setup [--force]\n"
 SCRATCH_USAGE = "usage: fwx scratch new <run> <unit>   (each one folder name: letters, digits, `.`, `_`, `-`)\n"
@@ -252,7 +253,54 @@ def do_close(argv):
     except (base.WaveError, config.ConfigError, state.StateError) as e:
         sys.stderr.write("fwx wave close: %s\n" % e)
         return 2
+    if code in (0, 1, 3):
+        _close_cost(got["--phase"])
     return code
+
+
+def _phase_cost(phase_dir):
+    top = base.require_top(os.getcwd())
+    phase = plan_step.resolve(phase_dir)
+    return phase, cost.phase_cost(run_mod.runs_folder(top), state.sessions_dir(top), phase, os.path.relpath(phase, config.main_checkout(top)),
+                                  env_sid=os.environ.get("CLAUDE_CODE_SESSION_ID") or None)
+
+
+def _close_cost(phase_dir):
+    """The cost block after a close's own lines, saved to research/cost.json. The reader never changes the close's exit code: any failure is one NOT RUN line."""
+    try:
+        phase, c = _phase_cost(phase_dir)
+        lines = cost.block(c)
+        path = os.path.join(phase, "research", "cost.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(c, f, indent=2, sort_keys=True)
+            f.write("\n")
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("fwx wave close: cost: %s\n" % e)
+        lines = ["cost: " + cost.NOT_ARMED]
+    for line in lines:
+        print(line, flush=True)
+
+
+def do_cost(argv):
+    """`wave cost --phase D [--json]`: the cost block of a phase, printed and never saved. Exit 0, 2 with no run of D or a usage error, 77 when no Claude token could be read."""
+    parsed = _parse(argv, ("--json",), ("--phase",))
+    if parsed is None or parsed[1] or "--phase" not in parsed[0]:
+        sys.stderr.write(COST_USAGE)
+        return 2
+    try:
+        _, c = _phase_cost(parsed[0]["--phase"])
+    except (base.WaveError, config.ConfigError, state.StateError, plan_step.CannotRun) as e:
+        sys.stderr.write("fwx wave cost: %s\n" % e)
+        return 2
+    if not c["workers"]["runs"]:
+        sys.stderr.write("fwx wave cost: no run of %s\n" % parsed[0]["--phase"])
+        return 2
+    if "--json" in parsed[0]:
+        print(json.dumps(c, indent=2, sort_keys=True))
+    else:
+        print("\n".join(cost.block(c)))
+    return 0 if c["readable"] else 77
 
 
 def do_list(argv):
@@ -484,6 +532,8 @@ def main(argv):
         return do_list(argv[1:])
     if argv and argv[0] == "close":
         return do_close(argv[1:])
+    if argv and argv[0] == "cost":
+        return do_cost(argv[1:])
     if argv and argv[0] == "check-base":
         return do_check_base(argv[1:])
     if argv and argv[0] == "scratch":
@@ -492,5 +542,5 @@ def main(argv):
         return do_setup(argv[1:])
     if argv and argv[0] in USAGES:
         return do_step(argv[0], argv[1:])
-    sys.stderr.write("usage: fwx wave [new|run|close|list|merge|fix|revert|remove|setup] ...   (fwx base and fwx scratch new are their own commands)\n")
+    sys.stderr.write("usage: fwx wave [new|run|close|cost|list|merge|fix|revert|remove|setup] ...   (fwx base and fwx scratch new are their own commands)\n")
     return 2
