@@ -9,8 +9,15 @@ directory's transcripts in.
 PRICE is $ per million tokens (input, output, cache read) of the API list price, from the claude-api skill's table cached in November 2026; a
 5-minute cache write is 1.25x input and a 1-hour one 2x. A transcript without the 5m/1h split counts all its writes as 5-minute ones.
 
+`workers_cost(runs_dir, part_dir, projects)` reads the runs of a phase (a run whose part is the folder or sits inside it) and attributes each worker the run
+state holds to a role: its tokens from the transcripts in the folder of its own worktree, each worktree counted once, so a relaunched or fallen-back seat is
+billed from its own folder and never twice. A Claude worker whose folder or transcript is missing makes its whole role `NOT RUN, NOT ARMED (looked for N, found M)`,
+never $0; a worker of another agent is a Gemini seat, counted and never priced. Roles come from the unit: `fix*` fixer, `*-verifier` verifier, `rN-council` council
+(a Claude one is the council fallback), `rN-sec` security, `rN` reviewer, `T*` executor.
+
 Imports only the standard library.
 """
+import glob
 import json
 import os
 import re
@@ -18,6 +25,8 @@ import re
 PRICE = {"opus": (4.0, 20.0, 0.20), "sonnet": (2.0, 10.0, 0.10), "haiku": (0.10, 0.50, 0.01), "fable": (8.0, 40.0, 0.20)}
 WRITE_5M, WRITE_1H = 1.25, 2.0
 FIELDS = ("input", "output", "cache_read", "write_5m", "write_1h")
+ROLES = ("executor", "fixer", "reviewer", "security", "verifier", "council fallback")
+NOT_ARMED = "NOT RUN, NOT ARMED"
 
 
 def projects_dir():
@@ -75,3 +84,112 @@ def describe(model, t):
     tail = "no price for %s" % model if p is None else "$%.2f" % p
     return "%s: in %s, out %s, cache read %s, write 5m %s, write 1h %s | %s" % (
         model, *("{:,}".format(t[k]) for k in FIELDS), tail)
+
+
+def _role(unit):
+    if unit.startswith("fix"):
+        return "fixer"
+    if unit.endswith("-verifier"):
+        return "verifier"
+    if unit.endswith("-council"):
+        return "council fallback"
+    if unit.endswith("-sec"):
+        return "security"
+    if re.fullmatch(r"r\d+", unit):
+        return "reviewer"
+    return "executor" if re.fullmatch(r"T\d+.*", unit) else None
+
+
+def _one_line(text):
+    return " ".join(str(text or "").splitlines()[:1]).strip()[:160]
+
+
+def _states(runs_dir, part_dir):
+    """The states of the runs whose part is `part_dir` or inside it, oldest first."""
+    part = os.path.normcase(os.path.normpath(part_dir))
+    found = []
+    for name in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
+        try:
+            with open(os.path.join(runs_dir, name, "state.json"), encoding="utf-8") as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            continue
+        there = os.path.normcase(os.path.normpath(st.get("part_dir") or "")) if isinstance(st, dict) else ""
+        if there == part or there.startswith(part + os.sep):
+            found.append((name, st))
+    found.sort(key=lambda x: (x[1].get("started") or 0, x[0]))
+    return found
+
+
+def _wall(runs_dir, name, st):
+    ends = [os.path.getmtime(p) for p in glob.glob(os.path.join(runs_dir, name, "*.json")) if re.match(r"\d+-", os.path.basename(p))]
+    return round(max(ends) - st["started"], 1) if ends and isinstance(st.get("started"), (int, float)) else None
+
+
+def _folder_tokens(projects, worktree):
+    """Tokens per model of every transcript in the worktree's folder, or None when the folder holds none."""
+    files = glob.glob(os.path.join(projects, folder_key(worktree), "**", "*.jsonl"), recursive=True)
+    out, read = {}, 0
+    for f in files:
+        got = read_transcript(f)
+        if got is None:
+            continue
+        read += 1
+        for model, t in got.items():
+            total = out.setdefault(model, dict.fromkeys(FIELDS, 0))
+            for k in FIELDS:
+                total[k] += t[k]
+    return out if read else None
+
+
+def workers_cost(runs_dir, part_dir, projects=None):
+    """`{runs: [{run, wall}], roles: {role: {looked, found, tokens, usd, unpriced}}, gemini: {seats, failed: [{unit, why}]}, fallbacks: [{run, why}],
+    passes: {rN: seats}}`; `usd` is None where a role has no price at all or could not be read."""
+    projects = projects or projects_dir()
+    out = {"runs": [], "roles": {}, "gemini": {"seats": 0, "failed": []}, "fallbacks": [], "passes": {}}
+    seen = set()  # a worktree is billed once
+    seats = {}
+    for name, st in _states(runs_dir, part_dir):
+        out["runs"].append({"run": name, "wall": _wall(runs_dir, name, st)})
+        fb = st.get("fallback")
+        if isinstance(fb, dict):
+            out["fallbacks"].append({"run": name, "why": _one_line(fb.get("why"))})
+        for w in (st.get("workers") or {}).values():
+            if not isinstance(w, dict) or not w.get("agent") or not isinstance(w.get("unit"), str):
+                continue
+            unit, role = w["unit"], _role(w["unit"])
+            if w["agent"] != "claude":
+                out["gemini"]["seats"] += 1
+                if w.get("state") == "failed":
+                    out["gemini"]["failed"].append({"unit": unit, "why": _one_line(w.get("line"))})
+            if role in ("reviewer", "council fallback", "security"):
+                m = re.match(r"r(\d+)", unit)
+                if m:
+                    seats.setdefault("r" + m.group(1), set()).add(unit)
+            if w["agent"] != "claude" or role is None or not w.get("worktree") or w["worktree"] in seen:
+                continue
+            seen.add(w["worktree"])
+            r = out["roles"].setdefault(role, {"looked": 0, "found": 0, "tokens": {}, "usd": None, "unpriced": []})
+            r["looked"] += 1
+            tokens = _folder_tokens(projects, w["worktree"])
+            if tokens is None:
+                continue
+            r["found"] += 1
+            for model, t in tokens.items():
+                total = r["tokens"].setdefault(model, dict.fromkeys(FIELDS, 0))
+                for k in FIELDS:
+                    total[k] += t[k]
+    for r in out["roles"].values():
+        priced = [price(m, t) for m, t in r["tokens"].items()]
+        r["unpriced"] = sorted(m for m, p in zip(r["tokens"], priced) if p is None)
+        r["usd"] = sum(p for p in priced if p is not None) if any(p is not None for p in priced) else None
+    out["passes"] = {k: len(v) for k, v in sorted(seats.items(), key=lambda x: int(x[0][1:]))}
+    return out
+
+
+def role_text(r):
+    """The figure of a role: `$x`, `no price for <model>` for the models without one (after the $ of the rest), or NOT RUN, NOT ARMED with what was looked for."""
+    if r["found"] < r["looked"]:
+        return "%s (looked for %d, found %d)" % (NOT_ARMED, r["looked"], r["found"])
+    parts = ["$%.2f" % r["usd"]] if r["usd"] is not None else []
+    return " + ".join(parts + ["no price for %s" % m for m in r["unpriced"]]) or "no tokens"
