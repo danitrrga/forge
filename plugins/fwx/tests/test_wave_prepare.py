@@ -927,7 +927,7 @@ def case_base_ci_stops(R, S):
             text += 'if [ "$n" -ge %d ]; then out=\'%s\'; fi\n' % (i, "".join("%s\\t%s\\t%s\\t55\\t%s\\n" % (CI, st, co, RUN) for st, co in row))
         return ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n'
                 '*) echo "unexpected query: $*" >&2; exit 1;; esac\n'
-                'n=$(cat %s 2>/dev/null || echo 0); n=$((n+1)); echo $n > %s\nout=\'\'\n%sprintf "$out"\n' % (jobs, count, count, text))
+                'n=0; if [ -f %s ]; then read n < %s; fi; n=$((n+1)); echo $n > %s\nout=\'\'\n%sprintf "$out"\n' % (jobs, count, count, count, text))  # builtins only: the PATH has no cat
 
     def go(sc, gh, **env):
         before = ran(runs)
