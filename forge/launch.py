@@ -10,7 +10,7 @@ permissions and env of the profile, `--strict-mcp-config --mcp-config` its serve
 file, so the text is never in argv), and a new session gets `--session-id` and
 a record (profiles.session_record). Nothing of the project is written and neither is ~/.claude.json, so two sessions of one
 project can run two profiles at once. Both files are state under lib.STATE, regenerated at every start (the servers' file
-holds resolved secrets, so both are 0600). ARGS may not carry --settings, --mcp-config or --strict-mcp-config: the profile sets them
+holds resolved secrets, so both are 0600). ARGS may not carry --settings, --mcp-config, --strict-mcp-config or --append-system-prompt-file: the profile sets them
 (the last --settings would win and replace the profile). claude runs as a child and its exit code is ours. `forge start @` lists the
 project's profiles.
 
@@ -433,7 +433,9 @@ def _session(claude, argv, env, sid, project, profile, flags, carry=(), dropped=
             print("forge: profile %s \u2192 %s%s" % (profile, target, note))
             profile, flags = target, new_flags
             env = dict(env, FORGE_PROFILE=profile)
-        argv = flags + list(carry) + ["--resume", _resume_id(req, sid)]
+        # claude reuses the system prompt a conversation recorded at its first request, on every resume: without this, a profile's
+        # instructions would not follow the switch (nor the old one's go) until compaction, and A -> B -> C would bring A's back.
+        argv = flags + ["--system-prompt-snapshot", "off"] + list(carry) + ["--resume", _resume_id(req, sid)]
 
 
 def session_env(profile, project, sid):
@@ -485,7 +487,9 @@ def _profile(a):
     if not claude:
         print(profiles.claude_missing("forge start"), file=sys.stderr)
         return 127
-    argv = flags + (["--session-id", sid] if own else []) + args
+    # A resume or continue of a profile with instructions rebuilds the system prompt: the recorded one may be another profile's.
+    snap = ["--system-prompt-snapshot", "off"] if prompt and not fresh else []
+    argv = flags + snap + (["--session-id", sid] if own else []) + args
     carry, dropped, printing = carry_args(args)
     record = profiles.session_record(profile, project, os.getpid(), print_mode=printing) if sid else None
     if dry:

@@ -236,8 +236,9 @@ def profile_cases():
     want("1: a profile without instructions adds no --append-system-prompt-file", argv and [a for a in argv if a.startswith("--append-system-prompt")], [])
     # (7) A profile's instructions reach that session only, as one --append-system-prompt: the lines joined, `~` as this machine's home.
     # Written first, against the code without the field: "FAIL 7: toy-ins: exit: (2, \"! forge start: profile 'toy-ins' of project 'multi':
-    # config/profile-defs/toy-ins.json: instructions is not a key of a definition ...\")" and "FAIL 7: toy-ins: the instructions arrive as
-    # --append-system-prompt: None". The "without instructions" line passed then too: it is the negative control of case 7.
+    # config/profile-defs/toy-ins.json: instructions is not a key of a definition ...\")". The file form, against the argv form of 7a3c905:
+    # "FAIL 7: toy-ins: --append-system-prompt-file names a file under lib.STATE: None" and "FAIL 7: toy-ins: the text is in no argument:
+    # ['- Line one.\nTools are in <home>/toy-tools.'], want []".
     user = ["a prompt"]
     code, so, se, d, _ = start(["@toy-ins"] + user)
     argv = d and d["argv"]
@@ -251,6 +252,13 @@ def profile_cases():
     want("7: toy-ins: the file holds the instructions, joined, `~/` as the home", d and d.get("prompt"), ins + "\n")
     want("7: toy-ins: the file is private (0600)", pfile and os.path.exists(pfile) and oct(os.stat(pfile).st_mode & 0o777), "0o600")
     want("7: toy-ins: the text is in no argument", argv and [a for a in argv if "Line one" in a], [])
+    # A resume of a profile with instructions rebuilds the system prompt (review of PR 419): the conversation's recorded one may be
+    # another profile's. A new session, and a resume of a profile without instructions, keep claude's snapshot.
+    code, so, se, d, _ = start(["@toy-ins", "--resume", "abc"])
+    want("7: toy-ins --resume: the system prompt is rebuilt", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
+    code, so, se, d, _ = start(["@toy-b", "--resume", "abc"])
+    want("7: toy-b --resume (no instructions): claude's snapshot stays", d and "--system-prompt-snapshot" in d["argv"], False)
+    want("7: toy-ins, a new session: claude's snapshot stays", "--system-prompt-snapshot" in (argv or []), False)
     code, so, se, d, _ = start(["@toy-ins", "--dry-run"])
     want("7: toy-ins: the dry-run names the prompt file it would write", (code, "toy-ins.prompt.md" in so and "Line one" not in so), (0, True))
     want("7: toy-ins: the profile's files and the prompt still arrive, the prompt not swallowed",
