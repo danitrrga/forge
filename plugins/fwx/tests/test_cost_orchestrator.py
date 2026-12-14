@@ -116,7 +116,8 @@ s.eq("session from the environment", cost.orchestrator_cost(sess, PHASE, audit, 
 # r1-F1.x: a chat bound to another phase is that phase's orchestrator, never this one's fallback
 s.eq("environment session bound to another phase", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-other"), None)
 s.eq("environment session without a transcript", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-gone"), None)
-s.eq("text with no session", cost.orchestrator_text(None), "NOT RUN, NOT ARMED")
+s.eq("text with no session", cost.orchestrator_text(None, 0), "NOT RUN, NOT ARMED (looked for 0, found 0)")
+s.eq("text with a session looked for and not found", cost.orchestrator_text(None, 2), "NOT RUN, NOT ARMED (looked for 2, found 0)")
 s.eq("no audit row", cost.orchestrator_cost(sess, PHASE, os.path.join(tmp, "none.tsv"), proj, env_sid="sid-main"), None)
 
 # r1-F3: the wall of a closed phase ends at its close row, not at now (a later call must give the same wall)
@@ -157,5 +158,15 @@ s.eq("subagents line", [x for x in lines if "subagents" in x],
      ["cost: orchestrator's subagents Explore 1.0M tok $2.00 + no price for claude-mystery-9 (500.0k tok), fwx:planner no price for claude-mystery-9 (500.0k tok)"])
 s.eq("runs line", [x for x in lines if x.startswith("cost: runs")], ["cost: runs 20.1-first-aaa-1 1h10m, 20.2-second-bbb-1 unknown"])
 s.ok("at most 8 lines", len(lines) <= 8, "got %d" % len(lines))
+
+# r1-F5: with nothing readable the block is the one line, with what was looked for and found
+nothing = {"wall": None, "orchestrator": None, "sessions_looked": 1, "readable": False, "total": {"usd": None, "unread": ["orchestrator", "executor"]},
+           "workers": {"roles": {"executor": {"looked": 1, "found": 0, "tokens": {}, "usd": None, "unpriced": []}}, "runs": [],
+                       "gemini": {"seats": 0, "failed": []}, "fallbacks": [], "passes": {}}}
+s.eq("nothing readable: one line", cost.block(nothing),
+     ["cost: NOT RUN, NOT ARMED (orchestrator: looked for 1, found 0; executor: looked for 1, found 0)"])
+s.eq("a chat not found: the orchestrator line says how many were looked for",
+     [x for x in cost.block(dict(c, orchestrator=None, sessions_looked=2, readable=True)) if x.startswith("cost: orchestrator ")],
+     ["cost: orchestrator NOT RUN, NOT ARMED (looked for 2, found 0)"])
 
 s.done()

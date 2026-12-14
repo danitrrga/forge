@@ -14,6 +14,7 @@ Seen red on the code before it (`wave cost` was no verb, and the close printed n
 import datetime
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -81,7 +82,9 @@ def case_close(wr):
         # no chat found and no worker transcript: nothing could be read (control: the same call with the session above exits 0)
         r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, env=w.env())
         s.eq("wave cost, nothing readable: exit", r.returncode, 77)
-        s.ok("wave cost, nothing readable: it says NOT RUN, NOT ARMED, never $0", "NOT RUN, NOT ARMED" in r.stdout and "$0.00" not in r.stdout, r.stdout)
+        s.ok("wave cost, nothing readable: the one NOT RUN, NOT ARMED line says what was looked for, never $0",
+             len(r.stdout.splitlines()) == 1 and re.fullmatch(r"cost: NOT RUN, NOT ARMED \(orchestrator: looked for 0, found 0; .+\)", r.stdout.strip()) is not None
+             and "$0.00" not in r.stdout, r.stdout)
         r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, "--bogus", env=w.env())
         s.eq("wave cost: a usage error exits 2", r.returncode, 2)
         # the reader fails (a folder where cost.json goes): the close keeps exit 0 and says so in one line
