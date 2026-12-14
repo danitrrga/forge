@@ -265,6 +265,17 @@ def _first_row(audit):
     return _when(rows[0]) if rows else None
 
 
+def _closed_at(audit):
+    """When the phase's last stage row names the `closed` stage, else None."""
+    try:
+        with open(audit, encoding="utf-8") as f:
+            rows = [r.split("\t") for r in f.read().splitlines()[1:] if r.strip()]
+    except OSError:
+        return None
+    stages = [r for r in rows if len(r) > 3 and r[1] == "stage"]
+    return _when(stages[-1][0]) if stages and stages[-1][3].split(" ", 1)[0] == "closed" else None
+
+
 def _sessions(sessions, phase_rel, env_sid):
     want = os.path.normpath(phase_rel).replace(os.sep, "/")
     found, elsewhere = [], set()
@@ -370,7 +381,8 @@ def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None
     workers = workers_cost(runs_dir, phase, projects)
     orch = orchestrator_cost(sessions, phase_rel, audit, projects, env_sid)
     start = _first_row(audit)
-    wall = round((now if now is not None else time.time()) - start, 1) if start is not None else None
+    end = _closed_at(audit)
+    wall = round((end if end is not None else now if now is not None else time.time()) - start, 1) if start is not None else None
     unread = [] if orch else ["orchestrator"]
     unread += [k for k, r in workers["roles"].items() if r["found"] < r["looked"]]
     usd = _usds(*(r["usd"] for r in workers["roles"].values() if r["found"] == r["looked"]))
