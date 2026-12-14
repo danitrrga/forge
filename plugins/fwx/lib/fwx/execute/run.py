@@ -1018,8 +1018,6 @@ class Run:
                 self.run_jobs(jobs, 1 if w["serial"] else None)
                 self.merge([j.result for j in jobs], final=i == len(todo) - 1)
                 self.note("wave %s merged: %d/%d tasks, head %s" % (w["n"], len([j for j in jobs if j.result]), len(jobs), str(self.head)[:8]))
-                self.announce("wave %s" % w["n"], "[%s] wave %s/%s merged" % (os.path.basename(self.part), w["n"], len(args["waves"])),
-                              "%d/%d tasks -> %s" % (len([j for j in jobs if j.result]), len(jobs), str(self.head)[:8]))
         self.review()
         return "the gate and the review passed on %s" % str(self.head)[:8] + (
             "; the record cannot pass without the owner: %s are blockers no fix closed (a finding outside the diff, or in a file no commit can carry)" % ", ".join(sorted(set(self.owed)))
