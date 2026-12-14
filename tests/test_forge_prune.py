@@ -2,7 +2,7 @@
 """`forge prune` and the `orca leftovers` row of `forge doctor`.
 
 `forge prune [--apply]` runs scripts/maintenance/prune_worktrees.py and returns its exit code; --apply is refused outside the installed
-checkout (rule 1), which a toy HOME always is. The row counts what the dry-run would remove without a `gh` call (a merge is judged by
+checkout (rule 1), which the refusal case's toy HOME names as another checkout. The row counts what the dry-run would remove without a `gh` call (a merge is judged by
 local ancestry of origin/<default>), so it is fast and works offline. Every world is a toy git repository with an `origin`, worktrees
 under <toy home>/orca/workspaces/<repo>/, a fake `orca` answering from a JSON fixture and a fake `gh` that logs its calls and fails.
 Nothing of this machine's orca, gh, HOME or repos is read, and nothing is removed.
@@ -183,8 +183,14 @@ w = world()
 code, out, err = run_forge(w, "prune")
 want("forge prune: exit code with a gh that fails every call", code, 0)
 check("forge prune: the script's summary reaches the output", "looked at 6 worktree(s): 0 to remove, 6 kept" in out, "stdout=%r stderr=%r" % (out[-300:], err[-300:]))
-# --apply from this checkout is refused by lib.may_write (a toy HOME is never the installed checkout): exit 1, orca never called.
+# --apply from a checkout that is not the installed one is refused by lib.may_write: exit 1, orca never called. The toy HOME's
+# settings.json names another checkout, so the refusal is the world's and not the machine's: a self-contained copy under a toy HOME
+# that names none may write (prune_worktrees.py's docstring), and a plain clone on a Linux or macOS machine with no forge installed
+# exited 0 here and called orca (DTC-312: "exit code = 0, want 1", seen on macOS CI and in a plain clone in WSL).
 w2 = world()
+other = os.path.join(w2["top"], "other-forge")
+put(os.path.join(other, "bin", "forge"), "")
+sandbox.installed_settings(w2["top"], other)
 code, out, err = run_forge(w2, "prune", "--apply")
 want("forge prune --apply outside the installed checkout: exit code", code, 1)
 want("forge prune --apply refused: orca calls", calls(w2, "orca.log"), [])
