@@ -52,6 +52,8 @@ Progress: the run prints one plain line per step to stdout as it happens, flushe
 the gate and its CI wait as `gate: ...` lines, the review and its findings), and the result line last; no redraws. `Run.note` also keeps the last EVENTS of these lines in
 `state.json["events"]`, and `listing_json` (`fwx wave list --json`) gives them with the planned waves and the workers to the Orca panel and chip. Its sender terminal is the one it runs in when Orca
 set ORCA_TERMINAL_HANDLE (`sender`; left open), else one it makes in the phase worktree it runs from (never in the main checkout, which would put a tab in the owner's own workspace) and closes.
+A run with an orchestrator started outside an Orca terminal (the chat's background command) first moves itself into a new terminal of the phase worktree,
+`fwx run <part>` (execute/relaunch.py), so the owner watches it there from the base check on: that terminal is its own, so it is the sender and stays open.
 Its status mail to the orchestrator has a short subject and a body that adds to it, never the same text twice.
 
 Imports the standard library, fwx.config, fwx.state, fwx.sysutil, core.stages, core.tags, core.verify and execute.base, cleanup, guard, orca, report and spawn.
