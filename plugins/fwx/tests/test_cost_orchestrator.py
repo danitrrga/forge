@@ -100,6 +100,16 @@ bind("sid-main2", PHASE)
 g = cost.orchestrator_cost(sess, PHASE, audit, proj)
 s.eq("two bound sessions: calls and sessions", (g["calls"], g["sessions"]), (6, ["sid-main", "sid-main2"]))
 s.eq("two bound sessions: $ add up", round(g["usd"], 4), round(got["usd"] + 200_000 * 0.20 / 1e6 + 2 * 4.0 / 1e6, 4))
+
+# o-r2-F2.x: one of three bound sessions has no transcript: the orchestrator is NOT RUN, NOT ARMED (looked for 3, found 2), never the readable one's $ alone
+bind("sid-gone", PHASE)
+p = cost.orchestrator_cost(sess, PHASE, audit, proj)
+s.eq("a bound session without a transcript: text", cost.orchestrator_text(p, 0), "NOT RUN, NOT ARMED (looked for 3, found 2)")  # red: '790.6k tok ...'
+os.makedirs(os.path.join(tmp, "partial"))
+open(os.path.join(tmp, "partial", "audit.tsv"), "w", encoding="utf-8", newline="\n").write(open(audit, encoding="utf-8").read())
+pc = cost.phase_cost(os.path.join(tmp, "no-runs"), sess, os.path.join(tmp, "partial"), PHASE, proj)
+s.ok("a bound session without a transcript: orchestrator is unread", "orchestrator" in pc["total"]["unread"] and pc["total"]["usd"] is None, str(pc["total"]))
+os.remove(os.path.join(sess, "sid-gone.json"))
 os.remove(os.path.join(sess, "sid-main2.json"))
 
 # r1-F1: the chat that runs `wave cost` is not the phase's orchestrator: the bound session wins over a different CLAUDE_CODE_SESSION_ID,

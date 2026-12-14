@@ -331,7 +331,7 @@ def _session(sid, start, projects):
 
 
 def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
-    """`{session, sessions, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd, unpriced}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
+    """`{session, sessions, looked, calls, tokens, usd, unpriced, rewrites: {count, tokens, usd, unpriced}, subagents: {type: {tokens, usd}}}` summed over every session of the phase
     that has a transcript (`session` is the first), or None."""
     projects = projects or projects_dir()
     start = _first_row(audit)
@@ -340,7 +340,8 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
     found, tokens, subs = [], {}, {}
     n = 0
     rewrites = {"count": 0, "tokens": 0, "usd": 0.0, "unpriced": []}
-    for sid in _sessions(sessions, phase_rel, env_sid):
+    bound = _sessions(sessions, phase_rel, env_sid)
+    for sid in bound:
         got = _session(sid, start, projects)
         if got is None:
             continue
@@ -355,15 +356,15 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
             _add(subs.setdefault(kind, {}), tk)
     if not found:
         return None
-    return {"session": found[0], "sessions": found, "calls": n, "tokens": tokens, "usd": _usd(tokens),
+    return {"session": found[0], "sessions": found, "looked": len(bound), "calls": n, "tokens": tokens, "usd": _usd(tokens),
             "unpriced": sorted(m for m, t in tokens.items() if price(m, t) is None), "rewrites": rewrites,
             "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
 
 
 def orchestrator_text(o, looked=0):
     """The chat's figure like a role's, then the rewrites; NOT RUN, NOT ARMED with how many sessions were looked for when none was found."""
-    if o is None:
-        return "%s (looked for %d, found 0)" % (NOT_ARMED, looked)
+    if o is None or o["looked"] > len(o["sessions"]):
+        return "%s (looked for %d, found %d)" % (NOT_ARMED, o["looked"] if o else looked, len(o["sessions"]) if o else 0)
     text = figure(o["tokens"])
     r = o["rewrites"]
     priced = ["$%.2f" % r["usd"]] if r["usd"] or not r["unpriced"] else []
@@ -385,10 +386,11 @@ def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None
     start = _first_row(audit)
     end = _closed_at(audit)
     wall = round((end if end is not None else now if now is not None else time.time()) - start, 1) if start is not None else None
-    unread = [] if orch else ["orchestrator"]
+    whole = bool(orch) and orch["looked"] == len(orch["sessions"])
+    unread = [] if whole else ["orchestrator"]
     unread += [k for k, r in workers["roles"].items() if r["found"] < r["looked"]]
     usd = _usds(*(r["usd"] for r in workers["roles"].values() if r["found"] == r["looked"]))
-    if orch:
+    if whole:
         usd = _usds(usd, orch["usd"], *(s["usd"] for s in orch["subagents"].values()))
     read = bool(orch) or any(r["found"] for r in workers["roles"].values())
     return {"wall": wall, "orchestrator": orch, "sessions_looked": len(_sessions(sessions, phase_rel, env_sid)), "workers": workers,
