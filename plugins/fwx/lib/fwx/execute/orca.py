@@ -167,11 +167,15 @@ def _discover(attempt, never):
             time.sleep(poll)
 
 
-def terminal_create(path, title):
+def terminal_create(path, title, command=None):
     """A terminal in the worktree `path`, titled `title`, and its handle: the sender `run-create` needs, as the session variables that would have
     named one are stripped (Orca 1.4.273: `no_active_sender_terminal`). It is created in the background, not focused. A worktree made with git is not known to Orca
-    at once, so a `selector_not_found` is retried as `start` does."""
-    got = _discover(lambda: result("terminal", "create", "--worktree", "path:" + path, "--title", title), "orca never discovered the worktree %s" % path)
+    at once, so a `selector_not_found` is retried as `start` does. `command` is typed into its shell (PowerShell on Windows), which Orca starts in `path`
+    with ORCA_TERMINAL_HANDLE set (execute/relaunch.py)."""
+    args = ("terminal", "create", "--worktree", "path:" + path, "--title", title)
+    if command is not None:
+        args += ("--command", command) + (("--shell", "powershell.exe") if os.name == "nt" else ())
+    got = _discover(lambda: result(*args), "orca never discovered the worktree %s" % path)
     handle = _first(got, ("handle",))
     if not handle:
         raise OrcaError("orca terminal create named no handle: %s" % json.dumps(got)[:200])
