@@ -9,7 +9,7 @@ per model id and the exact $ (1-hour writes at 2x input, 5-minute at 1.25x, a me
 Seen red on the negative controls, each a variant of cost.py (module constants patched for the run, see `variants`):
   every cache write at 1.25x (heal 09's tok.py):  FAIL: fixture $: got {'claude-opus-5-5': 16.2, 'claude-sonnet-5-5': 11.5}, want {'claude-opus-5-5': 19.2, 'claude-sonnet-5-5': 13.0}
   every line counted:                             FAIL: output tokens: got 300000, want 100000
-  an unknown model priced as Sonnet:              FAIL: unknown model: got '$10.50', want 'no price for claude-mystery-9'
+  an unknown model priced as Sonnet:              FAIL: unknown model: got '$6.75', want 'no price for claude-mystery-9'
 """
 import json
 import os
