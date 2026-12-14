@@ -244,21 +244,22 @@ def case_reuse_failed(wr):
     finally:
         wr._cleanup_world(w)
     # control: the fix landed and the next pass concluded: the record says fixed, and a fixed blocker is re-checked at the head
-    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])],
-                 behave={"units": {"r1": {"mode": "ok", "findings": [dict(FINDING, severity="high")]}, "fix-1": {"mode": "ok", "files": {"src/a.py": "fixed "}, "findings": ["r1-F1"]}}})
-    lookers(w)
-    try:
-        r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
-        m = wr.line_of(r)
-        s.ok("reuse, control (high): the run is done", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
-        r = close(w, looked=("src/a.py",))
-        s.eq("reuse, control (high): exit", r.returncode, 0)
-        p = os.path.join(w.part, "research", "close-record.json")
-        rows = json.load(open(p))["findings"] if os.path.exists(p) else []
-        s.ok("reuse, control (high): the finding is fixed, and re-checked at the head when a blocker",
-             len(rows) == 1 and rows[0]["why"].startswith("fixed:") and bool(rows[0].get("rechecked_at")), str(rows))
-    finally:
-        wr._cleanup_world(w)
+    for sev, key in (("high", "rechecked_at"), ("medium", None)):
+        w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])],
+                     behave={"units": {"r1": {"mode": "ok", "findings": [dict(FINDING, severity=sev)]}, "fix-1": {"mode": "ok", "files": {"src/a.py": "fixed "}, "findings": ["r1-F1"]}}})
+        lookers(w)
+        try:
+            r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
+            m = wr.line_of(r)
+            s.ok("reuse, control (%s): the run is done" % sev, bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+            r = close(w, looked=("src/a.py",))
+            s.eq("reuse, control (%s): exit" % sev, r.returncode, 0)
+            p = os.path.join(w.part, "research", "close-record.json")
+            rows = json.load(open(p))["findings"] if os.path.exists(p) else []
+            s.ok("reuse, control (%s): the finding is fixed, and re-checked at the head when a blocker" % sev,
+                 len(rows) == 1 and rows[0]["why"].startswith("fixed:") and (key is None or bool(rows[0].get(key))), str(rows))
+        finally:
+            wr._cleanup_world(w)
 
 
 def case_low(wr):
