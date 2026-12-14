@@ -6,16 +6,19 @@ refs/heads/<b>:refs/heads/<b>`: never forced, never a branch of `protected`, the
 request of that branch or opens a draft one (once), and polls the `pull_request` runs of that workflow on `sha` until all are completed.
 It returns the evidence dict, `{sha, clean, source: "ci", commands, rc}`: green (rc 0, one command `ci:<workflow>:run-<ids>` with rc 0)
 only when at least one run ended and all ended `success`; red (rc 1, one command per failed job, `ci:<workflow>:run-<id>:<job>`, the run's
-URL said) when one ended `failure`. It returns None, after one `say` line, for every other case, and the caller runs the local gate: no
-branch or a protected one, no GitHub origin, no CI file at `sha`, `gh` missing or not answering, a push that was rejected or failed, a
-pull request that conflicts (CI does not run on it: it stops the wait at once), a run that ended any other way (cancelled, skipped), no
-run within `NO_RUN_S`, no result within `timeout`. Fail closed, as the base check does: not being able to ask is never green.
+URL said) when one ended `failure`. It returns None, after one `say` line, only when the project has no CI the gate can use, and the caller runs the local gate: no
+branch or a protected one, no GitHub origin, no CI file at `sha`. With CI it never lets the local gate stand in: a pull request that conflicts
+(CI does not run on it) raises `Conflict`, which `verify` returns as `verify.CONFLICT` and `execute.integrate` answers by merging the default branch
+into the phase branch; `gh` missing or not answering, a push that was rejected or failed, a run that ended any other way (cancelled, skipped), no
+run within `NO_RUN_S`, no result within `timeout` raise `CiStop`, which `verify` returns as exit 2 (the owner decides). Fail closed, as the base
+check does: not being able to ask is never green.
 
 The only `git push` of lib/fwx is here, and it is not forced (tests/test_single_writer.py reads the code to check it): the gate runs
 inside `fwx wave run`, where no session step can come between the final merge and the review, and a push writes the remote, not the branch.
 `FWX_CI_POLL_S` and `FWX_CI_NO_RUN_S` shorten the two waits, for the tests.
 
-`base_green(top, base, say, cfg)` is D22's check of a base that came from the default branch: a green push run of `CI_WORKFLOW` on `base`.
+`base_green(top, base, say, cfg)` is D22's check of a base that came from the default branch: a green push run of `CI_WORKFLOW` on `base`. A
+project with CI (`has_ci`) never falls back to the local checks: it waits for a run in progress and raises `CiStop` for any other answer but green.
 
 Imports the standard library, fwx.sysutil, core.evidence and core.gh.
 """
@@ -63,40 +66,99 @@ def _repo(root):
     return found.groups(), None
 
 
+class CiStop(Exception):
+    """The project has CI (`has_ci`) and CI cannot give the answer: the caller stops and the owner decides; the checks are never run here in its
+    place. `detail` is the text for whoever reads the stop (the failed jobs of a red run)."""
+
+    def __init__(self, why, detail=""):
+        super().__init__(why)
+        self.detail = detail
+
+
+class Conflict(Exception):
+    """The pull request of the branch conflicts with its base, so CI does not run on it: the caller merges the base into the branch."""
+
+    def __init__(self, number):
+        super().__init__("pull request #%d conflicts with its base, and CI does not run on a conflicting pull request" % number)
+        self.number = number
+
+
+def has_ci(root, sha):
+    """True when the project has CI at `sha`: the origin is a GitHub repository and `CI_WORKFLOW` is in the tree of `sha`."""
+    return _repo(root)[0] is not None and _git(root, "cat-file", "-e", "%s:%s" % (sha, CI_WORKFLOW)).returncode == 0
+
+
+def _failed_jobs(top, found, run_id):
+    """The names of the failed jobs of a run, best effort (the run is red either way)."""
+    try:
+        got = gh.api("repos/%s/%s/actions/runs/%s/jobs?per_page=100" % (found[0], found[1], run_id), cwd=top) or {}
+        return [j.get("name") for j in got.get("jobs") or [] if isinstance(j, dict) and j.get("conclusion") == "failure" and j.get("name")]
+    except gh.GhError:
+        return []
+
+
 def base_green(top, base, say, cfg):
-    """True only when GitHub has run `CI_WORKFLOW` on a push of the sha `base` to `project.default_branch` (that one name), at least once, and
+    """True when GitHub has run `CI_WORKFLOW` on a push of the sha `base` to `project.default_branch` (that one name), at least once, and
     every such run is completed with the conclusion success. A pull request run of the same sha does not count: it may skip suites, and the
-    sha of a merged pull request head has only that. Anything else, including not being able to ask, is False with one stderr line saying
-    why: the caller then runs the checks here. No row is written for a CI answer: no check ran here."""
+    sha of a merged pull request head has only that. A run queued or in progress is polled until it completes (`FWX_CI_POLL_S`), for at most
+    `project.check_timeout_s`, and then judged. When the project has no CI (`has_ci` false: no GitHub origin, no workflow at `base`) any other
+    answer is False with one stderr line saying why, and the caller runs the checks here. When it has CI, a red run, no run, a gh that is missing
+    or fails, or a run still going at the limit raises CiStop: the checks are never run here in its place. No row is written for a CI answer."""
     def no(why):
         say("base checks: CI not used (%s); running the checks here" % why)
         return False
 
-    branch = ((cfg or {}).get("project") or {}).get("default_branch")
-    if not isinstance(branch, str) or not branch:
-        return no("project.default_branch is not set")
+    def undecided(why, detail="", hint=""):
+        if not has_ci(top, base):
+            return no(why)
+        raise CiStop("base %s: CI cannot show it green: %s%s" % (base[:8], why, hint), detail)
+
     found, why = _repo(top)
     if not found:
         return no(why)
+    branch = ((cfg or {}).get("project") or {}).get("default_branch")
+    if not isinstance(branch, str) or not branch:
+        return undecided("project.default_branch is not set", hint=": set it so CI can be asked")
+    limit = ((cfg or {}).get("project") or {}).get("check_timeout_s") or 1200
+    poll, started = env_seconds("FWX_CI_POLL_S", POLL_S), time.monotonic()
     api = "repos/%s/%s/actions/runs?head_sha=%s&event=push&branch=%s&per_page=100" % (found[0], found[1], base, quote(branch, safe=""))
-    try:
-        r = subprocess.run([sysutil.program("gh"), "api", api, "--jq", '.workflow_runs[] | [.path, .status, (.conclusion // "")] | @tsv'], cwd=top,
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return no("gh did not answer in %d s" % CI_TIMEOUT_S)
-    except OSError as e:
-        return no("cannot run gh: %s" % e)
-    if r.returncode != 0:
-        return no("gh failed: %s" % ((r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[0][:120]))
-    rows = [line.split("\t") + ["", ""] for line in r.stdout.splitlines()]
-    got = [(x[1], x[2]) for x in rows if x[0].split("@")[0] == CI_WORKFLOW]  # a path may carry its ref, as in `_runs`
-    if not got:
-        return no("no push run of %s for %s on %s" % (CI_WORKFLOW, base[:7], branch))
-    bad = sorted({" ".join(x).strip() for x in got if x != ("completed", "success")})
-    if bad:
-        return no("%s on %s is %s" % (CI_WORKFLOW, branch, ", ".join(bad)))
-    say("base checks: CI passed %s (%s on %s, success)" % (base[:7], CI_WORKFLOW, branch))
-    return True
+    jq = '.workflow_runs[] | [.path, .status, (.conclusion // ""), (.id | tostring), (.html_url // "")] | @tsv'
+    told = False
+    while True:
+        try:
+            r = subprocess.run([sysutil.program("gh"), "api", api, "--jq", jq], cwd=top,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return undecided("gh did not answer in %d s" % CI_TIMEOUT_S)
+        except OSError as e:
+            return undecided("cannot run gh: %s" % e, hint=" (install or log in to gh)")
+        if r.returncode != 0:
+            return undecided("gh failed: %s" % ((r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[0][:120]), hint=" (install or log in to gh)")
+        rows = [line.split("\t") + ["", "", "", "", ""] for line in r.stdout.splitlines()]
+        got = [x for x in rows if x[0].split("@")[0] == CI_WORKFLOW]  # a path may carry its ref, as in `_runs`
+        if not got:
+            return undecided("no push run of %s for %s on %s" % (CI_WORKFLOW, base[:7], branch))
+        if any(x[1] != "completed" for x in got):
+            if not has_ci(top, base):
+                return no("%s on %s is %s" % (CI_WORKFLOW, branch, ", ".join(sorted({x[1] for x in got if x[1] != "completed"}))))
+            if time.monotonic() - started >= limit:
+                return undecided("%s on %s was still running after %d s (project.check_timeout_s)" % (CI_WORKFLOW, branch, limit))
+            if not told:
+                told = True
+                say("base checks: waiting for %s on %s (%s)" % (CI_WORKFLOW, base[:7], ", ".join(x[4] or x[3] for x in got if x[1] != "completed")))
+            time.sleep(poll)
+            continue
+        bad = [x for x in got if x[2] != "success"]
+        if bad:
+            if not has_ci(top, base):
+                return no("%s on %s is %s" % (CI_WORKFLOW, branch, ", ".join(sorted({" ".join(x[1:3]).strip() for x in bad}))))
+            lines = []
+            for x in bad:
+                jobs = _failed_jobs(top, found, x[3])
+                lines.append("run %s %s: %s, failed jobs: %s" % (x[3], x[2] or "with no conclusion", x[4] or "no URL", ", ".join(jobs) or "none named"))
+            raise CiStop("base %s is red in CI: %s" % (base[:8], "; ".join(lines)), "\n".join(lines))
+        say("base checks: CI passed %s (%s on %s, success)" % (base[:7], CI_WORKFLOW, branch))
+        return True
 
 
 def _pull(root, owner, repo, branch, cfg, say, info):
@@ -161,10 +223,17 @@ def _verdict(root, owner, repo, sha, runs, say):
 
 
 def run(root, sha, cfg, say, timeout, protected):
-    """The evidence of the CI run of `sha`, or None when the local gate must run (module docstring). `say` receives the progress lines."""
+    """The evidence of the CI run of `sha`, or None when the project has no CI the gate can use (the local gate runs: no branch, a protected
+    one, no GitHub origin, no CI file at `sha`). With CI, every other case raises: Conflict for a pull request that conflicts with its base,
+    CiStop for the rest (`gh` missing or not answering, a rejected push, a run that ended any way but success or failure, no run within
+    `NO_RUN_S`, no result within `timeout`): the checks are never run here in place of CI. `say` receives the progress lines."""
     def no(why):
         say("CI gate not used (%s); running the checks here" % why)
         return None
+
+    def stop(why):
+        say("CI gate stopped (%s); the checks are not run here, the project has CI" % why)
+        raise CiStop(why)
 
     branch = _git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
     if not branch:
@@ -180,10 +249,10 @@ def run(root, sha, cfg, say, timeout, protected):
     try:
         info = gh.api("repos/%s/%s" % (owner, repo), cwd=root)  # gh answers before anything is pushed
     except gh.GhError as e:
-        return no(_first_line(str(e)))
+        return stop("%s (install or log in to gh)" % _first_line(str(e)))
     pushed = _git(root, "push", "origin", "refs/heads/%s:refs/heads/%s" % (branch, branch), timeout=PUSH_TIMEOUT_S)
     if pushed.returncode:
-        return no("the push of %s failed: %s" % (branch, _first_line(pushed.stderr or pushed.stdout)))
+        return stop("the push of %s failed: %s" % (branch, _first_line(pushed.stderr or pushed.stdout)))
     say("pushed %s at %s" % (branch, sha[:7]))
     poll, patience, started = env_seconds("FWX_CI_POLL_S", POLL_S), env_seconds("FWX_CI_NO_RUN_S", NO_RUN_S), time.monotonic()
     try:
@@ -192,7 +261,7 @@ def run(root, sha, cfg, say, timeout, protected):
         told = False
         while True:
             if (gh.api("repos/%s/%s/pulls/%d" % (owner, repo, number), cwd=root) or {}).get("mergeable") is False:
-                return no("pull request #%d conflicts with its base, and CI does not run on a conflicting pull request" % number)
+                raise Conflict(number)
             runs = _runs(root, owner, repo, sha)
             if runs and not told:  # the run exists: its address, for whoever watches the wait
                 told = True
@@ -200,11 +269,11 @@ def run(root, sha, cfg, say, timeout, protected):
             waited = time.monotonic() - started
             if runs and all(r.get("status") == "completed" for r in runs):
                 ev, why = _verdict(root, owner, repo, sha, runs, say)
-                return ev if ev else no(why)
+                return ev if ev else stop(why)
             if not runs and waited >= patience:
-                return no("no run of %s for %s in %d s" % (CI_WORKFLOW, sha[:7], patience))
+                return stop("no run of %s for %s in %d s" % (CI_WORKFLOW, sha[:7], patience))
             if waited >= timeout:
-                return no("no result from CI in %d s (project.check_timeout_s)" % timeout)
+                return stop("no result from CI in %d s (project.check_timeout_s)" % timeout)
             time.sleep(poll)
     except gh.GhError as e:
-        return no(_first_line(str(e)))
+        return stop(_first_line(str(e)))

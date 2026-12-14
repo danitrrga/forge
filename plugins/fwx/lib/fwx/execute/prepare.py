@@ -28,8 +28,9 @@ already hold a green `evidence` row for the base sha whose commands are exactly 
 of <sha7>`), or GitHub CI already passed the base: the workflow `.github/workflows/ci.yml` ran on a push of that exact sha to `project.default_branch`
 and every such run is completed with the conclusion success (`gh api .../actions/runs`, asked for at most `ci_gate.CI_TIMEOUT_S`; `base checks: CI passed
 <sha7> (.github/workflows/ci.yml on <branch>, success)`); no row is written for it, so the next `wave new` asks again. Any other answer,
-or none (no gh, not signed in, no GitHub origin, no `default_branch`, network down, timeout, only a pull request run, no run, in progress, red or
-skipped), is not green: one stderr line says why and the recipe runs here as before. A base that ran green leaves such a row in the part's audit, so the next `wave new` on that base (a relaunch, a part that
+or none, is not green. A project without CI (no GitHub origin, or no `.github/workflows/ci.yml` at the base sha) then runs the recipe here, one stderr line
+saying why. A project with CI never does (DTC-324): a run queued or in progress is waited for (`FWX_CI_POLL_S`, at most `project.check_timeout_s`) and judged, and a red
+run (its URL and failed jobs named), no run, no `default_branch`, no gh or no login, or a run still going at the limit is RedBase. A base that ran green leaves such a row in the part's audit, so the next `wave new` on that base (a relaunch, a part that
 starts where the last stopped) runs nothing: the checks of a large project take longer than the rest of the command together. A red
 check is RedBase: needs-owner, no round spent, no row. A check killed by its time limit (`project.check_timeout_s`, default `verify.CHECK_TIMEOUT_S`) proved nothing, red
 or green: it is NotRun, a machine condition with its own exit and no row, unless another check of the recipe is red, which is RedBase.
@@ -485,7 +486,11 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
     quick = evidence.project_commands(cfg["project"]["checks_quick"])
     made = _briefs(data, ctx, fixing, size, quick, revert is None and not gating)
     _setup(top, cfg, say)
-    red = None if gating else _base_is_green(top, base, recipe, {part, phase}, say, cfg["project"]["check_timeout_s"], part, cfg)
+    try:
+        red = None if gating else _base_is_green(top, base, recipe, {part, phase}, say, cfg["project"]["check_timeout_s"], part, cfg)
+    except ci_gate.CiStop as e:  # the project has CI and it does not show the base green: needs-owner, never the recipe here in its place
+        spent, limit = rounds.count(state.read_rows(paths["audit"])), rounds.cap(top)
+        raise RedBase({"status": "needs-owner", "reason": str(e), "phase_dir": phase, "rounds": "%d/%d" % (spent, limit)}, e.detail)
     if red:
         used, cap = rounds.count(state.read_rows(paths["audit"])), rounds.cap(top)
         reason = "base %s is red: %s" % (base[:8], ", ".join("%s=%s" % (r["cmd"], "none" if r["rc"] is None else r["rc"]) for r in red))

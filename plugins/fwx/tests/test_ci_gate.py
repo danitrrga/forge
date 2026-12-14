@@ -89,7 +89,11 @@ if route == P + "/pulls" and method == "POST":
     state["created"].append(body)
     done(pr)
 if route == P + "/pulls/7":
-    done({"number": 7, "mergeable": SC.get("mergeable", True), "head": {"ref": "phase"}})
+    mergeable = SC.get("mergeable", True)
+    state["reads"] = state.get("reads", 0) + 1
+    if SC.get("merge_fixes") and state["reads"] > 1:  # the first read finds the conflict; the merge that answers it makes the pull request mergeable
+        mergeable = True
+    done({"number": 7, "mergeable": mergeable, "head": {"ref": "phase"}})
 if route == P:
     done({"default_branch": SC.get("default_branch", "master")})
 if route == P + "/actions/runs":
@@ -244,21 +248,26 @@ def case_quick_red(R, S):
     stop_scenes()
 
 
-FALLBACKS = [
+FALLBACKS = [  # the project has no CI the gate can use: the local gate runs
     # label, World kwargs, what the one line says
-    ("gh is not installed", dict(gh=False), "gh is not installed"),
-    ("gh does not answer", dict(down=True), "connection refused"),
     ("the origin is not GitHub", dict(origin="https://git.example.org/o/r.git"), "not a GitHub repository"),
     ("there is no origin", dict(origin=None), "no origin remote"),
     ("the CI workflow is not at the head", dict(ci_file=False), "is not at"),
+]
+STOPS = [  # the project has CI and it cannot answer (DTC-324): verify exit 2, `owner`, the checks never run here
+    ("gh is not installed", dict(gh=False), "gh is not installed"),
+    ("gh does not answer", dict(down=True), "connection refused"),
     ("a cancelled run", dict(polls=[[run_of(103, "completed", "cancelled")]]), "cancelled"),
     ("no run within the window", dict(polls=[[]]), "no run of"),
     ("no result within check_timeout_s", dict(polls=[[run_of(104, "in_progress")]], check_timeout_s=1), "no result"),
-    ("a conflicting draft pull request", dict(mergeable=False), "conflict"),
 ]
 
 
 def case_fallback(R, S):
+    """Seen failing on the code before DTC-324 (every STOPS case ran the recipe here):
+      FAIL: gh is not installed: CI exists, so exit 1 and no local check: got (0, 1), want (1, 0)
+      FAIL: gh is not installed: the line says the checks are not run here: ... has no 'CI gate stopped'
+    The FALLBACKS (no CI the gate can use) are the negative control: the local gate still runs."""
     for label, kw, said in FALLBACKS:
         w = World(**kw)
         r = w.final(R)
@@ -266,16 +275,20 @@ def case_fallback(R, S):
         S.eq("%s: one line says why" % label, r.stderr.count("CI gate not used"), 1)
         S.ok("%s: the line says %r" % (label, said), said in r.stderr, r.stderr)
         S.eq("%s: the row is the local gate's" % label, [x["source"] for x in w.rows()], ["profile"])
+        stop_scenes()
+    for label, kw, said in STOPS:
+        w = World(**kw)
+        r = w.final(R)
+        v = J(r) or {}
+        S.eq("%s: CI exists, so exit 1 and no local check" % label, (r.returncode, w.ran()), (1, 0))
+        S.eq("%s: the gate could not run (exit 2) and the next step is the owner" % label, ((v.get("verify") or {}).get("rc"), v.get("next")), (2, "owner"))
+        S.ok("%s: the line says the checks are not run here, and why (%r)" % (label, said), "CI gate stopped" in r.stderr and said in r.stderr, r.stderr)
+        S.ok("%s: the owner's reason carries the line" % label, said in (v.get("why") or ""), repr(v.get("why")))
+        S.eq("%s: no row was written" % label, w.rows(), [])
         if "gh" in label:
-            # gh is asked before the push: a gate that cannot ask GitHub pushes nothing. Red before the check (push first):
-            #   FAIL: gh is not installed: nothing is pushed: got '<sha>', want ''
+            # gh is asked before the push: a gate that cannot ask GitHub pushes nothing.
             S.eq("%s: nothing is pushed" % label, w.pushed(), "")
         stop_scenes()
-    w = World(mergeable=False)
-    w.final(R)
-    S.ok("a conflicting draft stops the wait at once: no run was asked for", not any("actions/runs" in c for c in w.calls()), "\n".join(w.calls()))
-    S.eq("a conflicting draft: the draft was opened once", len(w.gh_state()["created"]), 1)
-    stop_scenes()
     for label, project in (("the default branch", {"default_branch": "phase"}), ("a production branch", {"production": {"branches": ["phase"], "commands": []}})):
         w = World(project=project)
         r = w.final(R)
@@ -287,8 +300,61 @@ def case_fallback(R, S):
     helpers.git(w.sc.repo, "push", w.bare, "%s:refs/heads/phase" % other)
     r = w.final(R)
     S.eq("a rejected push is never forced: the remote branch is as it was", w.pushed(), other)
-    S.eq("a rejected push runs the local gate with one line", (r.returncode, w.ran(), r.stderr.count("CI gate not used"), "push" in r.stderr), (0, 1, 1, True))
+    S.eq("a rejected push stops: no local gate, one line", (r.returncode, w.ran(), r.stderr.count("CI gate stopped"), "push" in r.stderr), (1, 0, 1, True))
     S.eq("a rejected push opened no pull request", w.gh_state()["created"], [])
+    stop_scenes()
+
+
+def case_conflict(R, S):
+    """DTC-324: a pull request that conflicts with its base gets no CI, and the answer is a merge of the default branch, not the checks here.
+    The default branch moves (`master` of the toy gets a commit); the fake gh answers `mergeable: false` until the merge is pushed.
+    Clean case: the phase branch gets a `--no-ff` merge commit with the run's `Fwx-Run:` trailer, the gate runs again (CI, green) and no local check runs.
+    Real conflict: the merge is aborted (the tree is clean, no merge in progress), `next` is `resolve` with a brief whose branch is `origin/master`
+    and the files, and no local check runs. No default branch known here to merge (no origin/ ref), or it is already in the phase branch: exit 2, `owner`.
+    Seen failing on the code before (the gate returned None at the conflict and the recipe ran here):
+      FAIL: a conflicting pull request, clean merge: a merge commit with the run's trailer, CI green, no local check: got (0, 1, 1), want (0, 0, 2)
+      FAIL: a conflicting pull request, real conflict: next is resolve: got 'owner', want 'resolve'"""
+    def moved(w, rel, text, remote=True):
+        """`master` gets a commit; `origin/master` is made to point at it (the fetch of a toy that has no GitHub to reach fails, and is said)."""
+        helpers.write(w.sc.repo, rel, text)
+        helpers.git(w.sc.repo, "add", "-A")
+        helpers.git(w.sc.repo, "commit", "-q", "-m", "master moved on")
+        if remote:
+            helpers.git(w.sc.repo, "update-ref", "refs/remotes/origin/master", "master")
+
+    w = World(mergeable=False, polls=GREEN, sha="*")
+    helpers.write(w.tools, "scenario.json", json.dumps(dict(w.scenario, merge_fixes=True)))
+    before = w.sc.head()
+    moved(w, "src/other.py", "other\n")
+    r = w.final(R)
+    v = J(r) or {}
+    head = w.sc.head()
+    parents = helpers.git(w.sc.cwd, "rev-list", "--parents", "-n", "1", "HEAD").split()
+    S.eq("a conflicting pull request, clean merge: a merge commit with the run's trailer, CI green, no local check",
+         (r.returncode, w.ran(), len(parents) - 1), (0, 0, 2))
+    S.ok("the merge commit carries Fwx-Run and has the old head as its first parent", "Fwx-Run: %s" % w.sc.run in helpers.git(w.sc.cwd, "log", "-1", "--format=%B")
+         and parents[1] == before, "%r" % parents)
+    S.eq("the merge is on the phase branch and pushed", (w.pushed(), v.get("head")), (head, head))
+    S.eq("the row is CI's", [x["source"] for x in w.rows()], ["ci"])
+    stop_scenes()
+    w = World(mergeable=False, polls=GREEN, sha="*")
+    helpers.write(w.sc.cwd, "src/a.py", "mine\n")
+    helpers.git(w.sc.cwd, "add", "-A")
+    helpers.git(w.sc.cwd, "commit", "-q", "-m", "phase edits a.py\n\nFwx-Run: %s" % w.sc.run)
+    mine = w.sc.head()
+    moved(w, "src/a.py", "theirs\n")
+    r = w.final(R)
+    v = J(r) or {}
+    S.eq("a conflicting pull request, real conflict: next is resolve, no local check", (r.returncode, v.get("next"), w.ran()), (1, "resolve", 0))
+    S.eq("the conflict names origin/master and the file", v.get("conflict"), {"branch": "origin/master", "files": ["src/a.py"]})
+    S.eq("the merge was aborted: the head is as it was and the tree is clean", (w.sc.head(), helpers.git(w.sc.cwd, "status", "--porcelain").strip()), (mine, ""))
+    S.ok("a resolver's brief was written for it", bool(v.get("brief")) and "origin/master" in open(v["brief"], encoding="utf-8").read(), repr(v.get("brief")))
+    stop_scenes()
+    w = World(mergeable=False)
+    r = w.final(R)
+    v = J(r) or {}
+    S.eq("no origin/master here to merge: exit 1, owner, no local check", (r.returncode, v.get("next"), w.ran()), (1, "owner", 0))
+    S.ok("the line says the default branch is not known here", "not known" in (v.get("why") or ""), repr(v.get("why")))
     stop_scenes()
 
 
@@ -349,7 +415,7 @@ def case_base_reuse(R, S):
     S.eq("a green row of other checks that is not CI's still stands in for nothing", (r.returncode, ran(runs)), (0, n + 1))
 
 
-CASES = [case_green, case_red, case_runs, case_quick_red, case_fallback, case_by_hand, case_final_after_merge, case_base_reuse]
+CASES = [case_green, case_red, case_runs, case_quick_red, case_fallback, case_conflict, case_by_hand, case_final_after_merge, case_base_reuse]
 
 
 if __name__ == "__main__":
