@@ -132,7 +132,9 @@ def _states(runs_dir, part_dir):
 
 
 def _wall(runs_dir, name, st):
-    ends = [os.path.getmtime(p) for p in glob.glob(os.path.join(runs_dir, name, "*.json")) if re.match(r"\d+-", os.path.basename(p))]
+    """From the run's start to its newest numbered step but the cleanup, which the phase's close writes long after the run ended."""
+    ends = [os.path.getmtime(p) for p in glob.glob(os.path.join(runs_dir, name, "*.json"))
+            if re.match(r"\d+-", os.path.basename(p)) and not re.match(r"\d+-cleanup\.json", os.path.basename(p))]
     return round(max(ends) - st["started"], 1) if ends and isinstance(st.get("started"), (int, float)) else None
 
 
