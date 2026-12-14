@@ -207,19 +207,12 @@ def _evidence(sha, commands, rc):
 
 
 def _verdict(root, owner, repo, sha, runs, say):
-    """(evidence, None) for finished runs that decide the gate, (None, why) when they do not (the local gate then runs)."""
+    """(evidence, None) for finished runs that decide the gate, (None, why) when they do not (`run` then stops: the project has CI, so the checks are not run here)."""
     failed = [r for r in runs if r.get("conclusion") == "failure"]
     if failed:
         commands, urls = [], []
         for r in failed:
-            jobs = []
-            try:
-                if not isinstance(r.get("id"), int):
-                    raise gh.GhError("the run has no numeric id")
-                got = gh.api("repos/%s/%s/actions/runs/%s/jobs?per_page=100" % (owner, repo, r.get("id")), cwd=root) or {}
-                jobs = [j.get("name") for j in got.get("jobs") or [] if isinstance(j, dict) and j.get("conclusion") == "failure" and j.get("name")]
-            except gh.GhError:
-                pass  # the names are for the fixer; the run itself is red either way
+            jobs = _failed_jobs(root, (owner, repo), r.get("id")) if isinstance(r.get("id"), int) else []  # the names are for the fixer; the run is red either way
             url = r.get("html_url") if isinstance(r.get("html_url"), str) and r.get("html_url") else ""
             if url and url not in urls:
                 urls.append(url)
