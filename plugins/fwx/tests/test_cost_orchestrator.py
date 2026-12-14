@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+r"""lib/fwx/execute/cost.py (17 T3): the orchestrator of a phase, found from the session files and read from the phase's first audit row.
+
+A toy projects folder holds the transcript of a session bound to the phase (in a project folder of its own, not the worktree's), one of a session bound to
+another phase, and the subagents of the first with their meta files. It must count only the main-chat calls from the first audit row (a streamed message
+once), sum the subagents by type and model, count the cache rewrites after a gap as one line (count, tokens written, $) and leave a call after a gap whose
+cache was still warm out of it, find the session by CLAUDE_CODE_SESSION_ID when no file binds it, and say `NOT RUN, NOT ARMED` with no session.
+
+Seen red on variants of the code (the module has no `orchestrator_cost` before it):
+  counting the whole transcript from its first call:                 FAIL: orchestrator calls: got 7, want 4
+  a call after a gap counted a rewrite whatever it wrote:            FAIL: cache rewrites: got 2, want 1
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import helpers  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+from fwx.execute import cost  # noqa: E402
+
+s = helpers.Suite()
+M = 1_000_000
+tmp = helpers.mkdtemp("fwx-cost-orch-")
+proj = os.path.join(tmp, "projects")
+sess = os.path.join(tmp, "fwx", "sessions")
+os.makedirs(sess)
+PHASE = ".fwx/milestones/v2/phases/20-toy"
+audit = os.path.join(tmp, "audit.tsv")
+with open(audit, "w", encoding="utf-8") as f:
+    f.write("date\tkind\tsha\tdetail\trc\n2026-12-14T10:00:00Z\tstage\tabc\texecuting\t\n2026-12-14T11:00:00Z\tstage\tabc\treview\t\n")
+
+
+def bind(sid, phase):
+    with open(os.path.join(sess, sid + ".json"), "w", encoding="utf-8") as f:
+        json.dump({"subproject": None, "phase_dir": phase}, f)
+
+
+def msg(mid, ts, model="claude-opus-5-5", inp=0, out=0, read=0, write=0, side=False):
+    return json.dumps({"isSidechain": side, "timestamp": ts, "type": "assistant", "message": {"id": mid, "model": model, "usage": {
+        "input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": read, "cache_creation_input_tokens": write,
+        "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": write}}}})
+
+
+def put(folder, name, lines):
+    d = os.path.join(proj, folder)
+    os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+    with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+# the orchestrator: 3 calls before the phase's first audit row (out), then 4 counted
+main = [
+    msg("a1", "2026-12-14T08:00:00Z", inp=1, write=100_000),
+    msg("a2", "2026-12-14T08:01:00Z", inp=1, read=100_000),
+    msg("a3", "2026-12-14T08:02:00Z", inp=1, read=100_000),
+    msg("b1", "2026-12-14T10:01:00Z", inp=1, out=100, read=200_000),                  # first counted
+    msg("b1", "2026-12-14T10:01:01Z", inp=1, out=300, read=200_000),                  # the same message streamed: once, its last line
+    msg("b2", "2026-12-14T10:02:00Z", inp=1, out=100, read=200_000),
+    msg("b3", "2026-12-14T10:30:00Z", inp=1, out=100, write=200_000),                 # after a gap, the cache written again: a rewrite
+    msg("b4", "2026-12-14T10:50:00Z", inp=1, out=100, read=180_000, write=10_000),    # after a gap, the cache still warm: no rewrite
+    msg("x1", "2026-12-14T10:51:00Z", inp=999, side=True),                            # a sidechain line is no main-chat call
+]
+put("C--toy-main", "sid-main.jsonl", main)
+put("C--toy-main", "sid-other.jsonl", [msg("o1", "2026-12-14T10:05:00Z", inp=1 * M)])
+sub = os.path.join("C--toy-main", "sid-main", "subagents")
+for n, kind, model, inp in (("agent-1", "fwx:reviewer", "claude-opus-5-5", 1 * M), ("agent-2", "fwx:reviewer", "claude-opus-5-5", 1 * M),
+                            ("agent-3", "Explore", "claude-sonnet-5-5", 1 * M)):
+    put(sub, n + ".jsonl", [msg("s-" + n, "2026-12-14T10:10:00Z", model=model, inp=inp)])
+    with open(os.path.join(proj, sub, n + ".meta.json"), "w", encoding="utf-8") as f:
+        json.dump({"agentType": kind, "description": "SECRET TEXT", "model": model}, f)
+put(sub, "agent-0.jsonl", [msg("s-old", "2026-12-14T07:00:00Z", model="claude-opus-5-5", inp=9 * M)])  # before the phase
+with open(os.path.join(proj, sub, "agent-0.meta.json"), "w", encoding="utf-8") as f:
+    json.dump({"agentType": "fwx:reviewer"}, f)
+bind("sid-main", PHASE)
+bind("sid-other", ".fwx/milestones/v2/phases/21-other")
+with open(os.path.join(sess, "sid-main.budget.json"), "w") as f:  # a leftover of an old hook is no session
+    f.write("{not json")
+
+got = cost.orchestrator_cost(sess, PHASE, audit, proj)
+s.eq("orchestrator session", got["session"], "sid-main")
+s.eq("orchestrator calls", got["calls"], 4)
+t = got["tokens"]["claude-opus-5-5"]
+s.eq("orchestrator tokens", (t["input"], t["output"], t["cache_read"], t["write_1h"]), (4, 600, 580_000, 210_000))
+s.eq("cache rewrites", got["rewrites"]["count"], 1)
+s.eq("rewrite tokens", got["rewrites"]["tokens"], 200_000)
+s.eq("rewrite $", round(got["rewrites"]["usd"], 4), round(200_000 * 4.0 * 2.0 / 1e6, 4))
+s.eq("subagents", {k: {m: x["input"] for m, x in v["tokens"].items()} for k, v in got["subagents"].items()},
+     {"fwx:reviewer": {"claude-opus-5-5": 2 * M}, "Explore": {"claude-sonnet-5-5": 1 * M}})
+s.eq("subagent $", {k: round(v["usd"], 2) for k, v in got["subagents"].items()}, {"fwx:reviewer": 8.0, "Explore": 2.0})
+s.ok("no transcript text kept", "SECRET" not in json.dumps(got))
+s.ok("line", cost.orchestrator_text(got).startswith("$"), cost.orchestrator_text(got))
+
+# no file binds the session: CLAUDE_CODE_SESSION_ID finds it, in any project folder
+os.remove(os.path.join(sess, "sid-main.json"))
+s.eq("no session bound", cost.orchestrator_cost(sess, PHASE, audit, proj), None)
+s.eq("session from the environment", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-main")["calls"], 4)
+s.eq("environment session without a transcript", cost.orchestrator_cost(sess, PHASE, audit, proj, env_sid="sid-gone"), None)
+s.eq("text with no session", cost.orchestrator_text(None), "NOT RUN, NOT ARMED")
+s.eq("no audit row", cost.orchestrator_cost(sess, PHASE, os.path.join(tmp, "none.tsv"), proj, env_sid="sid-main"), None)
+
+s.done()
