@@ -154,7 +154,7 @@ def case_protected_worktree():
 
 
 if __name__ == "__main__":
-    import test_wave_run as wr
+    import wave_run_world as wr
     case_close(wr)
     case_needs_owner(wr)
     case_no_run(wr)
