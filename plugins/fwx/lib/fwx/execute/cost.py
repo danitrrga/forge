@@ -122,7 +122,7 @@ def _one_line(text):
 def _states(runs_dir, part_dir):
     """The states of the runs whose part is `part_dir` or inside it, oldest first."""
     part = os.path.normcase(os.path.normpath(part_dir))
-    found, elsewhere = [], set()
+    found = []
     for name in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
         try:
             with open(os.path.join(runs_dir, name, "state.json"), encoding="utf-8") as f:
