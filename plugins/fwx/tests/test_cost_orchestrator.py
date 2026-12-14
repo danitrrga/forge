@@ -150,7 +150,7 @@ s.eq("reopened phase: wall runs to now", wall(reopened, NOW), NOW - cost._when(D
 tk = lambda n: dict.fromkeys(cost.FIELDS, 0) | {"input": n}  # noqa: E731
 subs = {"Explore": {"tokens": {"claude-sonnet-5-5": tk(M), "claude-mystery-9": tk(500_000)}, "usd": 2.0},
         "fwx:planner": {"tokens": {"claude-mystery-9": tk(500_000)}, "usd": None}}
-c = {"wall": 3600.0, "orchestrator": dict(got, subagents=subs), "readable": True, "total": {"usd": 4.0, "unread": []},
+c = {"wall": 3600.0, "orchestrator": dict(got, subagents=subs), "sessions_looked": 1, "readable": True, "total": {"usd": 4.0, "unread": []},
      "workers": {"roles": {}, "gemini": {"seats": 0, "failed": []}, "fallbacks": [], "passes": {},
                  "runs": [{"run": "20.1-first-aaa-1", "wall": 4200.0}, {"run": "20.2-second-bbb-1", "wall": None}]}}
 lines = cost.block(c)

@@ -363,10 +363,10 @@ def orchestrator_cost(sessions, phase_rel, audit, projects=None, env_sid=None):
             "subagents": {k: {"tokens": v, "usd": _usd(v)} for k, v in sorted(subs.items())}}
 
 
-def orchestrator_text(o):
-    """The chat's figure like a role's, then the rewrites; NOT RUN, NOT ARMED with no session."""
+def orchestrator_text(o, looked=0):
+    """The chat's figure like a role's, then the rewrites; NOT RUN, NOT ARMED with how many sessions were looked for when none was found."""
     if o is None:
-        return NOT_ARMED
+        return "%s (looked for %d, found 0)" % (NOT_ARMED, looked)
     text = figure(o["tokens"])
     r = o["rewrites"]
     return "%s, %d calls; cache rewrites after a gap: %d, %s tokens written, $%.2f" % (text, o["calls"], r["count"], "{:,}".format(r["tokens"]), r["usd"])
@@ -378,7 +378,7 @@ def _usds(*figures):
 
 
 def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None, now=None):
-    """`{wall, orchestrator, workers, total, readable}` of a phase folder: workers_cost and orchestrator_cost together. `total` is `{usd, unread}`: the $ of
+    """`{wall, orchestrator, sessions_looked, workers, total, readable}` of a phase folder: workers_cost and orchestrator_cost together. `total` is `{usd, unread}`: the $ of
     what could be priced and what could not be read (`orchestrator`, a role); `readable` is whether any Claude token was read at all."""
     audit = str(state.phase_paths(phase)["audit"])
     workers = workers_cost(runs_dir, phase, projects)
@@ -392,7 +392,8 @@ def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None
     if orch:
         usd = _usds(usd, orch["usd"], *(s["usd"] for s in orch["subagents"].values()))
     read = bool(orch) or any(r["found"] for r in workers["roles"].values())
-    return {"wall": wall, "orchestrator": orch, "workers": workers, "total": {"usd": usd, "unread": unread}, "readable": read}
+    return {"wall": wall, "orchestrator": orch, "sessions_looked": len(_sessions(sessions, phase_rel, env_sid)), "workers": workers,
+            "total": {"usd": usd, "unread": unread}, "readable": read}
 
 
 def _hm(sec):
@@ -407,12 +408,15 @@ def _span(sec):
 
 
 def block(c):
-    """The printed lines of a phase cost, at most 8: total, orchestrator, its subagents, the wall of each run, the workers by role, the Gemini seats, the council fallbacks."""
+    """The printed lines of a phase cost, at most 8 (with nothing readable, the one NOT RUN, NOT ARMED line): total, orchestrator, its subagents, the wall of each run, the workers by role, the Gemini seats, the council fallbacks."""
     w, orch, tot = c["workers"], c["orchestrator"], c["total"]
+    if not c["readable"]:
+        return ["cost: %s (%s)" % (NOT_ARMED, "; ".join(["orchestrator: looked for %d, found 0" % c["sessions_looked"]] +
+                                                       ["%s: looked for %d, found %d" % (k, r["looked"], r["found"]) for k, r in w["roles"].items()]))]
     total = "$%.2f" % tot["usd"] if tot["usd"] is not None else "no price"
     tail = "; not read: %s" % ", ".join(tot["unread"]) if tot["unread"] else ""
     lines = ["cost: total %s (Claude API list price, tokens as the transcripts say), %s%s" % (total, _span(c["wall"]), tail),
-             "cost: orchestrator %s" % orchestrator_text(orch)]
+             "cost: orchestrator %s" % orchestrator_text(orch, c["sessions_looked"])]
     if orch and orch["subagents"]:
         lines.append("cost: orchestrator's subagents " + ", ".join("%s %s" % (k, figure(v["tokens"])) for k, v in orch["subagents"].items()))
     if w["runs"]:
