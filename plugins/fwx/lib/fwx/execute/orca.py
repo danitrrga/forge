@@ -39,6 +39,8 @@ SESSION_VARS = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA
 SETTLED = ("succeeded", "failed", "stopped")
 SETTINGS = ".claude/settings.local.json"  # with / on every OS: a path below the worktree, and the line git's info/exclude matches
 MARKER = "fwx-worker.json"
+REVIEW_ROLES = ("reviewer", "security-reviewer", "review-verifier", "pre-mortem", "post-mortem")  # the council seat is a reviewer
+REVIEW_PLUGINS = ("fwx@fwx", "ponytail@ponytail")
 REPLY_LINE = re.compile(
     r"(?:(?:done|wrong-base|question|failed) (?:\S+[/\\])?\.fwx-agent[/\\]\S+[/\\]report\.json commits=\d+"
     r"|reviewed (?:\S+[/\\])?\.fwx-agent[/\\]\S+[/\\]report\.json looked_at=\d+ findings=\d+ criteria_no=\d+ criteria_unproven=\d+"
@@ -334,8 +336,34 @@ def make_worktree(main, path, sha, branch=None):
         raise WaveError("git worktree add %s failed: %s" % (path, r.stderr.strip()))
 
 
+def _keys(path, field):
+    """The keys of the object `field` of the settings file at `path`; none when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            got = json.load(f).get(field)
+    except (OSError, ValueError, AttributeError):
+        return []
+    return list(got) if isinstance(got, dict) else []
+
+
+def _lean(settings, worktree):
+    """A review role's settings: every plugin off but REVIEW_PLUGINS (the user's and the project's too, which the local file overrides), no project MCP server,
+    and every global skill off (the user skills folder and the keys already in `skillOverrides`; a plugin's skills follow their plugin)."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    obj = lambda k: settings.get(k) if isinstance(settings.get(k), dict) else {}  # noqa: E731
+    plugins = dict(obj("enabledPlugins"))
+    for name in _keys(os.path.join(home, "settings.json"), "enabledPlugins") + _keys(os.path.join(worktree, ".claude", "settings.json"), "enabledPlugins"):
+        plugins.setdefault(name, True)
+    settings["enabledPlugins"] = {k: (v if k in REVIEW_PLUGINS else False) for k, v in plugins.items()}
+    settings["enableAllProjectMcpServers"], settings["enabledMcpjsonServers"] = False, []
+    skills = os.path.join(home, "skills")
+    names = list(obj("skillOverrides")) + sorted(n for n in (os.listdir(skills) if os.path.isdir(skills) else []) if os.path.isdir(os.path.join(skills, n)))
+    settings["skillOverrides"] = {n: "off" for n in names}
+
+
 def prepare_worker(main, worktree, role, run, unit):
-    """The settings copy, the marker and the exclude line a worker's worktree holds before its session starts."""
+    """The settings copy, the marker and the exclude line a worker's worktree holds before its session starts. A review role (REVIEW_ROLES) gets a lean
+    copy (`_lean`); an executor keeps what a task can need."""
     src = os.path.join(main, *SETTINGS.split("/"))
     try:
         with open(src, encoding="utf-8") as f:
@@ -348,6 +376,8 @@ def prepare_worker(main, worktree, role, run, unit):
         raise WaveError("%s: `env` is not an object, so the 5-minute cache switch cannot be merged into it" % src)
     env = settings.setdefault("env", {})
     env["FORCE_PROMPT_CACHING_5M"] = "1"
+    if role in REVIEW_ROLES:
+        _lean(settings, worktree)
     dest = os.path.join(worktree, *SETTINGS.split("/"))
     where = os.path.realpath(dest)
     if where != os.path.join(os.path.realpath(worktree), *SETTINGS.split("/")):

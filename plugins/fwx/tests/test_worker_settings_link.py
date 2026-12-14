@@ -164,4 +164,41 @@ lines = open(exclude, encoding="utf-8").read().splitlines() if os.path.isfile(ex
 s.ok("normal worktree: info/exclude names .claude/settings.local.json with forward slashes", ".claude/settings.local.json" in lines, repr(lines[-3:]))
 s.eq("normal worktree: git status in the worktree is clean", helpers.git(wt, "status", "--porcelain"), "")
 
+
+def case_review_roles():
+    """A review role's copy starts lean (heal 09, item 9: 18-19k of a worker's 45k start-up tokens are listings a seat never uses): every plugin off but
+    fwx and ponytail (the user scope's too), no project MCP server, every global skill off (the user skills folder under CLAUDE_CONFIG_DIR and the keys
+    already in skillOverrides). An executor's copy is the source's (negative control). Seen red before the change (python3 tests/test_worker_settings_link.py):
+      FAIL: review roles: reviewer: plugins off but fwx and ponytail: got {'fwx@fwx': True, 'ponytail@ponytail': True, 'design@shop': True}, want {..., 'design@shop': False, 'global@shop': False}"""
+    home = helpers.mkdtemp("fwx-home-")
+    for name in ("alpha", "beta"):
+        helpers.write(os.path.join(home, "skills", name), "SKILL.md", "---\nname: %s\n---\n" % name)
+    helpers.write(home, "settings.json", json.dumps({"enabledPlugins": {"global@shop": True, "fwx@fwx": True}}))
+    source = {"env": {"TOKEN": "fake-secret"}, "enabledPlugins": {"fwx@fwx": True, "ponytail@ponytail": True, "design@shop": True},
+              "enableAllProjectMcpServers": True, "enabledMcpjsonServers": ["db"], "skillOverrides": {"gamma": "off"}, "model": "opus"}
+    old_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    os.environ["CLAUDE_CONFIG_DIR"] = home
+    try:
+        for role in ("reviewer", "security-reviewer", "review-verifier", "post-mortem", "executor"):
+            main = helpers.toy_repo()
+            helpers.write(main, ".claude/settings.local.json", json.dumps(source), 0o600)
+            wt = helpers.add_worktree(main, "lean-" + role)
+            orca.prepare_worker(main, wt, role, "run-1", "r1")
+            got = json.load(open(os.path.join(wt, ".claude", "settings.local.json"), encoding="utf-8"))
+            if role == "executor":
+                s.eq("review roles, control: an executor's copy is the source's", got, dict(source, env={"TOKEN": "fake-secret", "FORCE_PROMPT_CACHING_5M": "1"}))
+                continue
+            s.eq("review roles: %s: plugins off but fwx and ponytail" % role, got.get("enabledPlugins"),
+                 {"fwx@fwx": True, "ponytail@ponytail": True, "design@shop": False, "global@shop": False})
+            s.eq("review roles: %s: no project MCP server" % role, (got.get("enableAllProjectMcpServers"), got.get("enabledMcpjsonServers")), (False, []))
+            s.eq("review roles: %s: every global skill off" % role, got.get("skillOverrides"), {"alpha": "off", "beta": "off", "gamma": "off"})
+            s.eq("review roles: %s: the rest is kept" % role, (got.get("model"), got.get("env")), ("opus", {"TOKEN": "fake-secret", "FORCE_PROMPT_CACHING_5M": "1"}))
+    finally:
+        if old_dir is None:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = old_dir
+
+
+case_review_roles()
 s.done()
