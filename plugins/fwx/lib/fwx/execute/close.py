@@ -140,8 +140,13 @@ def record_of_run(top, st, head, parcel):
         model = last.get("model") or ((fall or {}).get("model") if seat == "council" and fall else models["security_reviewer" if seat == "security-reviewer" else seat])
         if seat == "council" and (last.get("agent") == "claude" or (not last.get("agent") and fall)):
             council_on_claude = (fall or {}).get("why") or "the council seat runs on Claude (agents.council): Opus and Sonnet stand for the two model families"
+        seen = set(looked.get(unit, set()))
+        if suffix != "-recheck":  # a seat re-seated over a fix diff reads only that diff: it has read what its earlier rounds read
+            for u in workers:
+                if _suffix(u) == suffix and int(u.split("-")[0][1:]) < int(tag[1:]):
+                    seen |= looked.get(u, set())
         entry = {"model": model, "session": last.get("dispatch") or "%s/%s" % (st["run"], last["unit"]),
-                 "lens": "security" if seat == "security-reviewer" else "general", "looked_at": sorted(looked.get(unit, set()))}
+                 "lens": "security" if seat == "security-reviewer" else "general", "looked_at": sorted(seen)}
         if reads.get(tag):
             entry["read_at"] = reads[tag]
         if suffix == "-recheck":
