@@ -815,7 +815,7 @@ class Run:
                 job.note = r.get("note") or ""
                 return False
             if nxt == "retry":
-                self.spend(r.get("why"), findings or ())
+                self.spend(r.get("why"))
                 job.prev, job.note = r.get("last"), ""
                 return False
             if nxt == "owner":
