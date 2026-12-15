@@ -468,7 +468,7 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
 
 def fix_round(cwd, part_dir, why, steps=None):
     """(exit code, result): {ok, spent, rounds, why}. Exit 0 when the failure may be fixed, 1 when the rounds were spent. `steps` (a closing run's recorded calls, as
-    `wave._steps` reads them) makes the count the run's own: its earlier rounds that were granted, never the phase's audit.tsv (which a one-part phase shares with its
+    `wave._steps` reads them) makes the count the run's own: its earlier rounds that were granted, never the phase's audit log (which a one-part phase shares with its
     part), and nothing is written to that audit."""
     top = _top(cwd)
     if not os.path.isdir(part_dir):

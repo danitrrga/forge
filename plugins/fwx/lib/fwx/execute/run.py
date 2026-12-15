@@ -432,7 +432,7 @@ class Run:
 
     def spend(self, why, ids=()):
         """A round for a failure (`wave fix`): ends the run when the rounds are spent. A closing run counts its own rounds (`fix_round` reads the run's steps, not the
-        phase's audit.tsv) and ends needs-owner with the ids still open: its fix is the owner's to judge, a part's is the plan's."""
+        phase's audit log) and ends needs-owner with the ids still open: its fix is the owner's to judge, a part's is the plan's."""
         rc, r = self.step("wave", "fix", "--part-dir", self.part, "--run", self.run, "--why", " ".join(str(why).split())[:400])
         if rc != 0 or r.get("ok") is not True:
             closing = self.args.get("from") == "close"
