@@ -239,6 +239,8 @@ def case_live_lock_holder():
         s.ok("live lock holder: wave remove prints exact refusal", want_rem in rem.stderr,
              "got %r, want substring %r" % (rem.stderr[:300], want_rem))
         s.ok("live lock holder: scratch left untouched", os.path.exists(scratch), scratch)
+        with open(os.path.join(run_dir, "state.json"), encoding="utf-8") as f:
+            s.eq("live lock holder: state untouched", json.load(f).get("state"), "active")
         check_list(wt, run_id, holder.pid, True, "live lock holder")
         check_ended(wt, run_dir, run_id, holder.pid)
     finally:
@@ -285,7 +287,46 @@ def case_broken_fwx_json_wave_list():
              "stderr=%r" % r.stderr[:300])
 
 
+def case_dead_run_retired():
+    """DTC-303: an `active` run whose pid is gone and whose branch lock is free is retired by `wave remove`: state `failed` with the why,
+    its unreleased worker stopped and released through Orca (a refusal is named in the JSON, exit stays 0), and `wave list` shows it `failed`.
+    Red before the fix: `FAIL: a dead run is retired by wave remove: state got 'active', want 'failed'`."""
+    _, wt, head, part, run_id, run_dir = make_scene()
+    calls = os.path.join(helpers.mkdtemp("fwx-orca-calls-"), "calls.txt")
+    stub_bin = helpers.mkdtemp("fwx-stub-orca-log-")
+    helpers.stub(stub_bin, "orca", "import sys\nwith open(%r, 'a') as f:\n    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+                 "if 'worker-stop' in sys.argv and 'dsp_bad' in sys.argv:\n    sys.stderr.write('refused\\n')\n    sys.exit(1)\n"
+                 "print('{\"ok\": true, \"result\": {}}')\n" % calls)
+    env = {"PATH": stub_bin + os.pathsep + os.environ.get("PATH", "")}
+    gone = subprocess.Popen([PY, "-c", "pass"])
+    gone.wait()
+    write_active_state(run_dir, run_id, "phase", part, wt, head, gone.pid)
+    path = os.path.join(run_dir, "state.json")
+    with open(path, encoding="utf-8") as f:
+        st = json.load(f)
+    st["workers"] = {"T1/1": {"unit": "T1", "role": "executor", "worktree": os.path.join(wt, "w1"), "dispatch": "dsp_ok", "state": "running", "released": False},
+                     "T2/1": {"unit": "T2", "role": "executor", "worktree": os.path.join(wt, "w2"), "dispatch": "dsp_bad", "state": "running", "released": False},
+                     "T3/1": {"unit": "T3", "role": "executor", "worktree": os.path.join(wt, "w3"), "dispatch": "dsp_done", "state": "done", "released": True}}
+    helpers.write(run_dir, "state.json", json.dumps(st))
+    rem = helpers.fwx(wt, "wave", "remove", "--run", run_id, env=env)
+    s.eq("a dead run is retired by wave remove: exit", rem.returncode, 0)
+    with open(path, encoding="utf-8") as f:
+        after = json.load(f)
+    s.eq("a dead run is retired by wave remove: state", after.get("state"), "failed")
+    s.eq("a dead run is retired by wave remove: why", (after.get("result") or {}).get("why"), "retired by wave remove: process %d dead" % gone.pid)
+    log = open(calls, encoding="utf-8").read() if os.path.exists(calls) else ""
+    s.ok("the unreleased worker got stop and release", "worker-stop --dispatch dsp_ok" in log and "worker-release --dispatch dsp_ok" in log, log)
+    s.ok("a released worker is left alone", "dsp_done" not in log, log)
+    s.ok("a refused stop is named in the JSON", "dsp_bad" in rem.stdout and "refused" in rem.stdout, rem.stdout[:400])
+    s.ok("the worker whose release was refused is not marked released", after["workers"]["T2/1"].get("released") is False)
+    s.ok("the released worker is marked released", after["workers"]["T1/1"].get("released") is True)
+    got = helpers.fwx(wt, "wave", "list", "--json")
+    rows = [x for x in json.loads(got.stdout)["runs"] if x.get("run") == run_id] if got.returncode == 0 else []
+    s.eq("wave list shows the run failed", [x.get("state") for x in rows], ["failed"])
+
+
 case_stale_active_reused_pid()
+case_dead_run_retired()
 case_live_lock_holder()
 case_missing_branch_fails_closed()
 case_broken_fwx_json_wave_list()

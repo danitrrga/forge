@@ -497,7 +497,11 @@ def do_step(step, argv):
             def keep(paths):  # the workers' reports go into the run's folder before their worktrees go
                 for why in run_mod.keep_reports(top, run, paths):
                     say("report not kept: " + why)
-            result = cleanup.cleanup(where if where and os.path.isdir(where) else ".", run, *cleanup.recorded_of(config.fwx_dir(top), run), keep=keep)
+            cleanup._refuse_live(top, run)
+            hold, release_errors = cleanup.retire(top, run)
+            result = cleanup.cleanup(where if where and os.path.isdir(where) else ".", run, *cleanup.recorded_of(config.fwx_dir(top), run), hold=hold, keep=keep)
+            if release_errors:
+                result["release_errors"] = release_errors
             code = 0
         else:
             part = part or _part_of(top, run)

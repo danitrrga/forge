@@ -278,6 +278,45 @@ def _refuse_live(top, run):
         raise WaveError("run %s is still running (pid %d): its worktrees and report folders are in use; remove them after it ends" % (run, pid))
 
 
+def retire(top, run):
+    """`(hold, release_errors)` after retiring a run whose state says `active` but which no process drives (`_refuse_live` found it dead, or its pid
+    reused and its branch lock free): each worker not released gets Orca's stop and release, best effort, and the state ends `failed` with the
+    why. `hold` is {worktree: why} for a worker Orca would not release (its worktree is kept). Nothing happens for a run that is not `active`
+    or whose pid is the caller's (the live driver cleaning up its own run). Call it after `_refuse_live`."""
+    path = os.path.join(config.fwx_dir(top), "runs", run, "state.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return {}, []
+    pid = st.get("pid") if isinstance(st, dict) else None
+    if st.get("state") != "active" or pid == os.getpid():
+        return {}, []
+    hold, errors = {}, []
+    for rec in (st.get("workers") or {}).values():
+        if not isinstance(rec, dict) or rec.get("released") or not rec.get("dispatch"):
+            continue
+        try:
+            orca.release(rec["dispatch"], None)
+            rec["released"] = True
+        except (orca.OrcaError, OSError) as e:
+            errors.append("%s: %s" % (rec["dispatch"], e))
+            if isinstance(rec.get("worktree"), str):
+                hold[os.path.realpath(rec["worktree"])] = "its worker %s could not be released: %s" % (rec["dispatch"], e)
+    dead = isinstance(pid, int) and not isinstance(pid, bool) and not sysutil.pid_alive(pid)
+    why = "retired by wave remove: process %s dead" % pid if dead else "retired by wave remove: process %s is not the run's (its branch lock is free)" % pid
+    st["state"] = "failed"
+    st["result"] = {"status": "failed", "why": why, "kept": [], "removed": [], "leftover": []}
+    if errors:
+        st.setdefault("release_errors", []).extend(errors)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(st, f, indent=1)
+        f.write("\n")
+    sysutil.replace(tmp, path)
+    return hold, errors
+
+
 def cleanup(cwd, run, recorded=(), owned=(), hold=None, keep=None):
     """`{removed, kept, leftover, scratch}` for the run's worktrees, from the checkout `cwd` is in (on the phase branch). `hold` is {path: why}:
     a worktree there is kept with that reason whatever its state (a worker whose release is unconfirmed may still use it). `keep`, when given, is called
