@@ -97,7 +97,10 @@ def case_every_pass(S):
 
 
 def case_ci_red(S):
-    """A close fix whose gate stays red spends the close's rounds and ends needs-owner. Red before: `failed`, exit 1, `rounds exhausted (3/3)`."""
+    """A close fix whose gate stays red: the finding's fix and the gate failure after it spend review rounds (2/3), then each repair of the red gate spends the mechanical limit
+    (2) and the run ends needs-owner naming the failure. Red before: `failed`, exit 1, `rounds exhausted (3/3)`; with the mechanical limit and the old expectation:
+      FAIL: a close fix whose CI stays red: the reason names the rounds and open finding -> 'mechanical limit exhausted (2/2), a merge conflict or a red gate with no finding: the gate failed on ...'
+      FAIL: a close fix whose CI stays red: three rounds, in the run's own steps: got 5, want 4"""
     red = {"mode": "ok", "files": {"BAD": "1\n"}}
     w = close_world(recipe=(wr.BAD,), units={"r1": {"mode": "ok", "findings": [FINDING]}, "fix-1": dict(fixing(1), files={"src/a.py": "fixed 1 ", "BAD": "1\n"}), "fix-2": red, "fix-3": red, "fix-4": red})
     try:
@@ -105,8 +108,8 @@ def case_ci_red(S):
         res = st.get("result") or {}
         S.eq("a close fix whose CI stays red: the close run is needs-owner, exit 3", (res.get("status"), r.returncode), ("needs-owner", 3))
         S.ok("a close fix whose CI stays red: the reason names the rounds and open finding -> %r" % res.get("why"),
-             "rounds exhausted (3/3)" in (res.get("why") or "") and "r1-F1" in (res.get("why") or ""))
-        S.eq("a close fix whose CI stays red: three rounds, in the run's own steps", len(w.steps(st["run"], "fix-round")) if st else None, 4)
+             "mechanical limit exhausted (2/2)" in (res.get("why") or "") and "the gate failed" in (res.get("why") or ""))
+        S.eq("a close fix whose CI stays red: two review rounds, two mechanical granted and one refused, in the run's own steps", len(w.steps(st["run"], "fix-round")) if st else None, 5)
     finally:
         wr._cleanup_world(w)
 

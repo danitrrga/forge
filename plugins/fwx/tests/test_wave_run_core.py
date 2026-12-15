@@ -248,6 +248,33 @@ def case_conflict(root, S):
     S.eq("conflict: no worktree of the run is left", [p for p in w.worktrees() if os.path.realpath(p) not in (os.path.realpath(w.repo), os.path.realpath(w.cwd))], [])
 
 
+def case_mechanical(root, S):
+    """A merge conflict and a red gate with no finding spend the mechanical limit (2), not the review rounds (`rounds`); when it runs out the run
+    ends needs-owner (exit 3), never failed. Seen red on the code before the change:
+      FAIL: mechanical: a conflict and a red gate do not spend the review rounds (rounds 1): the run is done: got '... run <id> failed: rounds exhausted (2/1): the gate failed on ...'
+      FAIL: mechanical: the limit runs out: needs-owner, exit 3, naming the failure: exit 1, got '... run <id> failed: rounds exhausted (4/3): the gate failed on ...'
+      FAIL: mechanical: two fixers, no third: got ['fix-1', 'fix-2', 'fix-3'], want ['fix-1', 'fix-2']
+    The merge of the default branch before the work is case_update (test_wave_integrate.py has the step)."""
+    tasks = [task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/a.py"]), task("T3", 1, ["BAD"])]
+    w = world(tasks=tasks, recipe=(BAD,), rounds=1,
+              behave={"files": {"T1": {"src/a.py": "one\n"}, "T2": {"src/a.py": "two\n"}, "T3": {"BAD": "1\n"}},
+                      "units": {"resolve-1": {"mode": "ok", "merge": "T2"}, "fix-1": {"mode": "ok", "files": {"BAD": None}}}})
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("mechanical: a conflict and a red gate do not spend the review rounds (rounds 1): the run is done", bool(m) and m.group(2) == "done",
+         "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    if m:  # seen red on the code before: got [None], want [True]
+        S.eq("update: a part run merges the default branch before wave 1", [x["args"].get("update") for x in w.steps(m.group(1), "integrate")][:1], [True])
+    w = world(tasks=[task("T1", 1, ["BAD"])], recipe=(BAD,),
+              behave={"files": {"T1": {"BAD": "1\n"}}, "units": {"fix-1": {"mode": "ok", "files": {"BAD": "2\n"}}, "fix-2": {"mode": "ok", "files": {"BAD": "3\n"}},
+                                                             "fix-3": {"mode": "ok", "files": {"BAD": "4\n"}}}})
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("mechanical: the limit runs out: needs-owner, exit 3, naming the failure", bool(m) and m.group(2) == "needs-owner" and r.returncode == 3 and "mechanical" in m.group(3)
+         and "gate failed" in m.group(3), "exit %d, got %r %r" % (r.returncode, r.stdout[-300:], r.stderr[-300:]))
+    S.eq("mechanical: two fixers, no third", [u for u in units(w) if u.startswith("fix")], ["fix-1", "fix-2"])
+
+
 def case_fix(root, S):
     w = world(behave={"units": {"fix": {"mode": "ok", "files": {"src/a.py": "fixed "}, "findings": ["F1"]}}})
     path = helpers.write(w.dir, "fix.json", json.dumps([{"id": "F1", "file": "src/a.py", "line": 1, "claim": "wrong", "evidence": "seen", "severity": "high"}]))
@@ -468,7 +495,7 @@ def case_orca_missing(root, S):
     S.eq("orca missing: a resumed run is refused", (r.returncode, "install Orca" in r.stderr, w.calls()), (2, True, []))
 
 
-CASES = [case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered, case_one_run, case_list_order, case_list_json, case_orca_missing]
+CASES = [case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_mechanical, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered, case_one_run, case_list_order, case_list_json, case_orca_missing]
 
 if __name__ == "__main__":
     try:
