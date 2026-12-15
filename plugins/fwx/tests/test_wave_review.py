@@ -1158,7 +1158,41 @@ def case_default_protected(R, S):
     S.eq("control: a path no default list covers stays medium", (v.get("parcel") or {}).get("severity"), "medium")
 
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_recheck, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
+def case_close_brief(R, S):
+    """A review or fixer brief over a phase folder with subphases (the close of a phase reviewed at its end) holds the phase's criteria plus each subpart's,
+    namespaced `<part>/C<n>`, and every subpart's tasks and tests; the fixer is told to update callers across the phase; a one-part phase's briefs are unchanged.
+    Seen red before the code (python3 plugins/fwx/tests/test_wave_review.py):
+      FAIL: close brief criteria: '18.2/C1' not in brief"""
+    W = World()
+    for n, slug in (("18.1", "one"), ("18.2", "two")):
+        sub = wp.task("T1", 1, ["src/%s.py" % slug])
+        sub["tests"] = [{"run": "python3 sub-%s.py" % n, "measures": "m", "red": "r"}]
+        crit = [{"id": "C1", "text": "part %s works" % n, "measure": "measure of %s" % n}, {"id": "C2", "text": "part %s is tested" % n, "measure": "m"}]
+        helpers.write(os.path.join(W.S.phase, "%s-%s" % (n, slug)), "plan.md", wp.front(
+            {"size": {"tag": "normal", "parts": 1, "agents": 2}, "criteria": crit, "tasks": [sub], "not_built": [], "later": []}))
+    r, v = W.review(R)
+    S.eq("close brief: exit", (r.returncode, r.stderr.strip()[:200]), (0, ""))
+    text = read(v["reviewers"][0]["brief"]) if v.get("reviewers") else ""
+    for want in ("C1: it works", "18.1/C1: part 18.1 works", "18.2/C1: part 18.2 works", "measure of 18.2"):
+        S.ok("close brief criteria: %r in brief" % want, want in text, text[-900:])
+    asked = [c["id"] for c in criteria()] + ["18.1/C1", "18.1/C2", "18.2/C1", "18.2/C2"]
+    some = [{"id": i, "met": "yes", "evidence": "ran"} for i in asked]
+    r, v = W.find(R, W.reply("r1", crit=some[:2]))
+    S.ok("close brief: a report with no result for a subpart's criterion is refused", "18.1/C1" in json.dumps(v), json.dumps(v)[:300])
+    r, v = W.find(R, W.reply("r1", [finding("F1")], crit=some))
+    S.eq("close brief: the namespaced results are kept", [c["id"] for c in v.get("criteria") or []], asked)
+    text = read(v["brief"]) if v.get("brief") else ""
+    for want in ("python3 sub-18.1.py", "python3 sub-18.2.py", "src/one.py", "src/two.py", "callers"):
+        S.ok("close fixer brief: %r in brief" % want, want in text, text[-900:])
+    W = World()  # control: a one-part phase has no namespaced criteria and no phase-wide order
+    r, v = W.review(R)
+    text = read(v["reviewers"][0]["brief"])
+    S.ok("one-part phase: no namespaced criterion in the reviewer's brief", "/C1" not in text, text[-600:])
+    r, v = W.find(R, W.reply("r1", [finding("F1")]))
+    S.ok("one-part phase: the fixer's brief has no phase-wide order", "callers" not in read(v["brief"]), "")
+
+
+CASES = [case_close_brief, case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_recheck, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
 
 if __name__ == "__main__":
     real = runner(ROOT)
