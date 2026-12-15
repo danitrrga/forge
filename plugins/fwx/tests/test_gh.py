@@ -5,8 +5,8 @@ A read is a GET, or a POST to `graphql` whose query, past leading whitespace and
 decides it from the method, the path and the body. A read that fails on a transient error (a timeout, an HTTP 5xx, a connection reset
 or an EOF in gh's message) is tried again, 3 tries in all, with a backoff (FWX_GH_BACKOFF_S, here 0). A write, an HTTP 4xx and a missing
 `gh` or login are called once. The fake takes the flags of the real `gh api --help` of gh 2.106.0 (`--method`, `--input`, `--jq`) and
-refuses any other; the real gh ran once by hand against the public API (a GET of one repository, then the same with a missing
-repository for its HTTP 404 message), as the cases below say.
+refuses any other. The real gh ran once by hand through `fwx pr status` (a GraphQL read of a public pull request: answered, and a missing
+number gives `Could not resolve to a PullRequest`), which is where `api` meets it.
 
 Seen red before the rule existed (master's gh.api raises at the first failure):
   FAIL: a GET that fails once with HTTP 502 is answered: raised GhError('gh api repos/{owner}/{repo}/pulls/7 failed (1): HTTP 502')
@@ -161,4 +161,15 @@ if s.ok("gh.retry is the one function of the rule", hasattr(gh, "retry"), "no gh
     del tries[:]
     r = gh.retry(lambda: (tries.append(1), gh.subprocess.CompletedProcess(["gh"], 1, "", "gh: Not Found (HTTP 404)"))[1])
     s.eq("retry: a 4xx is run once and handed back", (r.returncode, len(tries)), (1, 1))
+
+# the owner and name of origin, which gh fills in no request body
+for url, want in [("https://github.com/example/toy.git", ("example", "toy")), ("https://github.com/example/toy", ("example", "toy")),
+                  ("https://user@github.com/example/toy.git/", ("example", "toy")), ("git@github.com:example/toy.git", ("example", "toy")),
+                  ("ssh://git@github.com/example/toy.git", ("example", "toy")), ("https://git.example.org/example/toy.git", None),
+                  ("https://notgithub.com/example/toy.git", None), ("https://github.com/example", None), ("https://github.com/a/b/c", None)]:
+    repo = helpers.toy_repo()
+    helpers.git(repo, "remote", "add", "origin", url)
+    s.eq("origin of %s" % url, gh.origin(repo), want)
+    s.eq("is_github of %s" % url, gh.is_github(repo), want is not None)
+s.eq("origin with no origin remote", gh.origin(helpers.toy_repo()), None)
 s.done()
