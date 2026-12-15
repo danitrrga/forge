@@ -202,4 +202,22 @@ s.eq("runs looked at", fd["runs"], 2)
 s.eq("no findings step at all: zeros, and how many runs were looked at", cost.findings_cost(runs, kinds)["total"], cnt(0, 0, 0, 0, 0))
 s.eq("no run: looked at none", cost.findings_cost(runs, os.path.join(tmp, "phases", "99-none"))["runs"], 0)
 
+# F6: a finding merged in an integrate step whose CI failed then repaired by a follow-up findings=[] integrate counts as fixed;
+# control: a finding refused by findings_check (ok=False) does not count when a later findings=[] integrate passes
+fp_ci = os.path.join(tmp, "phases", "46-cirepair")
+run("46-cirepair-close-aaa-1", fp_ci, 60.0, [])
+verdict("46-cirepair-close-aaa-1", "2-findings.json", [item("r1-F1", "high", "src/a.py"), item("r1-F2", "medium", "src/b.py")],
+        {"r1-F1": "fix", "r1-F2": "fix"})
+step("46-cirepair-close-aaa-1", "3-integrate.json", {"step": "integrate", "exit": 1, "args": {"findings": ["r1-F1"], "final": True},
+                                                    "result": {"ok": False, "findings_check": {"ok": True}, "locked": []}})
+step("46-cirepair-close-aaa-1", "4-integrate.json", {"step": "integrate", "exit": 0, "args": {"findings": [], "final": True},
+                                                    "result": {"ok": True, "findings_check": {"ok": None}, "locked": []}})
+step("46-cirepair-close-aaa-1", "5-integrate.json", {"step": "integrate", "exit": 1, "args": {"findings": ["r1-F2"], "final": True},
+                                                    "result": {"ok": False, "findings_check": {"ok": False}, "locked": []}})
+step("46-cirepair-close-aaa-1", "6-integrate.json", {"step": "integrate", "exit": 0, "args": {"findings": [], "final": True},
+                                                    "result": {"ok": True, "findings_check": {"ok": None}, "locked": []}})
+fd_ci = cost.findings_cost(runs, fp_ci)
+s.eq("ci repair: r1-F1 landed via repair integrate, r1-F2 refused by findings_check did not", fd_ci["close"], cnt(2, 2, 1, 0, 0))
+s.eq("ci repair: close_fix_files contains only r1-F1's file", fd_ci["close_fix_files"], ["src/a.py"])
+
 s.done()

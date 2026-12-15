@@ -223,7 +223,8 @@ def _count(items, fixed):
 
 def _steps(runs_dir, name, kind):
     """The parsed `N-<kind>.json` steps of a run, in step order."""
-    for p in sorted(glob.glob(os.path.join(runs_dir, name, "*-%s.json" % kind)), key=lambda p: int(os.path.basename(p).split("-")[0])):
+    paths = [p for p in glob.glob(os.path.join(runs_dir, name, "*-%s.json" % kind)) if os.path.basename(p).split("-")[0].isdigit()]
+    for p in sorted(paths, key=lambda p: int(os.path.basename(p).split("-")[0])):
         try:
             with open(p, encoding="utf-8") as f:
                 d = json.load(f)
@@ -248,9 +249,19 @@ def findings_cost(runs_dir, part_dir):
             for i, route in (r.get("routes") or {}).items():
                 if (name, i) in items:
                     items[(name, i)]["route"] = route
-        for d in _steps(runs_dir, name, "integrate"):
-            if d["result"].get("ok") is True:
-                fixed |= {(name, i) for i in (d.get("args") or {}).get("findings") or []}
+        carried = set()
+        for d in _steps(runs_dir, name, "*"):
+            if d.get("step") == "review":
+                carried.clear()
+            elif d.get("step") == "integrate":
+                r = d["result"]
+                ids = set((d.get("args") or {}).get("findings") or [])
+                bad = (r.get("findings_check") or {}).get("ok") is False or bool(r.get("locked"))
+                if r.get("ok") is True:
+                    fixed |= {(name, i) for i in (ids | carried)}
+                    carried.clear()
+                elif ids and not bad:
+                    carried |= ids
         if re.search(r"-close-[^-]+-\d+$", name):
             close_keys |= {k for k in items if k[0] == name}
     close = {k: v for k, v in items.items() if k in close_keys}

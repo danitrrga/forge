@@ -475,6 +475,53 @@ def case_subphase_order():
     s.eq("subphase order: tasks match subphase order", [t["id"] for t in tasks], ["T1", "T2", "T10"])
 
 
+def case_landed_after_ci_repair():
+    """A blocker fix merged on integrate #1 (findings_check ok, CI red) then repaired by integrate #2 (findings=[], ok=True) lands once rechecked;
+    controls: findings_check ok=False never lands via a later findings=[] integrate, and a failed repair with no ok integrate stays not fixed."""
+    from fwx.execute import close as close_mod, integrate as int_mod
+    from fwx.core import record as record_mod
+    M = {"reviewer": "claude-opus-5-5", "council": "gemini-4-neon", "security_reviewer": "claude-opus-5-5", "fixer": "claude-sonnet-5-5"}
+    st = {"run": "run-ci", "args": {"models": M},
+          "workers": {"a": {"unit": "r1", "started": 1, "model": M["reviewer"], "dispatch": "d1"},
+                      "b": {"unit": "r2-recheck", "started": 2, "model": M["reviewer"], "dispatch": "d2"}}}
+    row = {"id": "r1-F1", "severity": "blocker", "disposition": "fix", "why": "fixed: dropped row"}
+
+    def make_steps(check_ok=True, repair_ok=True):
+        out = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
+               {"step": "findings", "result": {"looked_at": {"r1": ["a.py"]}, "record": [dict(row)], "next": "fix"}},
+               {"step": "integrate", "args": {"final": True, "findings": ["r1-F1"]}, "result": {"ok": False, "findings_check": {"ok": check_ok}, "locked": []}}]
+        if repair_ok is not None:
+            out.append({"step": "integrate", "args": {"final": True, "findings": []}, "result": {"ok": repair_ok, "findings_check": {"ok": None}, "locked": []}})
+        out += [{"step": "review", "result": {"pass": "r2", "to": "H1", "reviewers": [{"unit": "r2-recheck", "recheck": True}]}},
+                {"step": "findings", "result": {"looked_at": {"r2-recheck": ["a.py"]}, "next": "done"}}]
+        return out
+
+    saved = close_mod._steps
+    try:
+        steps_ok = make_steps(check_ok=True, repair_ok=True)
+        close_mod._steps = lambda top, r: steps_ok
+        rec = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
+        s.eq("ci repair: blocker is rechecked at head", rec["findings"][0].get("rechecked_at"), "H1")
+        s.eq("ci repair: record passes gate rules", record_mod.record_problems(rec, "medium", "H1", ["a.py"]), [])
+        kept = int_mod._kept("/t", steps_ok, head="")
+        s.eq("ci repair: integrate._kept records r1-F1 as fixed", [x["id"] for x in kept["findings"]["fixed"]], ["r1-F1"])
+        # control 1: findings_check failed -> branch never merged, must not land
+        steps_bad = make_steps(check_ok=False, repair_ok=True)
+        close_mod._steps = lambda top, r: steps_bad
+        rec_bad = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
+        s.eq("ci repair, control: findings_check=False does not land",
+             (rec_bad["findings"][0].get("rechecked_at"), rec_bad["findings"][0]["why"].startswith("not fixed:")), (None, True))
+        s.eq("ci repair, control: integrate._kept skips findings_check=False", int_mod._kept("/t", steps_bad, head="")["findings"]["fixed"], [])
+        # control 2: repair itself failed -> never landed
+        steps_fail = make_steps(check_ok=True, repair_ok=False)
+        close_mod._steps = lambda top, r: steps_fail
+        rec_fail = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
+        s.eq("ci repair, control: failed repair does not land",
+             (rec_fail["findings"][0].get("rechecked_at"), rec_fail["findings"][0]["why"].startswith("not fixed:")), (None, True))
+    finally:
+        close_mod._steps = saved
+
+
 def case_text(S=s):
     tpl = open(os.path.join(ROOT, "templates", "phase", "report.md"), encoding="utf-8").read()
     body = [x for x in tpl.splitlines() if x.strip() and not x.startswith("<!--")]
@@ -492,6 +539,7 @@ if __name__ == "__main__":
     case_passes()
     case_sec_fix()
     case_subphase_order()
+    case_landed_after_ci_repair()
     case_fix_head(wr)
     case_two_part(wr)
     case_reuse(wr)

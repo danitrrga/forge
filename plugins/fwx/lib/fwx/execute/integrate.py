@@ -571,7 +571,7 @@ def _kept(top, steps, head="HEAD", run=None):
     ended (`fix`, `owner` or `done`: the `verify` call before it carries the same items), a round that was spent, and the findings of a
     `wave merge --findings` that was ok."""
     found = {"reported": 0, "fix": 0, "consider": [], "note": [], "dismissed": [], "fixed": [], "outside": []}
-    criteria, outside, tried, gaps, protected, severity, merged = {}, [], [], [], [], {}, []
+    criteria, outside, tried, gaps, protected, severity, merged, carried = {}, [], [], [], [], {}, [], []
     for rec in steps:
         res, args, step = rec.get("result"), rec.get("args"), rec.get("step")
         res, args = res if isinstance(res, dict) else {}, args if isinstance(args, dict) else {}
@@ -594,9 +594,16 @@ def _kept(top, steps, head="HEAD", run=None):
         elif step == "fix-round" and res.get("ok") is True:
             text = _oneline(res.get("why", ""), 400)
             tried.append("%s: %s" % (res["rounds"], text) if res.get("rounds") else text)
+        elif step == "review":
+            carried.clear()
         elif step == "integrate":
-            if args.get("findings") and res.get("ok") is True:
-                merged += [i for i in args["findings"] if i not in merged]
+            ids = list(args.get("findings") or [])
+            bad = (res.get("findings_check") or {}).get("ok") is False or bool(res.get("locked"))
+            if res.get("ok") is True:
+                merged += [i for i in carried + ids if i not in merged]
+                carried.clear()
+            elif ids and not bad:
+                carried += [i for i in ids if i not in carried]
             if args.get("final"):
                 protected = list(res.get("protected") or [])
     commit = {}

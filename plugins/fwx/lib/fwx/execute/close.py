@@ -91,14 +91,26 @@ def _concluded(steps, i):
 
 
 def _landed(steps, at, ident):
-    """Whether the fix of finding `ident` (routed by the `findings` step at index `at`) landed: a later final merge that was ok and named it, and a review pass after
-    that merge whose findings were concluded."""
+    """Whether the fix of finding `ident` (routed by the `findings` step at index `at`) landed: a later final merge that was ok and named it (or a follow-up repair
+    final merge after the branch with `ident` cleared `findings_check` and hit a red check or conflict), and a review pass after that merge whose findings were concluded."""
+    carried = set()
     for j in range(at + 1, len(steps)):
         r = steps[j]
-        if r.get("step") == "integrate" and (r.get("args") or {}).get("final") and (r.get("result") or {}).get("ok") is True \
-                and ident in ((r.get("args") or {}).get("findings") or []):
-            nxt = [k for k in range(j + 1, len(steps)) if steps[k].get("step") == "review"]
-            return bool(nxt) and _concluded(steps, nxt[0])
+        step = r.get("step")
+        if step == "review":
+            carried.clear()
+        elif step == "integrate":
+            args, res = r.get("args") or {}, r.get("result") or {}
+            ids = set(args.get("findings") or [])
+            bad = (res.get("findings_check") or {}).get("ok") is False or bool(res.get("locked"))
+            if res.get("ok") is True:
+                landed = ids | carried
+                carried.clear()
+                if args.get("final") and ident in landed:
+                    nxt = [k for k in range(j + 1, len(steps)) if steps[k].get("step") == "review"]
+                    return bool(nxt) and _concluded(steps, nxt[0])
+            elif ids and not bad:
+                carried |= ids
     return False
 
 
