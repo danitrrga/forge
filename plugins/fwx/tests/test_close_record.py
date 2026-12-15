@@ -402,6 +402,33 @@ def case_fix_head(wr):
         wr._cleanup_world(w)
 
 
+def case_sec_fix():
+    """The security seat re-seated over a fix diff (r2-sec, looked_at the fix's files) is the same seat as r1-sec: its record entry carries what the seat read
+    over every round, so a close whose fix touches one file of two passes. Seen red on the code before it:
+    FAIL: sec seat over a fix diff: got ['reviewer 4 (claude-opus-5-5) did not read hooks/a.py'], want []"""
+    from fwx.execute import close as close_mod
+    from fwx.core import record as record_mod
+    M = {"reviewer": "claude-opus-5-5", "council": "gemini-4-neon", "security_reviewer": "claude-opus-5-5", "fixer": "claude-sonnet-5-5"}
+    st = {"run": "run-1", "args": {"models": M},
+          "workers": {"a": {"unit": "r1", "started": 1, "model": M["reviewer"], "dispatch": "d1"},
+                      "b": {"unit": "r1-review", "started": 2, "model": M["council"], "agent": "antigravity", "dispatch": "d2"},
+                      "c": {"unit": "r1-sec", "started": 3, "model": M["security_reviewer"], "dispatch": "d3"},
+                      "d": {"unit": "r2-recheck", "started": 4, "model": "claude-opus-5-5", "dispatch": "d4"},
+                      "e": {"unit": "r2-sec", "started": 5, "model": M["security_reviewer"], "dispatch": "d5"}}}
+    steps = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
+             {"step": "findings", "result": {"looked_at": {"r1": ["hooks/a.py"], "r1-review": ["hooks/a.py"], "r1-sec": ["hooks/a.py"],
+                                                          "r2-recheck": ["hooks/a.py", "hooks/b.py"], "r2-sec": ["hooks/b.py"]}, "next": "done"}},
+             {"step": "review", "result": {"pass": "r2", "to": "H1"}}]
+    saved = close_mod._steps
+    close_mod._steps = lambda top, r: steps
+    try:
+        rec = close_mod.record_of_run("/t", st, "H1", {"severity": "critical"})
+    finally:
+        close_mod._steps = saved
+    rec["author"] = {"model": "claude-sonnet-5-5", "session": "run:run-1"}
+    s.eq("sec seat over a fix diff", record_mod.record_problems(rec, "critical", "H1", ["hooks/a.py", "hooks/b.py"]), [])
+
+
 def case_text(S=s):
     tpl = open(os.path.join(ROOT, "templates", "phase", "report.md"), encoding="utf-8").read()
     body = [x for x in tpl.splitlines() if x.strip() and not x.startswith("<!--")]
@@ -417,6 +444,7 @@ if __name__ == "__main__":
     case_text()
     case_seat_units()
     case_passes()
+    case_sec_fix()
     case_fix_head(wr)
     case_two_part(wr)
     case_reuse(wr)
