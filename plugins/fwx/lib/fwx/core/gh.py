@@ -9,23 +9,34 @@ own message; a list that is still full after MAX_PAGES pages is `GhError` too, b
 `upsert_comment(pr, marker, body)` edits in place the comment of the PR that carries `marker`, or creates one: it returns
 `"created"`, `"updated"` or `"unchanged"` (the body already is the one asked for). The comments are read page by page.
 
-`is_github(cwd)` says whether the checkout's origin is on github.com, so a caller can SKIP GitHub for another host.
+`origin(cwd)` is the `(owner, name)` of the checkout's origin on github.com (None for another host or none), and `is_github(cwd)` whether
+there is one, so a caller can SKIP GitHub for another host.
 
 A missing `gh` or a missing login is `GhNotArmed` (a `GhError`): the caller says NOT RUN, NOT ARMED instead of answering with an
 empty list.
 
-Imports only the standard library and fwx.sysutil.
+One retry rule for reads (`retry`, which `api` applies and `ci_gate.base_green` calls around its own `gh` run): a read that fails on
+a transient error (a timeout, an HTTP 5xx, a connection reset, an EOF) is run again, TRIES in all, after a backoff of
+`FWX_GH_BACKOFF_S` seconds (BACKOFF_S) times the number of tries so far. A read is a GET, or a POST to `graphql` whose query, past
+leading whitespace and `#` comments, does not start with `mutation`: `api` decides it from the method, the path and the body. A
+write, an HTTP 4xx and a missing `gh` or login are called once.
+
+Imports only the standard library, fwx.sysutil and fwx.util.
 """
 import json
 import re
 import subprocess
+import time
 import urllib.parse
 
 from fwx import sysutil
+from fwx.util import env_seconds
 
 PER_PAGE = 100
 MAX_PAGES = 30
 TIMEOUT_S = 60
+TRIES = 3
+BACKOFF_S = 2.0
 
 
 class GhError(Exception):
@@ -40,12 +51,45 @@ NO_LOGIN_EXIT = 4  # gh's own "authentication required" exit code, with this fir
 _NO_LOGIN = "To get started with GitHub CLI"
 
 
+_TRANSIENT = re.compile(r"HTTP 5\d\d|time(?:d )?\s?out|connection reset|\bEOF\b", re.IGNORECASE)
+
+
+def is_read(path, method="GET", body=None):
+    """True for a call that changes nothing on GitHub, so that doing it twice is harmless: a GET, or a POST to `graphql` whose query,
+    past leading whitespace and `#` comments, is not a mutation. A POST to graphql with no query text is not known to be a read."""
+    if method == "GET":
+        return True
+    if method != "POST" or path != "graphql" or not isinstance(body, dict) or not isinstance(body.get("query"), str):
+        return False
+    lines = [x.strip() for x in body["query"].splitlines()]
+    text = next((x for x in lines if x and not x.startswith("#")), "")
+    return bool(text) and not text.startswith("mutation")
+
+
+def retry(run):
+    """The result of `run()`, a function that runs `gh` once and returns its CompletedProcess or raises TimeoutExpired, run again after a
+    transient failure (a timeout, or a non-zero exit whose message `_TRANSIENT` knows) up to TRIES in all. The last try's result is
+    handed back, or its TimeoutExpired raised; any other exception (gh not found) ends it at once."""
+    for tried in range(1, TRIES + 1):
+        try:
+            r = run()
+        except subprocess.TimeoutExpired:
+            if tried == TRIES:
+                raise
+        else:
+            if not r.returncode or tried == TRIES or not _TRANSIENT.search("%s\n%s" % (r.stderr or "", r.stdout or "")):
+                return r
+        time.sleep(env_seconds("FWX_GH_BACKOFF_S", BACKOFF_S) * tried)
+
+
 def api(path, method="GET", body=None, cwd=None):
-    """The JSON `gh api` answers for `path` (None for an empty answer). `body` (a dict) is sent as the JSON request."""
+    """The JSON `gh api` answers for `path` (None for an empty answer). `body` (a dict) is sent as the JSON request. A read is retried after
+    a transient failure (see `retry`); a write is called once."""
     try:
         cmd = [sysutil.program("gh"), "api", "--method", method, path] + (["--input", "-"] if body is not None else [])
-        r = subprocess.run(cmd, cwd=cwd, input=None if body is None else json.dumps(body), capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
+        once = lambda: subprocess.run(cmd, cwd=cwd, input=None if body is None else json.dumps(body), capture_output=True,
+                                      text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
+        r = retry(once) if is_read(path, method, body) else once()
     except FileNotFoundError:
         raise GhNotArmed("gh is not installed or not on PATH")
     except subprocess.TimeoutExpired:
@@ -83,19 +127,32 @@ def pages(path, key=None, cwd=None):
 _SCP = re.compile(r"[^@/:]+@github\.com:", re.IGNORECASE)  # git's scp-like form, user@host:path, which has no scheme
 
 
-def is_github(cwd):
-    """True when the checkout's `origin` is on github.com (https, ssh or scp form); False with no origin or any other host."""
+def origin(cwd):
+    """(owner, name) of the checkout's `origin` when it is on github.com (https, ssh or scp form), else None: no origin, another host,
+    or a URL that names no repository."""
     r = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True)
     url = r.stdout.strip()
     if r.returncode or not url:
-        return False
+        return None
     if "://" not in url:
-        return bool(_SCP.match(url))
-    try:
-        u = urllib.parse.urlsplit(url)
-        return u.scheme.lower() in ("https", "ssh") and (u.hostname or "") == "github.com"
-    except ValueError:
-        return False
+        if not _SCP.match(url):
+            return None
+        path = url.split(":", 1)[1]
+    else:
+        try:
+            u = urllib.parse.urlsplit(url)
+            if u.scheme.lower() not in ("https", "ssh") or (u.hostname or "") != "github.com":
+                return None
+        except ValueError:
+            return None
+        path = u.path
+    parts = [x for x in path.strip("/").removesuffix(".git").split("/") if x]
+    return (parts[0], parts[1]) if len(parts) == 2 else None
+
+
+def is_github(cwd):
+    """True when the checkout's `origin` is on github.com and names a repository."""
+    return origin(cwd) is not None
 
 
 def _pr_number(pr):

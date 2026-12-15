@@ -130,8 +130,9 @@ def base_green(top, base, say, cfg):
 
     def rows_of(query):
         try:
-            r = subprocess.run([sysutil.program("gh"), "api", query, "--jq", jq], cwd=top,
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S)
+            cmd = [sysutil.program("gh"), "api", query, "--jq", jq]  # a read: gh.retry runs it again after a transient failure
+            r = gh.retry(lambda: subprocess.run(cmd, cwd=top, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                                stdin=subprocess.DEVNULL, timeout=CI_TIMEOUT_S))
         except subprocess.TimeoutExpired:
             return undecided("gh did not answer in %d s" % CI_TIMEOUT_S)
         except OSError as e:
