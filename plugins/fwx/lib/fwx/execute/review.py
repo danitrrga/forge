@@ -38,7 +38,7 @@ from fwx import config, plan, state
 from fwx.core import evidence, tags, trusted
 from fwx.execute import brief, integrate, prepare
 from fwx.execute.base import WaveError, git, out, require_top
-from fwx.execute.report import match_reply, norm_path, outside_problem, read_report_json
+from fwx.execute.report import match_reply, norm_path, outside_problem, read_report, read_report_json
 from fwx.util import nonblank
 
 THRESHOLD = 3
@@ -224,15 +224,18 @@ def _read_review(top, line, run, unit, want=()):
         return None
     if int(m.group(2)) == 0:
         return None, None
-    rep = read_report_json(file)
+    rep, why = read_report(file)
     if rep is None:
-        return None, None
+        return None, why
     if not isinstance(rep, dict) or not isinstance(rep.get("looked_at"), list) or not rep["looked_at"]:
-        return None, None
-    if not isinstance(rep.get("findings"), list) or not isinstance(rep.get("criteria"), list):
-        return None, None
-    if any(not _valid(f) for f in rep["findings"]):
-        return None, None
+        return None, "`looked_at` lists the files you read, and it is empty or missing"
+    if not isinstance(rep.get("findings"), list):
+        return None, "`findings` is a list (empty when there is none)"
+    if not isinstance(rep.get("criteria"), list):
+        return None, "`criteria` is a list, one result per criterion of the plan"
+    for k, f in enumerate(rep["findings"], 1):
+        if not _valid(f):
+            return None, "finding %d needs `id`, `file`, `claim` and `evidence` as text, an integer `line` and a `severity` of %s" % (k, ", ".join(brief.SEVERITY))
     # a defect nearby is an `outside` item with its fix; a reviewer fixes nothing and files nothing, so `issue` is null
     why = outside_problem(rep, "reviewer", False)
     if why:
@@ -240,7 +243,7 @@ def _read_review(top, line, run, unit, want=()):
     rep["outside"] = rep.get("outside", [])
     for c in rep["criteria"]:
         if not (isinstance(c, dict) and isinstance(c.get("id"), str) and c.get("met") in MET and isinstance(c.get("evidence"), str)):
-            return None, None
+            return None, "each criterion is `{id, met (one of %s), evidence}`, got %s" % (", ".join(MET), json.dumps(c)[:80])
         # a criterion that is not met is also a finding: a report where no finding names it lacks what it was asked for
         if c["met"] == "no" and not any(c["id"] in "%s %s" % (f["claim"], f["evidence"]) for f in rep["findings"]):
             return None, "criterion %s is not met and no finding names it: the claim or the evidence of the finding that reports it contains `%s`" % (c["id"], c["id"])
