@@ -183,9 +183,8 @@ def record_problems(rec, severity, head, files):
         if "recheck" in r and type(r["recheck"]) is not bool:
             out.append("%s: recheck is %r, want true or false" % (who, r["recheck"]))
         if r.get("recheck") is True:
-            rechecks.append(looked)
-            if r.get("read_at") != head:
-                out.append("%s: a recheck reads at the head, read_at is %r" % (who, r.get("read_at")))
+            if r.get("read_at") == head:
+                rechecks.append(looked)  # a recheck of an earlier fix is superseded by the last one: it counts toward nothing
             if same(r.get("model")) in NEVER_SEAT:
                 out.append("%s: a Claude Haiku recheck never counts" % who)
             elif same(r.get("model")) is not None and same(r.get("model")) == same(author.get("model")):
