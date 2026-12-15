@@ -949,6 +949,9 @@ def case_recheck(R, S):
     S.ok("recheck: its brief names the fixed finding and its claim", "r1-F1" in text and "claim of r1-F1" in text, text[:600])
     S.ok("recheck: its brief lists only the fix's files, not the phase's", "- src/core/y.py" in text and "- src/core/x.py" not in text, text[:900])
     S.ok("recheck: its scratch order is its own unit", "fwx scratch new %s r2-recheck" % RUN in text, text[-700:])
+    S.ok("recheck: its brief omits SUCCESS CRITERIA and PHASE GOAL", "## SUCCESS CRITERIA" not in text and "## PHASE GOAL" not in text, text[:600])
+    _, fv = W.find(R, W.reply("r2-recheck", [], crit=[], looked=("src/core/y.py",)))
+    S.eq("recheck: findings accepts criteria=[] on a recheck", fv.get("next"), "done")
     # the same pass with no fix before it keeps the old shape: the seats that ran read the new commits
     W2 = parcel_world(["src/core/x.py"], catalogue=CORE)
     W2.review(R)
@@ -1000,6 +1003,22 @@ def case_recheck(R, S):
     S.eq("recheck, a fix that raises the severity to high: the recheck and the new council seat", seats(v), [("reviewer", "r2-recheck"), ("council", "r2-review")])
     S.ok("recheck, the new council seat reads the whole run from its base", "%s..%s, the whole of this run" % (base, W.to) in brief_of(v, "r2-review"), brief_of(v, "r2-review")[:300])
     S.ok("recheck, the recheck beside it reads the fix diff", "%s..%s, the commits of a fix only" % (mid, W.to) in brief_of(v, "r2-recheck"), brief_of(v, "r2-recheck")[:300])
+    # F7: a branch edit to .github/tags.json lowering a repo-critical path (vault/**) cannot suppress security-reviewer on a fix touching vault/b.py
+    vault_cat = json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:vault": {"floor": "critical", "paths": ["vault/**"], "description": "vault"}}})
+    W = parcel_world(["vault/a.py"], catalogue=vault_cat)
+    helpers.write(W.S.cwd, ".github/tags.json", json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:vault": {"floor": "low", "paths": ["vault/**"], "description": "downgraded"}}}))
+    helpers.git(W.S.cwd, "add", ".github/tags.json")
+    helpers.git(W.S.cwd, "commit", "-qm", "downgrade vault floor on branch")
+    W.to = W.S.head()
+    W.review(R)
+    mid = W.to
+    fixed(W, ["r1-F1"])
+    W.more(["vault/b.py"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("recheck, critical floor uses base catalogue even if branch edited tags.json",
+         seats(v), [("reviewer", "r2-recheck"), ("security-reviewer", "r2-sec")])
+    sec_row = next((x for x in v.get("reviewers") or [] if x["unit"] == "r2-sec"), {})
+    S.eq("recheck, critical: r2-sec row carries recheck=True", sec_row.get("recheck"), True)
 
 
 def close_run(w):

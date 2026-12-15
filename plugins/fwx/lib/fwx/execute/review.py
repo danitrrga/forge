@@ -130,13 +130,13 @@ def seats(severity, security=False):
 UNIT = {"reviewer": ("", "review-%s"), "council": ("-review", "review-%s-review"), "security-reviewer": ("-sec", "review-%s-sec"), "recheck": ("-recheck", "review-%s-recheck")}
 
 
-def _critical_floor(top, cfg, frm, to):
-    """Whether the paths of `frm..to` alone reach a critical floor (a protected path included), whatever the phase's own tags are."""
+def _critical_floor(top, cfg, base, frm, to):
+    """Whether the paths of `frm..to` alone reach a critical floor in the base's catalogue (a protected path included), whatever the phase's own tags are."""
     paths = integrate._changed(top, frm, cfg, to)
     if not paths:
         return False
     try:
-        catalogue, _ = tags.load(top, frm)
+        catalogue, _ = tags.load(top, base)
         edits = trusted.trusted_edits(paths, trusted.raw_commands(cfg["project"]["checks"] or []) or None, setup=cfg["project"]["worktree_setup"] or ())
         return tags.classify(paths, catalogue, protected=cfg["project"]["protected_paths"] or [], trusted=edits)["severity"] == "critical"
     except tags.TagsError as e:
@@ -185,7 +185,7 @@ def review(cwd, part_dir, run, frm, to, security, steps):
             plan_.append((seat, base, True))
         elif not fixed:
             plan_.append((seat, frm, False))
-        elif seat == "security-reviewer" and (any((last.get("seat_of") or {}).get(i) == seat for i in last.get("ids") or []) or _critical_floor(top, cfg, frm, to)):
+        elif seat == "security-reviewer" and (any((last.get("seat_of") or {}).get(i) == seat for i in last.get("ids") or []) or _critical_floor(top, cfg, base, frm, to)):
             plan_.append((seat, frm, False))
     for seat, start, whole in plan_:
         suffix, name = UNIT[seat]
@@ -194,8 +194,9 @@ def review(cwd, part_dir, run, frm, to, security, steps):
         recheck = seat == "recheck"
         own = diff_files = integrate._changed(top, start, cfg, to)
         only = diff_files if diff_files != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
-        facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
-                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=whole, files=own, evidence=gate_line,
+        want_crit = kind == "reviewer" and not recheck
+        facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if want_crit else (), protected=protected, only=only,
+                                   goal=goal if want_crit else None, prototypes=prototypes if want_crit else None, whole=whole, files=own, evidence=gate_line,
                                    fixed=last.get("fix") or [] if recheck else ())
         row = {"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name % tag), facts, brief.render_review(facts))}
         made.append(dict(row, seat=seat) if seat == "council" else dict(row, recheck=True) if recheck or (fixed and not whole) else row)
@@ -470,7 +471,7 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
     for x in passed["reviewers"]:
         found = None
         for line in lines:
-            found = _read_review(top, line, run, x["unit"], asked if x["role"] == "reviewer" else ())
+            found = _read_review(top, line, run, x["unit"], asked if x["role"] == "reviewer" and not x.get("recheck") else ())
             if found is not None:
                 break
         rep, rejected = found if found else (None, None)
