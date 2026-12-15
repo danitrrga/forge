@@ -330,6 +330,12 @@ def _default_branch(top, cfg):
     return there[0] if len(there) == 1 else None
 
 
+def update_base(top, cfg):
+    """The merge-base of HEAD and `origin/<default branch>`, or None when the default branch is not known: where a review of the phase starts once the default branch came in."""
+    name = _default_branch(top, cfg)
+    return out(top, "merge-base", "HEAD", "refs/remotes/origin/" + name) if name else None
+
+
 def _update_from_default(top, cfg, run, result, say, soft=False):
     """Merge `origin/<default branch>` into the phase branch, `--no-ff` with the run's `Fwx-Run:` trailer (DTC-324: a pull request that conflicts
     gets no CI, and the answer is this merge, not the checks here). None when it merged clean (the quick checks and the setup ran again on the new head;
@@ -409,9 +415,8 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     if update:
         before = result["head"]
         step = _update_from_default(top, cfg, run, result, say, soft=True)
-        name = _default_branch(top, cfg)
-        if name and result["head"] != before:
-            result["base"] = out(top, "merge-base", "HEAD", "refs/remotes/origin/" + name)
+        if result["head"] != before:
+            result["base"] = update_base(top, cfg)
         return step or (0 if result["ok"] else 1, result)
     by_branch = {w["branch"]: w for w in cleanup.worktrees(top)[1:] if w["branch"]}
     for b in branches:

@@ -70,7 +70,7 @@ import time
 
 from fwx import config, state as audit, sysutil
 from fwx.core import stages, tags, verify
-from fwx.execute import cleanup, guard, orca, report, spawn
+from fwx.execute import cleanup, guard, integrate, orca, report, spawn
 from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
 
@@ -962,9 +962,10 @@ class Run:
         part loop (`review`): fixer, the gate (which pushes), a re-check over the fix. The rounds are the close run's own (`spend`)."""
         self.head = out(self.top, "rev-parse", "HEAD")
         self.at("update")
-        merged = self.merge([], update=True)
-        if merged.get("base"):  # the default branch came in: the diff to review starts at the new merge-base
-            self.args["base"] = merged["base"]
+        before = self.head
+        self.merge([], update=True)
+        if self.head != before:  # the default branch came in, merged clean or by a resolver's branch: the diff to review starts at the new merge-base
+            self.args["base"] = integrate.update_base(self.top, config.load(self.top, quiet=True)) or self.args["base"]
         self.at("close review")
         self.review()
 
