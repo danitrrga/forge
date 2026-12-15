@@ -1236,7 +1236,61 @@ def case_close_brief(R, S):
     S.ok("one-part phase: the fixer's brief has no phase-wide order", "callers" not in read(v["brief"]), "")
 
 
-CASES = [case_close_brief, case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_recheck, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
+def case_closing_seat_kept(R, S):
+    """DTC-211, DTC-200: a closing review seat's work is not lost. A rejected report says why (as the verifier's does) so the seat is relaunched with the
+    reason and a second miss stops naming it; a report whose worktree file is gone is read from the run's kept copy; a whole-phase reviewer has an hour.
+    Seen red on master (python3 plugins/fwx/tests/test_wave_review.py):
+      FAIL: a security report without criteria: rejected names criteria: got None, want a reason naming `criteria`
+      FAIL: a second rejected report stops naming the reason: got 'security-reviewer did not return', want 'security-reviewer returned a report that was rejected: ...'
+      FAIL: the worktree file gone, the kept copy is read -> next relaunch (... 'no usable report' ...)
+      FAIL: a whole-phase reviewer's limit: got 1800, want 3600"""
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx.execute import run as run_mod
+
+    def why_of(v, unit="r1-sec"):
+        return next((x.get("rejected") for x in v.get("relaunch") or [] if x.get("unit") == unit), None)
+
+    base = {"looked_at": ["src/a.py"], "findings": [], "criteria": criteria(), "outside": []}
+    bad = {"not JSON": ("{not json", "not JSON"),
+           "looked_at empty": (dict(base, looked_at=[]), "looked_at"),
+           "findings not a list": (dict(base, findings={}), "findings"),
+           "criteria missing": ({k: v for k, v in base.items() if k != "criteria"}, "criteria"),
+           "finding 2 missing a field": (dict(base, findings=[finding("F1"), {"id": "F2"}]), "finding 2")}
+    for label, (content, word) in bad.items():
+        W = World()
+        W.review(R, "--security")
+        ok = W.reply("r1", [finding("F1")])
+        line = W.reply("r1-sec", [])
+        helpers.write(os.path.dirname(W.path("r1-sec")), "report.json", content if isinstance(content, str) else json.dumps(content))
+        r, v = W.find(R, ok, line)
+        nxt(S, "a security report with %s relaunches" % label, v, "relaunch")
+        reason = why_of(v)
+        S.ok("a security report with %s: rejected names %r" % (label, word), bool(reason) and word in reason, "got %r" % reason)
+        r, v = W.find(R, ok, line)
+        S.eq("a second rejected report stops naming the reason (%s)" % label, v.get("why"),
+             "security-reviewer returned a report that was rejected: %s" % reason)
+    # the kept copy of the run when the worktree's file is gone
+    W = World()
+    W.review(R)
+    line = W.reply("r1", [finding("F1")])
+    kept = os.path.join(W.run_dir(), "reports", "r1", "report.json")
+    os.makedirs(os.path.dirname(kept))
+    os.replace(W.path("r1"), kept)
+    helpers.write(W.run_dir(), "state.json", json.dumps({"workers": {"d1": {"unit": "r1", "worktree": W.dirs["r1"], "attempt": 1}}}))
+    r, v = W.find(R, line)
+    nxt(S, "the worktree file gone, the kept copy is read", v, "fix")
+    W = World()  # control: no kept copy either is still a miss
+    W.review(R)
+    line = W.reply("r1", [finding("F1")])
+    os.remove(W.path("r1"))
+    helpers.write(W.run_dir(), "state.json", json.dumps({"workers": {"d1": {"unit": "r1", "worktree": W.dirs["r1"], "attempt": 1}}}))
+    r, v = W.find(R, line)
+    nxt(S, "control: neither the worktree file nor a kept copy", v, "relaunch")
+    S.eq("a whole-phase reviewer's limit", (run_mod.LIMIT_S["reviewer"], run_mod.LIMIT_S["security-reviewer"]), (3600, 3600))
+    S.eq("the executor's and the verifier's limits are unchanged", (run_mod.LIMIT_S["executor"], run_mod.LIMIT_S["review-verifier"]), (5400, 900))
+
+
+CASES = [case_closing_seat_kept, case_close_brief,case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_recheck, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
 
 if __name__ == "__main__":
     real = runner(ROOT)
