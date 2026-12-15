@@ -148,8 +148,7 @@ def lock_branch(top, branch):
 
 def load_state(top, run):
     try:
-        with open(os.path.join(runs_folder(top), run, "state.json"), encoding="utf-8") as f:
-            data = json.load(f)
+        data = sysutil.read_json(os.path.join(runs_folder(top), run, "state.json"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None

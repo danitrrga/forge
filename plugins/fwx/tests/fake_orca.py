@@ -53,6 +53,7 @@ def save(name, data):
     sysutil.replace(tmp, path)
 
 
+LOCK = None  # the open state.lock of the call in progress, so a hang can give it up
 STATE = {}  # the state of the call in progress: `save_state` writes it only when changed, while `state.lock` is held
 BEFORE = None
 
@@ -236,6 +237,8 @@ def main(argv):
     global BEFORE
     with open(os.path.join(DIR, "state.lock"), "a+b") as lock_f:
         sysutil.wait_lock(lock_f)
+        global LOCK
+        LOCK = lock_f
         _dispatch(argv)
 
 
@@ -446,6 +449,8 @@ def _dispatch(argv):
         if (marker or {}).get("unit") in behave.get("start_hang", []) and not os.path.exists(hung):  # Orca never answers this start: the test cuts the run here
             with open(hung, "w", encoding="utf-8") as f:
                 f.write(wt)
+            save_state()
+            sysutil.unlock(LOCK)  # a start that never answers must not hold state.lock: the test reads the fake's files while it hangs
             time.sleep(3600)
         spec_file = flag(argv, "--spec-file")
         try:

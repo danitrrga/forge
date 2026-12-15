@@ -187,7 +187,7 @@ def case_resume_cut_start(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {}, "start_hang": ["T1"]})
     p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
     got = wait_for(lambda: os.path.exists(os.path.join(w.dir, "hung-T1")) or p.poll() is not None)
-    S.ok("cut start: the first run is cut while Orca starts T1", bool(got) and p.poll() is None, "units %r" % units(w))
+    S.ok("cut start: the first run is cut while Orca starts T1", bool(got) and p.poll() is None, "run exited %r before Orca hung the start" % p.poll())
     kill_group(p)
     run = w.runs()[0] if w.runs() else ""
     st = w.state(run) if run else {}
