@@ -431,11 +431,14 @@ class Run:
     def wave(self, verb, *words, echo=None):
         return self.step("wave", verb, "--run", self.run, *words, echo=echo)
 
-    def spend(self, why, ids=()):
-        """A round for a failure (`wave fix`): ends the run when the rounds are spent. A closing run counts its own rounds (`fix_round` reads the run's steps, not the
+    def spend(self, why, ids=(), mechanical=False):
+        """A round for a failure (`wave fix`): ends the run when the rounds are spent. A `mechanical` one (a merge conflict, a red gate with no finding) spends the run's
+        own mechanical limit (`integrate.MECHANICAL_LIMIT`), never the review rounds, and its end is needs-owner naming the failure, never failed. A closing run counts its own rounds (`fix_round` reads the run's steps, not the
         phase's audit log) and ends needs-owner with the ids still open: its fix is the owner's to judge, a part's is the plan's."""
-        rc, r = self.step("wave", "fix", "--part-dir", self.part, "--run", self.run, "--why", " ".join(str(why).split())[:400])
+        rc, r = self.step("wave", "fix", "--part-dir", self.part, "--run", self.run, "--why", " ".join(str(why).split())[:400], *(["--mechanical"] if mechanical else []))
         if rc != 0 or r.get("ok") is not True:
+            if mechanical:
+                raise Stop("needs-owner", "mechanical limit exhausted (%s), a merge conflict or a red gate with no finding: %s" % (r.get("rounds"), " ".join(str(why).split())[:200]))
             closing = self.args.get("from") == "close"
             open_ids = (" (open: %s)" % ", ".join(ids)) if closing and ids else ""
             raise Stop("needs-owner" if closing else "failed", "rounds exhausted (%s)%s: %s" % (r.get("rounds"), open_ids, " ".join(str(why).split())[:200]))
@@ -828,12 +831,15 @@ class Run:
     def owner_status(self):
         return "needs-owner" if self.plane == "session" else "failed"
 
-    def merge(self, branches, final=False, findings=None):
-        """`wave merge` until it is ok: a failure goes to a fixer or a resolver, whose branch is merged next. Returns the ok result."""
+    def merge(self, branches, final=False, findings=None, update=False):
+        """`wave merge` until it is ok: a failure goes to a fixer or a resolver, whose branch is merged next. Returns the ok result. `update` (the first call only) merges the
+        default branch when the phase branch is behind it, before the work."""
         pending, keep = list(branches), list(findings or [])
         while True:
             words = ["merge", "--part-dir", self.part]
             words += (["--branches"] + pending) if pending else []
+            words += ["--update"] if update and not pending else []
+            update = False
             words += (["--findings", ",".join(keep)]) if keep else []
             words += ["--final"] if final else []
             if final:
@@ -854,7 +860,8 @@ class Run:
                 raise Stop(self.owner_status(), r.get("why") or "the merge failed and says why in no field")
             if nxt not in ("fix", "resolve"):
                 raise Stop("failed", "wave merge was not ok and said so in no field: %s" % r.get("why"))
-            self.spend(r.get("why"), findings or ())
+            # A conflict, or a red gate while no finding is being fixed, is mechanical: it does not spend the review rounds.
+            self.spend(r.get("why"), findings or (), mechanical=nxt == "resolve" or (nxt == "fix" and not keep and not (r.get("findings_check") or {}).get("ok") is False))
             job = self.executor(r["unit"], self.args["models"]["fixer"], r["brief"], self.head)
             self.run_jobs([job])
             if nxt == "resolve":
@@ -954,6 +961,10 @@ class Run:
         """The one review of the phase (`fwx wave close`): fresh seats of the parcel over `args["base"]` (the default branch's merge-base) to the checkout's HEAD, then the
         part loop (`review`): fixer, the gate (which pushes), a re-check over the fix. The rounds are the close run's own (`spend`)."""
         self.head = out(self.top, "rev-parse", "HEAD")
+        self.at("update")
+        merged = self.merge([], update=True)
+        if merged.get("base"):  # the default branch came in: the diff to review starts at the new merge-base
+            self.args["base"] = merged["base"]
         self.at("close review")
         self.review()
 
@@ -1030,6 +1041,8 @@ class Run:
             if not todo:
                 raise Stop("needs-owner", "every task of the part is already on the phase branch: nothing to execute; to run the gate and the review on it: "
                            "fwx wave run --part-dir %s --plane %s --branch %s --from gate" % (self.part, self.plane, args["branch"]))
+            self.at("update")
+            self.merge([], update=True)
             for i, w in enumerate(todo):
                 self.at("wave %s" % w["n"])
                 jobs = [self.executor(t["id"], args["models"]["executor"][t["id"]], t["brief"], self.head, self.beside(t["id"])) for t in w["tasks"] if t["id"] not in done]

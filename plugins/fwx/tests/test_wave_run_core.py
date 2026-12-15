@@ -263,6 +263,8 @@ def case_mechanical(root, S):
     m = line_of(r)
     S.ok("mechanical: a conflict and a red gate do not spend the review rounds (rounds 1): the run is done", bool(m) and m.group(2) == "done",
          "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    if m:  # seen red on the code before: got [None], want [True]
+        S.eq("update: a part run merges the default branch before wave 1", [x["args"].get("update") for x in w.steps(m.group(1), "integrate")][:1], [True])
     w = world(tasks=[task("T1", 1, ["BAD"])], recipe=(BAD,),
               behave={"files": {"T1": {"BAD": "1\n"}}, "units": {"fix-1": {"mode": "ok", "files": {"BAD": "2\n"}}, "fix-2": {"mode": "ok", "files": {"BAD": "3\n"}},
                                                              "fix-3": {"mode": "ok", "files": {"BAD": "4\n"}}}})

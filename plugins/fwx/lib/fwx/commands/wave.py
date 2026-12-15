@@ -49,7 +49,10 @@ something that must stop it before it starts, exit 2 with a reason on stderr):
       with no branch (only with --final) nothing is merged and the gate runs on the head as it is;
       exit 0 merged and green, 1 a conflict or a red check, 2 refused (a live agent holds a branch, the commits are not one per
       finding, the checkout is dirty, a usage error)
-  wave fix --part-dir D --why TEXT [--run R]     (a file in the run only with --run; the factory's job has none)
+  wave merge --part-dir D --run R --update
+      merges only the default branch, when the phase branch is behind it (the run does this once before the work, so a conflict shows first);
+      a branch that is not behind, or an unknown default branch, is exit 0 with nothing merged
+  wave fix --part-dir D --why TEXT [--run R] [--mechanical]     (a file in the run only with --run; the factory's job has none)
       exit 0 the failure may be fixed (a round spent, or the evidence already counted), 1 the
       rounds are spent and nothing was spent now, 2 usage
   wave revert --part-dir D --run R --findings IDS     exit 0, 1 a revert conflicted (aborted), 2 an id with no single commit
@@ -88,8 +91,8 @@ CHECK_USAGE = "usage: fwx base <sha> [--worktree P]   (sha: 7 to 40 hex digits)\
 SETUP_USAGE = "usage: fwx wave setup [--force]\n"
 SCRATCH_USAGE = "usage: fwx scratch new <run> <unit>   (each one folder name: letters, digits, `.`, `_`, `-`)\n"
 USAGES = {
-    "integrate": "usage: fwx wave merge --part-dir D --run R (--branches B... | --final) [--findings IDS] [--final]\n",
-    "fix-round": "usage: fwx wave fix --part-dir D (--why TEXT | --why-file PATH|-) [--run R]\n",
+    "integrate": "usage: fwx wave merge --part-dir D --run R (--branches B... | --final | --update) [--findings IDS] [--final]\n",
+    "fix-round": "usage: fwx wave fix --part-dir D (--why TEXT | --why-file PATH|-) [--run R] [--mechanical]\n",
     "revert": "usage: fwx wave revert --part-dir D --run R --findings IDS\n",
     "cleanup": "usage: fwx wave remove --run R\n",
     "summary": "usage: fwx wave --run R [--part-dir D] [--json]   |   fwx wave --part-dir D --facts\n",
@@ -456,13 +459,13 @@ def do_step(step, argv):
         argv = [w for a in argv for w in (["--why", a[len("--why="):]] if a.startswith("--why=") else [a])]  # `--why=TEXT`, as `fwx rounds --use=TEXT`
     if step == "summary" and "--facts" in argv:
         return do_facts(argv)
-    flags = {"integrate": ("--final",), "review": ("--security",), "summary": ("--json",)}.get(step, ())  # summary: JSON is its only output
+    flags = {"integrate": ("--final", "--update"), "fix-round": ("--mechanical",), "review": ("--security",), "summary": ("--json",)}.get(step, ())  # summary: JSON is its only output
     valued = {"integrate": ("--part-dir", "--run", "--findings"), "fix-round": ("--part-dir", "--why", "--run"),
               "revert": ("--part-dir", "--run", "--findings"), "cleanup": ("--run",), "summary": ("--run", "--part-dir"),
               "report": ("--part-dir", "--run", "--unit", "--line", "--plane"), "review": ("--part-dir", "--run", "--from", "--to"),
               "findings": ("--run", "--verdicts", "--control-findings")}[step]
     parsed = _parse(argv, flags, valued, many={"integrate": ("--branches",), "findings": ("--report",)}.get(step, ()))
-    need = {"integrate": ("--part-dir", "--run") + (() if parsed and "--final" in parsed[0] else ("--branches",)), "fix-round": ("--part-dir", "--why"),
+    need = {"integrate": ("--part-dir", "--run") + (() if parsed and ("--final" in parsed[0] or "--update" in parsed[0]) else ("--branches",)), "fix-round": ("--part-dir", "--why"),
             "revert": ("--part-dir", "--run", "--findings"), "cleanup": ("--run",), "summary": ("--run",),
             "report": ("--part-dir", "--run", "--unit", "--line", "--plane"), "review": ("--part-dir", "--run", "--from", "--to"), "findings": ("--run",)}[step]
     if parsed is None or parsed[1] or any(k not in parsed[0] for k in need) \
@@ -482,12 +485,12 @@ def do_step(step, argv):
         top = base.require_top(os.getcwd())
         if step == "integrate":
             branches = got.get("--branches", [])
-            args = {"part_dir": part, "run": run, "branches": branches, "findings": findings, "final": "--final" in got}
-            code, result = integrate.integrate(".", part, run, branches, findings, "--final" in got, say)
+            args = {"part_dir": part, "run": run, "branches": branches, "findings": findings, "final": "--final" in got, "update": "--update" in got}
+            code, result = integrate.integrate(".", part, run, branches, findings, "--final" in got, say, "--update" in got)
         elif step == "fix-round":
-            args = {"part_dir": part, "why": got["--why"]}
+            args = {"part_dir": part, "why": got["--why"], "mechanical": "--mechanical" in got}
             closing = ((run_mod.load_state(top, run) or {}).get("args") or {}).get("from") == "close" if run else False  # a closing run counts its own rounds
-            code, result = integrate.fix_round(".", part, got["--why"], _steps(top, run) if closing else None)
+            code, result = integrate.fix_round(".", part, got["--why"], _steps(top, run) if closing or "--mechanical" in got else None, "--mechanical" in got)
             sys.stderr.write("rounds %s\n" % result["rounds"])
         elif step == "revert":
             args = {"part_dir": part, "run": run, "findings": findings}

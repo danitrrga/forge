@@ -303,12 +303,12 @@ def _resolve_part(part_dir):
         raise WaveError(str(e))
 
 
-def integrate(cwd, part_dir, run, branches, findings=(), final=False, say=lambda line: None):
+def integrate(cwd, part_dir, run, branches, findings=(), final=False, say=lambda line: None, update=False):
     """(exit code, result): `_merge`'s result, with `next` and `why` (`next_step`) and `brief` and `unit`: for `resolve` and `fix`, the path
     of the brief written for that agent (execute/brief.py), whose BASE is the head the merge left, and the agent's unit (`resolve-1`, `fix-2`: the folder
     `fwx scratch new <run> <unit>` makes, so what `wave report --unit` takes); else None. When the brief cannot be written
     (the plan or a context file is missing) `next` is `owner` and `why` says so, followed by the failure."""
-    code, result = _merge(cwd, part_dir, run, branches, findings, final, say)
+    code, result = _merge(cwd, part_dir, run, branches, findings, final, say, update)
     result["next"], result["why"] = next_step(result, final)
     result["brief"] = result["unit"] = None
     if result["next"] in ("resolve", "fix"):
@@ -330,29 +330,36 @@ def _default_branch(top, cfg):
     return there[0] if len(there) == 1 else None
 
 
-def _update_from_default(top, cfg, run, result, say):
+def _update_from_default(top, cfg, run, result, say, soft=False):
     """Merge `origin/<default branch>` into the phase branch, `--no-ff` with the run's `Fwx-Run:` trailer (DTC-324: a pull request that conflicts
     gets no CI, and the answer is this merge, not the checks here). None when it merged clean (the quick checks and the setup ran again on the new head;
     `result["ok"]` says whether they passed), else `(1, result)` with `result["verify"]` rc 2 when it could not be done (no default branch,
     no `origin/<it>`, a failed merge that is no conflict), or, for a real conflict, the merge aborted and `result["conflict"]` = {branch:
     `origin/<default>`, files}: `next_step` calls for a resolver, whose branch is merged next as for any conflict. A fetch that fails is said
-    and the `origin/<default>` the checkout already has is merged: a stale one leaves the pull request conflicting, which stops the next round."""
-    def stop(why):
+    and the `origin/<default>` the checkout already has is merged: a stale one leaves the pull request conflicting, which stops the next round.
+    `soft` (the merge before the work, `wave merge --update`): a branch that is not behind, or a default branch that is not known, is `(0, result)` with
+    `result["ok"]` true, not a stop."""
+    lead = "" if soft else "the pull request conflicts with its base, "
+
+    def stop(why, nothing_to_do=False):
         say(why)
+        if soft and nothing_to_do:
+            result["ok"] = True
+            return 0, result
         result["ok"], result["verify"] = False, {"ran": True, "rc": 2, "line": why}
         return 1, result
 
     name = _default_branch(top, cfg)
     if not name:
-        return stop("the pull request conflicts with its base, and the default branch is not known: set project.default_branch")
+        return stop(lead + "the default branch is not known: set project.default_branch", True)
     ref = "refs/remotes/origin/" + name
     fetched = ci_gate._git(top, "fetch", "origin", name, timeout=ci_gate.PUSH_TIMEOUT_S)  # never asks for a password, no stdin, bounded: a timeout is a failed fetch
     if fetched.returncode:
         say("could not fetch origin %s (%s): merging the origin/%s this checkout has" % (name, (fetched.stderr.strip().splitlines() or ["exit %d" % fetched.returncode])[0][:120], name))
     if git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}").returncode:
-        return stop("the pull request conflicts with its base, and there is no origin/%s here to merge" % name)
+        return stop(lead + "there is no origin/%s here to merge" % name, True)
     if git(top, "merge-base", "--is-ancestor", ref, "HEAD").returncode == 0:
-        return stop("the pull request conflicts with its base, but origin/%s is already in the phase branch: the owner decides" % name)
+        return stop(("origin/%s is already in the phase branch" % name) if soft else "the pull request conflicts with its base, but origin/%s is already in the phase branch: the owner decides" % name, True)
     r = git(top, "merge", "--no-ff", "--no-edit", "-m", "Merge branch '%s' into %s" % (name, _branch(top)), "-m", "Fwx-Run: %s" % run, ref)
     if r.returncode:
         files = _unmerged(top)
@@ -371,10 +378,11 @@ def _update_from_default(top, cfg, run, result, say):
     return None
 
 
-def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda line: None):
+def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda line: None, update=False):
     """(exit code, result). The result is C.2's: {ok, head, merged, conflict, remaining (the branches after the one that conflicted,
     not merged yet: the caller merges them after the resolver), locked, findings_check, quick, verify, trusted,
-    protected}, and `setup` (the line `worktree setup failed: ...`) only when the setup after the merges failed. Raises WaveError for what stops it before it merges anything."""
+    protected}, and `setup` (the line `worktree setup failed: ...`) only when the setup after the merges failed. Raises WaveError for what stops it before it merges anything.
+    `update` merges only the default branch, when the phase branch is behind it (before the work, so a conflict shows up first): `base` is then the new merge-base."""
     top = _top(cwd)
     phase = _branch(top)
     if not os.path.isdir(part_dir):
@@ -398,6 +406,13 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     result = {"ok": False, "head": verify.head(top), "merged": [], "conflict": None, "remaining": [], "locked": [],
               "findings_check": {"ok": True, "problems": []}, "quick": {"ran": False, "cmds": [], "rc": 0},
               "verify": {"ran": False, "rc": None, "line": ""}, "trusted": [], "protected": []}
+    if update:
+        before = result["head"]
+        step = _update_from_default(top, cfg, run, result, say, soft=True)
+        name = _default_branch(top, cfg)
+        if name and result["head"] != before:
+            result["base"] = out(top, "merge-base", "HEAD", "refs/remotes/origin/" + name)
+        return step or (0 if result["ok"] else 1, result)
     by_branch = {w["branch"]: w for w in cleanup.worktrees(top)[1:] if w["branch"]}
     for b in branches:
         w = by_branch.get(b)
@@ -477,18 +492,26 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     return (0 if result["ok"] else 1), result
 
 
-def fix_round(cwd, part_dir, why, steps=None):
+MECHANICAL_LIMIT = 2  # a merge conflict or a CI repair spends this, apart from the `rounds` of the review fixes
+
+
+def fix_round(cwd, part_dir, why, steps=None, mechanical=False):
     """(exit code, result): {ok, spent, rounds, why}. Exit 0 when the failure may be fixed, 1 when the rounds were spent. `steps` (a closing run's recorded calls, as
     `wave._steps` reads them) makes the count the run's own: its earlier rounds that were granted, never the phase's audit log (which a one-part phase shares with its
-    part), and nothing is written to that audit."""
+    part), and nothing is written to that audit. `mechanical` (a conflict, a red gate with no finding) counts only the run's own mechanical rounds against
+    MECHANICAL_LIMIT, from `steps`, and writes nothing to the audit: the review rounds are not spent."""
     top = _top(cwd)
     if not os.path.isdir(part_dir):
         raise WaveError("--part-dir %s is not a folder" % part_dir)
     if not why.strip():
         raise WaveError("--why needs a reason")
+    if mechanical:
+        used = len([x for x in steps or [] if x.get("step") == "fix-round" and x.get("args", {}).get("mechanical") and (x.get("result") or {}).get("ok") is True])
+        ok = used < MECHANICAL_LIMIT
+        return (0 if ok else 1), {"ok": ok, "spent": ok, "mechanical": True, "rounds": "%d/%d" % (used + ok, MECHANICAL_LIMIT), "why": why}
     cap = rounds.cap(part_dir)
     if steps is not None:
-        used = len([x for x in steps if x.get("step") == "fix-round" and (x.get("result") or {}).get("ok") is True])
+        used = len([x for x in steps if x.get("step") == "fix-round" and not x.get("args", {}).get("mechanical") and (x.get("result") or {}).get("ok") is True])
         if used >= cap:
             return 1, {"ok": False, "spent": False, "rounds": "%d/%d" % (used, cap), "why": why}
         return 0, {"ok": True, "spent": True, "rounds": "%d/%d" % (used + 1, cap), "why": why}
