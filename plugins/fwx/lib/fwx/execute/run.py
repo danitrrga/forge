@@ -437,10 +437,10 @@ class Run:
         phase's audit log) and ends needs-owner with the ids still open: its fix is the owner's to judge, a part's is the plan's."""
         rc, r = self.step("wave", "fix", "--part-dir", self.part, "--run", self.run, "--why", " ".join(str(why).split())[:400], *(["--mechanical"] if mechanical else []))
         if rc != 0 or r.get("ok") is not True:
-            if mechanical:
-                raise Stop("needs-owner", "mechanical limit exhausted (%s), a merge conflict or a red gate with no finding: %s" % (r.get("rounds"), " ".join(str(why).split())[:200]))
             closing = self.args.get("from") == "close"
             open_ids = (" (open: %s)" % ", ".join(ids)) if closing and ids else ""
+            if mechanical:
+                raise Stop("needs-owner", "mechanical limit exhausted (%s)%s, a merge conflict or a red gate with no finding: %s" % (r.get("rounds"), open_ids, " ".join(str(why).split())[:200]))
             raise Stop("needs-owner" if closing else "failed", "rounds exhausted (%s)%s: %s" % (r.get("rounds"), open_ids, " ".join(str(why).split())[:200]))
 
     # ---- the orchestrator ------------------------------------------------------------------------------------------------------
