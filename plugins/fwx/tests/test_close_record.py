@@ -284,6 +284,10 @@ def case_github(wr):
         r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"])
         head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
         s.ok("github: unpushed head, the post is SKIP naming the head", any(x.startswith("post: SKIP") and head in x for x in r.stdout.splitlines()), r.stdout)
+        # a close that did not post is not done: closing.md reads exit 0 as finished and the gate would wait for a record nobody posts, and
+        # the arm waits for the post. Red before: FAIL github: unpushed head, the close fails and does not arm: got (0, ['merge: ...SKIP...'])
+        s.ok("github: unpushed head, the close fails and does not arm",
+             r.returncode == 1 and not any(x.startswith("merge: ") for x in r.stdout.splitlines()), "exit %d, %r" % (r.returncode, r.stdout[-300:]))
         branch = helpers.git(w.cwd, "symbolic-ref", "--short", "HEAD").strip()
         helpers.git(w.cwd, "update-ref", "refs/remotes/origin/" + branch, head)
         open(log, "w").close()
