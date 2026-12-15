@@ -246,7 +246,7 @@ def _agent_common(kind, unit, ctx, head, scope, files, trailers):
     paths = ctx["paths"]
     return {"kind": kind, "unit": unit, "name": "%s %s" % ("conflict resolver" if kind == "resolve" else "fixer", unit), "run": ctx["run"],
             "part": ctx["part"], "head": head, "files": files, "scope": scope, "trailers": trailers, "plan": paths["plan"], "config": paths["config"],
-            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")]}
+            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": _context_files(paths)}
 
 
 def resolver_facts(conflict, head, trailer, unit, ctx, merge):

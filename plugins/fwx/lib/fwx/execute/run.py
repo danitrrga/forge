@@ -814,7 +814,7 @@ class Run:
                 job.note = r.get("note") or ""
                 return False
             if nxt == "retry":
-                self.spend(r.get("why"))
+                self.spend(r.get("why"), findings or ())
                 job.prev, job.note = r.get("last"), ""
                 return False
             if nxt == "owner":
@@ -853,7 +853,7 @@ class Run:
                 raise Stop(self.owner_status(), r.get("why") or "the merge failed and says why in no field")
             if nxt not in ("fix", "resolve"):
                 raise Stop("failed", "wave merge was not ok and said so in no field: %s" % r.get("why"))
-            self.spend(r.get("why"))
+            self.spend(r.get("why"), findings or ())
             job = self.executor(r["unit"], self.args["models"]["fixer"], r["brief"], self.head)
             self.run_jobs([job])
             if nxt == "resolve":
@@ -881,10 +881,13 @@ class Run:
                 if job.seat == "council" and not self.read(line):  # a seat Orca ended failed or stopped without a review: once on Claude, never twice
                     rec = self.st["workers"].get("%s/%d" % (job.unit, self.counts[job.unit])) or {}
                     if rec.get("state") in ("failed", "stopped"):
-                        if self.st.get("fallback"):
-                            raise Stop("failed", "the council seat %s ended %s again on Claude %s: %s" % (job.unit, rec["state"], self.st["fallback"]["model"], str(line or "no reply")[:200]))
-                        self.fall_back("worker %s ended %s: %s" % (job.unit, rec["state"], str(line or "no reply")[:150]))
-                        return False
+                        if rec.get("agent") == "claude":
+                            if self.st.get("fallback"):
+                                raise Stop("failed", "the council seat %s ended %s again on Claude %s: %s" % (job.unit, rec["state"], self.st["fallback"]["model"], str(line or "no reply")[:200]))
+                        else:
+                            if not self.st.get("fallback"):
+                                self.fall_back("worker %s ended %s: %s" % (job.unit, rec["state"], str(line or "no reply")[:150]))
+                            return False
                 lines[job.unit] = line
                 return True
             job.on_line = on_line

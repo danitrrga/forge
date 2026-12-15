@@ -404,6 +404,32 @@ def case_fix_head(wr):
         s.ok("fix head: control, a recheck that missed new.py fails the close", r.returncode == 1 and "new.py" in r.stdout, "exit %d, %r" % (r.returncode, r.stdout[-300:]))
     finally:
         wr._cleanup_world(w)
+    # C2: high parcel whose close fix adds new.py passes the gate and starts zero antigravity seats after fix-1
+    cat = json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:core": {"floor": "high", "paths": ["src/core/**"], "description": "core"}}})
+    wh = wr.world(tasks=[wp.task("T1", 1, ["src/core/a.py"])],
+                  behave={"files": {"T1": {"src/core/a.py": "a\n"}},
+                          "units": {"r1": {"mode": "ok", "findings": [dict(finding, file="src/core/a.py")]},
+                                    "r1-verifier": {"mode": "ok", "verdicts": [{"id": "r1-F1", "verdict": "fix", "severity": "medium", "reason": "real"}]},
+                                    "fix-1": {"mode": "ok", "files": {"new.py": "x\n"}, "findings": ["r1-F1"]}}})
+    lookers(wh)
+    try:
+        helpers.write(wh.cwd, ".github/tags.json", cat)
+        helpers.git(wh.cwd, "add", ".github/tags.json")
+        helpers.git(wh.cwd, "commit", "-qm", "catalogue")
+        helpers.git(wh.repo, "update-ref", "refs/heads/master", helpers.git(wh.cwd, "rev-parse", "HEAD").strip())
+        helpers.write(wh.cwd, "src/core/a.py", "a\n")
+        helpers.git(wh.cwd, "add", "src/core/a.py")
+        helpers.git(wh.cwd, "commit", "-qm", "T1")
+        r = close(wh, looked={"r1": ["src/core/a.py"], "r1-review": ["src/core/a.py"], "r2-recheck": ["src/core/a.py", "new.py"]})
+        s.eq("fix head (high): close exit", (r.returncode, r.stdout[-300:] if r.returncode else ""), (0, ""))
+        rec_path = os.path.join(wh.part, "research", "close-record.json")
+        r2 = helpers.fwx(wh.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=wh.env())
+        s.eq("fix head (high): record passes gate check", (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+        starts = wh.starts()
+        fix_idx = next((i for i, x in enumerate(starts) if x["unit"] == "fix-1"), len(starts))
+        s.eq("fix head (high): zero antigravity seats after fix-1", [x for x in starts[fix_idx + 1:] if x["agent"] == "antigravity"], [])
+    finally:
+        wr._cleanup_world(wh)
 
 
 def case_sec_fix():
