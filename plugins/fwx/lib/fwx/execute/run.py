@@ -75,7 +75,7 @@ from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
 
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
-LIMIT_S = {"executor": 90 * 60, "reviewer": 30 * 60, "security-reviewer": 30 * 60, "review-verifier": 15 * 60}
+LIMIT_S = {"executor": 90 * 60, "reviewer": 60 * 60, "security-reviewer": 60 * 60, "review-verifier": 15 * 60}
 STATES = ("done", "failed", "needs-owner")
 RELEASE_TRIES = 3
 REPLY_GRACE_S = 15.0
