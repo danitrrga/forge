@@ -119,7 +119,7 @@ def seats(severity, security=False):
     return out + ["security-reviewer"] * (severity == "critical" or bool(security))
 
 
-UNIT = {"reviewer": ("", "review-%s"), "council": ("-council", "review-%s-council"), "security-reviewer": ("-sec", "review-%s-sec")}
+UNIT = {"reviewer": ("", "review-%s"), "council": ("-review", "review-%s-review"), "security-reviewer": ("-sec", "review-%s-sec")}
 
 
 def review(cwd, part_dir, run, frm, to, security, steps):

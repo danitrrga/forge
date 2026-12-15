@@ -31,8 +31,8 @@ from fwx.execute import prepare, review, run as run_mod
 from fwx.execute.base import WaveError, out, require_top
 
 RECORD_FILE = os.path.join("research", "close-record.json")  # where the .fwx naming rule of `forge commit` takes it
-UNIT = re.compile(r"r\d+(-council|-sec)?\Z")
-SEATS = {"": "reviewer", "-council": "council", "-sec": "security-reviewer"}
+UNIT = re.compile(r"r\d+(-review|-council|-sec)?\Z")  # `-council` is the second seat's unit in the run folders of an earlier phase
+SEATS = {"": "reviewer", "-review": "council", "-sec": "security-reviewer"}
 
 
 def _tasks(phase):
@@ -102,7 +102,7 @@ def _landed(steps, at, ident):
 
 
 def record_of_run(top, st, head, parcel):
-    """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-council` and `rN-sec`:
+    """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-review` (`rN-council` in an earlier phase's run) and `rN-sec`:
     each seat's LAST worker is the reviewer (its dispatch is the session) and the model is the one that worker was STARTED with (the run's record of the start, so a
     relaunched or fallen-back seat is named as it ran; an older run without it, the configuration's), `looked_at` is everything the seat reported reading over
     the run, and the findings are the rows of every pass (the last row of an id wins). A finding routed `fix` is `fixed:` only when its fix landed and a later pass
@@ -118,7 +118,7 @@ def record_of_run(top, st, head, parcel):
     for w in sorted(st.get("workers", {}).values(), key=lambda w: w.get("started") or 0):
         m = UNIT.match(w.get("unit") or "")
         if m:
-            workers.setdefault(m.group(1) or "", []).append(w)
+            workers.setdefault({"-council": "-review"}.get(m.group(1), m.group(1) or ""), []).append(w)
     looked = {}
     for r in steps:
         if r.get("step") == "findings":

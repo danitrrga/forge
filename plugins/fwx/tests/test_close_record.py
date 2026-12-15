@@ -330,6 +330,27 @@ def case_github(wr):
         wr._cleanup_world(w)
 
 
+def case_seat_units():
+    """The second seat's unit is `rN-review`; a run folder of an earlier phase names it `rN-council` and must give the same record (DTC-323). Seen red on the
+    code before it:  FAIL: seat units: rN-review is the second seat: got [('opus', 'd1')], want [('opus', 'd1'), ('gemini-4-neon', 'd2')]"""
+    from fwx.execute import close as close_mod
+    def run(unit2):
+        st = {"run": "run-1", "args": {"models": {"reviewer": "opus", "council": "gemini-4-neon", "security_reviewer": "opus", "fixer": "sonnet"}},
+              "workers": {"a": {"unit": "r1", "started": 1, "model": "opus", "dispatch": "d1"},
+                          "b": {"unit": unit2, "started": 2, "model": "gemini-4-neon", "agent": "antigravity", "dispatch": "d2"}}}
+        saved = close_mod._steps
+        close_mod._steps = lambda top, r: [{"step": "review", "result": {}}]
+        try:
+            rec = close_mod.record_of_run("/t", st, "H", {"severity": "high"})
+        finally:
+            close_mod._steps = saved
+        return [(x["model"], x["session"]) for x in rec["reviewers"]]
+    want = [("opus", "d1"), ("gemini-4-neon", "d2")]
+    s.eq("seat units: rN-review is the second seat", run("r1-review"), want)
+    s.eq("seat units: rN-council of an earlier run gives the same record", run("r1-council"), want)
+    s.eq("seat units: control, an unknown suffix is no seat", run("r1-other"), want[:1])
+
+
 def case_text(S=s):
     tpl = open(os.path.join(ROOT, "templates", "phase", "report.md"), encoding="utf-8").read()
     body = [x for x in tpl.splitlines() if x.strip() and not x.startswith("<!--")]
@@ -343,6 +364,7 @@ def case_text(S=s):
 if __name__ == "__main__":
     import wave_run_world as wr
     case_text()
+    case_seat_units()
     case_two_part(wr)
     case_reuse(wr)
     case_reuse_base()

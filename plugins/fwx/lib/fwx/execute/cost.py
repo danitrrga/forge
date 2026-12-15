@@ -107,7 +107,7 @@ def _role(unit):
         return "fixer"
     if unit.endswith("-verifier"):
         return "verifier"
-    if unit.endswith("-council"):
+    if unit.endswith(("-review", "-council")):
         return "council fallback"
     if unit.endswith("-sec"):
         return "security"
