@@ -236,11 +236,11 @@ def _steps(runs_dir, name, kind):
 
 def findings_cost(runs_dir, part_dir):
     """`{runs, total, part, close, by_severity: {severity: counts}, close_fix_files}` of the phase's runs, counts being `{found, fix, fixed, consider, dismissed}`: a finding
-    once per run and id (its last `findings` step gives its route and severity), `fixed` when an `integrate` step of its run that merged a fix for it succeeded. A run
-    named `...-close-<sha>-<n>` is the close's; `close_fix_files` are the files of the findings its fixes fixed."""
+    once per run and id (its last `findings` step gives its route and verified severity), `fixed` when an `integrate` step of its run that merged a fix for it succeeded.
+    A close run has `args.from == "close"` (falling back to `-close-<sha>-<n>` only for older states without `args.from`); `close_fix_files` are the files of the findings its fixes fixed."""
     items, fixed, close_keys = {}, set(), set()
     runs = _states(runs_dir, part_dir)
-    for name, _ in runs:
+    for name, st in runs:
         for d in _steps(runs_dir, name, "findings"):
             r = d["result"]
             for it in r.get("items") or []:
@@ -249,6 +249,10 @@ def findings_cost(runs_dir, part_dir):
             for i, route in (r.get("routes") or {}).items():
                 if (name, i) in items:
                     items[(name, i)]["route"] = route
+            for group in ("fix", "consider"):
+                for it in r.get(group) or []:
+                    if isinstance(it, dict) and (name, it.get("id")) in items and it.get("severity") in ("low", "medium", "high"):
+                        items[(name, it["id"])]["severity"] = it["severity"]
         carried = set()
         for d in _steps(runs_dir, name, "*"):
             if d.get("step") == "review":
@@ -262,7 +266,9 @@ def findings_cost(runs_dir, part_dir):
                     carried.clear()
                 elif ids and not bad:
                     carried |= ids
-        if re.search(r"-close-[^-]+-\d+$", name):
+        args = st.get("args") if isinstance(st.get("args"), dict) else {}
+        is_close = (args.get("from") == "close") if "from" in args else bool(re.search(r"-close-[^-]+-\d+$", name))
+        if is_close:
             close_keys |= {k for k in items if k[0] == name}
     close = {k: v for k, v in items.items() if k in close_keys}
     return {"runs": len(runs), "total": _count(items, fixed), "part": _count({k: v for k, v in items.items() if k not in close_keys}, fixed),

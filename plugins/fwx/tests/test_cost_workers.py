@@ -56,10 +56,12 @@ def worker(unit, role, agent="claude", model="opus", state="succeeded", attempt=
     return "%s/%d" % (unit, attempt), rec
 
 
-def run(name, part, started, workers, steps=(), fallback=None):
+def run(name, part, started, workers, steps=(), fallback=None, args=None):
     d = os.path.join(runs, name)
     os.makedirs(d)
     st = {"run": name, "part_dir": part, "started": started, "workers": dict(workers), "fallback": fallback}
+    if args is not None:
+        st["args"] = args
     with open(os.path.join(d, "state.json"), "w", encoding="utf-8") as f:
         json.dump(st, f)
     for n, end in steps:
@@ -219,5 +221,30 @@ step("46-cirepair-close-aaa-1", "6-integrate.json", {"step": "integrate", "exit"
 fd_ci = cost.findings_cost(runs, fp_ci)
 s.eq("ci repair: r1-F1 landed via repair integrate, r1-F2 refused by findings_check did not", fd_ci["close"], cnt(2, 2, 1, 0, 0))
 s.eq("ci repair: close_fix_files contains only r1-F1's file", fd_ci["close_fix_files"], ["src/a.py"])
+
+# F8: a phase slug ending in `-close` (like `47-review-at-close`) splits part vs close runs by state.args.from, not name regex
+fp_slug = os.path.join(tmp, "phases", "47-review-at-close")
+run("47-review-at-close-aaa-1", fp_slug, 70.0, [], args={"from": None})
+run("47-review-at-close-close-bbb-1", fp_slug, 80.0, [], args={"from": "close"})
+verdict("47-review-at-close-aaa-1", "2-findings.json", [item("r1-F1", "medium", "p.py")], {"r1-F1": "consider"})
+verdict("47-review-at-close-close-bbb-1", "2-findings.json", [item("r1-F1", "high", "c.py")], {"r1-F1": "fix"})
+merged("47-review-at-close-close-bbb-1", "3-integrate.json", ["r1-F1"])
+fd_slug = cost.findings_cost(runs, fp_slug)
+s.eq("F8: -close slug part run is counted under part, not close", (fd_slug["part"], fd_slug["close"]),
+     (cnt(1, 0, 0, 1, 0), cnt(1, 1, 1, 0, 0)))
+
+# F9: verifier severity override in fix/consider updates by_severity
+fp_sev = os.path.join(tmp, "phases", "48-sev")
+run("48-sev-close-aaa-1", fp_sev, 90.0, [], args={"from": "close"})
+step("48-sev-close-aaa-1", "2-findings.json", {"step": "findings", "exit": 0, "result": {
+    "next": "fix",
+    "items": [item("r1-F1", "low", "a.py"), item("r1-F2", "high", "b.py")],
+    "routes": {"r1-F1": "fix", "r1-F2": "consider"},
+    "fix": [item("r1-F1", "high", "a.py")],
+    "consider": [item("r1-F2", "low", "b.py")],
+}})
+fd_sev = cost.findings_cost(runs, fp_sev)
+s.eq("F9: verifier severity overrides flow into by_severity", fd_sev["by_severity"],
+     {"high": cnt(1, 1, 0, 0, 0), "low": cnt(1, 0, 0, 1, 0)})
 
 s.done()
