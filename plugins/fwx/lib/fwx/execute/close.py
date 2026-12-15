@@ -31,25 +31,27 @@ from fwx.execute import prepare, review, run as run_mod
 from fwx.execute.base import WaveError, out, require_top
 
 RECORD_FILE = os.path.join("research", "close-record.json")  # where the .fwx naming rule of `forge commit` takes it
-UNIT = re.compile(r"r\d+(-review|-council|-sec)?\Z")  # `-council` is the second seat's unit in the run folders of an earlier phase
-SEATS = {"": "reviewer", "-review": "council", "-sec": "security-reviewer"}
+UNIT = re.compile(r"r\d+(-review|-council|-sec|-recheck)?\Z")  # `-council` is the second seat's unit in the run folders of an earlier phase
+SEATS = {"": "reviewer", "-review": "council", "-sec": "security-reviewer", "-recheck": "reviewer"}
 
 
 def _tasks(phase):
-    """(the phase's plan data, every task of its plan and its subparts' plans, the parts: subpart folders, or the phase itself)."""
+    """(the phase's plan data, every task of its plan and its subparts' plans, the parts: subpart folders, or the phase itself, the criteria of the phase and of each part, a part's namespaced `<part>/C<n>`)."""
     paths = state.phase_paths(phase)
     try:
         data = plan.load_plan(paths["plan"])
     except (plan.PlanError, OSError) as e:
         raise WaveError("the plan of the phase cannot be read: %s" % e)
     parts = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(phase, "*", "plan.md")))
-    tasks = list(data["tasks"])
+    tasks, criteria = list(data["tasks"]), list(data["criteria"])
     for part in parts:
         try:
-            tasks += plan.load_plan(state.phase_paths(part)["plan"])["tasks"]
+            sub = plan.load_plan(state.phase_paths(part)["plan"])
         except (plan.PlanError, OSError) as e:
             raise WaveError("the plan of %s cannot be read: %s" % (os.path.basename(part), e))
-    return data, tasks, parts or [phase]
+        tasks += sub["tasks"]
+        criteria += [dict(c, id="%s/%s" % (os.path.basename(part).split("-")[0], c["id"])) for c in sub["criteria"]]
+    return data, tasks, parts or [phase], criteria
 
 
 def _merge_base(top, cfg, head):
@@ -101,6 +103,12 @@ def _landed(steps, at, ident):
     return False
 
 
+def _suffix(unit):
+    """The seat suffix of a unit: `-council` of an earlier phase's run is `-review`."""
+    s = UNIT.match(unit).group(1) or ""
+    return {"-council": "-review"}.get(s, s)
+
+
 def record_of_run(top, st, head, parcel):
     """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-review` (`rN-council` in an earlier phase's run) and `rN-sec`:
     each seat's LAST worker is the reviewer (its dispatch is the session) and the model is the one that worker was STARTED with (the run's record of the start, so a
@@ -114,29 +122,31 @@ def record_of_run(top, st, head, parcel):
         return None
     models = st["args"]["models"]
     fall = st.get("fallback")
+    reads = {(r.get("result") or {}).get("pass"): (r.get("result") or {}).get("to") for r in reviews}
     workers = {}
     for w in sorted(st.get("workers", {}).values(), key=lambda w: w.get("started") or 0):
-        m = UNIT.match(w.get("unit") or "")
-        if m:
-            workers.setdefault({"-council": "-review"}.get(m.group(1), m.group(1) or ""), []).append(w)
+        if UNIT.match(w.get("unit") or ""):
+            workers[w["unit"]] = w  # the last worker of a unit is its reviewer: a relaunched seat is named as it ran
     looked = {}
     for r in steps:
         if r.get("step") == "findings":
             for unit, files in ((r.get("result") or {}).get("looked_at") or {}).items():
                 looked.setdefault(unit, set()).update(files)
     revs, council_on_claude = [], None
-    for suffix, seat in SEATS.items():
-        mine = workers.get(suffix)
-        if not mine:
-            continue
-        units = {w["unit"] for w in mine}
-        last = mine[-1]
+    suffixes = list(SEATS)
+    for unit, last in sorted(workers.items(), key=lambda kv: (int(kv[0].split("-")[0][1:]), suffixes.index(_suffix(kv[0])))):
+        tag, suffix = unit.split("-")[0], _suffix(unit)
+        seat = SEATS[suffix]
         model = last.get("model") or ((fall or {}).get("model") if seat == "council" and fall else models["security_reviewer" if seat == "security-reviewer" else seat])
         if seat == "council" and (last.get("agent") == "claude" or (not last.get("agent") and fall)):
             council_on_claude = (fall or {}).get("why") or "the council seat runs on Claude (agents.council): Opus and Sonnet stand for the two model families"
-        revs.append({"model": model, "session": last.get("dispatch") or "%s/%s" % (st["run"], last["unit"]),
-                     "lens": "security" if seat == "security-reviewer" else "general",
-                     "looked_at": sorted(set().union(*(looked.get(u, set()) for u in units)))})
+        entry = {"model": model, "session": last.get("dispatch") or "%s/%s" % (st["run"], last["unit"]),
+                 "lens": "security" if seat == "security-reviewer" else "general", "looked_at": sorted(looked.get(unit, set()))}
+        if reads.get(tag):
+            entry["read_at"] = reads[tag]
+        if suffix == "-recheck":
+            entry["recheck"] = True
+        revs.append(entry)
     rows = {}
     for i, r in enumerate(steps):
         if r.get("step") == "findings":
@@ -178,7 +188,7 @@ def _reuse(top, part, base, head, parcel, files, closing=False):
     return None
 
 
-def _fresh(top, cfg, phase, data, tasks, base, head, say):
+def _fresh(top, cfg, phase, data, tasks, criteria, base, head, say):
     """The closing review: a run of its own, driven to its end. (status, line, state of the run)."""
     paths = state.phase_paths(phase)
     branch = out(top, "symbolic-ref", "--short", "-q", "HEAD")
@@ -200,7 +210,7 @@ def _fresh(top, cfg, phase, data, tasks, base, head, say):
                    "review_verifier": prepare._model(cfg, "review-verifier", "small"), "security_reviewer": prepare._apart(cfg, "security-reviewer", size, tasks)},
         "agents": {r: config.agent(cfg, r) for r in ("executor", "reviewer", "council", "review-verifier", "security-reviewer")},
         "waves": [], "done": [], "plan_failures": [], "security": {"needed": bool(asked), "why": " and ".join(asked) or "not asked for"},
-        "criteria": data["criteria"], "fix": None, "revert": [], "from": "close", "control_findings": [],
+        "criteria": criteria, "fix": None, "revert": [], "from": "close", "control_findings": [],
     }
     lock = run_mod.lock_branch(top, branch)  # held to the end of the process, as `wave run` holds it
     try:
@@ -227,7 +237,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         raise WaveError(str(e))
     head = out(top, "rev-parse", "HEAD")
     base = _merge_base(top, cfg, head)
-    data, tasks, parts = _tasks(phase)
+    data, tasks, parts, criteria = _tasks(phase)
     parcel = review.parcel(top, {"tasks": tasks}, cfg, base, head)
     emit("Parcel: " + tags.line(parcel))
     files = _files(top, base, head)
@@ -242,10 +252,17 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         elif shut:
             rec, how = shut[0], "reused the closing review of run %s (it covered %s)" % (shut[1], head[:8])
         else:
-            status, line, st = _fresh(top, cfg, phase, data, tasks, base, head, say)
+            status, line, st = _fresh(top, cfg, phase, data, tasks, criteria, base, head, say)
             if status != "done" or not st:
                 emit("closing review: %s" % line)
                 return 3 if status == "needs-owner" else 1
+            head = out(top, "rev-parse", "HEAD")  # the closing run's fixes moved the branch: the record is for the head they made
+            base = _merge_base(top, cfg, head)
+            files = _files(top, base, head)
+            moved = review.parcel(top, {"tasks": tasks}, cfg, base, head)
+            if moved != parcel:
+                parcel = moved
+                emit("Parcel: " + tags.line(parcel))
             rec, how = record_of_run(top, st, head, parcel), "closing review run %s: fresh seats over %s..%s" % (st["run"], base[:8], head[:8])
             if rec is None:
                 emit("closing review: run %s recorded no review pass" % st["run"])
@@ -276,7 +293,11 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         emit("labels: " + x)
     labels_failed = bool(rc)
     code = 1 if rc else 0
-    if rec is not None:
+    branch = out(top, "symbolic-ref", "--short", "-q", "HEAD")
+    pushed = out(top, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch) if branch else None
+    if rec is not None and pushed != rec["head"]:
+        emit("post: SKIP (origin/%s is not at %s: push the branch, then run the close again)" % (branch or "HEAD", rec["head"]))
+    elif rec is not None:
         rc, text = _fwx(top, "tags", "record", "--post", "--pr", str(pr), *common, os.path.join(phase, RECORD_FILE))
         emit("post: " + (text.splitlines() or [""])[-1])
         code = code or (1 if rc else 0)  # any failure, `NOT RUN, NOT ARMED` (exit 2) included: a close that did not post is not done
