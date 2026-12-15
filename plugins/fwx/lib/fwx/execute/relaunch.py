@@ -97,8 +97,7 @@ def command(folder):
 
 def _read(path):
     try:
-        with open(path, encoding="utf-8") as f:
-            got = json.load(f)
+        got = sysutil.read_json(path)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
@@ -110,8 +109,7 @@ def _read(path):
 
 def _pid(folder):
     try:
-        with open(os.path.join(folder, "started.json"), encoding="utf-8") as f:
-            pid = json.load(f).get("pid")
+        pid = sysutil.read_json(os.path.join(folder, "started.json")).get("pid")
     except (OSError, ValueError, AttributeError):
         return None
     return pid if isinstance(pid, int) and not isinstance(pid, bool) else None

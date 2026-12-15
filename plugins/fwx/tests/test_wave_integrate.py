@@ -853,7 +853,7 @@ def case_cleanup(R, S):
     helpers.write(sc.trees[dirty], "untracked.txt", "x\n")
     sc.lock(stale, *sc.dead())
     sc.lock(livel, *sc.live())
-    p = subprocess.Popen(["sleep", "300"], cwd=sc.trees[busy], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], cwd=sc.trees[busy], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sc.procs.append(p)
     r = sc.call(R, "cleanup", "--run", sc.run)
     v = ok_json(S, "cleanup", r)
