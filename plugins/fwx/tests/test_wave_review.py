@@ -896,7 +896,7 @@ def case_seats(R, S):
 
 def case_seats_rise(R, S):
     """A parcel that rises between review steps adds only the seats not yet run, over the whole base..head; the seats that ran review
-    the new commits. After a fix round, a critical parcel is reviewed again whole by every seat. Seen red on the code before it:
+    the new commits. After a fix round the seats are the recheck's (case_recheck). Seen red on the code before it:
       FAIL: a rise to high adds the council seat -> got [('reviewer', 'r2')], want [('reviewer', 'r2'), ('council', 'r2-review')]"""
     W = parcel_world(["n2.txt"], catalogue=CORE)
     base = W.frm
@@ -910,17 +910,7 @@ def case_seats_rise(R, S):
     S.ok("rise: the seat that ran reviews the new commits only", "%s..%s, the commits of a fix only" % (mid, W.to) in by.get("reviewer", ""), by.get("reviewer", "")[:200])
     S.ok("rise: the seat that is new reads the whole run from its base", "%s..%s, the whole of this run" % (base, W.to) in by.get("council", ""), by.get("council", "")[:200])
     S.eq("rise: the parcel is recomputed over base..head, not the pass's commits", (v.get("parcel") or {}).get("severity"), "high")
-    # critical: a second pass after the fixes is whole for every seat
-    W = parcel_world(["hooks/a.py"])
-    base = W.frm
-    W.review(R)
-    first_to = W.to
-    W.step_file("2-findings.json", {"step": "findings", "result": {"next": "fix"}})
-    W.more(["hooks/b.py"])
-    r, v = W.review(R, frm=first_to, to=W.to)
-    S.eq("critical, after a fix: every seat again", seats(v), [("reviewer", "r2"), ("council", "r2-review"), ("security-reviewer", "r2-sec")])
-    S.ok("critical, after a fix: each seat reads the whole run", all("%s..%s, the whole of this run" % (base, W.to) in read(x["brief"]) for x in v.get("reviewers") or []),
-         str([read(x["brief"])[:160] for x in v.get("reviewers") or []]))
+    # critical: after a fix the whole-diff re-read of every seat is gone (phase 18): the recheck and the lens whose fix it was, see case_recheck
     W = parcel_world(["hooks/a.py"])
     W.review(R)
     first_to = W.to
@@ -929,6 +919,87 @@ def case_seats_rise(R, S):
     S.eq("critical, control: the second step still has the three seats (council fix O11)", seats(v), [("reviewer", "r2"), ("council", "r2-review"), ("security-reviewer", "r2-sec")])
     S.ok("critical, control: with no fix round before it the second step reviews the new commits only",
          bool(v.get("reviewers")) and all("the commits of a fix only" in read(x["brief"]) for x in v.get("reviewers") or []), "")
+
+
+def case_recheck(R, S):
+    """DTC-304 and Q9a: a pass after a fix seats one fresh `recheck` (unit rN-recheck, role reviewer) over the fix diff, whose brief names the fixed findings and
+    lists the phase's files; the security reviewer is re-seated over the fix diff only when it ran and a fixed id is its own or the fix touches a critical-floor
+    path; a seat newly owed by a raised severity reads the whole range; the whole-diff re-read of a critical parcel after a fix is gone. Seen red on the code before it:
+      FAIL: recheck, high after a fix: the seats -> got [('reviewer', 'r2'), ('council', 'r2-review')], want [('reviewer', 'r2-recheck')]
+      FAIL: recheck, critical after a fix: the seats -> got [('reviewer', 'r2'), ('council', 'r2-review'), ('security-reviewer', 'r2-sec')], want [('reviewer', 'r2-recheck'), ('security-reviewer', 'r2-sec')]"""
+    def fixed(W, ids=(), seat_of=None):
+        fix = [{"id": i, "file": "src/a.py", "line": 3, "claim": "claim of " + i, "evidence": "e", "severity": "high"} for i in ids]
+        W.step_file("2-findings.json", {"step": "findings", "result": {"next": "fix", "ids": list(ids), "fix": fix, "seat_of": seat_of or {}}})
+
+    def brief_of(v, unit):
+        return read(next((x["brief"] for x in v.get("reviewers") or [] if x["unit"] == unit), os.devnull))
+
+    W = parcel_world(["src/core/x.py"], catalogue=CORE)
+    base = W.frm
+    W.review(R)
+    mid = W.to
+    fixed(W, ["r1-F1"])
+    W.more(["src/core/y.py"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("recheck, high after a fix: the seats", seats(v), [("reviewer", "r2-recheck")])
+    row = (v.get("reviewers") or [{}])[0]
+    S.eq("recheck: its role is the reviewer's and it says it is a recheck", (row.get("role"), row.get("recheck"), v.get("seats")), ("reviewer", True, ["recheck"]))
+    text = brief_of(v, "r2-recheck")
+    S.ok("recheck: it reads the fix diff only", "%s..%s, the commits of a fix only" % (mid, W.to) in text, text[:300])
+    S.ok("recheck: its brief names the fixed finding and its claim", "r1-F1" in text and "claim of r1-F1" in text, text[:600])
+    S.ok("recheck: its brief lists the phase's files, not only the fix's", "- src/core/x.py" in text and "- src/core/y.py" in text, text[:900])
+    S.ok("recheck: its scratch order is its own unit", "fwx scratch new %s r2-recheck" % RUN in text, text[-700:])
+    # the same pass with no fix before it keeps the old shape: the seats that ran read the new commits
+    W2 = parcel_world(["src/core/x.py"], catalogue=CORE)
+    W2.review(R)
+    mid2 = W2.to
+    W2.more(["src/core/y.py"])
+    r, v = W2.review(R, frm=mid2, to=W2.to)
+    S.eq("recheck, control: with no fix before it the seats are the reviewer and the council", seats(v), [("reviewer", "r2"), ("council", "r2-review")])
+    # a parcel that owes nothing owes no recheck
+    W3 = parcel_world(["README.md"])
+    W3.review(R, "--security")
+    mid3 = W3.to
+    fixed(W3)
+    W3.more(["README2.md"])
+    r, v = W3.review(R, frm=mid3, to=W3.to)
+    S.eq("recheck, low parcel: nothing owed (the lens asked for ran, and no finding of it was fixed)", seats(v), [])
+    # critical: the lens whose fix it was, or a fix on a critical-floor path
+    W = parcel_world(["hooks/a.py"])
+    base = W.frm
+    W.review(R)
+    mid = W.to
+    fixed(W, ["r1-F1"])
+    W.more(["hooks/b.py"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("recheck, critical after a fix on a critical path: the recheck and the lens", seats(v), [("reviewer", "r2-recheck"), ("security-reviewer", "r2-sec")])
+    S.ok("recheck, critical: the security reviewer reads the fix diff only",
+         "%s..%s, the commits of a fix only" % (mid, W.to) in brief_of(v, "r2-sec") and "whole of this run" not in brief_of(v, "r2-sec"), brief_of(v, "r2-sec")[:300])
+    W = parcel_world(["hooks/a.py"])
+    W.review(R)
+    mid = W.to
+    fixed(W, ["r1-F1"])
+    W.more(["n2.txt"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("recheck, critical, a fix of a plain file and no finding of the lens: the recheck alone", seats(v), [("reviewer", "r2-recheck")])
+    W = parcel_world(["hooks/a.py"])
+    W.review(R)
+    mid = W.to
+    fixed(W, ["r1-F1", "r1-F2"], seat_of={"r1-F1": "reviewer", "r1-F2": "security-reviewer"})
+    W.more(["n2.txt"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("recheck, critical, a fixed finding is the lens's: the lens is re-seated over the fix diff", seats(v), [("reviewer", "r2-recheck"), ("security-reviewer", "r2-sec")])
+    # a seat newly owed by a raised severity reads the whole range
+    W = parcel_world(["n2.txt"], catalogue=CORE)
+    base = W.frm
+    W.review(R)
+    mid = W.to
+    fixed(W, ["r1-F1"])
+    W.more(["src/core/x.py"])
+    r, v = W.review(R, frm=mid, to=W.to)
+    S.eq("recheck, a fix that raises the severity to high: the recheck and the new council seat", seats(v), [("reviewer", "r2-recheck"), ("council", "r2-review")])
+    S.ok("recheck, the new council seat reads the whole run from its base", "%s..%s, the whole of this run" % (base, W.to) in brief_of(v, "r2-review"), brief_of(v, "r2-review")[:300])
+    S.ok("recheck, the recheck beside it reads the fix diff", "%s..%s, the commits of a fix only" % (mid, W.to) in brief_of(v, "r2-recheck"), brief_of(v, "r2-recheck")[:300])
 
 
 def case_run_seats(R, S):
@@ -1087,7 +1158,7 @@ def case_default_protected(R, S):
     S.eq("control: a path no default list covers stays medium", (v.get("parcel") or {}).get("severity"), "medium")
 
 
-CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
+CASES = [case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_recheck, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
 
 if __name__ == "__main__":
     real = runner(ROOT)
