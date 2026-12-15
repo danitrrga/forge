@@ -302,6 +302,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
     pushed = out(top, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch) if branch else None
     if rec is not None and pushed != rec["head"]:
         emit("post: SKIP (origin/%s is not at %s: push the branch, then run the close again)" % (branch or "HEAD", rec["head"]))
+        return 1  # a close that did not post is not done: exit 0 would let the orchestrator move on with the gate pending
     elif rec is not None:
         rc, text = _fwx(top, "tags", "record", "--post", "--pr", str(pr), *common, os.path.join(phase, RECORD_FILE))
         emit("post: " + (text.splitlines() or [""])[-1])
