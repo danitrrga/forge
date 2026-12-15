@@ -187,9 +187,9 @@ class World:
                 e.pop(k, None)
         return e
 
-    def run(self, *flags, timeout=60, **env):
+    def run(self, *flags, timeout=60, verb="run", **env):
         """The command's result; a run still waiting after `timeout` seconds is killed and comes back with returncode None and stdout TIMEOUT."""
-        argv = [sys.executable, FWX, "wave", "run"] + list(flags)
+        argv = [sys.executable, FWX, "wave", verb] + list(flags)
         try:
             return subprocess.run(argv, cwd=self.repo, env=self.env(**env), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -197,6 +197,24 @@ class World:
 
     def new_run(self, *flags, **env):
         return self.run("--part-dir", self.part, "--plane", "session", "--branch", "master", *flags, **env)
+
+    def phase(self):
+        """A phase folder holding a plan of one task on README.md: its close is a low parcel, which needs no review and no GitHub."""
+        folder = os.path.join(self.repo, "01-alpha")
+        if os.path.exists(folder):
+            return folder
+        helpers.git(self.repo, "checkout", "-q", "-b", "phase")  # a parcel is never low by default: the phase branch changes README.md
+        helpers.write(self.repo, "README.md", "x\n")
+        helpers.git(self.repo, "add", "README.md")
+        helpers.git(self.repo, "commit", "-q", "-m", "docs")
+        helpers.write(folder, "plan.md", "---\n%s\n---\n\nbody\n" % json.dumps({"tasks": [{
+            "id": "T1", "part": 1, "type": "feature", "wave": 1, "files": ["README.md"], "depends_on": [],
+            "tests": [{"run": "python3 t.py", "measures": "m", "red": "r"}], "size": "small", "ui": False}],
+            "size": {"tag": "small", "parts": 1, "agents": 2}, "criteria": [{"id": "C1", "text": "it works", "measure": "m1"}, {"id": "C2", "text": "it is tested", "measure": "m2"}], "not_built": [], "later": []}))
+        return folder
+
+    def close(self, *flags, **env):
+        return self.run("--phase", self.phase(), *flags, verb="close", **env)
 
     def records(self):
         try:
@@ -310,6 +328,55 @@ def case_relaunch(w):
         S.eq("relaunch (resume): the terminal is titled after the run", [flag(a, "--title") for a in w2.creates()], ["fwx run run-r1"])
     finally:
         w2.stop()
+
+
+def case_close(w):
+    """The close moves into a terminal of its own like a run: one `terminal create` titled after the phase, `'wave' 'close'` typed, its arguments and the
+    chat's CLAUDE_CODE_SESSION_ID in launch.json, the close's last line (`close <phase> done: ...`) and its code back; a live run on the branch is refused
+    at once with no terminal."""
+    w.phase()
+    r = w.close("--orchestrator", ORCH, CLAUDE_CODE_SESSION_ID="chat-session-1")
+    made = w.creates()
+    S.ok("close relaunch: one terminal create titled fwx close <phase>", len(made) == 1 and flag(made[0], "--title") == "fwx close 01-alpha"
+         and same_path(flag(made[0], "--worktree")[len("path:"):], w.repo), "got %r, want 1 call" % made)
+    S.eq("close relaunch: exit code", r.returncode, 0)
+    S.ok("close relaunch: the last line is the close's, composed", re.fullmatch(r"close 01-alpha done: Parcel: low \[[^\]]*\]: .*; record: not owed.*; post: SKIP \(.*", last(r.stdout)) is not None,
+         "got %r %r" % (last(r.stdout), r.stderr[-300:]))
+    if not made:
+        return
+    if WINDOWS:  # on POSIX the verb is in run.sh, which is gone with the folder
+        S.ok("close relaunch: the typed command runs wave close", "'wave' 'close'" in flag(made[0], "--command"), flag(made[0], "--command"))
+    try:
+        with open(os.path.join(w.fake, "term_1.launch.json"), encoding="utf-8") as f:
+            launch = json.load(f)
+    except (OSError, ValueError) as e:
+        launch = {"unreadable": str(e)}
+    S.eq("close relaunch: launch.json holds the close's arguments", launch.get("argv"), ["--phase", w.phase(), "--orchestrator", ORCH])
+    S.eq("close relaunch: launch.json carries the chat's session id", (launch.get("env") or {}).get("CLAUDE_CODE_SESSION_ID"), "chat-session-1")
+
+    before = len(w.creates())
+    code = ("import json, os, sys, time\nsys.path.insert(0, %r)\nfrom fwx.execute import run\nlock = run.lock_branch(%r, 'phase')\n"
+            "print('ready', flush=True)\ntime.sleep(60)\n") % (os.path.join(ROOT, "lib"), w.repo)
+    holder = subprocess.Popen([sys.executable, "-c", code], cwd=w.repo, env=helpers.clean_env(), stdout=subprocess.PIPE, text=True)
+    try:
+        ready = holder.stdout.readline().strip() == "ready"
+        w.plant("run-live", "phase", pid=holder.pid)
+        r = w.close("--orchestrator", ORCH)
+        S.ok("close refusals: a live run holds the branch: exit 2 at once, no terminal", ready and r.returncode == 2 and "run-live is already running" in r.stderr
+             and len(w.creates()) == before, "got %r %r %r %r" % (ready, r.returncode, r.stderr[-300:], w.creates()[before:]))
+    finally:
+        holder.kill()
+        holder.wait(timeout=30)
+
+
+def case_close_closed(w):
+    """The terminal of a close is closed before it wrote a result: exit 3, naming the run to resume and then the close again."""
+    w.phase()
+    w.plant("run-close", "phase", started=time.time() + 600)
+    r = w.close("--orchestrator", ORCH)
+    S.eq("close, closed terminal: exit 3", r.returncode, 3)
+    S.ok("close, closed terminal: names the run to resume and the close again", "resume with `fwx wave run --resume run-close`" in last(r.stdout) and "`fwx wave close`" in last(r.stdout),
+         "got %r" % last(r.stdout))
 
 
 def case_off(w):
@@ -543,7 +610,7 @@ def case_reporter():
 if __name__ == "__main__":
     worlds = []
     try:
-        for case, behave in ((case_relaunch, {"session_probe": True}), (case_detach_live, {"show": "detach_after_start"}), (case_off, None), (case_closed, {"closed": True}), (case_create_fails, {"create_fail": True}),
+        for case, behave in ((case_relaunch, {"session_probe": True}), (case_detach_live, {"show": "detach_after_start"}), (case_close, None), (case_close_closed, {"closed": True}), (case_off, None), (case_closed, {"closed": True}), (case_create_fails, {"create_fail": True}),
                              (case_no_result, {"env": {"PYTHONHOME": os.path.join(os.sep, "no", "such", "python-home")}}),
                              (case_never_started, {"no_run": True}), (case_dead_pid, {"dead_marker": True}),
                              (lambda w: case_unsure(w, "detached", "a terminal that never showed live is not taken for closed"), {"show": "detached"}),
