@@ -958,7 +958,14 @@ def case_recheck(R, S):
     text3 = brief_of(v, "r3-recheck")
     S.ok("recheck, second fix round: its brief lists the first fix's file too", "- src/core/z.py" in text3 and "- src/core/y.py" in text3 and "- src/core/x.py" not in text3, text3[:900])
     S.ok("recheck: its brief omits SUCCESS CRITERIA and PHASE GOAL", "## SUCCESS CRITERIA" not in text and "## PHASE GOAL" not in text, text[:600])
-    _, fv = W.find(R, W.reply("r2-recheck", [], crit=[], looked=("src/core/y.py",)))
+    # its own world, built as W up to the r2-recheck pass, so answering it does not move W's head or steps for the second round above
+    WC = parcel_world(["src/core/x.py"], catalogue=CORE)
+    WC.review(R)
+    midc = WC.to
+    fixed(WC, ["r1-F1"])
+    WC.more(["src/core/y.py"])
+    WC.review(R, frm=midc, to=WC.to)
+    _, fv = WC.find(R, WC.reply("r2-recheck", [], crit=[], looked=("src/core/y.py",)))
     S.eq("recheck: findings accepts criteria=[] on a recheck", fv.get("next"), "done")
     # the same pass with no fix before it keeps the old shape: the seats that ran read the new commits
     W2 = parcel_world(["src/core/x.py"], catalogue=CORE)
