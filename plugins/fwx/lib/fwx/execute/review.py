@@ -192,7 +192,9 @@ def review(cwd, part_dir, run, frm, to, security, steps):
         kind = "security-reviewer" if seat == "security-reviewer" else "reviewer"
         unit = tag + suffix
         recheck = seat == "recheck"
-        own = diff_files = integrate._changed(top, start, cfg, to)
+        diff_files = integrate._changed(top, start, cfg, to)
+        # an earlier recheck stops counting once the head moves, so a later one lists every file the fixes changed since the first review, not only its own round's
+        own = integrate._changed(top, (prior[0].get("result") or {}).get("to") or start, cfg, to) if recheck else diff_files
         only = diff_files if diff_files != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
         facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
                                    goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=whole, files=own, evidence=gate_line,
