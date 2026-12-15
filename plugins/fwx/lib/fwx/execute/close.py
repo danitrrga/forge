@@ -140,8 +140,13 @@ def record_of_run(top, st, head, parcel):
         model = last.get("model") or ((fall or {}).get("model") if seat == "council" and fall else models["security_reviewer" if seat == "security-reviewer" else seat])
         if seat == "council" and (last.get("agent") == "claude" or (not last.get("agent") and fall)):
             council_on_claude = (fall or {}).get("why") or "the council seat runs on Claude (agents.council): Opus and Sonnet stand for the two model families"
+        seen = set(looked.get(unit, set()))
+        if suffix != "-recheck":  # a seat re-seated over a fix diff reads only that diff: it has read what its earlier rounds read
+            for u in workers:
+                if _suffix(u) == suffix and int(u.split("-")[0][1:]) < int(tag[1:]):
+                    seen |= looked.get(u, set())
         entry = {"model": model, "session": last.get("dispatch") or "%s/%s" % (st["run"], last["unit"]),
-                 "lens": "security" if seat == "security-reviewer" else "general", "looked_at": sorted(looked.get(unit, set()))}
+                 "lens": "security" if seat == "security-reviewer" else "general", "looked_at": sorted(seen)}
         if reads.get(tag):
             entry["read_at"] = reads[tag]
         if suffix == "-recheck":
@@ -297,6 +302,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
     pushed = out(top, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch) if branch else None
     if rec is not None and pushed != rec["head"]:
         emit("post: SKIP (origin/%s is not at %s: push the branch, then run the close again)" % (branch or "HEAD", rec["head"]))
+        return 1  # a close that did not post is not done: exit 0 would let the orchestrator move on with the gate pending
     elif rec is not None:
         rc, text = _fwx(top, "tags", "record", "--post", "--pr", str(pr), *common, os.path.join(phase, RECORD_FILE))
         emit("post: " + (text.splitlines() or [""])[-1])

@@ -324,4 +324,10 @@ s.eq("critical: stale seats, a security seat among them, plus a recheck pass",
 s.eq("a pre-phase high record over the new file set owes new.py", pnew(rec("high", council, author=SAUTHOR))[:1],
      ["reviewer 1 (claude-opus-5-5) did not read new.py"])
 
+# A close of two fix rounds has a recheck of the first fix (read at the head before it) and one of the second (read at the head):
+# the first is superseded and counts toward nothing, the second decides. Red before: FAIL a superseded recheck beside one at the head
+# passes: got ["reviewer 3 (claude-opus-5-5): a recheck reads at the head, read_at is '2222...'"], want []
+s.eq("a superseded recheck beside one at the head passes",
+     pnew(rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck(session="s-re1", read_at="2" * 40), recheck()])), [])
+
 s.done()
