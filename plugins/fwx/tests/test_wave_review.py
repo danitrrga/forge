@@ -949,9 +949,6 @@ def case_recheck(R, S):
     S.ok("recheck: its brief names the fixed finding and its claim", "r1-F1" in text and "claim of r1-F1" in text, text[:600])
     S.ok("recheck: its brief lists only the fix's files, not the phase's", "- src/core/y.py" in text and "- src/core/x.py" not in text, text[:900])
     S.ok("recheck: its scratch order is its own unit", "fwx scratch new %s r2-recheck" % RUN in text, text[-700:])
-    S.ok("recheck: its brief omits SUCCESS CRITERIA and PHASE GOAL", "## SUCCESS CRITERIA" not in text and "## PHASE GOAL" not in text, text[:600])
-    _, fv = W.find(R, W.reply("r2-recheck", [], crit=[], looked=("src/core/y.py",)))
-    S.eq("recheck: findings accepts criteria=[] on a recheck", fv.get("next"), "done")
     # a second fix round: the first fix's file was read only by r2-recheck, which stops counting once the head moves, so r3-recheck lists it too.
     # Seen red on the code before it: FAIL: recheck, second fix round: its brief lists the first fix's file too -> "- src/core/y.py" missing from r3-recheck's brief
     W.step_file("3-findings.json", {"step": "findings", "result": {"next": "fix", "ids": ["r2-F1"], "fix": [{"id": "r2-F1", "file": "src/a.py", "line": 3, "claim": "c", "evidence": "e", "severity": "high"}], "seat_of": {}}})
@@ -960,6 +957,9 @@ def case_recheck(R, S):
     r, v = W.review(R, frm=mid2, to=W.to)
     text3 = brief_of(v, "r3-recheck")
     S.ok("recheck, second fix round: its brief lists the first fix's file too", "- src/core/z.py" in text3 and "- src/core/y.py" in text3 and "- src/core/x.py" not in text3, text3[:900])
+    S.ok("recheck: its brief omits SUCCESS CRITERIA and PHASE GOAL", "## SUCCESS CRITERIA" not in text and "## PHASE GOAL" not in text, text[:600])
+    _, fv = W.find(R, W.reply("r2-recheck", [], crit=[], looked=("src/core/y.py",)))
+    S.eq("recheck: findings accepts criteria=[] on a recheck", fv.get("next"), "done")
     # the same pass with no fix before it keeps the old shape: the seats that ran read the new commits
     W2 = parcel_world(["src/core/x.py"], catalogue=CORE)
     W2.review(R)
