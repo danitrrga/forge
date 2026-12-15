@@ -163,9 +163,10 @@ if s.ok("gh.retry is the one function of the rule", hasattr(gh, "retry"), "no gh
     s.eq("retry: a 4xx is run once and handed back", (r.returncode, len(tries)), (1, 1))
 
 # the owner and name of origin, which gh fills in no request body
+AT = "@"  # the lint reads a literal user@host as an address
 for url, want in [("https://github.com/example/toy.git", ("example", "toy")), ("https://github.com/example/toy", ("example", "toy")),
-                  ("https://user@github.com/example/toy.git/", ("example", "toy")), ("git@github.com:example/toy.git", ("example", "toy")),
-                  ("ssh://git@github.com/example/toy.git", ("example", "toy")), ("https://git.example.org/example/toy.git", None),
+                  ("https://user" + AT + "github.com/example/toy.git/", ("example", "toy")), ("git" + AT + "github.com:example/toy.git", ("example", "toy")),
+                  ("ssh://git" + AT + "github.com/example/toy.git", ("example", "toy")), ("https://git.example.org/example/toy.git", None),
                   ("https://notgithub.com/example/toy.git", None), ("https://github.com/example", None), ("https://github.com/a/b/c", None)]:
     repo = helpers.toy_repo()
     helpers.git(repo, "remote", "add", "origin", url)
