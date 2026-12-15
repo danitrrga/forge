@@ -923,7 +923,7 @@ def case_seats_rise(R, S):
 
 def case_recheck(R, S):
     """DTC-304 and Q9a: a pass after a fix seats one fresh `recheck` (unit rN-recheck, role reviewer) over the fix diff, whose brief names the fixed findings and
-    lists the phase's files; the security reviewer is re-seated over the fix diff only when it ran and a fixed id is its own or the fix touches a critical-floor
+    lists the fix's files only; the security reviewer is re-seated over the fix diff only when it ran and a fixed id is its own or the fix touches a critical-floor
     path; a seat newly owed by a raised severity reads the whole range; the whole-diff re-read of a critical parcel after a fix is gone. Seen red on the code before it:
       FAIL: recheck, high after a fix: the seats -> got [('reviewer', 'r2'), ('council', 'r2-review')], want [('reviewer', 'r2-recheck')]
       FAIL: recheck, critical after a fix: the seats -> got [('reviewer', 'r2'), ('council', 'r2-review'), ('security-reviewer', 'r2-sec')], want [('reviewer', 'r2-recheck'), ('security-reviewer', 'r2-sec')]"""
@@ -947,7 +947,7 @@ def case_recheck(R, S):
     text = brief_of(v, "r2-recheck")
     S.ok("recheck: it reads the fix diff only", "%s..%s, the commits of a fix only" % (mid, W.to) in text, text[:300])
     S.ok("recheck: its brief names the fixed finding and its claim", "r1-F1" in text and "claim of r1-F1" in text, text[:600])
-    S.ok("recheck: its brief lists the phase's files, not only the fix's", "- src/core/x.py" in text and "- src/core/y.py" in text, text[:900])
+    S.ok("recheck: its brief lists only the fix's files, not the phase's", "- src/core/y.py" in text and "- src/core/x.py" not in text, text[:900])
     S.ok("recheck: its scratch order is its own unit", "fwx scratch new %s r2-recheck" % RUN in text, text[-700:])
     # the same pass with no fix before it keeps the old shape: the seats that ran read the new commits
     W2 = parcel_world(["src/core/x.py"], catalogue=CORE)
