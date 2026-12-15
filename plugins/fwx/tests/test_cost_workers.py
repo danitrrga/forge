@@ -130,4 +130,76 @@ for n in (1, 2):
                                                     worker("r1-sec", "security-reviewer", agent="antigravity", model="gemini-4-neon")])
 s.eq("seats per pass over two runs", cost.workers_cost(runs, seats_phase, proj)["passes"], {"r1": 4})  # red: got {'r1': 2}
 
+# T4 (18): DTC-329 gap 4, a run is found by the part's path after the last `.fwx`, so a removed worktree's runs and the main checkout's phase meet
+# red: FAIL: runs by the .fwx-relative path: got [], want ['41-rel-aaa-1']
+gone = os.path.join(tmp, "wt-gone", ".fwx", "milestones", "v1", "phases", "41-rel")
+main_phase = os.path.join(tmp, "main", ".fwx", "milestones", "v1", "phases", "41-rel")
+run("41-rel-aaa-1", os.path.join(gone, "41.1-x"), 10.0, [worker("T1", "executor", tokens=("claude-opus-5-5", 1 * M))])
+s.eq("runs by the .fwx-relative path", [x["run"] for x in cost.workers_cost(runs, main_phase, proj)["runs"]], ["41-rel-aaa-1"])
+s.eq("another phase's relative path is no match (control)",
+     cost.workers_cost(runs, os.path.join(tmp, "main", ".fwx", "milestones", "v1", "phases", "42-rel"), proj)["runs"], [])
+s.eq("a prefix of the relative path is no match (control)",
+     cost.workers_cost(runs, os.path.join(tmp, "main", ".fwx", "milestones", "v1", "phases", "41-re"), proj)["runs"], [])
+
+# DTC-329 gap 3: a Gemini seat whose state is failed, with an empty line and no fallback, is counted in `failed`, its why empty
+# red: FAIL: failed gemini seat with an empty line: got [], want [('r1-review', '')]
+run("43-empty-aaa-1", os.path.join(tmp, "phases", "43-empty"), 20.0, [worker("r1-review", "reviewer", agent="antigravity", model="gemini-4-neon", state="failed", why="")])
+s.eq("failed gemini seat with an empty line", [(x["unit"], x["why"]) for x in cost.workers_cost(runs, os.path.join(tmp, "phases", "43-empty"), proj)["gemini"]["failed"]],
+     [("r1-review", "")])
+
+# units: rN-review (a Claude one is the council fallback, as rN-council was), rN-recheck its own role, neither a pass seat of the panel for the recheck
+# red: FAIL: roles of rN-review, rN-council and rN-recheck: got ['council fallback'], want ['council fallback', 'recheck']
+kinds = os.path.join(tmp, "phases", "44-kinds")
+run("44-kinds-aaa-1", kinds, 30.0, [worker("r1-review", "reviewer", model="sonnet", tokens=("claude-sonnet-5-5", 1 * M)),
+                                   worker("r2-council", "reviewer", model="sonnet", tokens=("claude-sonnet-5-5", 1 * M)),
+                                   worker("r2-recheck", "reviewer", tokens=("claude-opus-5-5", 1 * M))])
+k = cost.workers_cost(runs, kinds, proj)
+s.eq("roles of rN-review, rN-council and rN-recheck", sorted(k["roles"]), ["council fallback", "recheck"])
+s.eq("rN-review and rN-council are both council fallback", (k["roles"]["council fallback"]["looked"], cost.role_text(k["roles"]["council fallback"])), (2, "claude-sonnet-5-5 2.0M tok $4.00"))
+s.eq("the recheck is billed apart", cost.role_text(k["roles"]["recheck"]), "claude-opus-5-5 1.0M tok $4.00")
+s.eq("a recheck is no review seat of the pass", k["passes"], {"r1": 1, "r2": 1})
+
+
+def step(rn, name, body):
+    with open(os.path.join(runs, rn, name), "w", encoding="utf-8") as f:
+        json.dump(body, f)
+
+
+def item(i, sev, file):
+    return {"id": i, "file": file, "line": 1, "claim": "c", "evidence": "e", "severity": sev}
+
+
+def verdict(rn, name, items, routes):
+    step(rn, name, {"step": "findings", "exit": 0, "result": {"next": "fix", "items": items, "routes": routes}})
+
+
+def merged(rn, name, ids, ok=True):
+    step(rn, name, {"step": "integrate", "exit": 0 if ok else 1, "args": {"findings": ids, "final": True}, "result": {"ok": ok}})
+
+
+# findings: a part run (A1 consider, A2 and A3 to fix, A4 dismissed; A2 re-listed by a later step, counted once; only A2's fix landed) and a close run
+# (C1 and C3 to fix and fixed, C2 consider)
+fp = os.path.join(tmp, "phases", "45-find")
+run("45-find-aaa-1", os.path.join(fp, "45.1-x"), 40.0, [])
+run("45-find-close-bbb-1", fp, 50.0, [])
+a = [item("r1-F1", "low", "a.py"), item("r1-F2", "medium", "b.py"), item("r1-F3", "high", "c.py"), item("r1-F4", "low", "d.py")]
+verdict("45-find-aaa-1", "2-findings.json", a, {"r1-F1": "consider", "r1-F2": "fix", "r1-F3": "fix", "r1-F4": "dismissed"})
+verdict("45-find-aaa-1", "3-findings.json", a[1:2], {"r1-F2": "fix"})
+merged("45-find-aaa-1", "4-integrate.json", ["r1-F2"])
+merged("45-find-aaa-1", "5-integrate.json", ["r1-F3"], ok=False)
+c = [item("r1-F1", "high", "src/x.py"), item("r1-F2", "low", "e.py"), item("r1-F3", "medium", "src/y.py")]
+verdict("45-find-close-bbb-1", "2-findings.json", c, {"r1-F1": "fix", "r1-F2": "consider", "r1-F3": "fix"})
+merged("45-find-close-bbb-1", "3-integrate.json", ["r1-F1", "r1-F3"])
+fd = cost.findings_cost(runs, fp)
+cnt = lambda found, fix, fixed, consider, dismissed: dict(found=found, fix=fix, fixed=fixed, consider=consider, dismissed=dismissed)  # noqa: E731
+# red: AttributeError: module 'fwx.execute.cost' has no attribute 'findings_cost'
+s.eq("findings, all runs", fd["total"], cnt(7, 4, 3, 2, 1))
+s.eq("findings, part runs", fd["part"], cnt(4, 2, 1, 1, 1))
+s.eq("findings, close runs", fd["close"], cnt(3, 2, 2, 1, 0))
+s.eq("findings by severity", fd["by_severity"], {"high": cnt(2, 2, 1, 0, 0), "low": cnt(3, 0, 0, 2, 1), "medium": cnt(2, 2, 2, 0, 0)})
+s.eq("files a close fix touched", fd["close_fix_files"], ["src/x.py", "src/y.py"])
+s.eq("runs looked at", fd["runs"], 2)
+s.eq("no findings step at all: zeros, and how many runs were looked at", cost.findings_cost(runs, kinds)["total"], cnt(0, 0, 0, 0, 0))
+s.eq("no run: looked at none", cost.findings_cost(runs, os.path.join(tmp, "phases", "99-none"))["runs"], 0)
+
 s.done()
