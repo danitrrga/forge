@@ -80,8 +80,8 @@ def pull(state="OPEN", draft=False, checks=(), gate_=None, merge_state="CLEAN", 
     """The `pullRequest` object of the answer: `checks` the check runs, `gate_` the Review gate's status context (None: none yet)."""
     nodes = list(checks) + ([gate_] if gate_ else [])
     rollup = {"contexts": {"totalCount": len(nodes) if total is None else total, "nodes": nodes}} if nodes else None
-    return {"number": 7, "state": state, "isDraft": draft, "mergedAt": "2026-01-01T00:00:00Z" if state == "MERGED" else None,
-            "headRefOid": HEAD, "mergeStateStatus": merge_state, "autoMergeRequest": {"enabledAt": "2026-01-01T00:00:00Z"} if armed else None,
+    return {"number": 7, "state": state, "isDraft": draft, "mergedAt": "T0" if state == "MERGED" else None,
+            "headRefOid": HEAD, "mergeStateStatus": merge_state, "autoMergeRequest": {"enabledAt": "T0"} if armed else None,
             "labels": {"nodes": [{"name": n} for n in labels]}, "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]}}
 
 
