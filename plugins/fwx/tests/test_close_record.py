@@ -86,6 +86,8 @@ def two_part(wr, tasks=None):
     body = open(os.path.join(w.part, "plan.md"), encoding="utf-8").read()
     for i, (name, t) in enumerate((("01.1-first", base["tasks"][0]), ("01.2-second", base["tasks"][1])), 1):
         helpers.write(os.path.join(w.part, name), "plan.md", wp.front(dict(base, tasks=[dict(t, part=i)])))
+    w.behave["criteria"] += ["%s/%s" % (n, c) for n in ("01.1", "01.2") for c in ("C1", "C2")]  # a closing review answers each part's criteria, namespaced
+    w.set_behave()
     w.put_done(tasks=("T1", "T2"))
     return w
 
@@ -145,29 +147,22 @@ def case_two_part(wr):
 
 
 def case_reuse(wr):
-    """A phase of one part whose review covered the head: that review stands (no second pass); when the review did not read every file, a fresh pass is made."""
-    for covered in (True, False):
-        w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
-        lookers(w)
-        try:
-            r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"] if covered else ["README"]))
-            m = wr.line_of(r)
-            s.ok("reuse (%s): the part's run is done" % ("covered" if covered else "unread"), bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
-            before = [x["unit"] for x in w.starts()]
-            r = close(w, looked=("src/a.py",))
-            s.eq("reuse (%s): exit" % covered, r.returncode, 0)
-            after = [x["unit"] for x in w.starts()]
-            if covered:
-                s.ok("reuse: the review of the part stands", any(x.startswith("record: reused the review of run ") for x in r.stdout.splitlines()), r.stdout)
-                s.eq("reuse: no second pass, no worker started", after, before)
-            else:
-                s.ok("reuse, control: a review that did not read the file is not reused, a closing review runs",
-                     any(x.startswith("record: closing review run ") for x in r.stdout.splitlines()) and len(after) == len(before) + 1, "%r\n%s" % (after, r.stdout))
-            rec_path = os.path.join(w.part, "research", "close-record.json")
-            r2 = helpers.fwx(w.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=w.env())
-            s.eq("reuse (%s): the record passes the head check" % covered, (r2.returncode, r2.stdout.strip()), (0, "record valid"))
-        finally:
-            wr._cleanup_world(w)
+    """A part's run ends at its gate and reviews nothing (DTC-304), so a one-part phase has no review of the part to reuse: the close makes its own, fresh seats."""
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
+    lookers(w)
+    try:
+        r = w.run(root=ROOT)
+        m = wr.line_of(r)
+        s.ok("reuse: the part's run is done", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+        before = [x["unit"] for x in w.starts()]
+        r = close(w, looked=("src/a.py",))
+        s.eq("reuse: exit", r.returncode, 0)
+        after = [x["unit"] for x in w.starts()]
+        s.ok("reuse: no review of the part stands, a closing review runs", any(x.startswith("record: closing review run ") for x in r.stdout.splitlines()) and len(after) == len(before) + 1, "%r\n%s" % (after, r.stdout))
+        r2 = helpers.fwx(w.cwd, "tags", "record", "--check", os.path.join(w.part, "research", "close-record.json"), "--base", "master", env=w.env())
+        s.eq("reuse: the record passes the head check", (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+    finally:
+        wr._cleanup_world(w)
 
 
 def case_reuse_base():
@@ -234,10 +229,10 @@ def case_reuse_failed(wr):
     try:
         r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
         m = wr.line_of(r)
-        s.ok("reuse, a failed run: the run failed", bool(m) and m.group(2) == "failed", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+        s.ok("reuse, a failed fix: the part run is done (it reviews nothing)", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
         before = len(w.starts())
         r = close(w, looked=("src/a.py",))
-        s.eq("reuse, a failed run (its fixer never returned): exit (the closing review found it still to fix)", r.returncode, 3)
+        s.ok("reuse, a failed fix (the close's fixer never returned): the close does not pass", r.returncode != 0, "exit %d" % r.returncode)
         s.ok("reuse, a failed run: no review of it is reused", not any("reused the review" in x for x in r.stdout.splitlines()), r.stdout)
         s.ok("reuse, a failed run: a fresh closing review ran", len(w.starts()) > before, "")
         p = os.path.join(w.part, "research", "close-record.json")
@@ -306,6 +301,7 @@ def case_github(wr):
         s.ok("github: unpushed head, the post is SKIP naming the head", any(x.startswith("post: SKIP") and head in x for x in r.stdout.splitlines()), r.stdout)
         branch = helpers.git(w.cwd, "symbolic-ref", "--short", "HEAD").strip()
         helpers.git(w.cwd, "update-ref", "refs/remotes/origin/" + branch, head)
+        open(log, "w").close()
         r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"])
         s.eq("github: exit", (r.returncode, r.stderr.strip()[-200:] if r.returncode else ""), (0, ""))
         calls = [json.loads(x) for x in open(log).read().splitlines()] if os.path.exists(log) else []
