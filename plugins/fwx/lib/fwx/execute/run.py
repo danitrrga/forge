@@ -430,11 +430,14 @@ class Run:
     def wave(self, verb, *words, echo=None):
         return self.step("wave", verb, "--run", self.run, *words, echo=echo)
 
-    def spend(self, why):
-        """A round for a failure (`wave fix`): ends the run when the rounds are spent."""
+    def spend(self, why, ids=()):
+        """A round for a failure (`wave fix`): ends the run when the rounds are spent. A closing run counts its own rounds (`fix_round` reads the run's steps, not the
+        phase's audit.tsv) and ends needs-owner with the ids still open: its fix is the owner's to judge, a part's is the plan's."""
         rc, r = self.step("wave", "fix", "--part-dir", self.part, "--run", self.run, "--why", " ".join(str(why).split())[:400])
         if rc != 0 or r.get("ok") is not True:
-            raise Stop("failed", "rounds exhausted (%s): %s" % (r.get("rounds"), " ".join(str(why).split())[:200]))
+            closing = self.args.get("from") == "close"
+            open_ids = (" (open: %s)" % ", ".join(ids)) if closing and ids else ""
+            raise Stop("needs-owner" if closing else "failed", "rounds exhausted (%s)%s: %s" % (r.get("rounds"), open_ids, " ".join(str(why).split())[:200]))
 
     # ---- the orchestrator ------------------------------------------------------------------------------------------------------
     def tell(self, subject, body):
@@ -534,9 +537,9 @@ class Run:
         return self.args.get("agents", {}).get(job.seat or job.role, "claude"), job.model  # a run from before `agents`: claude
 
     def fall_back(self, error):
-        """The council seat could not be started: Claude Opus beside the reviewer, or Sonnet when the reviewer is Opus (core.record's one pair; never Haiku)."""
+        """The council seat could not be started, or ended failed or stopped: Claude Opus beside the reviewer, or Sonnet when the reviewer is Opus (core.record's one pair; never Haiku)."""
         model = "sonnet" if self.args["models"]["reviewer"] == "opus" else "opus"
-        why = "Orca could not start the council seat (%s, %s): Claude %s stands in beside the reviewer, %s" % (
+        why = "the council seat could not run (%s, %s): Claude %s stands in beside the reviewer, %s" % (
             self.args.get("agents", {}).get("council", "claude"), self.args["models"].get("council"), model, " ".join(str(error).split())[:200])
         self.st["fallback"] = {"model": model, "why": why}
         self.save()
@@ -737,8 +740,12 @@ class Run:
         self.note("worker %s left changes in its worktree (%s): its review is discarded, it starts again" % (job.unit, shown))
         return False
 
+    @staticmethod
+    def read(line):
+        return str(line).split(" ", 1)[0] in ("done", "reviewed", "verdicts")
+
     def finished(self, job, line):
-        ok = str(line).split(" ", 1)[0] in ("done", "reviewed", "verdicts")
+        ok = self.read(line)
         self.note("worker %s done" % job.unit if ok else "worker %s failed: %s" % (job.unit, str(line or "no reply")[:200]))
 
     def run_jobs(self, jobs, width=None):
@@ -871,6 +878,13 @@ class Run:
             job.note = x.get("note") or ""
 
             def on_line(line, job=job):
+                if job.seat == "council" and not self.read(line):  # a seat Orca ended failed or stopped without a review: once on Claude, never twice
+                    rec = self.st["workers"].get("%s/%d" % (job.unit, self.counts[job.unit])) or {}
+                    if rec.get("state") in ("failed", "stopped"):
+                        if self.st.get("fallback"):
+                            raise Stop("failed", "the council seat %s ended %s again on Claude %s: %s" % (job.unit, rec["state"], self.st["fallback"]["model"], str(line or "no reply")[:200]))
+                        self.fall_back("worker %s ended %s: %s" % (job.unit, rec["state"], str(line or "no reply")[:150]))
+                        return False
                 lines[job.unit] = line
                 return True
             job.on_line = on_line
@@ -924,7 +938,7 @@ class Run:
             first = False
             if fix is None:
                 return
-            self.spend(fix["why"])
+            self.spend(fix["why"], fix["ids"])
             before = self.head
             self.at("fix")
             job = self.executor(fix["unit"], self.args["models"]["fixer"], fix["brief"], fix["head"])
@@ -933,13 +947,11 @@ class Run:
             frm = before
 
     def close_review(self):
-        """The closing pass of `fwx wave close` (12.4): fresh seats of the parcel over the whole phase, `args["base"]` (the default branch's merge-base) to the checkout's
-        HEAD. It writes nothing: a finding left to fix ends the run needs-owner, since the pull request's head is not moved by a closing pass."""
+        """The one review of the phase (`fwx wave close`): fresh seats of the parcel over `args["base"]` (the default branch's merge-base) to the checkout's HEAD, then the
+        part loop (`review`): fixer, the gate (which pushes), a re-check over the fix. The rounds are the close run's own (`spend`)."""
         self.head = out(self.top, "rev-parse", "HEAD")
         self.at("close review")
-        fix = self.review_pass(self.args["base"], True)
-        if fix is not None:
-            raise Stop("needs-owner", "the closing review found findings to fix on %s: %s" % (self.head[:8], fix["why"]))
+        self.review()
 
     # ---- the paths -----------------------------------------------------------------------------------------------------------------
     def revert(self):
@@ -997,7 +1009,9 @@ class Run:
         done = set(args["done"])
         if args["from"] == "close":
             self.close_review()
-            return "the closing review passed on %s" % str(self.head)[:8]
+            return "the closing review passed on %s" % str(self.head)[:8] + (
+                "; the record cannot pass without the owner: %s are blockers no fix closed (a finding outside the diff, or in a file no commit can carry)" % ", ".join(sorted(set(self.owed)))
+                if self.owed else "")
         if args["from"] == "gate":
             self.at("gate")
             self.merge([], final=True)
@@ -1018,10 +1032,7 @@ class Run:
                 self.run_jobs(jobs, 1 if w["serial"] else None)
                 self.merge([j.result for j in jobs], final=i == len(todo) - 1)
                 self.note("wave %s merged: %d/%d tasks, head %s" % (w["n"], len([j for j in jobs if j.result]), len(jobs), str(self.head)[:8]))
-        self.review()
-        return "the gate and the review passed on %s" % str(self.head)[:8] + (
-            "; the record cannot pass without the owner: %s are blockers no fix closed (a finding outside the diff, or in a file no commit can carry)" % ", ".join(sorted(set(self.owed)))
-            if self.owed else "")
+        return "the gate passed on %s" % str(self.head)[:8]  # the review belongs to the close (`close_review`), once over the whole phase
 
 
 def spawn_state(args, top, branch, flags):

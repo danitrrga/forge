@@ -486,7 +486,8 @@ def do_step(step, argv):
             code, result = integrate.integrate(".", part, run, branches, findings, "--final" in got, say)
         elif step == "fix-round":
             args = {"part_dir": part, "why": got["--why"]}
-            code, result = integrate.fix_round(".", part, got["--why"])
+            closing = ((run_mod.load_state(top, run) or {}).get("args") or {}).get("from") == "close" if run else False  # a closing run counts its own rounds
+            code, result = integrate.fix_round(".", part, got["--why"], _steps(top, run) if closing else None)
             sys.stderr.write("rounds %s\n" % result["rounds"])
         elif step == "revert":
             args = {"part_dir": part, "run": run, "findings": findings}
