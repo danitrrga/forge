@@ -5,7 +5,7 @@
 
 Read when the stage is `reviewing` or `phase-review`.
 
-The run's review covered the part's diff: launch no council or reviewer of your own over it. `consider` items alone start no fix round: they go in the report for the owner. A `consider` fix he asks for, or one that rides on a fix round already running, is fine.
+A part's run does not review the part: its gate (the checks) ran, and the one review of the phase is made at the close (`closing.md`) over the whole phase. Launch no council or reviewer of your own at a part. `consider` items alone start no fix round: they go in the report for the owner. A `consider` fix he asks for, or one that rides on a fix round already running, is fine.
 
 Stage `phase-review` with `part <N>` on the part's folder, and once on the phase folder too when the parts are subphases (it is in `executing` from Start and the close, or a return to the discuss, needs it in `phase-review`). Then:
    0. A part with a `ui: true` task is walked first, with the steps of `${CLAUDE_PLUGIN_ROOT}/skills/execute/references/ui-walk.md`; its review page is part of the question below.
