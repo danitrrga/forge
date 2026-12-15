@@ -6,7 +6,7 @@ other argument, any path but `graphql` and any query that is not a `query` it re
 call, the last one repeating. It logs each call, and, as the real gh does, exits 4 with the "To get started" message when the scenario
 says there is no login, and answers `HTTP 502` when told to. The fake answers what the query asks for as the schema names it (`state`,
 `isDraft`, `mergedAt`, `headRefOid`, `mergeStateStatus`, `autoMergeRequest`, `labels`, the check runs and status contexts of the head's
-`statusCheckRollup`). The real gh was run once by hand against the same query on a merged public pull request (see the commit message).
+`statusCheckRollup`). The real gh was run once by hand against the same query on a merged public pull request (a `wait --timeout 0` of the latest merged pull request of a public repository: `checks 13/13`, exit 0, `-> merged`).
 
 Contract: `status` prints one line (state, checks passed of total, the Review gate's state and text, auto-merge, head) and exits 0.
 `wait` prints the same line with its outcome and exits on the first read that decides: 0 merged; 1 a failed check run, a Review gate
@@ -17,7 +17,7 @@ gh that failed; 77 no gh or no login (NOT RUN, NOT ARMED). Nothing here writes t
 Seen red before the command existed (every case, `fwx: unknown command: pr`, exit 2):
   FAIL: merged: exit: got 2, want 0
 Seen red on a planted wait that treats `all green, not armed` as pending (the owner's move missed):
-  FAIL: all green, not armed is the owner's move: exit got 124, want 3
+  FAIL: all green, not armed is the owner's move: exit: got 124, want 3
 """
 import json
 import os
