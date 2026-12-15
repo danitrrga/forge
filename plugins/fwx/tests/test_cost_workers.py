@@ -56,10 +56,12 @@ def worker(unit, role, agent="claude", model="opus", state="succeeded", attempt=
     return "%s/%d" % (unit, attempt), rec
 
 
-def run(name, part, started, workers, steps=(), fallback=None):
+def run(name, part, started, workers, steps=(), fallback=None, args=None):
     d = os.path.join(runs, name)
     os.makedirs(d)
     st = {"run": name, "part_dir": part, "started": started, "workers": dict(workers), "fallback": fallback}
+    if args is not None:
+        st["args"] = args
     with open(os.path.join(d, "state.json"), "w", encoding="utf-8") as f:
         json.dump(st, f)
     for n, end in steps:
@@ -201,5 +203,48 @@ s.eq("files a close fix touched", fd["close_fix_files"], ["src/x.py", "src/y.py"
 s.eq("runs looked at", fd["runs"], 2)
 s.eq("no findings step at all: zeros, and how many runs were looked at", cost.findings_cost(runs, kinds)["total"], cnt(0, 0, 0, 0, 0))
 s.eq("no run: looked at none", cost.findings_cost(runs, os.path.join(tmp, "phases", "99-none"))["runs"], 0)
+
+# F6: a finding merged in an integrate step whose CI failed then repaired by a follow-up findings=[] integrate counts as fixed;
+# control: a finding refused by findings_check (ok=False) does not count when a later findings=[] integrate passes
+fp_ci = os.path.join(tmp, "phases", "46-cirepair")
+run("46-cirepair-close-aaa-1", fp_ci, 60.0, [])
+verdict("46-cirepair-close-aaa-1", "2-findings.json", [item("r1-F1", "high", "src/a.py"), item("r1-F2", "medium", "src/b.py")],
+        {"r1-F1": "fix", "r1-F2": "fix"})
+step("46-cirepair-close-aaa-1", "3-integrate.json", {"step": "integrate", "exit": 1, "args": {"findings": ["r1-F1"], "final": True},
+                                                    "result": {"ok": False, "findings_check": {"ok": True}, "locked": []}})
+step("46-cirepair-close-aaa-1", "4-integrate.json", {"step": "integrate", "exit": 0, "args": {"findings": [], "final": True},
+                                                    "result": {"ok": True, "findings_check": {"ok": None}, "locked": []}})
+step("46-cirepair-close-aaa-1", "5-integrate.json", {"step": "integrate", "exit": 1, "args": {"findings": ["r1-F2"], "final": True},
+                                                    "result": {"ok": False, "findings_check": {"ok": False}, "locked": []}})
+step("46-cirepair-close-aaa-1", "6-integrate.json", {"step": "integrate", "exit": 0, "args": {"findings": [], "final": True},
+                                                    "result": {"ok": True, "findings_check": {"ok": None}, "locked": []}})
+fd_ci = cost.findings_cost(runs, fp_ci)
+s.eq("ci repair: r1-F1 landed via repair integrate, r1-F2 refused by findings_check did not", fd_ci["close"], cnt(2, 2, 1, 0, 0))
+s.eq("ci repair: close_fix_files contains only r1-F1's file", fd_ci["close_fix_files"], ["src/a.py"])
+
+# F8: a phase slug ending in `-close` (like `47-review-at-close`) splits part vs close runs by state.args.from, not name regex
+fp_slug = os.path.join(tmp, "phases", "47-review-at-close")
+run("47-review-at-close-aaa-1", fp_slug, 70.0, [], args={"from": None})
+run("47-review-at-close-close-bbb-1", fp_slug, 80.0, [], args={"from": "close"})
+verdict("47-review-at-close-aaa-1", "2-findings.json", [item("r1-F1", "medium", "p.py")], {"r1-F1": "consider"})
+verdict("47-review-at-close-close-bbb-1", "2-findings.json", [item("r1-F1", "high", "c.py")], {"r1-F1": "fix"})
+merged("47-review-at-close-close-bbb-1", "3-integrate.json", ["r1-F1"])
+fd_slug = cost.findings_cost(runs, fp_slug)
+s.eq("F8: -close slug part run is counted under part, not close", (fd_slug["part"], fd_slug["close"]),
+     (cnt(1, 0, 0, 1, 0), cnt(1, 1, 1, 0, 0)))
+
+# F9: verifier severity override in fix/consider updates by_severity
+fp_sev = os.path.join(tmp, "phases", "48-sev")
+run("48-sev-close-aaa-1", fp_sev, 90.0, [], args={"from": "close"})
+step("48-sev-close-aaa-1", "2-findings.json", {"step": "findings", "exit": 0, "result": {
+    "next": "fix",
+    "items": [item("r1-F1", "low", "a.py"), item("r1-F2", "high", "b.py")],
+    "routes": {"r1-F1": "fix", "r1-F2": "consider"},
+    "fix": [item("r1-F1", "high", "a.py")],
+    "consider": [item("r1-F2", "low", "b.py")],
+}})
+fd_sev = cost.findings_cost(runs, fp_sev)
+s.eq("F9: verifier severity overrides flow into by_severity", fd_sev["by_severity"],
+     {"high": cnt(1, 1, 0, 0, 0), "low": cnt(1, 0, 0, 1, 0)})
 
 s.done()

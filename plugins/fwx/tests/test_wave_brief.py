@@ -562,7 +562,30 @@ def case_fix_subparts(R, S):
          (["q", "python3 ta.py"], False, False))
 
 
-CASES = [case_fix_subparts, case_review_evidence, case_fix_tests, case_review_files, case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
+def case_integrate_subparts(R, S):
+    """F13: integrate._write_brief on a multi-part phase loads subphases' tasks into fixer SCOPE and their plan.md into CONTEXT."""
+    sc = wp.Scene(tasks=[wp.task("T0", 1, ["src/base.py"])])
+    for name, tid, f in (("01.1-first", "T1", "src/a.py"), ("01.2-second", "T2", "src/b.py")):
+        helpers.write(os.path.join(sc.part, name), "plan.md", wp.front({
+            "size": {"tag": "small", "parts": 1, "agents": 1}, "criteria": wp.CRIT,
+            "tasks": [wp.task(tid, 1, [f])], "not_built": [], "later": []}))
+    code = ("import json, os\n"
+            "from fwx import config\n"
+            "from fwx.execute import integrate\n"
+            "top = %r\n"
+            "cfg = config.load(top)\n"
+            "res = {'next': 'fix', 'head': %r, 'findings_check': {'ok': None}}\n"
+            "unit, path = integrate._write_brief(top, %r, '01-alpha-close-aaa-1', cfg, res, 'gate red', [], [])\n"
+            "print(json.dumps({'unit': unit, 'text': open(path, encoding='utf-8').read()}))\n" % (sc.cwd, sc.head(), sc.part))
+    rc, got, err = child(R.root, code)
+    v = json.loads(got) if rc == 0 and got.strip() else {}
+    text = v.get("text") or ""
+    S.ok("integrate subparts: fixer brief includes both subparts' files in SCOPE", "- src/a.py" in text and "- src/b.py" in text, err[-300:] or text[:600])
+    S.ok("integrate subparts: fixer brief includes both subparts' plan.md in CONTEXT",
+         "plan.md of 01.1-first:" in text and "plan.md of 01.2-second:" in text, err[-300:] or text[:600])
+
+
+CASES = [case_integrate_subparts, case_fix_subparts, case_review_evidence, case_fix_tests, case_review_files, case_briefs, case_refused, case_ui, case_ui_reference, case_module, case_fix, case_fix_walk_row, case_revert, case_agents]
 
 if __name__ == "__main__":
     real = wp.runner(ROOT)

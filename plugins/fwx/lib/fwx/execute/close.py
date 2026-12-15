@@ -8,8 +8,8 @@ merge-base to HEAD, with the tasks' tags and `ui` of the phase plan and its subp
     the run's own files (the seats' last workers, what each read, the findings with their verdicts) and checked as the gate checks it;
   - a closing review of this phase that already ended `done` at the head (finished by `fwx wave run --resume`, or a close whose post failed): reused the same way;
   - else a closing review: a run of its own (`args.from == "close"`, run.py `close_review`) starts FRESH workers through orca.start for the seats over
-    base..HEAD (run.py released each part's reviewers as they settled and finish() removed their worktrees, so none is reused). It writes nothing: a finding
-    to fix ends it needs-owner.
+    base..HEAD, then fixes any findings, runs the gate and re-checks over the fix diff (bounded by the close run's own rounds; rounds exhausted or a
+    trusted edit ends it needs-owner).
 The record is written to `<phase>/research/close-record.json`, checked by core.record, and posted with `fwx tags record --post --pr N`, the PR and the Linear issue
 labelled by `fwx tags label` (a severity is only raised). With no GitHub origin, or no --pr, the post and the labels are SKIP lines and the record stays in
 the phase folder. Prints `Parcel: <severity> [<tags>]: <why>` first: the line that goes to the top of the PR body.
@@ -18,7 +18,6 @@ the phase folder. Prints `Parcel: <severity> [<tags>]: <why>` first: the line th
 WaveError for what stops it before anything is written. Imports the standard library, fwx.config, fwx.plan, fwx.plan_step, fwx.state, fwx.core and
 execute.base, orca, prepare, review and run.
 """
-import glob
 import json
 import os
 import re
@@ -42,7 +41,7 @@ def _tasks(phase):
         data = plan.load_plan(paths["plan"])
     except (plan.PlanError, OSError) as e:
         raise WaveError("the plan of the phase cannot be read: %s" % e)
-    parts = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(phase, "*", "plan.md")))
+    parts = [str(p) for p in state.subphases(phase) if state.phase_paths(p)["plan"].is_file()]
     tasks, criteria = list(data["tasks"]), list(data["criteria"])
     for part in parts:
         try:
@@ -92,14 +91,26 @@ def _concluded(steps, i):
 
 
 def _landed(steps, at, ident):
-    """Whether the fix of finding `ident` (routed by the `findings` step at index `at`) landed: a later final merge that was ok and named it, and a review pass after
-    that merge whose findings were concluded."""
+    """Whether the fix of finding `ident` (routed by the `findings` step at index `at`) landed: a later final merge that was ok and named it (or a follow-up repair
+    final merge after the branch with `ident` cleared `findings_check` and hit a red check or conflict), and a review pass after that merge whose findings were concluded."""
+    carried = set()
     for j in range(at + 1, len(steps)):
         r = steps[j]
-        if r.get("step") == "integrate" and (r.get("args") or {}).get("final") and (r.get("result") or {}).get("ok") is True \
-                and ident in ((r.get("args") or {}).get("findings") or []):
-            nxt = [k for k in range(j + 1, len(steps)) if steps[k].get("step") == "review"]
-            return bool(nxt) and _concluded(steps, nxt[0])
+        step = r.get("step")
+        if step == "review":
+            carried.clear()
+        elif step == "integrate":
+            args, res = r.get("args") or {}, r.get("result") or {}
+            ids = set(args.get("findings") or [])
+            bad = (res.get("findings_check") or {}).get("ok") is False or bool(res.get("locked"))
+            if res.get("ok") is True:
+                landed = ids | carried
+                carried.clear()
+                if args.get("final") and ident in landed:
+                    nxt = [k for k in range(j + 1, len(steps)) if steps[k].get("step") == "review"]
+                    return bool(nxt) and _concluded(steps, nxt[0])
+            elif ids and not bad:
+                carried |= ids
     return False
 
 
@@ -110,12 +121,12 @@ def _suffix(unit):
 
 
 def record_of_run(top, st, head, parcel):
-    """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-review` (`rN-council` in an earlier phase's run) and `rN-sec`:
-    each seat's LAST worker is the reviewer (its dispatch is the session) and the model is the one that worker was STARTED with (the run's record of the start, so a
-    relaunched or fallen-back seat is named as it ran; an older run without it, the configuration's), `looked_at` is everything the seat reported reading over
-    the run, and the findings are the rows of every pass (the last row of an id wins). A finding routed `fix` is `fixed:` only when its fix landed and a later pass
-    concluded (a fixed blocker is then re-checked at the head); otherwise it is `not fixed:` and a blocker stays open. When the council runs on Claude, by the
-    run's fallback or by configuration, `fallback` says so (core.record: Opus and Sonnet then stand for the two families)."""
+    """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-review` (`rN-council` in an earlier phase's run),
+    `rN-sec` and `rN-recheck`: each unit's LAST worker is the entry (its dispatch is the session) and the model is the one that worker was STARTED with (the run's record of the start, so a
+    relaunched or fallen-back seat is named as it ran; an older run without it, the configuration's); `looked_at` is strictly what that worker reported reading, `read_at` is the pass's `to`
+    commit, and fix-diff passes (`rN-recheck`, re-seated `rN-sec`) carry `recheck: true`. Findings are the rows of every pass (the last row of an id wins); a finding routed `fix` is `fixed:`
+    only when its fix landed and a later pass concluded (a fixed blocker is then re-checked at the head); otherwise it is `not fixed:` and a blocker stays open. When the council runs on Claude,
+    by the run's fallback or by configuration, `fallback` says so (core.record: Opus and Sonnet then stand for the two families)."""
     steps = _steps(top, st["run"])
     reviews = [r for r in steps if r.get("step") == "review"]
     if not reviews:
@@ -123,6 +134,7 @@ def record_of_run(top, st, head, parcel):
     models = st["args"]["models"]
     fall = st.get("fallback")
     reads = {(r.get("result") or {}).get("pass"): (r.get("result") or {}).get("to") for r in reviews}
+    recheck_units = {row["unit"] for r in reviews for row in (r.get("result") or {}).get("reviewers") or [] if row.get("recheck")}
     workers = {}
     for w in sorted(st.get("workers", {}).values(), key=lambda w: w.get("started") or 0):
         if UNIT.match(w.get("unit") or ""):
@@ -141,15 +153,13 @@ def record_of_run(top, st, head, parcel):
         if seat == "council" and (last.get("agent") == "claude" or (not last.get("agent") and fall)):
             council_on_claude = (fall or {}).get("why") or "the council seat runs on Claude (agents.council): Opus and Sonnet stand for the two model families"
         seen = set(looked.get(unit, set()))
-        if suffix != "-recheck":  # a seat re-seated over a fix diff reads only that diff: it has read what its earlier rounds read
-            for u in workers:
-                if _suffix(u) == suffix and int(u.split("-")[0][1:]) < int(tag[1:]):
-                    seen |= looked.get(u, set())
         entry = {"model": model, "session": last.get("dispatch") or "%s/%s" % (st["run"], last["unit"]),
                  "lens": "security" if seat == "security-reviewer" else "general", "looked_at": sorted(seen)}
         if reads.get(tag):
             entry["read_at"] = reads[tag]
-        if suffix == "-recheck":
+        is_recheck = unit in recheck_units or suffix == "-recheck" or (
+            suffix == "-sec" and any(_suffix(u) == "-sec" and int(u.split("-")[0][1:]) < int(tag[1:]) for u in workers))
+        if is_recheck:
             entry["recheck"] = True
         revs.append(entry)
     rows = {}

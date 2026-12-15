@@ -243,6 +243,17 @@ def suite():
     lone["reviewers"].pop(1)
     st, desc = gate(new_files, [comment(lone, record_mod)])
     check(st == "pending", "a recheck stood for the second council seat: %s %s" % (st, desc))
+    empty_stale = json.loads(json.dumps(ok))
+    empty_stale["reviewers"][0]["looked_at"] = []
+    empty_stale["reviewers"][2]["looked_at"] = [f["filename"] for f in new_files]
+    st, desc = gate(new_files, [comment(empty_stale, record_mod)])
+    check(st == "pending", "a stale seat with empty looked_at passed beside a full recheck: %s %s" % (st, desc))
+    empty_re = json.loads(json.dumps(ok))
+    empty_re["reviewers"][0]["looked_at"] = [f["filename"] for f in new_files]
+    empty_re["reviewers"][1]["looked_at"] = [f["filename"] for f in new_files]
+    empty_re["reviewers"][2]["looked_at"] = []
+    st, desc = gate(new_files, [comment(empty_re, record_mod)])
+    check(st == "pending", "a recheck with empty looked_at passed when no new file was added: %s %s" % (st, desc))
 
     # --- labels only raise; renames; trusted edits ---
     for labels in (["sev:low"], ["area:docs"], ["sev:medium", "documentation"]):
@@ -546,6 +557,12 @@ MUTANTS = [
      "if not still(now):", "if now['head']['sha'] != head:"),
     ("recheck requirement dropped", "plugins/fwx/lib/fwx/core/record.py",
      "if stale and not rechecks:", "if False:"),
+    ("empty stale looked_at accepted", "plugins/fwx/lib/fwx/core/record.py",
+     'if not looked:\n                out.append("%s: read an earlier head with an empty looked_at" % who)',
+     "if False:\n                pass"),
+    ("empty recheck looked_at accepted", "plugins/fwx/lib/fwx/core/record.py",
+     'if not looked:\n                out.append("%s: a recheck read no file (looked_at is empty)" % who)',
+     "if False:\n                pass"),
     ("recheck counted toward the council", "plugins/fwx/lib/fwx/core/record.py",
      "out += _council(seats, severity, fallback)", "out += _council(revs, severity, fallback)"),
     ("older passing record wins","plugins/fwx/lib/fwx/core/record.py",

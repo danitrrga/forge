@@ -325,9 +325,41 @@ s.eq("a pre-phase high record over the new file set owes new.py", pnew(rec("high
      ["reviewer 1 (claude-opus-5-5) did not read new.py"])
 
 # A close of two fix rounds has a recheck of the first fix (read at the head before it) and one of the second (read at the head):
-# the first is superseded and counts toward nothing, the second decides. Red before: FAIL a superseded recheck beside one at the head
-# passes: got ["reviewer 3 (claude-opus-5-5): a recheck reads at the head, read_at is '2222...'"], want []
+# recheck files union across rounds beside at least one recheck at the head, while empty looked_at or malformed read_at fail closed.
 s.eq("a superseded recheck beside one at the head passes",
      pnew(rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck(session="s-re1", read_at="2" * 40), recheck()])), [])
+# F4: fix 1 added new.py (read by r2-recheck at H2), fix 2 edited lib/a.py only (read by r3-recheck at HEAD): passes beside a recheck at HEAD, fails without one
+s.eq("two fix rounds: fix 1 added new.py read by r2-recheck, fix 2 edited lib/a.py read by r3-recheck passes",
+     pnew(rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                      recheck(session="s-re1", read_at="2" * 40, looked=["lib/a.py", "new.py"]),
+                      recheck(session="s-re2", read_at=HEAD, looked=["lib/a.py"])])), [])
+nofail("two fix rounds without a recheck at head still fails",
+       rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                   recheck(session="s-re1", read_at="2" * 40, looked=["lib/a.py", "new.py"])]), "high", "recheck")
+# F1: stale primary seats with empty looked_at must never pass even beside a full recheck
+nofail("critical: stale primary seats with empty looked_at",
+       rnew("critical", [dict(seat("claude-opus-5-5", "s-1", looked=[]), read_at=H1),
+                         dict(seat("gemini-4-neon", "s-2", "security", looked=[]), read_at=H1),
+                         recheck(looked=READ + ["new.py"])]), "critical", "looked_at")
+nofail("high: stale primary seat with blank-string looked_at",
+       rnew("high", [dict(seat("claude-opus-5-5", "s-1", looked=["  "]), read_at=H1),
+                     old("gemini-4-neon", "s-2"), recheck(looked=READ + ["new.py"])]), "high", "looked_at")
+# F2: a recheck with empty or non-list looked_at fails even when no new file was added
+fails("high: a recheck with empty looked_at when no new file was added",
+      rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck(looked=[])]), "high", "looked_at")
+fails("high: a recheck with null looked_at when no new file was added",
+      rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), dict(recheck(), looked_at=None)]), "high", "looked_at")
+# F3: malformed read_at on a primary seat or recheck is refused
+nofail("medium: primary seat with read_at null",
+       rnew("medium", [dict(seat("claude-opus-5-5", "s-1", looked=["lib/a.py"]), read_at=None), recheck(looked=READ + ["new.py"])]), "medium", "read_at")
+nofail("medium: primary seat with blank read_at",
+       rnew("medium", [dict(seat("claude-opus-5-5", "s-1", looked=["lib/a.py"]), read_at="  "), recheck(looked=READ + ["new.py"])]), "medium", "read_at")
+nofail("high: recheck with missing read_at beside a valid recheck",
+       rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                     {"model": "claude-opus-5-5", "session": "s-re1", "lens": "general", "looked_at": ["lib/a.py"], "recheck": True},
+                     recheck(session="s-re2")]), "high", "read_at")
+nofail("high: recheck with read_at null beside a valid recheck",
+       rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                     recheck(session="s-re1", read_at=None, looked=["lib/a.py"]), recheck(session="s-re2")]), "high", "read_at")
 
 s.done()

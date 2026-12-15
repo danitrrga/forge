@@ -4,11 +4,12 @@
 base check out of time have already ended the command before any worker) and drives the path the flags name with part 5's wave functions, run as
 `fwx wave ...` commands so that each call is recorded in the run's files as it is when the session runs them:
   `--revert IDS`  `wave revert`, then the local gate (`fwx verify`); no worker, no review
-  `--from gate`   `wave merge --final` with no branch, then the review
-  `--fix F`       one fixer worker on the fix brief, `wave merge --final --findings`, then the review
-  otherwise       per wave up to `cap` executors, `wave merge` (`--final` for the last), the review
-The review is `wave review`, the reviewers (and the security reviewer where `wave review` says so), `wave findings`, the verifier when it says
-so, a fixer for what is to be fixed, `wave merge --final --findings`, and the next pass, until `wave findings` says `done`.
+  `--from gate`   `wave merge --final` with no branch; ends at the gate
+  `--fix F`       one fixer worker on the fix brief, `wave merge --final --findings`; ends at the gate
+  `--from close`  `close_review()` (started by `fwx wave close`): the review, fixer, gate and recheck loop
+  otherwise       per wave up to `cap` executors, `wave merge` (`--final` for the last); ends at the gate
+In `close_review()`, the review is `wave review`, the reviewers (and the council / security reviewer where `wave review` says so), `wave findings`, the verifier
+when it says so, a fixer for what is to be fixed, `wave merge --final --findings`, and a recheck pass over the fix diff, until `wave findings` says `done`.
 
 Every agent is an Orca worker (execute/orca.py: the one module that talks to Orca) of one Orca run per part, never more at once than the cap.
 Each gets a worktree of the part's repository (the workspace's own, or the nested repository its plan names) made through execute/spawn.py (an Orca child row of the phase worktree, `fwx-wt/<run>-<unit>[-a<k>]`; a git worktree under `<main checkout>/.claude/worktrees/` with no Orca) at the sha its brief names, prepared (the settings copy with the 5-minute cache switch, the marker), and a spec file: the body of its agent file
@@ -814,7 +815,7 @@ class Run:
                 job.note = r.get("note") or ""
                 return False
             if nxt == "retry":
-                self.spend(r.get("why"))
+                self.spend(r.get("why"), findings or ())
                 job.prev, job.note = r.get("last"), ""
                 return False
             if nxt == "owner":
@@ -853,7 +854,7 @@ class Run:
                 raise Stop(self.owner_status(), r.get("why") or "the merge failed and says why in no field")
             if nxt not in ("fix", "resolve"):
                 raise Stop("failed", "wave merge was not ok and said so in no field: %s" % r.get("why"))
-            self.spend(r.get("why"))
+            self.spend(r.get("why"), findings or ())
             job = self.executor(r["unit"], self.args["models"]["fixer"], r["brief"], self.head)
             self.run_jobs([job])
             if nxt == "resolve":
@@ -881,10 +882,13 @@ class Run:
                 if job.seat == "council" and not self.read(line):  # a seat Orca ended failed or stopped without a review: once on Claude, never twice
                     rec = self.st["workers"].get("%s/%d" % (job.unit, self.counts[job.unit])) or {}
                     if rec.get("state") in ("failed", "stopped"):
-                        if self.st.get("fallback"):
-                            raise Stop("failed", "the council seat %s ended %s again on Claude %s: %s" % (job.unit, rec["state"], self.st["fallback"]["model"], str(line or "no reply")[:200]))
-                        self.fall_back("worker %s ended %s: %s" % (job.unit, rec["state"], str(line or "no reply")[:150]))
-                        return False
+                        if rec.get("agent") == "claude":
+                            if self.st.get("fallback"):
+                                raise Stop("failed", "the council seat %s ended %s again on Claude %s: %s" % (job.unit, rec["state"], self.st["fallback"]["model"], str(line or "no reply")[:200]))
+                        else:
+                            if not self.st.get("fallback"):
+                                self.fall_back("worker %s ended %s: %s" % (job.unit, rec["state"], str(line or "no reply")[:150]))
+                            return False
                 lines[job.unit] = line
                 return True
             job.on_line = on_line

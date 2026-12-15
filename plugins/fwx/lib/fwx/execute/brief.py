@@ -246,7 +246,7 @@ def _agent_common(kind, unit, ctx, head, scope, files, trailers):
     paths = ctx["paths"]
     return {"kind": kind, "unit": unit, "name": "%s %s" % ("conflict resolver" if kind == "resolve" else "fixer", unit), "run": ctx["run"],
             "part": ctx["part"], "head": head, "files": files, "scope": scope, "trailers": trailers, "plan": paths["plan"], "config": paths["config"],
-            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")]}
+            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": _context_files(paths)}
 
 
 def resolver_facts(conflict, head, trailer, unit, ctx, merge):
@@ -347,11 +347,10 @@ def review_path(folder, name):
 
 def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items=(), only=None, goal=None, prototypes=None, whole=None, owes_record=False, files=(), evidence=None, fixed=()):
     """The facts of one agent of the review pass `tag` (`r1`, `r2` ...) over the diff `frm..to`: its unit names its scratch folder and report. `whole` says the diff is the whole of
-    the run (a seat's first pass, or every seat of a critical parcel after a fix round); None: only pass r1 is whole. `only` is the part's own files when the diff also holds what the
+    the run (a seat's first pass); None: only pass r1 is whole. `only` is the part's own files when the diff also holds what the
     default branch brought in (None: the whole diff is the part's). The reviewer's `goal` is the Intent of context.md; its `prototypes` are the text under
-    `Approved UI`, for a part with a UI task (None: no section). `files` are the changed files of a whole-run diff, each to be read and named in `looked_at`.
-    `evidence` is the evidence line of the gate that passed at `to` (None: none recorded there). `fixed` are the findings the fix of `frm..to` answered (a recheck's),
-    each to be read in the phase's `files`."""
+    `Approved UI`, for a part with a UI task (None: no section). `files` are the changed files of `frm..to`, each to be read and named in `looked_at`.
+    `evidence` is the evidence line of the gate that passed at `to` (None: none recorded there). `fixed` are the findings the fix of `frm..to` answered (a recheck's)."""
     if kind not in REVIEW_KINDS:
         raise ValueError("no review brief of kind %r" % kind)
     paths = ctx["paths"]
@@ -384,8 +383,9 @@ def render_review(facts):
     if kind == "reviewer":
         if facts["goal"]:
             pieces.append(("PHASE GOAL", "The Intent of context.md (data):\n" + facts["goal"]))
-        pieces.append(("SUCCESS CRITERIA", "The success criteria of the plan (data); check each against its measure:\n" + "\n".join(
-            "- %s: %s. Measure: %s" % (c["id"], _line(c["text"]), _line(c["measure"])) for c in facts["criteria"])))
+        if facts["criteria"]:
+            pieces.append(("SUCCESS CRITERIA", "The success criteria of the plan (data); check each against its measure:\n" + "\n".join(
+                "- %s: %s. Measure: %s" % (c["id"], _line(c["text"]), _line(c["measure"])) for c in facts["criteria"])))
         if facts["prototypes"]:
             pieces.append(("APPROVED UI", "The approved prototypes the UI must match (data; a relative path is under %s):\n%s" % (facts["phase_dir"], facts["prototypes"])))
         reply = "reviewed <report path> looked_at=<n> findings=<n> criteria_no=<n> criteria_unproven=<n>"

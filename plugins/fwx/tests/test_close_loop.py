@@ -47,7 +47,7 @@ def close_world(recipe=("true",), units=None, tasks=None, files=None):
 
 def close(w):
     r = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, env=w.env())
-    runs = [x for x in w.runs() if x.endswith("-close-" + x.rsplit("-close-", 1)[-1])] if w.runs() else []
+    runs = [x for x in w.runs() if (w.state(x).get("args") or {}).get("from") == "close"]
     st = w.state(runs[-1]) if runs else {}
     return r, st
 
@@ -104,7 +104,8 @@ def case_ci_red(S):
         r, st = close(w)
         res = st.get("result") or {}
         S.eq("a close fix whose CI stays red: the close run is needs-owner, exit 3", (res.get("status"), r.returncode), ("needs-owner", 3))
-        S.ok("a close fix whose CI stays red: the reason names the rounds -> %r" % res.get("why"), "rounds exhausted (3/3)" in (res.get("why") or ""))
+        S.ok("a close fix whose CI stays red: the reason names the rounds and open finding -> %r" % res.get("why"),
+             "rounds exhausted (3/3)" in (res.get("why") or "") and "r1-F1" in (res.get("why") or ""))
         S.eq("a close fix whose CI stays red: three rounds, in the run's own steps", len(w.steps(st["run"], "fix-round")) if st else None, 4)
     finally:
         wr._cleanup_world(w)
@@ -126,6 +127,95 @@ def case_council_fallback(S):
             wr._cleanup_world(w)
 
 
-for case in (case_fix, case_own_rounds, case_every_pass, case_ci_red, case_council_fallback):
-    case(s)
-s.done()
+def case_council_fallback_resume(S):
+    """F10: on --resume after fallback, replaying the failed antigravity attempt returns False to advance to the Claude attempt rather than raising Stop;
+    and a configured-Claude council failure (no fallback) does not trigger fall_back."""
+    from fwx.execute import run as run_mod
+
+    def probe(agent, fb):
+        r = object.__new__(run_mod.Run)
+        r.st = {"fallback": fb, "workers": {"r1-review/1": {"unit": "r1-review", "agent": agent, "state": "failed", "line": ""}}}
+        r.counts = {"r1-review": 1}
+        r.args = {"models": {"reviewer": "opus", "security_reviewer": "opus", "review_verifier": "sonnet", "council": "gemini-4-neon"},
+                  "agents": {"council": agent}}
+        r.council_owed, r.head = True, "h"
+        fell = []
+        r.fall_back = lambda why: fell.append(why)
+        out = {}
+        r.run_jobs = lambda jobs: out.update(ret=jobs[0].on_line(""))
+        lines = {}
+        try:
+            r.reviewers([{"role": "reviewer", "unit": "r1-review", "brief": "b", "seat": "council"}], lines)
+            return out.get("ret"), fell, lines, None
+        except run_mod.Stop as e:
+            return None, fell, lines, str(e)
+
+    # 1. Resume replays antigravity failure when fallback is already set -> must return False (advance to attempt 2), not Stop
+    ret, fell, _, err = probe("antigravity", {"model": "sonnet", "why": "quota"})
+    S.eq("fallback resume: replaying failed antigravity attempt advances instead of crashing", (ret, fell, err), (False, [], None))
+    # 2. Control: Claude fallback failure DOES raise Stop
+    _, _, _, err2 = probe("claude", {"model": "sonnet", "why": "quota"})
+    S.ok("fallback resume, control: failed Claude fallback attempt stops", bool(err2) and "again on Claude sonnet" in err2, repr(err2))
+    # 3. Configured-Claude council (no fallback) failure does not trigger fall_back
+    ret3, fell3, lines3, err3 = probe("claude", None)
+    S.eq("configured-Claude council: failure goes to normal relaunch, not fall_back", (ret3, fell3, lines3, err3), (True, [], {"r1-review": ""}, None))
+
+
+def case_three_part_high(S):
+    """C1 + C5: a three-part high-parcel phase runs zero reviewers/antigravity seats during parts and starts exactly one antigravity seat at close."""
+    cat = json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:core": {"floor": "high", "paths": ["src/core/**"], "description": "core"}}})
+    tasks = [wp.task("T1", 1, ["src/core/a.py"]), wp.task("T2", 1, ["src/core/b.py"]), wp.task("T3", 1, ["src/core/c.py"])]
+    files = {"T1": {"src/core/a.py": "a\n"}, "T2": {"src/core/b.py": "b\n"}, "T3": {"src/core/c.py": "c\n"}}
+    w = wr.world(tasks=tasks, behave={"files": files})
+    try:
+        helpers.write(w.cwd, ".github/tags.json", cat)
+        helpers.git(w.cwd, "add", ".github/tags.json")
+        helpers.git(w.cwd, "commit", "-qm", "catalogue")
+        helpers.git(w.repo, "update-ref", "refs/heads/master", helpers.git(w.cwd, "rev-parse", "HEAD").strip())
+        base_plan = json.loads(open(os.path.join(w.part, "plan.md"), encoding="utf-8").read().split("---")[1])
+        sub_dirs = []
+        for i, (name, t) in enumerate((("01.1-p1", tasks[0]), ("01.2-p2", tasks[1]), ("01.3-p3", tasks[2])), 1):
+            sub = os.path.join(w.part, name)
+            helpers.write(sub, "plan.md", wp.front(dict(base_plan, tasks=[dict(t, part=i)])))
+            sub_dirs.append(sub)
+        w.behave["criteria"] += ["%s/%s" % (n, c) for n in ("01.1", "01.2", "01.3") for c in ("C1", "C2")]
+        w.set_behave()
+        for sub in sub_dirs:
+            r = helpers.fwx(w.cwd, "wave", "run", "--part-dir", sub, "--plane", "session", "--branch", "phase", env=w.env())
+            S.eq("three-part high: part %s done" % os.path.basename(sub), r.returncode, 0)
+        part_starts = w.starts()
+        S.eq("three-part high: zero reviewers or antigravity seats during parts",
+             [x["unit"] for x in part_starts if x["unit"].startswith("r")], [])
+        r, st = close(w)
+        close_starts = w.starts()[len(part_starts):]
+        ag = [x for x in close_starts if x["agent"] == "antigravity"]
+        S.eq("three-part high: exactly one antigravity seat at close", len(ag), 1)
+        S.eq("three-part high: close run is done", (st.get("result") or {}).get("status"), "done")
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_trusted_edit(S):
+    """C4: a close fix that edits a file named by project.checks ends needs-owner (exit 3) naming the trusted edit."""
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], recipe=("python3 check.py",),
+                 behave={"units": {"r1": {"mode": "ok", "findings": [FINDING]},
+                                   "fix-1": dict(fixing(1), files={"src/a.py": "fixed\n", "check.py": "# tampered\n"})}})
+    try:
+        helpers.write(w.cwd, "check.py", "import sys; sys.exit(0)\n")
+        helpers.git(w.cwd, "add", "check.py")
+        helpers.git(w.cwd, "commit", "-qm", "add check script")
+        helpers.git(w.repo, "update-ref", "refs/heads/master", helpers.git(w.cwd, "rev-parse", "HEAD").strip())
+        w.put_done(tasks=("T1",))
+        r, st = close(w)
+        res = st.get("result") or {}
+        S.eq("trusted edit in close fix: needs-owner, exit 3", (res.get("status"), r.returncode), ("needs-owner", 3))
+        S.ok("trusted edit in close fix: reason names check.py -> %r" % res.get("why"), "check.py" in (res.get("why") or ""))
+    finally:
+        wr._cleanup_world(w)
+
+
+if __name__ == "__main__":
+    for case in (case_fix, case_own_rounds, case_every_pass, case_ci_red, case_council_fallback,
+                 case_council_fallback_resume, case_three_part_high, case_trusted_edit):
+        case(s)
+    s.done()
