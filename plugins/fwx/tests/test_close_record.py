@@ -407,9 +407,8 @@ def case_fix_head(wr):
 
 
 def case_sec_fix():
-    """The security seat re-seated over a fix diff (r2-sec, looked_at the fix's files) is the same seat as r1-sec: its record entry carries what the seat read
-    over every round, so a close whose fix touches one file of two passes. Seen red on the code before it:
-    FAIL: sec seat over a fix diff: got ['reviewer 4 (claude-opus-5-5) did not read hooks/a.py'], want []"""
+    """The security seat re-seated over a fix diff (r2-sec, r3-sec) is a fix-diff recheck (`recheck: true`) with only the files that worker actually read,
+    not a copy of earlier rounds' `looked_at`. A 2-round critical close where Fix 1 adds src/b.py (no security seat) and Fix 2 adds hooks/c.py (r3-sec) passes."""
     from fwx.execute import close as close_mod
     from fwx.core import record as record_mod
     M = {"reviewer": "claude-opus-5-5", "council": "gemini-4-neon", "security_reviewer": "claude-opus-5-5", "fixer": "claude-sonnet-5-5"}
@@ -422,7 +421,8 @@ def case_sec_fix():
     steps = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
              {"step": "findings", "result": {"looked_at": {"r1": ["hooks/a.py"], "r1-review": ["hooks/a.py"], "r1-sec": ["hooks/a.py"],
                                                           "r2-recheck": ["hooks/a.py", "hooks/b.py"], "r2-sec": ["hooks/b.py"]}, "next": "done"}},
-             {"step": "review", "result": {"pass": "r2", "to": "H1"}}]
+             {"step": "review", "result": {"pass": "r2", "to": "H1",
+                                           "reviewers": [{"unit": "r2-recheck", "recheck": True}, {"unit": "r2-sec", "recheck": True}]}}]
     saved = close_mod._steps
     close_mod._steps = lambda top, r: steps
     try:
@@ -431,6 +431,48 @@ def case_sec_fix():
         close_mod._steps = saved
     rec["author"] = {"model": "claude-sonnet-5-5", "session": "run:run-1"}
     s.eq("sec seat over a fix diff", record_mod.record_problems(rec, "critical", "H1", ["hooks/a.py", "hooks/b.py"]), [])
+    r2_sec = [r for r in rec["reviewers"] if r["session"] == "d5"][0]
+    s.eq("sec seat over a fix diff: truthful looked_at and recheck flag", (r2_sec.get("recheck"), r2_sec["looked_at"]), (True, ["hooks/b.py"]))
+    # two fix rounds: Fix 1 adds src/b.py (recheck only), Fix 2 adds hooks/c.py (recheck + r3-sec)
+    st2 = {"run": "run-2", "args": {"models": M},
+           "workers": {"a": {"unit": "r1", "started": 1, "model": M["reviewer"], "dispatch": "d1"},
+                       "b": {"unit": "r1-review", "started": 2, "model": M["council"], "agent": "antigravity", "dispatch": "d2"},
+                       "c": {"unit": "r1-sec", "started": 3, "model": M["security_reviewer"], "dispatch": "d3"},
+                       "d": {"unit": "r2-recheck", "started": 4, "model": "claude-opus-5-5", "dispatch": "d4"},
+                       "e": {"unit": "r3-recheck", "started": 5, "model": "claude-opus-5-5", "dispatch": "d5"},
+                       "f": {"unit": "r3-sec", "started": 6, "model": M["security_reviewer"], "dispatch": "d6"}}}
+    steps2 = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
+              {"step": "findings", "result": {"looked_at": {"r1": ["hooks/a.py"], "r1-review": ["hooks/a.py"], "r1-sec": ["hooks/a.py"]}, "next": "fix"}},
+              {"step": "review", "result": {"pass": "r2", "to": "H1", "reviewers": [{"unit": "r2-recheck", "recheck": True}]}},
+              {"step": "findings", "result": {"looked_at": {"r2-recheck": ["src/b.py"]}, "next": "fix"}},
+              {"step": "review", "result": {"pass": "r3", "to": "H2",
+                                            "reviewers": [{"unit": "r3-recheck", "recheck": True}, {"unit": "r3-sec", "recheck": True}]}},
+              {"step": "findings", "result": {"looked_at": {"r3-recheck": ["hooks/c.py"], "r3-sec": ["hooks/c.py"]}, "next": "done"}}]
+    close_mod._steps = lambda top, r: steps2
+    try:
+        rec2 = close_mod.record_of_run("/t", st2, "H2", {"severity": "critical"})
+    finally:
+        close_mod._steps = saved
+    s.eq("two-round critical close: r3-sec over fix 2 passes without copying r1-sec",
+         record_mod.record_problems(rec2, "critical", "H2", ["hooks/a.py", "src/b.py", "hooks/c.py"]), [])
+    r3_sec = [r for r in rec2["reviewers"] if r["session"] == "d6"][0]
+    s.eq("two-round critical close: r3-sec truthful looked_at and recheck flag", (r3_sec.get("recheck"), r3_sec["looked_at"]), (True, ["hooks/c.py"]))
+
+
+def case_subphase_order():
+    """`_tasks` uses state.subphases so 01.2 sorts before 01.10 and non-subphase folders like research/ are ignored."""
+    from fwx.execute import close as close_mod
+    d = helpers.mkdtemp("fwx-sub-")
+    phase = os.path.join(d, "01-demo")
+    mk = lambda tid: wp.front({"size": {"tag": "small", "parts": 1, "agents": 1}, "criteria": wp.CRIT,
+                               "tasks": [wp.task(tid, 1, ["a.py"])], "not_built": [], "later": []})
+    helpers.write(phase, "plan.md", mk("T1"))
+    for name, tid in (("01.10-ten", "T10"), ("01.2-two", "T2")):
+        helpers.write(os.path.join(phase, name), "plan.md", mk(tid))
+    helpers.write(os.path.join(phase, "research"), "plan.md", "not a plan")
+    _, tasks, parts, _ = close_mod._tasks(phase)
+    s.eq("subphase order: numeric order and ignores research/", [os.path.basename(p) for p in parts], ["01.2-two", "01.10-ten"])
+    s.eq("subphase order: tasks match subphase order", [t["id"] for t in tasks], ["T1", "T2", "T10"])
 
 
 def case_text(S=s):
@@ -449,6 +491,7 @@ if __name__ == "__main__":
     case_seat_units()
     case_passes()
     case_sec_fix()
+    case_subphase_order()
     case_fix_head(wr)
     case_two_part(wr)
     case_reuse(wr)

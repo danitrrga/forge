@@ -18,7 +18,6 @@ the phase folder. Prints `Parcel: <severity> [<tags>]: <why>` first: the line th
 WaveError for what stops it before anything is written. Imports the standard library, fwx.config, fwx.plan, fwx.plan_step, fwx.state, fwx.core and
 execute.base, orca, prepare, review and run.
 """
-import glob
 import json
 import os
 import re
@@ -42,7 +41,7 @@ def _tasks(phase):
         data = plan.load_plan(paths["plan"])
     except (plan.PlanError, OSError) as e:
         raise WaveError("the plan of the phase cannot be read: %s" % e)
-    parts = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(phase, "*", "plan.md")))
+    parts = [str(p) for p in state.subphases(phase) if state.phase_paths(p)["plan"].is_file()]
     tasks, criteria = list(data["tasks"]), list(data["criteria"])
     for part in parts:
         try:
@@ -123,6 +122,7 @@ def record_of_run(top, st, head, parcel):
     models = st["args"]["models"]
     fall = st.get("fallback")
     reads = {(r.get("result") or {}).get("pass"): (r.get("result") or {}).get("to") for r in reviews}
+    recheck_units = {row["unit"] for r in reviews for row in (r.get("result") or {}).get("reviewers") or [] if row.get("recheck")}
     workers = {}
     for w in sorted(st.get("workers", {}).values(), key=lambda w: w.get("started") or 0):
         if UNIT.match(w.get("unit") or ""):
@@ -141,15 +141,13 @@ def record_of_run(top, st, head, parcel):
         if seat == "council" and (last.get("agent") == "claude" or (not last.get("agent") and fall)):
             council_on_claude = (fall or {}).get("why") or "the council seat runs on Claude (agents.council): Opus and Sonnet stand for the two model families"
         seen = set(looked.get(unit, set()))
-        if suffix != "-recheck":  # a seat re-seated over a fix diff reads only that diff: it has read what its earlier rounds read
-            for u in workers:
-                if _suffix(u) == suffix and int(u.split("-")[0][1:]) < int(tag[1:]):
-                    seen |= looked.get(u, set())
         entry = {"model": model, "session": last.get("dispatch") or "%s/%s" % (st["run"], last["unit"]),
                  "lens": "security" if seat == "security-reviewer" else "general", "looked_at": sorted(seen)}
         if reads.get(tag):
             entry["read_at"] = reads[tag]
-        if suffix == "-recheck":
+        is_recheck = unit in recheck_units or suffix == "-recheck" or (
+            suffix == "-sec" and any(_suffix(u) == "-sec" and int(u.split("-")[0][1:]) < int(tag[1:]) for u in workers))
+        if is_recheck:
             entry["recheck"] = True
         revs.append(entry)
     rows = {}

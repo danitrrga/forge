@@ -198,7 +198,7 @@ def review(cwd, part_dir, run, frm, to, security, steps):
                                    goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=whole, files=own, evidence=gate_line,
                                    fixed=last.get("fix") or [] if recheck else ())
         row = {"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name % tag), facts, brief.render_review(facts))}
-        made.append(dict(row, seat=seat) if seat == "council" else dict(row, recheck=True) if recheck else row)
+        made.append(dict(row, seat=seat) if seat == "council" else dict(row, recheck=True) if recheck or (fixed and not whole) else row)
         seen.append(seat)
     common = {"pass": tag, "from": frm, "to": to, "reviewers": made, "seats": seen, "security": " and ".join(why) or "not asked for", "protected": protected, "parcel": p}
     if not made:
