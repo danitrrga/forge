@@ -115,6 +115,47 @@ def case_ci_red(S):
         wr._cleanup_world(w)
 
 
+def case_resolved_update_base(S):
+    """The close reviews from the default branch's merge-base after the pre-merge, also when that merge conflicted and a resolver's branch brought the default branch in
+    (that merge's result has no `base`). Red before: FAIL: a resolved pre-merge: the close reviews from the new merge-base -> got the first commit, want the default branch's tip"""
+    from fwx.execute import run as run_mod
+    repo = helpers.mkdtemp("fwx-closebase-")
+    helpers.git(repo, "init", "-q")
+    helpers.write(repo, "a.txt", "1\n")
+    helpers.git(repo, "add", "a.txt")
+    helpers.git(repo, "commit", "-qm", "first")
+    first = helpers.git(repo, "rev-parse", "HEAD").strip()
+    helpers.git(repo, "checkout", "-qb", "phase")
+    helpers.write(repo, "p.txt", "p\n")
+    helpers.git(repo, "add", "p.txt")
+    helpers.git(repo, "commit", "-qm", "phase work")
+    helpers.git(repo, "checkout", "-q", "master")
+    helpers.write(repo, "m.txt", "m\n")
+    helpers.git(repo, "add", "m.txt")
+    helpers.git(repo, "commit", "-qm", "incoming")
+    tip = helpers.git(repo, "rev-parse", "HEAD").strip()
+    helpers.git(repo, "update-ref", "refs/remotes/origin/master", tip)
+    helpers.git(repo, "checkout", "-q", "phase")
+    r = object.__new__(run_mod.Run)
+    r.top, r.args, r.head = repo, {"base": first}, helpers.git(repo, "rev-parse", "HEAD").strip()
+    r.at = lambda *a, **k: None
+    seen = []
+    r.review = lambda: seen.append(r.args["base"])
+
+    def resolved(branches, update=False):  # the resolver's branch, merged by a later call that has no `base`
+        helpers.git(repo, "merge", "-q", "--no-ff", "-m", "resolved", "refs/remotes/origin/master")
+        r.head = helpers.git(repo, "rev-parse", "HEAD").strip()
+        return {"ok": True}
+    r.merge = resolved
+    real = run_mod.config.load
+    run_mod.config.load = lambda *a, **k: {"project": {"default_branch": "master"}}
+    try:
+        r.close_review()
+    finally:
+        run_mod.config.load = real
+    S.eq("a resolved pre-merge: the close reviews from the new merge-base", seen, [tip])
+
+
 def case_council_fallback(S):
     """A council seat that ends failed (quota) is relaunched once on Claude with `fallback` set; failing again ends the run failed."""
     crit = [wp.task("T1", 1, ["hooks/a.py"])]
@@ -219,7 +260,7 @@ def case_trusted_edit(S):
 
 
 if __name__ == "__main__":
-    for case in (case_fix, case_own_rounds, case_every_pass, case_ci_red, case_council_fallback,
+    for case in (case_fix, case_own_rounds, case_every_pass, case_ci_red, case_resolved_update_base, case_council_fallback,
                  case_council_fallback_resume, case_three_part_high, case_trusted_edit):
         case(s)
     s.done()
