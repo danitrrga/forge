@@ -273,30 +273,31 @@ def scenario_fork(c):
         want("fork: profiles.terminal: exit and the words first", (code, runs and runs[0]["argv"][:2], runs and runs[0]["argv"][-5:]),
              (0, ["--title", "forge switch"], tail))
         custom.release()
+        fj_path = os.path.join(custom.w.forge, "config", "forge.json")
         for label, words in (("a string", "xdg-terminal-exec"), ("an empty list", []), ("a list with a number", ["fake-term", 3]), ("a program that is not there", ["no-such-term"])):
-            bad = Ctx(terminal=words)
-            try:
-                code, so, se = bad.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid})
-                want("fork: profiles.terminal is %s: exit 2, one line, the next step, no terminal" % label,
-                     (code, len(se.strip().splitlines()), "`forge start @list --resume %s --fork-session`" % sid in se, bad.terminals()[0]), (2, 1, True, []))
-            finally:
-                bad.cleanup()
-    finally:
-        custom.cleanup()
-
-    # a terminal that ends at once, or never opens: the first is refused, the second is a success that says forge cannot see the window
-    for mode, label, expected in (("fail", "ends at once with an error", (2, "`forge start @list --resume %s --fork-session`" % sid)),
-                                  ("hand", "hands the window over and ends with 0", (0, "cannot see the window"))):
-        hand = Ctx()
-        try:
-            code, so, se = hand.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid, "FAKE_TERM_MODE": mode})
+            for p in (custom.term_log, custom.term_log + ".release"):
+                if os.path.exists(p):
+                    os.unlink(p)
+            doc = tp.read_json(fj_path)
+            doc["profiles"] = {"terminal": words}
+            tp.write_json(fj_path, doc)
+            code, so, se = custom.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid})
+            want("fork: profiles.terminal is %s: exit 2, one line, the next step, no terminal" % label,
+                 (code, len(se.strip().splitlines()), "`forge start @list --resume %s --fork-session`" % sid in se, custom.terminals()[0]), (2, 1, True, []))
+        # a terminal that ends at once, or never opens: the first is refused, the second is a success that says forge cannot see the window
+        doc = tp.read_json(fj_path)
+        doc.pop("profiles", None)
+        tp.write_json(fj_path, doc)
+        for mode, label, expected in (("fail", "ends at once with an error", (2, "`forge start @list --resume %s --fork-session`" % sid)),
+                                      ("hand", "hands the window over and ends with 0", (0, "cannot see the window"))):
+            code, so, se = custom.forge(["switch", "@list"], extra={"CLAUDE_CODE_SESSION_ID": sid, "FAKE_TERM_MODE": mode})
             text = se if code else so
             want("fork: a terminal that %s: exit, one line, and %s" % (label, expected[1]),
                  (code, expected[1] in text, len(text.strip().splitlines())), (expected[0], True, 1))
             if code == 0:
                 want("fork: ... and it still says the old session stays open", "stays open" in so, True)
-        finally:
-            hand.cleanup()
+    finally:
+        custom.cleanup()
 
     # no session id: a refusal, and the terminal never opened (a control opens one with an id of "none")
     code, so, se = c.forge(["switch", "@list"])

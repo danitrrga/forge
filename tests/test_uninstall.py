@@ -246,39 +246,57 @@ if not CAN_LINK:
                     "(Windows: turn on Developer Mode in Settings > System > For developers)")
 
 
-class World:
-    def __init__(self, tag, sync=True):
-        self.top = os.path.join(TOP, tag)
-        self.root, self.home, self.app = (os.path.join(self.top, d) for d in ("forge", "home", os.path.join("projects", "app")))
-        self.tmp = os.path.join(self.top, "tmp")
-        for d in (self.home, self.app, self.tmp):
-            os.makedirs(d)
-        sandbox.copy_engine(self.root)
-        sandbox.seed(self.root)
-        write(os.path.join(self.root, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
-        cfg = load(self.cfg)
+_WORLD_BASE = None
+
+
+def _world_base():
+    """Static engine + seeded config + app git repo template, copied per World so copy_engine, seed and app git-init run once."""
+    global _WORLD_BASE
+    if _WORLD_BASE is None:
+        base = os.path.join(TOP, "_base")
+        root, app = os.path.join(base, "forge"), os.path.join(base, "app")
+        os.makedirs(app)
+        sandbox.copy_engine(root)
+        sandbox.seed(root)
+        write(os.path.join(root, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
+        cfg_p = os.path.join(root, "config", "forge.json")
+        cfg = load(cfg_p)
         cfg["integrations"] = {"codex": True, "gsd": False, "hindsight": True}
         cfg["codex_harness"] = True
-        write_json(self.cfg, cfg)
-        reg = os.path.join(self.root, "config", "mcp-registry.json")
+        write_json(cfg_p, cfg)
+        reg = os.path.join(root, "config", "mcp-registry.json")
         doc = load(reg)
         doc["servers"]["hindsight-coding-agents"] = {"type": "stdio", "command": "toy-hs", "args": [], "env": {}}
         write_json(reg, doc)
-        projects = os.path.join(self.root, "config", "projects")
+        projects = os.path.join(root, "config", "projects")
         for n in os.listdir(projects):
             os.remove(os.path.join(projects, n))
-        write_json(os.path.join(projects, "app.claude.json"), {
+        write_json(os.path.join(root, "credentials", "secrets.json"), {})
+        write(os.path.join(app, ".claude", "skills", "x", "SKILL.md"), "---\nname: x\ndescription: stub\n---\n")
+        write(os.path.join(app, ".gitignore"), "node_modules/\n")
+        write(os.path.join(app, "AGENTS.md"), "# app\n")
+        sandbox.git(app, "init", "-q")
+        _WORLD_BASE = base
+    return _WORLD_BASE
+
+
+class World:
+    def __init__(self, tag, sync=True):
+        base = _world_base()
+        self.top = os.path.join(TOP, tag)
+        self.root, self.home, self.app = (os.path.join(self.top, d) for d in ("forge", "home", os.path.join("projects", "app")))
+        self.tmp = os.path.join(self.top, "tmp")
+        for d in (self.home, os.path.dirname(self.app), self.tmp):
+            os.makedirs(d)
+        shutil.copytree(os.path.join(base, "forge"), self.root)
+        shutil.copytree(os.path.join(base, "app"), self.app)
+        write_json(os.path.join(self.root, "config", "projects", "app.claude.json"), {
             "project": "app", "project_path": self.app, "servers": ["toy-echo", "hindsight-coding-agents"],
             "env": {"TOY": "1"}, "permissions": {"allow": ["Bash(toy:*)"]}, "skills_keep": ["toy-common"],
             "plugins_keep": [], "command_guard": True})
-        write_json(os.path.join(self.root, "credentials", "secrets.json"), {})
         sandbox.git(self.root, "init", "-q")
         sandbox.git(self.root, "add", "-A")
         sandbox.git(self.root, "commit", "-q", "-m", "world")
-        write(os.path.join(self.app, ".claude", "skills", "x", "SKILL.md"), "---\nname: x\ndescription: stub\n---\n")
-        write(os.path.join(self.app, ".gitignore"), "node_modules/\n")
-        write(os.path.join(self.app, "AGENTS.md"), "# app\n")
-        sandbox.git(self.app, "init", "-q")
         # Things forge did not write and that must survive: ~/.claude.json's own keys, a settings.json.bak from
         # before the record, a skill link into another tree.
         write_json(self.cj, {"numStartups": 3, "projects": {"/srv/toy/elsewhere": {"allowedTools": [], "mcpServers": {"theirs": {"command": "x"}}}}})
@@ -770,19 +788,15 @@ e = World("empty", sync=False)
 code, out = e.forge("uninstall")
 check("an empty world, whole: exit 0, nothing left of forge -- exit %d: %s" % (code, sandbox.tail(out, 3)),
       code == 0 and "nothing left of forge" in out and "FAIL" not in out, out)
-code, out = e.forge("uninstall", "--integration", "caveman")  # removed: no longer a choice. Red with "caveman" put back in lib.INTEGRATIONS: "exit 1: looked at 0 claim(s) and 0 item(s) forge made by construction | FAIL: looked at zero"
+# Retired integrations (caveman, gsd, mempalace) are no longer valid choices; the exact choices list pins all three are absent.
+# Red with "caveman" put back in lib.INTEGRATIONS: "exit 1: looked at 0 claim(s) and 0 item(s) forge made by construction | FAIL: looked at zero".
+# D5: gsd is no longer an integration either. On 987388c it was a valid choice and this command exited 1 with "looked at zero", so this check read
+# "FAIL --integration gsd: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
+# MemPalace is retired: no longer a choice either. Red on 70059b8 (a valid choice): the command exits 1 with "looked at zero", so this check read
+# "FAIL --integration mempalace: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
+code, out = e.forge("uninstall", "--integration", "caveman")
 check("--integration caveman: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
       code == 2 and "invalid choice: 'caveman' (choose from codex, agy, hindsight, consent)" in unquoted(out), out)
-# D5: gsd is no longer an integration either. On 987388c it was a valid choice and this command exited 1 with "looked at zero" (the old
-# assertion of this line), so this check read "FAIL --integration gsd: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
-code, out = e.forge("uninstall", "--integration", "gsd")
-check("--integration gsd: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-      code == 2 and "invalid choice: 'gsd' (choose from codex, agy, hindsight, consent)" in unquoted(out), out)
-# MemPalace is retired: no longer a choice either. Red on 70059b8 (a valid choice): the command exits 1 with "looked at zero", so
-# this check read "FAIL --integration mempalace: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
-code, out = e.forge("uninstall", "--integration", "mempalace")
-check("--integration mempalace: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-      code == 2 and "invalid choice: 'mempalace'" in unquoted(out), out)
 code, out = e.forge("uninstall", "--integration", "consent")
 check("an empty world, --integration consent: FAIL, looked at zero, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)),
       code == 1 and "FAIL" in out and "looked at zero" in out, out)

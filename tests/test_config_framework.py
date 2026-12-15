@@ -39,6 +39,7 @@ Negative controls, each a one-line mutation of forge/configure.py, run once and 
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -72,14 +73,33 @@ PROJECTS = {"demo": {}, "kept": {"plugins_keep": ["only@mk"]}, "fixed": {"framew
             "frozen-p": {"frozen": True}, "nokeep": {"plugins_keep": []}}
 
 
+_BASE = None
+
+
+def _base():
+    global _BASE
+    if _BASE is None:
+        base = sandbox.mkdtemp("conf-fw-base-")
+        eng, empty = os.path.join(base, "forge"), os.path.join(base, "empty-repo")
+        sandbox.copy_engine(eng)
+        sandbox.git(eng, "init", "-q")
+        sandbox.git(eng, "add", "-A")
+        sandbox.git(eng, "commit", "-q", "-m", "engine")
+        os.makedirs(empty)
+        sandbox.git(empty, "init", "-q")
+        _BASE = base
+    return _BASE
+
+
 class World:
     def __init__(self, mutate=(), plugin_source=True):
+        base = _base()
         self.top = sandbox.mkdtemp("conf-fw-")
         self.root, self.home = os.path.join(self.top, "forge"), os.path.join(self.top, "home")
         self.tmp, self.logs = os.path.join(self.top, "tmp"), os.path.join(self.top, "log")
         for d in (self.home, os.path.join(self.home, ".claude"), self.tmp, self.logs):
             os.makedirs(d)
-        sandbox.copy_engine(self.root)
+        shutil.copytree(os.path.join(base, "forge"), self.root)
         for rel, old, new in mutate:
             p = os.path.join(self.root, rel)
             with open(p, encoding="utf-8") as fh:
@@ -87,9 +107,6 @@ class World:
             assert text.count(old) == 1, "the control's anchor is not in %s: %r" % (rel, old)
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new))
-        sandbox.git(self.root, "init", "-q")
-        sandbox.git(self.root, "add", "-A")
-        sandbox.git(self.root, "commit", "-q", "-m", "engine")
         cfg = os.path.join(self.root, "config")
         os.makedirs(os.path.join(cfg, "projects"))
         doc = read_json(os.path.join(self.root, "examples", "forge.json"))
@@ -115,10 +132,10 @@ class World:
         with open(os.path.join(self.root, "examples", "AGENT-SYSTEM.md"), encoding="utf-8") as fh, \
                 open(os.path.join(cfg, "AGENT-SYSTEM.md"), "w", encoding="utf-8") as out:
             out.write(fh.read())
+        empty = os.path.join(base, "empty-repo")
         for name, body in PROJECTS.items():
             write_json(os.path.join(cfg, "projects", name + ".claude.json"), dict(body, project=name, project_path=self.pp(name)))
-            os.makedirs(self.pp(name))
-            sandbox.git(self.pp(name), "init", "-q")
+            shutil.copytree(empty, self.pp(name))
         bin_dir = sandbox.stub_claude(os.path.join(self.top, "bin"), os.path.join(self.logs, "claude.log"))
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir, FORGE_WRITE_LOG=os.path.join(self.logs, "writes.log"),
                                     GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
@@ -202,16 +219,15 @@ def case_d(w):
     check("d: and no file changed", w.fingerprint() == before, "files changed")
 
 
-def case_e():
+def case_e(w_shared):
     w = World(plugin_source=False)
     before = w.fingerprint()
     code, out, err = w.forge("config", "demo", "--on", "option:framework", "--apply")
     check("e: no plugin_source is refused (exit 2) and nothing is written", code == 2 and w.fingerprint() == before and "plugin_source" in err,
           "exit %d, %s" % (code, err.strip()[-300:]))
-    w = World()
-    before = w.fingerprint()
-    code, out, err = w.forge("config", "frozen-p", "--on", "option:framework", "--apply")
-    check("e: a frozen project is refused (exit 2) and nothing is written", code == 2 and w.fingerprint() == before, "exit %d, %s" % (code, err.strip()[-300:]))
+    before = w_shared.fingerprint()
+    code, out, err = w_shared.forge("config", "frozen-p", "--on", "option:framework", "--apply")
+    check("e: a frozen project is refused (exit 2) and nothing is written", code == 2 and w_shared.fingerprint() == before, "exit %d, %s" % (code, err.strip()[-300:]))
 
 
 def case_h(w):
@@ -253,9 +269,11 @@ def attempt(fn, *args):
 
 
 def main():
-    for fn in (case_a, case_b, case_c, case_d, case_f, case_g, case_h):
-        attempt(lambda f=fn: f(World()))
-    attempt(case_e)
+    w = World()
+    # Read-only cases first, then disjoint project mutations (fixed, nokeep, demo+kept); case_g gets a fresh demo.
+    for fn in (case_a, case_d, case_f, case_e, case_c, case_h, case_b):
+        attempt(fn, w)
+    attempt(lambda: case_g(World()))
     sandbox.cleanup()
     if failures:
         print("%d FAIL" % len(failures))
