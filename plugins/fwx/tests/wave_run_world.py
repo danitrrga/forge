@@ -53,9 +53,9 @@ FILES = {"T1": {"src/a.py": "a1\n"}, "T2": {"src/b.py": "b1\n"}, "T3": {"src/c.p
 class World:
     """A Scene (toy repo, phase worktree, the part's plan) with a fake orca on a PATH of its own."""
 
-    def __init__(self, tasks=None, recipe=("true",), cap=1, behave=None, registered=(), nested=None):
+    def __init__(self, tasks=None, recipe=("true",), cap=1, behave=None, registered=(), nested=None, rounds=None):
         self.scene = Scene(tasks=tasks or THREE, recipe=recipe, settings={"worktree": {"baseRef": "head"}, "env": {"KEEP_ME": "1"}}, nested=nested,
-                           config={"limits": {"per_project": {"executor": cap}, "default_cap": {"supervised": 3, "unattended": 4}}})
+                           config=dict({"limits": {"per_project": {"executor": cap}, "default_cap": {"supervised": 3, "unattended": 4}}}, **({"rounds": rounds} if rounds else {})))
         sc = self.scene
         self.repo, self.cwd, self.part = sc.code, sc.cwd, sc.part  # the repository the part works in: the workspace's own, or a nested one
         self.dir = helpers.mkdtemp("fwx-orca-")

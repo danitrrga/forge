@@ -216,4 +216,10 @@ s.eq("a chat not found: the orchestrator line says how many were looked for",
      [x for x in cost.block(dict(c, orchestrator=None, sessions_looked=2, readable=True)) if x.startswith("cost: orchestrator ")],
      ["cost: orchestrator NOT RUN, NOT ARMED (looked for 2, found 0)"])
 
+# DTC-329 gap 2: an orchestrator NOT RUN (a bound session without a transcript) prints no partial subagent line of the sessions that were read
+# red: FAIL: no subagents line beside a NOT RUN orchestrator: got ["cost: orchestrator's subagents Explore claude-sonnet-5-5 1.0M tok $2.00 + ..."], want []
+part_read = dict(c, orchestrator=dict(got, looked=3, sessions=["sid-main", "sid-main2"], subagents=subs))
+s.eq("no subagents line beside a NOT RUN orchestrator", [x for x in cost.block(part_read) if "subagents" in x], [])
+s.ok("that orchestrator line is the NOT RUN one", any(x == "cost: orchestrator NOT RUN, NOT ARMED (looked for 3, found 2)" for x in cost.block(part_read)), str(cost.block(part_read)))
+
 s.done()

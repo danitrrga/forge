@@ -52,7 +52,8 @@ def lookers(w):
             "    for p in glob.glob(os.path.join(wt, '.fwx-agent', '*', '*', 'report.json')):\n"
             "        rep = json.load(open(p))\n"
             "        if 'looked_at' in rep:\n"
-            "            rep['looked_at'] = json.loads(os.environ['FAKE_LOOKED'])\n"
+            "            want = json.loads(os.environ['FAKE_LOOKED'])\n"
+            "            rep['looked_at'] = want.get(os.path.basename(os.path.dirname(p)), want.get('*', [])) if isinstance(want, dict) else want\n"
             "            json.dump(rep, open(p, 'w'))\n"
             "sys.stdout.write(r.stdout)\nsys.stderr.write(r.stderr)\nsys.exit(r.returncode)\n" % fake)
     helpers.stub(w.bin, "orca", code)
@@ -85,12 +86,14 @@ def two_part(wr, tasks=None):
     body = open(os.path.join(w.part, "plan.md"), encoding="utf-8").read()
     for i, (name, t) in enumerate((("01.1-first", base["tasks"][0]), ("01.2-second", base["tasks"][1])), 1):
         helpers.write(os.path.join(w.part, name), "plan.md", wp.front(dict(base, tasks=[dict(t, part=i)])))
+    w.behave["criteria"] += ["%s/%s" % (n, c) for n in ("01.1", "01.2") for c in ("C1", "C2")]  # a closing review answers each part's criteria, namespaced
+    w.set_behave()
     w.put_done(tasks=("T1", "T2"))
     return w
 
 
 def close(w, *extra, looked=("src/a.py", "src/b.py"), **env):
-    return helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, *extra, env=w.env(FAKE_LOOKED=json.dumps(list(looked)), **env))
+    return helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, *extra, env=w.env(FAKE_LOOKED=json.dumps(looked if isinstance(looked, dict) else list(looked)), **env))
 
 
 def per_part_record(w, files):
@@ -144,29 +147,22 @@ def case_two_part(wr):
 
 
 def case_reuse(wr):
-    """A phase of one part whose review covered the head: that review stands (no second pass); when the review did not read every file, a fresh pass is made."""
-    for covered in (True, False):
-        w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
-        lookers(w)
-        try:
-            r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"] if covered else ["README"]))
-            m = wr.line_of(r)
-            s.ok("reuse (%s): the part's run is done" % ("covered" if covered else "unread"), bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
-            before = [x["unit"] for x in w.starts()]
-            r = close(w, looked=("src/a.py",))
-            s.eq("reuse (%s): exit" % covered, r.returncode, 0)
-            after = [x["unit"] for x in w.starts()]
-            if covered:
-                s.ok("reuse: the review of the part stands", any(x.startswith("record: reused the review of run ") for x in r.stdout.splitlines()), r.stdout)
-                s.eq("reuse: no second pass, no worker started", after, before)
-            else:
-                s.ok("reuse, control: a review that did not read the file is not reused, a closing review runs",
-                     any(x.startswith("record: closing review run ") for x in r.stdout.splitlines()) and len(after) == len(before) + 1, "%r\n%s" % (after, r.stdout))
-            rec_path = os.path.join(w.part, "research", "close-record.json")
-            r2 = helpers.fwx(w.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=w.env())
-            s.eq("reuse (%s): the record passes the head check" % covered, (r2.returncode, r2.stdout.strip()), (0, "record valid"))
-        finally:
-            wr._cleanup_world(w)
+    """A part's run ends at its gate and reviews nothing (DTC-304), so a one-part phase has no review of the part to reuse: the close makes its own, fresh seats."""
+    w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
+    lookers(w)
+    try:
+        r = w.run(root=ROOT)
+        m = wr.line_of(r)
+        s.ok("reuse: the part's run is done", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+        before = [x["unit"] for x in w.starts()]
+        r = close(w, looked=("src/a.py",))
+        s.eq("reuse: exit", r.returncode, 0)
+        after = [x["unit"] for x in w.starts()]
+        s.ok("reuse: no review of the part stands, a closing review runs", any(x.startswith("record: closing review run ") for x in r.stdout.splitlines()) and len(after) == len(before) + 1, "%r\n%s" % (after, r.stdout))
+        r2 = helpers.fwx(w.cwd, "tags", "record", "--check", os.path.join(w.part, "research", "close-record.json"), "--base", "master", env=w.env())
+        s.eq("reuse: the record passes the head check", (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+    finally:
+        wr._cleanup_world(w)
 
 
 def case_reuse_base():
@@ -233,10 +229,10 @@ def case_reuse_failed(wr):
     try:
         r = w.run(root=ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
         m = wr.line_of(r)
-        s.ok("reuse, a failed run: the run failed", bool(m) and m.group(2) == "failed", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
+        s.ok("reuse, a failed fix: the part run is done (it reviews nothing)", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-200:]))
         before = len(w.starts())
         r = close(w, looked=("src/a.py",))
-        s.eq("reuse, a failed run (its fixer never returned): exit (the closing review found it still to fix)", r.returncode, 3)
+        s.ok("reuse, a failed fix (the close's fixer never returned): the close does not pass", r.returncode != 0, "exit %d" % r.returncode)
         s.ok("reuse, a failed run: no review of it is reused", not any("reused the review" in x for x in r.stdout.splitlines()), r.stdout)
         s.ok("reuse, a failed run: a fresh closing review ran", len(w.starts()) > before, "")
         p = os.path.join(w.part, "research", "close-record.json")
@@ -283,6 +279,18 @@ def case_github(wr):
         helpers.git(w.cwd, "remote", "add", "origin", "https://" + "github" + ".com/o/r.git")
         d = helpers.mkdtemp("fwx-gh-")
         gbin, log = fake_gh(d)
+        # the post waits for the push: with no `refs/remotes/origin/<branch>` at the head the line is SKIP and names the head to push.
+        # Red before: FAIL github: unpushed head, the post is SKIP naming the head -> got 'post: record valid; comment created on #7'
+        r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"])
+        head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
+        s.ok("github: unpushed head, the post is SKIP naming the head", any(x.startswith("post: SKIP") and head in x for x in r.stdout.splitlines()), r.stdout)
+        # a close that did not post is not done: closing.md reads exit 0 as finished and the gate would wait for a record nobody posts, and
+        # the arm waits for the post. Red before: FAIL github: unpushed head, the close fails and does not arm: got (0, ['merge: ...SKIP...'])
+        s.ok("github: unpushed head, the close fails and does not arm",
+             r.returncode == 1 and not any(x.startswith("merge: ") for x in r.stdout.splitlines()), "exit %d, %r" % (r.returncode, r.stdout[-300:]))
+        branch = helpers.git(w.cwd, "symbolic-ref", "--short", "HEAD").strip()
+        helpers.git(w.cwd, "update-ref", "refs/remotes/origin/" + branch, head)
+        open(log, "w").close()
         r = close(w, "--pr", "7", PATH=gbin + os.pathsep + w.env()["PATH"])
         s.eq("github: exit", (r.returncode, r.stderr.strip()[-200:] if r.returncode else ""), (0, ""))
         calls = [json.loads(x) for x in open(log).read().splitlines()] if os.path.exists(log) else []
@@ -322,6 +330,224 @@ def case_github(wr):
         wr._cleanup_world(w)
 
 
+def case_seat_units():
+    """The second seat's unit is `rN-review`; a run folder of an earlier phase names it `rN-council` and must give the same record (DTC-323). Seen red on the
+    code before it:  FAIL: seat units: rN-review is the second seat: got [('opus', 'd1')], want [('opus', 'd1'), ('gemini-4-neon', 'd2')]"""
+    from fwx.execute import close as close_mod
+    def run(unit2):
+        st = {"run": "run-1", "args": {"models": {"reviewer": "opus", "council": "gemini-4-neon", "security_reviewer": "opus", "fixer": "sonnet"}},
+              "workers": {"a": {"unit": "r1", "started": 1, "model": "opus", "dispatch": "d1"},
+                          "b": {"unit": unit2, "started": 2, "model": "gemini-4-neon", "agent": "antigravity", "dispatch": "d2"}}}
+        saved = close_mod._steps
+        close_mod._steps = lambda top, r: [{"step": "review", "result": {}}]
+        try:
+            rec = close_mod.record_of_run("/t", st, "H", {"severity": "high"})
+        finally:
+            close_mod._steps = saved
+        return [(x["model"], x["session"]) for x in rec["reviewers"]]
+    want = [("opus", "d1"), ("gemini-4-neon", "d2")]
+    s.eq("seat units: rN-review is the second seat", run("r1-review"), want)
+    s.eq("seat units: rN-council of an earlier run gives the same record", run("r1-council"), want)
+    s.eq("seat units: control, an unknown suffix is no seat", run("r1-other"), want[:1])
+
+
+def case_passes():
+    """One reviewer entry per pass and session: the seats of r1 read at r1's head (`read_at`), the `rN-recheck` of a fix round at its own head with `recheck: true`.
+    Seen red on the code before it: FAIL: the entries of a closed fix round: got [('opus', 'd1', None, None, ['a.py']), ('gemini-4-neon', 'd2', None, None, ['a.py'])], want the three with read_at and recheck"""
+    from fwx.execute import close as close_mod
+    st = {"run": "run-1", "args": {"models": {"reviewer": "opus", "council": "gemini-4-neon", "security_reviewer": "opus", "fixer": "sonnet"}},
+          "workers": {"a": {"unit": "r1", "started": 1, "model": "opus", "dispatch": "d1"},
+                      "b": {"unit": "r1-review", "started": 2, "model": "gemini-4-neon", "agent": "antigravity", "dispatch": "d2"},
+                      "c": {"unit": "r2-recheck", "started": 3, "model": "opus", "dispatch": "d3"}}}
+    steps = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
+             {"step": "findings", "result": {"looked_at": {"r1": ["a.py"], "r1-review": ["a.py"], "r2-recheck": ["a.py", "new.py"]}, "next": "fix"}},
+             {"step": "review", "result": {"pass": "r2", "to": "H1"}}]
+    saved = close_mod._steps
+    close_mod._steps = lambda top, r: steps
+    try:
+        rec = close_mod.record_of_run("/t", st, "H1", {"severity": "high"})
+    finally:
+        close_mod._steps = saved
+    s.eq("the entries of a closed fix round", [(x["model"], x["session"], x.get("read_at"), x.get("recheck"), x["looked_at"]) for x in rec["reviewers"]],
+         [("opus", "d1", "H0", None, ["a.py"]), ("gemini-4-neon", "d2", "H0", None, ["a.py"]), ("opus", "d3", "H1", True, ["a.py", "new.py"])])
+
+
+def case_fix_head(wr):
+    """A fix of the closing run adds new.py: the record is judged at the head the fix made, the first pass's seats read at the first head and the re-check at the new one.
+    Seen red on the code before it: FAIL: fix head: the record passes the head check: got (1, 'stale: the record is for <H0>, the head is <H1>'), want (0, 'record valid');
+    and the close itself: 'record: reviewer 1 (opus) did not read new.py'"""
+    finding = {"id": "F1", "file": "src/a.py", "line": 1, "claim": "a.py drops the last row", "evidence": "line 1", "severity": "medium"}
+
+    def world():
+        w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "ok", "findings": [finding]},
+                     "fix-1": {"mode": "ok", "files": {"new.py": "x\n"}, "findings": ["r1-F1"]}}})
+        lookers(w)
+        r = w.run(root=ROOT)
+        s.eq("fix head: the part run is done", r.returncode, 0)
+        return w
+    w = world()
+    try:
+        r = close(w, looked={"r1": ["src/a.py"], "r2-recheck": ["src/a.py", "new.py"]})
+        s.eq("fix head: the close exit", (r.returncode, r.stdout[-300:] if r.returncode else ""), (0, ""))
+        head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
+        rec_path = os.path.join(w.part, "research", "close-record.json")
+        rec = json.load(open(rec_path)) if os.path.isfile(rec_path) else {}
+        s.eq("fix head: the record is for the head the fix made", rec.get("head"), head)
+        s.eq("fix head: the entries", [(x.get("recheck"), x.get("read_at") == head) for x in rec.get("reviewers", [])], [(None, False), (True, True)])
+        r2 = helpers.fwx(w.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=w.env())
+        s.eq("fix head: the record passes the head check", (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+    finally:
+        wr._cleanup_world(w)
+    w = world()  # control: a re-check that did not read new.py leaves the record failing
+    try:
+        r = close(w, looked={"r1": ["src/a.py"], "r2-recheck": ["src/a.py"]})
+        s.ok("fix head: control, a recheck that missed new.py fails the close", r.returncode == 1 and "new.py" in r.stdout, "exit %d, %r" % (r.returncode, r.stdout[-300:]))
+    finally:
+        wr._cleanup_world(w)
+    # C2: high parcel whose close fix adds new.py passes the gate and starts zero antigravity seats after fix-1
+    cat = json.dumps({"schema": 1, "unmatched": "medium", "tags": {"area:core": {"floor": "high", "paths": ["src/core/**"], "description": "core"}}})
+    wh = wr.world(tasks=[wp.task("T1", 1, ["src/core/a.py"])],
+                  behave={"files": {"T1": {"src/core/a.py": "a\n"}},
+                          "units": {"r1": {"mode": "ok", "findings": [dict(finding, file="src/core/a.py")]},
+                                    "r1-verifier": {"mode": "ok", "verdicts": [{"id": "r1-F1", "verdict": "fix", "severity": "medium", "reason": "real"}]},
+                                    "fix-1": {"mode": "ok", "files": {"new.py": "x\n"}, "findings": ["r1-F1"]}}})
+    lookers(wh)
+    try:
+        helpers.write(wh.cwd, ".github/tags.json", cat)
+        helpers.git(wh.cwd, "add", ".github/tags.json")
+        helpers.git(wh.cwd, "commit", "-qm", "catalogue")
+        helpers.git(wh.repo, "update-ref", "refs/heads/master", helpers.git(wh.cwd, "rev-parse", "HEAD").strip())
+        helpers.write(wh.cwd, "src/core/a.py", "a\n")
+        helpers.git(wh.cwd, "add", "src/core/a.py")
+        helpers.git(wh.cwd, "commit", "-qm", "T1")
+        r = close(wh, looked={"r1": ["src/core/a.py"], "r1-review": ["src/core/a.py"], "r2-recheck": ["src/core/a.py", "new.py"]})
+        s.eq("fix head (high): close exit", (r.returncode, r.stdout[-300:] if r.returncode else ""), (0, ""))
+        rec_path = os.path.join(wh.part, "research", "close-record.json")
+        r2 = helpers.fwx(wh.cwd, "tags", "record", "--check", rec_path, "--base", "master", env=wh.env())
+        s.eq("fix head (high): record passes gate check", (r2.returncode, r2.stdout.strip()), (0, "record valid"))
+        starts = wh.starts()
+        fix_idx = next((i for i, x in enumerate(starts) if x["unit"] == "fix-1"), len(starts))
+        s.eq("fix head (high): zero antigravity seats after fix-1", [x for x in starts[fix_idx + 1:] if x["agent"] == "antigravity"], [])
+    finally:
+        wr._cleanup_world(wh)
+
+
+def case_sec_fix():
+    """The security seat re-seated over a fix diff (r2-sec, r3-sec) is a fix-diff recheck (`recheck: true`) with only the files that worker actually read,
+    not a copy of earlier rounds' `looked_at`. A 2-round critical close where Fix 1 adds src/b.py (no security seat) and Fix 2 adds hooks/c.py (r3-sec) passes."""
+    from fwx.execute import close as close_mod
+    from fwx.core import record as record_mod
+    M = {"reviewer": "claude-opus-5-5", "council": "gemini-4-neon", "security_reviewer": "claude-opus-5-5", "fixer": "claude-sonnet-5-5"}
+    st = {"run": "run-1", "args": {"models": M},
+          "workers": {"a": {"unit": "r1", "started": 1, "model": M["reviewer"], "dispatch": "d1"},
+                      "b": {"unit": "r1-review", "started": 2, "model": M["council"], "agent": "antigravity", "dispatch": "d2"},
+                      "c": {"unit": "r1-sec", "started": 3, "model": M["security_reviewer"], "dispatch": "d3"},
+                      "d": {"unit": "r2-recheck", "started": 4, "model": "claude-opus-5-5", "dispatch": "d4"},
+                      "e": {"unit": "r2-sec", "started": 5, "model": M["security_reviewer"], "dispatch": "d5"}}}
+    steps = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
+             {"step": "findings", "result": {"looked_at": {"r1": ["hooks/a.py"], "r1-review": ["hooks/a.py"], "r1-sec": ["hooks/a.py"],
+                                                          "r2-recheck": ["hooks/a.py", "hooks/b.py"], "r2-sec": ["hooks/b.py"]}, "next": "done"}},
+             {"step": "review", "result": {"pass": "r2", "to": "H1",
+                                           "reviewers": [{"unit": "r2-recheck", "recheck": True}, {"unit": "r2-sec", "recheck": True}]}}]
+    saved = close_mod._steps
+    close_mod._steps = lambda top, r: steps
+    try:
+        rec = close_mod.record_of_run("/t", st, "H1", {"severity": "critical"})
+    finally:
+        close_mod._steps = saved
+    rec["author"] = {"model": "claude-sonnet-5-5", "session": "run:run-1"}
+    s.eq("sec seat over a fix diff", record_mod.record_problems(rec, "critical", "H1", ["hooks/a.py", "hooks/b.py"]), [])
+    r2_sec = [r for r in rec["reviewers"] if r["session"] == "d5"][0]
+    s.eq("sec seat over a fix diff: truthful looked_at and recheck flag", (r2_sec.get("recheck"), r2_sec["looked_at"]), (True, ["hooks/b.py"]))
+    # two fix rounds: Fix 1 adds src/b.py (recheck only), Fix 2 adds hooks/c.py (recheck + r3-sec)
+    st2 = {"run": "run-2", "args": {"models": M},
+           "workers": {"a": {"unit": "r1", "started": 1, "model": M["reviewer"], "dispatch": "d1"},
+                       "b": {"unit": "r1-review", "started": 2, "model": M["council"], "agent": "antigravity", "dispatch": "d2"},
+                       "c": {"unit": "r1-sec", "started": 3, "model": M["security_reviewer"], "dispatch": "d3"},
+                       "d": {"unit": "r2-recheck", "started": 4, "model": "claude-opus-5-5", "dispatch": "d4"},
+                       "e": {"unit": "r3-recheck", "started": 5, "model": "claude-opus-5-5", "dispatch": "d5"},
+                       "f": {"unit": "r3-sec", "started": 6, "model": M["security_reviewer"], "dispatch": "d6"}}}
+    steps2 = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
+              {"step": "findings", "result": {"looked_at": {"r1": ["hooks/a.py"], "r1-review": ["hooks/a.py"], "r1-sec": ["hooks/a.py"]}, "next": "fix"}},
+              {"step": "review", "result": {"pass": "r2", "to": "H1", "reviewers": [{"unit": "r2-recheck", "recheck": True}]}},
+              {"step": "findings", "result": {"looked_at": {"r2-recheck": ["src/b.py"]}, "next": "fix"}},
+              {"step": "review", "result": {"pass": "r3", "to": "H2",
+                                            "reviewers": [{"unit": "r3-recheck", "recheck": True}, {"unit": "r3-sec", "recheck": True}]}},
+              {"step": "findings", "result": {"looked_at": {"r3-recheck": ["hooks/c.py"], "r3-sec": ["hooks/c.py"]}, "next": "done"}}]
+    close_mod._steps = lambda top, r: steps2
+    try:
+        rec2 = close_mod.record_of_run("/t", st2, "H2", {"severity": "critical"})
+    finally:
+        close_mod._steps = saved
+    s.eq("two-round critical close: r3-sec over fix 2 passes without copying r1-sec",
+         record_mod.record_problems(rec2, "critical", "H2", ["hooks/a.py", "src/b.py", "hooks/c.py"]), [])
+    r3_sec = [r for r in rec2["reviewers"] if r["session"] == "d6"][0]
+    s.eq("two-round critical close: r3-sec truthful looked_at and recheck flag", (r3_sec.get("recheck"), r3_sec["looked_at"]), (True, ["hooks/c.py"]))
+
+
+def case_subphase_order():
+    """`_tasks` uses state.subphases so 01.2 sorts before 01.10 and non-subphase folders like research/ are ignored."""
+    from fwx.execute import close as close_mod
+    d = helpers.mkdtemp("fwx-sub-")
+    phase = os.path.join(d, "01-demo")
+    mk = lambda tid: wp.front({"size": {"tag": "small", "parts": 1, "agents": 1}, "criteria": wp.CRIT,
+                               "tasks": [wp.task(tid, 1, ["a.py"])], "not_built": [], "later": []})
+    helpers.write(phase, "plan.md", mk("T1"))
+    for name, tid in (("01.10-ten", "T10"), ("01.2-two", "T2")):
+        helpers.write(os.path.join(phase, name), "plan.md", mk(tid))
+    helpers.write(os.path.join(phase, "research"), "plan.md", "not a plan")
+    _, tasks, parts, _ = close_mod._tasks(phase)
+    s.eq("subphase order: numeric order and ignores research/", [os.path.basename(p) for p in parts], ["01.2-two", "01.10-ten"])
+    s.eq("subphase order: tasks match subphase order", [t["id"] for t in tasks], ["T1", "T2", "T10"])
+
+
+def case_landed_after_ci_repair():
+    """A blocker fix merged on integrate #1 (findings_check ok, CI red) then repaired by integrate #2 (findings=[], ok=True) lands once rechecked;
+    controls: findings_check ok=False never lands via a later findings=[] integrate, and a failed repair with no ok integrate stays not fixed."""
+    from fwx.execute import close as close_mod, integrate as int_mod
+    from fwx.core import record as record_mod
+    M = {"reviewer": "claude-opus-5-5", "council": "gemini-4-neon", "security_reviewer": "claude-opus-5-5", "fixer": "claude-sonnet-5-5"}
+    st = {"run": "run-ci", "args": {"models": M},
+          "workers": {"a": {"unit": "r1", "started": 1, "model": M["reviewer"], "dispatch": "d1"},
+                      "b": {"unit": "r2-recheck", "started": 2, "model": M["reviewer"], "dispatch": "d2"}}}
+    row = {"id": "r1-F1", "severity": "blocker", "disposition": "fix", "why": "fixed: dropped row"}
+
+    def make_steps(check_ok=True, repair_ok=True):
+        out = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
+               {"step": "findings", "result": {"looked_at": {"r1": ["a.py"]}, "record": [dict(row)], "next": "fix"}},
+               {"step": "integrate", "args": {"final": True, "findings": ["r1-F1"]}, "result": {"ok": False, "findings_check": {"ok": check_ok}, "locked": []}}]
+        if repair_ok is not None:
+            out.append({"step": "integrate", "args": {"final": True, "findings": []}, "result": {"ok": repair_ok, "findings_check": {"ok": None}, "locked": []}})
+        out += [{"step": "review", "result": {"pass": "r2", "to": "H1", "reviewers": [{"unit": "r2-recheck", "recheck": True}]}},
+                {"step": "findings", "result": {"looked_at": {"r2-recheck": ["a.py"]}, "next": "done"}}]
+        return out
+
+    saved = close_mod._steps
+    try:
+        steps_ok = make_steps(check_ok=True, repair_ok=True)
+        close_mod._steps = lambda top, r: steps_ok
+        rec = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
+        s.eq("ci repair: blocker is rechecked at head", rec["findings"][0].get("rechecked_at"), "H1")
+        s.eq("ci repair: record passes gate rules", record_mod.record_problems(rec, "medium", "H1", ["a.py"]), [])
+        kept = int_mod._kept("/t", steps_ok, head="")
+        s.eq("ci repair: integrate._kept records r1-F1 as fixed", [x["id"] for x in kept["findings"]["fixed"]], ["r1-F1"])
+        # control 1: findings_check failed -> branch never merged, must not land
+        steps_bad = make_steps(check_ok=False, repair_ok=True)
+        close_mod._steps = lambda top, r: steps_bad
+        rec_bad = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
+        s.eq("ci repair, control: findings_check=False does not land",
+             (rec_bad["findings"][0].get("rechecked_at"), rec_bad["findings"][0]["why"].startswith("not fixed:")), (None, True))
+        s.eq("ci repair, control: integrate._kept skips findings_check=False", int_mod._kept("/t", steps_bad, head="")["findings"]["fixed"], [])
+        # control 2: repair itself failed -> never landed
+        steps_fail = make_steps(check_ok=True, repair_ok=False)
+        close_mod._steps = lambda top, r: steps_fail
+        rec_fail = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
+        s.eq("ci repair, control: failed repair does not land",
+             (rec_fail["findings"][0].get("rechecked_at"), rec_fail["findings"][0]["why"].startswith("not fixed:")), (None, True))
+    finally:
+        close_mod._steps = saved
+
+
 def case_text(S=s):
     tpl = open(os.path.join(ROOT, "templates", "phase", "report.md"), encoding="utf-8").read()
     body = [x for x in tpl.splitlines() if x.strip() and not x.startswith("<!--")]
@@ -335,6 +561,12 @@ def case_text(S=s):
 if __name__ == "__main__":
     import wave_run_world as wr
     case_text()
+    case_seat_units()
+    case_passes()
+    case_sec_fix()
+    case_subphase_order()
+    case_landed_after_ci_repair()
+    case_fix_head(wr)
     case_two_part(wr)
     case_reuse(wr)
     case_reuse_base()

@@ -69,7 +69,7 @@ def case_steer(root, S):
              and 'orca orchestration send --to dispatch:ctx_1 --subject "Answer" --body "' in f["body"], "body %r" % f["body"])
     stops = [c for c in w.calls() if c.get("dispatch") == "ctx_1" and c["argv"][1] == "worker-stop" and c["t"] < answered]
     S.eq("an open question pauses the idle stop -> worker-stop calls before the answer", len(stops), 0)
-    S.eq("steer: the worker was woken with the answer and not started again", ((w.dispatches().get("ctx_1") or {}).get("answered"), units(w)), ("blue", ["T1", "r1"]))
+    S.eq("steer: the worker was woken with the answer and not started again", ((w.dispatches().get("ctx_1") or {}).get("answered"), units(w)), ("blue", ["T1"]))
     S.eq("steer: its work was merged", helpers.git(w.cwd, "log", "--format=%s", "--grep", "work T1").strip(), "work T1")
     if m:
         S.eq("steer: the state holds the one forwarded message", len(w.state(m.group(1)).get("forwarded") or []), 1)
@@ -118,7 +118,7 @@ def case_steer_lines(root, S):
     heads = [x["result"]["head"][:8] for x in w.steps(run, "integrate")]
     got = sent(w, ORCH)
     S.eq("lines: the orchestrator got the final line, nothing else", [(x["subject"], (x["body"] or "").rstrip("\n")) for x in got],
-         [("[%s] run %s done" % (part, run), "the gate and the review passed on %s\n\nDetails: fwx wave --run %s --json" % (heads[-1], run))])
+         [("[%s] run %s done" % (part, run), "the gate passed on %s\n\nDetails: fwx wave --run %s --json" % (heads[-1], run))])
     dup = [x["subject"] for x in got if (x["body"] or "").strip() == x["subject"].strip() or x["subject"] in (x["body"] or "")]
     S.ok("lines: no status mail repeats its subject in its body (Orca shows both as one duplicated card) -> %s" % dup, not dup)
     S.ok("lines: no subject is a long dump (at most 80 characters) -> %s" % [len(x["subject"]) for x in got], all(len(x["subject"]) <= 80 for x in got))
@@ -126,7 +126,7 @@ def case_steer_lines(root, S):
     leaked = [x["subject"] for x in got if "worker_done" in (x["body"] or "") + x["subject"] or x["subject"].startswith("done ")]
     S.ok("routine worker_done never reaches the orchestrator -> %s" % leaked, not leaked)
     held = [x for x in w.state_json().get("inbox", []) if x["type"] == "worker_done" and not x["handled"]]
-    S.ok("lines: the routine mail was in the run's inbox, unread (the peek did not consume it) -> %d held" % len(held), len(held) >= 4)
+    S.ok("lines: the routine mail was in the run's inbox, unread (the peek did not consume it) -> %d held" % len(held), len(held) >= 3)
     peeks = [c["check"] for c in w.calls() if "check" in c]
     S.ok("lines: every tick is a peek for question and escalation only -> %r" % peeks[:2], bool(peeks) and all(x["peek"] and x["types"] == "question,escalation" for x in peeks))
     calls = w.calls()
@@ -134,7 +134,7 @@ def case_steer_lines(root, S):
     closed = next((i for i, c in enumerate(calls) if c["argv"][:2] == ["terminal", "close"]), -1)
     S.ok("lines: the final line is sent before the run's terminal is closed -> last send at call %d, close at %d" % (last, closed), 0 <= last < closed)
     starts = w.starts()
-    S.eq("lines: every executor is told to ask, no reviewer is", [(x["unit"], "This run has an orchestrator" in x["spec"]) for x in starts], [("T1", True), ("T2", True), ("T3", True), ("r1", False)])
+    S.eq("lines: every executor is told to ask", [(x["unit"], "This run has an orchestrator" in x["spec"]) for x in starts], [("T1", True), ("T2", True), ("T3", True)])
     S.ok("lines: the executor's spec names the `ask` command", bool(starts) and "`ask` command from your Orca preamble" in starts[0]["spec"])
     w = world()
     w.put_done(tasks=("T1",), findings=("X1",))
@@ -161,7 +161,7 @@ def case_steer_off(root, S):
     kinds = [c["argv"][:2] for c in w.calls() if c["argv"][:2] in (["orchestration", "check"], ["orchestration", "send"])]
     S.eq("off: no peek and no send", kinds, [])
     S.ok("off: no executor is told to ask -> %d starts" % len(w.starts()),
-         all("This run has an orchestrator" not in x["spec"] and "`ask` command from your Orca preamble" not in x["spec"] for x in w.starts()) and len(w.starts()) == 4)
+         all("This run has an orchestrator" not in x["spec"] and "`ask` command from your Orca preamble" not in x["spec"] for x in w.starts()) and len(w.starts()) == 3)
     for label, flags, expect in (("--plane factory", [], "factory or unattended"), ("--unattended", ["--unattended"], "factory or unattended"),
                                  ("a malformed address", [], "orca_session_id:")):
         w = world()

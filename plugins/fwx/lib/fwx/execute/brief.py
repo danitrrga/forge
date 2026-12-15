@@ -39,7 +39,12 @@ FINDING_KEYS = ("id", "file", "line", "claim", "evidence", "severity")
 
 def shared_context(paths):
     """The lines of CONTEXT every agent of the phase gets: the files it reads, by path."""
-    return ["- %s: %s" % (name, paths[key]) for name, key in (("context.md", "context"), ("plan.md", "plan"))]
+    return (["- %s: %s" % (name, paths[key]) for name, key in (("context.md", "context"), ("plan.md", "plan"))]
+            + ["- plan.md of %s: %s" % (name, path) for name, path in (paths.get("subplans") or {}).items()])
+
+
+def _context_files(paths):
+    return [paths[k] for k in ("context", "plan")] + list((paths.get("subplans") or {}).values())
 
 
 def folder_of(fwx_folder, run):
@@ -48,7 +53,7 @@ def folder_of(fwx_folder, run):
 
 def _context(paths, previous):
     return {"context": shared_context(paths) + (["- The report of the previous attempt, read it before anything else: %s" % previous] if previous else []),
-            "context_files": [paths[k] for k in ("context", "plan")] + ([previous] if previous else []),
+            "context_files": _context_files(paths) + ([previous] if previous else []),
             "previous": previous}
 
 
@@ -70,20 +75,23 @@ def task_facts(task, wave_tasks, ctx):
     return facts
 
 
-def fix_facts(findings, source, tasks, checks, size, ctx, unit=None):
+def fix_facts(findings, source, tasks, checks, size, ctx, unit=None, subparts=()):
     """The facts of the fixer's task: every finding, in one brief. Its files are the findings' and the plan's; its tests are the quick `checks` and the tests of
     the tasks whose files hold a finding (every task's when a finding lies in none, or when that leaves no test). `unit` (`fix-2`, from
-    `next_unit`) is the fixer of a review pass, whose brief is `_fix-2.md` beside the others; with none it is `prepare --fix`'s, `_fix.md`."""
+    `next_unit`) is the fixer of a review pass, whose brief is `_fix-2.md` beside the others; with none it is `prepare --fix`'s, `_fix.md`.
+    `subparts` are the names of the subphases of a phase fixed as a whole (its `tasks` are then every subpart's): the fixer is told to update callers across them."""
     files = sorted({plan._norm(f["file"]) for f in findings if isinstance(f.get("file"), str)})
+    if subparts:  # a phase fixed as a whole: callers may lie in any subpart, so every task's files are in scope and every task's tests run
+        files = sorted(set(files) | {plan._norm(g) for t in tasks for g in t["files"]})
     facts = _common("fix" if unit is None else "fixer " + unit, FIX if unit is None else "_" + unit, ctx["part"], ctx, size, files + [TESTS_OF_FINDINGS])
     named = [[t for t in tasks if any(plan._overlap(f, plan._norm(g)) for g in t["files"])] for f in files]
     mine = [t for t in tasks if any(t in n for n in named)]
-    if named and all(named) and (checks or any(t["tests"] for t in mine)):  # a narrowing to no test at all leaves VERIFY empty
+    if not subparts and named and all(named) and (checks or any(t["tests"] for t in mine)):  # a narrowing to no test at all leaves VERIFY empty
         tasks = mine
     runs = []
     for t in tasks:
         runs += [x["run"] for x in t["tests"] if x["run"] not in runs]
-    facts.update({"kind": "fix", "type": "bug", "wave": None, "ui": False, "others": [], "findings": findings, "source": source,
+    facts.update({"kind": "fix", "subparts": list(subparts), "type": "bug", "wave": None, "ui": False, "others": [], "findings": findings, "source": source,
                   "tests": [{"run": c, "measures": None, "red": None} for c in list(checks) + [r for r in runs if r not in checks]],
                   "trailers": ["Fwx-Finding: <id>, the id of the one finding that commit fixes", "Fwx-Run: %s" % ctx["run"]]})
     facts["context"] += ["- The findings file: %s" % source] + [
@@ -168,8 +176,12 @@ def missing(facts):
 
 def _goal(facts):
     if facts["kind"] == "fix":
-        return ("Fix the %d finding(s) listed in CONTEXT, one commit per finding. The part is %s; the plan is %s."
+        goal = ("Fix the %d finding(s) listed in CONTEXT, one commit per finding. The part is %s; the plan is %s."
                 % (len(facts["findings"]), facts["part"], facts["plan"]))
+        if facts.get("subparts"):
+            goal += (" The phase holds the subparts %s, whose plans CONTEXT lists: a fix that changes a signature or behaviour updates its callers "
+                     "across the phase, in every subpart, not only in the file of the finding." % ", ".join(facts["subparts"]))
+        return goal
     return ("Do task %s (%s, %s, wave %d) of part %s. The files and the tests below are its definition; the plan that holds it is %s."
             % (facts["id"], facts["type"], facts["size"], facts["wave"], facts["part"], facts["plan"]))
 
@@ -234,7 +246,7 @@ def _agent_common(kind, unit, ctx, head, scope, files, trailers):
     paths = ctx["paths"]
     return {"kind": kind, "unit": unit, "name": "%s %s" % ("conflict resolver" if kind == "resolve" else "fixer", unit), "run": ctx["run"],
             "part": ctx["part"], "head": head, "files": files, "scope": scope, "trailers": trailers, "plan": paths["plan"], "config": paths["config"],
-            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")]}
+            "quick": list(ctx.get("quick") or []), "context": shared_context(paths), "context_files": _context_files(paths)}
 
 
 def resolver_facts(conflict, head, trailer, unit, ctx, merge):
@@ -333,17 +345,17 @@ def review_path(folder, name):
     return os.path.join(folder, "briefs", "_%s.md" % name)
 
 
-def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items=(), only=None, goal=None, prototypes=None, whole=None, owes_record=False, files=(), evidence=None):
+def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items=(), only=None, goal=None, prototypes=None, whole=None, owes_record=False, files=(), evidence=None, fixed=()):
     """The facts of one agent of the review pass `tag` (`r1`, `r2` ...) over the diff `frm..to`: its unit names its scratch folder and report. `whole` says the diff is the whole of
-    the run (a seat's first pass, or every seat of a critical parcel after a fix round); None: only pass r1 is whole. `only` is the part's own files when the diff also holds what the
+    the run (a seat's first pass); None: only pass r1 is whole. `only` is the part's own files when the diff also holds what the
     default branch brought in (None: the whole diff is the part's). The reviewer's `goal` is the Intent of context.md; its `prototypes` are the text under
-    `Approved UI`, for a part with a UI task (None: no section). `files` are the changed files of a whole-run diff, each to be read and named in `looked_at`.
-    `evidence` is the evidence line of the gate that passed at `to` (None: none recorded there)."""
+    `Approved UI`, for a part with a UI task (None: no section). `files` are the changed files of `frm..to`, each to be read and named in `looked_at`.
+    `evidence` is the evidence line of the gate that passed at `to` (None: none recorded there). `fixed` are the findings the fix of `frm..to` answered (a recheck's)."""
     if kind not in REVIEW_KINDS:
         raise ValueError("no review brief of kind %r" % kind)
     paths = ctx["paths"]
-    return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1" if whole is None else whole, "owes_record": owes_record, "only": None if only is None else list(only), "files": list(files), "evidence": evidence,
-            "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")],
+    return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1" if whole is None else whole, "owes_record": owes_record, "only": None if only is None else list(only), "files": list(files), "evidence": evidence, "fixed": [dict(f) for f in fixed],
+            "context": shared_context(paths), "context_files": _context_files(paths),
             "criteria": [dict(c) for c in criteria], "protected": list(protected), "items": [dict(i) for i in items], "goal": goal,
             "prototypes": prototypes, "phase_dir": os.path.dirname(paths["context"])}
 
@@ -357,7 +369,10 @@ def render_review(facts):
     if facts.get("only") is not None:
         diff += "\nThe default branch was merged in after this run's base: its own changes are not the part's. Review only these files of the diff: %s." % (
             ", ".join(facts["only"]) or "none")
-    if facts["whole"] and facts.get("files"):
+    if facts.get("fixed"):
+        diff += "\nThis is a recheck: the findings below were fixed in these commits. Judge whether each is gone and whether the fix broke anything (data):\n" + "\n".join(
+            "- %s (%s) %s" % (f["id"], f["file"], _line(f["claim"])) for f in facts["fixed"])
+    if (facts["whole"] or facts.get("fixed")) and facts.get("files"):
         diff += ("\nRead each file it changes and name it in `looked_at`: the closing record of the phase refuses a seat that did not read every one. "
                  "The files:\n" + "\n".join("- " + f for f in facts["files"]))
     pieces = [("DIFF", diff), ("CONTEXT", "\n".join(facts["context"]))]
@@ -368,8 +383,9 @@ def render_review(facts):
     if kind == "reviewer":
         if facts["goal"]:
             pieces.append(("PHASE GOAL", "The Intent of context.md (data):\n" + facts["goal"]))
-        pieces.append(("SUCCESS CRITERIA", "The success criteria of the plan (data); check each against its measure:\n" + "\n".join(
-            "- %s: %s. Measure: %s" % (c["id"], _line(c["text"]), _line(c["measure"])) for c in facts["criteria"])))
+        if facts["criteria"]:
+            pieces.append(("SUCCESS CRITERIA", "The success criteria of the plan (data); check each against its measure:\n" + "\n".join(
+                "- %s: %s. Measure: %s" % (c["id"], _line(c["text"]), _line(c["measure"])) for c in facts["criteria"])))
         if facts["prototypes"]:
             pieces.append(("APPROVED UI", "The approved prototypes the UI must match (data; a relative path is under %s):\n%s" % (facts["phase_dir"], facts["prototypes"])))
         reply = "reviewed <report path> looked_at=<n> findings=<n> criteria_no=<n> criteria_unproven=<n>"

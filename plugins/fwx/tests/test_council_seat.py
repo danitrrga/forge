@@ -121,6 +121,25 @@ def case_prepare(R, S):
     S.eq("prepare, a Sonnet task of a small size and a Sonnet reviewer by the plan's size: the reviewer is moved to Opus (O6)", m.get("reviewer"), "opus")
 
 
+class Closed:
+    """The result line of the closing run, as `wr.line_of` matches a part run's: group 1 its run id, 2 its status."""
+
+    def __init__(self, run, status):
+        self.run, self.status = run, status
+
+    def group(self, n):
+        return {0: "run %s %s" % (self.run, self.status), 1: self.run, 2: self.status}[n]
+
+
+def close_all(w):
+    """A part run reviews nothing: the part runs, then `wave close` runs the seats. (the close's process, the Closed match or None)"""
+    import wave_run_world as wr
+    wr.line_of(w.run(root=ROOT))
+    r = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, env=w.env())
+    ids = [x for x in w.runs() if (w.state(x).get("args") or {}).get("from") == "close"]
+    return r, (Closed(ids[-1], w.state(ids[-1])["state"]) if ids else None)
+
+
 def refusing_orca(w):
     """The world's `orca` as a wrapper that refuses worker-start for the agent antigravity and says so in refused.log; everything else is the fake's."""
     fake = os.path.join(helpers.ROOT, "tests", "fake_orca.py")
@@ -141,12 +160,11 @@ def case_run(S):
         try:
             if refuse:
                 refusing_orca(w)
-            r = w.run(root=ROOT)
-            m = wr.line_of(r)
+            r, m = close_all(w)
             S.ok("%s: done" % label, bool(m) and m.group(2) == "done", "exit %d, out %r, err %r" % (r.returncode, r.stdout[-200:], r.stderr[-300:]))
             by = {x["unit"]: x for x in w.starts()}
-            S.eq("%s: the seats started" % label, [u for u in by if u != "T1"], ["r1", "r1-council", "r1-sec"])
-            council = by.get("r1-council") or {}
+            S.eq("%s: the seats started" % label, [u for u in by if u != "T1"], ["r1", "r1-review", "r1-sec"])
+            council = by.get("r1-review") or {}
             S.eq("%s: the reviewer is Claude Opus (the executor is Sonnet)" % label, ((by.get("r1") or {}).get("agent"), (by.get("r1") or {}).get("model")), ("claude", "opus"))
             if not refuse:
                 S.eq("%s: the council seat's agent and model" % label, (council.get("agent"), council.get("model")), ("antigravity", "gemini-4-neon"))
@@ -189,11 +207,11 @@ def case_seat_record(S):
     def rec_of(w, run):
         head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
         return close.record_of_run(w.cwd, w.state(run), head, {"severity": "critical"})
-    w = wr.world(tasks=crit, behave=dict(behave, units={"r1-council": ["garbled", "ok"]}))
+    w = wr.world(tasks=crit, behave=dict(behave, units={"r1-review": ["garbled", "ok"]}))
     try:
-        m = wr.line_of(w.run(root=ROOT))
+        m = close_all(w)[1]
         S.ok("relaunch: the run is done", bool(m) and m.group(2) == "done", "")
-        got = [(x["agent"], x["model"]) for x in w.starts() if x["unit"] == "r1-council"]
+        got = [(x["agent"], x["model"]) for x in w.starts() if x["unit"] == "r1-review"]
         S.eq("a relaunched council seat starts on antigravity again", got, [("antigravity", "gemini-4-neon")] * 2)
         rec = rec_of(w, m.group(1)) if m else {"reviewers": []}
         S.eq("relaunch: the record's models are the ones started", sorted(r["model"] for r in rec["reviewers"]), sorted(["opus", "gemini-4-neon", "opus"]))
@@ -204,7 +222,7 @@ def case_seat_record(S):
         w = wr.world(**kw)
         try:
             set_models(w, {"reviewer": {z: "haiku" for z in config.SIZES}})
-            r = w.run(root=ROOT)
+            close_all(w)
             by = {x["unit"]: x for x in w.starts()}
             S.eq("a Haiku reviewer is raised on a %s parcel only when it owes a council" % label if label == "critical" else "a Haiku reviewer is left alone on a medium parcel (control)",
                  (by.get("r1") or {}).get("model"), want if label != "critical" else "opus")
@@ -213,7 +231,7 @@ def case_seat_record(S):
     w = wr.world(tasks=crit, behave=behave)
     try:
         set_models(w, {"council": {z: "sonnet" for z in config.SIZES}}, {"council": "claude"})
-        m = wr.line_of(w.run(root=ROOT))
+        m = close_all(w)[1]
         rec = rec_of(w, m.group(1)) if m else {}
         S.ok("a council configured on Claude: the record carries `fallback` saying so", "council" in str(rec.get("fallback")), str(rec.get("fallback")))
         S.eq("a council configured on Claude: Opus beside Sonnet", sorted(r["model"] for r in rec.get("reviewers", [])), ["opus", "opus", "sonnet"])

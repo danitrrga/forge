@@ -223,6 +223,38 @@ def suite():
     check(gate(med, [rec_c("medium", med, assoc="CONTRIBUTOR")])[0] == "pending", "a forged record (non-collaborator) passed")
     check(gate(med, [rec_c("medium", med, assoc="NONE")])[0] == "pending", "a forged record (no association) passed")
 
+    # --- a seat read at an earlier head passes only beside a recheck at the head that read what it lacks ---
+    # (control of the "recheck requirement dropped" and "recheck counted toward the council" mutants)
+    old_files = files_of("forge/sync.py")
+    new_files = old_files + files_of("tests/test_x.py")
+    stale = record("high", new_files)
+    for seat in stale["reviewers"]:
+        seat["read_at"] = OLD
+        seat["looked_at"] = [f["filename"] for f in old_files]
+    re_seat = {"model": "claude-sonnet-5-5", "session": "rev-3", "lens": "general", "looked_at": ["tests/test_x.py"],
+               "read_at": HEAD, "recheck": True}
+    ok = json.loads(json.dumps(stale))
+    ok["reviewers"].append(re_seat)
+    st, desc = gate(new_files, [comment(ok, record_mod)])
+    check(st == "success", "seats at the old head plus a recheck that read the new file did not pass: %s %s" % (st, desc))
+    st, desc = gate(new_files, [comment(stale, record_mod)])
+    check(st == "pending", "seats at the old head with no recheck passed: %s %s" % (st, desc))
+    lone = json.loads(json.dumps(ok))
+    lone["reviewers"].pop(1)
+    st, desc = gate(new_files, [comment(lone, record_mod)])
+    check(st == "pending", "a recheck stood for the second council seat: %s %s" % (st, desc))
+    empty_stale = json.loads(json.dumps(ok))
+    empty_stale["reviewers"][0]["looked_at"] = []
+    empty_stale["reviewers"][2]["looked_at"] = [f["filename"] for f in new_files]
+    st, desc = gate(new_files, [comment(empty_stale, record_mod)])
+    check(st == "pending", "a stale seat with empty looked_at passed beside a full recheck: %s %s" % (st, desc))
+    empty_re = json.loads(json.dumps(ok))
+    empty_re["reviewers"][0]["looked_at"] = [f["filename"] for f in new_files]
+    empty_re["reviewers"][1]["looked_at"] = [f["filename"] for f in new_files]
+    empty_re["reviewers"][2]["looked_at"] = []
+    st, desc = gate(new_files, [comment(empty_re, record_mod)])
+    check(st == "pending", "a recheck with empty looked_at passed when no new file was added: %s %s" % (st, desc))
+
     # --- labels only raise; renames; trusted edits ---
     for labels in (["sev:low"], ["area:docs"], ["sev:medium", "documentation"]):
         st, desc = gate(crit, [rec_c("critical", crit)], labels=labels)
@@ -523,7 +555,17 @@ MUTANTS = [
      'group = [m for m in open_prs if m["head"]["sha"] == head and str(m["number"]) != str(pr)]', "group = []"),
     ("the PR not re-checked before the post", ".github/scripts/review_gate.py",
      "if not still(now):", "if now['head']['sha'] != head:"),
-    ("older passing record wins", "plugins/fwx/lib/fwx/core/record.py",
+    ("recheck requirement dropped", "plugins/fwx/lib/fwx/core/record.py",
+     "if stale and not rechecks:", "if False:"),
+    ("empty stale looked_at accepted", "plugins/fwx/lib/fwx/core/record.py",
+     'if not looked:\n                out.append("%s: read an earlier head with an empty looked_at" % who)',
+     "if False:\n                pass"),
+    ("empty recheck looked_at accepted", "plugins/fwx/lib/fwx/core/record.py",
+     'if not looked:\n                out.append("%s: a recheck read no file (looked_at is empty)" % who)',
+     "if False:\n                pass"),
+    ("recheck counted toward the council", "plugins/fwx/lib/fwx/core/record.py",
+     "out += _council(seats, severity, fallback)", "out += _council(revs, severity, fallback)"),
+    ("older passing record wins","plugins/fwx/lib/fwx/core/record.py",
      "_, rec, err = at_head[-1] if at_head else recs[-1]",
      "_, rec, err = next((x for x in reversed(at_head) if x[2] is None and not record_problems(x[1], severity, head, files)), "
      "at_head[-1] if at_head else recs[-1])"),

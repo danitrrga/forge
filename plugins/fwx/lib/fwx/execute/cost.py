@@ -13,7 +13,7 @@ PRICE is $ per million tokens (input, output, cache read) of the API list price,
 state holds to a role: its tokens from the transcripts in the folder of its own worktree, each worktree counted once, so a relaunched or fallen-back seat is
 billed from its own folder and never twice. A Claude worker whose folder or transcript is missing makes its whole role `NOT RUN, NOT ARMED (looked for N, found M)`,
 never $0; a worker of another agent is a Gemini seat, counted and never priced. Roles come from the unit: `fix*` and `resolve*` fixer, `*-verifier` verifier, `rN-council` council
-(a Claude one is the council fallback), `rN-sec` security, `rN` reviewer, `T*` executor.
+and `rN-review` council fallback (a Claude seat of the second review seat), `rN-recheck` recheck, `rN-sec` security, `rN` reviewer, `T*` executor.
 
 `orchestrator_cost(sessions, phase_rel, audit, projects, env_sid=None)` reads the chat of the phase: its session is a file of the sessions folder bound to the phase
 (`phase_rel`, the folder relative to the checkout) or CLAUDE_CODE_SESSION_ID (`env_sid`), its transcript is `<sid>.jsonl` in any project folder. Only the main-chat
@@ -35,7 +35,7 @@ from fwx import state
 PRICE = {"opus": (4.0, 20.0, 0.20), "sonnet": (2.0, 10.0, 0.10), "haiku": (0.10, 0.50, 0.01), "fable": (8.0, 40.0, 0.20)}
 WRITE_5M, WRITE_1H = 1.25, 2.0
 FIELDS = ("input", "output", "cache_read", "write_5m", "write_1h")
-ROLES = ("executor", "fixer", "reviewer", "security", "verifier", "council fallback")
+ROLES = ("executor", "fixer", "reviewer", "security", "verifier", "council fallback", "recheck")
 NOT_ARMED = "NOT RUN, NOT ARMED"
 SYNTHETIC = "<synthetic>"  # Claude Code's local placeholder row: no API call, every count 0
 
@@ -107,8 +107,10 @@ def _role(unit):
         return "fixer"
     if unit.endswith("-verifier"):
         return "verifier"
-    if unit.endswith("-council"):
+    if unit.endswith(("-review", "-council")):
         return "council fallback"
+    if unit.endswith("-recheck"):
+        return "recheck"
     if unit.endswith("-sec"):
         return "security"
     if re.fullmatch(r"r\d+", unit):
@@ -120,9 +122,16 @@ def _one_line(text):
     return " ".join(str(text or "").splitlines()[:1]).strip()[:160]
 
 
+def _plan_path(path):
+    """A part's path from its last `.fwx` folder on, `/` separated, so the phase's runs are found from the main checkout once their worktree is gone;
+    a path with no `.fwx` is its own normalized self."""
+    parts = os.path.normcase(os.path.normpath(path or "")).replace("\\", "/").split("/")
+    return "/".join(parts[len(parts) - parts[::-1].index(".fwx"):]) if ".fwx" in parts else "/".join(parts)
+
+
 def _states(runs_dir, part_dir):
-    """The states of the runs whose part is `part_dir` or inside it, oldest first."""
-    part = os.path.normcase(os.path.normpath(part_dir))
+    """The states of the runs whose part is `part_dir` or inside it (compared by `_plan_path`), oldest first."""
+    part = _plan_path(part_dir)
     found = []
     for name in sorted(os.listdir(runs_dir)) if os.path.isdir(runs_dir) else []:
         try:
@@ -130,8 +139,8 @@ def _states(runs_dir, part_dir):
                 st = json.load(f)
         except (OSError, ValueError):
             continue
-        there = os.path.normcase(os.path.normpath(st.get("part_dir") or "")) if isinstance(st, dict) else ""
-        if there == part or there.startswith(part + os.sep):
+        there = _plan_path(st.get("part_dir")) if isinstance(st, dict) else ""
+        if there == part or there.startswith(part + "/"):
             found.append((name, st))
     found.sort(key=lambda x: (x[1].get("started") or 0, x[0]))
     return found
@@ -180,7 +189,7 @@ def workers_cost(runs_dir, part_dir, projects=None):
                     why = fb.get("why") if w.get("state") == "stopped" and isinstance(fb, dict) and fb.get("why") else None
                     why = why or _one_line(w.get("line")) or (fb.get("why") if isinstance(fb, dict) else "")
                     out["gemini"]["failed"].append({"unit": unit, "why": _one_line(why)})
-            if role in ("reviewer", "council fallback", "security"):
+            if role in ("reviewer", "council fallback", "security"):  # the panel of a pass; a recheck is one fresh seat beside it
                 m = re.match(r"r(\d+)", unit)
                 if m:
                     seats.setdefault("r" + m.group(1), set()).add((name, unit))
@@ -200,6 +209,72 @@ def workers_cost(runs_dir, part_dir, projects=None):
         r["usd"] = sum(p for p in priced if p is not None) if any(p is not None for p in priced) else None
     out["passes"] = {k: len(v) for k, v in sorted(seats.items(), key=lambda x: int(x[0][1:]))}
     return out
+
+
+def _count(items, fixed):
+    """`items` is `{(run, id): {route, severity, file}}`, `fixed` a set of such keys."""
+    got = dict(found=len(items), fix=0, fixed=0, consider=0, dismissed=0)
+    for k, it in items.items():
+        if it["route"] in ("fix", "consider", "dismissed"):
+            got[it["route"]] += 1
+        got["fixed"] += it["route"] == "fix" and k in fixed
+    return got
+
+
+def _steps(runs_dir, name, kind):
+    """The parsed `N-<kind>.json` steps of a run, in step order."""
+    paths = [p for p in glob.glob(os.path.join(runs_dir, name, "*-%s.json" % kind)) if os.path.basename(p).split("-")[0].isdigit()]
+    for p in sorted(paths, key=lambda p: int(os.path.basename(p).split("-")[0])):
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and isinstance(d.get("result"), dict):
+            yield d
+
+
+def findings_cost(runs_dir, part_dir):
+    """`{runs, total, part, close, by_severity: {severity: counts}, close_fix_files}` of the phase's runs, counts being `{found, fix, fixed, consider, dismissed}`: a finding
+    once per run and id (its last `findings` step gives its route and verified severity), `fixed` when an `integrate` step of its run that merged a fix for it succeeded.
+    A close run has `args.from == "close"` (falling back to `-close-<sha>-<n>` only for older states without `args.from`); `close_fix_files` are the files of the findings its fixes fixed."""
+    items, fixed, close_keys = {}, set(), set()
+    runs = _states(runs_dir, part_dir)
+    for name, st in runs:
+        for d in _steps(runs_dir, name, "findings"):
+            r = d["result"]
+            for it in r.get("items") or []:
+                if isinstance(it, dict) and isinstance(it.get("id"), str):
+                    items.setdefault((name, it["id"]), {"route": "note"}).update(severity=it.get("severity") or "unknown", file=it.get("file"))
+            for i, route in (r.get("routes") or {}).items():
+                if (name, i) in items:
+                    items[(name, i)]["route"] = route
+            for group in ("fix", "consider"):
+                for it in r.get(group) or []:
+                    if isinstance(it, dict) and (name, it.get("id")) in items and it.get("severity") in ("low", "medium", "high"):
+                        items[(name, it["id"])]["severity"] = it["severity"]
+        carried = set()
+        for d in _steps(runs_dir, name, "*"):
+            if d.get("step") == "review":
+                carried.clear()
+            elif d.get("step") == "integrate":
+                r = d["result"]
+                ids = set((d.get("args") or {}).get("findings") or [])
+                bad = (r.get("findings_check") or {}).get("ok") is False or bool(r.get("locked"))
+                if r.get("ok") is True:
+                    fixed |= {(name, i) for i in (ids | carried)}
+                    carried.clear()
+                elif ids and not bad:
+                    carried |= ids
+        args = st.get("args") if isinstance(st.get("args"), dict) else {}
+        is_close = (args.get("from") == "close") if "from" in args else bool(re.search(r"-close-[^-]+-\d+$", name))
+        if is_close:
+            close_keys |= {k for k in items if k[0] == name}
+    close = {k: v for k, v in items.items() if k in close_keys}
+    return {"runs": len(runs), "total": _count(items, fixed), "part": _count({k: v for k, v in items.items() if k not in close_keys}, fixed),
+            "close": _count(close, fixed),
+            "by_severity": {s: _count({k: v for k, v in items.items() if v["severity"] == s}, fixed) for s in sorted({v["severity"] for v in items.values()})},
+            "close_fix_files": sorted({v["file"] for k, v in close.items() if v["route"] == "fix" and k in fixed and v["file"]})}
 
 
 def role_text(r):
@@ -382,7 +457,7 @@ def _usds(*figures):
 
 
 def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None, now=None):
-    """`{wall, orchestrator, sessions_looked, workers, total, readable}` of a phase folder: workers_cost and orchestrator_cost together. `total` is `{usd, unread}`: the $ of
+    """`{wall, orchestrator, sessions_looked, workers, total, readable, findings}` of a phase folder: workers_cost, orchestrator_cost and findings_cost together. `total` is `{usd, unread}`: the $ of
     what could be priced and what could not be read (`orchestrator`, a role); `readable` is whether any Claude token was read at all."""
     audit = str(state.phase_paths(phase)["audit"])
     workers = workers_cost(runs_dir, phase, projects)
@@ -398,7 +473,7 @@ def phase_cost(runs_dir, sessions, phase, phase_rel, projects=None, env_sid=None
         usd = _usds(usd, orch["usd"], *(s["usd"] for s in orch["subagents"].values()))
     read = bool(orch) or any(r["found"] for r in workers["roles"].values())
     return {"wall": wall, "orchestrator": orch, "sessions_looked": len(_sessions(sessions, phase_rel, env_sid)), "workers": workers,
-            "total": {"usd": usd, "unread": unread}, "readable": read}
+            "total": {"usd": usd, "unread": unread}, "readable": read, "findings": findings_cost(runs_dir, phase)}
 
 
 def _hm(sec):
@@ -422,7 +497,7 @@ def block(c):
     tail = "; not read: %s" % ", ".join(tot["unread"]) if tot["unread"] else ""
     lines = ["cost: total %s (Claude API list price, tokens as the transcripts say), %s%s" % (total, _span(c["wall"]), tail),
              "cost: orchestrator %s" % orchestrator_text(orch, c["sessions_looked"])]
-    if orch and orch["subagents"]:
+    if orch and orch["subagents"] and orch["looked"] == len(orch["sessions"]):  # a NOT RUN orchestrator shows no partial figure
         lines.append("cost: orchestrator's subagents " + ", ".join("%s %s" % (k, figure(v["tokens"])) for k, v in orch["subagents"].items()))
     if w["runs"]:
         lines.append("cost: runs " + ", ".join("%s %s" % (r["run"], _hm(r["wall"])) for r in w["runs"]))
@@ -432,7 +507,7 @@ def block(c):
     seats = ", ".join("%s: %d" % kv for kv in w["passes"].items())
     lines.append("cost: gemini %d seats (not priced: no token data)%s; %d ended failed%s" % (
         g["seats"], " [" + seats + " review seats per pass]" if seats else "", len(g["failed"]),
-        ": " + "; ".join("%s %s" % (f["unit"], f["why"]) for f in g["failed"]) if g["failed"] else ""))
+        ": " + "; ".join(" ".join(x for x in (f["unit"], f["why"]) if x) for f in g["failed"]) if g["failed"] else ""))
     fb = w["fallbacks"]
     lines.append("cost: council fallbacks %d%s" % (len(fb), ": " + "; ".join("%s %s" % (f["run"], f["why"]) for f in fb) if fb else ""))
     return lines

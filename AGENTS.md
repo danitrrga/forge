@@ -124,7 +124,9 @@ agent arms any other PR it opened or reviewed with `fwx tags arm --pr N`. A crit
 catalogue and one with a `review` label wait for the owner. A Dependabot PR follows the tags like any other. The evidence is a
 review record, a PR comment posted with `fwx tags record --post --pr N FILE` after the same rules pass locally (`--check FILE`): the
 newest collaborator record at the head decides, valid when every reviewer read every changed file (one GitHub shows no patch for included), no blocker is
-open and every fixed blocker was re-checked at that head; a new push makes the gate pending until the reviewers re-check. A record is
+open and every fixed blocker was re-checked at that head; a new push makes the gate pending until the reviewers re-check. A
+reviewer may instead say `read_at` (the head it read): that seat must have a non-empty `looked_at` and counts beside one or more `recheck: true` reviewers—at least one at the head, each with a valid `read_at` and non-empty `looked_at`—whose `looked_at` across rounds cover every file the seat's `looked_at` lacks (a fresh session, not Haiku, not the author's model; counted toward neither the two
+families nor the security lens). A record is
 self-attested (agents post as the owner): the gate catches a missing review, a stale head, one family where two are owed and an
 unread file, not a false record. A critical PR is merged by the owner, only through a PR; agents never use the admin bypass
 (`gh pr merge --admin` is denied).

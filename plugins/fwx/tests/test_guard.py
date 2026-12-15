@@ -117,17 +117,19 @@ def case_config(root):
 
 
 def case_stray(root):
+    """The reviewer seat is the close's (a part run reviews nothing), so the part runs, then `wave close` reviews."""
     stray = {"tamper": ["stray"]}
-    w, run, m = drive(root, {"r1": [stray, "ok"]}, "reviewer stray file")
-    if m:
-        launches = [u for u in twr.units(w) if u == "r1"]
-        S.ok("reviewer stray file: %d reviewer launches, want two" % len(launches), len(launches) == 2)
-        S.ok("reviewer stray file: run ended %r, want done" % m.group(0)[:200], m.group(2) == "done")
-    w, run, m = drive(root, {"r1": [stray, stray]}, "second stray file")
-    if m:
-        S.ok("second stray file: run ended %r, want needs-owner" % m.group(0)[:200], m.group(2) == "needs-owner")
-        S.ok("second stray file: stop line lacks 'stray.txt': %r" % m.group(3)[:200], "stray.txt" in m.group(3))
-        S.eq("second stray file: two reviewer launches", len([u for u in twr.units(w) if u == "r1"]), 2)
+
+    def closed(units, label):
+        w, run, m = drive(root, units, label)
+        return w, helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, env=w.env())
+    w, r = closed({"r1": [stray, "ok"]}, "reviewer stray file")
+    launches = [u for u in twr.units(w) if u == "r1"]
+    S.ok("reviewer stray file: %d reviewer launches, want two" % len(launches), len(launches) == 2)
+    S.ok("reviewer stray file: the close ended %r, want no closing-review failure" % r.stdout[-200:], "closing review:" not in r.stdout)
+    w, r = closed({"r1": [stray, stray]}, "second stray file")
+    S.ok("second stray file: the close ended needs-owner (exit 3) naming stray.txt: exit %d, %r" % (r.returncode, r.stdout[-300:]), r.returncode == 3 and "stray.txt" in r.stdout)
+    S.eq("second stray file: two reviewer launches", len([u for u in twr.units(w) if u == "r1"]), 2)
 
 
 def case_resume(root):

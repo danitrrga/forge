@@ -108,10 +108,10 @@ def case_nested(root, S):
     S.eq("nested: no worktree of the second run is left in b", [p for p in helpers.git(b, "worktree", "list", "--porcelain").split("\n") if p.startswith("worktree ")
                                                                 and os.path.realpath(p.split(" ", 1)[1]) not in (b, bwt)], [])
     # a leftover worktree of a's run, removed from a worktree of b: `wave remove` works in the checkout the run's own state names
-    left = world(nested=checks, tasks=[task("T1", 1, ["src/a.py"])], behave={"release_fail": ["r1"]})
+    left = world(nested=checks, tasks=[task("T1", 1, ["src/a.py"])], behave={"release_fail": ["T1"], "units": {"T1": "failed-report"}})  # no commit: `wave remove` refuses a worktree with unmerged commits
     rl = left.run(root=root)
     ml = line_of(rl)
-    reviewer = next((x["worktree"] for x in left.starts() if x["unit"] == "r1"), "")
+    reviewer = next((x["worktree"] for x in left.starts() if x["unit"] == "T1"), "")
     S.ok("nested: a worker whose release failed leaves its worktree", bool(ml) and os.path.isdir(reviewer), "got %r %r" % (rl.stdout[-200:], rl.stderr[-200:]))
     if not ml or not os.path.isdir(reviewer):
         return
@@ -315,7 +315,7 @@ def case_fenced(root, S):
         r2 = w.run("--resume", run, *extra, root=root)
         m2 = line_of(r2)
         S.ok("fenced (%s): the resume goes on to done" % label, bool(m2) and m2.group(2) == "done", "got %r %r" % (r2.stdout[-300:], r2.stderr[-300:]))
-        S.eq("fenced (%s): the resume started T2 and the reviewer, not T1 again" % label, units(w), ["T1", "T2", "r1"])
+        S.eq("fenced (%s): the resume started T2, not T1 again" % label, units(w), ["T1", "T2"])
         S.eq("fenced (%s): the resume made a new terminal and a new Orca run" % label, (len(w.terminals()), len([c for c in w.calls() if c["argv"][:2] == ["orchestration", "run-create"]])), (2, 2))
         S.ok("fenced (%s): the new terminal is closed at the end" % label, not any(t["open"] for t in w.terminals().values()), "terminals %r" % w.terminals())
 
@@ -365,16 +365,16 @@ def case_spawn_worktrees(root, S):
     S.ok("child rows: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     run = m.group(1) if m else "?"
     made = creates(w)
-    S.ok("child rows: orca was asked a 'worktree create' per worker (T1, T1 again, r1) -> %d (calls: %r)" % (len(made), [c["argv"][:2] for c in w.calls()][:12]), len(made) == 3)
-    S.eq("child rows: the names", [flag_of(a, "--name") for a in made], ["01-T1", "01-T1-a2", "01-r1"])
-    S.eq("child rows: the branches", [flag_of(a, "--branch") for a in made], ["fwx-wt/%s-T1" % run, "fwx-wt/%s-T1-a2" % run, "fwx-wt/%s-r1" % run])
+    S.ok("child rows: orca was asked a 'worktree create' per worker (T1, T1 again) -> %d (calls: %r)" % (len(made), [c["argv"][:2] for c in w.calls()][:12]), len(made) == 2)
+    S.eq("child rows: the names", [flag_of(a, "--name") for a in made], ["01-T1", "01-T1-a2"])
+    S.eq("child rows: the branches", [flag_of(a, "--branch") for a in made], ["fwx-wt/%s-T1" % run, "fwx-wt/%s-T1-a2" % run])
     S.eq("child rows: the parent is the phase worktree", {flag_of(a, "--parent-worktree") for a in made}, {"path:" + os.path.realpath(w.cwd)})
     S.ok("child rows: the first is based on the job's head, setup is skipped", bool(made) and flag_of(made[0], "--base-branch") == base and flag_of(made[0], "--setup") == "skip", "got %r" % made[:1])
     comment = flag_of(made[0], "--comment") if made else ""
     S.ok("child rows: the comment names role, agent and model -> %r" % comment, all(x in (comment or "") for x in ("executor", "claude")) and any(x in (comment or "") for x in ("sonnet", "opus")))
     kept = sorted(os.path.relpath(os.path.join(d, f), os.path.join(w.common, "fwx", "runs", run)).replace(os.sep, "/")
                   for d, _, fs in os.walk(os.path.join(w.common, "fwx", "runs", run, "reports")) for f in fs)
-    S.eq("report kept as reports/T1/report.json, whatever folder Orca chose (the second attempt reports/T1-2)", kept, ["reports/T1-2/report.json", "reports/T1/report.json", "reports/r1/report.json"])
+    S.eq("report kept as reports/T1/report.json, whatever folder Orca chose (the second attempt reports/T1-2)", kept, ["reports/T1-2/report.json", "reports/T1/report.json"])
 
     w = world(tasks=[task("T1", 1, ["src/a.py"])])
     r = w.run(root=root)

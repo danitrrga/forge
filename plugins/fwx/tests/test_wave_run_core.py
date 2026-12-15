@@ -51,7 +51,7 @@ def case_loop(root, S):
         return
     run = m.group(1)
     starts = w.starts()
-    S.eq("loop: starts in order (T1 relaunched once, wave 2 after wave 1, then the reviewer)", units(w), ["T1", "T1", "T2", "T3", "r1"])
+    S.eq("loop: starts in order (T1 relaunched once, wave 2 after wave 1, and no review: it belongs to the close)", units(w), ["T1", "T1", "T2", "T3"])
     most = max([x["open_before"] for x in starts] or [0]) + 1
     S.ok("never more open workers than the cap -> %d open, cap 1" % most, most <= 1)
     t3 = next((x for x in starts if x["unit"] == "T3"), None)
@@ -72,7 +72,7 @@ def case_loop(root, S):
         spec = x["spec"] or ""
         S.ok(who + ": the spec holds the agent body, the brief line and the worker_done line",
              orca_mod.agent_body(x["marker"]["role"]) in spec and "Your brief is" in spec and "worker_done" in spec, "spec %r" % spec[:200])
-    S.eq("loop: roles", [(x["unit"], x["marker"]["role"]) for x in starts if x["unit"] in ("T1", "r1")], [("T1", "executor"), ("T1", "executor"), ("r1", "reviewer")])
+    S.eq("loop: roles", [(x["unit"], x["marker"]["role"]) for x in starts], [("T1", "executor"), ("T1", "executor"), ("T2", "executor"), ("T3", "executor")])
     calls = w.calls()
     S.ok("loop: no call carries an Orca session variable", all(not any(c["env"].values()) for c in calls), "got %r" % [c["env"] for c in calls if any(c["env"].values())][:1])
     S.eq("loop: one `orca repo add`", len([c for c in calls if c["argv"][:2] == ["repo", "add"]]), 1)
@@ -85,8 +85,7 @@ def case_loop(root, S):
     S.eq("loop: the idle worker is stopped, then released", order, ["worker-stop", "worker-release"])
     S.eq("loop: the idle worker's last line was judged (its branch merged)", helpers.git(w.cwd, "log", "--format=%s", "--grep", "work T2").strip(), "work T2")
     left = [p for p in w.worktrees() if os.path.realpath(p) not in (os.path.realpath(w.repo), os.path.realpath(w.cwd))]
-    reviewer = next((x["worktree"] for x in starts if x["unit"] == "r1"), "")
-    S.ok("a reviewer worktree with no commit is removed -> kept", reviewer not in left and not os.path.exists(reviewer), "left %r" % left)
+    S.eq("part run started review workers", [u for u in units(w) if u.startswith("r")], [])  # red before: got ['r1', 'r1-council'], want []
     S.eq("loop: no worktree of the run is left", left, [])
     S.eq("loop: a done run writes no stage row", end_rows(w, run), [])
     st = w.state(run)
@@ -207,7 +206,7 @@ def case_gate_red(root, S):
     r = w.run(root=root)
     m = line_of(r)
     S.ok("gate: a red gate is fixed and the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("gate: one fixer between the executor and the review", units(w), ["T1", "fix-1", "r1"])
+    S.eq("gate: one fixer after the executor, no review", units(w), ["T1", "fix-1"])
     if m:
         finals = [x for x in w.steps(m.group(1), "integrate") if x["args"]["final"]]
         S.eq("gate: the final merge ran twice, red then green", [x["exit"] for x in finals], [1, 0])
@@ -219,7 +218,7 @@ def case_retry(root, S):
     r = w.run(root=root)
     m = line_of(r)
     S.ok("retry: a failed report is retried in a new worktree and the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("retry: the same task is started twice, then the review", units(w), ["T1", "T1", "r1"])
+    S.eq("retry: the same task is started twice, no review", units(w), ["T1", "T1"])
     starts = w.starts()
     S.ok("retry: the second spec quotes the last report as data, the first does not", len(starts) > 1 and "new attempt in a new worktree" in starts[1]["spec"]
          and "could not do it" in starts[1]["spec"] and "new attempt" not in starts[0]["spec"])
@@ -244,9 +243,36 @@ def case_conflict(root, S):
     r = w.run(root=root)
     m = line_of(r)
     S.ok("conflict: a conflicting branch goes to a resolver and the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("conflict: the serial wave, the resolver, the review", units(w), ["T1", "T2", "T3", "resolve-1", "r1"])
+    S.eq("conflict: the serial wave, the resolver, no review", units(w), ["T1", "T2", "T3", "resolve-1"])
     S.eq("conflict: the branch after the conflicting one is merged after the resolver", open(os.path.join(w.cwd, "src", "c.py")).read() if os.path.exists(os.path.join(w.cwd, "src", "c.py")) else None, "c1\n")
     S.eq("conflict: no worktree of the run is left", [p for p in w.worktrees() if os.path.realpath(p) not in (os.path.realpath(w.repo), os.path.realpath(w.cwd))], [])
+
+
+def case_mechanical(root, S):
+    """A merge conflict and a red gate with no finding spend the mechanical limit (2), not the review rounds (`rounds`); when it runs out the run
+    ends needs-owner (exit 3), never failed. Seen red on the code before the change:
+      FAIL: mechanical: a conflict and a red gate do not spend the review rounds (rounds 1): the run is done: got '... run <id> failed: rounds exhausted (2/1): the gate failed on ...'
+      FAIL: mechanical: the limit runs out: needs-owner, exit 3, naming the failure: exit 1, got '... run <id> failed: rounds exhausted (4/3): the gate failed on ...'
+      FAIL: mechanical: two fixers, no third: got ['fix-1', 'fix-2', 'fix-3'], want ['fix-1', 'fix-2']
+    The merge of the default branch before the work is case_update (test_wave_integrate.py has the step)."""
+    tasks = [task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/a.py"]), task("T3", 1, ["BAD"])]
+    w = world(tasks=tasks, recipe=(BAD,), rounds=1,
+              behave={"files": {"T1": {"src/a.py": "one\n"}, "T2": {"src/a.py": "two\n"}, "T3": {"BAD": "1\n"}},
+                      "units": {"resolve-1": {"mode": "ok", "merge": "T2"}, "fix-1": {"mode": "ok", "files": {"BAD": None}}}})
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("mechanical: a conflict and a red gate do not spend the review rounds (rounds 1): the run is done", bool(m) and m.group(2) == "done",
+         "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    if m:  # seen red on the code before: got [None], want [True]
+        S.eq("update: a part run merges the default branch before wave 1", [x["args"].get("update") for x in w.steps(m.group(1), "integrate")][:1], [True])
+    w = world(tasks=[task("T1", 1, ["BAD"])], recipe=(BAD,),
+              behave={"files": {"T1": {"BAD": "1\n"}}, "units": {"fix-1": {"mode": "ok", "files": {"BAD": "2\n"}}, "fix-2": {"mode": "ok", "files": {"BAD": "3\n"}},
+                                                             "fix-3": {"mode": "ok", "files": {"BAD": "4\n"}}}})
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("mechanical: the limit runs out: needs-owner, exit 3, naming the failure", bool(m) and m.group(2) == "needs-owner" and r.returncode == 3 and "mechanical" in m.group(3)
+         and "gate failed" in m.group(3), "exit %d, got %r %r" % (r.returncode, r.stdout[-300:], r.stderr[-300:]))
+    S.eq("mechanical: two fixers, no third", [u for u in units(w) if u.startswith("fix")], ["fix-1", "fix-2"])
 
 
 def case_fix(root, S):
@@ -255,7 +281,7 @@ def case_fix(root, S):
     r = w.run("--fix", path, root=root)
     m = line_of(r)
     S.ok("fix: done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("fix: one fixer and the review, no executor", units(w), ["fix", "r1"])
+    S.eq("fix: one fixer, no executor, no review", units(w), ["fix"])
     if m:
         final = [x for x in w.steps(m.group(1), "integrate") if x["args"]["final"]]
         S.eq("fix: the final merge carries the findings", [x["args"]["findings"] for x in final], [["F1"]])
@@ -267,7 +293,7 @@ def case_gate_entry(root, S):
     r = w.run("--from", "gate", root=root)
     m = line_of(r)
     S.ok("from gate: done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("from gate: no executor, the review only", units(w), ["r1"])
+    S.eq("from gate: no executor and no review", units(w), [])
     if m:
         S.eq("from gate: the gate ran with no branch", [(x["args"]["branches"], x["args"]["final"]) for x in w.steps(m.group(1), "integrate")], [([], True)])
 
@@ -308,8 +334,7 @@ def case_security(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])])
     r = w.run("--security", root=root)
     S.eq("security: exit", r.returncode, 0)
-    S.eq("security: the security reviewer joins the pass", [(x["unit"], x["marker"]["role"]) for x in w.starts()],
-         [("T1", "executor"), ("r1", "reviewer"), ("r1-sec", "security-reviewer")])
+    S.eq("security: a part run starts no security reviewer either (the close reviews)", [(x["unit"], x["marker"]["role"]) for x in w.starts()], [("T1", "executor")])
 
 
 def case_refusals(root, S):
@@ -386,7 +411,7 @@ def case_list_json(root, S):
     run, part = m.group(1), os.path.basename(w.part)
     plain = fwx("wave", "list")
     S.ok("list: plain output is one line per run, unchanged", plain.returncode == 0 and re.fullmatch(
-        r"%s part=%s branch=phase done pid=\d+ dead workers=0/4 step=\S+( \S+)?\n" % (re.escape(run), re.escape(part)), plain.stdout) is not None, "got %r" % plain.stdout)
+        r"%s part=%s branch=phase done pid=\d+ dead workers=0/3 step=\S+( \S+)?\n" % (re.escape(run), re.escape(part)), plain.stdout) is not None, "got %r" % plain.stdout)
     j = fwx("wave", "list", "--json")
     try:
         doc = json.loads(j.stdout)
@@ -402,10 +427,10 @@ def case_list_json(root, S):
          (run, part, "phase", "done", False, True, True))
     S.eq("list --json: the planned waves with their task ids", x["waves"], [{"n": 1, "tasks": ["T1", "T2"]}, {"n": 2, "tasks": ["T3"]}])
     S.eq("list --json: every worker, released, with its role and last line", sorted((k["unit"], k["role"], k["released"], bool(k["line"])) for k in x["workers"]),
-         [("T1", "executor", True, True), ("T2", "executor", True, True), ("T3", "executor", True, True), ("r1", "reviewer", True, True)])
+         [("T1", "executor", True, True), ("T2", "executor", True, True), ("T3", "executor", True, True)])
     S.eq("list --json: a worker has exactly the keys the panel reads", sorted(x["workers"][0]), ["line", "released", "role", "state", "unit"])
-    S.eq("list --json: the events are the last 8 progress lines, the newest last (14 were printed)", len(x["events"]), 8)
-    S.ok("list --json: the last event is the review's findings line -> %r" % x["events"][-1:], x["events"] and x["events"][-1].startswith("review findings"))
+    S.eq("list --json: the events are the last 8 progress lines, the newest last", len(x["events"]), 8)
+    S.ok("list --json: the last event is the last wave's merge line, the run's last step -> %r" % x["events"][-1:], x["events"] and x["events"][-1].startswith("wave 2 merged"))
     S.eq("list --json: the events are the lines the run printed", [e for e in x["events"] if e not in r.stdout.splitlines()], [])
     S.eq("list --json: the result of a finished run", (x["result"] or {}).get("status"), "done")
     bad = fwx("wave", "list", "--bogus")
@@ -470,7 +495,7 @@ def case_orca_missing(root, S):
     S.eq("orca missing: a resumed run is refused", (r.returncode, "install Orca" in r.stderr, w.calls()), (2, True, []))
 
 
-CASES = [case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered, case_one_run, case_list_order, case_list_json, case_orca_missing]
+CASES = [case_loop, case_failure, case_end_row_shape, case_end_inner_raise, case_error, case_gate_red, case_retry, case_conflict, case_mechanical, case_fix, case_gate_entry, case_revert, case_security, case_refusals, case_registered, case_one_run, case_list_order, case_list_json, case_orca_missing]
 
 if __name__ == "__main__":
     try:

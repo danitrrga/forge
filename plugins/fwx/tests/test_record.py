@@ -259,4 +259,107 @@ fails("critical: the security seat is the author's thinking variant",
           author={"model": "claude-opus-5-5-thinking", "session": "s-author"}), "critical", "security")
 fails("a dismissal whose why is true", rec(findings=[finding(severity="should", disposition="dismiss", why=True)]), "medium", "no why")
 
+# Phase 18 (review at close): a seat that read an earlier head (`read_at`) counts only beside `recheck` reviewers at the head who
+# read every owed file its `looked_at` lacks. A recheck is a fresh session, not Haiku, not the author's model, and counts toward
+# neither the council nor the security lens. Red on the record.py before this rule (every case below passed or failed for the
+# wrong reason, the first one first):
+#   FAIL high: seats at H1 plus a recheck that read new.py passes: got ['reviewer 1 (claude-opus-5-5) did not read new.py', ...], want []
+H1 = "1" * 40
+NEW = FILES + [{"filename": "new.py", "patch": "@@ -0,0 +1 @@"}]
+SAUTHOR = {"model": "claude-sonnet-5-5", "session": "s-author"}
+
+
+def old(model, session, lens="general"):
+    return dict(seat(model, session, lens), read_at=H1)
+
+
+def recheck(model="claude-opus-5-5", session="s-re", looked=("new.py",), **kw):
+    return dict({"model": model, "session": session, "lens": "general", "looked_at": list(looked), "read_at": HEAD, "recheck": True}, **kw)
+
+
+def rnew(severity="high", seats=None, **kw):
+    seats = seats if seats is not None else [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck()]
+    return rec(severity, seats, author=kw.pop("author", SAUTHOR), **kw)
+
+
+def pnew(r, severity="high"):
+    return problems(r, severity, NEW)
+
+
+s.eq("high: seats at H1 plus a recheck that read new.py passes", pnew(rnew()), [])
+s.eq("medium: one seat at H1 plus a recheck passes", pnew(rnew("medium", [old("claude-opus-5-5", "s-1"), recheck()]), "medium"), [])
+s.eq("a seat at the head still owes every file", pnew(rnew("medium", [seat("claude-opus-5-5", "s-1"), recheck()]), "medium")[:1],
+     ["reviewer 1 (claude-opus-5-5) did not read new.py"])
+
+
+def nofail(label, r, severity, word):
+    got = pnew(r, severity)
+    s.ok(label + " fails", any(word in p for p in got), "got %r, want a problem naming %r" % (got, word))
+
+
+nofail("a stale seat with no recheck", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2")]), "high", "recheck")
+nofail("a recheck that did not read new.py", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                                                          recheck(looked=["lib/a.py"])]), "high", "new.py")
+nofail("a recheck that read at the old head", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                                                            recheck(read_at=H1)]), "high", "recheck")
+nofail("a Haiku recheck", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck("claude-haiku-5-5")]),
+       "high", "Haiku")
+nofail("a recheck by the author's model", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                                                       recheck("claude-sonnet-5-5")]), "high", "author's own model")
+nofail("a recheck in the author's session", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                                                         recheck(session="s-author")]), "high", "session")
+nofail("a recheck in a seat's session", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                                                     recheck(session="s-1")]), "high", "same session")
+nofail("a recheck of no known model", rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                                                   recheck("mystery-1")]), "high", "family")
+# the recheck counts toward neither the council nor the security lens
+nofail("a recheck is not the second council model", rnew(seats=[old("claude-opus-5-5", "s-1"), recheck("gemini-4-neon")]), "high", "two")
+nofail("a recheck is not the security seat",
+       rnew("critical", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck(lens="security")]), "critical", "security")
+nofail("a record of rechecks alone", rnew("medium", [recheck()]), "medium", "no reviewer")
+nofail("a recheck that is not a boolean", rnew("medium", [old("claude-opus-5-5", "s-1"), recheck(recheck="yes")]), "medium", "recheck")
+s.eq("critical: stale seats, a security seat among them, plus a recheck pass",
+     pnew(rnew("critical", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2", "security"), recheck()]), "critical"), [])
+# a pre-phase record (no read_at, no recheck) is unchanged: the seats at the head owe every file
+s.eq("a pre-phase high record over the new file set owes new.py", pnew(rec("high", council, author=SAUTHOR))[:1],
+     ["reviewer 1 (claude-opus-5-5) did not read new.py"])
+
+# A close of two fix rounds has a recheck of the first fix (read at the head before it) and one of the second (read at the head):
+# recheck files union across rounds beside at least one recheck at the head, while empty looked_at or malformed read_at fail closed.
+s.eq("a superseded recheck beside one at the head passes",
+     pnew(rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck(session="s-re1", read_at="2" * 40), recheck()])), [])
+# F4: fix 1 added new.py (read by r2-recheck at H2), fix 2 edited lib/a.py only (read by r3-recheck at HEAD): passes beside a recheck at HEAD, fails without one
+s.eq("two fix rounds: fix 1 added new.py read by r2-recheck, fix 2 edited lib/a.py read by r3-recheck passes",
+     pnew(rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                      recheck(session="s-re1", read_at="2" * 40, looked=["lib/a.py", "new.py"]),
+                      recheck(session="s-re2", read_at=HEAD, looked=["lib/a.py"])])), [])
+nofail("two fix rounds without a recheck at head still fails",
+       rnew(seats=[old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                   recheck(session="s-re1", read_at="2" * 40, looked=["lib/a.py", "new.py"])]), "high", "recheck")
+# F1: stale primary seats with empty looked_at must never pass even beside a full recheck
+nofail("critical: stale primary seats with empty looked_at",
+       rnew("critical", [dict(seat("claude-opus-5-5", "s-1", looked=[]), read_at=H1),
+                         dict(seat("gemini-4-neon", "s-2", "security", looked=[]), read_at=H1),
+                         recheck(looked=READ + ["new.py"])]), "critical", "looked_at")
+nofail("high: stale primary seat with blank-string looked_at",
+       rnew("high", [dict(seat("claude-opus-5-5", "s-1", looked=["  "]), read_at=H1),
+                     old("gemini-4-neon", "s-2"), recheck(looked=READ + ["new.py"])]), "high", "looked_at")
+# F2: a recheck with empty or non-list looked_at fails even when no new file was added
+fails("high: a recheck with empty looked_at when no new file was added",
+      rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), recheck(looked=[])]), "high", "looked_at")
+fails("high: a recheck with null looked_at when no new file was added",
+      rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"), dict(recheck(), looked_at=None)]), "high", "looked_at")
+# F3: malformed read_at on a primary seat or recheck is refused
+nofail("medium: primary seat with read_at null",
+       rnew("medium", [dict(seat("claude-opus-5-5", "s-1", looked=["lib/a.py"]), read_at=None), recheck(looked=READ + ["new.py"])]), "medium", "read_at")
+nofail("medium: primary seat with blank read_at",
+       rnew("medium", [dict(seat("claude-opus-5-5", "s-1", looked=["lib/a.py"]), read_at="  "), recheck(looked=READ + ["new.py"])]), "medium", "read_at")
+nofail("high: recheck with missing read_at beside a valid recheck",
+       rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                     {"model": "claude-opus-5-5", "session": "s-re1", "lens": "general", "looked_at": ["lib/a.py"], "recheck": True},
+                     recheck(session="s-re2")]), "high", "read_at")
+nofail("high: recheck with read_at null beside a valid recheck",
+       rnew("high", [old("claude-opus-5-5", "s-1"), old("gemini-4-neon", "s-2"),
+                     recheck(session="s-re1", read_at=None, looked=["lib/a.py"]), recheck(session="s-re2")]), "high", "read_at")
+
 s.done()

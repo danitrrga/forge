@@ -114,6 +114,10 @@ def case_needs_owner(wr):
         w.run(root=cr.ROOT, FAKE_LOOKED=json.dumps(["src/a.py"]))
         plant(w)
         check_block("close 3", cr.close(w, looked=("src/a.py",), CLAUDE_CODE_SESSION_ID=SID), w, 3)
+        # T4 (18): cost.json holds the findings block read from the run's findings steps (red: KeyError: 'findings')
+        got = json.load(open(os.path.join(w.part, "research", "cost.json"), encoding="utf-8")).get("findings")
+        s.ok("close 3: cost.json findings: the close's one finding, to fix, in the close run", isinstance(got, dict) and got["total"]["found"] >= 1 and got["total"]["fix"] >= 1
+             and got["close"]["found"] >= 1, "got %r" % (got,))
     finally:
         wr._cleanup_world(w)
 
@@ -123,6 +127,22 @@ def case_no_run(wr):
     try:
         r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, env=w.env())
         s.eq("wave cost, no run of the phase: exit 2", r.returncode, 2)
+    finally:
+        wr._cleanup_world(w)
+
+
+def case_removed_worktree(wr):
+    """DTC-329 gap 4: the runs of a phase whose worktree was removed after the merge (their part_dir is under a folder that is gone) are the phase's runs,
+    matched by the path after `.fwx`. red: exit 2 `fwx wave cost: no run of <phase>`"""
+    w = wr.world(tasks=[wp.task("T1", 1, ["README.md"])])
+    try:
+        rel = w.part.split(os.sep + ".fwx" + os.sep, 1)[1]
+        common = helpers.git(w.cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        helpers.write(os.path.join(common, "fwx", "runs", "gone-1"), "state.json", json.dumps({
+            "run": "gone-1", "part_dir": os.path.join(w.cwd, "removed-worktree", ".fwx", rel, "01.1-x"), "started": 1.0, "workers": {}}))
+        r = helpers.fwx(w.cwd, "wave", "cost", "--phase", w.part, "--json", env=w.env(CLAUDE_CODE_SESSION_ID=SID))
+        s.eq("removed worktree: exit and the run found", (r.returncode in (0, 77), [x["run"] for x in json.loads(r.stdout)["workers"]["runs"]] if r.stdout.strip() else r.stderr[-200:]),
+             (True, ["gone-1"]))
     finally:
         wr._cleanup_world(w)
 
@@ -158,5 +178,6 @@ if __name__ == "__main__":
     case_close(wr)
     case_needs_owner(wr)
     case_no_run(wr)
+    case_removed_worktree(wr)
     case_protected_worktree()
     s.done()
