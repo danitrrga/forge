@@ -787,6 +787,56 @@ def case_fix_round(R, S):
         S.eq("fix-round: stage rows written: %d" % got, got, 0)
 
 
+def case_mechanical_round(R, S):
+    """`wave fix --mechanical` (a conflict, a red gate with no finding) spends the run's own mechanical limit of 2 and writes nothing to the audit: the review rounds stay.
+    Seen red on the code before the change:
+      FAIL: mechanical fix-round: two granted, the third refused: got [(2, None), (2, None), (2, None)], want [(0, '1/2'), (0, '2/2'), (1, '2/2')]"""
+    a = Scene()
+    a.use(1)
+    words = ("fix-round", "--part-dir", a.part, "--why", "a conflict", "--run", a.run, "--mechanical")
+    got = []
+    for _ in range(3):
+        r = a.call(R, *words)
+        got.append((r.returncode, (J(r) or {}).get("rounds")))
+    S.eq("mechanical fix-round: two granted, the third refused", got, [(0, "1/2"), (0, "2/2"), (1, "2/2")])
+    S.eq("mechanical fix-round: the review rounds are not spent", a.rounds(), "rounds 1/3")
+    r = fix(R, a)
+    S.eq("mechanical fix-round: a review round after the limit ran out is still granted (2/3)", (r.returncode, a.rounds()), (0, "rounds 2/3"))
+
+
+def case_update(R, S):
+    """`wave merge --update` merges the default branch into the phase branch when it is behind (a clean merge: `base` is the new merge-base), leaves a branch that is not behind
+    alone, and reports a conflict for a resolver (exit 1, nothing merged). Seen red on the code before the change:
+      FAIL: update, not behind: exit: got (2, 'usage: fwx wave merge --part-dir D --run R (--branches B... | --final) [--findings IDS] [--final]'), want (0, '')"""
+    sc = Scene()
+    helpers.git(sc.repo, "remote", "add", "origin", sc.repo)
+    helpers.git(sc.repo, "fetch", "-q", "origin")
+    before = sc.head()
+    v = ok_json(S, "update, not behind", sc.call(R, "integrate", "--part-dir", sc.part, "--run", sc.run, "--update"))
+    S.eq("update, not behind: nothing merged", (v.get("ok"), sc.head()), (True, before))
+    helpers.write(sc.repo, "src/other.py", "o\n")
+    helpers.git(sc.repo, "add", "-A")
+    helpers.git(sc.repo, "commit", "-q", "-m", "master moves on")
+    master = helpers.git(sc.repo, "rev-parse", "master").strip()
+    v = ok_json(S, "update, behind", sc.call(R, "integrate", "--part-dir", sc.part, "--run", sc.run, "--update"))
+    S.eq("update, behind: merged, and the new merge-base is master's tip", (v.get("ok"), v.get("base"), exists(os.path.join(sc.cwd, "src", "other.py"))), (True, master, True))
+    sc.stop()
+    sd = Scene()
+    helpers.git(sd.repo, "remote", "add", "origin", sd.repo)
+    helpers.write(sd.cwd, "src/a.py", "mine\n")
+    helpers.git(sd.cwd, "add", "-A")
+    helpers.git(sd.cwd, "commit", "-q", "-m", "phase edits a")
+    helpers.write(sd.repo, "src/a.py", "theirs\n")
+    helpers.git(sd.repo, "add", "-A")
+    helpers.git(sd.repo, "commit", "-q", "-m", "master edits a")
+    helpers.git(sd.repo, "fetch", "-q", "origin")
+    head = sd.head()
+    r = sd.call(R, "integrate", "--part-dir", sd.part, "--run", sd.run, "--update")
+    v = J(r) or {}
+    S.eq("update, conflict: exit 1, a resolver is next, nothing merged", (r.returncode, v.get("next"), (v.get("conflict") or {}).get("branch"), sd.head()), (1, "resolve", "origin/master", head))
+    sd.stop()
+
+
 # ---------------------------------------------------------------------------------------------------- cleanup
 
 def case_cleanup(R, S):
@@ -1346,7 +1396,7 @@ def case_next_rules(R, S):
 
 CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_integrate_dirty, case_integrate_lock,
          case_integrate_findings, case_integrate_resume, case_findings_two_commits, case_integrate_final, case_integrate_default_merge, case_integrate_gate_only,
-         case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_orca_removal, case_summary,
+         case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_mechanical_round, case_update, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_orca_removal, case_summary,
          case_step_files, case_next, case_next_rules]
 
 
@@ -1354,6 +1404,6 @@ CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, ca
 if __name__ == "__main__":
     real = runner(ROOT)
     real.root = ROOT
-    for case in CASES:
+    for case in [c for c in CASES if not sys.argv[1:] or c.__name__ in sys.argv[1:]]:  # `test_wave_integrate.py case_x ...` runs only those
         case(real, s)
     s.done()
