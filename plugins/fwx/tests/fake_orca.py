@@ -179,6 +179,8 @@ def play(behave, wt, marker, launch, force=None):
         with open(report, "w", encoding="utf-8") as f:
             json.dump(rep, f)
         return "done %s commits=1" % report, mode, spec
+    if mode == "fail":  # a seat Orca ends failed (quota) wrote no report and said no reply line
+        return "", mode, spec
     findings = spec.get("findings") or []
     rep = {"looked_at": ["a"], "findings": findings, "outside": [], "criteria": [{"id": c, "met": "yes", "evidence": "seen"} for c in behave.get("criteria", [])]}
     with open(report, "w", encoding="utf-8") as f:

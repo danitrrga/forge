@@ -466,14 +466,21 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     return (0 if result["ok"] else 1), result
 
 
-def fix_round(cwd, part_dir, why):
-    """(exit code, result): {ok, spent, rounds, why}. Exit 0 when the failure may be fixed, 1 when the rounds were spent."""
+def fix_round(cwd, part_dir, why, steps=None):
+    """(exit code, result): {ok, spent, rounds, why}. Exit 0 when the failure may be fixed, 1 when the rounds were spent. `steps` (a closing run's recorded calls, as
+    `wave._steps` reads them) makes the count the run's own: its earlier rounds that were granted, never the phase's audit.tsv (which a one-part phase shares with its
+    part), and nothing is written to that audit."""
     top = _top(cwd)
     if not os.path.isdir(part_dir):
         raise WaveError("--part-dir %s is not a folder" % part_dir)
     if not why.strip():
         raise WaveError("--why needs a reason")
     cap = rounds.cap(part_dir)
+    if steps is not None:
+        used = len([x for x in steps if x.get("step") == "fix-round" and (x.get("result") or {}).get("ok") is True])
+        if used >= cap:
+            return 1, {"ok": False, "spent": False, "rounds": "%d/%d" % (used, cap), "why": why}
+        return 0, {"ok": True, "spent": True, "rounds": "%d/%d" % (used + 1, cap), "why": why}
     rows = state.read_rows(state.phase_paths(part_dir)["audit"])
     head = verify.head(top)
     at = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("kind") != "stage"), None)  # a failed run's stage row (run.record_end) may follow the evidence
