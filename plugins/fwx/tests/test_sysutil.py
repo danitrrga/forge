@@ -326,7 +326,56 @@ def t_private():
          [1] if os.name == "nt" else [0o600])
 
 
-for t in (t_lock, t_append, t_pid_alive, t_zombie_without_ps, t_group, t_private):
+def t_read_json():
+    import builtins
+    import json
+    from fwx.execute import run
+    path = os.path.join(tmp, "read.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"a": 1}, f)
+    real_open, calls = builtins.open, []
+
+    def flaky(file, *a, **k):
+        if os.fspath(file).endswith("state.json"):
+            calls.append(file)
+            if len(calls) == 1:
+                raise PermissionError(13, "Access is denied (a replace holds the file)")
+        return real_open(file, *a, **k)
+
+    top = os.path.join(tmp, "top")
+    os.makedirs(top)
+    subprocess.run(["git", "init", "-q", top], check=True)
+    folder = run.runs_folder(top)
+    os.makedirs(os.path.join(folder, "r1"))
+    with open(os.path.join(folder, "r1", "state.json"), "w", encoding="utf-8") as f:
+        json.dump({"run": "r1"}, f)
+    s.eq("read_json reads a file", sysutil.read_json(path), {"a": 1})
+    builtins.open = flaky
+    try:
+        got = run.load_state(top, "r1")
+        calls.clear()
+        listed = [st.get("run") for st in run.all_states(top)]
+    finally:
+        builtins.open = real_open
+    s.eq("a state read that collides with a replace once keeps the run", got, {"run": "r1"})
+    s.eq("all_states still lists the run after one refused read", listed, ["r1"])
+    try:
+        sysutil.read_json(os.path.join(tmp, "missing.json"))
+        got = "no error"
+    except FileNotFoundError:
+        got = "FileNotFoundError"
+    s.eq("read_json passes a missing file on", got, "FileNotFoundError")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("{bad")
+    try:
+        sysutil.read_json(path)
+        got = "no error"
+    except ValueError:
+        got = "ValueError"
+    s.eq("read_json passes bad JSON on", got, "ValueError")
+
+
+for t in (t_lock, t_append, t_pid_alive, t_zombie_without_ps, t_group, t_private, t_read_json):
     try:
         t()
     except Exception as e:
