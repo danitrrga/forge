@@ -170,20 +170,20 @@ def case_reuse_base():
     review began later covers fewer commits than base..head, whatever its `to` says (PR 369: `base` was a parameter nothing read). Seen red before the fix:
       FAIL: reuse: a review that began at another commit than the base is not reused: got ('rec', 'run-1'), want None"""
     from fwx.execute import close as close_mod
-    st = {"run": "run-1", "state": "done", "args": {"part_dir": "/p"}}
+    st = {"run": "run-1", "state": "done", "args": {"part_dir": "/p", "from": "close"}}
     def steps(frm):
         return [{"step": "review", "result": {"from": frm, "to": "H"}}, {"step": "findings", "result": {"next": "done"}}]
-    saved = (close_mod.run_mod.all_states, close_mod._steps, close_mod.record_of_run, close_mod.record.record_problems)
+    saved = (close_mod.run_mod.all_states, close_mod.run_mod.steps, close_mod.record_of_run, close_mod.record.record_problems)
     close_mod.run_mod.all_states = lambda top: [st]
     close_mod.record_of_run = lambda top, st, head, parcel: "rec"
     close_mod.record.record_problems = lambda *a: []
     try:
         for label, frm, want in (("a review that began at the base is reused (control)", "B", ("rec", "run-1")),
                                  ("a review that began at another commit than the base is not reused", "X", None)):
-            close_mod._steps = lambda top, run, frm=frm: steps(frm)
+            close_mod.run_mod.steps = lambda top, run, frm=frm: steps(frm)
             s.eq("reuse: " + label, close_mod._reuse("/t", "/p", "B", "H", {"severity": "medium"}, []), want)
     finally:
-        close_mod.run_mod.all_states, close_mod._steps, close_mod.record_of_run, close_mod.record.record_problems = saved
+        close_mod.run_mod.all_states, close_mod.run_mod.steps, close_mod.record_of_run, close_mod.record.record_problems = saved
 
 
 def case_reuse_close(wr):
@@ -338,12 +338,12 @@ def case_seat_units():
         st = {"run": "run-1", "args": {"models": {"reviewer": "opus", "council": "gemini-4-neon", "security_reviewer": "opus", "fixer": "sonnet"}},
               "workers": {"a": {"unit": "r1", "started": 1, "model": "opus", "dispatch": "d1"},
                           "b": {"unit": unit2, "started": 2, "model": "gemini-4-neon", "agent": "antigravity", "dispatch": "d2"}}}
-        saved = close_mod._steps
-        close_mod._steps = lambda top, r: [{"step": "review", "result": {}}]
+        saved = close_mod.run_mod.steps
+        close_mod.run_mod.steps = lambda top, r: [{"step": "review", "result": {}}]
         try:
             rec = close_mod.record_of_run("/t", st, "H", {"severity": "high"})
         finally:
-            close_mod._steps = saved
+            close_mod.run_mod.steps = saved
         return [(x["model"], x["session"]) for x in rec["reviewers"]]
     want = [("opus", "d1"), ("gemini-4-neon", "d2")]
     s.eq("seat units: rN-review is the second seat", run("r1-review"), want)
@@ -362,12 +362,12 @@ def case_passes():
     steps = [{"step": "review", "result": {"pass": "r1", "to": "H0"}},
              {"step": "findings", "result": {"looked_at": {"r1": ["a.py"], "r1-review": ["a.py"], "r2-recheck": ["a.py", "new.py"]}, "next": "fix"}},
              {"step": "review", "result": {"pass": "r2", "to": "H1"}}]
-    saved = close_mod._steps
-    close_mod._steps = lambda top, r: steps
+    saved = close_mod.run_mod.steps
+    close_mod.run_mod.steps = lambda top, r: steps
     try:
         rec = close_mod.record_of_run("/t", st, "H1", {"severity": "high"})
     finally:
-        close_mod._steps = saved
+        close_mod.run_mod.steps = saved
     s.eq("the entries of a closed fix round", [(x["model"], x["session"], x.get("read_at"), x.get("recheck"), x["looked_at"]) for x in rec["reviewers"]],
          [("opus", "d1", "H0", None, ["a.py"]), ("gemini-4-neon", "d2", "H0", None, ["a.py"]), ("opus", "d3", "H1", True, ["a.py", "new.py"])])
 
@@ -449,12 +449,12 @@ def case_sec_fix():
                                                           "r2-recheck": ["hooks/a.py", "hooks/b.py"], "r2-sec": ["hooks/b.py"]}, "next": "done"}},
              {"step": "review", "result": {"pass": "r2", "to": "H1",
                                            "reviewers": [{"unit": "r2-recheck", "recheck": True}, {"unit": "r2-sec", "recheck": True}]}}]
-    saved = close_mod._steps
-    close_mod._steps = lambda top, r: steps
+    saved = close_mod.run_mod.steps
+    close_mod.run_mod.steps = lambda top, r: steps
     try:
         rec = close_mod.record_of_run("/t", st, "H1", {"severity": "critical"})
     finally:
-        close_mod._steps = saved
+        close_mod.run_mod.steps = saved
     rec["author"] = {"model": "claude-sonnet-5-5", "session": "run:run-1"}
     s.eq("sec seat over a fix diff", record_mod.record_problems(rec, "critical", "H1", ["hooks/a.py", "hooks/b.py"]), [])
     r2_sec = [r for r in rec["reviewers"] if r["session"] == "d5"][0]
@@ -474,11 +474,11 @@ def case_sec_fix():
               {"step": "review", "result": {"pass": "r3", "to": "H2",
                                             "reviewers": [{"unit": "r3-recheck", "recheck": True}, {"unit": "r3-sec", "recheck": True}]}},
               {"step": "findings", "result": {"looked_at": {"r3-recheck": ["hooks/c.py"], "r3-sec": ["hooks/c.py"]}, "next": "done"}}]
-    close_mod._steps = lambda top, r: steps2
+    close_mod.run_mod.steps = lambda top, r: steps2
     try:
         rec2 = close_mod.record_of_run("/t", st2, "H2", {"severity": "critical"})
     finally:
-        close_mod._steps = saved
+        close_mod.run_mod.steps = saved
     s.eq("two-round critical close: r3-sec over fix 2 passes without copying r1-sec",
          record_mod.record_problems(rec2, "critical", "H2", ["hooks/a.py", "src/b.py", "hooks/c.py"]), [])
     r3_sec = [r for r in rec2["reviewers"] if r["session"] == "d6"][0]
@@ -522,10 +522,10 @@ def case_landed_after_ci_repair():
                 {"step": "findings", "result": {"looked_at": {"r2-recheck": ["a.py"]}, "next": "done"}}]
         return out
 
-    saved = close_mod._steps
+    saved = close_mod.run_mod.steps
     try:
         steps_ok = make_steps(check_ok=True, repair_ok=True)
-        close_mod._steps = lambda top, r: steps_ok
+        close_mod.run_mod.steps = lambda top, r: steps_ok
         rec = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
         s.eq("ci repair: blocker is rechecked at head", rec["findings"][0].get("rechecked_at"), "H1")
         s.eq("ci repair: record passes gate rules", record_mod.record_problems(rec, "medium", "H1", ["a.py"]), [])
@@ -533,19 +533,19 @@ def case_landed_after_ci_repair():
         s.eq("ci repair: integrate._kept records r1-F1 as fixed", [x["id"] for x in kept["findings"]["fixed"]], ["r1-F1"])
         # control 1: findings_check failed -> branch never merged, must not land
         steps_bad = make_steps(check_ok=False, repair_ok=True)
-        close_mod._steps = lambda top, r: steps_bad
+        close_mod.run_mod.steps = lambda top, r: steps_bad
         rec_bad = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
         s.eq("ci repair, control: findings_check=False does not land",
              (rec_bad["findings"][0].get("rechecked_at"), rec_bad["findings"][0]["why"].startswith("not fixed:")), (None, True))
         s.eq("ci repair, control: integrate._kept skips findings_check=False", int_mod._kept("/t", steps_bad, head="")["findings"]["fixed"], [])
         # control 2: repair itself failed -> never landed
         steps_fail = make_steps(check_ok=True, repair_ok=False)
-        close_mod._steps = lambda top, r: steps_fail
+        close_mod.run_mod.steps = lambda top, r: steps_fail
         rec_fail = close_mod.record_of_run("/t", st, "H1", {"severity": "medium"})
         s.eq("ci repair, control: failed repair does not land",
              (rec_fail["findings"][0].get("rechecked_at"), rec_fail["findings"][0]["why"].startswith("not fixed:")), (None, True))
     finally:
-        close_mod._steps = saved
+        close_mod.run_mod.steps = saved
 
 
 def case_text(S=s):
