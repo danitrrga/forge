@@ -39,6 +39,17 @@ from fwx import sysutil  # noqa: E402
 s = helpers.Suite()
 
 
+def held_gate():
+    """A part run ends at its gate and reviews nothing, so a run is cut during the gate. The project's one check passes the first time it runs (the base
+    checks of `wave new`); the second time (the gate) it says so (`gating`) and waits for `go-gate`. (the check, the folder of the two files)"""
+    d = helpers.mkdtemp("fwx-gate-").replace(os.sep, "/")
+    return ("if [ -f %s/seen ]; then touch %s/gating; while [ ! -f %s/go-gate ]; do sleep 0.1; done; else touch %s/seen; fi" % (d, d, d, d)), d
+
+
+def gating(d):
+    return os.path.exists(os.path.join(d, "gating"))
+
+
 def case_resume(root, S):
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
     p = subprocess.Popen(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S=str(60 * T)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -61,48 +72,48 @@ def case_resume(root, S):
     r = subprocess.run(w.argv(root, "--resume", run), cwd=w.cwd, env=w.env(), capture_output=True, text=True, timeout=120)
     m = line_of(r)
     S.ok("resume: the run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("resume: no worker the state already held is started again", units(w), ["T1", "r1"])
+    S.eq("resume: no worker the state already held is started again", units(w), ["T1"])
     S.ok("resume: every dispatch is released", all(d["released"] for d in w.dispatches().values()))
 
 
 def case_resume_order(root, S):
-    """A wave whose two tasks reported in the reverse of plan order (T2 before T1) is resumed, once cut during the review (DTC-190): the replay walks the
+    """A wave whose two tasks reported in the reverse of plan order (T2 before T1) is resumed, once cut during the gate (DTC-190): the replay walks the
     tasks in plan order, so the journal's reports are matched by their unit, not by their position.
     Seen red on the code before the fix: FAIL: resume order: the resumed run goes on to done: got '... run 01-alpha-<sha>-1 failed: the journal of run
       01-alpha-<sha>-1 has `wave report` at step 0 and the run now makes `wave report`: it cannot be resumed' ''"""
-    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], behave={"units": {"T1": "later", "T2": "later", "r1": "later"}})
+    gate, gd = held_gate()
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], recipe=[gate], behave={"units": {"T1": "later", "T2": "later"}})
     p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
     S.ok("resume order: both tasks were started", bool(wait_for(lambda: len(units(w)) == 2 or p.poll() is not None)) and p.poll() is None, "units %r" % units(w))
     helpers.write(w.dir, "go-T2", "")
     wait_for(lambda: journal_units(w) == ["T2"] or p.poll() is not None)
     helpers.write(w.dir, "go-T1", "")
-    wait_for(lambda: recorded(w, "r1") or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach r1 on Windows
-    S.eq("resume order: the first run's reports came T2 then T1, and it was cut during the review", (journal_units(w), units(w), p.poll()), (["T2", "T1"], ["T1", "T2", "r1"], None))
+    wait_for(lambda: gating(gd) or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach the gate on Windows
+    S.eq("resume order: the first run's reports came T2 then T1, and it was cut during the gate", (journal_units(w), units(w), p.poll()), (["T2", "T1"], ["T1", "T2"], None))
     kill_group(p)
     run = w.runs()[0] if w.runs() else ""
-    helpers.write(w.dir, "go-r1", "")
+    helpers.write(gd, "go-gate", "")
     r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
     m = line_of(r)
     S.ok("resume order: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("resume order: no worker the state already held is started again", units(w), ["T1", "T2", "r1"])
+    S.eq("resume order: no worker the state already held is started again", units(w), ["T1", "T2"])
     S.eq("resume order: each report is in the journal once, in the order the first run made them", journal_units(w), ["T2", "T1"])
 
 
 def case_report_kept(root, S):
     """A run's reports outlive its worktrees (DTC-190): each worker's report.json is copied into the run's folder (`runs/<R>/reports/<unit>/report.json`)
-    when the worker is released, before the cleanup removes its worktree, so a run cut during the review keeps the reviewers' evidence. Here the
-    executor settles (its report is kept as it settles) and the reviewer runs past its limit (kept as it is stopped); the run ends failed.
+    when the worker is released, before the cleanup removes its worktree, so a run cut during its work keeps the workers' evidence. A part run reviews nothing, so here the
+    executor runs past its limit (its report is kept as it is stopped); the run ends failed.
     Seen red on the code before the fix: FAIL: report kept: r1's report.json is in the run's folder, as the reviewer wrote it: got None, want {...}"""
-    finding = {"id": "f1", "severity": "blocker", "where": "src/a.py:1", "what": "kept"}
-    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "later", "findings": [finding]}}})
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
     r = w.run(root=root)
     m = line_of(r)
-    S.ok("report kept: the run ends failed, the reviewer past its limit", bool(m) and m.group(2) == "failed" and "r1 ran past its limit" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.ok("report kept: the run ends failed, the executor past its limit", bool(m) and m.group(2) == "failed" and "T1 ran past its limit" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     if not m:
         return
     run = m.group(1)
     wts = {x["unit"]: x["worktree"] for x in w.starts()}
-    S.ok("report kept: the cleanup removed the reviewer's worktree", bool(wts.get("r1")) and not os.path.exists(wts["r1"]), "worktrees %r" % wts)
+    S.ok("report kept: the executor's worktree stays (its commits are not merged), the report is kept beside it", bool(wts.get("T1")) and os.path.exists(wts["T1"]), "worktrees %r" % wts)
 
     def kept(unit):
         try:
@@ -110,12 +121,11 @@ def case_report_kept(root, S):
                 return json.load(f)
         except (OSError, ValueError):
             return None
-    got = kept("r1")
-    S.eq("report kept: r1's report.json is in the run's folder, as the reviewer wrote it", got and got.get("findings"), [finding])
-    S.eq("report kept: T1's report.json is in the run's folder", (kept("T1") or {}).get("status"), "done")
+    got = kept("T1")
+    S.eq("report kept: T1's report.json is in the run's folder, as the executor wrote it", got and got.get("status"), "done")
     S.eq("report kept: the state names where each was kept", sorted(os.path.relpath(x["report"], os.path.join(w.common, "fwx", "runs", run)).replace(os.sep, "/")
                                                                  for x in w.state(run)["workers"].values() if x.get("report")),
-         ["reports/T1/report.json", "reports/r1/report.json"])
+         ["reports/T1/report.json"])
 
 
 def case_resume_retry(root, S):
@@ -123,22 +133,23 @@ def case_resume_retry(root, S):
     the replay finds T1's report past T2's `wave fix`, and T2's `wave fix` is still replayed in its turn, not made again.
     Seen red on the code before the fix: FAIL: resume retry: the resumed run goes on to done: got '... failed: the journal of run ... has `wave report` at step 0
       and the run now makes `wave report`: it cannot be resumed'"""
-    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])],
-              behave={"units": {"T1": "later", "T2": ["failed-report", "ok"], "r1": "later"}})
+    gate, gd = held_gate()
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], recipe=[gate],
+              behave={"units": {"T1": "later", "T2": ["failed-report", "ok"]}})
     p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T))
     wait_for(lambda: journal_units(w) == ["T2", "T2"] or p.poll() is not None)
     helpers.write(w.dir, "go-T1", "")
-    wait_for(lambda: recorded(w, "r1") or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach r1 on Windows
-    S.eq("resume retry: the first run's reports came T2 (retry), T2, then T1, and it was cut during the review", (journal_units(w), units(w), p.poll()),
-         (["T2", "T2", "T1"], ["T1", "T2", "T2", "r1"], None))
+    wait_for(lambda: gating(gd) or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach the gate on Windows
+    S.eq("resume retry: the first run's reports came T2 (retry), T2, then T1, and it was cut during the gate", (journal_units(w), units(w), p.poll()),
+         (["T2", "T2", "T1"], ["T1", "T2", "T2"], None))
     kill_group(p)
     run = w.runs()[0] if w.runs() else ""
     fixes = [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"]) if run else None
-    helpers.write(w.dir, "go-r1", "")
+    helpers.write(gd, "go-gate", "")
     r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
     m = line_of(r)
     S.ok("resume retry: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("resume retry: no worker the state already held is started again", units(w), ["T1", "T2", "T2", "r1"])
+    S.eq("resume retry: no worker the state already held is started again", units(w), ["T1", "T2", "T2"])
     S.eq("resume retry: the journal's reports and its one `wave fix` are each there once", (journal_units(w), fixes,
          [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"])), (["T2", "T2", "T1"], 1, 1))
 
@@ -146,22 +157,23 @@ def case_resume_retry(root, S):
 def case_resume_retry_mirror(root, S):
     """The mirror of case_resume_retry (DTC-190, second review): the task replayed out of order is the one that retried. T2 reports first, then T1 reports a retry
     (its reply held back by the fake's `reply_delay`), its `wave fix`, its second attempt. On resume T1's report and its `wave fix` are both found past T2's report.
-    The cut waits for r1 in the run's state, not in the fake's log: cut between the two, the resume met r1's worktree already made and failed closed (case_resume_cut_start).
+    The cut waits for the gate's own marker file, so it falls where the run is held and nowhere else.
     Seen red on the code before the one rule: FAIL: resume retry mirror: the resumed run goes on to done: got '... failed: the journal of run ... has `wave report`
       at step 0 and the run now makes `wave fix`: it cannot be resumed'"""
-    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])],
-              behave={"units": {"T1": [{"mode": "failed-report", "reply_delay": 1.0 * T}, "ok"], "T2": "ok", "r1": "later"}})
+    gate, gd = held_gate()
+    w = world(cap=2, tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], recipe=[gate],
+              behave={"units": {"T1": [{"mode": "failed-report", "reply_delay": 1.0 * T}, "ok"], "T2": "ok"}})
     p = start_run(w, root, FWX_RUN_LIMIT_S=str(60 * T), FWX_RUN_IDLE_S=str(4 * T))
-    wait_for(lambda: recorded(w, "r1") or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach r1 on Windows
-    S.eq("resume retry mirror: the first run's reports came T2, T1 (retry), T1, and it was cut during the review", (journal_units(w), units(w), p.poll()),
-         (["T2", "T1", "T1"], ["T1", "T2", "T1", "r1"], None))
+    wait_for(lambda: gating(gd) or p.poll() is not None, secs=60 * T)  # a bound, not a pace: about 20 s to reach the gate on Windows
+    S.eq("resume retry mirror: the first run's reports came T2, T1 (retry), T1, and it was cut during the gate", (journal_units(w), units(w), p.poll()),
+         (["T2", "T1", "T1"], ["T1", "T2", "T1"], None))
     kill_group(p)
     run = w.runs()[0] if w.runs() else ""
-    helpers.write(w.dir, "go-r1", "")
+    helpers.write(gd, "go-gate", "")
     r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
     m = line_of(r)
     S.ok("resume retry mirror: the resumed run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("resume retry mirror: no worker the state already held is started again", units(w), ["T1", "T2", "T1", "r1"])
+    S.eq("resume retry mirror: no worker the state already held is started again", units(w), ["T1", "T2", "T1"])
     S.eq("resume retry mirror: the journal's reports and its one `wave fix` are each there once",
          (journal_units(w), [x["words"][:2] for x in w.state(run)["steps"]].count(["wave", "fix"]) if run else None), (["T2", "T1", "T1"], 1))
 
@@ -309,7 +321,7 @@ def case_lock(root, S):
         r = w.run(root=root)
         S.eq("a branch whose lock is held: the run exits 2 and starts nobody", (r.returncode, "starting or running" in r.stderr, units(w)), (2, True, []))
     r = w.run(root=root)
-    S.eq("the lock released (its holder gone): the run goes", (r.returncode, units(w)), (0, ["T1", "r1"]))
+    S.eq("the lock released (its holder gone): the run goes", (r.returncode, units(w)), (0, ["T1"]))
     S.ok("the lock file does not read as a run", [x for x in w.fwx("wave", "list").stdout.splitlines() if x.strip()] != [] and ".lock" not in w.fwx("wave", "list").stdout)
 
 
@@ -325,11 +337,11 @@ def case_release(root, S):
     S.eq("cap 1, T1 cannot be released: no other worker starts", units(w), ["T1"])
     S.ok("the run ends failed naming the worker that could not be released", bool(m) and m.group(2) == "failed" and "T1 could not be released" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     S.ok("an orca error whose message is null does not become a script error", not m or "TypeError" not in m.group(3), m.group(3) if m else r.stderr[-200:])
-    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"release_fail": ["r1"]})
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"release_fail": ["T1"]})
     r = w.run(root=root)
     m = line_of(r)
-    reviewer = next((x["worktree"] for x in w.starts() if x["unit"] == "r1"), "")
-    S.ok("the reviewer whose release failed keeps its worktree -> %s" % ("kept" if os.path.isdir(reviewer) else "removed"), bool(reviewer) and os.path.isdir(reviewer))
+    reviewer = next((x["worktree"] for x in w.starts() if x["unit"] == "T1"), "")
+    S.ok("the executor whose release failed keeps its worktree -> %s" % ("kept" if os.path.isdir(reviewer) else "removed"), bool(reviewer) and os.path.isdir(reviewer))
     S.ok("and the line says it was kept", bool(m) and "kept" in r.stdout and "1 worktree kept" in m.group(3), "got %r" % r.stdout[-300:])
     S.ok("a worker whose release failed is not named a worktree to remove: the kept reason says why", "could not be released" in r.stderr, r.stderr[-300:])
 
@@ -398,47 +410,34 @@ def case_transcript(root, S):
     r = w.run(root=root)
     m = line_of(r)
     S.ok("transcript: done despite trailing prose and multi-page transcript", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("transcript: trailing prose causes no relaunch", units(w), ["T1", "r1"])
+    S.eq("transcript: trailing prose causes no relaunch", units(w), ["T1"])
     reads = {}
     for c in w.calls():
         if c["argv"][:2] == ["orchestration", "worker-read"]:
             reads[c["dispatch"]] = reads.get(c["dispatch"], 0) + 1
     by_unit = {d["unit"]: reads.get(k, 0) for k, d in w.dispatches().items()}
-    S.eq("transcript: worker-read stops at end cursor (3 for 2-page limited=True, 1 for limited=False)", (by_unit.get("T1"), by_unit.get("r1")), (3, 1))
+    S.eq("transcript: worker-read stops at end cursor (3 for 2-page limited=True, 1 for limited=False)", (by_unit.get("T1"),), (3,))
     spec = w.starts()[0]["spec"] if w.starts() else ""
     S.ok("transcript: spec puts worker_done before ending the turn with the reply line",
          "worker_done" in spec and "first" in spec[spec.rfind("worker_done") - 80:] and "When you have returned your last line" not in spec, spec[-260:])
 
 
 def case_review_fix(root, S):
-    """A reviewer returning findings triggers `review()`'s fixer + re-merge + second pass; `--control-findings` given as a relative path
-    from a subdirectory still reaches `wave findings`.
-    Seen red before the fix:
-      FAIL: control-findings relative from subdir: done and fixed r1-C1: exit 1, units ['T1', 'r1'], out '... --control-findings ... cannot be read ...'"""
+    """A finding of the review is fixed by a fixer, merged and re-checked. A part run reviews nothing, so the review is the close's: the part runs, `wave close`
+    reviews it, fixes the finding and re-checks (the close's loop is test_close_loop.py's). The case of `--control-findings` given as a relative path from a
+    subdirectory is gone: the close passes no control file and a part run reads none (the verb `wave findings --control-findings` itself is test_wave_review.py's).
+    Seen red on the code before the fix (a part run still reviewing): FAIL: review fix: executor, r1, fix-1, r2-recheck: got ['T1'], want ['T1', 'r1', 'fix-1', 'r2-recheck']"""
     finding = {"id": "F1", "file": "src/a.py", "line": 1, "claim": "wrong value", "evidence": "seen", "severity": "high"}
     w = world(tasks=[task("T1", 1, ["src/a.py"])],
               behave={"units": {"r1": {"mode": "ok", "findings": [finding]},
                                 "fix-1": {"mode": "ok", "files": {"src/a.py": "fixed "}, "findings": ["r1-F1"]}}})
     r = w.run(root=root)
     m = line_of(r)
-    S.ok("review fix: done after fixer and second pass", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
-    S.eq("review fix: executor, r1, fix-1, r2", units(w), ["T1", "r1", "fix-1", "r2"])
-    if m:
-        S.eq("review fix: one round spent", len(w.steps(m.group(1), "fix-round")), 1)
-    S.ok("review fix: Fwx-Finding trailer merged on phase branch", "Fwx-Finding: r1-F1" in helpers.git(w.cwd, "log", "-n", "5"))
-    # relative `--control-findings` from a subdirectory of the worktree
-    w2 = world(tasks=[task("T1", 1, ["src/a.py"])],
-               behave={"units": {"fix-1": {"mode": "ok", "files": {"src/a.py": "ctrl "}, "findings": ["r1-C1"]}}})
-    helpers.write(w2.cwd, "sub/keep.txt", "k\n")
-    helpers.git(w2.cwd, "add", "-A")
-    helpers.git(w2.cwd, "commit", "-q", "-m", "add subdir")
-    ctrl_abs = helpers.write(w2.dir, "ctrl.json", json.dumps([{"id": "C1", "file": "src/a.py", "line": 1, "claim": "control", "evidence": "seen", "severity": "high"}]))
-    subdir = os.path.join(w2.cwd, "sub")
-    ctrl_rel = os.path.relpath(ctrl_abs, subdir)
-    r2 = w2.run("--control-findings", ctrl_rel, root=root, cwd=subdir)
-    m2 = line_of(r2)
-    S.ok("control-findings relative from subdir: done and fixed r1-C1", bool(m2) and m2.group(2) == "done" and units(w2) == ["T1", "r1", "fix-1", "r2"],
-         "exit %d, units %r, out %r, err %r" % (r2.returncode, units(w2), r2.stdout[-200:], r2.stderr[-200:]))
+    S.ok("review fix: the part run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("review fix: the part run starts the executor only", units(w), ["T1"])
+    c = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, env=w.env())
+    S.eq("review fix: the close starts r1, fix-1 and the re-check", units(w), ["T1", "r1", "fix-1", "r2-recheck"])
+    S.ok("review fix: Fwx-Finding trailer merged on phase branch", "Fwx-Finding: r1-F1" in helpers.git(w.cwd, "log", "-n", "8"), "close exit %d, %r" % (c.returncode, c.stdout[-300:]))
 
 
 def case_discover(root, S):
@@ -455,7 +454,7 @@ def case_discover(root, S):
     S.ok("discover: the run is done -> %s" % (r.stdout.strip().splitlines() or ["no output"])[-1][:200], bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     shows = [c["show"] for c in w.calls() if "show" in c and c["argv"][:2] == ["worktree", "show"]]
     S.ok("discover: worker-start waited for Orca to know the worktree -> %d show calls" % len(shows), len(shows) >= 3 and len(set(shows)) <= len(units(w)), "shows %r" % shows)
-    S.eq("discover: the units started", units(w), ["T1", "r1"])
+    S.eq("discover: the units started", units(w), ["T1"])
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"start_not_found": 2})
     r = w.run(root=root, **fast)
     m = line_of(r)
