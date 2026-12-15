@@ -119,14 +119,28 @@ def seats(severity, security=False):
     return out + ["security-reviewer"] * (severity == "critical" or bool(security))
 
 
-UNIT = {"reviewer": ("", "review-%s"), "council": ("-review", "review-%s-review"), "security-reviewer": ("-sec", "review-%s-sec")}
+UNIT = {"reviewer": ("", "review-%s"), "council": ("-review", "review-%s-review"), "security-reviewer": ("-sec", "review-%s-sec"), "recheck": ("-recheck", "review-%s-recheck")}
+
+
+def _critical_floor(top, cfg, frm, to):
+    """Whether the paths of `frm..to` alone reach a critical floor (a protected path included), whatever the phase's own tags are."""
+    paths = integrate._changed(top, frm, cfg, to)
+    if not paths:
+        return False
+    try:
+        catalogue, _ = tags.load(top, frm)
+        edits = trusted.trusted_edits(paths, trusted.raw_commands(cfg["project"]["checks"] or []) or None, setup=cfg["project"]["worktree_setup"] or ())
+        return tags.classify(paths, catalogue, protected=cfg["project"]["protected_paths"] or [], trusted=edits)["severity"] == "critical"
+    except tags.TagsError as e:
+        raise WaveError("the parcel of %s..%s cannot be computed: %s" % (frm[:8], to[:8], e))
 
 
 def review(cwd, part_dir, run, frm, to, security, steps):
     """(0, result): the pass's briefs. Raises WaveError for what stops it before it writes anything.
     The seats follow the parcel of the run's base..`to`, recomputed at each pass: a seat that never ran reads the whole run from its base, a seat that ran reads the
-    commits since `frm`, and a critical parcel is read whole by every seat again once a fix round has happened. A parcel that owes no seat has `reviewers: []` and
-    `next: done`."""
+    commits since `frm`. After a fix round (DTC-304) the seats that ran are replaced by one `recheck` (unit `rN-recheck`, role reviewer) over the fix diff, whose brief names
+    the fixed findings and lists the phase's files; the security reviewer is seated again, over the fix diff, only when it ran and a fixed finding is its own or the fix
+    reaches a critical floor; a seat newly owed reads the whole run. A parcel that owes no seat has `reviewers: []` and `next: done`."""
     top = require_top(cwd)
     for ref in (frm, to):
         if out(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is None:
@@ -140,7 +154,8 @@ def review(cwd, part_dir, run, frm, to, security, steps):
     prior = [r for r in steps if r.get("step") == "review"]
     base = ((prior[0].get("result") or {}).get("from") if prior else None) or frm
     ran = {s for r in prior for s in (r.get("result") or {}).get("seats") or []}
-    fixed = any(r.get("step") == "findings" and (r.get("result") or {}).get("next") == "fix" for r in steps)
+    last = _newest(steps, "findings")
+    fixed = bool(prior) and (last or {}).get("next") == "fix"
     p = parcel(top, data, cfg, base, to)
     tag = "r%d" % (1 + len(prior))
     protected = _protected(steps)
@@ -151,18 +166,32 @@ def review(cwd, part_dir, run, frm, to, security, steps):
     goal = plan.section(owner["context"], "Intent")
     prototypes = plan.section(owner["context"], "Approved UI") if any(x["ui"] for x in data["tasks"]) else None
     made, seen = [], []
-    for seat in seats(p["severity"], wants):
+    owed = seats(p["severity"], wants)
+    plan_ = []  # (seat, start, whole)
+    if fixed and owed:
+        plan_.append(("recheck", frm, False))
+    for seat in owed:
+        if not prior:
+            plan_.append((seat, frm, True))
+        elif seat not in ran:
+            plan_.append((seat, base, True))
+        elif not fixed:
+            plan_.append((seat, frm, False))
+        elif seat == "security-reviewer" and (any((last.get("seat_of") or {}).get(i) == seat for i in last.get("ids") or []) or _critical_floor(top, cfg, frm, to)):
+            plan_.append((seat, frm, False))
+    for seat, start, whole in plan_:
         suffix, name = UNIT[seat]
         kind = "security-reviewer" if seat == "security-reviewer" else "reviewer"
         unit = tag + suffix
-        moved = bool(prior) and (seat not in ran or (fixed and p["severity"] == "critical"))
-        start = base if moved else frm
-        own = integrate._changed(top, start, cfg, to)
-        only = own if own != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
+        recheck = seat == "recheck"
+        own = integrate._changed(top, base if recheck else start, cfg, to)
+        diff_files = integrate._changed(top, start, cfg, to) if recheck else own
+        only = diff_files if diff_files != sorted(integrate._diff_names(top, "%s..%s" % (start, to))) else None
         facts = brief.review_facts(kind, tag, unit, start, to, ctx, criteria=data["criteria"] if kind == "reviewer" else (), protected=protected, only=only,
-                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=(not prior) or moved, files=own, evidence=gate_line)
+                                   goal=goal if kind == "reviewer" else None, prototypes=prototypes if kind == "reviewer" else None, whole=whole, files=own, evidence=gate_line,
+                                   fixed=last.get("fix") or [] if recheck else ())
         row = {"role": kind, "unit": unit, "brief": _write(brief.review_path(ctx["folder"], name % tag), facts, brief.render_review(facts))}
-        made.append(dict(row, seat=seat) if seat == "council" else row)
+        made.append(dict(row, seat=seat) if seat == "council" else dict(row, recheck=True) if recheck else row)
         seen.append(seat)
     common = {"pass": tag, "from": frm, "to": to, "reviewers": made, "seats": seen, "security": " and ".join(why) or "not asked for", "protected": protected, "parcel": p}
     if not made:
@@ -255,10 +284,10 @@ def _as_finding(ident, o):
 
 
 def _items(tag, units, reports, control):
-    """(items, outside_of, criteria): the findings of the pass in order, ids prefixed by it (`r1-F1`: a reviewer numbers from F1 every time, and
+    """(items, outside_of, criteria, seat_of): the findings of the pass in order, ids prefixed by it (`r1-F1`: a reviewer numbers from F1 every time, and
     `wave merge --findings` and `wave revert` find a commit by its id); an `outside` item of a reviewer is one too, numbered `O<k>` (`SO<k>` for the
-    security reviewer's)."""
-    items, outside_of, seen, criteria = [], {}, set(), {}
+    security reviewer's). `seat_of` is the seat each id came from (a control finding has none)."""
+    items, outside_of, seen, criteria, seat_of, who = [], {}, set(), {}, {}, [None]
 
     def take(f, o=None):
         ident = "%s-%s" % (tag, re.sub(r"[^A-Za-z0-9._-]", "_", str(f["id"])))
@@ -266,21 +295,25 @@ def _items(tag, units, reports, control):
             ident += ".x"
         seen.add(ident)
         items.append(dict({k: f[k] for k in brief.FINDING_KEYS}, id=ident))
+        if who[0]:
+            seat_of[ident] = who[0]
         if o is not None:
             outside_of[ident] = o
 
     for role, unit in units:
         rep = reports[unit]
+        who[0] = role
         for f in rep["findings"]:
             take(f)
         for k, o in enumerate(rep["outside"], 1):
             take(_as_finding("%s%d" % (OUTSIDE.get(role, "SO"), k), o), o)
         for c in rep["criteria"]:
             criteria[c["id"]] = {"id": c["id"], "met": c["met"], "evidence": c["evidence"]}
+    who[0] = None
     if tag == "r1" and control:
         for f in control:
             take(f)
-    return items, outside_of, list(criteria.values())
+    return items, outside_of, list(criteria.values()), seat_of
 
 
 def _large(outside_of, ident):
@@ -440,19 +473,20 @@ def findings(cwd, part_dir, run, lines, verdicts, control, steps):
             reports[x["unit"]] = rep
     if misses:
         return 0, _missed(steps, tag, misses)
-    items, outside_of, criteria = _items(tag, units, reports, _controls(control) if control else [])
-    looked = {u: list(r["looked_at"]) for u, r in reports.items()}  # what each seat read: the closing record says it (`wave close` reads it back from the run's files)
+    items, outside_of, criteria, seat_of = _items(tag, units, reports, _controls(control) if control else [])
+    looked = {u: list(r["looked_at"]) for u, r in reports.items()}  # and seat_of, which a later pass reads to seat the lens whose finding was fixed
+    seat_of = dict(seat_of)  # what each seat read: the closing record says it (`wave close` reads it back from the run's files)
     if not items:
-        return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, _route(top, [], {}, None)[0], {}, looked_at=looked)
+        return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, _route(top, [], {}, None)[0], {}, looked_at=looked, seat_of=seat_of)
     council = tags.rank((passed.get("parcel") or {}).get("severity") or "low") >= tags.rank("high")  # a high or critical parcel: every finding has a verdict, whatever the count
     if council or sum(not _uncommittable(top, i, outside_of) for i in items) > THRESHOLD:  # what `_route` lists for the owner anyway is no reason to run a verifier
         unit, ctx = tag + "-verifier", _context(top, part_dir, run)[2]
         facts = brief.review_facts("review-verifier", tag, unit, passed["from"], passed["to"], ctx, items=items, owes_record=_owes((passed.get("parcel") or {}).get("severity")))
         path = _write(brief.review_path(ctx["folder"], "verify-%s" % tag), facts, brief.render_review(facts))
         return 0, _result("verify", tag, why="more than %d items: launch the verifier with its brief, then `fwx wave findings --run %s --verdicts \"<last line of its reply>\"`"
-                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items), looked_at=looked, parcel=passed.get("parcel"))
+                          % (THRESHOLD, run), unit=unit, brief=path, items=items, outside_of=outside_of, criteria=criteria, reported=len(items), looked_at=looked, seat_of=seat_of, parcel=passed.get("parcel"))
     groups, routes, severities = _route(top, items, outside_of, None)
-    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, looked_at=looked)
+    return 0, _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, looked_at=looked, seat_of=seat_of)
 
 
 def _owes(severity):
@@ -503,4 +537,4 @@ def _judge(top, part_dir, run, line, steps):
         miss = {"role": "review-verifier", "unit": unit, "brief": waiting["brief"], "rejected": None, "note": "\nYour last report was rejected, so write it again: %s." % note if note else ""}
         return _missed(steps, tag, [miss], unit=unit, brief=waiting["brief"], items=items, outside_of=outside_of, criteria=criteria, reported=len(items))
     groups, routes, severities = _route(top, items, outside_of, by)
-    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, unit=unit, looked_at=waiting.get("looked_at"))
+    return _conclude(top, part_dir, run, tag, steps, items, outside_of, criteria, groups, routes, severities, unit=unit, looked_at=waiting.get("looked_at"), seat_of=waiting.get("seat_of"))

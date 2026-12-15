@@ -298,7 +298,7 @@ def case_threshold(R, S):
     W.review(R)
     W.find(R, W.reply("r1", [finding("F1")]))
     W.review(R)
-    r, v = W.find(R, W.reply("r2", [finding("F1")], run=RUN))
+    r, v = W.find(R, W.reply("r2-recheck", [finding("F1")], run=RUN))
     S.eq("the ids of the second pass are r2-F1", v.get("ids"), ["r2-F1"])
 
 
