@@ -8,8 +8,8 @@ merge-base to HEAD, with the tasks' tags and `ui` of the phase plan and its subp
     the run's own files (the seats' last workers, what each read, the findings with their verdicts) and checked as the gate checks it;
   - a closing review of this phase that already ended `done` at the head (finished by `fwx wave run --resume`, or a close whose post failed): reused the same way;
   - else a closing review: a run of its own (`args.from == "close"`, run.py `close_review`) starts FRESH workers through orca.start for the seats over
-    base..HEAD (run.py released each part's reviewers as they settled and finish() removed their worktrees, so none is reused). It writes nothing: a finding
-    to fix ends it needs-owner.
+    base..HEAD, then fixes any findings, runs the gate and re-checks over the fix diff (bounded by the close run's own rounds; rounds exhausted or a
+    trusted edit ends it needs-owner).
 The record is written to `<phase>/research/close-record.json`, checked by core.record, and posted with `fwx tags record --post --pr N`, the PR and the Linear issue
 labelled by `fwx tags label` (a severity is only raised). With no GitHub origin, or no --pr, the post and the labels are SKIP lines and the record stays in
 the phase folder. Prints `Parcel: <severity> [<tags>]: <why>` first: the line that goes to the top of the PR body.
@@ -121,12 +121,12 @@ def _suffix(unit):
 
 
 def record_of_run(top, st, head, parcel):
-    """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-review` (`rN-council` in an earlier phase's run) and `rN-sec`:
-    each seat's LAST worker is the reviewer (its dispatch is the session) and the model is the one that worker was STARTED with (the run's record of the start, so a
-    relaunched or fallen-back seat is named as it ran; an older run without it, the configuration's), `looked_at` is everything the seat reported reading over
-    the run, and the findings are the rows of every pass (the last row of an id wins). A finding routed `fix` is `fixed:` only when its fix landed and a later pass
-    concluded (a fixed blocker is then re-checked at the head); otherwise it is `not fixed:` and a blocker stays open. When the council runs on Claude, by the
-    run's fallback or by configuration, `fallback` says so (core.record: Opus and Sonnet then stand for the two families)."""
+    """The review record the run `st` (its state.json) supports at `head`, or None when it holds no review. The seats are the units `rN`, `rN-review` (`rN-council` in an earlier phase's run),
+    `rN-sec` and `rN-recheck`: each unit's LAST worker is the entry (its dispatch is the session) and the model is the one that worker was STARTED with (the run's record of the start, so a
+    relaunched or fallen-back seat is named as it ran; an older run without it, the configuration's); `looked_at` is strictly what that worker reported reading, `read_at` is the pass's `to`
+    commit, and fix-diff passes (`rN-recheck`, re-seated `rN-sec`) carry `recheck: true`. Findings are the rows of every pass (the last row of an id wins); a finding routed `fix` is `fixed:`
+    only when its fix landed and a later pass concluded (a fixed blocker is then re-checked at the head); otherwise it is `not fixed:` and a blocker stays open. When the council runs on Claude,
+    by the run's fallback or by configuration, `fallback` says so (core.record: Opus and Sonnet then stand for the two families)."""
     steps = _steps(top, st["run"])
     reviews = [r for r in steps if r.get("step") == "review"]
     if not reviews:
