@@ -1002,6 +1002,11 @@ def case_recheck(R, S):
     S.ok("recheck, the recheck beside it reads the fix diff", "%s..%s, the commits of a fix only" % (mid, W.to) in brief_of(v, "r2-recheck"), brief_of(v, "r2-recheck")[:300])
 
 
+def close_run(w):
+    """A part run reviews nothing: the seats run in the close run. (the close's process)"""
+    return helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, env=w.env())
+
+
 def case_run_seats(R, S):
     """`fwx wave run` follows the parcel (run.py's review loop): no reviewer worker for a low part, the council and the security lens for a
     critical one. Seen red on the code before it:
@@ -1015,7 +1020,9 @@ def case_run_seats(R, S):
             r = w.run(root=ROOT)
             m = wr.line_of(r)
             S.ok("run, %s: done" % label, bool(m) and m.group(2) == "done", "exit %d, out %r, err %r" % (r.returncode, r.stdout[-200:], r.stderr[-300:]))
-            S.eq("run, %s: the workers started" % label if want == ["T1"] else "run, %s: the three seats" % label, wr.units(w), want)
+            S.eq("run, %s: the part run starts no reviewer (it ends at its gate)" % label, wr.units(w), ["T1"])
+            r = close_run(w)
+            S.eq("run, %s: the workers started after the close" % label if want == ["T1"] else "run, %s: the three seats, at the close" % label, wr.units(w), want)
         finally:
             wr._cleanup_world(w)
 
@@ -1071,16 +1078,19 @@ def case_verifier_low(R, S):
 
 def case_owner_record(R, S):
     """A part that ends done with a high finding that is blocker plus consider says at the end of the part that its record cannot pass without the owner
-    (council fix O7). Seen red on 53df866: FAIL: the run's line says the record cannot pass -> got 'run ... done: the gate and the review passed on ...'"""
+    (council fix O7), now in the line of the closing run, since a part run reviews nothing. Seen red on 53df866: FAIL: the run's line says the record cannot pass -> got 'run ... done: the gate and the review passed on ...'"""
     import wave_run_world as wr
     f = finding("F1", file=".fwx/x.txt", severity="high", line=1)
     w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])], behave={"units": {"r1": {"mode": "ok", "findings": [f]}}})
     try:
-        r = w.run(root=ROOT)
-        m = wr.line_of(r)
-        S.ok("owner record: the run is done", bool(m) and m.group(2) == "done", "exit %d, %r" % (r.returncode, r.stdout[-300:]))
-        S.ok("the run's line says the record cannot pass without the owner, naming the finding",
-             bool(m) and "record cannot pass without the owner" in m.group(3) and "r1-F1" in m.group(3), m.group(3) if m else r.stdout[-300:])
+        wr.line_of(w.run(root=ROOT))
+        r = close_run(w)
+        ids = [x for x in w.runs() if (w.state(x).get("args") or {}).get("from") == "close"]
+        res = (w.state(ids[-1]).get("result") or {}) if ids else {}
+        why = res.get("why") or ""
+        S.ok("owner record: the closing run is done", res.get("status") == "done", "exit %d, %r" % (r.returncode, r.stdout[-300:]))
+        S.ok("the closing run's line says the record cannot pass without the owner, naming the finding",
+             "record cannot pass without the owner" in why and "r1-F1" in why, why or r.stdout[-300:])
     finally:
         wr._cleanup_world(w)
     w = wr.world(tasks=[wp.task("T1", 1, ["src/a.py"])])
