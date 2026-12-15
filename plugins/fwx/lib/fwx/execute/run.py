@@ -208,6 +208,22 @@ def all_states(top):
     return found
 
 
+def steps(top, run):
+    """The calls the run's own files record, oldest first: [{step, exit, args, result}]; a file that cannot be read is left out."""
+    folder = os.path.join(runs_folder(top), run)
+    names = sorted((f for f in os.listdir(folder) if re.match(r"\d+-", f)), key=lambda f: int(f.split("-")[0])) if os.path.isdir(folder) else []
+    found = []
+    for name in names:
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            found.append(rec)
+    return found
+
+
 def holder(top, branch):
     """The state of a live run on `branch`, or None: one active run per branch."""
     for st in all_states(top):

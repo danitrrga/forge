@@ -70,21 +70,6 @@ def _files(top, base, head):
         raise WaveError(str(e))
 
 
-def _steps(top, run):
-    folder = os.path.join(config.fwx_dir(top), "runs", run)
-    names = sorted((f for f in os.listdir(folder) if re.match(r"\d+-", f)), key=lambda f: int(f.split("-")[0])) if os.path.isdir(folder) else []
-    found = []
-    for name in names:
-        try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                rec = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict):
-            found.append(rec)
-    return found
-
-
 def _concluded(steps, i):
     """Whether a `findings` step after index `i` reached an end (`done` or `fix`): a pass that was asked for and never concluded is no re-check."""
     return any(r.get("step") == "findings" and (r.get("result") or {}).get("next") in ("done", "fix") for r in steps[i + 1:])
@@ -127,7 +112,7 @@ def record_of_run(top, st, head, parcel):
     commit, and fix-diff passes (`rN-recheck`, re-seated `rN-sec`) carry `recheck: true`. Findings are the rows of every pass (the last row of an id wins); a finding routed `fix` is `fixed:`
     only when its fix landed and a later pass concluded (a fixed blocker is then re-checked at the head); otherwise it is `not fixed:` and a blocker stays open. When the council runs on Claude,
     by the run's fallback or by configuration, `fallback` says so (core.record: Opus and Sonnet then stand for the two families)."""
-    steps = _steps(top, st["run"])
+    steps = run_mod.steps(top, st["run"])
     reviews = [r for r in steps if r.get("step") == "review"]
     if not reviews:
         return None
@@ -184,15 +169,15 @@ def record_of_run(top, st, head, parcel):
     return rec
 
 
-def _reuse(top, part, base, head, parcel, files, closing=False):
-    """A record from a run of `part` that ended `done`, whose first review began at `base`, whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's
-    rules: (record, run id), else None. A run that failed or stopped is never reused: its findings were not all fixed. `closing`: only a closing review of the
-    phase `part` (`args.from == "close"`, say one finished by `fwx wave run --resume`); else only a run of the part itself."""
+def _reuse(top, phase, base, head, parcel, files):
+    """A record from a closing review of `phase` (`args.from == "close"`, say one finished by `fwx wave run --resume`) that ended `done`, whose first review began at `base`,
+    whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's rules: (record, run id), else None. A run that failed or
+    stopped is never reused: its findings were not all fixed. A part's own run reviews nothing (it ends at its gate), so it has no review to reuse."""
     for st in reversed(run_mod.all_states(top)):
         args = st.get("args") or {}
-        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(part) or (args.get("from") == "close") != closing or st.get("state") != "done":
+        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(phase) or args.get("from") != "close" or st.get("state") != "done":
             continue
-        steps = _steps(top, st["run"])
+        steps = run_mod.steps(top, st["run"])
         reviews = [r for r in steps if r.get("step") == "review"]
         done = [r for r in steps if r.get("step") == "findings"]
         if not reviews or reviews[0].get("result", {}).get("from") != base or reviews[-1].get("result", {}).get("to") != head or not done or (done[-1].get("result") or {}).get("next") != "done":
@@ -252,7 +237,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         raise WaveError(str(e))
     head = out(top, "rev-parse", "HEAD")
     base = _merge_base(top, cfg, head)
-    data, tasks, parts, criteria = _tasks(phase)
+    data, tasks, _, criteria = _tasks(phase)
     parcel = review.parcel(top, {"tasks": tasks}, cfg, base, head)
     emit("Parcel: " + tags.line(parcel))
     files = _files(top, base, head)
@@ -260,11 +245,8 @@ def close(cwd, phase_dir, pr, issue, say, emit):
     if parcel["severity"] == "low":
         emit("record: not owed (a low parcel needs no review)")
     else:
-        got = _reuse(top, parts[0], base, head, parcel, files) if len(parts) == 1 else None
-        shut = None if got else _reuse(top, phase, base, head, parcel, files, closing=True)
-        if got:
-            rec, how = got[0], "reused the review of run %s (it covered %s with no second pass)" % (got[1], head[:8])
-        elif shut:
+        shut = _reuse(top, phase, base, head, parcel, files)
+        if shut:
             rec, how = shut[0], "reused the closing review of run %s (it covered %s)" % (shut[1], head[:8])
         else:
             status, line, st = _fresh(top, cfg, phase, data, tasks, criteria, base, head, say)

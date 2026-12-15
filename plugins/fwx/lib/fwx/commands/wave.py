@@ -410,25 +410,9 @@ def _record(top, run, step, args, result, code):
     return path
 
 
-def _steps(top, run):
-    """The calls the run's own files record, oldest first: [{step, exit, args, result}]; a file that cannot be read is left out."""
-    folder = os.path.join(config.fwx_dir(top), "runs", run)
-    names = sorted((f for f in os.listdir(folder) if re.match(r"\d+-", f)), key=lambda f: int(f.split("-")[0])) if os.path.isdir(folder) else []
-    found = []
-    for name in names:
-        try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                rec = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict):
-            found.append(rec)
-    return found
-
-
 def _part_of(top, run):
     """The part folder the run's own files name (the newest call that had one), or None."""
-    for rec in reversed(_steps(top, run)):
+    for rec in reversed(run_mod.steps(top, run)):
         if rec.get("args", {}).get("part_dir"):
             return rec["args"]["part_dir"]
     return None
@@ -442,7 +426,7 @@ def do_facts(argv):
         return 2
     try:
         top = base.require_top(os.getcwd())
-        code, text = facts.build(top, parsed[0]["--part-dir"], run_mod.all_states(top), lambda run: _steps(top, run))
+        code, text = facts.build(top, parsed[0]["--part-dir"], run_mod.all_states(top), lambda run: run_mod.steps(top, run))
     except (base.WaveError, config.ConfigError, state.StateError) as e:
         sys.stderr.write("fwx wave --facts: %s\n" % e)
         return 2
@@ -490,23 +474,23 @@ def do_step(step, argv):
         elif step == "fix-round":
             args = {"part_dir": part, "why": got["--why"], "mechanical": "--mechanical" in got}
             closing = ((run_mod.load_state(top, run) or {}).get("args") or {}).get("from") == "close" if run else False  # a closing run counts its own rounds
-            code, result = integrate.fix_round(".", part, got["--why"], _steps(top, run) if closing or "--mechanical" in got else None, "--mechanical" in got)
+            code, result = integrate.fix_round(".", part, got["--why"], run_mod.steps(top, run) if closing or "--mechanical" in got else None, "--mechanical" in got)
             sys.stderr.write("rounds %s\n" % result["rounds"])
         elif step == "revert":
             args = {"part_dir": part, "run": run, "findings": findings}
             code, result = integrate.revert(".", part, findings, say)
         elif step == "report":
             args = {"part_dir": part, "run": run, "unit": got["--unit"], "line": got["--line"], "plane": got["--plane"]}
-            code, result = report.judge(".", part, run, got["--unit"], got["--line"], got["--plane"], _steps(top, run))
+            code, result = report.judge(".", part, run, got["--unit"], got["--line"], got["--plane"], run_mod.steps(top, run))
         elif step == "review":
             args = {"part_dir": part, "run": run, "from": got["--from"], "to": got["--to"], "security": "--security" in got}
-            code, result = review.review(".", part, run, got["--from"], got["--to"], "--security" in got, _steps(top, run))
+            code, result = review.review(".", part, run, got["--from"], got["--to"], "--security" in got, run_mod.steps(top, run))
         elif step == "findings":
             part = _part_of(top, run)
             if part is None:
                 raise base.WaveError("no call of run %s names a part: `fwx wave review` comes first" % run)
             args = {"part_dir": part, "run": run, "report": got.get("--report"), "verdicts": got.get("--verdicts"), "control_findings": got.get("--control-findings")}
-            code, result = review.findings(".", part, run, got.get("--report"), got.get("--verdicts"), got.get("--control-findings"), _steps(top, run))
+            code, result = review.findings(".", part, run, got.get("--report"), got.get("--verdicts"), got.get("--control-findings"), run_mod.steps(top, run))
         elif step == "cleanup":
             args = {"run": run}
             where = ((run_mod.load_state(top, run) or {}).get("args") or {}).get("checkout")  # the run's own checkout: its repo may not be this one's
@@ -518,7 +502,7 @@ def do_step(step, argv):
         else:
             part = part or _part_of(top, run)
             args = {"run": run, "part_dir": part}
-            code, result = integrate.run_summary(part, run, _steps(top, run), run_mod.load_state(top, run))
+            code, result = integrate.run_summary(part, run, run_mod.steps(top, run), run_mod.load_state(top, run))
             if part is None:
                 say("no --part-dir and no call of run %s names one: gate none" % run)
         if run:
