@@ -73,14 +73,22 @@ def _evidence(steps, head):
 
 
 def _context(top, part_dir, run):
-    """(plan data, ctx) of the part, as the briefs of `wave merge` take them."""
+    """(plan data, owner paths, ctx) of the part, as the briefs of `wave merge` take them. A phase folder with subphases (the close of a phase) holds, beside its
+    own, every subpart's criteria, namespaced `<part>/C<n>` (`18.2/C1`) and every subpart's tasks, and ctx names each subpart's plan."""
     part = integrate._resolve_part(part_dir)
     try:
         data = plan.load_plan(state.phase_paths(part)["plan"])
+        subs = {os.path.basename(str(s)): plan.load_plan(state.phase_paths(s)["plan"]) for s in state.subphases(part)}
     except (plan.PlanError, OSError) as e:
         raise WaveError("the plan of the part cannot be read: %s" % e)
+    data = dict(data, criteria=list(data["criteria"]), tasks=list(data["tasks"]))
+    for name, sub in subs.items():
+        data["criteria"] += [dict(c, id="%s/%s" % (name.split("-")[0], c["id"])) for c in sub["criteria"]]
+        data["tasks"] += sub["tasks"]
     owner = state.phase_paths(integrate._owner_dir(part))
     paths = {"context": str(owner["context"]), "plan": str(state.phase_paths(part)["plan"])}
+    if subs:
+        paths["subplans"] = {name: str(state.phase_paths(os.path.join(part, name))["plan"]) for name in subs}
     return data, owner, {"run": run, "part": os.path.basename(part), "folder": brief.folder_of(config.fwx_dir(top), run), "paths": paths}
 
 
@@ -395,7 +403,7 @@ def _fixer(top, part_dir, run, fix):
         f.write("\n")
     try:
         quick = evidence.project_commands(cfg["project"]["checks_quick"])
-        facts = brief.fix_facts(fix, source, data["tasks"], quick, data["size"]["tag"], ctx, unit)
+        facts = brief.fix_facts(fix, source, data["tasks"], quick, data["size"]["tag"], ctx, unit, subparts=list(ctx["paths"].get("subplans") or ()))
         problems = brief.missing(facts)
         if problems:
             raise WaveError("; ".join(problems))

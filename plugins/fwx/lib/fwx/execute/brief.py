@@ -39,7 +39,12 @@ FINDING_KEYS = ("id", "file", "line", "claim", "evidence", "severity")
 
 def shared_context(paths):
     """The lines of CONTEXT every agent of the phase gets: the files it reads, by path."""
-    return ["- %s: %s" % (name, paths[key]) for name, key in (("context.md", "context"), ("plan.md", "plan"))]
+    return (["- %s: %s" % (name, paths[key]) for name, key in (("context.md", "context"), ("plan.md", "plan"))]
+            + ["- plan.md of %s: %s" % (name, path) for name, path in (paths.get("subplans") or {}).items()])
+
+
+def _context_files(paths):
+    return [paths[k] for k in ("context", "plan")] + list((paths.get("subplans") or {}).values())
 
 
 def folder_of(fwx_folder, run):
@@ -48,7 +53,7 @@ def folder_of(fwx_folder, run):
 
 def _context(paths, previous):
     return {"context": shared_context(paths) + (["- The report of the previous attempt, read it before anything else: %s" % previous] if previous else []),
-            "context_files": [paths[k] for k in ("context", "plan")] + ([previous] if previous else []),
+            "context_files": _context_files(paths) + ([previous] if previous else []),
             "previous": previous}
 
 
@@ -70,20 +75,23 @@ def task_facts(task, wave_tasks, ctx):
     return facts
 
 
-def fix_facts(findings, source, tasks, checks, size, ctx, unit=None):
+def fix_facts(findings, source, tasks, checks, size, ctx, unit=None, subparts=()):
     """The facts of the fixer's task: every finding, in one brief. Its files are the findings' and the plan's; its tests are the quick `checks` and the tests of
     the tasks whose files hold a finding (every task's when a finding lies in none, or when that leaves no test). `unit` (`fix-2`, from
-    `next_unit`) is the fixer of a review pass, whose brief is `_fix-2.md` beside the others; with none it is `prepare --fix`'s, `_fix.md`."""
+    `next_unit`) is the fixer of a review pass, whose brief is `_fix-2.md` beside the others; with none it is `prepare --fix`'s, `_fix.md`.
+    `subparts` are the names of the subphases of a phase fixed as a whole (its `tasks` are then every subpart's): the fixer is told to update callers across them."""
     files = sorted({plan._norm(f["file"]) for f in findings if isinstance(f.get("file"), str)})
+    if subparts:  # a phase fixed as a whole: callers may lie in any subpart, so every task's files are in scope and every task's tests run
+        files = sorted(set(files) | {plan._norm(g) for t in tasks for g in t["files"]})
     facts = _common("fix" if unit is None else "fixer " + unit, FIX if unit is None else "_" + unit, ctx["part"], ctx, size, files + [TESTS_OF_FINDINGS])
     named = [[t for t in tasks if any(plan._overlap(f, plan._norm(g)) for g in t["files"])] for f in files]
     mine = [t for t in tasks if any(t in n for n in named)]
-    if named and all(named) and (checks or any(t["tests"] for t in mine)):  # a narrowing to no test at all leaves VERIFY empty
+    if not subparts and named and all(named) and (checks or any(t["tests"] for t in mine)):  # a narrowing to no test at all leaves VERIFY empty
         tasks = mine
     runs = []
     for t in tasks:
         runs += [x["run"] for x in t["tests"] if x["run"] not in runs]
-    facts.update({"kind": "fix", "type": "bug", "wave": None, "ui": False, "others": [], "findings": findings, "source": source,
+    facts.update({"kind": "fix", "subparts": list(subparts), "type": "bug", "wave": None, "ui": False, "others": [], "findings": findings, "source": source,
                   "tests": [{"run": c, "measures": None, "red": None} for c in list(checks) + [r for r in runs if r not in checks]],
                   "trailers": ["Fwx-Finding: <id>, the id of the one finding that commit fixes", "Fwx-Run: %s" % ctx["run"]]})
     facts["context"] += ["- The findings file: %s" % source] + [
@@ -168,8 +176,12 @@ def missing(facts):
 
 def _goal(facts):
     if facts["kind"] == "fix":
-        return ("Fix the %d finding(s) listed in CONTEXT, one commit per finding. The part is %s; the plan is %s."
+        goal = ("Fix the %d finding(s) listed in CONTEXT, one commit per finding. The part is %s; the plan is %s."
                 % (len(facts["findings"]), facts["part"], facts["plan"]))
+        if facts.get("subparts"):
+            goal += (" The phase holds the subparts %s, whose plans CONTEXT lists: a fix that changes a signature or behaviour updates its callers "
+                     "across the phase, in every subpart, not only in the file of the finding." % ", ".join(facts["subparts"]))
+        return goal
     return ("Do task %s (%s, %s, wave %d) of part %s. The files and the tests below are its definition; the plan that holds it is %s."
             % (facts["id"], facts["type"], facts["size"], facts["wave"], facts["part"], facts["plan"]))
 
@@ -344,7 +356,7 @@ def review_facts(kind, tag, unit, frm, to, ctx, criteria=(), protected=(), items
         raise ValueError("no review brief of kind %r" % kind)
     paths = ctx["paths"]
     return {"kind": kind, "tag": tag, "unit": unit, "run": ctx["run"], "part": ctx["part"], "from": frm, "to": to, "whole": tag == "r1" if whole is None else whole, "owes_record": owes_record, "only": None if only is None else list(only), "files": list(files), "evidence": evidence, "fixed": [dict(f) for f in fixed],
-            "context": shared_context(paths), "context_files": [paths[k] for k in ("context", "plan")],
+            "context": shared_context(paths), "context_files": _context_files(paths),
             "criteria": [dict(c) for c in criteria], "protected": list(protected), "items": [dict(i) for i in items], "goal": goal,
             "prototypes": prototypes, "phase_dir": os.path.dirname(paths["context"])}
 

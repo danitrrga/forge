@@ -1167,7 +1167,7 @@ def case_close_brief(R, S):
     for n, slug in (("18.1", "one"), ("18.2", "two")):
         sub = wp.task("T1", 1, ["src/%s.py" % slug])
         sub["tests"] = [{"run": "python3 sub-%s.py" % n, "measures": "m", "red": "r"}]
-        crit = [{"id": "C1", "text": "part %s works" % n, "measure": "measure of %s" % n}]
+        crit = [{"id": "C1", "text": "part %s works" % n, "measure": "measure of %s" % n}, {"id": "C2", "text": "part %s is tested" % n, "measure": "m"}]
         helpers.write(os.path.join(W.S.phase, "%s-%s" % (n, slug)), "plan.md", wp.front(
             {"size": {"tag": "normal", "parts": 1, "agents": 2}, "criteria": crit, "tasks": [sub], "not_built": [], "later": []}))
     r, v = W.review(R)
@@ -1175,7 +1175,7 @@ def case_close_brief(R, S):
     text = read(v["reviewers"][0]["brief"]) if v.get("reviewers") else ""
     for want in ("C1: it works", "18.1/C1: part 18.1 works", "18.2/C1: part 18.2 works", "measure of 18.2"):
         S.ok("close brief criteria: %r in brief" % want, want in text, text[-900:])
-    asked = [c["id"] for c in criteria()] + ["18.1/C1", "18.2/C1"]
+    asked = [c["id"] for c in criteria()] + ["18.1/C1", "18.1/C2", "18.2/C1", "18.2/C2"]
     some = [{"id": i, "met": "yes", "evidence": "ran"} for i in asked]
     r, v = W.find(R, W.reply("r1", crit=some[:2]))
     S.ok("close brief: a report with no result for a subpart's criterion is refused", "18.1/C1" in json.dumps(v), json.dumps(v)[:300])
