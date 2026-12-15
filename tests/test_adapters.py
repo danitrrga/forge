@@ -41,15 +41,27 @@ def check(label, ok, detail=""):
         failures.append("%s -- %s" % (label, str(detail)[-1500:]))
 
 
+_ENGINE_BASE = None
+
+
+def _engine_base():
+    global _ENGINE_BASE
+    if _ENGINE_BASE is None or not os.path.isdir(_ENGINE_BASE):
+        base = sandbox.mkdtemp("adapters-base-")
+        sandbox.copy_checkout(base, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
+        sandbox.seed(base)
+        _ENGINE_BASE = base
+    return _ENGINE_BASE
+
+
 def world(top, adapter_text, edit=None):
     """A toy world at `top`: this checkout's engine with `adapter_text` as forge/adapters/toy.py (none when None), the fixture
     config with toy on, the fixture projects under it, a toy HOME. `edit(engine)`, when given, changes the config before the
     world is committed (tests/test_adapter_claude.py). Returns (engine, env, project paths)."""
     engine, home, projects, tmp = (os.path.join(top, n) for n in ("forge", "home", "projects", "tmp"))
-    sandbox.copy_checkout(engine, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
+    shutil.copytree(_engine_base(), engine)
     for d in (home, projects, tmp):
         os.makedirs(d)
-    sandbox.seed(engine)
     if adapter_text is not None:
         os.makedirs(os.path.join(engine, "forge", "adapters"), exist_ok=True)  # absent before the registry: the file then changes nothing
         with open(os.path.join(engine, "forge", "adapters", "toy.py"), "w", encoding="utf-8") as fh:

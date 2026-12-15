@@ -297,14 +297,24 @@ def write(root, rel, text, mode=None):
     return p
 
 
+_TOY_CACHE = {}
+
+
 def toy_repo(files=None):
     """A new repo on master with one commit holding `files` ({path: text}, default one README)."""
+    items = tuple((files or {"README": "toy\n"}).items())
+    tmpl = _TOY_CACHE.get(items)
+    if tmpl is None or not os.path.isdir(tmpl):
+        tmpl = mkdtemp("fwx-toy-base-")
+        git(tmpl, "init", "-q", "-b", "master")
+        for rel, text in items:
+            write(tmpl, rel, text)
+        git(tmpl, "add", "-A")
+        git(tmpl, "commit", "-q", "-m", "toy")
+        if len(_TOY_CACHE) < 16:
+            _TOY_CACHE[items] = tmpl
     repo = mkdtemp("fwx-toy-")
-    git(repo, "init", "-q", "-b", "master")
-    for rel, text in (files or {"README": "toy\n"}).items():
-        write(repo, rel, text)
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "toy")
+    shutil.copytree(tmpl, repo, dirs_exist_ok=True)
     return repo
 
 
@@ -393,3 +403,61 @@ class Suite:
         print("%d checks" % self.checks)
         cleanup(bool(self.fails))
         sys.exit(1 if self.fails else 0)
+
+
+def inproc_runner(root=ROOT):
+    """In-process equivalent of `runner(root)` for tests against `ROOT`: switches cwd and env cleanly,
+    calls bin/fwx's own main(argv) (with text_streams neutralised and config._warned reset), and returns
+    subprocess.CompletedProcess. With `replace_env=True`, `env` is used verbatim instead of merging into clean_env()."""
+    import contextlib
+    import importlib.machinery
+    import importlib.util
+    import io
+    lib_dir = os.path.join(root, "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    spec = importlib.util.spec_from_loader(
+        "_fwx_bin_inproc",
+        importlib.machinery.SourceFileLoader("_fwx_bin_inproc", os.path.join(root, "bin", "fwx")),
+    )
+    fwx_bin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fwx_bin)
+    fwx_bin.text_streams = lambda: None
+
+    def run(cwd, *args, env=None, input=None, replace_env=False):
+        argv = list(args)
+        old_cwd = os.getcwd()
+        old_env = os.environ.copy()
+        old_stdin = sys.stdin
+        new_env = dict(env) if (replace_env and env is not None) else clean_env(**(env or {}))
+        so, se = io.StringIO(), io.StringIO()
+        rc = 0
+        try:
+            os.chdir(cwd)
+            os.environ.clear()
+            os.environ.update(new_env)
+            if input is not None:
+                sys.stdin = io.StringIO(input)
+            cfg = sys.modules.get("fwx.config")
+            if cfg is not None:
+                cfg._warned = False
+            with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+                try:
+                    rc = fwx_bin.main(argv) or 0
+                except SystemExit as e:
+                    if e.code is None:
+                        rc = 0
+                    elif isinstance(e.code, int):
+                        rc = e.code
+                    else:
+                        sys.stderr.write(str(e.code) + "\n")
+                        rc = 1
+        finally:
+            sys.stdin = old_stdin
+            os.chdir(old_cwd)
+            os.environ.clear()
+            os.environ.update(old_env)
+        return subprocess.CompletedProcess(["fwx"] + argv, rc, so.getvalue(), se.getvalue())
+
+    run.root = root
+    return run

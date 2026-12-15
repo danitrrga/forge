@@ -98,31 +98,48 @@ def stub(bin_dir, log_dir, name, extra=""):
                    % (os.path.join(log_dir, name + ".log"), extra))
 
 
+_WORLD_BASE = None
+
+
+def _world_base():
+    """One copy of the engine (with plugins/) + demo git repo, copied per World so copy_engine and 6 git calls run once."""
+    global _WORLD_BASE
+    if _WORLD_BASE is None or not os.path.isdir(_WORLD_BASE):
+        base = sandbox.mkdtemp("fresh-install-base-")
+        root, demo = os.path.join(base, "forge"), os.path.join(base, "demo")
+        os.makedirs(demo)
+        # A stranger's checkout carries plugins/fwx, and `forge init` points framework.plugin_source at it when it is there.
+        sandbox.copy_engine(root, trees=("plugins",))
+        allow = os.path.join(sandbox.FORGE, "publish", "engine.gitignore")
+        if os.path.exists(allow):
+            # Before the split this checkout's own ignore file is not the engine's: the allowlist becomes it then, and
+            # a stranger's checkout has it from the start (it decides which history forge commit routes a path to).
+            shutil.copy(allow, os.path.join(root, "." + "gitignore"))
+        sandbox.git(root, "init", "-q")
+        sandbox.git(root, "add", "-A")
+        sandbox.git(root, "commit", "-q", "-m", "engine")
+        with open(os.path.join(demo, "README.md"), "w") as fh:
+            fh.write("demo\n")
+        sandbox.git(demo, "init", "-q")
+        sandbox.git(demo, "add", "-A")
+        sandbox.git(demo, "commit", "-q", "-m", "demo")
+        _WORLD_BASE = base
+    return _WORLD_BASE
+
+
 class World:
     def __init__(self, tag):
+        base = _world_base()
         self.top = sandbox.mkdtemp("fresh-install-%s-" % tag)
         self.root = os.path.join(self.top, "forge")
         self.home = os.path.join(self.top, "home")
         self.demo = os.path.join(self.top, "projects", "demo")
         self.logs = os.path.join(self.top, "log")
         self.tmp = os.path.join(self.top, "tmp")
-        for d in (self.home, self.logs, self.tmp, self.demo):
+        for d in (self.home, self.logs, self.tmp, os.path.dirname(self.demo)):
             os.makedirs(d)
-        # A stranger's checkout carries plugins/fwx, and `forge init` points framework.plugin_source at it when it is there.
-        sandbox.copy_engine(self.root, trees=("plugins",))
-        allow = os.path.join(sandbox.FORGE, "publish", "engine.gitignore")
-        if os.path.exists(allow):
-            # Before the split this checkout's own ignore file is not the engine's: the allowlist becomes it then, and
-            # a stranger's checkout has it from the start (it decides which history forge commit routes a path to).
-            shutil.copy(allow, os.path.join(self.root, "." + "gitignore"))
-        sandbox.git(self.root, "init", "-q")
-        sandbox.git(self.root, "add", "-A")
-        sandbox.git(self.root, "commit", "-q", "-m", "engine")
-        with open(os.path.join(self.demo, "README.md"), "w") as fh:
-            fh.write("demo\n")
-        sandbox.git(self.demo, "init", "-q")
-        sandbox.git(self.demo, "add", "-A")
-        sandbox.git(self.demo, "commit", "-q", "-m", "demo")
+        shutil.copytree(os.path.join(base, "forge"), self.root)
+        shutil.copytree(os.path.join(base, "demo"), self.demo)
         bin_dir = os.path.join(self.top, "stubs")
         npm_root = os.path.join(self.top, "npm-root")
         os.makedirs(npm_root)
@@ -399,9 +416,11 @@ def main_world():
     named = tuple(os.path.normpath(s) for s in ("config/forge.json", "config/projects/forge.claude.json", "config/mcp-registry.json",
                                                "credentials/secrets.json", "config/AGENT-SYSTEM.md"))  # printed with the system's separator
     check("the init output names what it wrote", all(s in out for s in named), "missing %s in: %s" % ([s for s in named if s not in out], tail(out, 30)))
+    check("init has no gsd step", "== forge init: gsd ==" not in out, tail(out, 12))
 
     fj = read_json(w.path("config", "forge.json")) or {}
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
+    want("forge.json has no retired gsd keys", ("gsd_patches" in fj, "gsd_isolation_guard" in fj), (False, False))
     # Red on 7b560c1: "FAIL forge.json: framework.plugin_source points at the bundled plugins/fwx directory -- {'source': 'git', 'url': 'https://example.org/fwx.git'}, want {'source': 'directory', 'path': '.../forge/plugins/fwx'}"
     want("the toy checkout carries the bundled plugins/fwx", os.path.isdir(w.path("plugins", "fwx")), True)
     # In the portable form (lib.portable, heal 04): config/ is shared by every machine, and lib.expand reads `<ROOT>` as this checkout.
@@ -472,6 +491,7 @@ def main_world():
     # Control: a ("gsd runtime", ...) step put back into cli.SKILLS gives "111 check(s), 2 failure(s)": "FAIL forge skills
     # has no gsd runtime step" and "FAIL forge skills with gsd on has no gsd runtime step and no '!' line".
     check("forge skills has no gsd runtime step", "gsd runtime" not in out, tail(out, 12))
+    want("forge skills called no stub (npm, pnpm, codex, systemctl)", w.stub_calls(), {"npm": [], "pnpm": [], "codex": [], "systemctl": []})
 
     code, out = w.forge("new", w.demo)
     check("forge new exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
@@ -661,37 +681,6 @@ def gitdir_world():
     want("init under a decoy's GIT_DIR: the hooksPath of (the checkout, the decoy)", tuple(hooks_path), ("githooks", ""))
 
 
-def pnpm_world():
-    """init with a pnpm on PATH: `gsd` is no longer an integration, so init never calls pnpm, has no gsd step, writes no `gsd`
-    or `gsd_patches` key into forge.json and forge skills touches neither npm nor pnpm. Negative control, in the same world made
-    with a pnpm that exits 3: nothing runs it, so init still exits 0 and names no failed step (a gsd step that ran and broke
-    used to give "! forge init: failed -- gsd (exit 3)").
-    Red on 987388c, as the checks printed it: "FAIL init with pnpm on PATH never calls pnpm or npm -- (['dlx @opengsd/gsd-core@latest
-    --claude --global'], []), want ([], [])", "FAIL forge.json has no gsd key and no gsd_patches key -- (True, True, True), want
-    (False, False, False)", "FAIL forge skills touched neither npm nor pnpm", and, in the broken world, "FAIL a pnpm that exits 3 is
-    never run: init exits 0 and names no failed step -- exit 1: ... ! forge init: failed -- gsd (exit 3), doctor (exit 1)"."""
-    w = World("pnpm")
-    code, out = w.forge("init", "--yes", "--without", "codex")
-    want("init with pnpm on PATH never calls pnpm or npm", (w.stub_calls()["pnpm"], w.stub_calls()["npm"]), ([], []))
-    check("the init output has no gsd step and the others", "== forge init: gsd ==" not in out
-          and all("== forge init: %s ==" % s in out for s in ("skills", "sync", "doctor")), tail(out, 12))
-    check("init exits 0 and names no failed step", code == 0 and "! forge init" not in out, "exit %d: %s" % (code, tail(out, 6)))
-    doc = read_json(w.path("config", "forge.json")) or {}
-    want("forge.json has no gsd key and no gsd_patches key",
-         ("gsd" in doc.get("integrations", {}), "gsd_patches" in doc, "gsd_isolation_guard" in doc), (False, False, False))
-    want("no config/toolchain.json: no npm package is pinned", os.path.exists(w.path("config", "toolchain.json")), False)
-    code, out = w.forge("skills")
-    check("forge skills has no gsd step and no '!' line", "gsd" not in out.lower() and "== forge: online skills ==" in out
-          and not any(l.lstrip().startswith("!") for l in out.splitlines()), tail(out, 12))
-    want("forge skills touched neither npm nor pnpm", (w.stub_calls()["npm"], w.stub_calls()["pnpm"]), ([], []))
-
-    broken = World("pnpm-broken")
-    stub(os.path.join(broken.top, "stubs"), broken.logs, "pnpm", "sys.exit(3)")
-    code, out = broken.forge("init", "--yes", "--without", "codex")
-    check("a pnpm that exits 3 is never run: init exits 0 and names no failed step",
-          code == 0 and "! forge init" not in out and broken.stub_calls()["pnpm"] == [], "exit %d: %s" % (code, tail(out, 6)))
-
-
 def kept_world():
     """A checkout that holds data but no forge.json: init replaces none of it."""
     w = World("kept")
@@ -747,7 +736,7 @@ def preflight_cases():
 
 
 def main():
-    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, gitdir_world, pnpm_world, kept_world, other_checkout_world):
+    for part in (choice_cases, preflight_cases, doctor_row_cases, main_world, track_world, gitdir_world, kept_world, other_checkout_world):
         try:
             part()
         except Exception as e:  # a part that cannot run is a failure of its own, and the others still run

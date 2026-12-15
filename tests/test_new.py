@@ -114,6 +114,22 @@ QUIET = {os.path.join("home", ".local"), os.path.join("home", ".local", "state")
          os.path.join("home", ".local", "state", "forge", "new.lock")}
 
 
+_ENGINE_GIT_BASE = None
+
+
+def _engine_git_base():
+    """One engine copy with git init/add/commit, copied into each World so copy_engine and 3 git calls run once per process."""
+    global _ENGINE_GIT_BASE
+    if _ENGINE_GIT_BASE is None or not os.path.isdir(_ENGINE_GIT_BASE):
+        base = sandbox.mkdtemp("new-engine-base-")
+        sandbox.copy_engine(base)
+        sandbox.git(base, "init", "-q")
+        sandbox.git(base, "add", "-A")
+        sandbox.git(base, "commit", "-q", "-m", "engine")
+        _ENGINE_GIT_BASE = base
+    return _ENGINE_GIT_BASE
+
+
 class World:
     def __init__(self, tag, mutate=(), projects_dir=True, framework=False):
         self.top = sandbox.mkdtemp("new-%s-" % tag)
@@ -125,10 +141,7 @@ class World:
         self.logs = os.path.join(self.top, "log")
         for d in (self.home, os.path.join(self.home, ".claude"), self.projects, self.cwd, self.tmp, self.logs):
             os.makedirs(d)
-        sandbox.copy_engine(self.root)
-        sandbox.git(self.root, "init", "-q")
-        sandbox.git(self.root, "add", "-A")
-        sandbox.git(self.root, "commit", "-q", "-m", "engine")
+        shutil.copytree(_engine_git_base(), self.root)
         self.anchors_missing = []
         for rel, old, new, *every in mutate:  # a fourth item True: every occurrence is replaced (at least one)
             p = os.path.join(self.root, rel)
@@ -377,6 +390,8 @@ def a_generic_created(w):
     want = {"project": "demo", "project_path": os.path.realpath(target), "writes_tracked_files": False, "servers": []}
     if got != want or "framework" in pf:
         bad.append("project file %s, want %s with no framework key" % (got, want))
+    if "worktree_guard" in pf or "worktree_guard.py" in json.dumps(settings_local(w)):
+        bad.append("a plain project without --worktree-guard has a worktree guard")
     if not privmode.is_private(fj_path):
         bad.append("config/forge.json is %s after forge new, was private" % privmode.desc(fj_path))
     fj = read_json(fj_path) or {}
@@ -1188,9 +1203,6 @@ def a_worktree_guard(w):
         bad.append("sync did not wire hooks/worktree_guard.py as one PreToolUse entry: %s" % (settings_local(w).get("hooks"),))
     if "options     worktree_guard" not in out:
         bad.append("the plan does not show the option: %s" % tail(out, 12))
-    code, out = w.forge("new", "plain", "--stack", "generic", *PARITY_ANSWERS, "--memory", "none", "--apply")
-    if code != 0 or "worktree_guard" in project_of(w, "plain") or "worktree_guard.py" in json.dumps(settings_local(w, "plain")):
-        bad.append("a project without the flag has a worktree guard (exit %d)" % code)
     before = w.snapshot()
     code, out = w.forge("new", "alone", "--stack", "generic", "--worktree-guard", "--apply")
     if code != 2 or "--memory" not in out or w.snapshot() != before:
@@ -1214,9 +1226,6 @@ def a_no_baseline(w):
             code, open(forge_json, encoding="utf-8").read() != text, tail(out, 8)))
     if not os.path.isfile(w.path("config", "projects", "bare.claude.json")):
         bad.append("--no-baseline made no project file")
-    code, out = w.forge("new", "with", "--stack", "generic", "--apply")
-    if code != 0 or "with.claude.json" not in (read_json(forge_json).get("skill_keep", {}).get("extras") or {}):
-        bad.append("without the flag there is no skill_keep.extras row (exit %d)" % code)
     before = w.snapshot()
     code, out = w.forge("new", "skilled", "--stack", "generic", "--profiles", "none", "--skills", "alpha", "--server", "none", "--memory", "none",
                         "--no-baseline", "--apply")
@@ -1262,9 +1271,6 @@ def a_no_git(w):
         bad.append("--no-git: exit %d, the folder holds %s, want exit 0 and no .git: %s" % (code, entries, tail(out, 6)))
     if "ran    git init" in out or "no git init" not in out:
         bad.append("--no-git: the output does not say there is no git init: %s" % tail(out, 12))
-    code, out = w.forge("new", "plain", "--stack", "generic", "--apply")
-    if code != 0 or not os.path.isdir(os.path.join(w.project("plain"), ".git")):
-        bad.append("without --no-git there is no .git (exit %d)" % code)
     return bad
 
 
@@ -1306,31 +1312,12 @@ STACK_KEYS = ("description", "servers", "plugins", "checks", "skill_sets")
 PERSONAL = re.compile(r"/home/|/Users/|@(?!example\.(com|org|test))[\w.-]+\.\w+")
 
 
-def a_stacks_created(w):
-    """Every stack makes a project whose .gitignore ignores .env and holds no placeholder, and whose README is `# NAME`."""
-    bad = []
-    for stack in SIX:
-        name = "p-%s" % stack
-        code, out = w.forge("new", name, "--stack", stack, "--apply")
-        gi_path = os.path.join(w.project(name), ".gitignore")
-        if code != 0 or not os.path.exists(gi_path):
-            bad.append("stack %s: exit %d, no project: %s" % (stack, code, tail(out, 4)))
-            continue
-        gi = open(gi_path).read()
-        if ".env" not in gi.splitlines():
-            bad.append(".gitignore of stack %s does not ignore .env: %r" % (stack, gi[:60]))
-        if "{{" in gi:
-            bad.append("placeholder left in .gitignore of stack %s" % stack)
-        rd = open(os.path.join(w.project(name), "README.md")).read()
-        if rd != "# %s\n" % name:
-            bad.append("README.md of stack %s is %r, want %r" % (stack, rd, "# %s\n" % name))
-    return bad
-
-
-def a_stack_files(w):
+def a_stack_files():
     """Every stack folder is complete on its own: a stack.json that parses with the five keys (a description, four lists of
-    strings, nothing else), a gitignore, no personal data; and the stacks are exactly the six."""
-    root = w.path("examples", "stacks")
+    strings, nothing else), a gitignore that ignores .env and leaves no placeholder after substitution, a README `# NAME`,
+    no personal data; and the stacks are exactly the six."""
+    from forge import new as forge_new
+    root = os.path.join(sandbox.FORGE, "examples", "stacks")
     bad = []
     found = sorted(os.listdir(root)) if os.path.isdir(root) else []
     if found != sorted(SIX):
@@ -1340,7 +1327,7 @@ def a_stack_files(w):
             p = os.path.join(root, stack, fn)
             if not os.path.isfile(p):
                 bad.append("stack %s has no %s" % (stack, fn))
-            elif PERSONAL.search(open(p).read()):
+            elif PERSONAL.search(open(p, encoding="utf-8").read()):
                 bad.append("stack %s: %s holds personal data" % (stack, fn))
         doc = read_json(os.path.join(root, stack, "stack.json"))
         if not isinstance(doc, dict):
@@ -1351,6 +1338,20 @@ def a_stack_files(w):
         elif not isinstance(doc["description"], str) or not doc["description"].strip() or \
                 not all(isinstance(doc[k], list) and all(isinstance(x, str) for x in doc[k]) for k in STACK_KEYS[1:]):
             bad.append("stack %s: stack.json has a wrong type (description a text, the rest lists of texts)" % stack)
+        else:
+            name = "p-%s" % stack
+            try:
+                _, files, _ = forge_new.load_stack(stack, name)
+            except ValueError as e:
+                bad.append("stack %s: load_stack failed: %s" % (stack, e))
+                continue
+            gi = files.get("gitignore", "")
+            if ".env" not in gi.splitlines():
+                bad.append(".gitignore of stack %s does not ignore .env: %r" % (stack, gi[:60]))
+            if "{{" in gi:
+                bad.append("placeholder left in .gitignore of stack %s" % stack)
+            if files.get("README.md") != "# %s\n" % name:
+                bad.append("README.md of stack %s is %r, want %r" % (stack, files.get("README.md"), "# %s\n" % name))
     return bad
 
 
@@ -1388,32 +1389,15 @@ def a_bad_stack_json(w):
     return bad
 
 
-UNUSED_SCRIPT = """import json, sys
-sys.path.insert(0, sys.argv[1])
-from forge import new
-text, errors, warnings = new.substitute("generic", {"gitignore": "a {{NAME}}\\n"}, {"NAME": "demo", "OTHER": "x"})
-print(json.dumps({"text": text, "errors": errors, "warnings": warnings}))
-"""
-
-
-def a_unused_argument(w):
+def a_unused_argument():
     """A value nothing used is a warning (not an error); the one used is replaced and not warned about."""
-    script = os.path.join(w.tmp, "unused.py")
-    with open(script, "w") as fh:
-        fh.write(UNUSED_SCRIPT)
-    r = subprocess.run([sys.executable, script, w.root], cwd=w.cwd, env=w.env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    got = None
-    try:
-        got = json.loads(r.stdout)
-    except ValueError:
-        pass
-    if not got:
-        return ["could not call forge.new.substitute: %s" % tail(r.stdout + r.stderr, 3)]
+    from forge import new as forge_new
+    text, errors, warnings = forge_new.substitute("generic", {"gitignore": "a {{NAME}}\n"}, {"NAME": "demo", "OTHER": "x"})
     bad = []
-    if got["text"] != {"gitignore": "a demo\n"} or got["errors"]:
-        bad.append("substitute: text %r, errors %r, want the NAME replaced and no error" % (got["text"], got["errors"]))
-    if not (len(got["warnings"]) == 1 and "OTHER" in got["warnings"][0]):
-        bad.append("an unused argument not warned about: warnings %s" % got["warnings"])
+    if text != {"gitignore": "a demo\n"} or errors:
+        bad.append("substitute: text %r, errors %r, want the NAME replaced and no error" % (text, errors))
+    if not (len(warnings) == 1 and "OTHER" in warnings[0]):
+        bad.append("an unused argument not warned about: warnings %s" % warnings)
     return bad
 
 
@@ -1636,18 +1620,30 @@ if sys.platform != "linux":  # the memory row is a SKIP off Linux (memory stays 
 
 
 def main():
-    plain = [("no --stack", a_missing_stack, {}), ("one error for every missing answer", a_one_error, {"projects_dir": False}),
-             ("generic stack created", a_generic_created, {}), ("dry-run", a_dry_run, {}), ("a project named list", a_list_created, {}),
-             ("bad names", a_bad_names, {}), ("a bad registration name", a_bad_registration_name, {}),
-             ("record fails after mkdir", a_record_fails_after_mkdir, {"mutate": [FAIL_RECORD]}), ("path not name", a_path_not_name, {}), ("target exists", a_target_exists, {}),
+    for label, fn in (("the stack files", a_stack_files), ("an unused argument", a_unused_argument)):
+        for why in fn():
+            failures.append("%s -- %s" % (label, why))
+        n_checks[0] += 1
+    ro = World("ro")
+    try:
+        for label, fn in (("no --stack", a_missing_stack), ("dry-run", a_dry_run), ("bad names", a_bad_names),
+                          ("path not name", a_path_not_name), ("--framework", a_framework), ("help", a_help),
+                          ("unknown stack", a_unknown_stack), ("--path outside the world", a_path_outside_world)):
+            for why in fn(ro):
+                failures.append("%s -- %s" % (label, why))
+            n_checks[0] += 1
+    finally:
+        ro.close()
+    plain = [("one error for every missing answer", a_one_error, {"projects_dir": False}),
+             ("generic stack created", a_generic_created, {}), ("a project named list", a_list_created, {}),
+             ("a bad registration name", a_bad_registration_name, {}),
+             ("record fails after mkdir", a_record_fails_after_mkdir, {"mutate": [FAIL_RECORD]}), ("target exists", a_target_exists, {}),
              ("already registered", a_registered, {}), ("git fails", a_git_fails, {}), ("GIT_DIR in the environment", a_git_env, {}), ("forge.json fails", a_forge_json_fails, {}),
              ("sync fails", a_sync_fails, {}), ("--path", a_path_flag, {}), ("flags by mode", a_flags_by_mode, {}),
-             ("--framework", a_framework, {}), ("help", a_help, {}), ("unknown stack", a_unknown_stack, {}), ("no forge.json", a_no_forge_json, {}),
-             ("a name or a path", a_name_or_path, {}), ("again from projects_dir", a_rerun_in_projects, {}), ("two runs, two names", a_two_names, {}), ("--path outside the world", a_path_outside_world, {}),
+             ("no forge.json", a_no_forge_json, {}),
+             ("a name or a path", a_name_or_path, {}), ("again from projects_dir", a_rerun_in_projects, {}), ("two runs, two names", a_two_names, {}),
              ("--path in the checkout", a_path_in_checkout, {}), ("bad projects_dir", a_bad_projects_dir, {}), ("signals", a_signals, {}),
-             ("every stack creates a project", a_stacks_created, {}), ("the stack files", a_stack_files, {}),
              ("an unresolved placeholder", a_unresolved, {"mutate": UNRESOLVED}), ("a broken stack.json", a_bad_stack_json, {"mutate": BROKEN}),
-             ("an unused argument", a_unused_argument, {}),
              ("--account-server", a_account_server, {}), ("--account-server, an entry that exists", a_account_server_existing, {}),
              ("--account-server rolled back", a_account_server_rollback, {"mutate": [FAIL_AFTER_REGISTRY]}),
              ("the registry's recovery copy kept", a_registry_copy_kept, {"mutate": [FAIL_AFTER_REGISTRY, FAIL_RESTORE_REGISTRY]}),

@@ -136,13 +136,14 @@ def case_e(w):
     return []
 
 
-def case_unit(w):
+def case_unit():
     """The process fwx runs in: NoDefaultCurrentDirectoryInExePath=1 in its environment (a git.exe planted in a project's root is not run
     from there on Windows), and the reason shown is fwx's own `fwx tags:` line, not the usage tail under it."""
-    sys.path.insert(0, w.root)
-    from forge import framework  # the world's copy
+    sys.path.insert(0, sandbox.FORGE)
+    from forge import framework
     bad, seen = [], {}
-    plug = os.path.join(w.top, "plug-unit")
+    top = sandbox.mkdtemp("tgu-")
+    plug = os.path.join(top, "plug-unit")
     os.makedirs(os.path.join(plug, "bin"))
     open(os.path.join(plug, "bin", "fwx"), "w").close()
 
@@ -152,10 +153,10 @@ def case_unit(w):
     real = framework.subprocess.run
     framework.subprocess.run = fake
     try:
-        res = framework._fwx_tags(plug, w.top)
+        res = framework._fwx_tags(plug, top)
     finally:
         framework.subprocess.run = real
-        sys.path.remove(w.root)
+        sys.path.remove(sandbox.FORGE)
     looked[0] += 1
     if (seen.get("env") or {}).get("NoDefaultCurrentDirectoryInExePath") != "1":
         bad.append("unit: fwx runs without NoDefaultCurrentDirectoryInExePath=1 in its environment")
@@ -173,8 +174,8 @@ def run_case(tag, fn, **kw):
 
 
 def main():
-    failures = []
-    for tag, fn, kw in (("tgabc", case_abc, {}), ("tgu", case_unit, {"real": False}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
+    failures = ["real: " + f for f in case_unit()]
+    for tag, fn, kw in (("tgabc", case_abc, {}), ("tgd", case_d, {}), ("tge", case_e, {"real": False})):
         failures += ["real: " + f for f in run_case(tag, fn, **kw)]
     if looked[0] < 8:
         failures.append("looked at %d cases, want at least 8" % looked[0])

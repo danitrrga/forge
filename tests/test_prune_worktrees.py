@@ -383,7 +383,59 @@ def build(rm_fail=(), bare=False, late=False):
         fixture["late_proc"] = {"feat/lateproc": {"proc": proc, "pid": 5151, "target": wt["lateproc"]}}
         fixture["late_terminal"] = {"feat/lateproc": {"handle": "term_late", "title": "late", "worktreePath": wt["lateproc"].replace(os.sep, "/"),
                                                       "orphaned": False, "connected": True}}
+    w["base_fixture"] = json.loads(json.dumps(fixture))
     set_fixture(w)
+    return w
+
+
+MINI_REMOVED = ("merged", "hidden")
+
+
+def mini_build():
+    """Minimal toy world (main + 1 Orca-listed merged worktree + 1 git-only merged worktree) for cases that test
+    row deletion, branch mismatch, failed Orca questions, or tool errors without needing the 26-worktree matrix."""
+    top = sandbox.mkdtemp("prune-wt-mini-")
+    repo = os.path.join(top, "repo")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main")
+    put(os.path.join(repo, ".gitignore"), GITIGNORE)
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "root")
+    fake, proc = os.path.join(top, "fake"), os.path.join(top, "proc")
+    os.makedirs(fake)
+    os.makedirs(proc)
+    write_exe(os.path.join(fake, "orca"), FAKE_ORCA % {"py": sys.executable})
+    write_exe(os.path.join(fake, "gh"), FAKE_GH % {"py": sys.executable})
+    wt = {"main": repo, "merged": os.path.join(repo, ".claude", "worktrees", "merged"),
+          "hidden": os.path.join(repo, ".claude", "worktrees", "hidden")}
+    git(repo, "worktree", "add", "-q", "-b", "feat/merged", wt["merged"])
+    git(repo, "worktree", "add", "-q", "-b", "feat/hidden", wt["hidden"])
+    oid = git(wt["merged"], "rev-parse", "HEAD")
+    fake_process(proc, 4243, top, "elsewhere-proc")
+    ids = {n: "toy::" + p for n, p in wt.items() if n != "hidden"}
+    rows = [{"id": ids["main"], "path": repo, "isMainWorktree": True, "head": "0" * 40, "branch": "refs/heads/main"},
+            {"id": ids["merged"], "path": wt["merged"], "isMainWorktree": False, "head": "0" * 40, "branch": "refs/heads/feat/merged"}]
+    merged = {"feat/merged": [{"number": NUMBERS["merged"], "headRefName": "feat/merged", "headRefOid": oid,
+                               "baseRefName": "main", "isCrossRepository": False}],
+              "feat/hidden": [{"number": NUMBERS["hidden"], "headRefName": "feat/hidden", "headRefOid": oid,
+                               "baseRefName": "main", "isCrossRepository": False}]}
+    fixture = {"orca_list": {"worktrees": rows}, "default_branch": "main", "terminals": [], "workers": [], "rm_fail": [],
+               "repos": [{"id": "r1", "path": repo, "displayName": "repo", "kind": "git"}],
+               "gh": {"merged": merged, "open": {}}}
+    w = {"top": top, "fake": fake, "wt": wt, "ids": ids, "proc": proc, "fixture": fixture,
+         "base_fixture": json.loads(json.dumps(fixture))}
+    set_fixture(w)
+    return w
+
+
+def reset_world(w, **kw):
+    """Restore w's fixture to its initial snapshot and clear fake logs so a read-only world can be reused across cases."""
+    w["fixture"] = json.loads(json.dumps(w["base_fixture"]))
+    for name in ("orca.log", "gh.log"):
+        p = os.path.join(w["fake"], name)
+        if os.path.exists(p):
+            os.remove(p)
+    set_fixture(w, **kw)
     return w
 
 
@@ -488,13 +540,16 @@ def expect_lines(label, w, out, applied, failing=(), mode=None):
 
 
 # -- dry run (default): everything decided, nothing touched ------------------------------------------------------
-w = build(rm_fail=["rmfail"])
+w_ro = build(rm_fail=["rmfail"])
+w = w_ro
 T = len(w["wt"])
 want("the world", T, ALL_BUT_LATE)
 rc, out, err = run(w)
 want("dry-run: exit code", rc, 0)
 want("dry-run: the summary line", summary(out), "looked at %d worktree(s): %d to remove, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
 expect_lines("dry-run", w, out, applied=False)
+check("dry-run: the hidden worktree is still there", os.path.isdir(w["wt"]["hidden"]))
+check("dry-run: its branch is still there", bool(git(w["wt"]["main"], "branch", "--list", "feat/hidden")))
 check("dry-run: the ignored-files reason names the first three offenders only",
       any(".env" in ln and "extra.log" in ln and "local.db" in ln and "notes.md" not in ln
           for ln in out.splitlines() if ln.startswith("keep " + w["wt"]["ignbad"] + ":")),
@@ -533,6 +588,12 @@ rc, out, err = run(w, "--apply")
 want("apply (all removals succeed): exit code", rc, 0)
 want("apply (all succeed): the summary line", summary(out), "looked at %d worktree(s): %d removed, 0 failed, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
 want("apply: the stale pid's lock was taken off before the rm", lock_reason(w, "stale"), [])
+check("apply: the hidden worktree is gone from disk", not os.path.exists(w["wt"]["hidden"]))
+check("apply: git no longer lists it", w["wt"]["hidden"] not in git(w["wt"]["main"], "worktree", "list", "--porcelain").replace("/", os.sep))
+want("apply: its branch went with git branch -d", git(w["wt"]["main"], "branch", "--list", "feat/hidden"), "")
+check("apply: orca rm is not asked for the hidden worktree", not any(a[3] == "path:" + w["wt"]["hidden"] or w["wt"]["hidden"] in a[3] for a in rm_calls(w)))
+check("apply: the worktree under Orca's own root went through orca rm", any(a[3] == selector(w, "orcaws") for a in rm_calls(w)))
+check("apply: a worktree under neither root is untouched", os.path.isdir(w["wt"]["wrongdir"]) and os.path.isdir(w["wt"]["outside"]))
 
 # -- rule 1: --apply removes only from the checkout this machine runs, never from a worktree or under a toy HOME ----------
 # Seen failing first (the script never asked lib.may_write(), so a copy in a linked worktree removed real worktrees):
@@ -550,21 +611,22 @@ git(_main, "init", "-q", "-b", "main")
 git(_main, "add", "-A")
 git(_main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "toy")
 git(_main, "worktree", "add", "-q", os.path.join(_lt, "linked"))
-w = build()
+w_mini = mini_build()
+w = reset_world(w_mini)
 rc, out, err = run(w, "--apply", script=os.path.join(_lt, "linked", REL))
 check("apply from a linked worktree: no orca rm", not rm_calls(w), "got %d rm call(s)" % len(rm_calls(w)))
 want("apply from a linked worktree: exit code", rc, 1)
 check("apply from a linked worktree: names the refusal 'linked worktree'", "linked worktree" in err, "stdout=%r stderr=%r" % (out[-300:], err))
-w = build()
+w = reset_world(w_mini)
 rc, out, err = run(w, "--apply", extra={"XDG_CONFIG_HOME": os.path.join(os.sep, "nonexistent-forge-test-xdg")})
 check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: no orca rm", not rm_calls(w), "got %d rm call(s)" % len(rm_calls(w)))
 want("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: exit code", rc, 1)
 check("apply under a toy HOME whose XDG_CONFIG_HOME points outside it: names the refusal 'XDG_CONFIG_HOME points outside it'",
       "XDG_CONFIG_HOME points outside it" in err, "stdout=%r stderr=%r" % (out[-300:], err))
-w = build()
+w = reset_world(w_mini)
 rc, out, err = run(w, script=os.path.join(_lt, "linked", REL))
 want("dry-run from a linked worktree still reports: exit code", rc, 0)
-want("dry-run from a linked worktree: the summary line", summary(out), "looked at %d worktree(s): %d to remove, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
+want("dry-run from a linked worktree: the summary line", summary(out), "looked at %d worktree(s): %d to remove, 1 kept" % (len(w["wt"]), len(MINI_REMOVED)))
 
 # -- something changes between the check and the rm: kept, not removed -------------------------------------------
 w = build(late=True)
@@ -578,14 +640,13 @@ for name, why in (("latedirty", "uncommitted"), ("lateproc", {"proc": "in use by
 want("late change: the other removals still happen", len(rm_calls(w)), len(REMOVED) - len(GIT_ONLY))
 
 # -- the list as a bare array, the other shape orca has answered --------------------------------------------------
-w = build(bare=True)
+w = reset_world(w_ro, rm_fail=[], orca_list=w_ro["base_fixture"]["orca_list"]["worktrees"])
 rc, out, err = run(w)
 want("bare list: exit code", rc, 0)
 want("bare list: the summary line", summary(out), "looked at %d worktree(s): %d to remove, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
 
 # -- gh failing is a keep, never a removal -----------------------------------------------------------------------
-w = build()
-set_fixture(w, gh_fail=True)
+w = reset_world(w_mini, gh_fail=True)
 rc, out, err = run(w, "--apply")
 want("gh failing: no rm", rm_calls(w), [])
 check("gh failing: the merged candidates are kept with the reason", "keep %s: " % w["wt"]["merged"] in out, out)
@@ -595,7 +656,7 @@ check("gh failing: the merged candidates are kept with the reason", "keep %s: " 
 #   FAIL empty process dir: line for merged is a keep naming 'cannot scan processes' -- got ['remove <path> (feat/merged, PR #11 merged)']
 #   FAIL override without the test marker is ignored: the output names 'cannot scan processes' -- ... 'cannot scan processes in <dir>: ...'
 if LINUX:  # the /proc cases: no other system has a /proc to fake
-    w = build()
+    w = reset_world(w_mini)
     empty = os.path.join(w["top"], "empty-proc")
     os.makedirs(empty)
     rc, out, err = run(w, proc=empty)
@@ -611,7 +672,7 @@ if LINUX:  # the /proc cases: no other system has a /proc to fake
 # -- gh's headRefOid goes into git argv only when it is a commit id ------------------------------------------------
 # Seen failing first (the value reached `git cat-file -e` and the run said the head was "not known locally"):
 #   FAIL bad head oid '--output=x': line for merged is a keep naming 'PR head not a commit id' -- got ['keep <path>: the merged PR's head commit is not known locally']
-w = build()
+w = reset_world(w_mini)
 for bad in ("--output=x", "abc", "G" * 40, "a" * 65):
     w["fixture"]["gh"]["merged"]["feat/merged"][0]["headRefOid"] = bad
     set_fixture(w)
@@ -623,7 +684,7 @@ for bad in ("--output=x", "abc", "G" * 40, "a" * 65):
 # -- the branch git has checked out must be the branch Orca's row names --------------------------------------------
 # Seen failing first (the row alone decided which PR to look up):
 #   FAIL branch differs: line for merged is a keep naming "branch differs from Orca's" -- got ['remove <path> (feat/renamed, PR #11 merged)']
-w = build()
+w = mini_build()
 for r in w["fixture"]["orca_list"]["worktrees"]:
     if r["path"] == w["wt"]["merged"]:
         r["branch"] = "refs/heads/feat/renamed"
@@ -634,23 +695,10 @@ mine = [ln for ln in out.splitlines() if ln.startswith(("keep " + w["wt"]["merge
 check("branch differs: line for merged is a keep naming \"branch differs from Orca's\"", len(mine) == 1 and mine[0].startswith("keep ") and "branch differs from Orca's" in mine[0], "got %r" % mine)
 check("branch differs: merged never reaches orca rm", not any(a[3] == selector(w, "merged") for a in rm_calls(w)))
 
-# -- a worktree only git lists (Orca hides it): git removes it, never forced, and `git branch -d` its branch ------------
-w = build()
-rc, out, err = run(w)
-check("dry-run: the hidden worktree is still there", os.path.isdir(w["wt"]["hidden"]))
-check("dry-run: its branch is still there", bool(git(w["wt"]["main"], "branch", "--list", "feat/hidden")))
-rc, out, err = run(w, "--apply")
-check("apply: the hidden worktree is gone from disk", not os.path.exists(w["wt"]["hidden"]))
-check("apply: git no longer lists it", w["wt"]["hidden"] not in git(w["wt"]["main"], "worktree", "list", "--porcelain").replace("/", os.sep))
-want("apply: its branch went with git branch -d", git(w["wt"]["main"], "branch", "--list", "feat/hidden"), "")
-check("apply: orca rm is not asked for the hidden worktree", not any(a[3] == "path:" + w["wt"]["hidden"] or w["wt"]["hidden"] in a[3] for a in rm_calls(w)))
-check("apply: the worktree under Orca's own root went through orca rm", any(a[3] == selector(w, "orcaws") for a in rm_calls(w)))
-check("apply: a worktree under neither root is untouched", os.path.isdir(w["wt"]["wrongdir"]) and os.path.isdir(w["wt"]["outside"]))
-
 # -- off Linux Orca says what is in use: a terminal that is not orphaned, a worker that is live; a failed question keeps all ----
 # `mode="orca"` is native on Windows and macOS; on Linux it is the script's test-only platform switch.
 if LINUX:
-    w = build()
+    w = reset_world(w_ro, rm_fail=[])
     rc, out, err = run(w, mode="orca")
     want("orca mode: exit code", rc, 0)
     want("orca mode: the summary line", summary(out), "looked at %d worktree(s): %d to remove, %d kept" % (T, len(REMOVED), T - len(REMOVED)))
@@ -661,7 +709,7 @@ def verdict_of(w, out, name):
     return [ln for ln in out.splitlines() if ln.startswith(("keep " + w["wt"][name] + ":", "remove " + w["wt"][name] + " "))]
 
 
-w = build()
+w = reset_world(w_mini)
 term = {"handle": "term_m", "title": "Terminal 1", "worktreePath": w["wt"]["merged"].replace(os.sep, "/"), "connected": True}
 # a background terminal not adopted by a UI pane reports orphaned: true while its PTY is live (connected: true), as `fwx wave run`'s own sender does;
 # only a closed PTY (connected: false) or, with no `connected`, an orphaned one frees the worktree (plugins/fwx/lib/fwx/execute/orca.py terminal_alive)
@@ -695,14 +743,14 @@ check("orca mode: a live worker keeps the worktree, naming it",
       len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("keep ") and "in use by Orca worker ctx_live" in verdict_of(w, out, "merged")[0],
       "got %r" % verdict_of(w, out, "merged"))
 for label, bad in (("terminal list fails", {"terminal_fail": True}), ("worker list fails", {"worker_fail": True})):
-    w = build()
-    set_fixture(w, **bad)
+    w = reset_world(w_mini, **bad)
     rc, out, err = run(w, "--apply", mode="orca")
     want("orca mode, %s: exit code" % label, rc, 0)
     check("orca mode, %s: not one worktree is removed or sent to orca rm" % label, not rm_calls(w) and not any(ln.startswith("remove ") for ln in out.splitlines()), out[-400:])
     check("orca mode, %s: every worktree is a keep naming the failed question" % label,
-          all(len(verdict_of(w, out, n)) == 1 and verdict_of(w, out, n)[0].startswith("keep ") for n in REMOVED)
-          and any("cannot ask Orca" in ln for ln in verdict_of(w, out, "merged")), "got %r" % verdict_of(w, out, "merged"))
+          all(len(verdict_of(w, out, n)) == 1 and verdict_of(w, out, n)[0].startswith("keep ")
+              and "cannot ask Orca" in verdict_of(w, out, n)[0] for n in MINI_REMOVED),
+          "got %r" % {n: verdict_of(w, out, n) for n in MINI_REMOVED})
     check("orca mode, %s: nothing left disk" % label, all(os.path.isdir(p) for p in w["wt"].values()))
 
 # -- Orca pages its answers: a live worker on page 2 keeps the worktree; a list that is cut short keeps every worktree -------
@@ -710,7 +758,7 @@ for label, bad in (("terminal list fails", {"terminal_fail": True}), ("worker li
 #   FAIL worker on page 2 of worker-list: line for merged is a keep naming 'in use by Orca worker ctx_page2' -- got ['remove <path> (feat/merged, PR #11 merged)']
 #   FAIL terminal list truncated: every worktree is a keep naming 'cannot ask Orca' -- got ['remove <path> ...']
 #   FAIL worker list never ends: ... -- got ['remove <path> ...']
-w = build()
+w = reset_world(w_mini)
 live = {"dispatchId": "ctx_page2", "workspace": w["ids"]["merged"], "liveness": "live", "state": "ready"}
 set_fixture(w, worker_pages=[[{"dispatchId": "ctx_old", "workspace": w["ids"]["merged"], "liveness": "exited"}], [live]])
 rc, out, err = run(w, mode="orca")
@@ -724,31 +772,32 @@ check("worker-list asks only for active terminals and follows the cursor", len(a
 # Seen failing first (orca_users asked once with no --run, and a live worker of another run left its worktree free):
 #   FAIL worker list scoped to a bound run: line for merged is a keep naming 'in use by Orca worker ctx_other' -- got ['remove <path> (feat/merged, PR #11 merged)']
 # Negative control: the same live worker with a list that covers every run (scope all) is found by the one call, so no run is listed.
-w = build()
+w = reset_world(w_mini)
 other = {"dispatchId": "ctx_other", "workspace": w["ids"]["merged"], "liveness": "live", "state": "ready"}
 set_fixture(w, worker_scope="bound", workers=[], runs=[{"id": "run_mine"}, {"id": "run_other"}], workers_by_run={"run_other": [other]})
 rc, out, err = run(w, mode="orca")
 check("worker list scoped to a bound run: line for merged is a keep naming 'in use by Orca worker ctx_other'",
       len(verdict_of(w, out, "merged")) == 1 and "in use by Orca worker ctx_other" in verdict_of(w, out, "merged")[0], "got %r" % verdict_of(w, out, "merged"))
 check("worker list scoped to a bound run: every listed run is asked with --run", sorted(a[a.index("--run") + 1] for a in log(w, "orca.log") if a[:2] == ["orchestration", "worker-list"] and "--run" in a) == ["run_mine", "run_other"])
-w = build()
+w = reset_world(w_mini)
 other = dict(other, workspace=w["ids"]["merged"])
 set_fixture(w, worker_scope="all", workers=[other], runs=[{"id": "run_other"}])
 rc, out, err = run(w, mode="orca")
 check("worker list over every run: the live worker keeps the worktree with no run listed",
       "in use by Orca worker ctx_other" in " ".join(verdict_of(w, out, "merged")) and not [a for a in log(w, "orca.log") if a[:2] == ["orchestration", "run-list"]])
-w = build()
+w = reset_world(w_mini)
 set_fixture(w, worker_scope="bound", workers=[], runs=[], workers_by_run={})
 rc, out, err = run(w, mode="orca")
 check("worker list scoped to a bound run, no other run: not kept for it", len(verdict_of(w, out, "merged")) == 1 and verdict_of(w, out, "merged")[0].startswith("remove "), "got %r" % verdict_of(w, out, "merged"))
 for label, bad in (("terminal list truncated", {"terminals_truncated": True}), ("worker list never ends", {"worker_endless": True})):
-    w = build()
-    set_fixture(w, **bad)
+    w = reset_world(w_mini, **bad)
     rc, out, err = run(w, "--apply", mode="orca")
     check("%s: not one worktree is removed" % label, not rm_calls(w) and not any(ln.startswith("remove ") for ln in out.splitlines()), out[-400:])
     check("%s: every worktree is a keep naming 'cannot ask Orca'" % label,
-          all(len(verdict_of(w, out, n)) == 1 and verdict_of(w, out, n)[0].startswith("keep ") for n in REMOVED)
-          and any("cannot ask Orca" in ln for ln in verdict_of(w, out, "merged")), "got %r" % verdict_of(w, out, "merged"))
+          all(len(verdict_of(w, out, n)) == 1 and verdict_of(w, out, n)[0].startswith("keep ")
+              and "cannot ask Orca" in verdict_of(w, out, n)[0] for n in MINI_REMOVED),
+          "got %r" % {n: verdict_of(w, out, n) for n in MINI_REMOVED})
+    check("%s: nothing left disk" % label, all(os.path.isdir(p) for p in w["wt"].values()))
 
 # -- hidden throwaway rows: a review clone or a live test's toy repo that Orca still lists after its folder went -------------
 # Rows are Orca's `project setups` joined to its `repo list` (hiddenAt) and `project list` (sourceRepoIds). One is deleted with
@@ -770,8 +819,8 @@ ROW_KEPT = {"visible": "not hidden", "clone-file": "not empty", "stray": "throwa
             "toy-clone": "setup method"}
 
 
-def rows_world():
-    w = build()
+def rows_world(mini=False):
+    w = mini_build() if mini else build()
     tmp = os.path.join(w["top"], "Temp")
     paths = {"clone-a": os.path.join(tmp, "forge-review-clones", "forge-aaa111-bbbbbb"),
              "toy-gone": os.path.join(tmp, "fwx-live-abc", "toy-repo"),
@@ -830,6 +879,8 @@ want("rows dry-run: setup-delete never called", deletes(w), [])
 
 rc, out, err = run(w, "--apply")
 want("rows apply: exit code", rc, 0)
+check("rows apply, none refused: the summary says 0 failed",
+      "looked at %d hidden row(s): %d removed, 0 failed, %d kept" % (len(w["rows"]), len(ROW_REMOVED), len(w["rows"]) - len(ROW_REMOVED)) in out, out[-700:])
 check("shared project id: setup-delete was called for toy-shared, want no call and a keep naming forge-setup", not any(a[3] == "toy-shared" for a in deletes(w)))
 want("rows apply: setup-delete calls are exactly the removable rows", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
 want("rows apply: each call is `project setup-delete --setup <id> --force --json`", sorted(deletes(w)),
@@ -841,7 +892,7 @@ check("rows apply: the empty folder is not deleted by the script", os.path.isdir
 rc, out, err = run(w)
 check("rows: a second run has nothing to remove", all(not ln.startswith("remove row") for ln in out.splitlines()), out[-600:])
 
-w = rows_world()
+w = rows_world(mini=True)
 set_fixture(w, delete_fail=["clone-a"])
 rc, out, err = run(w, "--apply")
 want("rows apply, one delete refused: exit code", rc, 1)
@@ -851,16 +902,13 @@ check("rows apply, one delete refused: its line says failed and why", len(row_li
 #   FAIL rows apply, one delete refused: the summary counts removed, failed and kept -- (tail of the output; its line read 'looked at 12 hidden row(s): 2 removed, 9 kept')
 check("rows apply, one delete refused: the summary counts removed, failed and kept",
       "looked at %d hidden row(s): %d removed, 1 failed, %d kept" % (len(w["rows"]), len(ROW_REMOVED) - 1, len(w["rows"]) - len(ROW_REMOVED)) in out, out[-700:])
-w2 = rows_world()
-rc, out2, err = run(w2, "--apply")
-check("rows apply, none refused: the summary says 0 failed", "looked at %d hidden row(s): %d removed, 0 failed, %d kept" % (len(w2["rows"]), len(ROW_REMOVED), len(w2["rows"]) - len(ROW_REMOVED)) in out2, out2[-700:])
 want("rows apply, one delete refused: the others still go", sorted(a[3] for a in deletes(w)), sorted(ROW_REMOVED))
 
 # a row whose repo Orca still lists a worktree of is kept: setup-delete --force would take that worktree's record with it
 # Seen failing first (decide_row asked only the setup's own folder):
 #   FAIL rows with a listed worktree: line for clone-a is a keep naming 'still lists' -- got ['remove row clone-a (<path>, hidden throwaway)']
 # Negative control: the repo's own main worktree row, which Orca lists for every repo (hidden ones too, seen live), keeps nothing.
-w = rows_world()
+w = rows_world(mini=True)
 lst = w["fixture"]["orca_list"]["worktrees"]
 lst.append({"id": "clone-a::x", "path": os.path.join(w["top"], "Temp", "x"), "isMainWorktree": False, "repoId": "clone-a", "branch": "refs/heads/feat/x"})
 lst.append({"id": "toy-gone::main", "path": w["rows"]["toy-gone"], "isMainWorktree": True, "repoId": "toy-gone", "branch": "refs/heads/main"})
@@ -871,31 +919,28 @@ check("rows with a listed worktree: line for clone-a is a keep naming 'still lis
 want("rows with a listed worktree: setup-delete is not called for it, the main-worktree-only row still goes", sorted(a[3] for a in deletes(w)), sorted(set(ROW_REMOVED) - {"clone-a"}))
 
 # a failed question keeps every row, and says it did not look
-w = rows_world()
+w = rows_world(mini=True)
 set_fixture(w, rows_fail=True)
 rc, out, err = run(w, "--apply")
 check("rows, project list fails: no setup-delete", not deletes(w))
 check("rows, project list fails: says NOT RUN, NOT ARMED for the rows", any(ln.startswith("NOT RUN, NOT ARMED") and "hidden" in ln for ln in out.splitlines()), out[-600:])
-want("rows, project list fails: the worktrees are still looked at", summary(out)[:len("looked at %d worktree(s)" % T)], "looked at %d worktree(s)" % T)
+want("rows, project list fails: the worktrees are still looked at", summary(out)[:len("looked at %d worktree(s)" % len(w["wt"]))], "looked at %d worktree(s)" % len(w["wt"]))
 
 # the terminal question failing keeps the rows (Orca cannot say who is on them)
-w = rows_world()
+w = rows_world(mini=True)
 set_fixture(w, terminal_fail=True)
 rc, out, err = run(w, "--apply")
 check("rows, terminal list fails: no setup-delete", not deletes(w), "calls %r" % deletes(w))
 
 # -- looking at nothing ------------------------------------------------------------------------------------------
-w = build()
-set_fixture(w, orca_list={"worktrees": [None, 3]})
+w = reset_world(w_mini, orca_list={"worktrees": [None, 3]}, repos=[])
 rc, out, err = run(w)
 want("non-empty list, nothing examined: exit code", rc, 1)
-w = build()
-set_fixture(w, orca_list={"worktrees": []}, repos=[])
+w = reset_world(w_mini, orca_list={"worktrees": []}, repos=[])
 rc, out, err = run(w)
 want("empty list: exit code", rc, 0)
 check("empty list: says it looked at 0", "looked at 0 worktree(s)" in out, out)
-w = build()
-set_fixture(w, orca_list={"worktrees": []})
+w = reset_world(w_ro, rm_fail=[], orca_list={"worktrees": []})
 rc, out, err = run(w)
 want("empty Orca list but a repository: git's own worktrees are still looked at (all but the main one)", summary(out)[:len("looked at %d worktree(s)" % (T - 1))],
      "looked at %d worktree(s)" % (T - 1))
@@ -908,7 +953,7 @@ for label, setup in (
     ("orca repo list fails", lambda w: set_fixture(w, repo_fail=True)),
     ("orca list is not json", lambda w: set_fixture(w, list_garbage=True)),
 ):
-    w = build()
+    w = mini_build()
     setup(w)
     rc, out, err = run(w, "--apply", path=w["fake"])
     want("%s: exit code" % label, rc, 77)

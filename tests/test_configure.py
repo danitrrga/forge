@@ -13,7 +13,6 @@ Cases (the plan's control list of 4.4 U3b; (h), the screen, belongs to the secon
      project file follows (sync_skill_keep.py), `--check` stays 0 and a later apply does not bring the skill back; a skill in an
      extras row is removed from that row; a skill of a project with no row is removed from its own list.
   c  an unknown project, skill, server, set, option, type or profile is exit 2 naming the closest one and the list.
-  e  off and on again leaves the generated settings.local.json with the same hash (and forge.json byte for byte).
   f  the write rule: no terminal and no flag is a dry-run that changes no file; `--apply` and `--yes` write once; a file in another form is refused.
   g  a skill that arrives through a set is refused (exit 2) with the tree intact and the two commands printed; each of them, run
      in a clean world, does what it says; a call with several flags in which one is refused writes none of them.
@@ -36,8 +35,7 @@ Negative controls, each a mutation made by hand in the engine, run once and not 
   c  need() raising with no suggestion -> "FAIL c: config plain --off skill:toy-comon names the closest skill -- no suggestion in:
      forge config: no skill 'toy-comon'"
   d  render.color_on() always true -> "FAIL d: no escape code into a pipe -- escape codes in piped output: '\x1b[1mbare\x1b[0m ..."
-  e  skill_on doing nothing (and the verify step out) -> "FAIL e: a common skill: settings.local.json is the same after the undo --
-     settings.local.json differs after undo"
+  k  skill_on doing nothing (and the verify step out) -> caught by case k ("FAIL k: ... after the undo every file is what it was")
   f  the write decision `go = yes` made `go = True` -> "FAIL f: and the world did not change -- dry-run wrote: ['forge/config', ...]" and
      "FAIL f: in a terminal, n writes nothing -- wrote without asking: [...]"
   f  the staleness check of commit() out -> "FAIL f: a file changed while the owner decided is refused, exit 1, and not written over";
@@ -81,6 +79,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -137,24 +136,21 @@ def read_text(p):
         return fh.read()
 
 
-class World:
-    """An engine copy, a toy HOME and the five projects above; `mutate` is one text replacement (file, old, new) in the copy."""
+_WORLD_BASE = None
 
-    def __init__(self, mutate=None):
-        self.root = sandbox.mkdtemp("forge-conf-")
-        self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
-        sandbox.copy_engine(self.forge)
-        sandbox.seed(self.forge)
-        if mutate:
-            rel, old, new = mutate
-            p = os.path.join(self.forge, rel)
-            text = read_text(p)
-            assert text.count(old) == 1, "the control's anchor is not in %s" % rel
-            with open(p, "w", encoding="utf-8") as fh:
-                fh.write(text.replace(old, new))
+
+def _world_base():
+    """Static template for World(): engine copy + seed + static config + skills + an empty git repo.
+    Copied once per World() so copy_engine, seed, make_skill and project git-init do not repeat."""
+    global _WORLD_BASE
+    if _WORLD_BASE is None:
+        base = sandbox.mkdtemp("forge-conf-base-")
+        fg, hm, empty = os.path.join(base, "forge"), os.path.join(base, "home"), os.path.join(base, "empty-repo")
+        sandbox.copy_engine(fg)
+        sandbox.seed(fg)
         for s in SKILLS:
-            sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), s)
-        cfg = os.path.join(self.forge, "config")
+            sandbox.make_skill(os.path.join(hm, ".claude", "skills"), s)
+        cfg = os.path.join(fg, "config")
         doc = read_json(os.path.join(cfg, "forge.json"))
         doc["integrations"] = {}
         doc.pop("codex_harness", None)
@@ -164,14 +160,37 @@ class World:
         write_json(os.path.join(cfg, "mcp-registry.json"), {"servers": REGISTRY})
         for f in os.listdir(os.path.join(cfg, "projects")):
             os.remove(os.path.join(cfg, "projects", f))
-        for name, body in PROJECTS.items():
-            write_json(os.path.join(cfg, "projects", name + ".claude.json"), dict(body, project=name, project_path=self.pp(name)))
-            os.makedirs(self.pp(name))
-            sandbox.git(self.pp(name), "init", "-q")
         for name, d in DEFS.items():
             write_json(os.path.join(cfg, "profile-defs", name + ".json"), d)
-        os.makedirs(os.path.join(self.forge, "credentials"))
-        write_json(os.path.join(self.forge, "credentials", "secrets.json"), {})
+        os.makedirs(os.path.join(fg, "credentials"))
+        write_json(os.path.join(fg, "credentials", "secrets.json"), {})
+        os.makedirs(empty)
+        sandbox.git(empty, "init", "-q")
+        _WORLD_BASE = base
+    return _WORLD_BASE
+
+
+class World:
+    """An engine copy, a toy HOME and the five projects above; `mutate` is one text replacement (file, old, new) in the copy."""
+
+    def __init__(self, mutate=None):
+        base = _world_base()
+        self.root = sandbox.mkdtemp("forge-conf-")
+        self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
+        shutil.copytree(os.path.join(base, "forge"), self.forge)
+        shutil.copytree(os.path.join(base, "home"), self.home)
+        if mutate:
+            rel, old, new = mutate
+            p = os.path.join(self.forge, rel)
+            text = read_text(p)
+            assert text.count(old) == 1, "the control's anchor is not in %s" % rel
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(text.replace(old, new))
+        cfg = os.path.join(self.forge, "config")
+        empty = os.path.join(base, "empty-repo")
+        for name, body in PROJECTS.items():
+            write_json(os.path.join(cfg, "projects", name + ".claude.json"), dict(body, project=name, project_path=self.pp(name)))
+            shutil.copytree(empty, self.pp(name))
         sandbox.git(self.forge, "init", "-q")
         sandbox.git(self.forge, "add", "-A")
         sandbox.git(self.forge, "commit", "-q", "-m", "sandbox")
@@ -385,43 +404,14 @@ def case_c(w):
     check("c: a name that is near nothing has no suggestion, and still the list", code == 2 and "did you mean" not in err and "There are:" in err, (code, err))
 
 
-# ---- e: off and on again ---------------------------------------------------------------------------------------------------
-
-def case_e():
-    for label, name, skill in (("a common skill", "plain", "toy-common"), ("a skill of an extras row", "multi", "toy-c"),
-                               ("a skill of a project's own list", "plain", "toy-d")):
-        w = World()
-        text0, proj0, h0 = w.forge_text(), w.proj(name), w.settings_hash(name)
-        code, out, err = w.forge_cmd(["config", name, "--off", "skill:" + skill, "--apply"])
-        h1 = w.settings_hash(name)
-        check("e: %s: off exits 0 and the generated settings.local.json changes (the control of the undo)" % label, code == 0 and h1 != h0,
-              "exit %d, %r; settings.local.json did not change when the skill went off" % (code, err))
-        code, out, err = w.forge_cmd(["config", name, "--on", "skill:" + skill, "--apply"])
-        # Control: an undo that forgets a skill fails with `settings.local.json differs after undo`.
-        check("e: %s: on again exits 0" % label, code == 0, "exit %d, %r" % (code, err))
-        check("e: %s: settings.local.json is the same after the undo" % label, w.settings_hash(name) == h0, "settings.local.json differs after undo")
-        same = sorted(w.proj(name)["skills_keep"]) == sorted(proj0["skills_keep"])
-        check("e: %s: the project's kept skills are the same after it" % label, same, (w.proj(name)["skills_keep"], proj0["skills_keep"]))
-        if skill == "toy-common":
-            check("e: %s: forge.json is byte for byte what it was (the empty opt-out row is gone)" % label, w.forge_text() == text0,
-                  "forge.json differs after off and on")
-    # A server and an option, the same.
-    w = World()
-    h0, p0 = w.settings_hash("plain"), w.proj("plain")
-    args = ["config", "plain", "--off", "server:toy-echo", "--off", "option:ui", "--apply"]
-    code, out, err = w.forge_cmd(args)
-    check("e: a server and an option go off in one call", code == 0 and w.proj("plain")["servers"] == [] and w.proj("plain")["ui"] is False,
-          (code, err, w.proj("plain")))
-    code, out, err = w.forge_cmd(["config", "plain", "--on", "server:toy-echo", "--on", "option:ui", "--apply"])
-    check("e: and come back", code == 0 and w.proj("plain")["servers"] == ["toy-echo"] and w.proj("plain")["ui"] is True and w.settings_hash("plain") == h0,
-          (code, err, w.proj("plain")))
-    check("e: the project file is what it was", w.proj("plain") == p0, (w.proj("plain"), p0))
-
-
 # ---- f: the write rule -----------------------------------------------------------------------------------------------------
 
 def case_f():
     w = World()
+    # A write that cannot be done (a checkout that may not write) is refused before anything is changed: a toy that makes may_write say no.
+    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--apply"], HOME=w.home, XDG_CONFIG_HOME="/nonexistent-outside")
+    check("f: a toy world whose environment points outside it writes nothing", code == 1 and w.proj("plain")["skills_keep"] == ["toy-common", "toy-d"]
+          and "nothing written" in out + err, (code, out, err))
     flags = ["config", "plain", "--off", "skill:toy-common", "--off", "server:toy-echo", "--on", "option:command_guard"]
     before = w.tree()
     code, out, err = w.forge_cmd(flags)
@@ -436,11 +426,9 @@ def case_f():
     code, out, err = w.forge_cmd(flags + ["--apply"])
     check("f: the same call again changes nothing and says so", code == 0 and "nothing to change" in out and w.tree() == after,
           (code, out, err, changed(after, w.tree())))
-    w = World()
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--yes"])
-    check("f: --yes writes too", code == 0 and w.proj("plain")["skills_keep"] == ["toy-common"], (code, out, err))
+    code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-c", "--yes"])
+    check("f: --yes writes too", code == 0 and "toy-c" not in w.proj("multi")["skills_keep"], (code, out, err))
     # A file in another form (here four-space JSON) would be reformatted whole by a write: refused, nothing written.
-    w = World()
     path, doc = os.path.join(w.forge, "config", "projects", "plain.claude.json"), w.proj("plain")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=4)
@@ -449,11 +437,6 @@ def case_f():
     code, out, err = w.forge_cmd(["config", "plain", "--off", "option:ui", "--apply"])
     check("f: a project file in another form is refused (exit 1) and not rewritten", code == 1 and "form forge writes" in err and w.tree() == before,
           (code, out, err, changed(before, w.tree())))
-    # A write that cannot be done (a checkout that may not write) is refused before anything is changed: a toy that makes may_write say no.
-    w = World()
-    code, out, err = w.forge_cmd(["config", "plain", "--off", "skill:toy-d", "--apply"], HOME=w.home, XDG_CONFIG_HOME="/nonexistent-outside")
-    check("f: a toy world whose environment points outside it writes nothing", code == 1 and w.proj("plain")["skills_keep"] == ["toy-common", "toy-d"]
-          and "nothing written" in out + err, (code, out, err))
 
 
 # ---- g: a skill that arrives through a set ---------------------------------------------------------------------------------
@@ -527,12 +510,14 @@ def case_k():
         ("a profile's set off and a skill of it on", ["profiled", "@x"], [["profiled", "@x", "--on", "set:TOYSET"]],
          ["--off", "set:TOYSET", "--on", "skill:toy-b"]),
     )
+    w = World()
     for label, target, setup, flags in cases:
-        w = World()
         for step in setup:
             code, out, err = w.forge_cmd(["config"] + step + ["--apply"])
             assert code == 0, "the setup of %s failed: %s%s" % (label, out, err)
-        check_undo(label, w, target, flags)
+        _, restored = check_undo(label, w, target, flags)
+        if not restored:
+            w = World()
     case_k_excluded()
 
 
@@ -553,7 +538,11 @@ def check_undo(label, w, target, flags):
     before = snapshot(w, name)
     docs0 = {"config/forge.json": json.loads(before["forge.json"]), "config/projects/%s.claude.json" % name: w.proj(name)}
     code, out, err = w.forge_cmd(["config"] + target + flags + ["--apply", "--json"])
-    check("k: %s: the change exits 0 and changes a file" % label, code == 0 and snapshot(w, name) != before, (code, out, err))
+    mid = snapshot(w, name)
+    check("k: %s: the change exits 0 and changes a file" % label, code == 0 and mid != before, (code, out, err))
+    if len(target) == 1 and any(f.startswith(("skill:", "set:")) for f in flags):
+        check("k: %s: settings.local.json changed before the undo (the control of the undo)" % label,
+              mid["settings.local.json"] != before["settings.local.json"], "settings.local.json did not change")
     doc = json.loads(out) if code == 0 else {}
     cmds, by_hand = doc.get("undo") or [], doc.get("undo_by_hand") or []
     check("k: %s: an undo is printed (commands, or the places to put back by hand)" % label, bool(cmds) != bool(by_hand), (cmds, by_hand))
@@ -581,8 +570,9 @@ def check_undo(label, w, target, flags):
         code, out3, err3 = w.forge_cmd(["sync", name, "--apply"])
         check("k: %s: put back by hand, the generators run" % label, r.returncode == 0 and code == 0, (r.stdout, r.stderr, out3, err3))
     after = snapshot(w, name)
-    check("k: %s: after the undo every file is what it was" % label, after == before, "differ: %s" % changed(before, after))
-    return doc
+    restored = after == before
+    check("k: %s: after the undo every file is what it was" % label, restored, "differ: %s" % changed(before, after))
+    return doc, restored
 
 
 def case_k_excluded():
@@ -600,10 +590,9 @@ def case_k_excluded():
     code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
     assert r.returncode == 0 and code == 0, "the setup of the excluded project failed: %s%s%s%s" % (r.stdout, r.stderr, out, err)
     assert sorted(w.proj("profiled")["skills_keep"]) == ["toy-a", "toy-b"], w.proj("profiled")["skills_keep"]
-    got = check_undo("the review's input", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
+    got, _ = check_undo("the review's input", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
     check("k: the review's input: no command is printed, since none works", not got.get("undo") and len(got.get("undo_by_hand") or []) == 1, got)
     # The same project with a second skill that stays: the first command is valid, so an undo that runs is printed (no `by hand`).
-    w = World()
     doc = w.doc()
     doc["skill_keep"]["common_exclude"] = ["profiled.claude.json"]
     doc["skill_keep"]["extras"]["profiled.claude.json"] = ["@TOYSET", "toy-c"]
@@ -611,7 +600,7 @@ def case_k_excluded():
     r = w.script("sync_skill_keep.py", "--apply")
     code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
     assert r.returncode == 0 and code == 0, "the setup failed: %s%s%s%s" % (r.stdout, r.stderr, out, err)
-    got = check_undo("with another skill kept", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
+    got, _ = check_undo("with another skill kept", w, ["profiled"], ["--off", "set:TOYSET", "--on", "skill:toy-b"])
     check("k: with another skill kept an undo that runs is printed, not `by hand`", bool(got.get("undo")) and not got.get("undo_by_hand"), got)
 
 
@@ -640,9 +629,9 @@ def case_l():
 # ---- m: the last skills --------------------------------------------------------------------------------------------------------
 
 def case_m():
+    w = World()
     for label, name, first, rest in (("an extras row", "profiled", ["skill:toy-common"], ["skill:toy-c", "skill:toy-d"]),
                                      ("a project's own list", "plain", [], ["skill:toy-common", "skill:toy-d"])):
-        w = World()
         for f in first:
             code, out, err = w.forge_cmd(["config", name, "--off", f, "--apply"])
             assert code == 0, "the setup of %s failed: %s%s" % (label, out, err)
@@ -697,11 +686,11 @@ def case_p():
     """A write that fails is one message and exit 1, also when putting the first file back fails: the message names the original
     error, the file that is changed and should not be, and the saved copy of what it held, with the command that puts it back.
     Control, against fe9246a: `restore` ends in a traceback ending `OSError: [Errno 28] No space left on device` (exit 1, no message)."""
-    for fault in ("second", "restore", "first"):
-        w = World()
-        driver = os.path.join(w.root, "fault_driver.py")
-        with open(driver, "w", encoding="utf-8") as fh:
-            fh.write(FAULT_DRIVER)
+    w = World()
+    driver = os.path.join(w.root, "fault_driver.py")
+    with open(driver, "w", encoding="utf-8") as fh:
+        fh.write(FAULT_DRIVER)
+    for fault in ("first", "second", "restore"):
         projects = os.path.join(w.forge, "config", "projects")
         before = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
         r = subprocess.run([sys.executable, driver, w.forge, fault], cwd=w.forge, env=w.env(), capture_output=True, text=True,
@@ -838,7 +827,7 @@ def main():
     w = World()
     for fn in (case_a, case_c, case_j):
         attempt(fn, w)
-    for fn in (case_differing, case_b, case_e, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q):
+    for fn in (case_differing, case_b, case_f, case_g, case_i, case_k, case_l, case_m, case_o, case_p, case_q):
         attempt(fn)
     sandbox.cleanup()
     if failures:

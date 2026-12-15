@@ -132,8 +132,11 @@ def first(text):
     return text.splitlines()[0] if text else ""
 
 
+_INPROC = helpers.inproc_runner(ROOT)
+
+
 def run(cwd, *args):
-    return helpers.fwx(cwd, "plan", *args)
+    return _INPROC(cwd, "plan", *args)
 
 
 def jline(r):

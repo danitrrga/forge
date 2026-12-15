@@ -443,6 +443,7 @@ CASES = [case_good, case_misses, case_outside, case_branching, case_setup, case_
 
 if __name__ == "__main__":
     real = runner(ROOT)
+    fast = helpers.inproc_runner(ROOT)
     for case in CASES:
-        case(real, s)
+        case(real if case is case_good else fast, s)
     s.done()
