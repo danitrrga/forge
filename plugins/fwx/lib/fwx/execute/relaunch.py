@@ -1,4 +1,6 @@
-"""`fwx wave run` with an orchestrator moves itself into an Orca terminal of its own, where the owner watches it (commands/wave.py `do_run`).
+"""`fwx wave run` and `fwx wave close` with an orchestrator move themselves into an Orca terminal of their own, where the owner watches them (commands/wave.py
+`do_run` and `do_close`: `verb` below is `run` or `close`, which changes the typed `wave <verb>`, the terminal's title, the messages and the way back to the
+run to resume; everything else is one path, so that a run and a close start and end alike).
 
 The orchestrator chat starts the run as a background process, so whatever the run prints goes into a file only the chat reads, and the base checks
 (execute/prepare.py, many minutes on a slow machine) run before anything shows in Orca. So, before it prepares anything, a run started with
@@ -42,16 +44,17 @@ from fwx.util import env_seconds
 RESULT = "FWX_WAVE_RUN_RESULT"
 POLL_S, START_S = 2.0, 120.0
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
-LINE = re.compile(r"run \S+ (done|failed|needs-owner): ")
-FORWARDED = ("CLAUDE_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "PATH")  # with every FWX_* but RESULT: what the run keeps of the chat's environment
-ENDED = "fwx wave run: the run's terminal was closed or its process ended before the run ended: see `fwx wave list`; "
+LINE = re.compile(r"(run|close) \S+ (done|failed|needs-owner): ")
+FORWARDED = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "PATH")  # with every FWX_* but RESULT: what the run keeps of the chat's environment
+ENDED = "fwx wave %s: the run's terminal was closed or its process ended before the %s ended: see `fwx wave list`; "
 PS_QUOTES = "'‘’‚‛"  # PowerShell ends a single-quoted string at any of these: each is doubled inside one
 _relaunched = False  # this process is the relaunched run: it never relaunches again
 
 
 def wanted(orchestrator, top, got):
     """Whether this `wave run` moves into a terminal of its own: an orchestrator, `orca` on PATH, not already in a live Orca terminal, not the relaunched
-    run, and none of the refusals `do_run` sees at once (`--resume` of no run or of an ended one, a live run on the branch)."""
+    run, and none of the refusals `do_run` sees at once (`--resume` of no run or of an ended one, a live run on the branch). A close has no such flags
+    (`got` empty: `do_close` refused a live run itself)."""
     if not orchestrator or _relaunched or os.environ.get(RESULT):
         return False
     try:
@@ -74,21 +77,21 @@ def _ps(s):
     return "'" + "".join(c * 2 if c in PS_QUOTES else c for c in s) + "'"
 
 
-def command(folder):
-    """The line typed into the terminal's shell for the run whose temp folder is `folder`."""
+def command(folder, verb="run"):
+    """The line typed into the terminal's shell for the `wave <verb>` whose temp folder is `folder`."""
     res, tmp = os.path.join(folder, "result.json"), os.path.join(folder, "fallback.json")
     if os.name == "nt":
-        return ("try { $fwxEnc=$env:PYTHONIOENCODING; $fwxRc=1; $env:%(var)s=%(res)s; $env:PYTHONIOENCODING='utf-8'; & %(exe)s %(fwx)s 'wave' 'run'; $fwxRc=$LASTEXITCODE } "
+        return ("try { $fwxEnc=$env:PYTHONIOENCODING; $fwxRc=1; $env:%(var)s=%(res)s; $env:PYTHONIOENCODING='utf-8'; & %(exe)s %(fwx)s 'wave' %(verb)s; $fwxRc=$LASTEXITCODE } "
                 "finally { Remove-Item Env:%(var)s -ErrorAction SilentlyContinue; $env:PYTHONIOENCODING=$fwxEnc; "
                 "if ((Test-Path -LiteralPath %(dir)s) -and -not (Test-Path -LiteralPath %(res)s)) { "
                 "Set-Content -LiteralPath %(tmp)s -Encoding Ascii -ErrorAction SilentlyContinue "
-                "-Value ('{\"code\": ' + [int]$fwxRc + ', \"line\": \"fwx wave run: the run exited ' + [int]$fwxRc + ' without a result\"}'); "
+                "-Value ('{\"code\": ' + [int]$fwxRc + ', \"line\": \"fwx wave %(what)s: the %(what)s exited ' + [int]$fwxRc + ' without a result\"}'); "
                 "Move-Item -LiteralPath %(tmp)s -Destination %(res)s -Force -ErrorAction SilentlyContinue } }") % {
-                    "var": RESULT, "res": _ps(res), "tmp": _ps(tmp), "dir": _ps(folder), "exe": _ps(sys.executable), "fwx": _ps(FWX)}
+                    "var": RESULT, "verb": _ps(verb), "what": verb, "res": _ps(res), "tmp": _ps(tmp), "dir": _ps(folder), "exe": _ps(sys.executable), "fwx": _ps(FWX)}
     q = shlex.quote
-    script = ("env %s=%s PYTHONIOENCODING=utf-8 %s %s wave run\nrc=$?\n"
+    script = ("env %s=%s PYTHONIOENCODING=utf-8 %s %s wave " + verb + "\nrc=$?\n"
               "if [ -d %s ] && [ ! -e %s ]; then\n"
-              "  printf '{\"code\": %%d, \"line\": \"fwx wave run: the run exited %%d without a result\"}\\n' \"$rc\" \"$rc\" > %s 2>/dev/null && mv -f %s %s 2>/dev/null\n"
+              "  printf '{\"code\": %%d, \"line\": \"fwx wave " + verb + ": the " + verb + " exited %%d without a result\"}\\n' \"$rc\" \"$rc\" > %s 2>/dev/null && mv -f %s %s 2>/dev/null\n"
               "fi\n") % (RESULT, q(res), q(sys.executable), q(FWX), q(folder), q(res), q(tmp), q(tmp), q(res))
     with open(os.path.join(folder, "run.sh"), "w", encoding="utf-8", newline="\n") as f:
         f.write(script)
@@ -129,21 +132,23 @@ def _say(line, code):
     return code
 
 
-def run_in_terminal(top, argv, got):
-    """Start `wave run argv` in a new Orca terminal of `top` and wait for it: (prints its line) its exit code; 2 when the terminal cannot be made or
-    nothing starts in it, 3 when it was closed or the run's process ended before the run did. `got` is the parsed flags (the title, the run to resume)."""
+def run_in_terminal(top, argv, got, verb="run", branch=None):
+    """Start `wave <verb> argv` in a new Orca terminal of `top` and wait for it: (prints its line) its exit code; 2 when the terminal cannot be made or
+    nothing starts in it, 3 when it was closed or the process ended before the run did. `got` is the parsed flags (the title, the run to resume);
+    `branch` is the checkout's, for a close (a run's is in `got`)."""
     began = time.time()
-    name = got.get("--resume") or os.path.basename(os.path.normpath(got["--part-dir"]))
-    title = "fwx run %s" % name
+    name = got.get("--resume") or os.path.basename(os.path.normpath(got["--part-dir"] if verb == "run" else got["--phase"]))
+    title = "fwx %s %s" % (verb, name)
+    branch = branch or got.get("--branch")
     folder = tempfile.mkdtemp(prefix="fwx-wave-run-")
     res = os.path.join(folder, "result.json")
     try:
         env = {k: v for k, v in os.environ.items() if (k.upper().startswith("FWX_") and k.upper() != RESULT) or k.upper() in FORWARDED}
         sysutil.write_private(os.path.join(folder, "launch.json"), json.dumps({"argv": list(argv), "cwd": os.getcwd(), "env": env}))
         try:
-            handle = orca.terminal_create(top, title, command(folder))
+            handle = orca.terminal_create(top, title, command(folder, verb))
         except orca.OrcaError as e:
-            return _say("fwx wave run: could not open the run's terminal in Orca: %s" % e, 2)
+            return _say("fwx wave %s: could not open the %s's terminal in Orca: %s" % (verb, verb, e), 2)
         poll, start_s = env_seconds("FWX_TERMINAL_POLL_S", POLL_S), env_seconds("FWX_TERMINAL_START_S", START_S)
         waited, seen, gone, pid = time.monotonic(), False, 0, None
         while True:
@@ -160,10 +165,11 @@ def run_in_terminal(top, argv, got):
                 print(done["line"], flush=True)
                 return done["code"]
             if gone >= 2:  # two polls in a row, so that the command's own line about an exit without a result lands first
-                run = got.get("--resume") or _run_on(top, got.get("--branch"), began)
-                return _say(ENDED + ("resume with `fwx wave run --resume %s`" % run if run else "no run was recorded yet: start it again with the same command"), 3)
+                run = got.get("--resume") or _run_on(top, branch, began)
+                again = ", then run `fwx wave close` again" if verb == "close" else ""
+                return _say(ENDED % (verb, verb) + ("resume with `fwx wave run --resume %s`%s" % (run, again) if run else "no run was recorded yet: start it again with the same command"), 3)
             if pid is None and time.monotonic() - waited > start_s and _pid(folder) is None:
-                return _say("fwx wave run: the run never started in its terminal `%s` within %d s: see that terminal in Orca" % (title, start_s), 2)
+                return _say("fwx wave %s: the %s never started in its terminal `%s` within %d s: see that terminal in Orca" % (verb, verb, title, start_s), 2)
             time.sleep(poll)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -220,8 +226,8 @@ def _launch(folder):
     return [str(a) for a in got["argv"]], got["cwd"], {str(k): str(v) for k, v in got["env"].items()}
 
 
-def reporting(fn):
-    """`fn` (`do_run`) as it is; in the relaunched run (FWX_WAVE_RUN_RESULT set) it also takes launch.json and writes its code and line to that file,
+def reporting(fn, verb="run"):
+    """`fn` (`do_run`, or `do_close` with verb `close`) as it is; in the relaunched run (FWX_WAVE_RUN_RESULT set) it also takes launch.json and writes its code and line to that file,
     however it ends. The variable is taken out of the environment first: what the run starts must never write the parent's result."""
     @functools.wraps(fn)
     def wrapped(argv):
@@ -232,7 +238,7 @@ def reporting(fn):
         _relaunched = True
         folder = os.path.dirname(path)
         if not os.path.isdir(folder):  # the waiting process gave up (its start bound) and removed the folder: nobody waits for this run
-            sys.stderr.write("fwx wave run: the waiting process gave up and removed %s, so this run does not start: start it again from the chat\n" % folder)
+            sys.stderr.write("fwx wave %s: the waiting process gave up and removed %s, so this %s does not start: start it again from the chat\n" % (verb, folder, verb))
             return 2
         _write(os.path.join(folder, "started.json"), {"pid": os.getpid()})
         out, err = _Tee(sys.stdout), _Tee(sys.stderr)
@@ -251,7 +257,7 @@ def reporting(fn):
             line = None if isinstance(e.code, int) or e.code is None else str(e.code)
             raise
         except BaseException as e:
-            line = "fwx wave run: %s: %s" % (type(e).__name__, e)
+            line = "fwx wave %s: %s: %s" % (verb, type(e).__name__, e)
             raise
         finally:
             sys.stdout, sys.stderr = out.stream, err.stream

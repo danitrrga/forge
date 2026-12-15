@@ -72,6 +72,7 @@ something that must stop it before it starts, exit 2 with a reason on stderr):
       that merged branches passes only when its own last `wave merge --final` was green (`why` says when it was not): the evidence
       row is the part's, so another run's green gate on the same head is not this run's
 """
+import functools
 import json
 import os
 import re
@@ -85,7 +86,7 @@ PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --bra
 RUN_USAGE = ("usage: fwx wave run --part-dir D --plane session|factory --branch W [--unattended] [--security] [--fix F] [--revert IDS] "
              "[--control-findings F] [--from gate] [--orchestrator orca_session_id:<uuid>]   |   fwx wave run --resume R [--orchestrator orca_session_id:<uuid>]\n")
 LIST_USAGE = "usage: fwx wave list [--json]\n"
-CLOSE_USAGE = "usage: fwx wave close --phase D [--pr N] [--issue KEY]\n"
+CLOSE_USAGE = "usage: fwx wave close --phase D [--pr N] [--issue KEY] [--orchestrator orca_session_id:<uuid>]\n"
 COST_USAGE = "usage: fwx wave cost --phase D [--json]\n"
 CHECK_USAGE = "usage: fwx base <sha> [--worktree P]   (sha: 7 to 40 hex digits)\n"
 SETUP_USAGE = "usage: fwx wave setup [--force]\n"
@@ -242,25 +243,48 @@ def do_run(argv):
     return {"done": 0, "failed": 1, "needs-owner": 3}[status]
 
 
+@functools.partial(relaunch.reporting, verb="close")
 def do_close(argv):
     """`wave close`: the close of a phase (execute/close.py says what it does). Exit 0 done, 1 the record does not pass or the closing review failed, 2 a usage error or a
-    refusal, 3 needs-owner (the closing review found something to fix). Prints the `Parcel:` line first, then one line per step."""
-    parsed = _parse(argv, (), ("--phase", "--pr", "--issue"))
+    refusal, 3 needs-owner (the closing review found something to fix). Prints the `Parcel:` line first, then one line per step, the cost block, and with
+    `--orchestrator` (the closing run steers that chat; started outside an Orca terminal it moves into one, as `wave run` does) last the line
+    `close <phase> <done|failed|needs-owner>: <the step lines joined by "; ">`, which the chat reads. A live run on the checkout's branch is exit 2 at once."""
+    parsed = _parse(argv, (), ("--phase", "--pr", "--issue", "--orchestrator"))
     if parsed is None or parsed[1] or "--phase" not in parsed[0] or ("--pr" in parsed[0] and not re.fullmatch(r"[1-9][0-9]*", parsed[0]["--pr"], re.ASCII)) \
             or ("--issue" in parsed[0] and not _RUN_NAME.match(parsed[0]["--issue"])):
         sys.stderr.write(CLOSE_USAGE)
         return 2
     got = parsed[0]
+    orch = got.get("--orchestrator")
+    if orch is not None and not _ORCHESTRATOR.match(orch):
+        sys.stderr.write("fwx wave close: --orchestrator takes orca_session_id:<uuid> (the address of the chat that starts the close), not %r\n" % orch)
+        return 2
+    lines = []
 
     def say(line):
         sys.stderr.write("fwx wave close: %s\n" % line)
+
+    def emit(line):
+        lines.append(line)
+        print(line, flush=True)
     try:
-        code = close.close(os.getcwd(), got["--phase"], got.get("--pr"), got.get("--issue"), say, lambda line: print(line, flush=True))
+        if orch:
+            top = base.require_top(os.getcwd())
+            branch = base.out(top, "symbolic-ref", "--short", "-q", "HEAD")
+            live = run_mod.holder(top, branch) if branch else None
+            if live:
+                raise base.WaveError("run %s is already running on %s (pid %s): wait for it, or resume it with `fwx wave run --resume %s`, then run `fwx wave close` again"
+                                     % (live["run"], branch, live.get("pid"), live["run"]))
+            if relaunch.wanted(orch, top, {}):
+                return relaunch.run_in_terminal(top, argv, got, "close", branch)
+        code = close.close(os.getcwd(), got["--phase"], got.get("--pr"), got.get("--issue"), say, emit, orch)
     except (base.WaveError, config.ConfigError, state.StateError) as e:
         sys.stderr.write("fwx wave close: %s\n" % e)
         return 2
     if code in (0, 1, 3):
         _close_cost(got["--phase"])
+        if orch:
+            print("close %s %s: %s" % (os.path.basename(os.path.normpath(got["--phase"])), {0: "done", 1: "failed", 3: "needs-owner"}[code], "; ".join(lines)), flush=True)
     return code
 
 

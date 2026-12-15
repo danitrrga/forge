@@ -14,7 +14,7 @@ The record is written to `<phase>/research/close-record.json`, checked by core.r
 labelled by `fwx tags label` (a severity is only raised). With no GitHub origin, or no --pr, the post and the labels are SKIP lines and the record stays in
 the phase folder. Prints `Parcel: <severity> [<tags>]: <why>` first: the line that goes to the top of the PR body.
 
-`close(cwd, phase_dir, pr, issue, say, emit)` is the exit code, each line given to `emit` as it is known (the `Parcel:` line is the first, before the closing review's own progress lines): 0 done, 1 the record does not pass (or the closing review failed), 3 needs-owner;
+`close(cwd, phase_dir, pr, issue, say, emit, orchestrator=None)` is the exit code (the closing run steers `orchestrator`, as `wave run --orchestrator` does), each line given to `emit` as it is known (the `Parcel:` line is the first, before the closing review's own progress lines): 0 done, 1 the record does not pass (or the closing review failed), 3 needs-owner;
 WaveError for what stops it before anything is written. Imports the standard library, fwx.config, fwx.plan, fwx.plan_step, fwx.state, fwx.core and
 execute.base, orca, prepare, review and run.
 """
@@ -188,7 +188,7 @@ def _reuse(top, phase, base, head, parcel, files):
     return None
 
 
-def _fresh(top, cfg, phase, data, tasks, criteria, base, head, say):
+def _fresh(top, cfg, phase, data, tasks, criteria, base, head, say, orchestrator=None):
     """The closing review: a run of its own, driven to its end. (status, line, state of the run)."""
     paths = state.phase_paths(phase)
     branch = out(top, "symbolic-ref", "--short", "-q", "HEAD")
@@ -214,7 +214,7 @@ def _fresh(top, cfg, phase, data, tasks, criteria, base, head, say):
     }
     lock = run_mod.lock_branch(top, branch)  # held to the end of the process, as `wave run` holds it
     try:
-        status, line, kept = run_mod.drive(args, top, {"control": None, "orchestrator": None}, None)
+        status, line, kept = run_mod.drive(args, top, {"control": None, "orchestrator": orchestrator}, None)
     finally:
         lock.close()
     for k in kept:
@@ -227,7 +227,7 @@ def _fwx(top, *words):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
-def close(cwd, phase_dir, pr, issue, say, emit):
+def close(cwd, phase_dir, pr, issue, say, emit, orchestrator=None):
     """The exit code: the module's text."""
     top = require_top(cwd)
     cfg = config.load(top)
@@ -249,7 +249,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         if shut:
             rec, how = shut[0], "reused the closing review of run %s (it covered %s)" % (shut[1], head[:8])
         else:
-            status, line, st = _fresh(top, cfg, phase, data, tasks, criteria, base, head, say)
+            status, line, st = _fresh(top, cfg, phase, data, tasks, criteria, base, head, say, orchestrator)
             if status != "done" or not st:
                 emit("closing review: %s" % line)
                 return 3 if status == "needs-owner" else 1

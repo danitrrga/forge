@@ -201,9 +201,16 @@ class World:
     def phase(self):
         """A phase folder holding a plan of one task on README.md: its close is a low parcel, which needs no review and no GitHub."""
         folder = os.path.join(self.repo, "01-alpha")
+        if os.path.exists(folder):
+            return folder
+        helpers.git(self.repo, "checkout", "-q", "-b", "phase")  # a parcel is never low by default: the phase branch changes README.md
+        helpers.write(self.repo, "README.md", "x\n")
+        helpers.git(self.repo, "add", "README.md")
+        helpers.git(self.repo, "commit", "-q", "-m", "docs")
         helpers.write(folder, "plan.md", "---\n%s\n---\n\nbody\n" % json.dumps({"tasks": [{
             "id": "T1", "part": 1, "type": "feature", "wave": 1, "files": ["README.md"], "depends_on": [],
-            "tests": [{"run": "python3 t.py", "measures": "m", "red": "r"}], "size": "small", "ui": False}], "criteria": []}))
+            "tests": [{"run": "python3 t.py", "measures": "m", "red": "r"}], "size": "small", "ui": False}],
+            "size": {"tag": "small", "parts": 1, "agents": 2}, "criteria": [{"id": "C1", "text": "it works", "measure": "m1"}, {"id": "C2", "text": "it is tested", "measure": "m2"}], "not_built": [], "later": []}))
         return folder
 
     def close(self, *flags, **env):
@@ -327,6 +334,7 @@ def case_close(w):
     """The close moves into a terminal of its own like a run: one `terminal create` titled after the phase, `'wave' 'close'` typed, its arguments and the
     chat's CLAUDE_CODE_SESSION_ID in launch.json, the close's last line (`close <phase> done: ...`) and its code back; a live run on the branch is refused
     at once with no terminal."""
+    w.phase()
     r = w.close("--orchestrator", ORCH, CLAUDE_CODE_SESSION_ID="chat-session-1")
     made = w.creates()
     S.ok("close relaunch: one terminal create titled fwx close <phase>", len(made) == 1 and flag(made[0], "--title") == "fwx close 01-alpha"
@@ -347,12 +355,12 @@ def case_close(w):
     S.eq("close relaunch: launch.json carries the chat's session id", (launch.get("env") or {}).get("CLAUDE_CODE_SESSION_ID"), "chat-session-1")
 
     before = len(w.creates())
-    w.plant("run-live", "master", pid=os.getpid())
-    code = ("import json, os, sys, time\nsys.path.insert(0, %r)\nfrom fwx.execute import run\nlock = run.lock_branch(%r, 'master')\n"
+    code = ("import json, os, sys, time\nsys.path.insert(0, %r)\nfrom fwx.execute import run\nlock = run.lock_branch(%r, 'phase')\n"
             "print('ready', flush=True)\ntime.sleep(60)\n") % (os.path.join(ROOT, "lib"), w.repo)
     holder = subprocess.Popen([sys.executable, "-c", code], cwd=w.repo, env=helpers.clean_env(), stdout=subprocess.PIPE, text=True)
     try:
         ready = holder.stdout.readline().strip() == "ready"
+        w.plant("run-live", "phase", pid=holder.pid)
         r = w.close("--orchestrator", ORCH)
         S.ok("close refusals: a live run holds the branch: exit 2 at once, no terminal", ready and r.returncode == 2 and "run-live is already running" in r.stderr
              and len(w.creates()) == before, "got %r %r %r %r" % (ready, r.returncode, r.stderr[-300:], w.creates()[before:]))
@@ -363,8 +371,8 @@ def case_close(w):
 
 def case_close_closed(w):
     """The terminal of a close is closed before it wrote a result: exit 3, naming the run to resume and then the close again."""
-    for name, started in (("run-close", time.time() + 600),):
-        w.plant(name, "master", started=started)
+    w.phase()
+    w.plant("run-close", "phase", started=time.time() + 600)
     r = w.close("--orchestrator", ORCH)
     S.eq("close, closed terminal: exit 3", r.returncode, 3)
     S.ok("close, closed terminal: names the run to resume and the close again", "resume with `fwx wave run --resume run-close`" in last(r.stdout) and "`fwx wave close`" in last(r.stdout),
