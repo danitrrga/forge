@@ -109,6 +109,7 @@ def case_ci_red(S):
         S.eq("a close fix whose CI stays red: the close run is needs-owner, exit 3", (res.get("status"), r.returncode), ("needs-owner", 3))
         S.ok("a close fix whose CI stays red: the reason names the rounds and open finding -> %r" % res.get("why"),
              "mechanical limit exhausted (2/2)" in (res.get("why") or "") and "the gate failed" in (res.get("why") or ""))
+        S.ok("a close fix whose CI stays red: the stop names the finding still open", "(open: r1-F1)" in (res.get("why") or ""), res.get("why"))
         S.eq("a close fix whose CI stays red: two review rounds, two mechanical granted and one refused, in the run's own steps", len(w.steps(st["run"], "fix-round")) if st else None, 5)
     finally:
         wr._cleanup_world(w)
