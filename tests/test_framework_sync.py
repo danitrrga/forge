@@ -920,6 +920,7 @@ for label, field, value in (("checks_quick list", "checks_quick", ["pnpm tsc", "
                             ("worktree_setup list", "worktree_setup", ["npm ci", "make deps"]),
                             ("worktree_setup empty", "worktree_setup", []),
                             ("check_timeout_s 2700", "check_timeout_s", 2700),
+                            ("wave_ci true", "wave_ci", True), ("wave_ci false", "wave_ci", False),
                             ("check_timeout_s 604800 (7 days)", "check_timeout_s", 604800),
                             ("ui_image in a subfolder", "ui_image", dict(GOOD_IMG, dockerfile="ui/Dockerfile"))):
     why = lib.project_error({"project": "x", "project_path": "/x", field: value})
@@ -935,6 +936,8 @@ for label, field, value, word in (
         ("worktree_setup with an empty command", "worktree_setup", ["npm ci", ""], "worktree_setup"),
         ("worktree_setup with a blank command", "worktree_setup", ["  "], "worktree_setup"),
         # check_timeout_s is the seconds a check may run before fwx stops it: a positive whole number (a bool is an int in Python).
+        # wave_ci turns on fwx's CI after every wave (CI minutes cost money on a private repository): a bool, nothing else.
+        ("wave_ci \"yes\"", "wave_ci", "yes", "wave_ci"),
         ("check_timeout_s 0", "check_timeout_s", 0, "check_timeout_s"),
         ("check_timeout_s -1", "check_timeout_s", -1, "check_timeout_s"),
         ("check_timeout_s \"2700\"", "check_timeout_s", "2700", "check_timeout_s"),
@@ -1026,6 +1029,17 @@ we.run()
 pe = (load(fwfile(ppe)) or {}).get("project", {})
 check("fields: with an empty worktree_setup, project.worktree_setup is not written either -- %s" % pe.get("worktree_setup", "missing from fwx.json"),
       bool(pe) and "worktree_setup" not in pe, pe)
+
+# wave_ci reaches project.wave_ci of the file, and is written only when the project sets it (rule 2: a project without it leaves the
+# file as it was; fwx reads a missing key as false).
+ppv = project()
+wv = World()
+wv.put(project_file(ppv, name="waveci", wave_ci=True))
+wv.run()
+pv = (load(fwfile(ppv)) or {}).get("project", {})
+check("wave_ci: the project file reaches fwx.json project.wave_ci -- %s" % pv.get("wave_ci", "no key"), pv.get("wave_ci") is True, pv)
+check("wave_ci: without it, project.wave_ci is not written -- %s" % pd.get("wave_ci", "no key"), "wave_ci" not in pd, pd)
+check("wave_ci: fwx's reader accepts the generated file with it -- %s" % fwx_reads({"project": pv}), fwx_reads({"project": pv}) is None, pv)
 
 # team reaches project.team of the file, from the project's own file or from its shared file, and is written only when true (rule 2: a
 # project without it leaves the file as it was).

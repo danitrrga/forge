@@ -156,6 +156,8 @@ def _document(prof, name, ppath):
         doc["project"]["app_run"] = copy.deepcopy(prof["app_run"])
     if "check_timeout_s" in prof:  # likewise: without it the file is as it was and fwx applies its default (1200 s)
         doc["project"]["check_timeout_s"] = prof["check_timeout_s"]
+    if "wave_ci" in prof:  # likewise: without it the file is as it was and fwx reads false (no CI between waves)
+        doc["project"]["wave_ci"] = prof["wave_ci"]
     if prof.get("team") is True:  # likewise: only a team project names it
         doc["project"]["team"] = True
     if prof.get("docs_branch") is True:  # likewise: only a team project that keeps its documents on a branch of their own

@@ -381,6 +381,8 @@ PROJECT_FIELDS = {
     # `app_run` how the UI walk starts and stops the app. The shapes of the two objects are in APP_RUN_FIELDS and UI_IMAGE_KEYS,
     # checked by _object_error.
     "checks_quick": (list, str), "default_branch_protected": bool, "ui_image": dict, "app_run": dict,
+    # `wave_ci` turns on fwx's CI after every wave (off by default: CI minutes cost money on a private repository).
+    "wave_ci": bool,
     # Shell commands (e.g. ["npm ci"]) the framework runs inside each worktree it makes, before any check runs there: a
     # fresh worktree has none of the project's installed dependencies. `fwx wave setup` runs them; each must name something.
     "worktree_setup": (list, str),
