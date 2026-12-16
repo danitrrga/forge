@@ -66,12 +66,13 @@ def project_key(path):
     return os.path.normpath(path).replace("\\", "/")
 
 
-def is_drive_twin(k, fk):
-    """Whether key `k` is `fk` with only its drive letter's case changed (`c:/x` beside `C:/x`): Claude Code writes both
-    on Windows, so the twin is its own key, never a duplicate to fold in. Off Windows no key has a drive letter."""
-    k = project_key(k)
-    return (sysutil.WINDOWS and len(fk) > 1 and fk[1] == ":" and k != fk
-            and k[0].lower() == fk[0].lower() and k[1:] == fk[1:])
+def drive_twin(fk):
+    """Project key `fk` with only its drive letter's case changed (`c:/x` for `C:/x`), or None: Claude Code writes both on
+    Windows, so the twin is its own key, never a duplicate to fold in. Off Windows no key has a drive letter. Only this
+    exact spelling is a twin; `c:\\x` or `c:/x/` is still a duplicate."""
+    if sysutil.WINDOWS and len(fk) > 1 and fk[1] == ":" and fk[0].isalpha():
+        return fk[0].swapcase() + fk[1:]
+    return None
 
 
 def merge_project_entry(dst, src):
@@ -994,7 +995,7 @@ class ClaudeJson:
         # case -- on Linux `/x/App` is another directory, not a duplicate of `/x/app`).
         # Claude Code's own drive-letter twin is not a duplicate: it writes a Windows folder as both `C:/x` and `c:/x`
         # and reads the trust from `c:/x`, so folding it in asked the trust question every session.
-        twins = [k for k in projects if k != fk and is_drive_twin(k, fk)]
+        twins = [k for k in projects if k == drive_twin(fk)]
         dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(project_key(k)) == os.path.normcase(fk)]
         for dk in dups:
             print("   ! removing duplicate project key:", dk)

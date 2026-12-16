@@ -210,9 +210,6 @@ def check():
     [(label, path, text)]}) and the mise and python3 that were asked. A list that cannot be read or is empty
     is one FAIL named `toolchain`."""
     todo = {"tools": [], "pip": [], "files": []}
-    if sysutil.WINDOWS:  # mise there holds only some tools, the rest come from their own installers (winget, Claude Code's)
-        return [lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "the mise toolchain is set up on Linux and macOS only; "
-                           "on Windows each tool comes from its own installer")], todo, ""
     if not os.path.exists(MANIFEST):
         return [lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "no config/toolchain.json, so no third-party tool is pinned "
                            "(examples/toolchain.json is the template)")], todo, ""
@@ -332,7 +329,12 @@ def cmd(a):
 def row():
     """The `toolchain` row of forge doctor: check() without --fix, in one result that says how many it looked at.
     FAIL when something fails (or the list is empty); WARN when a pip library is present at another version,
-    which nothing here changes; SKIP when there is no file; else PASS."""
+    which nothing here changes; SKIP when there is no file, or on Windows; else PASS. On Windows mise holds only some
+    tools and the rest come from their own installers (winget, Claude Code's), so the row is not armed there; `forge
+    toolchain` and `forge update` still run the check when asked."""
+    if sysutil.WINDOWS:
+        return lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "the mise toolchain is set up on Linux and macOS only; "
+                          "on Windows each tool comes from its own installer (`forge toolchain` still checks it when asked)")
     results, _, _ = check()
     if len(results) == 1 and results[0].name == "toolchain":
         return results[0]

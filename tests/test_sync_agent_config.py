@@ -392,6 +392,16 @@ if WINDOWS:
     got = json.loads(read(CJ))["projects"]
     check(other not in got and got.get(key(a), {}).get("allowedTools") == ["kept"],
           "a key differing in case past the drive letter was not folded in: %r" % sorted(got))
+    # Only Claude Code's exact spelling is a twin: `c:\x` is still a duplicate (both reviewers of PR 425; red when the
+    # twin was matched after project_key(): "a backslash spelling of the twin was kept: [...'c:\\...']").
+    reset_home()
+    a = os.path.join(TOY, "drivebs", "projects", "a")
+    bs = (key(a)[0].swapcase() + key(a)[1:]).replace("/", "\\")
+    seed(CJ, json.dumps({"projects": {key(a): {}, bs: {"allowedTools": ["kept"]}}}))
+    case("drivebs", {"a": {}})
+    got = json.loads(read(CJ))["projects"]
+    check(bs not in got and got.get(key(a), {}).get("allowedTools") == ["kept"],
+          "a backslash spelling of the twin was kept: %r" % sorted(got))
 
 # The same fold when a relocation lands on a key that already exists.
 reset_home()
