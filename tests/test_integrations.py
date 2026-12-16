@@ -64,7 +64,7 @@ for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG", "CODEX_HOME"):
 os.environ.update(sandbox.GIT_ENV)
 sys.path.insert(0, REPO)
 from forge import lib  # noqa: E402
-# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# The cases switch consent on and test what forge does with them; off Linux forge does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 # hooks reads the settings file when it is imported, and this checkout's config/forge.json is
@@ -72,7 +72,7 @@ lib.LINUX_ONLY_INTEGRATIONS = ()
 # bin/forge init" at the import).
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
-    json.dump({"integrations": {"codex": True, "gsd": True, "hindsight": True}}, fh)
+    json.dump({"integrations": {"codex": True, "gsd": True}}, fh)
 from forge import hooks  # noqa: E402
 
 failures, n_cases = [], [0]
@@ -95,7 +95,7 @@ def attempt(fn, *a, **k):
 
 def toy_settings(n, **over):
     """Write toy config/forge.json number n, point lib at it and reload hooks over it."""
-    doc = {"integrations": {"codex": True, "gsd": True, "hindsight": True},
+    doc = {"integrations": {"codex": True, "gsd": True},
            "user_settings": {}, "user_hooks": []}
     doc.update(over)
     doc = {k: v for k, v in doc.items() if v is not None}  # an override of None drops the key
@@ -131,22 +131,18 @@ def commands(rows):
 
 # 1. Off integrations. Entries holding forge's exact command go, whatever their matcher or timeout;
 # a foreign entry under the same marker stays; the rows of an integration that is off are not written.
-h = toy_settings(1, integrations={"codex": True, "gsd": False, "hindsight": False})
-hs_up = 'node "%s/claude-hook.js"' % h.HINDSIGHT_DIST
-hs_stop = 'node "%s/claude-stop-hook.js"' % h.HINDSIGHT_DIST
-foreign = 'node /somewhere/else/.hindsight/coding-agents/dist/claude-hook.js'
-doc = {"hooks": {"UserPromptSubmit": [group(hs_up, 99, "Odd"), group(foreign, 30)],
-                 "Stop": [group(hs_stop, 60)]}}
+h = toy_settings(1, integrations={"codex": True, "gsd": False})
+md_cmd = lib.hook_command("python3", h.SYNC_DIR + "/memory_doctor.py", "--hook")  # a retired row (_RETIRED_ROWS)
+foreign = "python3 /somewhere/else/memory_doctor.py --hook"
+doc = {"hooks": {"SessionStart": [group(md_cmd, 99, "Odd"), group(foreign, 30)]}}
 notes = attempt(h.reconcile, doc, h.CLAUDE)
-ups, stops = (entries(doc, e) for e in ("UserPromptSubmit", "Stop"))
-check("off integrations: the exact commands go, whatever the matcher and timeout",
-      not any(c == hs_up for c, _, _ in ups) and not any(c == hs_stop for c, _, _ in stops),
-      "UserPromptSubmit %r, Stop %r, notes %r" % (ups, stops, notes))
-check("off integrations: a foreign `coding-agents` entry stays (nothing removes by marker)",
-      (foreign, None, 30) in ups, "UserPromptSubmit %r" % (ups,))
-off_markers = {"claude-hook.js", "coding-agents"}
-written = sorted({r[3] for r in h.USER_HOOKS} & off_markers)
-check("off integrations: no row of an off integration is written", not written,
+starts = entries(doc, "SessionStart")
+check("retired row: the exact command goes, whatever the matcher and timeout",
+      not any(c == md_cmd for c, _, _ in starts), "SessionStart %r, notes %r" % (starts, notes))
+check("retired row: a foreign entry under the same marker stays (nothing removes by marker)",
+      (foreign, None, 30) in starts, "SessionStart %r" % (starts,))
+written = sorted({r[3] for r in h.USER_HOOKS} & {"memory_doctor.py"})
+check("retired row: it is not written, and it is a row to take out", not written and md_cmd in [r[1] for r in h.OFF_HOOKS],
       "USER_HOOKS still holds the markers %r" % (written,))
 # U1 of 8.2: the read-injection scanner is forge's own core row, not GSD's. Seen red against master (d595a08, where the
 # row was gated by `gsd`), before hooks.py and the git mv:
@@ -160,26 +156,18 @@ check("gsd off: read-injection-scanner row missing",
 check("gsd off: no row names GSD's own gsd-read-injection-scanner.js any more",
       not [r for r in h.USER_HOOKS + h.OFF_HOOKS if "gsd-read-injection-scanner" in r[1]],
       "rows %r" % ([r[1] for r in h.USER_HOOKS + h.OFF_HOOKS if "gsd-read-injection-scanner" in r[1]],))
-check("off integrations: forge's other rows still are (read scanner, session sync), the memory gate follows hindsight",
+check("off integrations: forge's other rows still are (read scanner, session sync), the retired memory gate is not",
       {SCAN_MARKER, "forge session-start"} <= {r[3] for r in h.USER_HOOKS}
       and "memory_doctor.py" not in {r[3] for r in h.USER_HOOKS},
       "markers %r" % sorted(r[3] for r in h.USER_HOOKS))
-# the codex rows go from codex's file whether or not their integration is on (it is off here)
-cdoc = {"hooks": {"UserPromptSubmit": [group('node "%s/codex-hook.js"' % h.HINDSIGHT_DIST, 30)]}}
-attempt(h.drop_codex_entries, cdoc)
-check("off integrations: the codex rows go from codex's file too",
-      not entries(cdoc, "UserPromptSubmit") or all("codex-hook.js" not in c for c, _, _ in entries(cdoc, "UserPromptSubmit")),
-      "%r" % (entries(cdoc, "UserPromptSubmit"),))
-
 # 2. The same file with the integrations on writes those rows, from the code, after the table's start.
 h = toy_settings(2)
 markers = [r[3] for r in h.USER_HOOKS]
-check("integrations on: hindsight rows are in the table",
-      {"coding-agents", SCAN_MARKER} <= set(markers),
+check("integrations on: the core rows are in the table",
+      {"forge session-start", SCAN_MARKER} <= set(markers),
       "markers %r" % (markers,))
 check("integrations on: ROW_INTEGRATION names the owner of each gated marker",
-      getattr(h, "ROW_INTEGRATION", {}) == {"coding-agents": "hindsight", "memory_doctor.py": "hindsight",
-                                           "guard_tool_use.py --consent": "consent"},
+      getattr(h, "ROW_INTEGRATION", {}) == {"guard_tool_use.py --consent": "consent"},
       "ROW_INTEGRATION = %r" % (getattr(h, "ROW_INTEGRATION", None),))
 
 # 3. Rows that are not forge's come from `user_hooks`, appended after the code's, <ROOT> expanded.
@@ -236,8 +224,8 @@ check("a settings file with two user_hooks rows: the code's rows, then the two i
       "%d rows (code %d), last two %r" % (len(real), code_rows, real[-2:]))
 h = toy_settings(12, user_hooks=two, integrations={n: True for n in lib.INTEGRATIONS})
 real = [(r[0], r[3]) for r in h.USER_HOOKS]
-check("all integrations on and two user_hooks rows: 8 rows (6 and the two; the two Hindsight rows are written per project), the two after the code's",
-      len(real) == 8 and real[-2:] == [("UserPromptSubmit", "prompt_guard.py"), ("SessionStart", "toy_audit.py")],
+check("all integrations on and two user_hooks rows: the code's rows and the two, the two after the code's",
+      len(real) == len(toy_settings(13, integrations={n: True for n in lib.INTEGRATIONS}).USER_HOOKS) + 2 and real[-2:] == [("UserPromptSubmit", "prompt_guard.py"), ("SessionStart", "toy_audit.py")],
       "%d rows, last two %r" % (len(real), real[-2:]))
 
 # 6. user_settings come from the file: its keys and nothing else.
@@ -253,7 +241,7 @@ check("user_settings: model and env come from the file, and no other key of the 
 os.remove(h.USER_SETTINGS)
 
 # 7. Codex off: the writer says so and writes no file.
-h = toy_settings(7, integrations={"codex": False, "gsd": True, "hindsight": True})
+h = toy_settings(7, integrations={"codex": False, "gsd": True})
 line = attempt(h.write_codex_hooks, ctx)
 check("codex off: the writer says NOT RUN, NOT ARMED and writes no file",
       isinstance(line, str) and "NOT RUN, NOT ARMED" in line and "codex" in line and not os.path.exists(h.CODEX_HOOKS),
@@ -268,7 +256,9 @@ check("codex off: the writer says NOT RUN, NOT ARMED and writes no file",
 # entry of forge's is not rewritten" (the rows were appended to it).
 cfg_row = {"event": "UserPromptSubmit", "command": "python3 <ROOT>/toy_codex_row.py", "timeout": 10,
            "marker": "toy_codex_row.py", "matcher": None, "agents": ["claude", "codex"]}
-h = toy_settings(8, user_hooks=[cfg_row])
+cfg_stop = {"event": "Stop", "command": "python3 <ROOT>/toy_codex_stop.py", "timeout": 60,
+            "marker": "toy_codex_stop.py", "matcher": None, "agents": ["claude", "codex"]}
+h = toy_settings(8, user_hooks=[cfg_row, cfg_stop])
 line = attempt(h.write_codex_hooks, ctx)
 check("codex on, no file: the writer writes none and says nothing changed",
       isinstance(line, str) and "already current" in line and not os.path.exists(h.CODEX_HOOKS),
@@ -276,10 +266,10 @@ check("codex on, no file: the writer writes none and says nothing changed",
 if os.path.exists(h.CODEX_HOOKS):
     os.remove(h.CODEX_HOOKS)
 codex_row_cmd = lib.hook_command("python3", h.ROOT + "/toy_codex_row.py") if os.name == "nt" else "python3 %s/toy_codex_row.py" % h.ROOT
+codex_stop_cmd = lib.hook_command("python3", h.ROOT + "/toy_codex_stop.py") if os.name == "nt" else "python3 %s/toy_codex_stop.py" % h.ROOT
 forge_cmds = {"PostToolUse": [(lib.hook_command("node", h.HOOK_DIR + "/read-injection-scanner.js"), "Read", 10)],
-              "UserPromptSubmit": [('node "%s/codex-hook.js"' % h.HINDSIGHT_DIST, None, 30),
-                                   (codex_row_cmd, None, 10)],
-              "Stop": [('node "%s/codex-stop-hook.js"' % h.HINDSIGHT_DIST, None, 60)]}
+              "UserPromptSubmit": [(codex_row_cmd, None, 10)],
+              "Stop": [(codex_stop_cmd, None, 60)]}
 foreign_cmds = {"UserPromptSubmit": [("node /opt/herdr/notify.js", None, 5), ("node /other/codex-hook.js", None, 30)],
                 "Notification": [("python3 /x/desktop_notify.py", None, 5)]}
 doc = {"theme": "toy", "hooks": {}}
@@ -330,7 +320,7 @@ check("write_user_settings settles (the second run is already current, no proxy 
       isinstance(line, str) and "already current" in line and "direct to Anthropic" not in line and "proxy" not in line,
       "returned %r" % (line,))
 
-# 10. A stranger's table. memory_doctor.py --hook follows hindsight. A stranger's GSD entries under the
+# 10. A stranger's table. A stranger's GSD entries under the
 # same file names (GSD's own installer writes them into ~/.claude/settings.json, other commands) are
 # never replaced and never removed. The engine carries no row that is one machine's own: a machine's
 # desktop notifier or project router is a `user_hooks` row in its config/forge.json (no `house_hooks` switch).
@@ -338,9 +328,9 @@ check("write_user_settings settles (the second run is already current, no proxy 
 # switch): no row of the two machine-own scripts is written" -- markers ['omarchy_notify.py', 'ref_corpus_router.py'].
 HOUSE_MARKERS = {"ref_corpus_router.py", "omarchy_notify.py"}
 ONE = {"memory_doctor.py"}  # the scanner is a core row (SCAN_MARKER), written in every config
-stranger = {"codex": False, "gsd": True, "hindsight": False}
+stranger = {"codex": False, "gsd": True}
 h = toy_settings(20, integrations=stranger)
-check("stranger (gsd on, hindsight off): the memory gate row is not written",
+check("stranger (gsd on): the memory gate row is not written",
       not (ONE & {r[3] for r in h.USER_HOOKS}), "USER_HOOKS holds %r" % (sorted(ONE & {r[3] for r in h.USER_HOOKS}),))
 own = "node /x/.claude/hooks/gsd-prompt-guard.js"
 scan = "node /x/.claude/hooks/gsd-read-injection-scanner.js"
@@ -362,24 +352,16 @@ h = toy_settings(22, house_hooks=True)
 m = {r[3] for r in h.USER_HOOKS} | {r[3] for r in h.OFF_HOOKS}
 check("house_hooks true (the retired switch): no row of the two machine-own scripts is written or taken out",
       not (HOUSE_MARKERS & m) and not hasattr(h, "ROW_HOUSE"), "markers %r, ROW_HOUSE %s" % (sorted(HOUSE_MARKERS & m), hasattr(h, "ROW_HOUSE")))
-h = toy_settings(24, integrations={"codex": True, "gsd": True, "hindsight": False})
-check("hindsight off: memory_doctor.py --hook is not written", "memory_doctor.py" not in {r[3] for r in h.USER_HOOKS},
-      "markers %r" % (sorted(r[3] for r in h.USER_HOOKS),))
-
-# The full config (hindsight on) writes the core table, in the same order.
+# The full config writes the core table, in the same order.
 h = toy_settings(25)
 got = [(r[0], r[3], r[2], r[4], r[5], r[1]) for r in h.USER_HOOKS]
 BOTH_A = ("claude", "codex")
 want = [
     ("PostToolUse", SCAN_MARKER, 10, "Read", BOTH_A, lib.hook_command("node", h.HOOK_DIR + "/read-injection-scanner.js")),
-    ("SessionStart", "memory_doctor.py", 15, None, ("claude",), lib.hook_command("python3", h.SYNC_DIR + "/memory_doctor.py", "--hook")),
 ]
-# The two Claude coding-agents rows are written per project (tests/test_hindsight_project_hooks.py);
-# the two Codex ones stay here.
-check("full config: today's rows, in today's order (read scanner, session sync, memory gate, the two codex coding-agents rows)",
-      [g for g in got if g[1] not in ("forge session-start", "coding-agents")] == want
-      and [g[1] for g in got] == [SCAN_MARKER, "forge session-start", "memory_doctor.py"] + ["coding-agents"] * 2
-      and [g[4] for g in got if g[1] == "coding-agents"] == [("codex",)] * 2,
+check("full config: today's rows, in today's order (read scanner, session sync)",
+      [g for g in got if g[1] != "forge session-start"] == want
+      and [g[1] for g in got] == [SCAN_MARKER, "forge session-start"],
       "got %r" % (got,))
 
 # 11. An event list that forge's own removal empties goes with its key; one that was empty before, or
@@ -394,7 +376,7 @@ def read_json_file(p):
         return json.load(fh)
 
 
-ON = {"codex": True, "gsd": False, "hindsight": False, "consent": True}
+ON = {"codex": True, "gsd": False, "consent": True}
 OFF = dict(ON, consent=False)
 CONSENT_CMD = lambda d: lib.hook_command("python3", d + "/guard_tool_use.py", "--consent")  # noqa: E731
 foreign_stop = "node /elsewhere/own-stop.js"
@@ -468,7 +450,7 @@ REAL_PATH = os.environ.get("PATH", "")
 
 def int_row(path_dir, **on):
     """The integrations row's lines as (level, detail), with PATH holding only `path_dir` and the switches `on`."""
-    toy_settings(20 + len(failures) + n_cases[0], integrations=dict({"codex": False, "gsd": False, "hindsight": False}, **on))
+    toy_settings(20 + len(failures) + n_cases[0], integrations=dict({"codex": False, "gsd": False}, **on))
     os.environ["PATH"] = path_dir
     try:
         got = attempt(cli.integrations_row)
@@ -507,6 +489,43 @@ rows = int_row(EMPTY_BIN, codex=True)
 check("codex on, no codex on PATH: the closing line counts it as checked (a FAIL is not a SKIP)",
       isinstance(rows, list) and rows[-1] == ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)"), "rows %r" % (rows,))
 check("the integrations row has no line for mempalace (retired)", only(rows, "mempalace") == [], "rows %r" % (rows,))
+
+# 12. Hindsight was removed (14.1/T1): the switch, its rows and its generator step are gone, and a forge.json that still has the
+# key is refused by every command, with one line that says what replaced it.
+# Seen failing on e677d1b (the code with Hindsight in it), 6 of the cases red (the two doctor ones too, as forge doctor):
+#   FAIL INTEGRATIONS is exactly codex, agy and consent -- INTEGRATIONS is ['codex', 'agy', 'hindsight', 'consent'], want ['codex', 'agy', 'consent']
+#   FAIL doctor: no row of the integrations table, the Linux-only table or the checks names Hindsight -- needs ['agy', 'codex', 'consent',
+#        'hindsight'], Linux-only {'memory': 'Hindsight memory', ...}
+#   FAIL integrations.hindsight true: forge sync exits 1 with one line ... -- forge sync exits 1, lines naming it ['== Hindsight coding-agents
+#        (config + runtime) ==', '   hindsight config and runtime check -> NOT RUN, NOT ARMED: hindsight is ...'] (the key was accepted, with
+#        false too, and forge doctor printed a `hindsight` integrations line)
+# Negative control: the refusal taken out of lib._settings makes both sync cases fail (the exit is then 0).
+check("INTEGRATIONS is exactly codex, agy and consent", lib.INTEGRATIONS == ("codex", "agy", "consent"),
+      "INTEGRATIONS is %r, want ['codex', 'agy', 'consent']" % (list(lib.INTEGRATIONS),))
+check("doctor: no row of the integrations table, the Linux-only table or the checks names Hindsight",
+      not [n for n in list(cli.INTEGRATION_NEEDS) + list(cli.LINUX_ONLY) + [r[0] for r in cli.CHECKS] if "hindsight" in n.lower()]
+      and not [v for v in cli.LINUX_ONLY.values() if "hindsight" in v.lower()],
+      "needs %r, Linux-only %r, checks %r" % (sorted(cli.INTEGRATION_NEEDS), cli.LINUX_ONLY, [r[0] for r in cli.CHECKS]))
+import subprocess  # noqa: E402
+
+ENGINE = os.path.join(TOY, "engine")
+sandbox.copy_engine(ENGINE)
+sandbox.seed(ENGINE)
+ENGINE_HOME = os.path.join(TOY, "engine-home")
+os.makedirs(ENGINE_HOME)
+for value in (True, False):
+    doc = json.load(open(os.path.join(ENGINE, "config", "forge.json"), encoding="utf-8"))
+    doc["integrations"]["hindsight"] = value
+    with open(os.path.join(ENGINE, "config", "forge.json"), "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    for argv in (["sync"], ["doctor"]):
+        r = subprocess.run([sys.executable, os.path.join(ENGINE, "bin", "forge")] + argv, cwd=ENGINE, capture_output=True, text=True,
+                           env=sandbox.bare_env(ENGINE_HOME, TOY))
+        said = [l for l in (r.stdout + r.stderr).splitlines() if "hindsight" in l.lower()]
+        check("integrations.hindsight %s: forge %s exits 1 with one line saying it was removed and claude-mem-lite is the memory"
+              % (str(value).lower(), argv[0]),
+              r.returncode == 1 and len(said) == 1 and "removed" in said[0] and "claude-mem-lite" in said[0],
+              "forge %s exits %d, lines naming it %r" % (argv[0], r.returncode, said))
 
 sandbox.cleanup(bool(failures))
 if failures:
