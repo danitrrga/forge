@@ -561,7 +561,7 @@ def check_undo(label, w, target, flags):
             present, was = walk(docs0[b["file"]], b["path"])
             check("k: %s: `%s` names the row as it was" % (label, b["where"]), present == (not b["absent"]) and (not present or was == b["was"]),
                   "printed %r (absent %r), the file had %r (present %r)" % (b["was"], b["absent"], was, present))
-            target_doc = json.loads(read_text(os.path.join(w.forge, b["file"])))
+            target_doc = json.loads(read_text(os.path.join(w.stack, b["file"])))
             node = target_doc
             for key in b["path"][:-1]:
                 node = node[key]
@@ -569,7 +569,7 @@ def check_undo(label, w, target, flags):
                 node.pop(b["path"][-1], None)
             else:
                 node[b["path"][-1]] = b["was"]
-            write_json(os.path.join(w.forge, b["file"]), target_doc)
+            write_json(os.path.join(w.stack, b["file"]), target_doc)
         r = w.script("sync_skill_keep.py", "--apply")
         code, out3, err3 = w.forge_cmd(["sync", name, "--apply"])
         check("k: %s: put back by hand, the generators run" % label, r.returncode == 0 and code == 0, (r.stdout, r.stderr, out3, err3))
