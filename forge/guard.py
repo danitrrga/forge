@@ -1,7 +1,7 @@
 """forge guard: sets up the PR guard in each GitHub repository whose own settings ask for it, and only there.
 
-A repository is guarded when its forge settings say `default_branch_protected: true`: a project's file in config/projects (with
-`framework` on), or a plugin's committed `.claude/forge-project.json` when the plugin folder is its own git repository with a
+A repository is guarded when its forge settings say `default_branch_protected: true`: a project's file in config/projects (whatever plugins
+it lists, fwx or none), or a plugin's committed `.claude/forge-project.json` when the plugin folder is its own git repository with a
 github.com origin. Each is keyed by `owner/repo` (two projects on one origin are one repository) and acted on only where the owner is
 admin. Everything goes through the GitHub API, so no working tree is touched, and only from the installed checkout (lib.may_write).
 
@@ -163,7 +163,7 @@ def find(projects, plugins_root, gh, only=None):
     found = Found()
     candidates = []  # (name, path, project or None)
     for name, p in sorted(projects.items()):
-        if p.get("framework") is True and p.get("default_branch_protected") is True:
+        if p.get("default_branch_protected") is True:
             candidates.append((name, p.get("project_path"), p))
     try:
         folders = sorted(n for n in os.listdir(plugins_root) if os.path.isfile(os.path.join(plugins_root, n, "forge-plugin.json")))
