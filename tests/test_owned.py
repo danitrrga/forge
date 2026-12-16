@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""forge/owned.py, the record of what forge wrote (increment I2 of step 10, task T1): ~/.local/state/forge/
+"""forge/owned.py, the record of what forge wrote (increment I2 of step 10, task T1): ~/.forge/state/
 owned.json holds, per file forge merged into, one claim per value it put there -- kind, JSON path, the
 SHA-256 of the value and the owner, never the value, since a resolved env holds secrets. The module's core:
 claim, digest, load, previous, stale, removable, record.
@@ -36,7 +36,7 @@ failures, n_checks = [], [0]
 FAKE_TOKEN = "fake-owned-token-9c1e-NOT-REAL"
 A = os.path.join(top, "proj-a", ".claude", "settings.local.json")
 B = os.path.join(top, "proj-b", ".claude", "settings.local.json")
-REGISTRY = os.path.join(HOME, ".local", "state", "forge", "owned.json")
+REGISTRY = os.path.join(HOME, ".forge", "state", "owned.json")  # lib.STATE, under the machine folder
 real_may_write = lib.may_write
 
 
