@@ -41,7 +41,7 @@ import os
 import subprocess
 import sys
 
-from forge import adapters, framework, lib, marketplace, mcp, memory, skills, sysutil
+from forge import adapters, framework, lib, marketplace, mcp, memory, skills, sysutil, world as worlds
 
 CFG = os.path.join(lib.ROOT, "config")
 
@@ -238,7 +238,7 @@ def load_relocations(cfg):
     return kept
 
 
-def agent_config(argv):
+def agent_config(argv, world=None):
     """One generator run: every step in its order, printing what it did or would do. Returns the
     exit code, by one rule: a line whose first non-space character is '!' means the run exits 1,
     and no other line does. A '!' line says something was not done, or was found wrong and
@@ -260,11 +260,11 @@ def agent_config(argv):
     sync_system_doc.py exit 1 exactly when they printed a '!' line."""
     rule = lib.Rule(sys.stdout)
     with contextlib.redirect_stdout(rule):
-        _run(argv, rule)
+        _run(argv, rule, world or worlds.World())
     return 1 if rule.failed or lib.BANG.match(rule.rest) else 0
 
 
-def _run(argv, rule):
+def _run(argv, rule, world):
     """agent_config's steps, in order. What it prints decides the exit code (agent_config)."""
     # Whether this run writes (already a dry-run where lib.may_write refuses: a worktree, a copy),
     # which projects (None = all) and whether the user-scope files too; a SessionStart run is scoped
@@ -274,7 +274,7 @@ def _run(argv, rule):
     # in the same process.
     skills.global_skills.cache_clear()
     skills.plugin_universe.cache_clear()
-    registry, secrets = mcp.load_inputs(CFG)
+    registry, secrets = world.inputs(CFG)
     if registry is None:
         # lib.read_json turns an unreadable registry into {} after its own line, which exited 0
         # back then: every server was then "not in registry", and the run emptied every
@@ -288,29 +288,15 @@ def _run(argv, rule):
     print("MODE:", "APPLY" if ctx.apply else "DRY-RUN (no files written; pass --apply to write)")
     print("registry servers: %d | secrets: %d | projects: %d\n" % (len(registry), len(secrets), len(projects)))
 
-    # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below. Keyed and
-    # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks,
-    # so the lines of an unreadable project file print where they always did (after Claude's relocations file).
-    read, shared_refused = [], {}
-
+    # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below, keyed and ordered by
+    # path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks, so the lines of an
+    # unreadable project file print where they always did (after Claude's relocations file); a refused shared file is named below,
+    # where the project is checked.
     def load():
-        if not read:
-            # As lib.projects() reads them: `~` and `<ROOT>` are this machine's paths (lib.resolved), never written back, and the
-            # fields of a project's shared file are added (a refused shared file is named below, where the project is checked).
-            docs = {}
-            for pf in sorted(projects):
-                prof = lib.read_json(pf)
-                merged, why = lib.with_shared(prof) if lib.project_error(prof) is None else (prof, None)
-                if why:
-                    shared_refused[pf] = why
-                elif lib.project_error(prof) is None and lib.project_error(merged) is None:
-                    merged = lib._with_plugins(merged)  # a listed plugin's skills, rules and directories, as lib.projects() adds them
-                docs[pf] = lib.resolved(merged)
-            read.append(docs)
-        return read[0]
+        return world.claude_projects(projects)[0]
     for a in adapters.active():
         a.start(ctx, load)
-    loaded = load()
+    loaded, shared_refused = world.claude_projects(projects)
 
     for pf, prof in loaded.items():
         name = os.path.basename(pf)[:-len(".claude.json")]
