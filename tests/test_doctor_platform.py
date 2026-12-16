@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`forge doctor` off Linux: the rows of the features that run on Linux only for now (cli.LINUX_ONLY: the memory checks, the
-toolchain and forge update, the consent window, profiles) are SKIP rows saying so, and their checks never run; on Linux they run.
+consent window, profiles) are SKIP rows saying so, and their checks never run; on Linux they run.
 Every other row runs everywhere.
 
 The rows are stubbed with checks that FAIL, so a row that runs shows; sysutil.LINUX is set either way in-process.
@@ -35,7 +35,7 @@ from forge import cli  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 failures, looked = [], [0]
-EXPECT = ("memory", "toolchain", "consent", "profiles")
+EXPECT = ("memory", "consent", "profiles")  # the toolchain runs everywhere: its pins say which OS they are for
 
 
 def want(label, got, expected):
@@ -52,7 +52,7 @@ def run(linux):
             ran.append(name)
             return lib.Result("FAIL", name, "the stub ran")
         return row
-    rows = [(name, failing(name), "") for name in EXPECT + ("owned",)]
+    rows = [(name, failing(name), "") for name in EXPECT + ("toolchain", "owned")]
     saved = cli.CHECKS, sysutil.LINUX
     cli.CHECKS, sysutil.LINUX = rows, linux
     out = io.StringIO()
@@ -83,6 +83,8 @@ def main():
     levels, ran = run(linux=True)
     for name in EXPECT:
         want("on Linux, row %s runs (control)" % name, levels.get(name, ("missing",))[0], "FAIL")
+    levels, ran = run(linux=False)
+    want("off Linux, the toolchain row runs (it was a SKIP 'set up on Linux and macOS only')", levels.get("toolchain", ("missing",))[0], "FAIL")
     want("this host's sysutil.LINUX", sysutil.LINUX, sys.platform.startswith("linux"))
     consent_rows()
     long_paths()
