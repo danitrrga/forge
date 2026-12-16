@@ -510,13 +510,14 @@ import subprocess  # noqa: E402
 
 ENGINE = os.path.join(TOY, "engine")
 sandbox.copy_engine(ENGINE)
-sandbox.seed(ENGINE)
 ENGINE_HOME = os.path.join(TOY, "engine-home")
+ENGINE_STACK = os.path.join(ENGINE_HOME, "forge")  # lib.STACK of ENGINE_HOME: forge.json is read there
 os.makedirs(ENGINE_HOME)
+sandbox.seed(ENGINE, stack=ENGINE_STACK)
 for value in (True, False):
-    doc = json.load(open(os.path.join(ENGINE, "config", "forge.json"), encoding="utf-8"))
+    doc = json.load(open(os.path.join(ENGINE_STACK, "config", "forge.json"), encoding="utf-8"))
     doc["integrations"]["hindsight"] = value
-    with open(os.path.join(ENGINE, "config", "forge.json"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(ENGINE_STACK, "config", "forge.json"), "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     for argv in (["sync"], ["doctor"]):
         r = subprocess.run([sys.executable, os.path.join(ENGINE, "bin", "forge")] + argv, cwd=ENGINE, capture_output=True, text=True,

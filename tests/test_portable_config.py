@@ -104,6 +104,16 @@ def py(engine, env, code):
     return run(engine, env, "-c", "import sys; sys.path.insert(0, %r)\n%s" % (engine, code))
 
 
+def stack_of(engine):
+    """The toy `~/forge` of the world whose checkout is `engine` (lib.STACK: config/ and skills/)."""
+    return os.path.join(os.path.dirname(engine), "home", "forge")
+
+
+def machine_of(engine):
+    """The toy `~/.forge` of that world (lib.MACHINE: credentials/, data/, state/)."""
+    return os.path.join(os.path.dirname(engine), "home", ".forge")
+
+
 def world(top, portable):
     """The desktop-shaped world at `top`, emptied first: returns (engine, home, env). `portable` writes the tokens, else what
     they name here."""
@@ -115,10 +125,10 @@ def world(top, portable):
     sandbox.copy_checkout(engine, skip=sandbox.ASSETS | {"benchmarks", "docs", "plugins", "tests"})
     os.makedirs(tmp)
     os.makedirs(projects)
-    sandbox.seed(engine)
+    sandbox.seed(engine, stack=stack_of(engine))
     home_t = "~" if portable else home.replace("\\", "/")
     root_t = "<ROOT>" if portable else engine.replace("\\", "/")
-    pdir = os.path.join(engine, "config", "projects")
+    pdir = os.path.join(stack_of(engine), "config", "projects")
     for name in sorted(os.listdir(pdir)):
         p = os.path.join(pdir, name)
         doc = read_json(p)
@@ -146,12 +156,12 @@ def world(top, portable):
                                        "args": [h["command"].split(" ", 1)[1]], "timeout": h["timeout"]} for h in g["hooks"]]
         write_json(p, doc)
     # a relocation in the portable form, and the old key it moves in ~/.claude.json (L1)
-    write_json(os.path.join(engine, "config", "project-relocations.json"),
+    write_json(os.path.join(stack_of(engine), "config", "project-relocations.json"),
                {"relocations": [{"from": home_t + "/dev/Projects/old-app", "to": home_t + "/dev/Projects/app"}]})
     os.makedirs(home, exist_ok=True)
     write_json(os.path.join(home, ".claude.json"),
                {"projects": {os.path.join(projects, "old-app").replace("\\", "/"): {"mcpServers": {"old": {"command": "old"}}}}})
-    reg_p = os.path.join(engine, "config", "mcp-registry.json")
+    reg_p = os.path.join(stack_of(engine), "config", "mcp-registry.json")
     reg = read_json(reg_p)
     reg["servers"]["toy-local"] = {"type": "stdio", "command": root_t + "/scripts/tools/toy-mcp",
                                    "args": [home_t + "/.toy/server.js", "--flag"], "env": {}}
@@ -159,17 +169,17 @@ def world(top, portable):
         s = reg["servers"]["toy-local"]
         s["command"], s["args"][0] = os.path.normpath(s["command"]), os.path.normpath(s["args"][0])
     write_json(reg_p, reg)
-    doc_p = os.path.join(engine, "config", "AGENT-SYSTEM.md")
+    doc_p = os.path.join(stack_of(engine), "config", "AGENT-SYSTEM.md")
     with open(doc_p, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(EXTRA_DOC.replace("<ROOT>", root_t))
-    skill = os.path.join(engine, "skills", "toy-common")
+    skill = os.path.join(stack_of(engine), "skills", "toy-common")
     os.makedirs(skill)
     with open(os.path.join(skill, "SKILL.md"), "w", encoding="utf-8") as fh:
         fh.write("---\nname: toy-common\ndescription: stub\n---\n")
-    os.makedirs(os.path.join(engine, "credentials"))
-    with open(os.path.join(engine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
+    os.makedirs(os.path.join(machine_of(engine), "credentials"))
+    with open(os.path.join(machine_of(engine), "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
         fh.write("{}\n")
-    os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
+    os.chmod(os.path.join(machine_of(engine), "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, engine)
     sandbox.git(engine, "init", "-q")
     sandbox.git(engine, "add", "-A")
@@ -179,10 +189,10 @@ def world(top, portable):
 
 def tree(home, engine):
     """{path: bytes} of every file under HOME and of what sync writes into the checkout (the forge project's own files), less
-    the checkout's config/, credentials/ and .git (their own forms differ on purpose)."""
+    the stack's config/, the machine folder's credentials/ and .git (their own forms differ on purpose)."""
     out = {}
     top = os.path.dirname(engine)
-    skip = {os.path.join(engine, n) for n in ("config", ".git", "credentials")}
+    skip = {os.path.join(engine, ".git"), os.path.join(home, "forge", "config"), os.path.join(home, ".forge", "credentials")}
     for base in (home, engine):
         for d, dirs, files in os.walk(base):
             dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip and x != ".git"]
@@ -194,7 +204,7 @@ def tree(home, engine):
 
 
 def project_files(engine):
-    pdir = os.path.join(engine, "config", "projects")
+    pdir = os.path.join(stack_of(engine), "config", "projects")
     out = {}
     for n in sorted(os.listdir(pdir)):
         with open(os.path.join(pdir, n), "rb") as fh:
@@ -235,12 +245,12 @@ def same_output(top):
 
 def skill_keep_cases(engine, home, env):
     script = os.path.join(engine, "scripts", "sync", "sync_skill_keep.py")
-    app_p = os.path.join(engine, "config", "projects", "app.claude.json")
-    cfg_p = os.path.join(engine, "config", "forge.json")
+    app_p = os.path.join(stack_of(engine), "config", "projects", "app.claude.json")
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
     sandbox.make_skill(os.path.join(home, ".claude", "skills"), "toy-common")
     # toy-gone: declared nowhere, installed nowhere here (on another machine only, or deleted: this one cannot tell), in tool, a
     # project with no extras row (an extras row replaces the list whole, which is no prune)
-    tool_p = os.path.join(engine, "config", "projects", "tool.claude.json")
+    tool_p = os.path.join(stack_of(engine), "config", "projects", "tool.claude.json")
     tool = read_json(tool_p)
     tool["skills_keep"] = ["toy-common", "toy-gone"]
     write_json(tool_p, tool)
@@ -259,7 +269,7 @@ def skill_keep_cases(engine, home, env):
     tool = read_json(tool_p)
     check("skill keep --apply: a project's own skill not installed here is never pruned", "toy-gone" in tool["skills_keep"],
           tool["skills_keep"])
-    fj = read_json(os.path.join(engine, "config", "projects", "forge.claude.json"))
+    fj = read_json(os.path.join(stack_of(engine), "config", "projects", "forge.claude.json"))
     check("skill keep --apply: forge's project_path `<ROOT>` kept", fj.get("project_path") == "<ROOT>", fj.get("project_path"))
     cfg = read_json(cfg_p)
     cfg["skill_keep"]["common_skills"] = ["toy-common", "toy-elsewhere"]  # declared, installed on another machine only
@@ -284,10 +294,10 @@ def new_cases(engine, home, env):
     folder = os.path.join(home, PROJECTS_REL, "newp")
     os.makedirs(folder)
     code, out = forge(engine, env, "project", "add", folder, "--no-guard", "--no-guard-reason", "a toy world", "--apply")
-    p = os.path.join(engine, "config", "projects", "newp.claude.json")
+    p = os.path.join(stack_of(engine), "config", "projects", "newp.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
     check("forge project add PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
-    cfg_p = os.path.join(engine, "config", "forge.json")
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
     cfg = read_json(cfg_p)
     cfg["projects_dir"] = "~/dev/Projects"
     write_json(cfg_p, cfg)
@@ -295,16 +305,16 @@ def new_cases(engine, home, env):
     os.makedirs(cwd, exist_ok=True)
     genv = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
     code, out = forge(engine, genv, "project", "add", "demo", "--template", "generic", "--no-guard", "--no-guard-reason", "a toy world", "--apply", cwd=cwd)
-    p = os.path.join(engine, "config", "projects", "demo.claude.json")
+    p = os.path.join(stack_of(engine), "config", "projects", "demo.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
     check("forge project add NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
 
 
 def framework_cases(engine, env):
-    plug = os.path.join(engine, "plugins", "toyfw")
+    plug = os.path.join(machine_of(engine), "plugins", "toyfw")
     os.makedirs(os.path.join(plug, ".claude-plugin"))
     write_json(os.path.join(plug, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
-    cfg_p = os.path.join(engine, "config", "forge.json")
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
     cfg = read_json(cfg_p)
     cfg.setdefault("framework", {})["paths"] = {"verdict": "<ROOT>/scripts/design/design.py"}
     write_json(cfg_p, cfg)
@@ -338,16 +348,16 @@ def doc_cases(engine, home, env):
 
 
 def init_case(top):
-    """`forge init`'s writer alone (cli.init_write), in an engine copy that holds a plugins/fwx folder."""
+    """`forge init`'s writer alone (cli.init_write), in a toy HOME whose machine folder holds a plugins/fwx folder."""
     engine = os.path.join(top, "forge")
     sandbox.copy_engine(engine)
     home, tmp = os.path.join(top, "home"), os.path.join(top, "tmp")
-    for d in (home, tmp, os.path.join(engine, "plugins", "fwx")):
+    for d in (home, tmp, os.path.join(home, ".forge", "plugins", "fwx")):
         os.makedirs(d, exist_ok=True)
     env = sandbox.bare_env(home, tmp)
-    code, out = py(engine, env, "from forge import cli\ncli.init_write({}, False)")
-    cfg_p = os.path.join(engine, "config", "forge.json")
-    fj_p = os.path.join(engine, "config", "projects", "forge.claude.json")
+    code, out = py(engine, env, "from forge import cli\ncli.init_write({})")
+    cfg_p = os.path.join(stack_of(engine), "config", "forge.json")
+    fj_p = os.path.join(stack_of(engine), "config", "projects", "forge.claude.json")
     src = read_json(cfg_p).get("framework", {}).get("plugin_source") if os.path.exists(cfg_p) else "no file"
     pp = read_json(fj_p).get("project_path") if os.path.exists(fj_p) else None
     check("forge init: forge's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
@@ -455,7 +465,7 @@ r = row() if row else None
 out["l6_none"] = r.level if r else None
 # #370's `framework tags` row never asks a framework project whose folder is not on this machine (no plan, no git, no fwx there)
 from forge import plugins
-fwx_dir = os.path.join(lib.ROOT, "plugins", "fwx")  # the engine copy leaves plugins/ out: a plugin with a catalogue command, nothing more
+fwx_dir = plugins.folder("fwx")  # ~/.forge/plugins/fwx of the world (the engine copy has none): a plugin with a catalogue command, nothing more
 os.makedirs(os.path.join(fwx_dir, "bin"), exist_ok=True)
 with open(os.path.join(fwx_dir, "bin", "fwx"), "w") as fh:
     fh.write("")
@@ -615,12 +625,12 @@ def absent_cases(engine, home, env):
            'worktree guard ghost', 'framework ignore', 'memory']
       FAIL L4: forge doctor: guard ghost is a SKIP saying it is not on this machine -- [('FAIL', '...ghost/.claude/settings.local.json
            cannot be read (FileNotFoundError) -- forge sync --apply NAME; ...')]"""
-    pdir = os.path.join(engine, "config", "projects")
+    pdir = os.path.join(stack_of(engine), "config", "projects")
     ghost, bare = os.path.join(pdir, "ghost.claude.json"), os.path.join(pdir, "bare.claude.json")
     common = {"command_guard": True, "worktree_guard": True, "plugins": ["toyfw"], "plugins_keep": ["claude-mem-lite@sdsrss"]}
-    # a plugin with an ignore block (this world carries no plugins/): the rows that read inside a project's folder are those the project's plugins ask for
-    os.makedirs(os.path.join(engine, "plugins", "toyfw"))
-    write_json(os.path.join(engine, "plugins", "toyfw", "forge-plugin.json"), {"harness": ["claude"], "ignore": True})
+    # a plugin with an ignore block (this world carries none in ~/.forge/plugins): the rows that read inside a project's folder are those the project's plugins ask for
+    os.makedirs(os.path.join(machine_of(engine), "plugins", "toyfw"))
+    write_json(os.path.join(machine_of(engine), "plugins", "toyfw", "forge-plugin.json"), {"harness": ["claude"], "ignore": True})
     write_json(ghost, dict(common, project="ghost", project_path="~/dev/Projects/ghost"))
     write_json(bare, {"project": "bare", "project_path": "~/dev/Projects/bare", "command_guard": True})
     bare_dir = os.path.join(home, PROJECTS_REL, "bare")

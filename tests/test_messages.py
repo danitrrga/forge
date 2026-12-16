@@ -273,7 +273,7 @@ def scenario_fork(c):
         want("fork: profiles.terminal: exit and the words first", (code, runs and runs[0]["argv"][:2], runs and runs[0]["argv"][-5:]),
              (0, ["--title", "forge switch"], tail))
         custom.release()
-        fj_path = os.path.join(custom.w.forge, "config", "forge.json")
+        fj_path = os.path.join(custom.w.stack, "config", "forge.json")
         for label, words in (("a string", "xdg-terminal-exec"), ("an empty list", []), ("a list with a number", ["fake-term", 3]), ("a program that is not there", ["no-such-term"])):
             for p in (custom.term_log, custom.term_log + ".release"):
                 if os.path.exists(p):

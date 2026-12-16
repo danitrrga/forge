@@ -152,7 +152,7 @@ def generate(name, project_file, apply=True, globals_=False, prepare=None):
     project = os.path.join(base, "projects", "p")
     os.makedirs(pdir)
     seed(os.path.join(cfg, "mcp-registry.json"), '{"servers": {}}')
-    seed(os.path.join(base, "credentials", "secrets.json"), "{}")
+    seed(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")  # the machine folder of the toy HOME
     seed(os.path.join(cfg, "project-relocations.json"), '{"relocations": []}')
     os.makedirs(project, exist_ok=True)
     if prepare:
@@ -344,13 +344,13 @@ def toy_root(name, integrations, *scripts, skill_keep=None):
     """A toy checkout with a config/forge.json, next to its own empty HOME; returns (root, home)."""
     base = os.path.join(TOY, name)
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    os.makedirs(os.path.join(root, "config", "projects"))
-    os.makedirs(home)
-    sandbox.mini_root(root, *scripts)
+    stack = os.path.join(home, "forge")  # lib.STACK of that HOME: config/ and skills/
+    os.makedirs(os.path.join(stack, "config", "projects"))
+    sandbox.mini_root(root, *scripts, stack=stack)
     doc = {"integrations": dict({k: False for k in lib.INTEGRATIONS}, **integrations)}
     if skill_keep is not None:
         doc["skill_keep"] = skill_keep
-    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
+    with open(os.path.join(stack, "config", "forge.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(doc, fh)
     return root, home
 
@@ -361,8 +361,8 @@ def run_script(root, home, script, *args):
     return r.returncode, r.stdout + r.stderr
 
 
-def alpha(root):
-    seed(os.path.join(root, "skills", "alpha", "SKILL.md"), "---\nname: alpha\n---\n")
+def alpha(home):
+    seed(os.path.join(home, "forge", "skills", "alpha", "SKILL.md"), "---\nname: alpha\n---\n")
 
 
 root, home = toy_root("relink-none", {"codex": True}, RELINK)
@@ -372,21 +372,21 @@ check("relink_skills, no skills/: no mirror is made", not os.path.lexists(os.pat
       "~/.claude/skills was created")
 
 root, home = toy_root("relink-empty", {"codex": True}, RELINK)
-os.makedirs(os.path.join(root, "skills"))
-seed(os.path.join(root, "skills", "README.md"), "not a skill\n")  # a file is not a skill
+os.makedirs(os.path.join(home, "forge", "skills"))
+seed(os.path.join(home, "forge", "skills", "README.md"), "not a skill\n")  # a file is not a skill
 code, out = run_script(root, home, RELINK)
 made = [m for m in (".claude", ".codex") if os.path.lexists(os.path.join(home, m, "skills"))]
 check("relink_skills, empty skills/: exit 0 and the SKIP line", code == 0 and "relink_skills: SKIP" in out, "exit %r, %r" % (code, out))
 check("relink_skills, empty skills/: no mirror is made", not made, "created %r, empty, and nothing said so" % (made,))
 
 root, home = toy_root("relink-codex-off", {"codex": False}, RELINK, skill_keep={"common_skills": ["alpha"]})
-alpha(root)
+alpha(home)
 code, out = run_script(root, home, RELINK, "--apply")
 check("relink_skills, codex off: ~/.claude/skills is linked and no $CODEX_HOME/skills is made",
       os.path.islink(os.path.join(home, ".claude", "skills", "alpha")) and not os.path.lexists(os.path.join(home, ".codex")),
       "exit %r, ~/.codex %s: %r" % (code, "exists" if os.path.lexists(os.path.join(home, ".codex")) else "absent", out))
 root, home = toy_root("relink-codex-on", {"codex": True}, RELINK, skill_keep={"common_skills": ["alpha"]})
-alpha(root)
+alpha(home)
 code, out = run_script(root, home, RELINK, "--apply")
 check("control, relink_skills with codex on: both mirrors are linked",
       all(os.path.islink(os.path.join(home, m, "skills", "alpha")) for m in (".claude", ".codex")), "exit %r, %r" % (code, out))
@@ -395,7 +395,7 @@ MEMORY = (DOCTOR, os.path.join("forge", "memory.py"), os.path.join("forge", "mcp
           os.path.join("forge", "owned.py"))  # mcp.py imports it
 for label, integrations in (("both off", {}), ("both on", {"codex": True})):
     root, home = toy_root("doctor-" + label.replace(" ", "-"), integrations, *MEMORY)
-    seed(os.path.join(root, "config", "memory-known-empty.json"), '{"known": {}}')
+    seed(os.path.join(home, "forge", "config", "memory-known-empty.json"), '{"known": {}}')
     code, out = run_script(root, home, DOCTOR)
     shown = {k: k in out for k in ("codex-trust", "codex-untrusted")}
     if integrations:

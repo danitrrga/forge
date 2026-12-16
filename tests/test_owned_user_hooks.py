@@ -58,7 +58,7 @@ assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
 lib.may_write = lambda: (True, "")
 SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 CODEX = os.path.join(HOME, ".codex", "hooks.json")
-REGISTRY = os.path.join(HOME, ".local", "state", "forge", "owned.json")
+REGISTRY = os.path.join(HOME, ".forge", "state", "owned.json")  # lib.STATE, under the machine folder
 
 failures, n_cases = [], [0]
 

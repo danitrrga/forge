@@ -1008,15 +1008,14 @@ def crash_row(label, tool, ti, attr, value):
 # Every store pattern of the core names the forge/hooks.py SECRET_DENY rule that denies the same store to the Read
 # tool, or says why it has none, and every SECRET_DENY rule is named by one. Keyed by the guard's pattern text, so a
 # pattern added, changed or dropped fails here until the table follows.
-# forge.hooks reads config/forge.json when it is imported. A checkout without that file (an engine copy, which has no
-# data of anyone's) imports it from a throwaway copy of the engine seeded with the fixtures' forge.json instead.
-if os.path.exists(os.path.join(sandbox.FORGE, "config", "forge.json")):
-    FORGE_ROOT = sandbox.FORGE
-else:
-    FORGE_ROOT = sandbox.mkdtemp("guard-test-engine-")
-    sandbox.copy_engine(FORGE_ROOT)
-    sandbox.seed(FORGE_ROOT)
+# forge.hooks reads config/forge.json of the stack (`~/forge`) when it is imported. It is imported with HOME at a toy home whose
+# stack holds the fixtures' forge.json, never the real one's; the environment is put back after the import.
+FORGE_ROOT = sandbox.FORGE
+TOY_HOME = sandbox.mkdtemp("guard-test-home-")
+sandbox.seed(TOY_HOME, stack=os.path.join(TOY_HOME, "forge"))
 sys.path.insert(0, FORGE_ROOT)
+_saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
+sandbox.set_home(TOY_HOME)
 # forge.lib imports fcntl, which Windows lacks until forge's core is ported (part 10.4): there the parity check is
 # NOT RUN and the suite exits 77, never a pass.
 try:
@@ -1025,6 +1024,12 @@ except ImportError as e:
     forge_hooks, PARITY_NOT_RUN = None, "SECRET_DENY parity: forge.hooks does not import here (%s)" % e
 else:
     PARITY_NOT_RUN = None
+finally:
+    for _v, _val in _saved_env.items():
+        if _val is None:
+            os.environ.pop(_v, None)
+        else:
+            os.environ[_v] = _val
 
 R = forge_hooks.ROOT if forge_hooks else "<forge>"
 RP = forge_hooks.sysutil.rule_path(R) if forge_hooks else "/<forge>"
