@@ -267,6 +267,21 @@ code, out = w2.run(H2)
 check("engine at ~/.forge/engine: two rules, the machine rule covers it -- %s" % deny_of(pp2), deny_of(pp2) == [rule(H2.stack), rule(H2.machine)] + TOOL_DENY, deny_of(pp2))
 check("engine at ~/.forge/engine: an engine file is denied", bool(denied(deny_of(pp2) or [], os.path.join(H2.engine, "forge", "lib.py"))), deny_of(pp2))
 
+# A project that lives inside the machine folder (a plugin clone under ~/.forge/plugins) gets no machine rule, so the engine
+# at ~/.forge/engine is no longer covered by it: it needs a rule of its own.
+# Seen failing: "engine at ~/.forge/engine, project inside the machine folder: an engine file is denied" with deny
+# [stack rule] + TOOL_DENY, no rule for the engine.
+H2b = Homes(engine_in_machine=True)
+pp2b = os.path.join(H2b.machine, "plugins", "toyplug")
+os.makedirs(pp2b)
+w2b = World()
+w2b.put(project_file(pp2b, "toyplug"))
+code, out = w2b.run(H2b)
+check("project inside the machine folder, engine at ~/.forge/engine: an engine file is denied -- %s" % deny_of(pp2b),
+      bool(denied(deny_of(pp2b) or [], os.path.join(H2b.engine, "forge", "lib.py"))), deny_of(pp2b))
+check("control: that project is not denied its own folder (no machine rule)",
+      not denied(deny_of(pp2b) or [], os.path.join(pp2b, "x.py")), deny_of(pp2b))
+
 # ------------------------------------------------------------------------------------------ 3. ~/forge a symlink: both paths
 H3 = Homes()
 real_stack = os.path.join(H3.base, "elsewhere", "stack")

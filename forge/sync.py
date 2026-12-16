@@ -65,7 +65,7 @@ def _within(path, folder):
 def forge_deny(name, prof):
     """(rules, error) for the project `name`: `<Tool>(//<home>/**)` for the stack, the machine folder and the engine checkout (`lib.STACK`,
     `lib.MACHINE`, `lib.ROOT`, read at call time; a home reached through a link gets a rule for each of its two paths; the engine
-    only when it is not inside the machine folder), minus the exempt ones of the comment above. Forge's own project (by name, or
+    only when no machine rule covers it), minus the exempt ones of the comment above. Forge's own project (by name, or
     whose project is the engine) gets none, and so does a project whose folder does not exist. `error` is the `!` line of a path
     no rule can name."""
     engine = os.path.realpath(lib.ROOT)
@@ -79,7 +79,7 @@ def forge_deny(name, prof):
         folders += lib.home_paths(lib.STACK)
     if not _within(ppath, lib.MACHINE):
         folders += lib.home_paths(lib.MACHINE)
-    if not _within(ppath, engine) and not _within(engine, lib.MACHINE):
+    if not _within(ppath, engine) and not (_within(engine, lib.MACHINE) and not _within(ppath, lib.MACHINE)):  # the machine rule covers an engine inside it
         folders.append(engine)
     rules = []
     for folder in dict.fromkeys(folders):
