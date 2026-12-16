@@ -822,10 +822,57 @@ def _projects_listing(name):
     return sorted(n for n, p in lib.projects().items() if name in (p.get("plugins") or []))
 
 
+def move_pin(name, apply):
+    """One plugin's lines of `forge update NAME` and `forge plugin update NAME`; the exit code. A pin moves to its repository's newest
+    commit: the pin is written, mise installs it with the key filled as at `plugin add`, the link follows the install; an install that
+    fails puts the old pin back, so nothing is half moved. A link to a folder of the person's own (`--edit`) is left alone."""
+    from forge import toolchain
+    entry, link = pins().get(name), folder(name)
+    if entry is None:
+        if os.path.islink(link):
+            print("plugin %s: linked to %s (forge plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
+        else:
+            print("plugin %s: plugins/%s is a folder of its own, left alone" % (name, name))
+        return 0
+    code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT)
+    sha = out.split()[0] if code == 0 and out.split() else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        print("! plugin %s: could not read the newest commit of %s (%s)" % (name, entry["repo"], err or "no answer"))
+        return 1
+    old = entry["version"]
+    if sha == old:
+        print("plugin %s: up to date at %s" % (name, old[:7]))
+        return 0
+    move = "plugin %s: %s -> %s (%s)" % (name, old[:7], sha[:7], entry["repo"])
+    if not apply:
+        print(move + ", would move; pass --apply")
+        return 0
+    before = lib.read_json(toolchain.MANIFEST)
+    moved = copy.deepcopy(before)
+    moved["tools"] = [dict(t, version=sha) if t.get("name") == entry["name"] else t for t in moved["tools"]]
+    why = _write_pins(moved)
+    path = None
+    if not why:
+        path, why = _install(dict(entry, version=sha))
+    if why:
+        _write_pins(before)
+        print("! plugin %s: %s (the pin is back at %s)" % (name, why, old[:7]))
+        return 1
+    why = _link(name, path)
+    if why:
+        print("! plugin %s: %s" % (name, why))
+        return 1
+    print("%s; plugins/%s -> %s" % (move, name, lib.short(path)))
+    return 0
+
+
 def cmd(a):
-    """forge plugin add REPO[@SHA] [--name N] [--key-var VAR] | add NAME --edit PATH | list | remove NAME."""
+    """forge plugin add REPO[@SHA] [--name N] [--key-var VAR] | add NAME --edit PATH | list | remove NAME | update NAME [--apply]."""
     if a.verb == "list":
         return _list()
+    if a.verb == "update":
+        from forge import update
+        return update.plugin_cmd(a)
     ok, why = lib.may_write()
     if not ok:
         print(why)
