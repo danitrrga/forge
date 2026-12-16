@@ -1213,6 +1213,9 @@ def test_ancestor_refusal():
         out = sandbox.mkdtemp("kit-outside-")
         os.symlink(out, os.path.join(d, ".github"))
         refused("a symlink at .github to a directory outside", cmd, d, "node", [".github"], watch=[out])
+        if not os.path.isdir(kit.ADDONS_DIR):  # the add-on is the design plugin's (plugins/design, the user's own folder)
+            not_run.append("NOT RUN, NOT ARMED: %s is not in this checkout, so a file at tools (the add-on's directory) was not tried" % kit.ADDONS_DIR)
+            continue
         d = repo("main")
         write(d, "tools", "mine\n")
         refused("a file at tools, the design-tokens add-on's directory", cmd, d, "node", ["tools"],
