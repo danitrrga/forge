@@ -17,6 +17,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+# The newcomer's stack, as forge init writes it (forge/lib.py STACK): config/ lives in ~/forge of this run's HOME, not in the engine.
+STACK = os.path.join(os.path.expanduser("~"), "forge")
 SERVER = "newcomer-echo"
 LINUX_ONLY_ROWS = ("memory", "consent", "profiles")
 
@@ -84,7 +86,7 @@ def main(app):
     if code:
         print("FAIL newcomer: forge init --yes exited %d, so nothing else can run" % code)
         return 1
-    edit_json(os.path.join(ROOT, "config", "mcp-registry.json"), lambda d: d["servers"].update(
+    edit_json(os.path.join(STACK, "config", "mcp-registry.json"), lambda d: d["servers"].update(
         {SERVER: {"type": "stdio", "command": "echo", "args": ["newcomer"], "env": {}}}))
     os.makedirs(app, exist_ok=True)
     subprocess.run(["git", "init", "-q", app], check=True)
@@ -94,7 +96,7 @@ def main(app):
     code, _ = forge("project", "add", app, "--no-guard", "--no-guard-reason", "a toy checkout with no GitHub repository", "--apply")
     if code:
         failed.append("forge project add exited %d" % code)
-    edit_json(os.path.join(ROOT, "config", "projects", name + ".claude.json"), lambda d: d.update(servers=[SERVER]))
+    edit_json(os.path.join(STACK, "config", "projects", name + ".claude.json"), lambda d: d.update(servers=[SERVER]))
     code, _ = forge("sync", "--apply", "--all")
     if code:
         failed.append("forge sync --apply --all exited %d" % code)
