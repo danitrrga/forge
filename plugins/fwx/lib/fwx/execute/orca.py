@@ -90,6 +90,18 @@ def retrying(attempt, retry=True):
             pause = min(pause * 2, RETRY_POLL_MAX_S)
 
 
+def answered_no(e):
+    """Whether the OrcaError `e` is an answer that refused the call (Orca replied with an error, and not a transient one), as against a transport failure or a time-out, after which
+    the call may have been done."""
+    return ("failed (exit" in str(e) and not transient(e)) or "did not take the follow-up" in str(e)
+
+
+def unknown_dispatch(e):
+    """Whether the OrcaError `e` says Orca does not know the dispatch (or selector) asked about."""
+    text = str(e).lower()
+    return "not_found" in text or "not found" in text
+
+
 def _env():
     return {k: v for k, v in os.environ.items() if k not in SESSION_VARS and k not in ("ORCA_TERMINAL_HANDLE", "FWX_WAVE_RUN_RESULT")}
 
@@ -276,10 +288,10 @@ def peek_questions(term, run):
     return _messages(retrying(lambda: result("orchestration", "check", "--terminal", term, "--run", run, "--peek", "--types", "question,escalation")))
 
 
-def send_status(term, to, subject, body_file):
+def send_status(term, to, subject, body_file, retry=True):
     """One `status` message from the run's terminal to `to` (an `orca_session_id:<uuid>` chat): it wakes that chat. An `escalation` from the run's
     terminal is refused (`sender_not_assignee`), a status is not."""
-    retrying(lambda: result("orchestration", "send", "--from", term, "--to", to, "--type", "status", "--subject", subject, "--body-file", body_file))
+    retrying(lambda: result("orchestration", "send", "--from", term, "--to", to, "--type", "status", "--subject", subject, "--body-file", body_file), retry)
 
 
 def note(term, dispatch, subject, body):
@@ -372,7 +384,7 @@ def worktree_rm(wid):
 
 
 def worktree_list():
-    return result("worktree", "list").get("worktrees") or []
+    return retrying(lambda: result("worktree", "list")).get("worktrees") or []
 
 
 def worktree_show(selector):
