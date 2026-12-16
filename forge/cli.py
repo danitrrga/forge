@@ -1483,10 +1483,13 @@ def plugins_row():
     whose forge-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
     clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
     from forge import plugins
-    listed = {}
-    for prof in lib.projects().values():  # not raw: a plugin a shared file lists counts
+    listed, overlaps = {}, []
+    for pname, prof in lib.projects().items():  # not raw: a plugin a shared file lists counts
         for n in prof.get("plugins") or []:
             listed[n] = listed.get(n, 0) + 1
+            why = plugins.production_error(n, prof)
+            if why:
+                overlaps.append("%s for project %s: %s -- the project syncs without the plugin" % (n, pname, why))
     if not listed:
         return lib.Result("SKIP", "plugins", NOT_ARMED + "no project lists a plugin, so no plugin was looked at")
     bad = []
@@ -1497,6 +1500,7 @@ def plugins_row():
             fix = (plugins.pin_problem(n, pin) if pin else "no plugin of that name here: `forge plugin add OWNER/REPO` installs it, "
                    "`forge plugin add %s --edit PATH` links a folder of your own" % n)
             bad.append("%s: %s" % (n, fix if why.startswith("no folder") else why))
+    bad += overlaps
     if bad:
         return lib.Result("FAIL", "plugins", "; ".join(bad))
     return lib.Result("PASS", "plugins", "; ".join("%s listed by %d project(s)" % (n, listed[n]) for n in sorted(listed)))

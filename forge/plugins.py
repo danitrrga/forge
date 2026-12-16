@@ -164,7 +164,7 @@ def load(name):
             "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", ""), "harness": list(harness), "ignore": doc.get("ignore", False),
             "settings": doc.get("settings", False), "worktrees": doc.get("worktrees", False), "env": dict(env),
-            "catalogue": list(catalogue), "setup": [cross(c, lib.ROOT_TOKEN) for c in setup], "guide": guide}, None
+            "catalogue": list(catalogue), "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lib.ROOT_TOKEN) for c in setup], "guide": guide}, None
 
 
 def cross(text, root):
@@ -192,6 +192,22 @@ def _permission_rules(name, rel):
     return [cross(r["rule"], lib.ROOT_TOKEN) for r in doc["allow"]], None
 
 
+def production_error(name, prof):
+    """Why plugin `name`'s permissions file is refused for the project `prof`, or None: a rule that overlaps one of the project's
+    `production.commands` (permission_errors) is the one lint that needs the project, so it runs per project and not in `load`."""
+    spec, _ = load(name)
+    commands = (prof.get("production") or {}).get("commands") if isinstance(prof.get("production"), dict) else None
+    if not spec or not spec["permissions_file"] or not commands:
+        return None
+    doc, err = lib.json_or_error(os.path.join(os.path.realpath(folder(name)), spec["permissions_file"]))
+    if err is not None or not isinstance(doc, dict):
+        return None
+    roles = {r for row in doc.get("allow") or [] if isinstance(row, dict)
+             for r in (row.get("roles") if isinstance(row.get("roles"), list) else [])}
+    errs = [e for e in permission_errors(doc, roles, commands) if "production command" in e]
+    return "the permissions file %s: %s" % (spec["permissions_file"], "; ".join(errs)) if errs else None
+
+
 def _union(*lists):
     return list(dict.fromkeys(x for items in lists for x in items))
 
@@ -208,7 +224,7 @@ def merge(prof, names):  # noqa: C901
     trims = "skills_keep" in out or bool(out.get("plugins_keep"))
     for name in names:
         spec, _ = load(name)
-        if spec is None:
+        if spec is None or production_error(name, prof):
             continue
         here = home_form(folder(name))  # as sync_system_doc.py names it
         roots = [here]
