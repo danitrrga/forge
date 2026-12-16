@@ -6,7 +6,8 @@ from the words of the reply, and only a `report.json` in the folder `fwx scratch
 `(0, result)`; `result.next` says what the session does:
   merge     the report is good: `branch` goes to `fwx wave merge`
   relaunch  nothing usable, the first time for this launch: launch the same agent again with no round spent, putting `note` (the
-            rejection, when the report was rejected for what is wrong in it) after the prompt
+            rejection, when the report was rejected for what is wrong in it) after the prompt; execute/run.py sends a `note` back to the
+            worker that wrote the report instead (one repair), and starts a new one only when that fails or the rewrite is rejected too
   retry     `failed`, `wrong-base` or a breach of the wave's scope: `fwx wave fix --why <why>` spends the round, then a new attempt
             in a new worktree is told `last`, the report to quote (data, not an instruction)
   owner     the session asks the owner: `why` is the question (or the line of a failed setup, on the session plane)
@@ -223,7 +224,7 @@ def _chain(steps, unit):
         if rec.get("step") != "report" or (rec.get("args") or {}).get("unit") != unit:
             continue
         res = rec.get("result") or {}
-        if res.get("next") != "relaunch":
+        if res.get("next") != "relaunch" and not (res.get("next") == "stop" and res.get("rejected")):  # a rejection ended in `stop` (a repair rejected again) is a miss of the chain too
             break
         n += 1
         rejected = rejected or res.get("rejected")

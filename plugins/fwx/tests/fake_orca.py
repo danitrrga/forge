@@ -13,7 +13,7 @@ that unit's dispatches fail with an error object whose `message` is null. `orche
 in its environment) fails with Orca 1.4.273's `no_active_sender_terminal`; `terminal create|show|close` keep `state.json["terminals"]`. `discover_after: N` makes Orca discover a worktree only after N `worktree show` calls on its path (the first N answer `selector_not_found`, as Orca 1.4.273 does for a worktree made with git that it has not
 found yet), and `terminal_discover_after: N` makes the first N `terminal create` calls answer `selector_not_found`, and `close_sender_after: N` closes the sender terminal after the N-th `worker-start`, and a `worker-start` from a closed terminal, or one that is not the terminal the Run was created from,
 answers `consumer_fenced`; `start_not_found: M` makes the first M `worker-start`s on a worktree answer `selector_not_found` even when `show` knows it; with `discover_after` set, `worker-start` on a worktree that is not yet discovered answers `selector_not_found`
-too (neither set: every worktree is known at once, as before). `start_hang: [unit]` makes the first `worker-start` of each of those units hang before any dispatch
+too (neither set: every worktree is known at once, as before). `down_shows: N` makes the first N `worker-show` calls answer `runtime_unavailable: Orca is restarting` (Orca restarting under a run). `send --to dispatch:<id>` of a released worker reopens it as Orca does (live probe): `delivery: reopened`, a NEW dispatch id, the same worktree, and the unit's next mode answers (`units: {T1: [bad-outside, ok]}`: the second launch is the repair); `delivery: "follow_up"` answers as Orca does for a settled worker not yet released (live: `follow_up`, `followUpOf`, a new dispatch id); `send_fail: [unit]` refuses it (`dispatch_not_found`). `start_hang: [unit]` makes the first `worker-start` of each of those units hang before any dispatch
 is made, after it writes the file `hung-<unit>` (holding the worktree's path) in $FAKE_ORCA_DIR: a run cut there has made the worktree and recorded no worker for it.
 Orchestrator steering (Orca 1.4.273, live probe): a worker's `worker_done` and a worker's `question` land in the run's inbox (`state.json["inbox"]`); `orchestration check
 --terminal T --run R --peek [--types a,b]` lists the unread ones of that run (only those types when `--types` is given) and never marks them read, `--peek` with `--all` is refused, a
@@ -394,6 +394,20 @@ def _dispatch(argv):
                 say(rc=1, error={"code": "unavailable", "message": "the chat of %s cannot be reached" % to})
             state.setdefault("chat", []).append(dict(sent, **{"from": sender}))
         d = state["dispatches"].get(to[len("dispatch:"):]) if (to or "").startswith("dispatch:") else None
+        if d and d["released"] and typ != "status":  # a follow-up to a released worker reopens it (Orca live probe): same worktree, same agent, a NEW dispatch id
+            if d["unit"] in behave.get("send_fail", []):  # the worker is gone: Orca cannot reopen it
+                done_log(sender=sender, send=sent, refused="send_fail")
+                say(rc=1, error={"code": "dispatch_not_found", "message": "dispatch %s cannot be reopened" % to})
+            marker = load_abs(os.path.join(git(d["worktree"], "rev-parse", "--absolute-git-dir").stdout.strip(), "fwx-worker.json"))
+            state["n"] += 1
+            did = "ctx_%d" % state["n"]
+            key = "%s/%s" % (marker["run"], marker["unit"])
+            state["launches"][key] = launch = state["launches"].get(key, 0) + 1
+            reply, mode, pspec = play(behave, d["worktree"], marker, launch)  # the same agent answers: its next mode is this launch's
+            state["dispatches"][did] = dict(d, mode=mode, state="running", reply=reply, released=False, shows=0, settled_at=None, launch=launch, reopened_from=to[len("dispatch:"):])
+            post(state, run=d["orca_run"], type="worker_done", subject="done " + d["unit"], to="run:" + str(d["orca_run"]), payload={"dispatchId": did})
+            done_log(sender=sender, send=sent, reopened=did)
+            say({"sent": True, "delivery": behave.get("delivery", "reopened"), "followUpOf": to[len("dispatch:"):], "dispatchId": did})
         if d and d["mode"] == "ask":  # a worker parked on `ask` is woken by mail to its dispatch: it carries on and finishes (or hangs when after_answer is "hang")
             if d.get("after_answer") == "hang":
                 d.update(mode="woken-hang", answered=body, shows=0)
@@ -494,6 +508,10 @@ def _dispatch(argv):
         say({"dispatchId": did, "taskId": "task_%d" % state["n"], "runId": flag(argv, "--run"), "state": "running"})
     if argv[:2] == ["orchestration", "worker-show"]:
         d = state["dispatches"].get(flag(argv, "--dispatch"))
+        if state.get("down_n", 0) < behave.get("down_shows", 0):  # Orca is restarting: the first N `worker-show` calls answer runtime_unavailable
+            state["down_n"] = state.get("down_n", 0) + 1
+            done_log(dispatch=flag(argv, "--dispatch"), refused="runtime_unavailable")
+            say(rc=1, error={"code": "runtime_unavailable", "message": "Orca is restarting"})
         if d is None or d["mode"] == "showfail":
             done_log(dispatch=flag(argv, "--dispatch"))
             say(rc=1, error={"code": "unavailable", "message": "worker-show failed"})

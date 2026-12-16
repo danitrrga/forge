@@ -76,9 +76,9 @@ class CiStop(Exception):
     """The project has CI (`has_ci`) and CI cannot give the answer: the caller stops and the owner decides; the checks are never run here in its
     place. `detail` is the text for whoever reads the stop (the failed jobs of a red run)."""
 
-    def __init__(self, why, detail=""):
+    def __init__(self, why, detail="", red=False):
         super().__init__(why)
-        self.detail = detail
+        self.detail, self.red = detail, red  # `red`: CI ran the commit and it failed (a verdict), not an answer that is missing or undecided
 
 
 class Conflict(Exception):
@@ -204,7 +204,7 @@ def base_green(top, base, say, cfg):
             for x in bad:
                 jobs = _failed_jobs(top, found, x[3])
                 lines.append("run %s %s: %s, failed jobs: %s" % (x[3], x[2] or "with no conclusion", x[4] or "no URL", ", ".join(jobs) or "none named"))
-            raise CiStop("base %s is red in CI: %s" % (base[:8], "; ".join(lines)), "\n".join(lines))
+            raise CiStop("base %s is red in CI: %s" % (base[:8], "; ".join(lines)), "\n".join(lines), red=True)
         say("base checks: CI passed %s (%s on %s, success)" % (base[:7], CI_WORKFLOW, branch))
         return True
 
