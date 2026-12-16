@@ -216,8 +216,8 @@ check("two homes, posix: no rule for ~/.forge/credentials/** and ~/forge/config/
       isinstance(got, list) and all(r in got for r in want), got)
 check("two homes, posix: the engine's own two rules stay while the move is not done (old checkouts keep their secrets there)",
       isinstance(got, list) and "Read(//srv/a/engine/credentials/**)" in got and "Read(//srv/a/engine/config/secrets*)" in got, got)
-got_w = homes("C:\\src\\a\\engine", "C:\\Users\\h\\forge", "C:\\Users\\h\\.forge", True)
-want_w = ["Read(//c/Users/h/.forge/credentials/**)", "Read(//c/Users/h/forge/config/secrets*)"]
+got_w = homes("C:\\src\\a\\engine", "C:\\Users\\user\\forge", "C:\\Users\\user\\.forge", True)
+want_w = ["Read(//c/Users/user/.forge/credentials/**)", "Read(//c/Users/user/forge/config/secrets*)"]
 check("two homes, windows: //c/ forms -- %s" % (got_w if isinstance(got_w, str) else ""),
       isinstance(got_w, list) and all(r in got_w for r in want_w), got_w)
 check("two homes, windows: no backslash and no upper-case drive in any rule",
@@ -243,7 +243,7 @@ from forge.adapters import agy, codex  # noqa: E402
 
 for label, windows, root, stack, machine, home in (
         ("posix", False, "/srv/a/engine", "/srv/h/forge", "/srv/h/.forge", "/srv/h"),
-        ("windows", True, "C:\\src\\a\\engine", "C:\\Users\\h\\forge", "C:\\Users\\h\\.forge", "C:\\Users\\h")):
+        ("windows", True, "C:\\src\\a\\engine", "C:\\Users\\user\\forge", "C:\\Users\\user\\.forge", "C:\\Users\\user")):
     fwd = lambda x: x.replace("\\", "/")  # noqa: E731
     try:
         cpaths = codex._secret_rule_paths(root=root, windows=windows, stack=[stack], machine=[machine])
