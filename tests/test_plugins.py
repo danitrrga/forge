@@ -389,6 +389,17 @@ out, skipped = projects_of(both={"shared": "team.json", "plugins": ["rich"]})
 check("a member's own plugin survives a shared file that lists plugins",
       out.get("both", {}).get("plugins") == ["rich", "toy"] and "Bash(rich-tool run:*)" in out.get("both", {}).get("permissions", {}).get("allow", []), (out.get("both"), skipped))
 
+# a shared file whose `plugins` holds a non-string is skipped with a reason, never a crash.
+# Seen failing: "TypeError: unhashable type: 'dict'" out of lib.projects() (lib.with_shared put the items in dict.fromkeys unchecked).
+write(os.path.join(TOY, "proj-bad", "team.json"), json.dumps({"plugins": [{"bad": 1}]}))
+try:
+    out, skipped = projects_of(bad={"shared": "team.json", "plugins": ["rich"]})
+    crashed = None
+except TypeError as e:
+    out, skipped, crashed = {}, [], e
+check("a shared file with a non-string in `plugins` is skipped with a reason, not a crash",
+      crashed is None and "bad" not in out and len(skipped) == 1 and "plugins" in skipped[0][1], (crashed, skipped))
+
 # the settings file, the permissions and the ignore block of a plugin that asks for them, through forge sync
 write(os.path.join(lib.STACK, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"rounds": 7, "models": {"planner": {"small": "opus"}}}}}))
 lib.settings.cache_clear()

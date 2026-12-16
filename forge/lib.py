@@ -580,7 +580,7 @@ def with_shared(prof):
     fields, why = shared_fields(prof)
     if why:
         return prof, why
-    if "plugins" in fields and isinstance(fields["plugins"], list):
+    if isinstance(fields.get("plugins"), list) and all(isinstance(p, str) for p in fields["plugins"]):  # else project_error names it
         fields["plugins"] = list(dict.fromkeys(list(prof.get("plugins") or []) + fields["plugins"]))
     return {**prof, **fields}, None
 
