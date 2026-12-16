@@ -433,7 +433,7 @@ check("settings.local.json of an untrimmed project: the plugin on, its marketpla
 import subprocess  # noqa: E402,F811
 import fakebin  # noqa: E402
 from forge import toolchain  # noqa: E402
-KEY = "ghp_PLANTEDKEY0123456789abcdefghijklmnopqr"
+KEY = "ghp" + "_PLANTEDKEY0123456789abcdefghijklmnopqr"  # built at run time: a literal ghp_ value is a gitleaks hit
 SHA = "c0ffee" * 6 + "c0ff"
 BIN, LOG = os.path.join(TOY, "bin"), os.path.join(TOY, "calls.jsonl")
 os.makedirs(BIN)

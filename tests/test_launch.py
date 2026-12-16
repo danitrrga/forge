@@ -348,7 +348,7 @@ def profile_cases():
     refusals = (("a project without profiles", ["@toy-b"], w.pp("none"), "declares no profiles"),
                 ("a frozen project", ["@list"], w.pp("frozen-p"), "frozen"),
                 ("an unknown name", ["@toy-c"], multi, "toy-b"),
-                ("a profile that does not resolve", ["@err-set"], w.pp("errs"), "unknown skill set '@NOPE'"),
+                ("a profile that does not resolve", ["@err-set"], w.pp("errs"), "unknown skill group '@NOPE'"),
                 ("a folder that is no project", ["@toy-b"], home, "not inside a project"),
                 ("a name that is not a profile", ["toy-b-no-at-and-no-launcher"], multi, "unknown launcher"))
     for label, args, cwd, why in refusals:

@@ -411,7 +411,7 @@ check("apply: every claim is gone but the edited env -- %s" % left, left == [(os
 check("apply: the edited env is named on a '  ! ' line", any(l.startswith("  ! ") and "settings.local.json" in l and '["env"]' in l
                                                            for l in out.splitlines()), out)
 sl = load(w.slp) if os.path.exists(w.slp) else {}
-check("apply: the edited env stays as the user left it -- %r" % sl.get("env"), sl.get("env") == {"TOY": "9"})
+check("apply: the edited env stays as the user left it -- %r" % sl.get("env"), (sl.get("env") or {}).get("TOY") == "9")  # the layers (common_env) are in the file too: the user's edit is the one value that matters
 check("apply: the user's allow rule stays, forge's goes -- %r" % sl.get("permissions"),
       sl.get("permissions") == {"allow": [USER_RULE]})
 check("apply: the guard entry is out of settings.local.json -- %r" % sl.get("hooks"), "hooks" not in sl)

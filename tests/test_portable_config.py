@@ -10,7 +10,7 @@ writes into the checkout, whose config/ is left out) and print the same lines: t
 Then, in the portable world, the writers of config/ keep the tokens:
   * sync_skill_keep.py --apply leaves `~` (a common_env value, a project_path) and `<ROOT>` (a rule, forge's project_path) as
     written, in LF; a declared skill this machine lacks is a WARN line, exit 0, and stays; an undeclared one is still pruned;
-  * `forge new PATH` (a folder under HOME) and `forge new NAME` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
+  * `forge project add PATH` (a folder under HOME) and `forge project add NAME --template T` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
   * `forge init` writes `<ROOT>` as the forge project's project_path and no plugin_source (fwx is the folder plugins/fwx, 14.1/T6);
   * the framework table's paths read `<ROOT>` (E4);
   * the pointer block names a checkout under HOME `~/...`, and `<ROOT>` in AGENT-SYSTEM.md is the checkout in the copy (E10).
@@ -283,10 +283,10 @@ def skill_keep_cases(engine, home, env):
 def new_cases(engine, home, env):
     folder = os.path.join(home, PROJECTS_REL, "newp")
     os.makedirs(folder)
-    code, out = forge(engine, env, "new", folder)
+    code, out = forge(engine, env, "project", "add", folder, "--no-guard", "--no-guard-reason", "a toy world", "--apply")
     p = os.path.join(engine, "config", "projects", "newp.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
-    check("forge new PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
+    check("forge project add PATH writes ~/dev/Projects/newp", got == "~/dev/Projects/newp", "%r (exit %d: %s)" % (got, code, out[-600:]))
     cfg_p = os.path.join(engine, "config", "forge.json")
     cfg = read_json(cfg_p)
     cfg["projects_dir"] = "~/dev/Projects"
@@ -294,10 +294,10 @@ def new_cases(engine, home, env):
     cwd = os.path.join(os.path.dirname(home), "cwd")
     os.makedirs(cwd, exist_ok=True)
     genv = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
-    code, out = forge(engine, genv, "new", "demo", "--stack", "generic", "--apply", cwd=cwd)
+    code, out = forge(engine, genv, "project", "add", "demo", "--template", "generic", "--no-guard", "--no-guard-reason", "a toy world", "--apply", cwd=cwd)
     p = os.path.join(engine, "config", "projects", "demo.claude.json")
     got = read_json(p).get("project_path") if os.path.exists(p) else None
-    check("forge new NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
+    check("forge project add NAME writes ~/dev/Projects/demo", got == "~/dev/Projects/demo", "%r (exit %d: %s)" % (got, code, out[-600:]))
 
 
 def framework_cases(engine, env):
@@ -617,7 +617,10 @@ def absent_cases(engine, home, env):
            cannot be read (FileNotFoundError) -- forge sync --apply NAME; ...')]"""
     pdir = os.path.join(engine, "config", "projects")
     ghost, bare = os.path.join(pdir, "ghost.claude.json"), os.path.join(pdir, "bare.claude.json")
-    common = {"command_guard": True, "worktree_guard": True, "framework": True, "plugins_keep": ["claude-mem-lite@sdsrss"]}
+    common = {"command_guard": True, "worktree_guard": True, "plugins": ["toyfw"], "plugins_keep": ["claude-mem-lite@sdsrss"]}
+    # a plugin with an ignore block (this world carries no plugins/): the rows that read inside a project's folder are those the project's plugins ask for
+    os.makedirs(os.path.join(engine, "plugins", "toyfw"))
+    write_json(os.path.join(engine, "plugins", "toyfw", "forge-plugin.json"), {"harness": ["claude"], "ignore": True})
     write_json(ghost, dict(common, project="ghost", project_path="~/dev/Projects/ghost"))
     write_json(bare, {"project": "bare", "project_path": "~/dev/Projects/bare", "command_guard": True})
     bare_dir = os.path.join(home, PROJECTS_REL, "bare")

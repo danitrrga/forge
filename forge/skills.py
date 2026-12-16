@@ -1160,7 +1160,7 @@ def layered(prof, fn):
 
 def expand_keep(prof):
     """`prof` with each `@group` of its skills_keep replaced by the skills of that folder of skills/. Not changed when it names none."""
-    keep = prof.get("skills_keep")
+    keep = prof.get("skills_keep") if isinstance(prof, dict) else None  # a project file that is no JSON object reaches here unread: project_error names it
     if not isinstance(keep, list) or not any(isinstance(n, str) and n.startswith("@") for n in keep):
         return prof
     return {**prof, "skills_keep": expand_groups(keep, groups(os.path.join(lib.ROOT, "skills")))}

@@ -235,7 +235,7 @@ jobs:
         if: ${{ runner.os == 'macOS' }}
         shell: bash
         run: |
-          # HOME beside the checkout and the project under HOME: forge new writes it `~/newcomer-app`, as on a real machine, and
+          # HOME beside the checkout and the project under HOME: forge project add writes it `~/newcomer-app`, as on a real machine, and
           # both stay inside the toy world lib.may_write allows. A project under the runner's real home but outside the toy HOME
           # was written absolute, and the `portable config` row failed on it.
           HOME="$(dirname "$GITHUB_WORKSPACE")/home"

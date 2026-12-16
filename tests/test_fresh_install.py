@@ -338,6 +338,9 @@ def doctor_row_cases():
     try:
         lib.PROJECTS = os.path.join(top, "projects")
         os.makedirs(lib.PROJECTS)
+        lib.SETTINGS = os.path.join(top, "forge.json")  # lib.projects() reads the skill_keep table: an empty one until the cases below write their own
+        write_json(lib.SETTINGS, {})
+        lib.settings.cache_clear()
 
         def project(name, **extra):
             write_json(os.path.join(lib.PROJECTS, name + ".claude.json"), dict({"project": name, "project_path": os.path.join(top, name)}, **extra))
@@ -423,16 +426,10 @@ def main_world():
     fj = read_json(w.path("config", "forge.json")) or {}
     want("forge.json: every integration off", fj.get("integrations"), {k: False for k in INTEGRATIONS})
     want("forge.json has no retired gsd keys", ("gsd_patches" in fj, "gsd_isolation_guard" in fj), (False, False))
-    # Red on 7b560c1: "FAIL forge.json: framework.plugin_source points at the bundled plugins/fwx directory -- {'source': 'git', 'url': 'https://example.org/fwx.git'}, want {'source': 'directory', 'path': '.../forge/plugins/fwx'}"
     want("the toy checkout carries the bundled plugins/fwx", os.path.isdir(w.path("plugins", "fwx")), True)
-    # In the portable form (lib.portable, heal 04): config/ is shared by every machine, and lib.expand reads `<ROOT>` as this checkout.
-    # Red on 2bce86c: "... plugins/fwx directory -- {'source': 'directory', 'path': '.../forge/plugins/fwx'}, want {..., 'path': '<ROOT>/plugins/fwx'}"
-    want("forge.json: framework.plugin_source points at the bundled plugins/fwx directory",
-         (fj.get("framework") or {}).get("plugin_source"),
-         {"source": "directory", "path": "<ROOT>/plugins/fwx"})
     prof = read_json(w.path("config", "projects", "forge.claude.json")) or {}
     want("the checkout's own project", {k: prof.get(k) for k in ("project", "project_path", "servers", "writes_tracked_files")},
-         {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable, as plugin_source
+         {"project": "forge", "project_path": "<ROOT>", "servers": [], "writes_tracked_files": False})  # portable: `<ROOT>`
     want("the registry is empty", (read_json(w.path("config", "mcp-registry.json")) or {}).get("servers"), {})
     sec = w.path("credentials", "secrets.json")
     want("credentials/secrets.json is `{}`, the user's alone (0600; a user-only ACL on Windows)",
@@ -458,7 +455,10 @@ def main_world():
           any(session in lib.hook_text(lib.hook_fields(c)) for c in hook_commands(w.home)),
           "no command holds %s" % session)
     skills_dir = os.path.join(w.home, ".claude", "skills")
-    want("zero skills are linked", os.listdir(skills_dir) if os.path.isdir(skills_dir) else [], [])
+    # The installed plugins' skills (plugins/<name>/skills/) are linked beside the user's own (forge skills, 14.1/T3): the user's skills/ is
+    # empty here, so the links are exactly the bundled plugin's.
+    bundled = sorted(os.listdir(w.path("plugins", "fwx", "skills")))
+    want("only the bundled plugin's skills are linked", sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else [], bundled)
     if REAL_HOME is None:
         notrun.append("no file holds the real HOME: this account has no home on record")
     else:
@@ -489,14 +489,14 @@ def main_world():
     code, out = w.forge("skills")
     check("forge skills exits 0", code == 0, "exit %d: %s" % (code, tail(out, 12)))
     # docs/portable-design.md (in the data history) section 10 says the relink line reads NOT RUN, NOT ARMED; the code (T5) prints a SKIP line.
-    check("the relink step says SKIP, with nothing to link", "relink_skills: SKIP -- skills/ holds no skill, so there is nothing to link" in out, tail(out, 12))
+    check("the relink step links the bundled plugin's skills, and does not say there is nothing to link", "so there is nothing to link" not in out and "skill links" in out, tail(out, 12))
     # Control: a ("gsd runtime", ...) step put back into cli.SKILLS gives "111 check(s), 2 failure(s)": "FAIL forge skills
     # has no gsd runtime step" and "FAIL forge skills with gsd on has no gsd runtime step and no '!' line".
     check("forge skills has no gsd runtime step", "gsd runtime" not in out, tail(out, 12))
     want("forge skills called no stub (npm, pnpm, codex, systemctl)", w.stub_calls(), {"npm": [], "pnpm": [], "codex": [], "systemctl": []})
 
-    code, out = w.forge("new", w.demo)
-    check("forge new exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
+    code, out = w.forge("project", "add", w.demo, "--no-guard", "--no-guard-reason", "a toy world with no GitHub", "--apply")
+    check("forge project add exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
     ok, names = only_forge_and_demo(w.path("config", "projects"))
     check("only the forge and demo projects", ok, "found %s" % names)
     dp = read_json(w.path("config", "projects", "demo.claude.json")) or {}
@@ -536,15 +536,15 @@ def main_world():
           code == 0 and not bangs and "plugin fwx ->" in out,
           "exit %d: %s" % (code, " | ".join(bangs) if bangs else tail(out, 12)))
 
-    refusals = (("a second init", ["init", "--yes", "--without", "codex"], "already initialised -- run forge doctor"),
-                ("new of a directory that is not there", ["new", os.path.join(w.top, "projects", "nope")], "is not a directory"),
-                ("new of a registered project", ["new", w.demo], "already registered"),
-                ("new under a name that is not kebab-case", ["new", w.home, "--name", "My_Project"], "kebab-case"))
-    for label, argv, needle in refusals:
+    refusals = (("a second init", ["init", "--yes", "--without", "codex"], "already initialised -- run forge doctor", 1),
+                ("project add of a directory that is not there", ["project", "add", os.path.join(w.top, "projects", "nope")], "is not a directory", 1),
+                ("project add of a registered project", ["project", "add", w.demo], "already registered", 1),
+                ("project add under a name that is not kebab-case", ["project", "add", w.home, "--name", "My_Project"], "is not a project name", 2))
+    for label, argv, needle, want_code in refusals:
         snap = w.snapshot()
         code, out = w.forge(*argv)
-        check("%s is refused with exit 1, saying why, and writes nothing" % label,
-              code == 1 and needle in out and changed_since(snap, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
+        check("%s is refused with exit %d, saying why, and writes nothing" % (label, want_code),
+              code == want_code and needle in out and changed_since(snap, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
 
     controls(w, before)
 

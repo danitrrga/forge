@@ -117,7 +117,11 @@ import string
 import sys
 import tomllib
 
-import yaml
+try:
+    import yaml
+except ModuleNotFoundError:  # PyYAML is not part of the standard library: without it the suite cannot parse the kit's YAML, so nothing was looked at
+    print("NOT RUN, NOT ARMED: PyYAML is not installed (pip install pyyaml), so no rendered YAML file was parsed")
+    sys.exit(77)
 
 KIT = os.path.dirname(os.path.realpath(__file__))
 FORGE = os.path.dirname(KIT)
@@ -439,7 +443,10 @@ def run_step(step, d, base, head, bin_dir):
 def test_ci_gitleaks():
     """A PR must not decide the rules its own commits are scanned by. Each world is a toy repo on
     `main` (the base) and a branch `pr`; the steps run with BASE and HEAD as the PR event gives
-    them, docker stood in for by DOCKER_STUB."""
+    them, docker stood in for by DOCKER_STUB (which runs the real gitleaks through mise)."""
+    if not shutil.which("mise"):
+        not_run.append("NOT RUN, NOT ARMED: mise is not on PATH, so the gitleaks steps of the rendered ci.yml were not run")
+        return
     ci = kit.render(kit.FILES, kit.variant("node"), "main")[".github/workflows/ci.yml"]
     new_commits, history = gitleaks_steps(ci)
     bin_dir = sandbox.mkdtemp("kit-docker-")
@@ -1049,6 +1056,14 @@ def test_deps():
     up = lambda: True  # noqa: E731
     none = lambda _: None  # noqa: E731
     cache = os.path.join(root, "cache")
+    # The add-on's own lint-deps (plugins/design/..., the user's folder) is not in every checkout: the cases run on a toy one, and the
+    # lockfile missing is a NOT RUN, never a crash. Seen failing first: FileNotFoundError: .../design-tokens/lint-deps/pnpm-lock.yaml.
+    real_deps, kit.LINT_DEPS = kit.LINT_DEPS, os.path.join(root, "lint-deps")
+    mods, code, why = lint(cache, find=stub("ok", INSTALLED), reachable=up)
+    if mods is not None or code != kit.NOT_RUN or "pnpm-lock.yaml" not in str(why) or calls():
+        failures.append("lint_modules, no lockfile: %r, want (None, %d, a reason naming pnpm-lock.yaml) and no pnpm call" % ((mods, code, why), kit.NOT_RUN))
+    write(root, os.path.join("lint-deps", "package.json"), "{}\n")
+    write(root, os.path.join("lint-deps", "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
     for label, kw, want in (("no pnpm", dict(find=none, reachable=up), kit.NOT_RUN),
                             ("registry unreachable", dict(find=stub("ok", INSTALLED), reachable=lambda: False), kit.NOT_RUN)):
         mods, code, why = lint(cache, **kw)
@@ -1062,7 +1077,7 @@ def test_deps():
         failures.append("lint_modules, install fails: %r, left %r, want (None, 1, pnpm's message) and nothing" % ((mods, code, why), left))
     # Installs: frozen, ignoring scripts, its store inside the cache; the second call runs no pnpm.
     mods, err, _ = lint(cache, find=stub("ok", INSTALLED), reachable=up)
-    lock = os.path.join(kit.ADDONS_DIR, "design-tokens", "lint-deps", "pnpm-lock.yaml")
+    lock = os.path.join(kit.LINT_DEPS, "pnpm-lock.yaml")
     with open(lock, "rb") as f:
         key = hashlib.sha256(f.read()).hexdigest()[:12]
     want = os.path.join(cache, key, "node_modules")
@@ -1084,6 +1099,7 @@ def test_deps():
     again, _, _ = lint(cache, find=stub("ok", INSTALLED), reachable=up)
     if again != want or len(calls()) != n + 1 or not os.path.isdir(os.path.join(want, "tailwindcss")):
         failures.append("lint_modules, an entry missing tailwindcss: %r, %d new call(s), want a reinstall" % (again, len(calls()) - n))
+    kit.LINT_DEPS = real_deps
 
     # The CLI and the add-on's test, offline for real: no pnpm call can reach a registry.
     ok, said = sandbox.unshare_ok()
@@ -1197,6 +1213,9 @@ def test_ancestor_refusal():
         out = sandbox.mkdtemp("kit-outside-")
         os.symlink(out, os.path.join(d, ".github"))
         refused("a symlink at .github to a directory outside", cmd, d, "node", [".github"], watch=[out])
+        if not os.path.isdir(kit.ADDONS_DIR):  # the add-on is the design plugin's (plugins/design, the user's own folder)
+            not_run.append("NOT RUN, NOT ARMED: %s is not in this checkout, so a file at tools (the add-on's directory) was not tried" % kit.ADDONS_DIR)
+            continue
         d = repo("main")
         write(d, "tools", "mine\n")
         refused("a file at tools, the design-tokens add-on's directory", cmd, d, "node", ["tools"],
@@ -1474,12 +1493,15 @@ def main():
     test_scaffold_only()
     test_gitignore()
     test_skill()
-    test_addons()
+    if os.path.isdir(kit.ADDONS_DIR):
+        test_addons()
+        test_addon_runtime()
+        test_design_lint_job()
+        test_repeated_addon()
+    else:  # the add-ons are the design plugin's (plugins/design, the user's own folder): not in every checkout
+        not_run.append("NOT RUN, NOT ARMED: %s is not in this checkout, so the add-on cases (addons, runtime, design lint job, repeated add-on) did not run" % kit.ADDONS_DIR)
     test_backlog_gone()
     test_addon_subcommand_gone()
-    test_addon_runtime()
-    test_design_lint_job()
-    test_repeated_addon()
     test_ancestor_refusal()
     test_gitignore_not_a_file()
     test_init_identity()

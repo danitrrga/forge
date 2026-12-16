@@ -38,6 +38,10 @@ lib.git_dir = lambda path: (os.path.join(path, ".git"), False)
 lib.installed_root = lambda home=None: None
 lib.ROOT = os.path.join(WORLD, "forge")
 lib.PROJECTS = os.path.join(lib.ROOT, "config", "projects")
+os.makedirs(os.path.join(lib.ROOT, "config"), exist_ok=True)
+lib.SETTINGS = os.path.join(os.path.join(lib.ROOT, "config"), "forge.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
+with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as _fh:
+    _fh.write("{}\n")
 failures, looked = [], [0]
 
 

@@ -98,7 +98,9 @@ with open(slp, "w", encoding="utf-8") as fh:
     json.dump(doc, fh)
 code, lines = forge(root, env, "doctor", "fz")
 want("a hand edit after the freeze is drift", drift_row(lines)[0], "WARN")
-want("...named as env", drift_row(lines)[1].startswith("fz: env (2 on disk, 2 from forge)"), True)
+# the counts are the file's own: every key sync wrote (the memory store's, the secrets', the project's) is on disk and expected from forge
+n_env = len(doc["env"])
+want("...named as env", drift_row(lines)[1].startswith("fz: env (%d on disk, %d from forge)" % (n_env, n_env)), True)
 
 sandbox.cleanup(bool(failures))
 for f in failures:
