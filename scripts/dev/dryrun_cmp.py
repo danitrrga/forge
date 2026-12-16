@@ -81,6 +81,12 @@ def world(top, rev, plant=False):
     with open(os.path.join(engine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
         fh.write("{}\n")
     os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
+    # The two homes (14.2): a revision from before them reads config/, skills/ and credentials/ in the checkout, one from after them in
+    # the toy stack (~/forge) and machine folder (~/.forge). The same files go to both places, so one world serves both revisions.
+    for src, dst in (("config", os.path.join(home, "forge", "config")), ("skills", os.path.join(home, "forge", "skills")),
+                     ("credentials", os.path.join(home, ".forge", "credentials"))):
+        shutil.copytree(os.path.join(engine, src), dst)
+    os.chmod(os.path.join(home, ".forge", "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, engine)
     if plant:
         rel, old, new = PLANT
