@@ -46,8 +46,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import traceback
 
 from forge import accounts, adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from forge import world as worlds
 from forge import new as new_cmd
 
 # The order is the contract: the system doc comes last. (name, script, its apply flag, extra arguments.)
@@ -1870,10 +1872,47 @@ def note_writes(log):
     return lines
 
 
+# The generators that read the configuration: run_steps loads each in this process and hands it the run's one World, where the
+# others (online skills) stay their own process. Each has `main(argv, world)` returning the exit code.
+IN_PROCESS = ("scripts/sync/sync_agent_config.py", "scripts/sync/sync_system_doc.py", "scripts/sync/relink_skills.py")
+
+
+def run_script(script, argv, env, world):
+    """The exit code of `script argv`: in this process with `world` for an IN_PROCESS one (from ROOT, with `env`'s FORGE_WRITE_LOG, as
+    its own process was; its failures end it as they ended that one), else its own process."""
+    if script not in IN_PROCESS:
+        return lib.run([script] + argv, env=env).returncode
+    log = (env or {}).get("FORGE_WRITE_LOG")
+    before = os.environ.get("FORGE_WRITE_LOG")
+    if log:
+        os.environ["FORGE_WRITE_LOG"] = log
+    try:
+        with contextlib.chdir(lib.ROOT):
+            mod = lib.load_module(os.path.splitext(os.path.basename(script))[0], os.path.join(lib.ROOT, script))
+            code = mod.main(argv, world)
+    except SystemExit as e:  # sys.exit("! ...") says its line on stderr and exits 1, as in its own process
+        code = e.code
+        if isinstance(code, str):
+            print(code, file=sys.stderr)
+            code = 1
+    except Exception:
+        traceback.print_exc()
+        code = 1
+    finally:
+        sys.stdout.flush()
+        if log:
+            if before is None:
+                os.environ.pop("FORGE_WRITE_LOG", None)
+            else:
+                os.environ["FORGE_WRITE_LOG"] = before
+    return code or 0
+
+
 def run_steps(command, steps, apply, scope):
     """`forge <command>`: each of `steps` as its script, in order, one run at a time. Returns 1 when a step failed."""
     failed = []
     log = None
+    world = worlds.World()
     if apply:  # an apply notes each change it makes in a write log; a dry-run makes none
         fd, log = tempfile.mkstemp(prefix="forge-writes-")
         os.close(fd)
@@ -1886,7 +1925,7 @@ def run_steps(command, steps, apply, scope):
                 if log:
                     open(log, "w").close()
                     env = dict(os.environ, FORGE_WRITE_LOG=log)
-                if lib.run([script] + ([flag] if flag else []) + extra + scope, env=env).returncode:
+                if run_script(script, ([flag] if flag else []) + extra + scope, env, world):
                     failed.append(name)
                 if log:
                     note_writes(log)

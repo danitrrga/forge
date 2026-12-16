@@ -56,10 +56,10 @@ def plugin_skills():
     return {n: path for n, (_, path) in found.items()}, clashes
 
 
-def common_skills():
+def common_skills(world=None):
     """The skill names Codex's global dir ($CODEX_HOME/skills) keeps: skill_keep.common_skills
     from config/forge.json. Non-common skills reach Codex per project via <project>/.agents/skills/."""
-    sk = lib.settings().get("skill_keep") or {}
+    sk = (world.settings() if world else lib.settings()).get("skill_keep") or {}
     vals = sk.get("common_skills") or []
     return set(vals) if isinstance(vals, list) else set()
 
@@ -74,9 +74,9 @@ def _points_into_src(p):
         return False
 
 
-def main():
+def main(argv=None, world=None):
     # A dry-run until --apply, like every generator.
-    ctx = lib.context(sys.argv[1:])
+    ctx = lib.context(sys.argv[1:] if argv is None else argv)
     if not ctx.globals:
         return 0  # user-scope files; a SessionStart outside forge leaves them alone
     dry = not ctx.apply
@@ -109,7 +109,7 @@ def main():
         trim_to_common = agent == "codex"
         if trim_to_common:
             if common is None:
-                common = common_skills()
+                common = common_skills(world)
             sources = {n: os.path.join(SRC, n) for n in names if n in common}
         else:
             sources = {**extra, **{n: os.path.join(SRC, n) for n in names}}

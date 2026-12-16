@@ -41,9 +41,11 @@ sys.path.insert(0, ROOT)
 
 from forge import lib, owned, sysutil  # noqa: E402
 from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_DOC, block_span, doc_text, home_form, marker_error  # noqa: E402
-# A SessionStart run writes its own project only; a refused --apply is a dry-run.
-CTX = lib.context(sys.argv[1:])
-MIGRATE = "--migrate" in sys.argv[1:]
+# main() sets these from the argv it is handed (a SessionStart run writes its own project only; a refused --apply is a dry-run):
+# read at import, a run loaded in-process would parse its caller's argv.
+CTX = lib.Ctx(False, None, True)
+MIGRATE = False
+WORLD = None
 PART = "system-doc"  # this script's share of the ownership record's claims on a file
 DOC_ENTRY = ".claude/AGENT-SYSTEM.md"
 LOCAL_FILE = "AGENTS.local.md"
@@ -153,8 +155,11 @@ def read_projects():
     cannot be read or is not a JSON object is named on a '!' line and left out: until attack round
     3 each of this script's three readers json.loaded every file unguarded, so one `{broken`,
     `null` or list project aborted the whole run with a traceback and no project got its doc."""
-    skipped = []
-    profs = lib.projects(skipped)
+    if WORLD:
+        profs, skipped = WORLD.projects()
+    else:
+        skipped = []
+        profs = lib.projects(skipped)
     for name, reason in skipped:
         print("  ! could not read %s: %s" % (os.path.join(lib.PROJECTS, name), reason))
     return profs, bool(skipped)
@@ -360,11 +365,15 @@ def migrate_files(proj_dir, changes):
     return initial
 
 
-def main():
+def main(argv=None, world=None):
     """Returns the exit code by forge/sync.py agent_config's rule: 1 exactly when a line printed
     here starts with '!' (a project left out, one that raised), and the other projects still run. It once
     returned None, so every one of those exited 0. A project whose folder is not on this machine is a plain line, not an
     error: one config serves every machine (heal 04, E6)."""
+    global CTX, MIGRATE, WORLD
+    WORLD = world
+    if argv is not None:  # a caller that sets CTX and MIGRATE itself (the tests) hands none
+        CTX, MIGRATE = lib.context(argv), "--migrate" in argv
     if not os.path.exists(CANON):
         sys.exit("! canonical doc missing: %s" % CANON)
     print("MODE:", "APPLY" if CTX.apply else "DRY-RUN (pass --apply to write)")
@@ -450,4 +459,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
