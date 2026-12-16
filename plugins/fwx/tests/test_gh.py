@@ -17,6 +17,7 @@ import json
 import os
 import sys
 import time
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
@@ -49,7 +50,9 @@ LOG = os.path.join(d, "calls.log")
 os.environ["FWX_GH_BACKOFF_S"] = "0"
 os.environ["PATH"] = BIN + os.pathsep + os.environ["PATH"]
 SLEPT = []
-time.sleep = SLEPT.append  # the backoff, counted and not waited for
+# the backoff, counted and not waited for: only gh's own sleeps, since subprocess polls with time.sleep on newer Pythons
+# (seen on CI: `no backoff for a 4xx or a missing login: got 362, want 0` with time.sleep patched process-wide)
+gh.time = types.SimpleNamespace(sleep=SLEPT.append, monotonic=time.monotonic)
 
 
 def fail(msg, rc=1):
