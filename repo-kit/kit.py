@@ -442,7 +442,10 @@ def lint_modules(cache=None, find=shutil.which, reachable=registry_reachable):
     entry. No pnpm or no registry is (NOT_RUN, why): the test could not run. A reachable registry
     and an install that fails is (1, pnpm's message): a broken lockfile must not hide as a WARN."""
     cache = cache or lint_cache()
-    with open(os.path.join(LINT_DEPS, "pnpm-lock.yaml"), "rb") as f:
+    lock = os.path.join(LINT_DEPS, "pnpm-lock.yaml")
+    if not os.path.isfile(lock):  # the design plugin is the user's own folder (plugins/design), not part of every checkout
+        return None, (NOT_RUN, "%s is not in this checkout" % lock)
+    with open(lock, "rb") as f:
         key = hashlib.sha256(f.read()).hexdigest()[:12]
     entry = os.path.join(cache, key)
     modules = os.path.join(entry, "node_modules")
