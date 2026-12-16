@@ -223,7 +223,7 @@ def standalone_cases():
     root, home = os.path.join(w, "forge"), os.path.join(w, "home")
     os.makedirs(home)
     sandbox.copy_engine(root)
-    sandbox.seed(root)
+    sandbox.seed(root, stack=os.path.join(home, "forge"))
     r = subprocess.run([sys.executable, "-c", CHILD, root, os.path.join(w, "work"), "1" if CAN_LINK else "0"], cwd=root,
                        env=sandbox.bare_env(home, os.path.join(w, "tmp")), capture_output=True, text=True, timeout=300)
     rows = [l.split("\t", 3) for l in r.stdout.splitlines() if l.startswith("RESULT\t")]
@@ -252,20 +252,20 @@ def _world_base():
     global _WORLD_BASE
     if _WORLD_BASE is None:
         base = os.path.join(TOP, "_base")
-        root, app = os.path.join(base, "forge"), os.path.join(base, "app")
+        root, app, stack, machine = (os.path.join(base, d) for d in ("forge", "app", "stack", "machine"))  # the engine; the toy ~/forge and ~/.forge
         os.makedirs(app)
         sandbox.copy_engine(root)
-        sandbox.seed(root)
-        write(os.path.join(root, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
-        cfg_p = os.path.join(root, "config", "forge.json")
+        sandbox.seed(root, stack=stack)
+        write(os.path.join(stack, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
+        cfg_p = os.path.join(stack, "config", "forge.json")
         cfg = load(cfg_p)
         cfg["integrations"] = {"codex": True, "gsd": False}
         cfg["codex_harness"] = True
         write_json(cfg_p, cfg)
-        projects = os.path.join(root, "config", "projects")
+        projects = os.path.join(stack, "config", "projects")
         for n in os.listdir(projects):
             os.remove(os.path.join(projects, n))
-        write_json(os.path.join(root, "credentials", "secrets.json"), {})
+        write_json(os.path.join(machine, "credentials", "secrets.json"), {})
         write(os.path.join(app, ".claude", "skills", "x", "SKILL.md"), "---\nname: x\ndescription: stub\n---\n")
         write(os.path.join(app, ".gitignore"), "node_modules/\n")
         write(os.path.join(app, "AGENTS.md"), "# app\n")
@@ -283,8 +283,11 @@ class World:
         for d in (self.home, os.path.dirname(self.app), self.tmp):
             os.makedirs(d)
         shutil.copytree(os.path.join(base, "forge"), self.root)
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
+        shutil.copytree(os.path.join(base, "stack"), self.stack)
+        shutil.copytree(os.path.join(base, "machine"), self.machine)
         shutil.copytree(os.path.join(base, "app"), self.app)
-        write_json(os.path.join(self.root, "config", "projects", "app.claude.json"), {
+        write_json(os.path.join(self.stack, "config", "projects", "app.claude.json"), {
             "project": "app", "project_path": self.app, "servers": ["toy-echo"],
             "env": {"TOY": "1"}, "permissions": {"allow": ["Bash(toy:*)"]}, "skills_keep": ["toy-common"],
             "plugins_keep": [], "command_guard": True})
@@ -309,12 +312,12 @@ class World:
             code, out = self.forge("sync", "--all", "--apply")
             check("%s: the sync builds the world" % tag, code == 0 and os.path.exists(self.registry), sandbox.tail(out, 6))
 
-    cfg = property(lambda self: os.path.join(self.root, "config", "forge.json"))
+    cfg = property(lambda self: os.path.join(self.stack, "config", "forge.json"))
     cj = property(lambda self: os.path.join(self.home, ".claude.json"))
     settings = property(lambda self: os.path.join(self.home, ".claude", "settings.json"))
     codex_hooks = property(lambda self: os.path.join(self.home, ".codex", "hooks.json"))
     slp = property(lambda self: os.path.join(self.app, ".claude", "settings.local.json"))
-    registry = property(lambda self: os.path.join(self.home, ".local", "state", "forge", "owned.json"))
+    registry = property(lambda self: os.path.join(self.machine, "state", "owned.json"))
 
     def forge(self, *args):
         r = subprocess.run([sys.executable, os.path.join(self.root, "bin", "forge")] + list(args), cwd=self.root,
@@ -437,11 +440,11 @@ gone = {"~/.claude/skills/toy-common": os.path.join(w.home, ".claude", "skills",
         "app/.claude/AGENT-SYSTEM.md": os.path.join(w.app, ".claude", "AGENT-SYSTEM.md"),
         "app/.codex/config.toml": os.path.join(w.app, ".codex", "config.toml"),
         "~/.cache/forge": os.path.join(w.home, ".cache", "forge"),
-        "~/.local/state/forge": os.path.join(w.home, ".local", "state", "forge")}
+        "~/.forge/state": os.path.join(w.machine, "state")}
 check("apply: every by-construction item is gone -- left %s" % [k for k, p in gone.items() if os.path.lexists(p)],
       not any(os.path.lexists(p) for p in gone.values()))
 check("apply: a skill link into another tree stays", os.path.islink(os.path.join(w.home, ".claude", "skills", FOREIGN)))
-check("apply: the target of forge's skill links stays", os.path.isfile(os.path.join(w.root, "skills", "toy-common", "SKILL.md")))
+check("apply: the target of forge's skill links stays", os.path.isfile(os.path.join(w.stack, "skills", "toy-common", "SKILL.md")))
 # GSD is not forge's to uninstall any more. Red on the code that still knew it: "apply: ~/.gsd/defaults.json stays and the
 # output names no GSD command" with the file gone and the output ending "GSD's agents and engine stay installed in
 # ~/.claude; to remove them: npx @opengsd/gsd-core@latest --claude --global --uninstall".
@@ -470,7 +473,7 @@ w = World("nested")
 sub = os.path.join(w.app, "sub")
 write(os.path.join(sub, "AGENTS.md"), "# sub\n")
 sandbox.git(sub, "init", "-q")
-write_json(os.path.join(w.root, "config", "projects", "sub.claude.json"), {
+write_json(os.path.join(w.stack, "config", "projects", "sub.claude.json"), {
     "project": "sub", "project_path": sub, "servers": ["toy-echo"], "env": {"SUB_FLAG": "1"},
     "permissions": {"allow": ["Bash(sub-only-rule)"]}, "skills_keep": ["toy-common"], "plugins_keep": [], "command_guard": True})
 code, out = w.forge("sync", "--all", "--apply")
@@ -478,9 +481,9 @@ check("nested: the sync builds both projects", code == 0 and os.path.isfile(os.p
 sub_files = sorted(f for f in load(w.registry)["claims"] if f.startswith(sub + os.sep))
 check("control: the record holds claims under the nested project -- %s" % [f.replace(w.top, "W") for f in sub_files], len(sub_files) >= 2)
 sub_manifest = {k: v for k, v in w.manifest().items() if k.startswith("projects/app/sub")}
-prof = load(os.path.join(w.root, "config", "projects", "app.claude.json"))
+prof = load(os.path.join(w.stack, "config", "projects", "app.claude.json"))
 prof["frozen"] = True
-write_json(os.path.join(w.root, "config", "projects", "app.claude.json"), prof)
+write_json(os.path.join(w.stack, "config", "projects", "app.claude.json"), prof)
 code, out = w.forge("uninstall", "app")
 # The dry-run must have run: its exit 0 and its header, or a crash (or a parse error) with no "app/sub" in its text passes.
 # Seen passing with the dry-run of `uninstall NAME` replaced by a printed 'boom' and exit 1 (96 checks, 0 failed); now red:
@@ -508,18 +511,18 @@ if os.name == "nt":
     doc = load(w.cj)
     doc["projects"][twin] = {"hasTrustDialogAccepted": True}
     write_json(w.cj, doc)
-    reg = load(os.path.join(w.root, "config", "mcp-registry.json"))  # toy-echo's program is not on Windows: one that is
+    reg = load(os.path.join(w.stack, "config", "mcp-registry.json"))  # toy-echo's program is not on Windows: one that is
     reg["servers"]["toy-py"] = {"command": sys.executable, "args": ["-c", "pass"]}
-    write_json(os.path.join(w.root, "config", "mcp-registry.json"), reg)
-    prof = load(os.path.join(w.root, "config", "projects", "app.claude.json"))
+    write_json(os.path.join(w.stack, "config", "mcp-registry.json"), reg)
+    prof = load(os.path.join(w.stack, "config", "projects", "app.claude.json"))
     prof["servers"] = ["toy-py"]
-    write_json(os.path.join(w.root, "config", "projects", "app.claude.json"), prof)
+    write_json(os.path.join(w.stack, "config", "projects", "app.claude.json"), prof)
     code, out = w.forge("sync", "--all", "--apply")
     check("twin: the sync gives the twin the project's servers -- %s" % sandbox.tail(out, 4),
           code == 0 and "toy-py" in (load(w.cj)["projects"].get(twin) or {}).get("mcpServers", {}))
-    prof = load(os.path.join(w.root, "config", "projects", "app.claude.json"))
+    prof = load(os.path.join(w.stack, "config", "projects", "app.claude.json"))
     prof["frozen"] = True
-    write_json(os.path.join(w.root, "config", "projects", "app.claude.json"), prof)
+    write_json(os.path.join(w.stack, "config", "projects", "app.claude.json"), prof)
     code, out = w.forge("uninstall", "app", "--apply")
     left = sorted((load(w.cj)["projects"].get(twin) or {}).get("mcpServers") or {})
     check("twin: uninstall app --apply took the servers out of the drive-letter twin too -- %s" % left,
@@ -638,14 +641,14 @@ check("one old and one new block: AGENTS.md untouched and named -- %r" % read(md
 
 # F9: the canonical config/AGENT-SYSTEM.md is missing. Red on 34c191b: 'Traceback ... FileNotFoundError' in both runs.
 w = World("nodoc")
-os.rename(os.path.join(w.root, "config", "AGENT-SYSTEM.md"), os.path.join(w.top, "AGENT-SYSTEM.md.aside"))
+os.rename(os.path.join(w.stack, "config", "AGENT-SYSTEM.md"), os.path.join(w.top, "AGENT-SYSTEM.md.aside"))
 for args in ((), ("--apply",)):
     code, out = w.forge("uninstall", *args)
     check("canonical doc missing %s: no traceback, a '  ! ' line, exit 1 -- exit %d: %s" % (args, code, sandbox.tail(out, 3)),
           "Traceback" not in out and code == 1 and bang_lines(out, "AGENT-SYSTEM.md"), out)
 check("canonical doc missing: the project's copy stays", os.path.isfile(os.path.join(w.app, ".claude", "AGENT-SYSTEM.md")))
 # The same for one that is not UTF-8 (Codex's review). Red before its fix: 'UnicodeDecodeError' traceback.
-with open(os.path.join(w.root, "config", "AGENT-SYSTEM.md"), "wb") as fh:
+with open(os.path.join(w.stack, "config", "AGENT-SYSTEM.md"), "wb") as fh:
     fh.write(b"\xff\xfe not utf-8")
 code, out = w.forge("uninstall")
 check("canonical doc not UTF-8: no traceback, a '  ! ' line, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)),
@@ -658,7 +661,8 @@ w = World("olddocbanner")
 copy = os.path.join(w.app, ".claude", "AGENT-SYSTEM.md")
 synced = read(copy)
 check("olddocbanner: the synced copy's banner names config/AGENT-SYSTEM.md", "/config/AGENT-SYSTEM.md by " in synced, synced[:200])
-write(copy, synced.replace("/config/AGENT-SYSTEM.md by ", "/docs/AGENT-SYSTEM.md by ", 1))
+fs = lambda p: os.path.realpath(p).replace("\\", "/")
+write(copy, synced.replace(fs(w.stack) + "/config/AGENT-SYSTEM.md by ", fs(w.root) + "/docs/AGENT-SYSTEM.md by ", 1))  # the old banner names the checkout's docs/
 code, out = w.forge("uninstall", "--apply")
 check("a copy whose banner names docs/AGENT-SYSTEM.md is removed -- %s" % sandbox.tail(out, 3), not os.path.lexists(copy), out)
 
