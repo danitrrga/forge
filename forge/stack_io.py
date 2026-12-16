@@ -1,0 +1,235 @@
+"""`forge import` and `forge export`: skill groups and registry servers move between two stacks of the same shape
+(`skills/<group>/`, `config/mcp-registry.json`), with no converter. An import records where each thing came from and the sha256
+of each file it took in `config/imports.json`, so `--update` can tell a file upstream changed from one the person edited here.
+Profiles, hooks, permissions, the machine settings and credentials are never taken: a source that holds them is read and they are
+named as left out, since a profile's permissions and env would run on the importer's machine."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+
+from . import lib
+
+IMPORTS = "imports.json"
+REGISTRY = "mcp-registry.json"
+# What a source may hold that is never taken: (name printed, paths in the source).
+LEFT_OUT = (("profiles", ("config/profiles",)),
+            ("hooks", ("config/hooks.json", "config/hooks")),
+            ("permissions", ("config/permissions.json", "config/permissions")),
+            ("forge.json", ("config/forge.json",)),
+            ("credentials", ("credentials", "config/secrets.json")))
+URL = re.compile(r"^([a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.I)
+SECRET_KEY = re.compile(r"key|token|secret|passw|auth|credential|bearer", re.I)
+
+
+class Refused(Exception):
+    pass
+
+
+def sha_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def sha_server(definition):
+    return hashlib.sha256(json.dumps(definition, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def group_error(name):
+    parts = name.split("/")
+    if not name or any(p in ("", ".", "..") or "\\" in p or ":" in p for p in parts):
+        return "the group %r is not a folder name under skills/" % name
+    return None
+
+
+def literal_secret(name, definition):
+    """The field (`servers.NAME.env.KEY`) holding a secret value written out, or None: a `${VAR}` names a secret, a literal is one."""
+    for block in ("env", "headers"):
+        for k, v in (definition.get(block) or {}).items():
+            if SECRET_KEY.search(str(k)) and isinstance(v, str) and v and "${" not in v:
+                return "servers.%s.%s.%s" % (name, block, k)
+    return None
+
+
+def group_files(root, group):
+    """{path inside the group: absolute path} of the files of `root/skills/group`; a link is not followed."""
+    base = os.path.join(root, "skills", *group.split("/"))
+    found = {}
+    for d, _, files in os.walk(base):
+        for n in files:
+            p = os.path.join(d, n)
+            if not os.path.islink(p):
+                found[os.path.relpath(p, base).replace(os.sep, "/")] = p
+    return found
+
+
+def read_registry(root):
+    doc = lib.read_json(os.path.join(root, "config", REGISTRY), quiet=True)
+    servers = doc.get("servers") if isinstance(doc, dict) else None
+    return doc if isinstance(doc, dict) else {}, servers if isinstance(servers, dict) else {}
+
+
+def gather(root, groups, servers):
+    """({group: files}, {server: definition}) for what was asked of `root`; raises Refused on the first thing wrong: an unknown
+    group or server, a group with no file, a server with a literal secret (nothing is written before this passes)."""
+    files, defs = {}, {}
+    for g in groups:
+        why = group_error(g)
+        if why:
+            raise Refused(why)
+        files[g] = group_files(root, g)
+        if not files[g]:
+            raise Refused("no skills/%s with files" % g)
+    _, have = read_registry(root)
+    for s in servers:
+        if s.startswith("_") or not isinstance(have.get(s), dict):
+            raise Refused("no server %s in config/mcp-registry.json" % s)
+        field = literal_secret(s, have[s])
+        if field:
+            raise Refused("%s holds a literal secret; write it as ${VAR} and keep the value in credentials/secrets.json" % field)
+        defs[s] = have[s]
+    return files, defs
+
+
+def resolve(src):
+    """(folder, where it came from, commit or None, temporary folder to delete or None). A git URL is cloned shallow."""
+    if os.path.isdir(src):
+        folder = os.path.abspath(src)
+        commit = None
+        if os.path.exists(os.path.join(folder, ".git")):
+            r = subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True, text=True, env=lib.git_env())
+            commit = r.stdout.strip() or None if r.returncode == 0 else None
+        return folder, folder, commit, None
+    if not URL.match(src):
+        raise Refused("%s is neither a folder nor a git URL" % src)
+    tmp = tempfile.mkdtemp(prefix="forge-import-")
+    r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--", src, tmp], capture_output=True, text=True, env=lib.git_env())
+    if r.returncode:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise Refused("git clone %s failed: %s" % (src, r.stderr.strip() or "exit %d" % r.returncode))
+    head = subprocess.run(["git", "-C", tmp, "rev-parse", "HEAD"], capture_output=True, text=True, env=lib.git_env()).stdout.strip()
+    return tmp, src, head or None, tmp
+
+
+def left_out(root):
+    return [name for name, paths in LEFT_OUT if any(os.path.exists(os.path.join(root, p)) for p in paths)]
+
+
+def put_file(src, dst):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(src, dst)
+
+
+def take_group(group, files, recorded, dest_root, say):
+    """Brings `files` of one group into the stack: a file the person edited (its sha is not the recorded one) stays and is named;
+    a file upstream dropped goes only when unedited. Returns the new record {path: sha}."""
+    base = os.path.join(dest_root, "skills", *group.split("/"))
+    new = {}
+    for rel, path in sorted(files.items()):
+        dst, up = os.path.join(base, *rel.split("/")), sha_file(path)
+        have = sha_file(dst) if os.path.isfile(dst) else None
+        label = "skills/%s/%s" % (group, rel)
+        if have == up:
+            new[rel] = up
+        elif rel in recorded and have is None:
+            say("kept: %s (removed here, not restored)" % label)
+            new[rel] = recorded[rel]
+        elif have is None or recorded.get(rel) == have:
+            put_file(path, dst)
+            new[rel] = up
+            say("%s: %s" % ("updated" if have else "added", label))
+        else:
+            say("kept: %s (edited here, upstream differs)" % label)
+            if rel in recorded:
+                new[rel] = recorded[rel]
+    for rel, old in sorted(recorded.items()):
+        if rel in files:
+            continue
+        dst = os.path.join(base, *rel.split("/"))
+        if not os.path.isfile(dst):
+            continue
+        if sha_file(dst) == old:
+            os.remove(dst)
+            say("removed: skills/%s/%s (gone upstream)" % (group, rel))
+        else:
+            say("kept: skills/%s/%s (edited here, gone upstream)" % (group, rel))
+            new[rel] = old
+    return new
+
+
+def take_server(name, definition, recorded, registry, say):
+    """The record (sha) for server `name` after the same rule as a file; the registry dict is changed in place."""
+    up = sha_server(definition)
+    have = sha_server(registry[name]) if name in registry else None
+    if have == up:
+        return up
+    if have is None or recorded == have:
+        registry[name] = definition
+        say("%s: servers.%s" % ("updated" if have else "added", name))
+        return up
+    say("kept: servers.%s (edited here, upstream differs)" % name)
+    return recorded
+
+
+def cmd_import(a):
+    groups, servers = a.group or [], a.server or []
+    if not groups and not servers:
+        print("! forge import: name what to take: --group NAME and/or --server NAME")
+        return 2
+    tmp = None
+    try:
+        root, source, commit, tmp = resolve(a.source)
+        files, defs = gather(root, groups, servers)
+        doc = lib.read_json(lib.stack_dir("config", IMPORTS), quiet=True)
+        entry = (doc.get("imports") or {}).get(source) or {}
+        again = [g for g in groups if g in (entry.get("groups") or {})] + [s for s in servers if s in (entry.get("servers") or {})]
+        if again and not a.update:
+            raise Refused("%s already imported from %s -- run it again with --update to take upstream's changes" % (", ".join(again), source))
+        say = print
+        rec_groups, rec_servers = dict(entry.get("groups") or {}), dict(entry.get("servers") or {})
+        for g in groups:
+            rec_groups[g] = take_group(g, files[g], rec_groups.get(g) or {}, lib.STACK, say)
+        if servers:
+            reg_doc, registry = read_registry(lib.STACK)
+            registry = dict(registry)
+            for s in servers:
+                rec_servers[s] = take_server(s, defs[s], rec_servers.get(s), registry, say)
+            reg_doc["servers"] = registry
+            lib.write_json(lib.stack_dir("config", REGISTRY), reg_doc, newline=True)
+        record = {"source": source, "commit": commit, "groups": rec_groups, "servers": rec_servers}
+        doc.setdefault("imports", {})[source] = record
+        lib.write_json(lib.stack_dir("config", IMPORTS), doc, newline=True)
+        out = left_out(root)
+        if out:
+            print("left out, never taken: %s" % ", ".join(out))
+        return 0
+    except Refused as e:
+        print("! forge import: %s" % e)
+        return 1
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def cmd_export(a):
+    groups, servers = a.group or [], a.server or []
+    if not groups and not servers:
+        print("! forge export: name what to write: --group NAME and/or --server NAME")
+        return 2
+    try:
+        if os.path.exists(a.out) and (not os.path.isdir(a.out) or os.listdir(a.out)):
+            raise Refused("%s exists and is not an empty folder -- nothing written" % a.out)
+        files, defs = gather(lib.STACK, groups, servers)
+        for g in groups:
+            for rel, path in files[g].items():
+                put_file(path, os.path.join(a.out, "skills", *g.split("/"), *rel.split("/")))
+        if servers:
+            lib.write_json(os.path.join(a.out, "config", REGISTRY), {"servers": defs}, newline=True)
+        print("wrote %s: %s" % (a.out, ", ".join(["skills/%s" % g for g in groups] + ["servers.%s" % s for s in servers])))
+        return 0
+    except Refused as e:
+        print("! forge export: %s" % e)
+        return 1

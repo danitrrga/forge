@@ -131,7 +131,7 @@ def main():
     check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
     rec = json.loads(read(stack, "config/imports.json") or "null")
     text = json.dumps(rec)
-    check("imports.json records the source", src in text, text)
+    check("imports.json records the source", json.dumps(src) in text, text)
     sha = hashlib.sha256(b"defuddle v1\n").hexdigest()
     check("imports.json records a sha256 per file", sha in text and hashlib.sha256(b"notes\n").hexdigest() in text, text)
     check("imports.json records the commit field", "commit" in text, text)
@@ -164,6 +164,7 @@ def main():
     check("a literal secret is refused", code != 0 and "servers.leaky.env.LEAK_API_KEY" in out, (code, out))
     check("a refused import writes nothing", not os.path.exists(os.path.join(stack2, "skills")) and
           not os.path.exists(os.path.join(stack2, "config", "imports.json")), digest(stack2, ""))
+    put(stack2, "config/mcp-registry.json", read(bad, "config/mcp-registry.json"))
     code, out = forge("export", "--server", "leaky", os.path.join(TOY, "out-bad"))
     check("export refuses a literal secret with its field", code != 0 and "servers.leaky.env.LEAK_API_KEY" in out and
           not os.path.exists(os.path.join(TOY, "out-bad")), (code, out))
