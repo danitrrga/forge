@@ -328,6 +328,47 @@ def fresh_gemini():
                 shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
 
 
+def test_pinned_plugin_link():
+    """A plugin the toolchain pins is `~/.forge/plugins/fwx -> .../installs/http-fwx/<sha>`. Antigravity looks for `include_only` as a
+    child of the entry's path, so the entry is the link's own folder (`~/.forge/plugins`), never the pin's parent.
+    Red (seen): the entry path was `.../installs/http-fwx`, whose only child is `<sha>` -- `fwx` is no child of it -- and `agy fwx` still
+    said PASS."""
+    pinned = os.path.join(HOME, ".local", "share", "mise", "installs", "http-fwx", "a" * 40)
+    stash = FWX_ROOT + ".real"
+    os.rename(FWX_ROOT, stash)
+    try:
+        os.makedirs(os.path.dirname(pinned), exist_ok=True)
+        os.rename(stash, pinned)
+        if not link_dir(FWX_ROOT, pinned):
+            check("pinned plugin: NOT RUN, NOT ARMED: this system cannot make a directory link", True)
+            return
+        try:
+            fresh_gemini()
+            proj = os.path.join(TOY, "p-pin")
+            os.makedirs(proj, exist_ok=True)
+            set_forge_json(agy_on=True)
+            set_projects({"p-pin": {"project": "p-pin", "project_path": proj, "plugins": ["fwx"], "plugins_keep": []}})
+            agyad.sync_agy(lib.Ctx(True, None, True))
+            entries = json.loads(read(os.path.join(HOME, ".gemini", "config", "plugins.json"))).get("entries", [])
+            mine = [e for e in entries if e.get("include_only") == ["fwx"]]
+            check("pinned plugin: the entry's path holds a child named fwx",
+                  len(mine) == 1 and os.path.isdir(os.path.join(mine[0]["path"], "fwx")), entries)
+            row = agyad.agy_row()
+            check("pinned plugin: agy fwx is PASS", row.level == "PASS", row)
+            os.makedirs(os.path.join(os.path.dirname(pinned), "b" * 40))
+            doc = json.loads(read(os.path.join(HOME, ".gemini", "config", "plugins.json")))
+            doc["entries"] = [dict(e, path=os.path.dirname(pinned).replace("\\", "/")) for e in doc["entries"]]
+            seed(os.path.join(HOME, ".gemini", "config", "plugins.json"), json.dumps(doc))
+            check("negative control: an entry whose path has no child fwx is FAIL", agyad.agy_row().level == "FAIL", agyad.agy_row())
+        finally:
+            unlink_dir(FWX_ROOT)
+    finally:
+        if os.path.isdir(pinned):
+            os.rename(pinned, stash)
+        if not os.path.lexists(FWX_ROOT):
+            os.rename(stash, FWX_ROOT)
+
+
 def test_agents_dir_links():
     """B1 of the Part 7 security council: `~/.gemini/config/agents` (or `~/.gemini/config`) a symlink or a Windows junction made
     sync_agy write ten files, and drop_agy and uninstall_agy delete every forge-marked file, in the folder it points at.
@@ -427,6 +468,7 @@ def main():
         test_register_and_agents()
         test_doctor_row()
         test_cleanup()
+        test_pinned_plugin_link()
         test_agents_dir_links()
         test_uninstall_keeps_edits()
     sandbox.cleanup(failed=bool(failures))

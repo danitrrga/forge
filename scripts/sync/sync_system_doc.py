@@ -106,7 +106,7 @@ def plugins_paragraph(proj_dir, profs):
     for name in names:
         spec, _ = plugins.load(name)
         if spec and spec["instructions"].strip():
-            out += "\n" + plugins.cross(spec["instructions"].strip().replace(plugins.TOKEN, home_form(plugins.folder(name))), ROOT_DOC) + "\n"
+            out += "\n" + plugins.cross(spec["instructions"].strip().replace(plugins.TOKEN, home_form(plugins.folder(name))), lambda n: home_form(plugins.folder(n))) + "\n"
     return out
 
 

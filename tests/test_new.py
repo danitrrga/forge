@@ -68,6 +68,7 @@ def hub(method, path, body=None):
 guard.gh_api = hub
 sys.exit(cli.main(sys.argv[1:]))
 '''
+ENVSETUP = "import os, sys\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'env.log'), 'a').write(os.environ.get('TOY_SETUP_KEY', 'unset') + '\\n')\n"
 SETUP = "import os, sys\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'setup.log'), 'a').write(sys.argv[1] + '\\n')\n"
 
 
@@ -147,6 +148,10 @@ class World:
         self.plugin = os.path.join(self.machine, "plugins", "toyplug")
         write(os.path.join(self.plugin, "forge-plugin.json"), json.dumps({"ignore": True, "setup": ["python3 <PLUGIN>/setup.py <PROJECT>"]}) + "\n")
         write(os.path.join(self.plugin, "setup.py"), SETUP)
+        # a plugin whose setup needs a secret of credentials/secrets.json in its environment (fwx's `linear project ensure` needs LINEAR_API_KEY)
+        self.envplug = os.path.join(self.machine, "plugins", "envplug")
+        write(os.path.join(self.envplug, "forge-plugin.json"), json.dumps({"env": {"TOY_SETUP_KEY": "toy_key"}, "setup": ["python3 <PLUGIN>/setup.py"]}) + "\n")
+        write(os.path.join(self.envplug, "setup.py"), ENVSETUP)
         # what the guard's catalogue reads of fwx: the engine's own copy of its default catalogue and code
         for rel in ("lib", "data"):
             shutil.copytree(os.path.join(sandbox.FORGE, "plugins", "fwx", rel), os.path.join(self.root, "plugins", "fwx", rel),
@@ -319,6 +324,21 @@ def a_team(w):
     check("team missing", "failed" not in section(out, "missing") and "HTTP 403" not in out, tail(section(out, "missing")))
 
 
+def a_setup_env(w):
+    """A plugin's `env` names the secret its setup command needs; it comes from credentials/secrets.json, not from the caller's shell.
+    Red (seen): "setup gets the secret of the store" failed, env.log held 'unset' -- run_command passed git_env() alone.
+    Control: a project whose store lacks the secret runs the setup with the variable unset, and the shell's own value wins."""
+    write(os.path.join(w.machine, "credentials", "secrets.json"), json.dumps({"toy_key": "fake-secret-one", "TOY_SETUP_KEY": "fake-secret-two"}) + "\n")
+    d = w.existing()
+    shell = dict(w.env)
+    assert "TOY_SETUP_KEY" not in shell, "the caller's shell must not hold the secret"
+    code, out = w.forge("project", "add", d, "--plugin", "envplug", "--no-guard", "--no-guard-reason", "toy", "--apply", env=shell)
+    log = os.path.join(w.envplug, "env.log")
+    got = open(log, encoding="utf-8").read().split() if os.path.exists(log) else []
+    check("setup gets the secret of the store", got == ["fake-secret-two"], "env.log %s: %s" % (got, tail(section(out, "Linear"))))
+    check("setup output names no secret value", "fake-secret" not in out, tail(out))
+
+
 def a_no_guard(w):
     d = w.existing()
     code, out = w.forge("project", "add", d, "--no-guard", "--no-guard-reason", "waits for the runner", "--apply")
@@ -342,7 +362,7 @@ def a_refused(w):
 
 def main():
     for label, fn in (("the old command", a_old_command), ("plan", a_plan), ("make", a_make), ("adopt", a_adopt), ("team", a_team),
-                      ("no guard", a_no_guard), ("a refused guard", a_refused)):
+                      ("setup env", a_setup_env), ("no guard", a_no_guard), ("a refused guard", a_refused)):
         w = World("w")
         try:
             fn(w)

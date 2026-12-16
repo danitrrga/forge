@@ -31,6 +31,7 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import cli, lib  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+lib.may_write = lambda: (True, "")  # the toy checkout is not the installed one; the refusal case below swaps it
 failures, looked = [], [0]
 
 
@@ -93,9 +94,12 @@ def make_source(name, defuddle="defuddle v1\n"):
     put(src, "skills/other/mine/SKILL.md", "other\n")
     put(src, "config/mcp-registry.json", registry({"exa": EXA, "toy-echo": ECHO}))
     put(src, "config/forge.json", '{"integrations": {}}\n')
-    put(src, "config/profiles/p.json", "{}\n")
-    put(src, "config/hooks.json", "{}\n")
-    put(src, "config/permissions.json", "{}\n")
+    # Red (seen): "profiles is named as left out" failed -- the paths here were config/profiles, config/hooks.json and
+    # config/permissions.json, which forge never writes; a source with its real config/profile-defs, config/projects and config/gateway.json imported with no "left out" line.
+    put(src, "config/profile-defs/p.json", "{}\n")
+    put(src, "config/projects/app.claude.json", "{}\n")
+    put(src, "config/gateway.json", "{}\n")
+    put(src, "config/guard/rules.json", "{}\n")
     put(src, "credentials/secrets.json", '{"EXA_API_KEY": "must-never-be-copied"}\n')
     return src
 
@@ -116,17 +120,17 @@ def main():
     put(stack, "skills/mine/own/SKILL.md", "mine\n")
 
     # 1. the import: group and server in, the rest left out, the record kept
-    code, out = forge("import", src, "--group", "web", "--server", "exa")
+    code, out = forge("import", src, "--group", "web", "--server", "exa", "--apply")
     check("import exits 0", code == 0, (code, out))
     check("group copied byte for byte", digest(src, "skills/web") == digest(stack, "skills/web"), (digest(src, "skills/web"), digest(stack, "skills/web")))
     check("the other group is not taken", not os.path.exists(os.path.join(stack, "skills", "other")), out)
     reg = json.loads(read(stack, "config/mcp-registry.json") or "{}").get("servers", {})
     check("server exa taken with its ${VAR} intact", reg.get("exa") == EXA, reg)
     check("the person's own server stays and an unasked one is not taken", "mine" in reg and "toy-echo" not in reg, sorted(reg))
-    for left in ("profiles", "hooks", "permissions", "credentials"):
+    for left in ("profiles", "projects", "hooks", "credentials"):
         check("%s is named as left out" % left, left in out and "left out" in out, out)
     check("profiles, hooks, permissions, secrets are not copied",
-          not any(os.path.exists(os.path.join(stack, p)) for p in ("config/profiles", "config/hooks.json", "config/permissions.json", "credentials")) and
+          not any(os.path.exists(os.path.join(stack, p)) for p in ("config/profile-defs", "config/projects", "config/gateway.json", "config/guard", "credentials")) and
           "must-never-be-copied" not in json.dumps(digest(stack, "")), digest(stack, ""))
     check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
     rec = json.loads(read(stack, "config/imports.json") or "null")
@@ -135,14 +139,24 @@ def main():
     sha = hashlib.sha256(b"defuddle v1\n").hexdigest()
     check("imports.json records a sha256 per file", sha in text and hashlib.sha256(b"notes\n").hexdigest() in text, text)
     check("imports.json records the commit field", "commit" in text, text)
-    again_code, again = forge("import", src, "--group", "web")
+    again_code, again = forge("import", src, "--group", "web", "--apply")
     check("a second plain import of the same group points at --update", again_code != 0 and "--update" in again, (again_code, again))
+
+    # 1b. without --apply nothing is written and the plan is printed
+    # Red (seen): "a dry-run import writes nothing" failed, the stack held skills/web and config/imports.json after `forge import SRC --group web`.
+    dry = fresh_stack("forge-dry")
+    keep = os.path.join(HOME, "forge")
+    code, out = forge("import", src, "--group", "web", "--server", "exa")
+    check("a dry-run import writes nothing and names the plan", code == 0 and "would added: skills/web/defuddle/SKILL.md" in out and "--apply" in out and
+          not os.path.exists(os.path.join(dry, "skills")) and not os.path.exists(os.path.join(dry, "config", "imports.json")) and
+          not os.path.exists(os.path.join(dry, "config", "mcp-registry.json")), (code, out, digest(dry, "")))
+    lib.STACK, lib.SETTINGS = keep, os.path.join(keep, "config", "forge.json")  # back to the stack of the cases below
 
     # 2. --update: upstream changes move, a file the person edited stays and is named
     put(stack, "skills/web/defuddle/SKILL.md", "defuddle edited by me\n")
     put(src, "skills/web/defuddle/SKILL.md", "defuddle v2\n")
     put(src, "skills/web/search/SKILL.md", "search v2\n")
-    code, out = forge("import", src, "--group", "web", "--update")
+    code, out = forge("import", src, "--group", "web", "--update", "--apply")
     check("update exits 0", code == 0, (code, out))
     check("an edited file survives --update", read(stack, "skills/web/defuddle/SKILL.md") == "defuddle edited by me\n",
           "the edited skills/web/defuddle/SKILL.md was overwritten: %r" % read(stack, "skills/web/defuddle/SKILL.md"))
@@ -153,14 +167,14 @@ def main():
           hashlib.sha256(b"search v2\n").hexdigest() in (read(stack, "config/imports.json") or "") and
           hashlib.sha256(b"defuddle v2\n").hexdigest() not in (read(stack, "config/imports.json") or ""))
     put(src, "config/mcp-registry.json", registry({"exa": dict(EXA, url="https://mcp.exa.example.com/v2"), "toy-echo": ECHO}))
-    code, out = forge("import", src, "--server", "exa", "--update")
+    code, out = forge("import", src, "--server", "exa", "--update", "--apply")
     check("an unedited server moves on --update", json.loads(read(stack, "config/mcp-registry.json"))["servers"].get("exa", {}).get("url", "").endswith("/v2"), out)
 
     # 3. a literal secret is refused with its field, and nothing is written
     bad = make_source("src-bad")
     put(bad, "config/mcp-registry.json", registry({"leaky": {"type": "stdio", "command": "x", "env": {"LEAK_API_KEY": "sk-live-123"}}}))
     stack2 = fresh_stack("forge2")
-    code, out = forge("import", bad, "--group", "web", "--server", "leaky")
+    code, out = forge("import", bad, "--group", "web", "--server", "leaky", "--apply")
     check("a literal secret is refused", code != 0 and "servers.leaky.env.LEAK_API_KEY" in out, (code, out))
     check("a refused import writes nothing", not os.path.exists(os.path.join(stack2, "skills")) and
           not os.path.exists(os.path.join(stack2, "config", "imports.json")), digest(stack2, ""))
@@ -180,7 +194,7 @@ def main():
     check("export holds the group and only the asked server", digest(out_dir, "skills/web") == digest(stack3, "skills/web") and
           list(json.loads(read(out_dir, "config/mcp-registry.json") or "{}").get("servers", {})) == ["exa"], (digest(out_dir, ""), out))
     stack4 = fresh_stack("forge4")
-    code, out = forge("import", out_dir, "--group", "web", "--server", "exa")
+    code, out = forge("import", out_dir, "--group", "web", "--server", "exa", "--apply")
     check("the export imports back", code == 0, (code, out))
     check("round trip is identical", digest(stack4, "skills/web") == digest(stack3, "skills/web") and
           json.loads(read(stack4, "config/mcp-registry.json"))["servers"].get("exa") == EXA, digest(stack4, ""))
@@ -195,9 +209,21 @@ def main():
     head = sandbox.git(repo, "rev-parse", "HEAD").strip()
     stack5 = fresh_stack("forge5")
     url = "file://" + repo.replace(os.sep, "/") if not repo.startswith("/") else "file://" + repo
-    code, out = forge("import", url, "--group", "web")
+    code, out = forge("import", url, "--group", "web", "--apply")
     check("a git URL imports", code == 0 and read(stack5, "skills/web/search/SKILL.md") == "search v1\n", (code, out))
     check("the commit is recorded", head in (read(stack5, "config/imports.json") or ""), read(stack5, "config/imports.json"))
+
+    # 5b. a checkout lib.may_write refuses (a linked worktree, a copy) writes nothing: the stack is the person's real ~/forge
+    # Red (seen): "a refused checkout imports nothing" failed with exit 0 and "added: skills/web/defuddle/SKILL.md" printed.
+    stack6 = fresh_stack("forge6")
+    lib.may_write = lambda: (False, "forge: toy is a linked worktree -- nothing written")
+    try:
+        code, out = forge("import", src, "--group", "web", "--server", "exa", "--apply")
+    finally:
+        lib.may_write = lambda: (True, "")
+    check("a refused checkout imports nothing", code != 0 and "nothing written" in out and
+          not os.path.exists(os.path.join(stack6, "skills")) and not os.path.exists(os.path.join(stack6, "config", "imports.json")),
+          (code, out, digest(stack6, "")))
 
     # 6. wrong asks fail and name what was asked
     code, out = forge("import", src, "--group", "nope")

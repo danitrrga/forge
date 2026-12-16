@@ -33,7 +33,7 @@ import subprocess
 import sys
 import time
 
-from forge import ask, configure, guard, lib, memory, plugins, profiles, suggest, sysutil
+from forge import ask, configure, guard, lib, mcp, memory, plugins, profiles, suggest, sysutil
 
 INTERRUPTED = "interrupted (Ctrl-C) -- nothing written"  # exit 130, the shell's code for it
 
@@ -226,7 +226,7 @@ def world_error(target):
         return "this account has no home on record, so whether HOME is a sandbox is unknown"
     if sysutil.same(lib.HOME, real_home):
         return None
-    world = os.path.dirname(os.path.realpath(lib.ROOT))
+    world = lib.world_dir()
     if sysutil.same(target, world) or not sysutil.is_inside(target, world):  # strictly inside, in sysutil's one spelling
         return "HOME is a sandbox (%s) and %s is outside its world (%s)" % (lib.HOME, target, world)
     return None
@@ -521,12 +521,26 @@ def first_line(text):
     return next((l.strip() for l in (text or "").splitlines() if l.strip()), "")
 
 
-def run_command(argv, cwd=None):
+def setup_env(plugin, project):
+    """The variables a plugin's `env` names (forge-plugin.json) that its setup command needs, from credentials/secrets.json: the secret the
+    project's own field names, else the variable's own name, as sync writes them into a session. A variable the caller's shell holds is not
+    replaced; a secret the store lacks is left out."""
+    spec, _ = plugins.load(plugin)
+    stored = mcp.load_secrets(quiet=True)
+    out = {}
+    for var, field in ((spec or {}).get("env") or {}).items():
+        value = stored.get((project.get(field) if field else None) or var)
+        if value and var not in os.environ:
+            out[var] = value
+    return out
+
+
+def run_command(argv, cwd=None, extra_env=None):
     """Runs `argv`; OSError with the program's own last line when it cannot start or exits non-zero. A leading `python3` is this
     interpreter (on Windows `python3` is a launcher stub that runs nothing)."""
     argv = [sys.executable if i == 0 and w == "python3" else lib.expand(w) for i, w in enumerate(argv)]
     try:
-        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=lib.git_env())
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=dict(lib.git_env(), **(extra_env or {})))
     except FileNotFoundError:
         raise OSError("%s is not installed" % argv[0])
     if r.returncode:
@@ -797,7 +811,7 @@ def add(a, gh=None):  # noqa: C901
         out.say("not run: the sync failed")
     else:
         for n, c in commands:
-            out.step("%s: %s" % (n, c), lambda c=c: run_command(shlex.split(c), cwd=target), "%s setup" % n)
+            out.step("%s: %s" % (n, c), lambda c=c, n=n: run_command(shlex.split(c), cwd=target, extra_env=setup_env(n, {**project, **fields})), "%s setup" % n)
 
     out.section("missing")
     for what, why, _ in out.missing:

@@ -247,6 +247,23 @@ for label, bad in BAD:
           code == 0 and allow_of(pb) == ["Bash(git status:*)"], (code, out))
     spec, why = plugins.load(NAME)
     check("lint %s: the plugin is refused, naming the file" % label, spec is None and "permissions" in (why or ""), why)
+# production.commands of the project: the overlap is per project, so the plugin is refused for the project that has the command and the
+# project beside it is served. Red (seen, before the fix): 'production overlap: the project syncs without the plugin's rules -- ["Bash(git status:*)",
+# "Bash(fwx linear comment:*)", "Bash(fwx linear new:*)"]' and the plugins row said PASS: merge passed an empty production list to the lint.
+pa, pc = project(), project()
+os.makedirs(os.path.join(ROOT, "hooks"), exist_ok=True)  # a project with `production` has its commands read by the consent guard of the checkout
+shutil.copy(os.path.join(sandbox.FORGE, "hooks", "consent_guard.py"), os.path.join(ROOT, "hooks", "consent_guard.py"))
+wp = World(LIST)
+wp.put(project_file(pa, "prodhit", permissions={"allow": ["Bash(git status:*)"]}, production={"branches": ["release"], "commands": ["fwx linear new"]}))
+wp.put(project_file(pc, "prodmiss", production={"branches": ["release"], "commands": ["ship "]}))
+code, out = wp.run()
+check("production overlap: the project syncs without the plugin's rules -- %s" % allow_of(pa), code == 0 and allow_of(pa) == ["Bash(git status:*)"], (code, out))
+check("production overlap: the project beside it, with another production command, still gets them -- %s" % allow_of(pc),
+      R1 in allow_of(pc) and R2 in allow_of(pc), allow_of(pc))
+from forge import cli  # noqa: E402
+row_ = cli.plugins_row()
+check("production overlap: the plugins row is FAIL naming the project and the command -- %s" % (row_,),
+      row_.level == "FAIL" and "prodhit" in row_.detail and "fwx linear new" in row_.detail, row_)
 # ------------------------------------------------------------------------------------------ 5. permission_errors, the table
 ROLES = ("orchestrator", "executor", "reviewer")
 MODELS = set(ROLES)

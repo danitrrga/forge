@@ -341,8 +341,9 @@ check("after the plugin folder is gone skills/ keeps its links", points_to("clas
 # Seen failing before the keys existed (today's plugins.load refuses nothing it does not know and writes nothing of them):
 #   FAIL a plugin with harness, a permissions file, settings, setup and guide loads -- (None, 'unknown manifest key harness')
 write(os.path.join(lib.MACHINE, "plugins", "rich", "perms.json"), json.dumps(
-    {"schema": 1, "allow": [{"rule": "Bash(rich-tool run:*)", "roles": ["executor"]}]}))
-RICH = {"harness": ["claude"], "permissions_file": "perms.json", "ignore": True, "settings": True, "setup": ["rich-tool init <PROJECT>"],
+    {"schema": 1, "allow": [{"rule": "Bash(rich-tool run:*)", "roles": ["executor"]},
+                            {"rule": "Bash(python3 <PLUGIN:design>/tool.py:*)", "roles": ["executor"]}]}))
+RICH = {"harness": ["claude"], "permissions_file": "perms.json", "ignore": True, "settings": True, "setup": ["rich-tool init <PROJECT>", "python3 <PLUGIN:design>/setup.py <PROJECT>"],
         "guide": "GUIDE.md", "instructions": "Rich at <PLUGIN>, design at <PLUGIN:design>/x."}
 plugin_file("rich", RICH)
 spec, why = plugins.load("rich")
@@ -350,8 +351,19 @@ check("a plugin with harness, a permissions file, settings, setup and guide load
 if spec:
     check("the permissions file's rule is allowed", "Bash(rich-tool run:*)" in spec["allow"], spec["allow"])
     check("harness, ignore, settings, setup and guide are read", (spec["harness"], spec["ignore"], spec["settings"], spec["setup"], spec["guide"])
-          == (["claude"], True, True, ["rich-tool init <PROJECT>"], "GUIDE.md"), spec)
-    check("<PLUGIN:design> resolves to design's folder", "<ROOT>/plugins/design/x" in plugins.cross(spec["instructions"], "<ROOT>"), spec["instructions"])
+          == (["claude"], True, True, ["rich-tool init <PROJECT>", "python3 %s/setup.py <PROJECT>" % lib.portable(plugins.folder("design"))], "GUIDE.md"), spec)
+# 12b. <PLUGIN:other> is the machine folder of the other plugin (~/.forge/plugins/<other>), in the setup, the permission rules and the paragraph.
+# Red (seen, before the fix): the setup command was `python3 <ROOT>/plugins/design/setup.py demo` and the rule `Bash(python3 <ROOT>/plugins/design/tool.py:*)`,
+# a folder of the engine checkout that no plugin lives in any more.
+design = system_doc.home_form(plugins.folder("design"))
+if spec:
+    check("<PLUGIN:design> in a setup command is design's machine folder",
+          plugins.setup_commands("rich", "demo")[1] == "python3 %s/setup.py demo" % lib.portable(plugins.folder("design")), plugins.setup_commands("rich", "demo"))
+    check("<PLUGIN:design> in a permission rule is design's machine folder",
+          "Bash(python3 %s/tool.py:*)" % lib.portable(plugins.folder("design")) in spec["allow"], spec["allow"])
+    check("<PLUGIN:design> in the instructions paragraph is design's machine folder",
+          "%s/x" % design in plugins.cross(spec["instructions"], lambda n: system_doc.home_form(plugins.folder(n))), spec["instructions"])
+check("no <ROOT>/plugins path is left for another plugin", spec is not None and not any("<ROOT>/plugins/design" in x for x in spec["allow"] + spec["setup"]), spec)
 for label, doc in {"an unknown key": {"harnes": []}, "a harness that is not a list": {"harness": "claude"}, "an unknown harness": {"harness": ["vim"]},
                    "a permissions file that is too broad": {"permissions_file": "broad.json"}, "a permissions file that is missing": {"permissions_file": "nope.json"},
                    "setup that is not a list": {"setup": "x"}}.items():
@@ -388,7 +400,7 @@ check("forge sync writes the plugin's settings file from the fixed context", doc
 written = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "settings.local.json")) or {}
 check("forge sync writes the permissions file's rule", "Bash(rich-tool run:*)" in written.get("permissions", {}).get("allow", []), written.get("permissions"))
 check("forge sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
-check("setup commands carry the project's name", plugins.setup_commands("rich", "rp") == ["rich-tool init rp"], plugins.setup_commands("rich", "rp"))
+check("setup commands carry the project's name", plugins.setup_commands("rich", "rp")[0] == "rich-tool init rp", plugins.setup_commands("rich", "rp"))
 
 # 12b. 14.1/T6: `worktrees`, `env` and `catalogue` of a manifest, the Plans, and an untrimmed project (`plugins_keep` []) staying untrimmed.
 # Seen failing before T6's code (the keys unknown): "FAIL a manifest with worktrees, env and catalogue loads -- plugins/wt/forge-plugin.json:

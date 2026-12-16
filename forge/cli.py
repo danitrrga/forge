@@ -1483,10 +1483,13 @@ def plugins_row():
     whose forge-plugin.json the reader takes. PASS names each with how many projects list it; FAIL names a missing one with where to
     clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
     from forge import plugins
-    listed = {}
-    for prof in lib.projects().values():  # not raw: a plugin a shared file lists counts
+    listed, overlaps = {}, []
+    for pname, prof in lib.projects().items():  # not raw: a plugin a shared file lists counts
         for n in prof.get("plugins") or []:
             listed[n] = listed.get(n, 0) + 1
+            why = plugins.production_error(n, prof)
+            if why:
+                overlaps.append("%s for project %s: %s -- the project syncs without the plugin" % (n, pname, why))
     if not listed:
         return lib.Result("SKIP", "plugins", NOT_ARMED + "no project lists a plugin, so no plugin was looked at")
     bad = []
@@ -1497,6 +1500,7 @@ def plugins_row():
             fix = (plugins.pin_problem(n, pin) if pin else "no plugin of that name here: `forge plugin add OWNER/REPO` installs it, "
                    "`forge plugin add %s --edit PATH` links a folder of your own" % n)
             bad.append("%s: %s" % (n, fix if why.startswith("no folder") else why))
+    bad += overlaps
     if bad:
         return lib.Result("FAIL", "plugins", "; ".join(bad))
     return lib.Result("PASS", "plugins", "; ".join("%s listed by %d project(s)" % (n, listed[n]) for n in sorted(listed)))
@@ -2900,13 +2904,14 @@ def build_parser():
     c.set_defaults(fn=lambda a: completion.cmd(a, p))
     im = sub.add_parser("import", help="take skill groups and MCP servers from another stack (a folder or a git URL) into yours", formatter_class=RAW,
                         description="Copies skills/GROUP and the registry entries of the source into your stack and records the source, its commit and a sha256 per "
-                                    "file in config/imports.json. Profiles, hooks, permissions, forge.json and credentials are never taken (named as left out). "
+                                    "file in config/imports.json. Profiles, projects, hooks, forge.json and credentials are never taken (named as left out). "
                                     "--update takes upstream's changes and keeps, naming it, each file you edited. A server with a literal secret is refused.",
-                        epilog=examples("forge import ~/other-stack --group web --server exa", "forge import ~/other-stack --group web --update"))
+                        epilog=examples("forge import ~/other-stack --group web --server exa --apply", "forge import ~/other-stack --group web --update --apply"))
     im.add_argument("source", metavar="SRC", help="a folder or a git URL of the stack's shape (skills/, config/mcp-registry.json)")
     im.add_argument("--group", action="append", metavar="NAME", help="a skill group, a folder of skills/ (repeat)")
     im.add_argument("--server", action="append", metavar="NAME", help="a server of config/mcp-registry.json (repeat)")
     im.add_argument("--update", action="store_true", help="take upstream's changes to what was imported before, keeping files you edited")
+    im.add_argument("--apply", action="store_true", help="write; without it, only show what would be taken")
     im.set_defaults(fn=lambda a: _stack_io().cmd_import(a))
     ex = sub.add_parser("export", help="write skill groups and MCP servers of your stack as a folder another forge imports", formatter_class=RAW,
                         epilog=examples("forge export --group web --server exa ~/out"))
