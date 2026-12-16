@@ -135,7 +135,7 @@ def forge_json(on=True):
     lib.settings.cache_clear()
 
 
-ROOT = os.path.join(TOY, "checkout")  # lib.ROOT: the plugin is a folder of its plugins/, and forge's write deny asks git for the tracked entries
+ROOT = os.path.join(TOY, "checkout")  # lib.ROOT: forge's write deny asks git for the tracked entries
 os.makedirs(ROOT)
 with open(os.path.join(ROOT, "README.md"), "w") as f:
     f.write("toy\n")
@@ -146,7 +146,7 @@ lib.ROOT = ROOT
 
 
 def plugin_dir():
-    d = os.path.join(ROOT, "plugins", NAME)
+    d = os.path.join(lib.MACHINE, "plugins", NAME)  # the plugin is a folder of the machine's plugins/
     os.makedirs(os.path.join(d, ".claude-plugin"), exist_ok=True)
     with open(os.path.join(d, "forge-plugin.json"), "w") as f:
         json.dump({"harness": ["claude"], "ignore": True, "settings": True}, f)
@@ -208,8 +208,8 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        os.makedirs(os.path.join(self.base, "credentials"))
-        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
+        os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the store is the toy HOME's ~/.forge, the same for every world
+        with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             json.dump({"LINEAR_API_KEY": SECRET}, f)
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
