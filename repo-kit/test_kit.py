@@ -117,7 +117,11 @@ import string
 import sys
 import tomllib
 
-import yaml
+try:
+    import yaml
+except ModuleNotFoundError:  # PyYAML is not part of the standard library: without it the suite cannot parse the kit's YAML, so nothing was looked at
+    print("NOT RUN, NOT ARMED: PyYAML is not installed (pip install pyyaml), so no rendered YAML file was parsed")
+    sys.exit(77)
 
 KIT = os.path.dirname(os.path.realpath(__file__))
 FORGE = os.path.dirname(KIT)
