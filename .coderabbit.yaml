@@ -27,7 +27,7 @@ reviews:
 
   merge_risk_instructions: |
     These paths are high risk when a change weakens them: hooks/, githooks/, .github/, scripts/consent/,
-    forge/hooks.py, forge/sync.py, forge/skills.py, forge/framework.py, forge/mcp.py, and any code that
+    forge/hooks.py, forge/sync.py, forge/skills.py, forge/plugins.py, forge/mcp.py, and any code that
     writes a settings file, a permission rule or an MCP server definition. A guard that fails open,
     a permission that widens, a CI step that gains a secret or loses its pin, or a personal name, home
     path or address in an engine file is high or critical.
