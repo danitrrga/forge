@@ -178,6 +178,24 @@ class World:
         except (OSError, ValueError):
             return {}
 
+    def edit_fake_state(self, edit):
+        """`edit(data)` on the fake's state.json, made while holding its state.lock: a fake call is the whole of one lock hold (load, work, save), so
+        once the lock is ours none is in flight, one that was killed has ended (its lock goes with its last file), and none that starts next can save a
+        registry it read before the edit. Without the lock a call of a run that was cut a moment ago can still replace the edited file with its stale copy
+        (DTC-340: 'terminal resume (gone): terminals made: got 1, want 2' on CI)."""
+        path = os.path.join(self.dir, "state.json")
+        with open(os.path.join(self.dir, "state.lock"), "a+b") as lock_f:
+            sysutil.wait_lock(lock_f, timeout=30)
+            try:
+                data = sysutil.read_json(path)
+                edit(data)
+                tmp = "%s.%d.edit" % (path, os.getpid())
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                sysutil.replace(tmp, path)
+            finally:
+                sysutil.unlock(lock_f)
+
     def put_done(self, tasks=("T1", "T2", "T3"), findings=()):
         """Tasks already on the phase branch, committed as an executor's merge leaves them (`Fwx-Task` and `Fwx-Run`)."""
         base = helpers.git(self.cwd, "rev-parse", "HEAD").strip()

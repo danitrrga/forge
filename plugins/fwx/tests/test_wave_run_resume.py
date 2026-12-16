@@ -194,7 +194,8 @@ def case_resume_cut_start(root, S):
     S.eq("cut start: T1's worktree is made and recorded, no worker is", (sorted(x["unit"] for x in st.get("worktrees", [])), sorted(st.get("workers", {}))), (["T1"], []))
     r = w.run("--resume", run, root=root, FWX_RUN_LIMIT_S=str(60 * T))
     m = line_of(r)
-    S.ok("cut start: the resume fails closed on T1's worktree", bool(m) and m.group(2) == "failed" and "no worker is" in m.group(3), "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.ok("cut start: the resume fails closed on T1's worktree", bool(m) and m.group(2) == "failed" and "no worker is" in m.group(3),
+         "got %r %r; the cut run's state was %r, why %r" % (r.stdout[-300:], r.stderr[-300:], st.get("state"), (st.get("result") or {}).get("why")))
     S.eq("cut start: no worker started", units(w), [])
 
 
