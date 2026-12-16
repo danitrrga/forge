@@ -374,9 +374,9 @@ row = plugins_row(shr={"shared": "team.json"})
 check("plugins row: FAIL for a shared plugin that is missing, naming `forge plugin add`", row.level == "FAIL" and "gone" in row.detail and "forge plugin add" in row.detail, row)
 
 # the settings file, the permissions and the ignore block of a plugin that asks for them, through forge sync
-write(os.path.join(CHECKOUT, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"mode": "fast"}}}))
+write(os.path.join(CHECKOUT, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"rounds": 7, "models": {"planner": {"small": "opus"}}}}}))
 lib.settings.cache_clear()
-projects_of(rp={"skills_keep": ["mine"], "plugins": ["rich"], "servers": [], "checks": ["make test"]})
+projects_of(rp={"skills_keep": ["mine"], "plugins": ["rich"], "plugins_keep": [], "servers": [], "checks": ["make test"]})
 sandbox.git(os.path.join(TOY, "proj-rp"), "init", "-q", "-b", "trunk")
 lib.context = lambda argv: lib.Ctx(True, {"rp"}, False)
 try:
@@ -387,11 +387,47 @@ finally:
     lib.context = real_context
 doc = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "rich.json")) or {}
 check("forge sync writes the plugin's settings file from the fixed context", doc.get("project", {}).get("name") == "rp" and doc.get("project", {}).get("checks") == ["make test"]
-      and doc.get("git", {}).get("default_branch") == "trunk" and doc.get("plugin_settings") == {"mode": "fast"}, (code, doc, buf.getvalue()[-500:]))
+      and doc.get("project", {}).get("default_branch") == "trunk" and doc.get("rounds") == 7
+      and doc.get("models") == {"planner": {"small": "opus"}}, (code, doc, buf.getvalue()[-500:]))
 written = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "settings.local.json")) or {}
 check("forge sync writes the permissions file's rule", "Bash(rich-tool run:*)" in written.get("permissions", {}).get("allow", []), written.get("permissions"))
 check("forge sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
 check("setup commands carry the project's name", plugins.setup_commands("rich", "rp") == ["rich-tool init rp"], plugins.setup_commands("rich", "rp"))
+
+# 12b. 14.1/T6: `worktrees`, `env` and `catalogue` of a manifest, the Plans, and an untrimmed project (`plugins_keep` []) staying untrimmed.
+# Seen failing before T6's code (the keys unknown): "FAIL a manifest with worktrees, env and catalogue loads -- plugins/wt/forge-plugin.json:
+# unknown manifest key worktrees, env, catalogue ..."; and merge turned `plugins_keep: []` into ["wt@wt"], which trims every other plugin.
+write(os.path.join(CHECKOUT, "plugins", "wt", ".claude-plugin", "marketplace.json"),
+      json.dumps({"name": "wt", "owner": {"name": "toy"}, "plugins": [{"name": "wt", "source": "./"}]}))
+write(os.path.join(CHECKOUT, "plugins", "wt", "bin", "wt"), "print('wt')\n")
+plugin_file("wt", {"harness": ["claude"], "worktrees": True, "env": {"WT_KEY": "wt_key"}, "catalogue": ["bin/wt", "tags", "list"]})
+spec, why = plugins.load("wt")
+check("a manifest with worktrees, env and catalogue loads", spec is not None and spec["worktrees"] is True and spec["env"] == {"WT_KEY": "wt_key"}
+      and spec["catalogue"] == ["bin/wt", "tags", "list"], why)
+for label, doc in (("env is not a table of names", {"env": ["WT_KEY"]}), ("env names a variable in lower case", {"env": {"wt_key": "x"}}),
+                   ("catalogue starts with a file that is not the plugin's", {"catalogue": ["bin/nope"]}),
+                   ("catalogue starts with a path out of the plugin", {"catalogue": ["../x"]}), ("worktrees is not a boolean", {"worktrees": "yes"})):
+    plugin_file("bad", doc)
+    check("manifest refused: " + label, plugins.load("bad")[0] is None, plugins.load("bad"))
+out, _ = projects_of(untrimmed={"plugins": ["wt"], "plugins_keep": []}, trimmed={"plugins": ["wt"], "plugins_keep": ["keep@toy"]},
+                     nokeep={"plugins": ["wt"]})
+check("an untrimmed project (plugins_keep []) stays untrimmed: merge adds no entry", out["untrimmed"]["plugins_keep"] == [], out["untrimmed"]["plugins_keep"])
+check("a trimmed project gets the plugin in plugins_keep", out["trimmed"]["plugins_keep"] == ["keep@toy", "wt@wt"], out["trimmed"]["plugins_keep"])
+check("worktrees adds the project's main checkout to additionalDirectories",
+      os.path.realpath(out["untrimmed"]["project_path"]) in out["untrimmed"]["permissions"]["additionalDirectories"], out["untrimmed"].get("permissions"))
+plan = plugins.plans(out["untrimmed"])
+check("plans: one Plan with the plugin, its marketplace name, a directory source and worktrees", [(x.plugin, x.name, x.source["source"], x.worktrees) for x in plan]
+      == [("wt@wt", "wt", "directory", True)], plan)
+check("plans: none without plugins_keep (enabledPlugins is written whole, and only with it)", plugins.plans(out["nokeep"]) == [], plugins.plans(out["nokeep"]))
+check("with_env: the secret named by the project's field, else the variable's own name",
+      plugins.with_env(dict(out["untrimmed"], wt_key="OTHER"), {"OTHER": "v"})["env"] == {"WT_KEY": "${OTHER}"}
+      and plugins.with_env(out["untrimmed"], {"WT_KEY": "v"})["env"] == {"WT_KEY": "${WT_KEY}"}
+      and plugins.with_env(out["untrimmed"], {}) is out["untrimmed"], plugins.with_env(out["untrimmed"], {"WT_KEY": "v"}).get("env"))
+built = skills.settings_document(out["untrimmed"], {}, [], plan)
+d = built.doc if built else {}
+check("settings.local.json of an untrimmed project: the plugin on, its marketplace declared, worktree.baseRef head",
+      d.get("enabledPlugins", {}).get("wt@wt") is True and d.get("extraKnownMarketplaces", {}).get("wt", {}).get("source", {}).get("source") == "directory"
+      and d.get("worktree") == {"baseRef": "head"}, d)
 
 # 13. `forge plugin add|list|remove`, against a fake git and a fake mise (the real mise: tests/test_plugin_pin_mise.py)
 import subprocess  # noqa: E402,F811

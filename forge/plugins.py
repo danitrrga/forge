@@ -31,7 +31,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from forge import fwxignore, lib, marketplace, owned, sysutil
+from forge import lib, sysutil
 
 FILE = "forge-plugin.json"
 TOKEN = "<PLUGIN>"
@@ -428,6 +428,7 @@ Plan = collections.namedtuple("Plan", "plugin name source worktrees")
 def plans(prof):
     """The Plan of each plugin `prof` lists whose manifest says `claude` and whose folder is a directory marketplace; [] for a project with
     no `plugins_keep` (enabledPlugins is written whole, and only with plugins_keep: write says so)."""
+    from forge import marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
     if prof.get("plugins_keep") is None:
         return []
     out = []
@@ -461,6 +462,7 @@ def _env_lines(spec, prof, secrets, n):
 
 def _write_file(ctx, prof, n, name, file):
     """The generated file and the ignore block that keeps it out of git status. Returns the lines to print."""
+    from forge import fwxignore, owned  # here: relink_skills.py loads this module in a toy root with lib alone
     ppath = prof["project_path"]
     owner = prof.get("project") or name
     short = lib.short(file)
@@ -496,6 +498,7 @@ def _write_file(ctx, prof, n, name, file):
 def _drop_stale(ctx, ppath, keep):
     """Take out the generated files this project's earlier runs claimed (a `file` claim of part "framework" in <project>/.claude), except
     `keep`: those still wanted. Deleted while unchanged; one edited stays, named once, and its claim goes."""
+    from forge import owned  # here: relink_skills.py loads this module in a toy root with lib alone
     out, claims = [], owned.load()[0]
     here = os.path.join(ppath, ".claude")
     for f in sorted(claims):
@@ -519,6 +522,7 @@ def write(ctx, name, prof, secrets=None):
     wants, and the marketplace registration of one loaded by Claude Code. What the project does not list is taken out: the files and the
     ignore block an earlier run wrote (by claim, an edited one stays and is named). A plugin that turns on through `plugins_keep` in a project
     without one writes nothing and says so."""
+    from forge import fwxignore, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
     out, ppath, keep, ignore = [], prof["project_path"], set(), False
     for n in prof.get("plugins") or []:
         spec, _ = load(n)
@@ -570,6 +574,7 @@ def ignore_row(only=None):
     when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where such a project exists is
     a FAIL, and none at all is a SKIP, NOT RUN, NOT ARMED. A project with `framework_ignore_block: false` is switched off: not looked at,
     and a SKIP of the same wording when no other is."""
+    from forge import fwxignore  # here: relink_skills.py loads this module in a toy root with lib alone
     wanted = _asks("ignore", only)
     off = [n for n, (p, _) in wanted.items() if p.get("framework_ignore_block") is False]
     away = [n for n, (p, _) in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
