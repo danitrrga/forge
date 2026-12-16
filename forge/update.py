@@ -406,8 +406,8 @@ def checkout_pull(label, path, apply):
 
 def engine_step(apply):
     """The engine is plugin zero: a git clone under ~/.forge moves by git; any other checkout is the developer's own."""
-    root, machine = (os.path.normcase(os.path.realpath(p)) for p in (lib.ROOT, lib.MACHINE))
-    if not (root.startswith(machine + os.sep) and os.path.exists(os.path.join(lib.ROOT, ".git"))):
+    inside = sysutil.is_inside(lib.ROOT, lib.MACHINE) and not sysutil.same(lib.ROOT, lib.MACHINE)
+    if not (inside and os.path.exists(os.path.join(lib.ROOT, ".git"))):
         print("engine: %s is not a git clone under ~/.forge, left alone (update it with git where it lives)" % lib.short(lib.ROOT))
         return 0
     return checkout_pull("engine", lib.ROOT, apply)
