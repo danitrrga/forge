@@ -33,7 +33,12 @@ import subprocess
 import sys
 import tempfile
 
-from forge import lib, owned
+try:
+    from forge import lib, owned
+except ModuleNotFoundError as e:  # run as `python agy.py --guard-hook`: the folder of this file is the path, `forge` is not on it, and the shim needs neither
+    if e.name != "forge":
+        raise
+    lib = owned = None
 
 TITLE = "Antigravity"
 OPTIONAL = True
