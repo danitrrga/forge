@@ -4,7 +4,7 @@ toy one: CI's, or scripts/dev/live_check.py's):
 
     newcomer.py APP_DIR     exit 0 when every step passed and the control came out the other way, 1 otherwise
 
-forge init --yes; a secret-free registry server; forge new APP_DIR (made a git repository) with that server; forge sync --apply
+forge init --yes; a secret-free registry server; forge project add APP_DIR (made a git repository) with that server; forge sync --apply
 --all; forge doctor, which must exit 0, and off Linux show the Linux-only rows (LINUX_ONLY_ROWS) as SKIPs. On Windows the probe of
 the written ~/.claude/settings.json: the checkout's credentials deny rule in the //<drive>/ form Claude Code honours, and forge's
 SessionStart hook, started from its exec form (command and args, no shell), exits 0. Then the control: the server's generated entry
@@ -89,9 +89,9 @@ def main(app):
     os.makedirs(app, exist_ok=True)
     subprocess.run(["git", "init", "-q", app], check=True)
     name = os.path.basename(os.path.normpath(app))
-    code, _ = forge("new", app)
+    code, _ = forge("project", "add", app, "--no-guard", "--no-guard-reason", "a toy checkout with no GitHub repository", "--apply")
     if code:
-        failed.append("forge new exited %d" % code)
+        failed.append("forge project add exited %d" % code)
     edit_json(os.path.join(ROOT, "config", "projects", name + ".claude.json"), lambda d: d.update(servers=[SERVER]))
     code, _ = forge("sync", "--apply", "--all")
     if code:
@@ -117,7 +117,7 @@ def main(app):
         failed.append("control: with the server entry deleted, forge doctor %s still PASSes its generated row" % name)
     for f in failed:
         print("FAIL newcomer: %s" % f)
-    print("newcomer: %s" % ("FAIL" if failed else "ok: init, new, sync, doctor exit 0; the control did not pass"))
+    print("newcomer: %s" % ("FAIL" if failed else "ok: init, project add, sync, doctor exit 0; the control did not pass"))
     return 1 if failed else 0
 
 
