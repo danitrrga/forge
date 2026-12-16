@@ -189,7 +189,8 @@ def case_terminal_resume(root, S):
     The same FAIL came on CI (PR 252, shard 3/3) from a race older than that PR: `p.kill()` killed only fwx, and a fake orca call of its poll still in flight
     saved the `state.json` it had read before the `open: False` edit below, so the resumed run found its terminal open again. With a fake whose `worker-show`
     sleeps 0.25 s before it saves, on master f97847b: FAIL: terminal resume (gone): terminals made: got 1, want 2 (2 runs of 4, and 6 of 6 clean with the group kill). Killing the process group
-    ends the in-flight fake with fwx."""
+    ends the in-flight fake with fwx. A kill is not an ending, though: a fake still dying (a signal that waits on the kernel) can write after the edit,
+    so the edit takes `state.lock` as every fake call does (DTC-340: the same FAIL on CI at a head that does not touch this path; case_edit_fake_state)."""
     for name, lose in (("live", False), ("gone", True)):
         w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": "later"}})
         p = sysutil.spawn_group(w.argv(root), cwd=w.cwd, env=w.env(FWX_RUN_LIMIT_S="60"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -207,10 +208,7 @@ def case_terminal_resume(root, S):
             time.sleep(0.05)
         S.ok("terminal resume (%s): the killed run's state names its open terminal" % name, bool(first) and w.terminals().get(first, {}).get("open") is True, "got %r %r" % (first, w.terminals()))
         if lose and first:
-            with open(os.path.join(w.dir, "state.json"), encoding="utf-8") as f:
-                data = json.load(f)
-            data["terminals"][first]["open"] = False
-            helpers.write(w.dir, "state.json", json.dumps(data))
+            w.edit_fake_state(lambda data: data["terminals"][first].update(open=False))  # under state.lock: see edit_fake_state
         helpers.write(w.dir, "go-T1", "")
         r = subprocess.run(w.argv(root, "--resume", run), cwd=w.cwd, env=w.env(), capture_output=True, text=True, timeout=120)
         m = line_of(r)
@@ -220,6 +218,39 @@ def case_terminal_resume(root, S):
         S.ok("terminal resume (%s): none left open" % name, not any(t["open"] for t in terms.values()), "terminals %r" % terms)
         S.eq("terminal resume (%s): Orca runs made (a Run is bound to its terminal: a new terminal makes a new one)" % name,
              len([c for c in w.calls() if c["argv"][:2] == ["orchestration", "run-create"]]), 2 if lose else 1)
+
+
+def case_edit_fake_state(root, S):
+    """`World.edit_fake_state` edits the fake's registry between calls: a fake call still in flight (it holds state.lock from its load to its save, as every call does)
+    cannot save its stale copy over the edit. The stale writer below is such a call: it loads, waits, then saves.
+    Seen red: AttributeError: 'World' object has no attribute 'edit_fake_state' (before the helper); the control shows the race itself: an edit without the lock is lost."""
+    writer = ("import json, os, sys, time\n"
+              "sys.path.insert(0, %r)\n"
+              "from fwx import sysutil\n"
+              "d = sys.argv[1]\n"
+              "f = open(os.path.join(d, 'state.lock'), 'a+b')\n"
+              "sysutil.wait_lock(f)\n"
+              "data = sysutil.read_json(os.path.join(d, 'state.json'))\n"
+              "open(os.path.join(d, 'loaded'), 'w').close()\n"
+              "time.sleep(1.0)\n"
+              "json.dump(data, open(os.path.join(d, 'state.json'), 'w'))\n" % os.path.join(root, "lib"))
+
+    def race(edit):
+        w = world(tasks=[task("T1", 1, ["src/a.py"])])
+        helpers.write(w.dir, "state.json", json.dumps({"terminals": {"t": {"open": True}}}))
+        p = subprocess.Popen([sys.executable, "-c", writer, w.dir])
+        w.procs.append(p)
+        wait_for(lambda: os.path.exists(os.path.join(w.dir, "loaded")))
+        edit(w)
+        p.wait()
+        return w.terminals()["t"]["open"]
+
+    def unlocked(w):
+        data = json.load(open(os.path.join(w.dir, "state.json"), encoding="utf-8"))
+        data["terminals"]["t"]["open"] = False
+        helpers.write(w.dir, "state.json", json.dumps(data))
+    S.eq("edit_fake_state control: an edit without state.lock is lost to a call in flight (the race is real)", race(unlocked), True)
+    S.eq("edit_fake_state: an edit under state.lock survives a call in flight", race(lambda w: w.edit_fake_state(lambda d: d["terminals"]["t"].update(open=False))), False)
 
 
 def case_terminal_discover(root, S):
@@ -394,7 +425,7 @@ def case_spawn_worktrees(root, S):
     S.eq("cut start: no second `worktree create`, no worker", (len(creates(w)) - before, units(w)), (0, []))
 
 
-CASES = [case_nested, case_nested_resume, case_terminal, case_terminal_resume, case_terminal_discover, case_own_terminal, case_fenced, case_terminal_alive, case_spawn_worktrees]
+CASES = [case_nested, case_nested_resume, case_terminal, case_terminal_resume, case_edit_fake_state, case_terminal_discover, case_own_terminal, case_fenced, case_terminal_alive, case_spawn_worktrees]
 
 if __name__ == "__main__":
     try:
