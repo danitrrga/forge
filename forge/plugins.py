@@ -842,7 +842,7 @@ def _projects_listing(name):
 def move_pin(name, apply):
     """One plugin's lines of `forge update NAME` and `forge plugin update NAME`; the exit code. A pin moves to its repository's newest
     commit: the pin is written, mise installs it with the key filled as at `plugin add`, the link follows the install; an install that
-    fails puts the old pin back, so nothing is half moved. A link to a folder of the person's own (`--edit`) is left alone."""
+    fails puts the old pin back, so nothing is half moved. A link to a folder of the person's own (`--edit`) is left alone, pinned or not."""
     from forge import toolchain
     entry, link = pins().get(name), folder(name)
     if entry is None:
@@ -851,6 +851,11 @@ def move_pin(name, apply):
         else:
             print("plugin %s: plugins/%s is a folder of its own, left alone" % (name, name))
         return 0
+    if os.path.isdir(link) and os.path.islink(link):  # a pin kept after `add --edit`: its link is the person's clone, not the install
+        code, out, _ = _run(["mise", "where", "%s@%s" % (entry["name"], entry["version"])], CALL_TIMEOUT)
+        if not (code == 0 and out.strip() and os.path.realpath(out.strip().splitlines()[-1]) == os.path.realpath(link)):
+            print("plugin %s: linked to %s (forge plugin add --edit), left alone" % (name, lib.short(os.path.realpath(link))))
+            return 0
     code, out, err = _run(["git", "ls-remote", "https://github.com/%s.git" % entry["repo"], "HEAD"], CALL_TIMEOUT)
     sha = out.split()[0] if code == 0 and out.split() else ""
     if not re.fullmatch(r"[0-9a-f]{40}", sha):

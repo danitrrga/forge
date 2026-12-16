@@ -553,6 +553,19 @@ try:
     check("plugin remove: a pin goes from toolchain.json with its link", code == 0 and not os.path.lexists(link)
           and "http:pinned" not in json.dumps(lib.read_json(toolchain.MANIFEST)), (code, out))
 
+    # a plugin pinned, then switched to the person's own clone with --edit: an update leaves the clone's link alone.
+    # Seen failing: "FAIL a pinned plugin switched to --edit keeps its clone link on update" -- the link was moved to the mise install
+    # ('plugin pinned2: ddddddd -> c0ffee6 ...; plugins/pinned2 -> .../installs/pinned2/c0ffee...').
+    run_cli("plugin", "add", "owner/pinned2@" + "d" * 40)
+    run_cli("plugin", "add", "pinned2", "--edit", mine)
+    link2 = os.path.join(lib.MACHINE, "plugins", "pinned2")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("pinned2", True)
+    check("a pinned plugin switched to --edit keeps its clone link on update",
+          code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
+    run_cli("plugin", "remove", "pinned2")
+
     # a private pin that GitHub answers 404: the plugins row names the repository and the two key classes
     open(os.path.join(TOY, "private"), "w").close()
     write(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "{}")
