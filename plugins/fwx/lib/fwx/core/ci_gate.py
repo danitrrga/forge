@@ -17,10 +17,15 @@ The only `git push` of lib/fwx is here, and it is not forced (tests/test_single_
 inside `fwx wave run`, where no session step can come between the final merge and the review, and a push writes the remote, not the branch.
 `FWX_CI_POLL_S` and `FWX_CI_NO_RUN_S` shorten the two waits, for the tests.
 
+`start(root, sha, cfg, say, protected)` and `look(root, pend, say)` are the same gate cut in two, for CI after every wave (`project.wave_ci`, execute/run.py): `start`
+pushes (the same push, never forced) and returns the pending verdict at once; `look` is one look at it, by the head sha, so a resumed run asks again. The wave's
+CI is never a stop: whatever cannot be asked or answered is "lost" and the final gate, unchanged, decides. A red verdict carries `tails` (`_log_tails`: per failed
+job the end of its failed steps' log, redacted) for the fixer.
+
 `base_green(top, base, say, cfg)` is D22's check of a base that came from the default branch: a green push run of `CI_WORKFLOW` on `base`. A
 project with CI (`has_ci`) never falls back to the local checks: it waits for a run in progress and raises `CiStop` for any other answer but green.
 
-Imports the standard library, fwx.sysutil, core.evidence and core.gh.
+Imports the standard library, fwx.sysutil, core.evidence and core.gh (and core.verify inside `_log_tails`, for its redaction: verify imports this module).
 """
 import os
 import re
@@ -96,6 +101,34 @@ def _failed_jobs(top, found, run_id):
         return [j.get("name") for j in got.get("jobs") or [] if isinstance(j, dict) and j.get("conclusion") == "failure" and j.get("name")]
     except gh.GhError:
         return []
+
+
+_STAMP = re.compile(r"\A\d{4}-\d\d-\d\dT[\d:.]+Z ?")
+LOG_TIMEOUT_S = 60  # `gh run view --log-failed` downloads the logs of the run
+
+
+def _log_tails(top, found, run_id, jobs):
+    """{job: the end of its failed steps' log} for the failed `jobs` of a run, redacted and cut to `verify.tail`'s lines and characters (the fixer reads
+    it, so it need not ask for the log). Best effort: a gh that is missing, slow or failing, or a log in another shape, gives {} and the fixer has the
+    names, as before; this never changes a verdict."""
+    from fwx.core import verify  # not at the top: core.verify imports this module
+    if not jobs:
+        return {}
+    try:
+        cmd = [sysutil.program("gh"), "run", "view", str(run_id), "-R", "%s/%s" % found, "--log-failed"]
+        r = gh.retry(lambda: subprocess.run(cmd, cwd=top, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                            stdin=subprocess.DEVNULL, timeout=LOG_TIMEOUT_S))
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
+    if r.returncode != 0:
+        return {}
+    lines = {}
+    for row in r.stdout.splitlines():  # `<job>\t<step>\t<timestamp> <line>`
+        job, _, rest = row.partition("\t")
+        if job in jobs and rest:
+            step, _, text = rest.partition("\t")
+            lines.setdefault(job, []).append("%s: %s" % (step, _STAMP.sub("", text)))
+    return {job: verify.tail("\n".join(got)) for job, got in lines.items() if got}
 
 
 def base_green(top, base, say, cfg):
@@ -211,9 +244,10 @@ def _verdict(root, owner, repo, sha, runs, say):
     """(evidence, None) for finished runs that decide the gate, (None, why) when they do not (`run` then stops: the project has CI, so the checks are not run here)."""
     failed = [r for r in runs if r.get("conclusion") == "failure"]
     if failed:
-        commands, urls = [], []
+        commands, urls, tails = [], [], {}
         for r in failed:
             jobs = _failed_jobs(root, (owner, repo), r.get("id")) if isinstance(r.get("id"), int) else []  # the names are for the fixer; the run is red either way
+            tails.update(_log_tails(root, (owner, repo), r.get("id"), jobs))
             url = r.get("html_url") if isinstance(r.get("html_url"), str) and r.get("html_url") else ""
             if url and url not in urls:
                 urls.append(url)
@@ -222,12 +256,30 @@ def _verdict(root, owner, repo, sha, runs, say):
         ev = _evidence(sha, commands, 1)
         if urls:
             ev["urls"] = urls
+        if tails:
+            ev["tails"] = tails
         return ev, None
     odd = sorted({"run %s ended %s" % (r.get("id"), r.get("conclusion") or "with no conclusion") for r in runs if r.get("conclusion") != "success"})
     if odd:
         return None, "; ".join(odd)
     ids = ",".join(str(r.get("id")) for r in runs)
     return _evidence(sha, [{"cmd": "ci:%s:run-%s" % (CI_WORKFLOW, ids), "rc": 0}], 0), None
+
+
+def _ready(root, sha, protected):
+    """((owner, repo, branch), None) when CI can be asked about `sha` of the checkout's branch, else (None, why not): the checkout is on no branch or on a
+    default or production one (`protected`: never pushed), the origin is no GitHub repository, or `CI_WORKFLOW` is not at `sha`."""
+    branch = _git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
+    if not branch:
+        return None, "the checkout is on no branch"
+    if branch in protected:
+        return None, "%s is a default or a production branch: the gate never pushes it" % branch
+    found, why = _repo(root)
+    if not found:
+        return None, why
+    if _git(root, "cat-file", "-e", "%s:%s" % (sha, CI_WORKFLOW)).returncode:
+        return None, "%s is not at %s" % (CI_WORKFLOW, sha[:7])
+    return found + (branch,), None
 
 
 def run(root, sha, cfg, say, timeout, protected):
@@ -243,17 +295,10 @@ def run(root, sha, cfg, say, timeout, protected):
         say("CI gate stopped (%s); the checks are not run here, the project has CI" % why)
         raise CiStop(why)
 
-    branch = _git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
-    if not branch:
-        return no("the checkout is on no branch")
-    if branch in protected:
-        return no("%s is a default or a production branch: the gate never pushes it" % branch)
-    found, why = _repo(root)
+    found, why = _ready(root, sha, protected)
     if not found:
         return no(why)
-    owner, repo = found
-    if _git(root, "cat-file", "-e", "%s:%s" % (sha, CI_WORKFLOW)).returncode:
-        return no("%s is not at %s" % (CI_WORKFLOW, sha[:7]))
+    owner, repo, branch = found
     try:
         info = gh.api("repos/%s/%s" % (owner, repo), cwd=root)  # gh answers before anything is pushed
     except gh.GhError as e:
@@ -286,3 +331,52 @@ def run(root, sha, cfg, say, timeout, protected):
             time.sleep(poll)
     except gh.GhError as e:
         return stop(_first_line(str(e)))
+
+
+def start(root, sha, cfg, say, protected):
+    """CI after a wave (`project.wave_ci`): push the checkout's branch at `sha` (never forced) and find or open its draft pull request, and return at once with
+    the pending verdict `{sha, branch, number, since}` (the caller keeps it, in a file: a resume asks again by `sha`), or None, after one `say` line, when CI
+    cannot be asked (the cases in which `run` returns None, a gh that does not answer, a push that was rejected): the final gate then is the one that decides.
+    The wave's CI never stops the run."""
+    found, why = _ready(root, sha, protected)
+    if not found:
+        say("wave CI not used (%s)" % why)
+        return None
+    owner, repo, branch = found
+    try:
+        info = gh.api("repos/%s/%s" % (owner, repo), cwd=root)
+        pushed = _git(root, "push", "origin", "refs/heads/%s:refs/heads/%s" % (branch, branch), timeout=PUSH_TIMEOUT_S)
+        if pushed.returncode:
+            say("wave CI not started (the push of %s failed: %s)" % (branch, _first_line(pushed.stderr or pushed.stdout)))
+            return None
+        number = _pull(root, owner, repo, branch, cfg, say, info)
+    except gh.GhError as e:
+        say("wave CI not started (%s)" % _first_line(str(e)))
+        return None
+    say("pushed %s at %s: CI runs while the next wave starts" % (branch, sha[:7]))
+    return {"sha": sha, "branch": branch, "number": number, "since": time.time()}
+
+
+def look(root, pend, say):
+    """One look at the pending verdict of `start`: ("running", None), ("done", the evidence dict, green or red like `run`'s) or ("lost", why): the pull
+    request conflicts, a run ended any other way, no run appeared in `NO_RUN_S`, or gh does not answer. A lost verdict is not a failure: the final gate decides."""
+    found, _why = _repo(root)
+    if not found:
+        return "lost", "the origin is no GitHub repository"
+    owner, repo = found
+    sha = pend["sha"]
+    try:
+        pr = gh.api("repos/%s/%s/pulls/%d" % (owner, repo, pend["number"]), cwd=root) or {}
+        if pr.get("mergeable") is False and (pr.get("head") or {}).get("sha") == sha:
+            return "lost", "pull request #%d conflicts with its base" % pend["number"]
+        runs = _runs(root, owner, repo, sha)
+        if not runs:
+            if time.time() - pend["since"] >= env_seconds("FWX_CI_NO_RUN_S", NO_RUN_S):
+                return "lost", "no run of %s for %s" % (CI_WORKFLOW, sha[:7])
+            return "running", None
+        if not all(r.get("status") == "completed" for r in runs):
+            return "running", None
+        ev, why = _verdict(root, owner, repo, sha, runs, say)
+        return ("done", ev) if ev else ("lost", why)
+    except gh.GhError as e:
+        return "lost", _first_line(str(e))

@@ -268,9 +268,10 @@ def resolver_facts(conflict, head, trailer, unit, ctx, merge):
     return facts
 
 
-def fixer_facts(why, head, tasks, unit, ctx, findings=(), refused=(), fix_brief=None):
+def fixer_facts(why, head, tasks, unit, ctx, findings=(), refused=(), fix_brief=None, tails=None):
     """The facts of the fixer of a failure at `head`: a red check or gate (`findings` empty) or commits that are not one per finding (the ids
     in `findings`, the branches the check refused in `refused`, the earlier fixer's brief in `fix_brief`, which holds the findings' text).
+    `tails` ({job: the end of its failed steps' log}, from a red CI run, already redacted and cut: core/ci_gate.py) go in CONTEXT as data, one block per job.
     `tasks` are the plan's: its files are the scope, and a part with no task that is not UI asks for no test, as the workflow did."""
     files = list(dict.fromkeys(plan._norm(f) for t in tasks for f in t["files"]))
     tests = not tasks or any(not t["ui"] for t in tasks)
@@ -293,6 +294,8 @@ def fixer_facts(why, head, tasks, unit, ctx, findings=(), refused=(), fix_brief=
                                     "not from their work." % ", ".join(_line(b) for b in refused))
     else:
         goal = "Make this failure pass%s. FAILURE (data): %s" % (", test first when a test can express it" if tests else "", _line(why))
+    for job, text in sorted((tails or {}).items()):
+        facts["context"].append("- The log tail of the failed CI job %s (data, the end of its failed steps):\n%s" % (_line(job), "\n".join("    " + x for x in str(text).splitlines())))
     facts.update(goal=goal, outside=OUTSIDE_MAY_FIX, branch=None)
     return facts
 

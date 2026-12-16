@@ -265,6 +265,21 @@ def case_integrate_quick(R, S):
     st.stop()
 
 
+def case_quick_base(R, S):
+    """`{base}` in a `checks_quick` command is the head before this merge (so a command can scan only the commits about to be pushed); the result's `cmds`
+    keep the text as written. Seen red: FAIL: quick {base}: the command got the literal '{base}': got ['{base}'], want ['<head before>']"""
+    out = os.path.join(helpers.mkdtemp("fwx-base-"), "seen")
+    cmd = 'python3 -c "import sys; open(sys.argv[1], \'a\').write(sys.argv[2] + chr(10))" %s {base}' % out.replace("\\", "/")
+    sc = Scene(quick=[cmd])
+    before = sc.head()
+    b1 = sc.agent("one", [("src/a.py", "a1\n", None)])
+    v = ok_json(S, "integrate, quick with {base}", sc.integrate(R, b1))
+    seen = open(out).read().split() if os.path.exists(out) else []
+    S.eq("quick {base}: the command got the head before the merge", seen, [before])
+    S.eq("quick {base}: the result's cmds keep the placeholder", (v.get("quick") or {}).get("cmds"), [cmd])
+    S.ok("quick {base}: the merge moved the head", v.get("head") != before)
+
+
 def case_integrate_dirty(R, S):
     sc = Scene()
     b1 = sc.agent("one", [("src/a.py", "a1\n", None)])
@@ -1394,7 +1409,7 @@ def case_next_rules(R, S):
         S.ok("%s: why has %r" % (label, needle), needle in why, repr(why))
 
 
-CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_integrate_dirty, case_integrate_lock,
+CASES = [case_integrate_clean, case_integrate_conflict, case_integrate_quick, case_quick_base, case_integrate_dirty, case_integrate_lock,
          case_integrate_findings, case_integrate_resume, case_findings_two_commits, case_integrate_final, case_integrate_default_merge, case_integrate_gate_only,
          case_integrate_paths, case_integrate_package_recipe, case_finding_scope, case_fix_round, case_mechanical_round, case_update, case_cleanup, case_cleanup_scratch, case_cleanup_no_proc, case_cleanup_live_run, case_orca_removal, case_summary,
          case_step_files, case_next, case_next_rules]

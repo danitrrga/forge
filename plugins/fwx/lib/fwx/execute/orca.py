@@ -247,6 +247,11 @@ def send_status(term, to, subject, body_file):
     result("orchestration", "send", "--from", term, "--to", to, "--type", "status", "--subject", subject, "--body-file", body_file)
 
 
+def note(term, dispatch, subject, body):
+    """One follow-up message from the run's terminal to the worker of `dispatch` (it reads it in its own session, as an answer of the orchestrator is read)."""
+    result("orchestration", "send", "--from", term, "--to", "dispatch:%s" % dispatch, "--subject", subject, "--body", body)
+
+
 def last_text(dispatch):
     """The last text the worker's assistant wrote, from its transcript (every page of it); None when there is none.
     When a later assistant turn adds closing prose after `worker_done`, the last line matching a worker reply grammar wins."""
