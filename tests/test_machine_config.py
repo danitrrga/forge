@@ -70,12 +70,13 @@ def settings(doc):
 
 
 def with_root(root, fn):
-    saved = lib.ROOT, lib.PROJECTS, hooks.ROOT
-    lib.ROOT, lib.PROJECTS, hooks.ROOT = root, os.path.join(root, "config", "projects"), root
+    """fn run with `root` as the checkout and as the stack (`~/forge`, which holds config/ and skills/ and which the rows read)."""
+    saved = lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT
+    lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT = root, root, os.path.join(root, "config", "projects"), root
     try:
         return fn()
     finally:
-        lib.ROOT, lib.PROJECTS, hooks.ROOT = saved
+        lib.ROOT, lib.STACK, lib.PROJECTS, hooks.ROOT = saved
 
 
 def portable_config():
