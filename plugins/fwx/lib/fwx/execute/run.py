@@ -979,13 +979,13 @@ class Run:
         part loop (`review`): fixer, the gate (which pushes), a re-check over the fix. The rounds are the close run's own (`spend`)."""
         self.head = out(self.top, "rev-parse", "HEAD")
         self.at("update")
-        before = self.head
+        before = self.st.setdefault("close_before", self.head)  # kept in the state: a resume starts with HEAD already past the update
         self.merge([], update=True)
         if self.head != before:  # the default branch came in, merged clean or by a resolver's branch: the diff to review starts at the new merge-base
             self.args["base"] = integrate.update_base(self.top, config.load(self.top, quiet=True)) or self.args["base"]
+            self.merge([], final=True)  # the merged head is gated (and pushed) before the review, so what a gate fix changes is read by the seats
         self.at("close review")
-        if not self.review() and self.head != before:  # the default branch came in and no fix's gate ran after it: the merged head is not pushed yet
-            self.merge([], final=True)
+        self.review()
 
     # ---- the paths -----------------------------------------------------------------------------------------------------------------
     def revert(self):
