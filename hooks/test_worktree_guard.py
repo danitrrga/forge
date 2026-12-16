@@ -71,7 +71,7 @@ NOT_RUN = []
 BASE = J(sandbox.mkdtemp("wtguard-"))
 # The suite's own home, which the hook sees as ~: it reads its projects from ~/forge/config/projects (the stack) and
 # judges every `~/...` path against it. Never the real home.
-os.environ["HOME"] = os.environ["USERPROFILE"] = BASE
+sandbox.set_home(BASE)
 ROOTD = (os.path.splitdrive(BASE)[0] + "/") if WIN else "/"   # the root of the drive the fixture lives on
 OPT = ROOTD + "opt"   # /opt as the hook resolves it: on the drive of its working directory (BASE's, see run())
 MAIN = J(BASE, "main")
