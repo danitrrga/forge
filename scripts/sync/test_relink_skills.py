@@ -82,25 +82,25 @@ def skill_dir(path):
 def bare_root():
     """forge/ with the four skills and an empty toy HOME: no ~/.claude, no ~/.codex."""
     tmp = sandbox.mkdtemp("relink-test-")
-    root = os.path.join(tmp, "forge")
-    os.makedirs(os.path.join(root, "config", "projects"))
-    sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
-    _write_forge_json(root)  # relink reads integrations.codex and skill_keep.common_skills
+    root, stack = os.path.join(tmp, "forge"), os.path.join(tmp, "home", "forge")  # the checkout; the toy ~/forge (config/, skills/)
+    os.makedirs(os.path.join(stack, "config", "projects"))
+    sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
+    _write_forge_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
-        skill_dir(os.path.join(root, "skills", n))
-    os.makedirs(os.path.join(tmp, "home"))
+        skill_dir(os.path.join(stack, "skills", n))
+    os.makedirs(os.path.join(tmp, "home"), exist_ok=True)
     return tmp
 
 
 def make_root(read_only, codex=True):
     tmp = sandbox.mkdtemp("relink-test-")
-    root = os.path.join(tmp, "forge")
-    os.makedirs(os.path.join(root, "config", "projects"))
-    sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
-    _write_forge_json(root)  # relink reads integrations.codex and skill_keep.common_skills
+    root, stack = os.path.join(tmp, "forge"), os.path.join(tmp, "home", "forge")  # the checkout; the toy ~/forge (config/, skills/)
+    os.makedirs(os.path.join(stack, "config", "projects"))
+    sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
+    _write_forge_json(stack)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
-        os.makedirs(os.path.join(root, "skills", n))
-        with open(os.path.join(root, "skills", n, "SKILL.md"), "w") as f:
+        os.makedirs(os.path.join(stack, "skills", n))
+        with open(os.path.join(stack, "skills", n, "SKILL.md"), "w") as f:
             f.write("---\nname: %s\n---\n" % n)
     os.makedirs(os.path.join(tmp, "elsewhere", "beta"))
     mirror = os.path.join(tmp, "home", ".claude", "skills")
@@ -112,7 +112,7 @@ def make_root(read_only, codex=True):
     os.makedirs(os.path.join(mirror, "gamma"))  # a real dir: blocked, never deleted
     with open(os.path.join(mirror, "gamma", "SKILL.md"), "w") as f:
         f.write("authored in the wrong place\n")
-    sandbox.link(os.path.join(root, "skills", "delta"), os.path.join(mirror, "delta"))  # already right
+    sandbox.link(os.path.join(stack, "skills", "delta"), os.path.join(mirror, "delta"))  # already right
     if read_only:
         os.chmod(mirror, 0o555)
     return tmp
@@ -162,7 +162,7 @@ def links(tmp, mirror):
     """The skills correctly linked in <mirror>/skills. `mirror` is relative to the toy HOME, or
     absolute ($CODEX_HOME), which os.path.join lets replace the HOME prefix."""
     d = os.path.join(tmp, "home", mirror, "skills")
-    src = os.path.join(tmp, "forge", "skills")
+    src = os.path.join(tmp, "home", "forge", "skills")
     return sorted(n for n in os.listdir(d) if os.path.islink(os.path.join(d, n))
                   and os.path.realpath(os.path.join(d, n)) == os.path.join(src, n))
 
@@ -262,14 +262,14 @@ def main():
     def gsd_world(gsd_on):
         t = bare_root()
         tmps.append(t)
-        skill_dir(os.path.join(t, "forge", "skills", "gsd-toy"))
+        skill_dir(os.path.join(t, "home", "forge", "skills", "gsd-toy"))
         for n in ("gsd-a", "gsd-b"):
-            skill_dir(os.path.join(t, "forge", "skills", n))
+            skill_dir(os.path.join(t, "home", "forge", "skills", n))
             for m in (".claude", ".codex"):
                 d = os.path.join(t, "home", m, "skills")
                 os.makedirs(d, exist_ok=True)
-                sandbox.link(os.path.join(t, "forge", "skills", n), os.path.join(d, n))
-        cfg = os.path.join(t, "forge", "config", "forge.json")
+                sandbox.link(os.path.join(t, "home", "forge", "skills", n), os.path.join(d, n))
+        cfg = os.path.join(t, "home", "forge", "config", "forge.json")
         with open(cfg) as f:
             doc = json.load(f)
         doc["integrations"]["gsd"] = gsd_on
@@ -321,8 +321,8 @@ def main():
     tmp = bare_root()
     tmps.append(tmp)
     for n in ("skipped-skill", "test-driven-development"):
-        skill_dir(os.path.join(tmp, "forge", "skills", n))
-    cfg = os.path.join(tmp, "forge", "config", "forge.json")
+        skill_dir(os.path.join(tmp, "home", "forge", "skills", n))
+    cfg = os.path.join(tmp, "home", "forge", "config", "forge.json")
     with open(cfg) as f:
         doc = json.load(f)
     doc["relink_skip"] = ["skipped-skill"]
@@ -356,17 +356,17 @@ def main():
     # and "verify_skill_refs: @web reported dangling: '  ! app  2 dangling: @web, @nope' want only @nope".
     tmp = bare_root()
     tmps.append(tmp)
-    root = os.path.join(tmp, "forge")
+    root, stack = os.path.join(tmp, "forge"), os.path.join(tmp, "home", "forge")
     for n in SKILLS:
-        shutil.rmtree(os.path.join(root, "skills", n))
-    _write_forge_json(root, common=())  # the common layer is computed at load: no name here is a skill this world lacks
+        shutil.rmtree(os.path.join(stack, "skills", n))
+    _write_forge_json(stack, common=())  # the common layer is computed at load: no name here is a skill this world lacks
     for g, n in (("web", "defuddle"), ("web", "research")):
-        skill_dir(os.path.join(root, "skills", g, n))
-    with open(os.path.join(root, "skills", "web", "research", "SKILL.md"), "w") as f:
+        skill_dir(os.path.join(stack, "skills", g, n))
+    with open(os.path.join(stack, "skills", "web", "research", "SKILL.md"), "w") as f:
         f.write("---\nname: research\nallowed-tools: Read(/home/user/notes)\n---\n")
-    with open(os.path.join(root, "config", "projects", "site.claude.json"), "w") as f:
+    with open(os.path.join(stack, "config", "projects", "site.claude.json"), "w") as f:
         json.dump({"skills_keep": ["@web", "@nope"], "project_path": "~/site"}, f)
-    sandbox.mini_root(root, os.path.join("scripts", "sync", "verify_skill_refs.py"))
+    sandbox.mini_root(root, os.path.join("scripts", "sync", "verify_skill_refs.py"), stack=stack)
     run(tmp, "--apply")
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp)
     r = subprocess.run([sys.executable, os.path.join(root, "scripts", "sync", "verify_skill_refs.py")], cwd=tmp, env=env,
