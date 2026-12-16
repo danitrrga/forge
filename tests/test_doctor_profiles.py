@@ -119,8 +119,8 @@ def world(names, **kw):
     tp.DEFS.update(DEFS)
     tp.PROJECTS.update(PROJECTS)
     w = tp.World(names, skills=SKILLS, **kw)
-    tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"), REGISTRY)
-    tp.write_json(os.path.join(w.forge, "credentials", "secrets.json"), SECRETS)
+    tp.write_json(os.path.join(w.stack, "config", "mcp-registry.json"), REGISTRY)
+    tp.write_json(os.path.join(w.machine, "credentials", "secrets.json"), SECRETS)
     w.fakebin = os.path.join(w.root, "fakebin")
     os.makedirs(w.fakebin)
     with open(os.path.join(w.fakebin, "claude"), "w") as fh:

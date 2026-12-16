@@ -122,11 +122,11 @@ def profile_cases():
     tp.DEFS["toy-ins"] = {"description": "has instructions", "skills": ["toy-a"], "instructions": ["- Line one.", "Tools are in ~/toy-tools."]}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-ins"] = {}
     w = tp.World(["multi", "errs", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
-    cfg = os.path.join(w.forge, "config")
+    cfg = os.path.join(w.stack, "config")
     tp.write_json(os.path.join(cfg, "mcp-registry.json"), {"servers": {
         "toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}},
         "toy-sec": {"type": "stdio", "command": "toy-sec", "args": [], "env": {"TOY_TOKEN": "${TOY_TOKEN}"}, "deny_tools": ["danger"]}}})
-    secrets = os.path.join(w.forge, "credentials", "secrets.json")
+    secrets = os.path.join(w.machine, "credentials", "secrets.json")
     tp.write_json(secrets, {"TOY_TOKEN": SECRET})
     home = w.home
     tp.write_json(os.path.join(home, ".claude", "settings.json"),
@@ -147,7 +147,7 @@ def profile_cases():
     os.symlink(sys.executable, os.path.join(fakebin, "python3"))
     import shutil
     os.symlink(shutil.which("git"), os.path.join(fakebin, "git"))
-    state = os.path.join(home, ".local", "state", "forge")
+    state = os.path.join(home, ".forge", "state")
     outs = [0]
     dumps = sandbox.mkdtemp("forge-dumps-")  # what the fake claude dumps stays out of the world the tests compare
 
@@ -229,7 +229,7 @@ def profile_cases():
     world_after = tree_of()
     changed = sorted(k for k in set(world_after) | set(world_before) if world_after.get(k) != world_before.get(k))
     want("2: the only files the launch wrote are under lib.STATE/profile-settings and profile-sessions",
-         [c for c in changed if not c.startswith(os.path.join("home", ".local", "state", "forge", "profile-"))], [])
+         [c for c in changed if not c.startswith(os.path.join("home", ".forge", "state", "profile-"))], [])
     for x in under_state:
         want("2: %s is private (0600), it can hold a secret" % os.path.basename(x), oct(os.stat(x).st_mode & 0o777), "0o600")
 

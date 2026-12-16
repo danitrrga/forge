@@ -124,8 +124,9 @@ class World:
     def __init__(self, names, extra=None, mutate=None, skills=SKILLS):
         self.root = sandbox.mkdtemp("forge-prof-")
         self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
         sandbox.copy_engine(self.forge)
-        sandbox.seed(self.forge)
+        sandbox.seed(self.forge, stack=self.stack)
         if mutate:
             rel, old, new = mutate
             p = os.path.join(self.forge, rel)
@@ -136,12 +137,12 @@ class World:
                 fh.write(text.replace(old, new))
         for s in skills:
             sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), s)
-        cfg = os.path.join(self.forge, "config")
+        cfg = os.path.join(self.stack, "config")
         doc = read_json(os.path.join(cfg, "forge.json"))
         doc["integrations"] = {}
         doc.pop("codex_harness", None)
         for n in ("toy-a", "toy-b"):  # a set is a group folder of skills/
-            sandbox.make_skill(os.path.join(self.forge, "skills", "TOYSET"), n)
+            sandbox.make_skill(os.path.join(self.stack, "skills", "TOYSET"), n)
         write_json(os.path.join(cfg, "forge.json"), doc)
         for f in os.listdir(os.path.join(cfg, "projects")):
             os.remove(os.path.join(cfg, "projects", f))
@@ -152,8 +153,8 @@ class World:
             sandbox.git(self.pp(name), "init", "-q")
         for name, d in DEFS.items():
             write_json(os.path.join(cfg, "profile-defs", name + ".json"), d)
-        os.makedirs(os.path.join(self.forge, "credentials"))
-        write_json(os.path.join(self.forge, "credentials", "secrets.json"), {})
+        os.makedirs(os.path.join(self.machine, "credentials"))
+        write_json(os.path.join(self.machine, "credentials", "secrets.json"), {})
         sandbox.git(self.forge, "init", "-q")
         sandbox.git(self.forge, "add", "-A")
         sandbox.git(self.forge, "commit", "-q", "-m", "sandbox")

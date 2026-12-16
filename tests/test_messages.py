@@ -117,12 +117,12 @@ class Ctx:
     def __init__(self, terminal=None):
         self.w = tp.World(["multi", "none", "frozen-p", "errs"])
         w = self.w
-        tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
+        tp.write_json(os.path.join(w.stack, "config", "mcp-registry.json"),
                       {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
         tp.write_json(os.path.join(w.home, ".claude", "settings.json"), {"enabledPlugins": {"p-def@m": True, "toy-plugin@x": True}})
         tp.write_json(os.path.join(w.home, ".claude.json"), {"projects": {}, "mcpServers": {}})
         if terminal is not None:
-            p = os.path.join(w.forge, "config", "forge.json")
+            p = os.path.join(w.stack, "config", "forge.json")
             doc = tp.read_json(p)
             doc["profiles"] = {"terminal": terminal}
             tp.write_json(p, doc)
@@ -131,7 +131,7 @@ class Ctx:
                                        term=None if name == "noterm" else FAKE_TERMINAL) for name in ("full", "noclaude", "noterm", "badclaude")}
         self.term_log = os.path.join(self.scratch, "terminal.jsonl")
         self.claude_log = os.path.join(self.scratch, "claude.jsonl")
-        self.state = os.path.join(w.home, ".local", "state", "forge")
+        self.state = os.path.join(w.machine, "state")
         self.pids = []
 
     def bindir(self, name, claude, term):
@@ -403,7 +403,7 @@ def scenario_register(c):
             continue
         words = shlex.split(found.group(1))
         code, so, se = c.forge(words, cwd=d)
-        project = os.path.join(c.w.forge, "config", "projects", label + ".claude.json")
+        project = os.path.join(c.w.stack, "config", "projects", label + ".claude.json")
         want("register %r: the suggested `forge %s` registers the folder (exit 0, project file %s.claude.json)" % (base, found.group(1), label),
              (code, os.path.exists(project), (tp.read_json(project) or {}).get("project_path") == os.path.realpath(d) if os.path.exists(project) else None),
              (0, True, True))
