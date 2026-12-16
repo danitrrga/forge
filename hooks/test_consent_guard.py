@@ -42,10 +42,12 @@ CONSENT = os.path.join(os.path.dirname(GUARD), "consent_guard.py")
 
 # ------------------------------------------------------------------ consent window (--consent)
 #
-# `--consent` loads <forge>/config/gateway.json and the `production` of the project of the project the call
+# `--consent` loads ~/forge/config/gateway.json (the stack) and the `production` of the project of the project the call
 # runs in, validates both, and rejects every call with CONSENT_ERROR when either is invalid (1.1 U1a; the
-# rules themselves come with U1b and U1c). Each case builds a scratch forge with its own copy of the guard under
-# test, because the guard finds forge from its location. consent_config() and production_error() are
+# rules themselves come with U1b and U1c). Each case builds a scratch engine with its own copy of the guard under
+# test, because the guard finds its adapter from its location, and a toy HOME (<engine>/home) whose ~/forge is the stack
+# and whose ~/.forge/state holds the log. Red before T3 (the guard read <engine>/config): "<label>: consent_config refused:
+# <engine>/config/gateway.json cannot be read" on every row, and "consent.log" found nowhere (it went to XDG_STATE_HOME). consent_config() and production_error() are
 # also called directly: they are the one definition the doctor row and lib.project_error import.
 import copy
 
@@ -74,6 +76,12 @@ def gw_drop(key):
     d = good_gateway()
     del d["consent"]["rules"][0][key]
     return d
+
+
+def scratch_home(guard):
+    """The toy HOME of a scratch engine (<engine>/home), or None for the real guard's own checkout."""
+    d = os.path.join(os.path.dirname(os.path.dirname(guard)), "home")
+    return d if guard != GUARD else None
 
 
 _ADAPTER = "adapter outside scripts/consent"
@@ -201,16 +209,22 @@ CONSENT_PROJECTS += [
 # fails the invalid rows with "wanted rc=2 'a.claude.json', got rc=0".
 
 
+def stack_of(d):
+    """The toy stack of the scratch engine `d`: ~/forge of its toy HOME."""
+    return os.path.join(d, "home", "forge")
+
+
 def consent_forge(gateway, projects=None, symlinks=True):
-    """A scratch forge: a copy of the guard under test and of its consent_guard.py at hooks/, config/gateway.json as `gateway` says (a
-    dict, text, or None for no file), config/projects/<name>.claude.json, and scripts/consent/ with an adapter
-    and a symlink that leaves it. Returns (forge dir, the guard inside it)."""
+    """A scratch engine: a copy of the guard under test and of its consent_guard.py at hooks/, and scripts/consent/ with an
+    adapter and a symlink that leaves it; and its toy HOME (home/), whose stack (home/forge) holds config/gateway.json as
+    `gateway` says (a dict, text, or None for no file) and config/projects/<name>.claude.json. Returns (engine dir, the
+    guard inside it)."""
     d = sandbox.mkdtemp("guard-test-consent-")
     guard = os.path.join(d, "hooks", "guard_tool_use.py")
     os.makedirs(os.path.dirname(guard))
     shutil.copyfile(GUARD, guard)
     shutil.copyfile(CONSENT, os.path.join(d, "hooks", "consent_guard.py"))
-    os.makedirs(os.path.join(d, "config", "projects"))
+    os.makedirs(os.path.join(stack_of(d), "config", "projects"))
     os.makedirs(os.path.join(d, "scripts", "consent"))
     os.makedirs(os.path.join(d, "scripts", "consent-evil"))
     for sub in ("p/a/src", "p/a/c", "p/ab", "p/b"):
@@ -220,10 +234,10 @@ def consent_forge(gateway, projects=None, symlinks=True):
     if symlinks:
         os.symlink("/usr/bin/true", os.path.join(d, "scripts", "consent", "link-out"))
     if gateway is not None:
-        with open(os.path.join(d, "config", "gateway.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack_of(d), "config", "gateway.json"), "w", encoding="utf-8") as fh:
             fh.write(gateway if isinstance(gateway, str) else json.dumps(gateway))
     for name, prof in (projects or {}).items():
-        with open(os.path.join(d, "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack_of(d), "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
             json.dump(dict(prof, project=name), fh)
     return d, guard
 
@@ -245,13 +259,13 @@ def consent_config_row(label, doc_fn, want):
     f, guard = consent_forge(None)
     doc = doc_fn(f)
     if doc is not None:
-        with open(os.path.join(f, "config", "gateway.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack_of(f), "config", "gateway.json"), "w", encoding="utf-8") as fh:
             fh.write(doc if isinstance(doc, str) else json.dumps(doc))
     mod = consent_module()
     if not hasattr(mod, "consent_config"):
         return "consent_config missing from the guard"
     try:
-        cfg, err = mod.consent_config(f), None
+        cfg, err = mod.consent_config(f, stack_of(f)), None
     except ValueError as e:
         cfg, err = None, str(e)
     if want is None and err is not None:
@@ -290,15 +304,15 @@ def consent_production_row(label, value, want):
 
 
 def consent_project_row(label, projects_fn, cwd, want, why, home=False):
-    """`home`: the guard's HOME is the scratch forge, so a `~/...` project_path lands inside it."""
+    """`home`: the guard's HOME is the scratch engine's toy home, so a `~/...` project_path lands inside it."""
     f, guard = consent_forge(good_gateway())
     for name, prof in projects_fn(f).items():
-        with open(os.path.join(f, "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack_of(f), "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
             json.dump(dict(prof, project=name), fh)
     env = {"CLAUDE_PROJECT_DIR": f}
-    if home:
-        env.update(HOME=f, USERPROFILE=f)
-    rc, err = run_tool("Bash", {"command": "git status"}, env, guard, ["--consent"], cwd=f + cwd)
+    where = f + "/home" + cwd if home else f + cwd   # a `~/` project_path lands in the toy home, a `<ROOT>/` one in the engine
+    os.makedirs(where, exist_ok=True)
+    rc, err = run_tool("Bash", {"command": "git status"}, env, guard, ["--consent"], cwd=where)
     if rc != want or why.lower() not in err.lower() or (want == 2 and not err.startswith("CONSENT_ERROR:")):
         return "%s: wanted rc=%s %r, got rc=%s %s" % (label, want, why, rc, err.strip()[:120])
     return bad_message(err) if rc == 2 else None
@@ -375,7 +389,7 @@ CONSENT_PROFILES = [
 
 def consent_profile_row(label, text, want):
     f, guard = consent_forge(good_gateway())
-    pdir = os.path.join(f, "config", "projects")
+    pdir = os.path.join(stack_of(f), "config", "projects")
     if text is None:
         os.rmdir(pdir)
     elif text == "dir":
@@ -396,7 +410,8 @@ def consent_profile_row(label, text, want):
 # The adapter under test is always a fake: a shell script in the toy forge's scripts/consent/ that records what
 # it was given in $FAKE_OUT (its $1, the request, the modes of the file and of its directory, its pid, one line
 # per call) and exits as $FAKE_MODE says (yes: 0; no: 1; code3: 3 with a reason on stderr; code4: 4; code7: 7; sleep: a child that sleeps 30 s, then 0). No real window is ever
-# opened. XDG_RUNTIME_DIR and XDG_STATE_HOME point at temp dirs, so the real consent.log is never written.
+# opened. XDG_RUNTIME_DIR points at a temp dir and HOME is the scratch engine's toy home, so the real consent.log is never
+# written: it goes to ~/.forge/state/consent.log.
 #
 # Red before, against the guard of U1b (9f5ac1f, a match exits 2 `CONSENT_ERROR: not wired yet`): 84 rows fail
 # (68 match rows, 2 rule rows, 14 of the 15 flow rows; the 15th, a call that matches nothing, passes), each as "<label>: wanted rc=2 'CONSENT_DECLINED:' after one adapter call, got rc=2 CONSENT_ERROR:
@@ -435,13 +450,16 @@ def install_fake(forge, name="fake", mode=0o755):
     os.chmod(p, mode)
 
 
-def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, state=None, runtime=None):
+def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, runtime=None):
     """One `--consent` call with the fake adapter answering `mode`. Returns a namespace: rc, err, took, out (the
-    directory the fake records in), runtime and state (the XDG dirs), calls (how many times it ran), request (the
-    request it was handed, {} when never called) and the log lines."""
-    out, rt, st = (sandbox.mkdtemp("guard-test-%s-" % n) for n in ("fake", "runtime", "state"))
-    e = {"FAKE_OUT": out, "FAKE_MODE": mode, "XDG_RUNTIME_DIR": runtime or rt, "XDG_STATE_HOME": state or st}
+    directory the fake records in), runtime (the XDG dir), state (the toy home's ~/.forge/state), calls (how many times it
+    ran), request (the request it was handed, {} when never called) and the log lines."""
+    out, rt = (sandbox.mkdtemp("guard-test-%s-" % n) for n in ("fake", "runtime"))
+    st = os.path.join(scratch_home(guard), ".forge", "state")
+    e = {"FAKE_OUT": out, "FAKE_MODE": mode, "XDG_RUNTIME_DIR": runtime or rt}
     e.update(env or {})
+    log = os.path.join(st, "consent.log")
+    before = len(open(log).read().splitlines()) if os.path.exists(log) else 0   # a toy home is shared by the calls of one forge
     start = time.monotonic()
     rc, err = run_payload(json.dumps(dict({"tool_name": tool, "tool_input": ti, "cwd": cwd}, **(payload or {}))),
                           e, guard, ["--consent"])
@@ -454,10 +472,10 @@ def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, state=None,
         request = json.loads(read("request.json"))
     except ValueError:
         request = {}
-    log = os.path.join(state or st, "forge", "consent.log")
-    lines = open(log).read().splitlines() if os.path.exists(log) else []
+    every = open(log).read().splitlines() if os.path.exists(log) else []
+    lines = every[before:]
     return types.SimpleNamespace(rc=rc, err=err, took=took, out=out, runtime=rt, state=st, read=read, request=request,
-                                 calls=len(read("calls").splitlines()), log=lines)
+                                 calls=len(read("calls").splitlines()), log=lines, log_all=every)
 
 
 def flow_forge(adapter="scripts/consent/fake", timeout_s=120, fake=True, fake_mode=0o755):
@@ -667,13 +685,12 @@ def flow_log(name):
     characters with a tab and a newline is cut at 200 and stays on one line of six columns; the hash is the
     sha256 of the request the adapter was handed."""
     guard, root, f = flow_forge()
-    st = sandbox.mkdtemp("guard-test-state-")
     cmd = "gh pr merge 12\t--x\n" + "y" * 300
-    r1, _ = flow_call("yes", cmd, forge=(guard, root, f), state=st)
-    r2, _ = flow_call("no", "gh pr merge 13", forge=(guard, root, f), state=st)
-    if len(r2.log) != 2 or [x.split("\t")[1] for x in r2.log] != ["approved", "declined"]:
-        return "two decisions: wanted the log lines approved, declined, got %r" % r2.log
-    cols = r2.log[0].split("\t")
+    r1, _ = flow_call("yes", cmd, forge=(guard, root, f))
+    r2, _ = flow_call("no", "gh pr merge 13", forge=(guard, root, f))
+    if len(r2.log_all) != 2 or [x.split("\t")[1] for x in r2.log_all] != ["approved", "declined"]:
+        return "two decisions: wanted the log lines approved, declined, got %r" % r2.log_all
+    cols = r2.log_all[0].split("\t")
     if len(cols) != 6 or cols[5] != cmd.replace("\t", " ").replace("\n", " ")[:200]:
         return "the log line is %d columns, command %r" % (len(cols), cols[-1][:60])
     want = hashlib.sha256(r1.read("request.json").encode()).hexdigest()[:12]
@@ -684,12 +701,15 @@ def flow_log(name):
 
 def flow_log_unwritable(name):
     """A log that cannot be written does not change the answer: the user said yes (or no) and that stands."""
-    blocker = os.path.join(sandbox.mkdtemp("guard-test-blocker-"), "file")
-    open(blocker, "w").close()
-    r, _ = flow_call("yes", env={"XDG_STATE_HOME": blocker})
+    def blocked():
+        forge = flow_forge()
+        os.makedirs(os.path.join(scratch_home(forge[0]), ".forge"))
+        open(os.path.join(scratch_home(forge[0]), ".forge", "state"), "w").close()   # a file where the folder goes
+        return forge
+    r, _ = flow_call("yes", forge=blocked())
     if r.rc != 0:
         return "yes with an unwritable log: wanted rc=0, got rc=%s %s" % (r.rc, r.err.strip()[:120])
-    r, _ = flow_call("no", env={"XDG_STATE_HOME": blocker})
+    r, _ = flow_call("no", forge=blocked())
     first, _, warning = r.err.partition("\n")
     r.err = first + "\n"
     if "consent.log could not be written" not in warning:
@@ -1026,7 +1046,7 @@ def run_inproc(raw, env_extra=None, guard=GUARD, argv=()):
         # One module per file: the config cases run CFG_GUARD, whose location is the scratch
         # forge. Loading it under GUARD's cached module would run them against the core alone.
         # The project is read when the module loads, so a case with another project loads its own copy.
-        key = (guard, os.environ.get("CLAUDE_PROJECT_DIR"))
+        key = (guard, os.environ.get("CLAUDE_PROJECT_DIR"), os.environ.get("HOME"))
         if key not in _GUARD_MODULE:
             spec = importlib.util.spec_from_file_location("guard_under_test_%d" % len(_GUARD_MODULE), guard)
             mod = importlib.util.module_from_spec(spec)
@@ -1052,6 +1072,9 @@ def run_inproc(raw, env_extra=None, guard=GUARD, argv=()):
 
 
 def run_payload(raw, env_extra=None, guard=GUARD, argv=()):
+    home = scratch_home(guard)
+    if home and os.path.isdir(home):   # the scratch engine's toy home is the guard's HOME unless a case says otherwise
+        env_extra = dict({"HOME": home, "USERPROFILE": home}, **(env_extra or {}))
     if INPROC:
         return run_inproc(raw, env_extra, guard, argv)
     env = dict(os.environ, FORGE_GUARD_LOG_DIR=LOGS, CLAUDE_PROJECT_DIR=REPO)

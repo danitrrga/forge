@@ -1029,6 +1029,11 @@ else:
 R = forge_hooks.ROOT if forge_hooks else "<forge>"
 RP = forge_hooks.sysutil.rule_path(R) if forge_hooks else "/<forge>"
 CRED, CONFIG_SECRETS = "Read(%s/credentials/**)" % RP, "Read(%s/config/secrets*)" % RP
+# The same two stores in their homes (~/.forge/credentials and ~/forge/config/secrets*), each by every name it has.
+MACHINE_CRED = ["Read(%s/credentials/**)" % forge_hooks.sysutil.rule_path(m)
+                for m in forge_hooks.lib.home_paths(forge_hooks.lib.MACHINE)] if forge_hooks else []
+STACK_SECRETS = ["Read(%s/config/secrets*)" % forge_hooks.sysutil.rule_path(m)
+                 for m in forge_hooks.lib.home_paths(forge_hooks.lib.STACK)] if forge_hooks else []
 KEYS = {k: "Read(~/.ssh/%s)" % k for k in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")}
 NOT_A_STORE = "none: a file the guard keeps agents from rewriting, not a credential store"
 A_PROJECT_FILE = "none: a file inside a project, which SECRET_DENY does not name; the guard is its layer"
@@ -1109,7 +1114,9 @@ def secret_deny_table(mod):
             t[p] = A_PROJECT_FILE
     for k in mod.SSH_KEYS:
         t[k] = [KEYS[next(n for n in KEYS if n in k)]]
-    for name, rules in (("FORGE_CREDENTIALS", [CRED]), ("FORGE_CREDENTIALS_PATH", [CRED]),
+    for name, rules in (("MACHINE_CREDENTIALS", MACHINE_CRED), ("MACHINE_CREDENTIALS_PATH", MACHINE_CRED),
+                        ("STACK_CONFIG_SECRETS", STACK_SECRETS), ("STACK_CONFIG_SECRETS_PATH", STACK_SECRETS),
+                        ("FORGE_CREDENTIALS", [CRED]), ("FORGE_CREDENTIALS_PATH", [CRED]),
                         ("FORGE_CONFIG_SECRETS", [CONFIG_SECRETS]), ("FORGE_CONFIG_SECRETS_PATH", [CONFIG_SECRETS]),
                         ("STORE_DIRS", list(KEYS.values()) + ["Read(~/.aws/credentials)", "Read(~/.aws/config)"]),
                         ("HOME_STORE_DIRS", ["Read(~/.kube/config)", "Read(~/.docker/config.json)",
@@ -1141,15 +1148,21 @@ def secret_deny_parity():
 
 # ------------------------------------------------------------------ per-project config
 #
-# `--project NAME` reads <forge>/config/guard/NAME.json, found from the guard's location, so these cases run a copy
-# of the guard under test inside a scratch forge (CFG_FORGE) whose config/guard/ holds the fixtures. The real
-# config/guard/ is never read here.
+# `--project NAME` reads ~/forge/config/guard/NAME.json, so these cases run under a toy HOME (TH) whose stack holds
+# the fixtures, with a copy of the guard under test in a scratch engine (CFG_FORGE) that has no config/guard/.
+# Red before T3 (the guard read <engine>/config/guard): "--project fx: Bash ...: wanted rc=2 'credential store', got rc=0".
+# The real config/guard/ is never read here.
 CFG_FORGE = sandbox.mkdtemp("guard-test-forge-")
 CFG_GUARD = os.path.join(CFG_FORGE, "hooks", "guard_tool_use.py")
 os.makedirs(os.path.dirname(CFG_GUARD))
 shutil.copyfile(GUARD, CFG_GUARD)
-CFG_DIR = os.path.join(CFG_FORGE, "config", "guard")
+# The two homes of a toy HOME: the stack (~/forge) holds config/guard/, the machine folder (~/.forge) its credentials.
+# The guard under test sits in a third place, the engine, so a file read from the engine's own config/ would not be found.
+TH = sandbox.mkdtemp("guard-test-home-")
+HOME_ENV = {"HOME": TH, "USERPROFILE": TH}
+CFG_DIR = os.path.join(TH, "forge", "config", "guard")
 os.makedirs(CFG_DIR)
+os.makedirs(os.path.join(TH, ".forge", "credentials"))
 CONFIGS = {
     # a service's key, with a capital in the pattern: the checked text is lowercased.
     "fx": {"_doc": "fixture", "secret_paths": [{"pattern": r"\.guardKey\b", "why": "the HMAC key"}],
@@ -1220,6 +1233,93 @@ CONFIG_CASES = [
     (["--projekt", "fx"], "Bash", {"command": "git status"}, 2, "arguments"),
 ]
 
+# ------------------------------------------------------------------ the two homes
+#
+# Credentials live in ~/.forge/credentials and the stack's secrets in ~/forge/config/secrets*, whatever the engine's
+# folder is called; the stack's config/gateway.json and config/guard/ are harness files, with the engine's hooks/ and
+# scripts/consent/. Red before T3 (the pattern keyed on the engine's own folder name):
+#   "home Read <home>/.forge/credentials/secrets.json: wanted rc=2 'protected file', got rc=0"
+#   "home Bash cat ~/.forge/credentials/secrets.json: wanted rc=2 'credential store', got rc=0"
+# A toy HOME whose ~/forge and ~/.forge are links to folders elsewhere: the real path is a name for the same store.
+TH2 = sandbox.mkdtemp("guard-test-home-link-")
+REAL2 = sandbox.mkdtemp("guard-test-home-real-")
+os.makedirs(os.path.join(REAL2, "stack", "config"))
+os.makedirs(os.path.join(REAL2, "machine", "credentials"))
+try:
+    os.symlink(os.path.join(REAL2, "stack"), os.path.join(TH2, "forge"), target_is_directory=True)
+    os.symlink(os.path.join(REAL2, "machine"), os.path.join(TH2, ".forge"), target_is_directory=True)
+    HOME2_NOT_RUN = None
+except OSError as e:
+    HOME2_NOT_RUN = "the symlinked ~/forge rows: no symlink can be made here (%s)" % e
+HOME2_ENV = {"HOME": TH2, "USERPROFILE": TH2}
+SEC = "/.forge/credentials/secrets.json"
+WINSEC = "C:\\Users\\user\\.forge\\credentials\\secrets.json"
+# (tool, input, env, expected rc, reason substring)
+HOME_CASES = [
+    ("Read", {"file_path": TH + SEC}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": (TH + SEC).replace("/", "\\")}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": WINSEC}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH + "/.forge/credentials/bearer.txt"}, HOME_ENV, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": TH + "/.forge/credentials", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH + "/forge/config/secrets.json"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH + "/forge/config/secrets.yaml"}, HOME_ENV, 2, "protected file"),
+    ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat $HOME/.forge/credentials/secrets.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat " + TH + SEC}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cp ~/.forge/credentials/secrets.json /tmp/leak.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "type " + WINSEC}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/forge/config/secrets.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/.forge/credentials/bearer.txt"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/forge/config/secrets.yaml"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, {}, 2, STORE),  # the real HOME too
+    # What is not a store stays readable: the machine folder's data and logs, the stack's own config.
+    ("Read", {"file_path": TH + "/.forge/logs/alerts.jsonl"}, HOME_ENV, 0, ""),
+    ("Read", {"file_path": TH + "/forge/config/forge.json"}, HOME_ENV, 0, ""),
+    ("Bash", {"command": "cat ~/.forge/data/x.json ~/forge/config/forge.json"}, HOME_ENV, 0, ""),
+    ("Bash", {"command": "grep -rn credentials docs"}, HOME_ENV, 0, ""),
+    # The stack's gateway and guard files, and the engine's hooks and consent adapters, are harness files.
+    ("Bash", {"command": "echo '{}' > ~/forge/config/gateway.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": "echo '{}' > " + TH + "/forge/config/guard/fx.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": "cp x ~/forge/config/guard/fx.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": "tee ~/forge/config/guard/new.json"}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": "cp x " + GF("hooks", "guard_tool_use.py")}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": "cp x " + GF("scripts", "consent", "omarchy")}, HOME_ENV, 2, HARNESS),
+    ("Bash", {"command": "cat ~/forge/config/gateway.json ~/forge/config/guard/fx.json"}, HOME_ENV, 0, ""),
+    ("Bash", {"command": "cp x ~/forge/skills/y/SKILL.md"}, HOME_ENV, 0, ""),
+]
+# Through links: the stack and the machine folder are reached by their link name and by the real path.
+HOME2_CASES = [
+    ("Read", {"file_path": TH2 + "/forge/config/secrets.json"}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": REAL2 + "/stack/config/secrets.json"}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH2 + SEC}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": REAL2 + "/machine/credentials/secrets.json"}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": REAL2 + "/machine/credentials/bearer.txt"}, HOME2_ENV, 2, "protected file"),
+    ("Read", {"file_path": REAL2 + "/stack/config/secrets.yaml"}, HOME2_ENV, 2, "protected file"),
+    ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, HOME2_ENV, 2, STORE),
+    ("Bash", {"command": "cat " + REAL2 + "/machine/credentials/secrets.json"}, HOME2_ENV, 2, STORE),
+    ("Bash", {"command": "cat " + REAL2 + "/machine/credentials/bearer.txt"}, HOME2_ENV, 2, STORE),
+    ("Bash", {"command": "cat " + REAL2 + "/stack/config/secrets.yaml"}, HOME2_ENV, 2, STORE),
+    ("Bash", {"command": "echo x > " + REAL2 + "/stack/config/gateway.json"}, HOME2_ENV, 2, HARNESS),
+    ("Bash", {"command": "echo x > ~/forge/config/guard/fx.json"}, HOME2_ENV, 2, HARNESS),
+    ("Read", {"file_path": REAL2 + "/stack/config/forge.json"}, HOME2_ENV, 0, ""),
+]
+
+
+def home_log_row():
+    """The guard's alert log goes to ~/.forge/logs when nothing names another folder. Red before T3: "alert log: wanted
+    <home>/.forge/logs/alerts.jsonl, found nothing" (the guard wrote under <engine>/logs)."""
+    home = sandbox.mkdtemp("guard-test-home-log-")
+    run_tool("Bash", {"command": "cat ~/.npmrc"}, dict(HOME=home, USERPROFILE=home, FORGE_GUARD_LOG_DIR=""))
+    path = os.path.join(home, ".forge", "logs", "alerts.jsonl")
+    try:
+        got = [json.loads(x)["reason"] for x in open(path, encoding="utf-8")]
+    except OSError:
+        got = []
+    if got != ["secret_dump_blocked"]:
+        return "home log: wanted %s to hold the refusal, found %r" % (path, got)
+    return None
+
+
 # ------------------------------------------------------------------ running a case
 #
 # GUARD_TEST_INPROC=1 loads the guard once and calls its main() in this process instead of starting a python per
@@ -1252,7 +1352,7 @@ def run_inproc(raw, env_extra=None, guard=GUARD, argv=(), out=None):
     rc = 0
     try:
         # One module per file and project: the project is read when the module loads.
-        key = (guard, os.environ.get("CLAUDE_PROJECT_DIR"))
+        key = (guard, os.environ.get("CLAUDE_PROJECT_DIR"), os.environ.get("HOME"))
         if key not in _GUARD_MODULE:
             spec = importlib.util.spec_from_file_location("guard_under_test_%d" % len(_GUARD_MODULE), guard)
             mod = importlib.util.module_from_spec(spec)
@@ -1437,7 +1537,7 @@ def check(case):
         _, cmd, cwd, refused = case
         out = []
         payload = dict(agy("run_command", {"CommandLine": cmd}, cwd=cwd), workspacePaths=[OTHER_ROOT, REPO])
-        rc, err = run_payload(json.dumps(payload), {"CLAUDE_PROJECT_DIR": ""}, CFG_GUARD, ["--project", "fx"], out=out)
+        rc, err = run_payload(json.dumps(payload), dict(HOME_ENV, CLAUDE_PROJECT_DIR=""), CFG_GUARD, ["--project", "fx"], out=out)
         if (rc == 2 and '"deny"' in out[0] and HARNESS in out[0]) != refused or (not refused and rc != 0):
             return "agy multi-root --project fx %r: wanted %s, got rc=%s %r" % (cmd, "rc=2 deny 'harness'" if refused
                                                                                else "rc=0", rc, out[0][:90])
@@ -1456,12 +1556,20 @@ def check(case):
         return bad_message(err)
     elif kind == "config":
         _, argv, tool, ti, want, why = case
-        rc, err = (run_tool(tool, ti, None, CFG_GUARD, argv) if tool else run_payload(ti, None, CFG_GUARD, argv))
+        rc, err = (run_tool(tool, ti, HOME_ENV, CFG_GUARD, argv) if tool else run_payload(ti, HOME_ENV, CFG_GUARD, argv))
         if rc != want or why.lower() not in err.lower():
             return "%s: %s %r: wanted rc=%s %r, got rc=%s %s" % (" ".join(argv) or "no arguments", tool, ti, want, why,
                                                                rc, err.strip()[16:120])
         if rc == 2:
             return bad_message(err)
+    elif kind == "home":
+        _, tool, ti, env, want, why = case
+        rc, err = run_tool(tool, ti, env)
+        if rc != want or why.lower() not in err.lower():
+            return "home %s %r: wanted rc=%s %r, got rc=%s %s" % (tool, ti, want, why, rc, err.strip()[16:120])
+        return bad_message(err) if rc == 2 else None
+    elif kind == "home-log":
+        return home_log_row()
     elif kind == "bypass-env":
         # The core has no GUARD_BYPASS off switch inside a session (the project is the switch).
         rc, _ = run_tool("Bash", {"command": "cat .env"}, {"GUARD_BYPASS": "1"})
@@ -1504,6 +1612,7 @@ def main():
                 ("agy-config", "echo x > %s/scripts/quality/baseline.json" % REPO, OTHER_ROOT, True),
                 ("agy-config", "echo x > scripts/quality/other.json", REPO, False)]
              + [("config",) + c for c in CONFIG_CASES] + [("load-crash",)]
+             + [("home",) + c for c in HOME_CASES + ([] if HOME2_NOT_RUN else HOME2_CASES)] + [("home-log",)]
              + [("log-unwritable",), ("bypass-env",), ("alert-log",)])
     # test_guard_mutants.py only needs to know that a weakened guard fails at least one case,
     # so it sets GUARD_TEST_FAIL_FAST and the run stops at the first failure.
@@ -1548,7 +1657,7 @@ def main():
         for f in fails:
             print("  " + f)
         return 1
-    not_run = [n for n in (PARITY_NOT_RUN, LINKS_NOT_RUN) if n]
+    not_run = [n for n in (PARITY_NOT_RUN, LINKS_NOT_RUN, HOME2_NOT_RUN) if n]
     for n in not_run:
         print("NOT RUN, NOT ARMED: " + n)
     if not_run:

@@ -5,7 +5,7 @@ creates goes under the main checkout's .claude/worktrees/ (or a folder its proje
 Outside a linked worktree it only keeps the project's new worktrees there. Exit 2 + stderr blocks.
 
 Run as `python3 <forge>/hooks/worktree_guard.py --project NAME`, the entry the project's
-`worktree_guard` line wires (forge/skills.py). Each call reads <forge>/config/projects/NAME.claude.json:
+`worktree_guard` line wires (forge/skills.py). Each call reads ~/forge/config/projects/NAME.claude.json (the stack):
   * project_path: the project's main checkout, whose worktrees the placement rule keeps. Not
     CLAUDE_PROJECT_DIR, and not this file's folder, which is forge.
   * worktree_guard: true, or an object (its `on` decides only whether forge wires the hook):
@@ -135,8 +135,9 @@ HOME = os.path.realpath(os.path.expanduser("~"))
 # Redirect sinks that are not files. Judged by spelling, before realpath: /dev/stdout
 # resolves through /proc to wherever fd 1 points.
 DEV_SINKS = re.compile(r"^/dev/(?:null|stdout|stderr|tty|fd/\d+)$")
+# The engine (`<ROOT>` in a project file) is where this file lives; the projects are in the stack, ~/forge.
 FORGE_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-PROJECTS = os.path.join(FORGE_ROOT, "config", "projects")
+PROJECTS = os.path.join(HOME, "forge", "config", "projects")
 PROJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 # The project's worktree_guard keys, and the fields each entry of a list may name besides "why".
 PARAM_KEYS = {"on": None, "write_roots": ("path", "prefix"), "worktree_dirs": ("path", "prefix")}
