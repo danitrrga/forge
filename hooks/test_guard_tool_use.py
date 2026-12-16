@@ -1128,8 +1128,12 @@ def secret_deny_table(mod):
                                              "Read(~/.config/gh/hosts.yml)", "Read(~/.supabase/access-token)",
                                              "Read(~/.vercel/auth.json)"]),
                         ("APPDATA_STORE_DIRS", [GH_WIN, VERCEL_WIN]), ("AGY_STORES", AGY_MCP), ("AGY_STORES_WORD", AGY_MCP)):
+        # A checkout named `forge` (CI's) makes FORGE_CONFIG_SECRETS* and STACK_CONFIG_SECRETS* the same text: one pattern
+        # covering both rules, so the rules are united, not overwritten. Red when overwritten, in a copy at .../forge:
+        # "SECRET_DENY has Read(//tmp/guard-test-home-.../forge/config/secrets*), which no guard pattern names".
         if hasattr(mod, name):
-            t[getattr(mod, name)] = rules
+            p = getattr(mod, name)
+            t[p] = list(dict.fromkeys(t[p] + rules)) if isinstance(t.get(p), list) and isinstance(rules, list) else rules
     return t
 
 

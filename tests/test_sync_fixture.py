@@ -485,12 +485,15 @@ def unlogged(sb, before, after, logged):
 
 
 def changed_by_forge(before, after):
-    """changed(), less npm's own debug logs (~/.npm/_logs, from `npm root -g`) and the state and cache
+    """changed(), less npm's own debug logs (~/.npm/_logs, from `npm root -g`) and the state and cache (with the folders above them)
     mise makes on its first run in a fresh HOME (session start's checks run `mise ls` and `mise where`): theirs, not forge's.
     Also the machine's marketplace registry and its directory: forge's `claude plugin marketplace add` (the framework step)
     makes them: `claude` writes the file and not forge's write log."""
     return [p for p in changed(before, after) if not under(p, "home/.npm") and not under(p, "home/.local/state/mise")
             and not under(p, "home/.cache/mise") and p != "home/.cache"  # the directory mise made for its cache
+            # and the two above its state: forge's own state left ~/.local/state for ~/.forge/state, so no logged path under them
+            # accounts for them any more (red: "unlogged ['home/.local', 'home/.local/state']", mise's state/mise/incomplete-installs inside)
+            and p not in ("home/.local", "home/.local/state")
             and p not in ("home/.claude/plugins", "home/.claude/plugins/known_marketplaces.json")]
 
 
