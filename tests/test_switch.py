@@ -121,7 +121,7 @@ for act in step.get("do", []):
         peer = read_peer(spec["peer"]) if spec.get("peer") else None
         sid = peer["session"] if spec.get("for") == "peer" else env["FORGE_SESSION"]
         pid = {"ppid": os.getppid(), "peer": peer and peer["ppid"]}.get(spec["pid"], spec["pid"])
-        d = os.path.join(env["HOME"], ".local", "state", "forge", "profile-switch")
+        d = os.path.join(env["HOME"], ".forge", "state", "profile-switch")
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, sid + ".json"), "w") as fh:
             json.dump({"to": spec["to"], "launcher_pid": pid, "at": time.time() - spec.get("age", 0)}, fh)
@@ -180,7 +180,7 @@ class Ctx:
     def __init__(self):
         self.w = tp.World(["multi", "none", "frozen-p", "insp"], skills=tp.SKILLS + ("toy-other",))
         w = self.w
-        tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
+        tp.write_json(os.path.join(w.stack, "config", "mcp-registry.json"),
                       {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
         tp.write_json(os.path.join(w.home, ".claude", "settings.json"),
                       {"enabledPlugins": {"p-def@m": True, "p-only-default@m": True, "toy-plugin@x": True, "p-other@m": True}})
@@ -194,7 +194,7 @@ class Ctx:
         os.symlink(sys.executable, os.path.join(self.fakebin, "python3"))
         import shutil
         os.symlink(shutil.which("git"), os.path.join(self.fakebin, "git"))
-        self.state = os.path.join(w.home, ".local", "state", "forge")
+        self.state = os.path.join(w.machine, "state")
         self.scratch = sandbox.mkdtemp("forge-switch-")  # the fakes' logs and plans stay out of the world the tests compare
         self.n = 0
 
@@ -609,9 +609,9 @@ def scenario_o(c):
     """a named launcher (`forge start NAME`) started inside a switchable session does not inherit its id and launcher pid."""
     out = []
     with restored(c, "config/forge.json"):
-        doc = tp.read_json(os.path.join(c.w.forge, "config", "forge.json"))
+        doc = tp.read_json(os.path.join(c.w.stack, "config", "forge.json"))
         doc["launchers"] = {"plain": {"env": {"PLAIN": "1"}}}
-        tp.write_json(os.path.join(c.w.forge, "config", "forge.json"), doc)
+        tp.write_json(os.path.join(c.w.stack, "config", "forge.json"), doc)
         code, so, se, log, _ = c.run([{}], args=("plain",), extra={"FORGE_SESSION": "outer-session", "FORGE_LAUNCHER_PID": "4242"})
     rs = runs(log)
     want("o: a named launcher: claude started once, with neither the session id nor the launcher pid of the outer session",

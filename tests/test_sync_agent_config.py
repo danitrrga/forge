@@ -112,11 +112,14 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
     os.makedirs(pdir)
     if registry is not False:
         seed(os.path.join(cfg, "mcp-registry.json"), '{"servers": {}}' if registry is None else registry)
-    # The store every reader opens, credentials/secrets.json beside config/ (mcp.load_inputs reads it beside sync.CFG, so
+    # The store every reader opens, credentials/secrets.json of the machine folder (lib.MACHINE is the toy HOME's, so
     # this toy world never reaches the real one); False makes none. "copy" adds the stale plain config/secrets.json of case
     # 15b, which lacks the key the store has.
+    store = os.path.join(lib.MACHINE, "credentials", "secrets.json")  # the toy HOME's ~/.forge, one for every case: the deny rules name it
+    if os.path.lexists(store):
+        os.remove(store)
     if secrets_link:
-        seed(os.path.join(base, "credentials", "secrets.json"),
+        seed(store,
              secrets_text if secrets_text is not None else
              '{"ADDED_SINCE": "fake"}' if secrets_link == "copy" else "{}" if secrets is None else json.dumps(secrets))
     if secrets_link == "copy":

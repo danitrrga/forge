@@ -40,7 +40,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 
 from forge import lib, owned, sysutil  # noqa: E402
-from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_DOC, block_span, doc_text, home_form, marker_error  # noqa: E402
+from forge.system_doc import BEGIN, CANON, END, GEN_BANNER, ROOT_DOC, STACK_DOC, block_span, doc_text, home_form, marker_error  # noqa: E402
 # main() sets these from the argv it is handed (a SessionStart run writes its own project only; a refused --apply is a dry-run):
 # read at import, a run loaded in-process would parse its caller's argv.
 CTX = lib.Ctx(False, None, True)
@@ -146,7 +146,7 @@ def pointer(proj_dir, profs):
         "**Not in `%s`, a frozen project:** forge writes nothing there, so its files are not "
         "regenerated at SessionStart and a `.claude/AGENT-SYSTEM.md` in it, if any, is a stale "
         "copy. Why, and how to lift it: `_frozen_doc` in `%s/config/projects/%s.claude.json`.\n"
-        % (home_form(os.path.normpath(profs[n]["project_path"])), ROOT_DOC, n) for n in frozen)
+        % (home_form(os.path.normpath(profs[n]["project_path"])), STACK_DOC, n) for n in frozen)
     return base[:-len(END)] + "\n" + note + END
 
 

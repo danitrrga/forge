@@ -33,8 +33,7 @@ def world(tag, real=True, mutate=()):
     """A toy world whose framework plugin, the one with a `catalogue` command, is the real plugins/fwx or (not real) a toy one without bin/fwx."""
     w = tn.World(tag, mutate=mutate)
     if real:
-        shutil.rmtree(os.path.join(w.root, "plugins", "fwx"))
-        shutil.copytree(REAL_FWX, os.path.join(w.root, "plugins", "fwx"), ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        shutil.copytree(REAL_FWX, w.path("plugins", "fwx"), ignore=shutil.ignore_patterns("__pycache__", "tests"))  # the installed plugin, in ~/.forge
         w.fw = "fwx"
     else:
         tn.write(os.path.join(w.plugin, "forge-plugin.json"), '{"harness": ["claude"], "catalogue": ["bin/fwx", "tags", "list", "--json"]}\n')
@@ -58,7 +57,7 @@ def make(w):
     project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
     code, out = w.forge("project", "add", "demo", "--template", "generic", "--team", "--plugin", w.fw, "--no-guard", "--no-guard-reason", "toy world", "--apply")
     p = w.project("demo")
-    if not os.path.isfile(os.path.join(w.root, "config", "projects", "demo.claude.json")):
+    if not os.path.isfile(w.path("config", "projects", "demo.claude.json")):
         raise AssertionError("forge project add demo --plugin %s --apply: exit %d: %s" % (w.fw, code, tn.tail(out, 5)))
     os.makedirs(os.path.join(p, ".github"), exist_ok=True)  # the project's own copy of fwx's default catalogue (nothing in forge writes it now)
     shutil.copy(os.path.join(REAL_FWX, "data", "tags.default.json"), os.path.join(p, ".github", "tags.json"))
@@ -156,18 +155,19 @@ def case_unit():
     open(os.path.join(plug, "bin", "fwx"), "w").close()
     with open(os.path.join(plug, "forge-plugin.json"), "w") as fh:
         fh.write('{"catalogue": ["bin/fwx", "tags", "list", "--json"]}')
-    plugins.lib.ROOT = root
+    saved_machine = plugins.lib.MACHINE
+    plugins.lib.MACHINE = root  # the plugins are the machine folder's
 
     def fake(argv, **kw):
         seen.update(kw)
         return subprocess.CompletedProcess(argv, 2, "", "fwx tags: no project.default_branch configured: say which ref\nusage: fwx tags list [--base REF]\n")
-    real, real_root = plugins.subprocess.run, plugins.lib.ROOT
+    real, real_root = plugins.subprocess.run, saved_machine
     plugins.subprocess.run = fake
     try:
         res = plugins._catalogue("unitfw", top)
     finally:
         plugins.subprocess.run = real
-        plugins.lib.ROOT = real_root
+        plugins.lib.MACHINE = real_root
         sys.path.remove(sandbox.FORGE)
     looked[0] += 1
     if (seen.get("env") or {}).get("NoDefaultCurrentDirectoryInExePath") != "1":

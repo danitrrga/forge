@@ -54,6 +54,11 @@ def _engine_base():
     return _ENGINE_BASE
 
 
+def stack_of(engine):
+    """The stack `~/forge` of the world whose engine is `engine` (world() puts the toy HOME beside it)."""
+    return os.path.join(os.path.dirname(engine), "home", "forge")
+
+
 def world(top, adapter_text, edit=None):
     """A toy world at `top`: this checkout's engine with `adapter_text` as forge/adapters/toy.py (none when None), the fixture
     config with toy on, the fixture projects under it, a toy HOME. `edit(engine)`, when given, changes the config before the
@@ -67,7 +72,8 @@ def world(top, adapter_text, edit=None):
         with open(os.path.join(engine, "forge", "adapters", "toy.py"), "w", encoding="utf-8") as fh:
             fh.write(adapter_text)
         listed(engine, "toy")
-    pdir = os.path.join(engine, "config", "projects")
+    stack, machine = sandbox.homes(engine, home)
+    pdir = os.path.join(stack, "config", "projects")
     paths = []
     for name in sorted(os.listdir(pdir)):
         p = os.path.join(pdir, name)
@@ -80,20 +86,20 @@ def world(top, adapter_text, edit=None):
                 paths.append(data["project_path"])
             with open(p, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, indent=2)
-    cfg = os.path.join(engine, "config", "forge.json")
+    cfg = os.path.join(stack, "config", "forge.json")
     with open(cfg, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc["integrations"]["toy"] = True
     with open(cfg, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
-    skill = os.path.join(engine, "skills", "toy-common")
+    skill = os.path.join(stack, "skills", "toy-common")
     os.makedirs(skill)
     with open(os.path.join(skill, "SKILL.md"), "w", encoding="utf-8") as fh:
         fh.write("---\nname: toy-common\ndescription: stub\n---\n")
-    os.makedirs(os.path.join(engine, "credentials"))
-    with open(os.path.join(engine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
+    os.makedirs(os.path.join(machine, "credentials"), exist_ok=True)
+    with open(os.path.join(machine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
         fh.write("{}\n")
-    os.chmod(os.path.join(engine, "credentials", "secrets.json"), 0o600)
+    os.chmod(os.path.join(machine, "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, engine)
     if edit:
         edit(engine)
@@ -202,7 +208,7 @@ def registry_cases(top, toy):
     check("a listed adapter named claude is refused cleanly, naming it", code == 1 and "'claude'" in out and "Traceback" not in out, (code, out[-800:]))
 
     def toy_off(e):
-        cfg = os.path.join(e, "config", "forge.json")
+        cfg = os.path.join(stack_of(e), "config", "forge.json")
         with open(cfg, encoding="utf-8") as fh:
             doc = json.load(fh)
         doc["integrations"]["toy"] = False

@@ -20,6 +20,7 @@ def home_form(path):
 
 
 ROOT_DOC = home_form(ROOT_FS)  # this checkout as the pointer block names it: forward slashes, `~` under HOME
+STACK_DOC = home_form(STACK_FS)  # the stack the same way: where a project's file (config/projects/) is
 
 
 def doc_text(canon):
