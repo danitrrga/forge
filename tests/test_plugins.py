@@ -381,6 +381,14 @@ check("a shared `plugins` naming a missing plugin adds nothing and installs noth
 row = plugins_row(shr={"shared": "team.json"})
 check("plugins row: FAIL for a shared plugin that is missing, naming `forge plugin add`", row.level == "FAIL" and "gone" in row.detail and "forge plugin add" in row.detail, row)
 
+# a member's own `plugins` stay when the shared file sets `plugins` too (the one field that adds up).
+# Seen failing: "FAIL a member's own plugin survives a shared file that lists plugins" (the rule of `rich` was missing: skills.layered
+# dropped the member's `plugins`; the project came out with plugins ['toy'] only).
+write(os.path.join(TOY, "proj-both", "team.json"), json.dumps({"plugins": ["toy"]}))
+out, skipped = projects_of(both={"shared": "team.json", "plugins": ["rich"]})
+check("a member's own plugin survives a shared file that lists plugins",
+      out.get("both", {}).get("plugins") == ["rich", "toy"] and "Bash(rich-tool run:*)" in out.get("both", {}).get("permissions", {}).get("allow", []), (out.get("both"), skipped))
+
 # the settings file, the permissions and the ignore block of a plugin that asks for them, through forge sync
 write(os.path.join(lib.STACK, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"rounds": 7, "models": {"planner": {"small": "opus"}}}}}))
 lib.settings.cache_clear()
