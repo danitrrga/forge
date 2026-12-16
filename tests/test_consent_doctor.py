@@ -128,8 +128,12 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
     _n[0] += 1
     top = os.path.join(TOY, "case-%d" % _n[0])
     root = os.path.join(top, "forge")
-    for sub in ("hooks", "config/projects", "scripts/consent"):
+    for sub in ("hooks", "scripts/consent"):
         os.makedirs(os.path.join(root, sub))
+    # The gateway and the projects are the stack's (~/forge of the toy HOME), one per case; the engine holds the adapter.
+    stack = os.path.join(HOME, "forge")
+    shutil.rmtree(stack, ignore_errors=True)
+    os.makedirs(os.path.join(stack, "config", "projects"))
     for name in ("guard_tool_use.py", "consent_guard.py"):  # the doctor row loads consent_guard.py for consent_config
         shutil.copy(os.path.join(REPO, "hooks", name), os.path.join(root, "hooks", name))
     if consent_guard == "missing":
@@ -141,7 +145,7 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
     doc = json.load(open(os.path.join(REPO, "examples", "gateway.json"), encoding="utf-8"))
     doc["consent"]["adapter"] = adapter
     doc["consent"]["timeout_s"] = timeout_s
-    gpath = os.path.join(root, "config", "gateway.json")
+    gpath = os.path.join(stack, "config", "gateway.json")
     if gateway == "ok":
         write(gpath, json.dumps(doc))
     elif gateway == "broken":
@@ -152,12 +156,12 @@ def world(consent=True, gateway="ok", adapter="omarchy", timeout_s=120, projects
     project = os.path.join(top, "app")
     os.makedirs(project)
     if projects == "prod":
-        write(os.path.join(root, "config", "projects", "app.claude.json"),
+        write(os.path.join(stack, "config", "projects", "app.claude.json"),
               json.dumps({"project": "app", "project_path": project, "production": prod}))
     elif projects == "none":
-        write(os.path.join(root, "config", "projects", "app.claude.json"), json.dumps({"project": "app", "project_path": project}))
+        write(os.path.join(stack, "config", "projects", "app.claude.json"), json.dumps({"project": "app", "project_path": project}))
     elif projects == "invalid":
-        write(os.path.join(root, "config", "projects", "app.claude.json"),
+        write(os.path.join(stack, "config", "projects", "app.claude.json"),
               json.dumps({"project": "app", "project_path": project, "production": {"branches": "main"}}))
     gdir = os.path.join(top, "guards")
     os.makedirs(gdir)

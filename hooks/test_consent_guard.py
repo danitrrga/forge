@@ -458,6 +458,8 @@ def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, runtime=Non
     st = os.path.join(scratch_home(guard), ".forge", "state")
     e = {"FAKE_OUT": out, "FAKE_MODE": mode, "XDG_RUNTIME_DIR": runtime or rt}
     e.update(env or {})
+    log = os.path.join(st, "consent.log")
+    before = len(open(log).read().splitlines()) if os.path.exists(log) else 0   # a toy home is shared by the calls of one forge
     start = time.monotonic()
     rc, err = run_payload(json.dumps(dict({"tool_name": tool, "tool_input": ti, "cwd": cwd}, **(payload or {}))),
                           e, guard, ["--consent"])
@@ -470,10 +472,10 @@ def consent_call(guard, tool, ti, cwd, mode, env=None, payload=None, runtime=Non
         request = json.loads(read("request.json"))
     except ValueError:
         request = {}
-    log = os.path.join(st, "consent.log")
-    lines = open(log).read().splitlines() if os.path.exists(log) else []
+    every = open(log).read().splitlines() if os.path.exists(log) else []
+    lines = every[before:]
     return types.SimpleNamespace(rc=rc, err=err, took=took, out=out, runtime=rt, state=st, read=read, request=request,
-                                 calls=len(read("calls").splitlines()), log=lines)
+                                 calls=len(read("calls").splitlines()), log=lines, log_all=every)
 
 
 def flow_forge(adapter="scripts/consent/fake", timeout_s=120, fake=True, fake_mode=0o755):
@@ -686,9 +688,9 @@ def flow_log(name):
     cmd = "gh pr merge 12\t--x\n" + "y" * 300
     r1, _ = flow_call("yes", cmd, forge=(guard, root, f))
     r2, _ = flow_call("no", "gh pr merge 13", forge=(guard, root, f))
-    if len(r2.log) != 2 or [x.split("\t")[1] for x in r2.log] != ["approved", "declined"]:
-        return "two decisions: wanted the log lines approved, declined, got %r" % r2.log
-    cols = r2.log[0].split("\t")
+    if len(r2.log_all) != 2 or [x.split("\t")[1] for x in r2.log_all] != ["approved", "declined"]:
+        return "two decisions: wanted the log lines approved, declined, got %r" % r2.log_all
+    cols = r2.log_all[0].split("\t")
     if len(cols) != 6 or cols[5] != cmd.replace("\t", " ").replace("\n", " ")[:200]:
         return "the log line is %d columns, command %r" % (len(cols), cols[-1][:60])
     want = hashlib.sha256(r1.read("request.json").encode()).hexdigest()[:12]
