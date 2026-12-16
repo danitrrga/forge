@@ -321,13 +321,13 @@ def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
     return unit, path
 
 
-def wave_fix_brief(cwd, part_dir, run, head, why, task_ids, tails=None):
+def wave_fix_brief(cwd, part_dir, run, head, why, task_ids, tails=None, beside=()):
     """(unit, path) of the brief of the fixer of a red wave CI (`project.wave_ci`, execute/run.py): scoped to the files of the tasks `task_ids` (the wave's),
-    with the log `tails` of the red jobs; its BASE is `head`, the wave's merged head. Raises WaveError when the plan or a context file is missing."""
+    with the log `tails` of the red jobs and the `beside` files of the next wave's executors, which run while the fixer does; its BASE is `head`, the wave's merged head. Raises WaveError when the plan or a context file is missing."""
     top = _top(cwd)
     tasks, ctx = _brief_context(top, part_dir, run, config.load(top), head)
     unit, path = brief.next_unit(ctx["folder"], "fix")
-    facts = brief.fixer_facts(why, head, [t for t in tasks if t["id"] in task_ids], unit, ctx, tails=tails)
+    facts = brief.fixer_facts(why, head, [t for t in tasks if t["id"] in task_ids], unit, ctx, tails=tails, beside=list(beside))
     missing = brief.agent_missing(facts)
     if missing:
         raise WaveError("; ".join(missing))

@@ -946,6 +946,12 @@ class Run:
         before = [r for r in (self.st.get("wave_ci") or {}).values() if r["wave"] < self.wave_now]
         return max(before, key=lambda r: r["wave"]) if before else None
 
+    def next_files(self):
+        """The files of the tasks of the wave being run: its executors run beside the fixer of the wave before."""
+        wave = next((w for w in self.args["waves"] if w["n"] == self.wave_now), None)
+        done = set(self.args["done"])
+        return sorted({f for t in (wave or {"tasks": []})["tasks"] if t["id"] not in done for f in t["files"]})
+
     def wave_ci_judge(self, cur):
         """One look at the pending verdict; when it is in, record it: green, lost (the final gate decides), carried (every red job already had a wave fixer: the final
         gate decides) or red with the brief of its fixer."""
@@ -969,7 +975,7 @@ class Run:
             else:
                 why = "wave %s's CI is red at %s on %s (%s)" % (n, cur["sha"][:8], ", ".join(new), ", ".join(ev.get("urls") or ["no URL"]))
                 try:
-                    unit, path = integrate.wave_fix_brief(self.top, self.part, self.run, cur["sha"], why, cur["tasks"], {j: t for j, t in (ev.get("tails") or {}).items() if j in new})
+                    unit, path = integrate.wave_fix_brief(self.top, self.part, self.run, cur["sha"], why, cur["tasks"], {j: t for j, t in (ev.get("tails") or {}).items() if j in new}, self.next_files())
                 except (WaveError, config.ConfigError, audit.StateError, OSError) as e:
                     cur["verdict"] = "carried"
                     self.note("wave %s CI is red on %s and no fixer brief could be written (%s): the final gate decides" % (n, ", ".join(new), e))
@@ -999,6 +1005,8 @@ class Run:
         if cur["verdict"] != "red" or self.ci_job is not None:
             return []
         for _job, rec in active:
+            if rec.get("asking") or rec.get("state") in orca.SETTLED:  # a note to a settled worker reopens it untracked, one to a worker with an open question reads as its answer
+                continue
             if rec.get("dispatch") and rec["dispatch"] not in cur["noted"]:
                 body = "Wave %s's CI is red on %s; a fixer owns them: do not fix them." % (cur["wave"], ", ".join(cur["jobs"]))
                 try:
