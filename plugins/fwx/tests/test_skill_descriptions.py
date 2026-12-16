@@ -169,16 +169,34 @@ s.ok("wayfinder: does not size the phase the session is bound to", not reads_bin
 s.ok("wayfinder: handles a call with no phase (from a heal)", has_no_phase_rule(skill("wayfinder")),
      "no 'no phase named' rule in skills/wayfinder/SKILL.md")
 # o3-1: a heal never adds a feature, so called from a heal (no phase named) Wayfinder offers only the outcomes that take the
-# growth out of the heal: options 3 to 5, never Plain Claude (1) or a heal (2).
+# growth out of the heal: options 3 to 6, never Plain Claude (1) or a heal (2).
 # Seen red before the fix:
 #   FAIL: wayfinder: from a heal offers only the options that leave the heal: no 'from a heal ... options 3 to 5' rule in skills/wayfinder/SKILL.md
 def heal_offers_growth_only(text):
-    return re.search(r"from a heal[^\n]*options 3 to 5", text, re.I) is not None
+    return re.search(r"from a heal[^\n]*options 3 to 6", text, re.I) is not None
 
 
 s.ok("negative control: a Size with all five options for a heal is caught", not heal_offers_growth_only("Offer these five options."))
 s.ok("wayfinder: from a heal offers only the options that leave the heal", heal_offers_growth_only(skill("wayfinder")),
-     "no 'from a heal ... options 3 to 5' rule in skills/wayfinder/SKILL.md")
+     "no 'from a heal ... options 3 to 6' rule in skills/wayfinder/SKILL.md")
+# Wayfinder offers one phase cut into parts, naming the real command (the planner's `fwx subphase new`), and recommends
+# (the owner decides). Seen red against the text before the change (git show HEAD~:skills/wayfinder/SKILL.md):
+#   FAIL: wayfinder: offers a phase with parts: no 'with parts' option naming `fwx subphase new` in skills/wayfinder/SKILL.md
+#   FAIL: wayfinder: recommends one option with its reason: still 'State no pick line' in skills/wayfinder/SKILL.md
+def offers_parts(text):
+    return re.search(r"with parts[^\n]*`fwx subphase new", text) is not None
+
+
+def recommends(text):
+    return "recommendation with its reason" in text and "no pick line" not in text
+
+
+s.ok("negative control: a Size without the parts option is caught", not offers_parts("3. **This phase.** One phase holds it."))
+s.ok("negative control: a Size that forbids a pick line is caught", not recommends("State no pick line and no ranking; the owner decides:"))
+s.ok("wayfinder: offers a phase with parts", offers_parts(skill("wayfinder")),
+     "no 'with parts' option naming `fwx subphase new` in skills/wayfinder/SKILL.md")
+s.ok("wayfinder: recommends one option with its reason", recommends(skill("wayfinder")),
+     "still 'State no pick line' in skills/wayfinder/SKILL.md")
 s.ok("negative control: a cancel by phase remove alone is caught", not cancels_by_stage("then `fwx phase remove <phase>`"))
 s.ok("discuss: cancel of a phase holding premortem.md or plan.md goes by stage cancelled", cancels_by_stage(skill("discuss")),
      "no `fwx stage <phase> cancelled` in skills/discuss/SKILL.md")
