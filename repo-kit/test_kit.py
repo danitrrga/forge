@@ -443,7 +443,10 @@ def run_step(step, d, base, head, bin_dir):
 def test_ci_gitleaks():
     """A PR must not decide the rules its own commits are scanned by. Each world is a toy repo on
     `main` (the base) and a branch `pr`; the steps run with BASE and HEAD as the PR event gives
-    them, docker stood in for by DOCKER_STUB."""
+    them, docker stood in for by DOCKER_STUB (which runs the real gitleaks through mise)."""
+    if not shutil.which("mise"):
+        not_run.append("NOT RUN, NOT ARMED: mise is not on PATH, so the gitleaks steps of the rendered ci.yml were not run")
+        return
     ci = kit.render(kit.FILES, kit.variant("node"), "main")[".github/workflows/ci.yml"]
     new_commits, history = gitleaks_steps(ci)
     bin_dir = sandbox.mkdtemp("kit-docker-")
@@ -1487,12 +1490,15 @@ def main():
     test_scaffold_only()
     test_gitignore()
     test_skill()
-    test_addons()
+    if os.path.isdir(kit.ADDONS_DIR):
+        test_addons()
+        test_addon_runtime()
+        test_design_lint_job()
+        test_repeated_addon()
+    else:  # the add-ons are the design plugin's (plugins/design, the user's own folder): not in every checkout
+        not_run.append("NOT RUN, NOT ARMED: %s is not in this checkout, so the add-on cases (addons, runtime, design lint job, repeated add-on) did not run" % kit.ADDONS_DIR)
     test_backlog_gone()
     test_addon_subcommand_gone()
-    test_addon_runtime()
-    test_design_lint_job()
-    test_repeated_addon()
     test_ancestor_refusal()
     test_gitignore_not_a_file()
     test_init_identity()
