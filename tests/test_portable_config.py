@@ -604,6 +604,70 @@ ABSENT_ROWS = ("skill names", "project roots", "instruction files", "agents md",
                "framework ignore", "memory")
 
 
+STACK_PROBE = r"""
+import json, os
+from forge import lib, cli, sysutil
+out = {"stack": lib.STACK, "root": lib.ROOT}
+out["expand"] = [lib.expand("<STACK>/config/hooks/x.py"), lib.expand("<STACK>"), lib.expand("Bash(python3 <STACK>/x.py:*)"),
+                 lib.expand("<STACK>-evil/x"), lib.expand("<STACK>x"), lib.expand("<STACK>;x")]
+out["command"] = ["x" if sysutil.WINDOWS else lib.expand_command("python3 <STACK>/config/hooks/x.py <ROOT>/y"),
+                  lib.expand_command("python3 <STACK>-evil/x.py")]
+prof = {"permissions": {"allow": ["Bash(python3 <STACK>/x.py:*)", "Read(<STACK>/skills/**)"], "deny": ["Read(<STACK>/y)"]},
+        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 <STACK>/config/hooks/x.py", "timeout": 5}]}]}}
+r = lib.resolved(prof)
+out["resolved_allow"] = r["permissions"]["allow"]
+out["resolved_hook"] = json.dumps(r["hooks"])
+out["deny_error"] = lib.project_error(dict(prof, project="s"))
+# the stale-reference row: <ROOT>/config/ and <ROOT>/skills/ moved to <STACK>
+lib.settings = lambda: {"user_hooks": [{"event": "Stop", "command": "python3 <ROOT>/config/hooks/x.py", "timeout": 5, "marker": "x",
+                                        "matcher": None, "agents": ["claude"]}], "doctor_extra": []}
+lib.projects = lambda skipped=None, raw=False: {"p": {"permissions": {"allow": ["Bash(python3 <ROOT>/skills/a/run.py:*)"]}}}
+row = cli.stale_root_row()
+out["stale"] = [row.level, row.detail]
+lib.settings = lambda: {"user_hooks": [{"command": "python3 <ROOT>/hooks/x.py <STACK>/config/y.py"}]}
+lib.projects = lambda skipped=None, raw=False: {"p": {}}
+row = cli.stale_root_row()
+out["stale_ok"] = [row.level, row.detail]
+print(json.dumps(out))
+"""
+
+
+def stack_cases(engine, env):
+    """`<STACK>` (the person's ~/forge) beside `<ROOT>` (the checkout): expanded wherever `<ROOT>` is, with its sibling-word guard,
+    and a doctor row that names a `<ROOT>/config/` or `<ROOT>/skills/` reference as stale. Red before: "stack: ran -- AttributeError:
+    module 'forge.cli' has no attribute 'stale_root_row'" and, with the row stubbed, "stack: <STACK> expands to the stack in a value
+    -- ['<STACK>/config/hooks/x.py', '<STACK>', 'Bash(python3 <STACK>/x.py:*)', ...]"."""
+    code, out = py(engine, env, STACK_PROBE)
+    try:
+        got = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        check("stack: ran", False, out[-800:])
+        return
+    stack, root = got["stack"], got["root"]
+    fs = stack.replace("\\", "/")
+    e = got["expand"]
+    check("stack: <STACK> expands to the stack in a value, bare, mid-string",
+          e[:3] == [os.path.normpath(stack + "/config/hooks/x.py"), os.path.normpath(stack), "Bash(python3 %s/x.py:*)" % fs], e)
+    check("stack: <STACK>-evil, <STACK>x and <STACK>;x are left as written", e[3:] == ["<STACK>-evil/x", "<STACK>x", "<STACK>;x"], e)
+    c = got["command"]
+    check("stack: a hook command expands both tokens", "<STACK>" not in c[0] and "<ROOT>" not in c[0] and
+          fs in c[0].replace("\\", "/") and root.replace("\\", "/") + "/y" in c[0].replace("\\", "/") or sysutil_windows(c[0]), c)
+    check("stack: <STACK>-evil is left as written in a hook command", c[1] == "python3 <STACK>-evil/x.py", c)
+    check("stack: a Bash allow rule and a project hook expand <STACK>, a path rule is left for the refusal",
+          got["resolved_allow"] == ["Bash(python3 %s/x.py:*)" % fs, "Read(<STACK>/skills/**)"] and "<STACK>" not in got["resolved_hook"],
+          (got["resolved_allow"], got["resolved_hook"]))
+    check("stack: <STACK> in a deny rule is refused, naming the absolute form",
+          isinstance(got["deny_error"], str) and "<STACK>" in got["deny_error"], got["deny_error"])
+    lvl, detail = got["stale"]
+    check("stale: a <ROOT>/config/ or <ROOT>/skills/ reference is a FAIL naming <STACK>",
+          lvl == "FAIL" and "<ROOT>/config/hooks/x.py" in detail and "<ROOT>/skills/a/run.py" in detail and "<STACK>" in detail, got["stale"])
+    check("stale: <ROOT>/hooks and <STACK> are no stale reference (control)", got["stale_ok"][0] == "PASS", got["stale_ok"])
+
+
+def sysutil_windows(command):
+    return os.name == "nt" and "<STACK>" not in command and "<ROOT>" not in command
+
+
 def doctor_lines(out):
     """{row name: [(level, detail)]} of a `forge doctor` output (lib.report's `LEVEL  name  detail` lines)."""
     rows = {}
@@ -681,6 +745,7 @@ def main():
         engine, home, env = same_output(os.path.join(top, "w"))
         unit_cases(engine, env)
         fix_cases(engine, env)
+        stack_cases(engine, env)
         final_cases(engine, env, home)
         absent_cases(engine, home, env)
         doc_cases(engine, home, env)
