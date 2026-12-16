@@ -30,7 +30,7 @@ Invariants (from a split-brain bug):
   * Claude project key is ALWAYS the forward-slash path; never create a backslash dup.
   * Never emit a server whose secret resolves empty -> abort that server, warn loudly.
   * The agents of a project never write in forge: every project but forge's own gets `permissions.deny` rules
-    (Edit and Write) on the top-level entries git tracks in this checkout, `plugins/` left out (forge_deny).
+    (Edit) on the stack, the machine folder and the engine checkout (forge_deny).
   * claude-mem-lite's store dir is DERIVED from the project name -- see forge/memory.py.
     claude-mem itself (thedotmack) was retired; RETIRED_MEMORY refuses a project
     that still grants it.
@@ -38,86 +38,56 @@ Invariants (from a split-brain bug):
 import collections
 import contextlib
 import os
-import subprocess
 import sys
 
 from forge import adapters, lib, mcp, memory, plugins, skills, sysutil, world as worlds
 
 CFG = os.path.join(lib.ROOT, "config")
 
-# The agents of a project do not write in forge (3.6 U2c): a problem with forge is fixed through the `forge` CLI or filed
-# as an issue, never by a session of a project, which lacks forge's context and tools. A `deny` beats every `allow`, and a
-# permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so the exceptions are
-# one pair of rules per top-level entry of the checkout that git tracks, the exempt one left out: `plugins/` (the plugin
-# repos live there and their sessions write in their own folder). Tracked, not on disk: `logs/` and the like
-# come and go and would rewrite every project's file on each sync; the few untracked ones that always matter are named in
-# FORGE_DENY_ALWAYS. A new tracked entry is covered at the next sync, which
-# runs at the start of each project's session.
+# The agents of a project do not write in forge's homes: the stack `~/forge` (lib.STACK), the machine folder `~/.forge` (lib.MACHINE) and
+# the engine checkout, three fixed `Edit` rules per project, never read from git (a new folder is covered at once). A deny beats any allow
+# and the permission pattern cannot leave a folder out of itself (measured, tests/test_forge_write_deny.py), so an exception is a project
+# that does not get the rule: forge's own project gets none; a project that is the stack (d-stack registered as a project) none for the
+# stack; one inside the machine folder or the engine (a plugin's own clone) none for that folder, so its own folder stays writable.
 FORGE_PROJECT = "forge"
-FORGE_DENY_KEEP = ("plugins",)
 # `Edit` alone: an Edit rule covers every built-in file-writing tool, and Claude Code 2.1.308 prints a warning at each session start for a
 # `Write` rule ("never matches, use Edit"); with the Edit rules alone Write was denied too (tests/test_forge_write_deny.py).
 FORGE_DENY_TOOLS = ("Edit",)
 FORGE_DENY_WHY = "agents of a project do not write in forge"
-DATA_GIT = ".forge-data.git"  # the private data history over the same work tree (forge/publish.py)
-# Untracked, so git does not list them, yet always denied when the checkout has them: both histories, the secrets, the memory stores.
-FORGE_DENY_ALWAYS = (".git", DATA_GIT, "credentials", "data")
-# `data/` is made by the generator itself (memory.derive_lite_env, the first project that uses claude-mem-lite), in the middle of a
-# run: a checkout without it would give the projects read before that no rule for it and the next run one more, a rewrite of every
-# settings.local.json. So it is denied whether or not it is there yet, as a directory.
-FORGE_DENY_MADE = ("data",)
 
 
-def _tracked_entries(root):
-    """({top-level entry: whether it is a directory}, error) of what git tracks in `root`: the engine's history and, when it has
-    one, the data history. An entry is a directory when some tracked path is below it."""
-    heads = [["git", "-C", root]]
-    if os.path.isdir(os.path.join(root, DATA_GIT)):
-        heads.append(["git", "--git-dir", os.path.join(root, DATA_GIT), "--work-tree", root])
-    out = {}
-    for head in heads:
-        try:
-            # cwd=root: `ls-files` lists what is under the current directory, and the data history names no folder of its own
-            r = subprocess.run(head + ["ls-files", "-z"], cwd=root, capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError) as e:
-            return {}, "git ls-files failed (%s)" % e
-        if r.returncode:
-            return {}, "git ls-files exited %d (%s)" % (r.returncode, r.stderr.strip()[:120])
-        for path in filter(None, r.stdout.split("\0")):
-            top, _, rest = path.partition("/")
-            out[top] = out.get(top, False) or bool(rest)
-    return out, None
+def _within(path, folder):
+    """Whether `path` is `folder` or below it, both resolved and compared as sysutil.canonical spells them."""
+    p, f = sysutil.canonical(os.path.realpath(path)), sysutil.canonical(os.path.realpath(folder))
+    return p == f or p.startswith(f.rstrip("\\/") + os.sep)
 
 
 def forge_deny(name, prof):
-    """(rules, error) for the project `name`: `Edit` `deny` rules on each top-level entry the checkout (`lib.ROOT`,
-    read at call time, never written in the engine) tracks in git, plus those of FORGE_DENY_ALWAYS it has (FORGE_DENY_MADE ones even before they exist), but FORGE_DENY_KEEP, `<Tool>(//<root>/<dir>/**)` for a
-    directory and `<Tool>(//<root>/<file>)` for a file, sorted by entry. Forge's own project (by name, or whose project is
-    the checkout) gets none, and so does a project whose folder does not exist. `error` is the `!` line of a checkout whose
-    history cannot be read or has nothing to deny."""
-    root = os.path.realpath(lib.ROOT)
+    """(rules, error) for the project `name`: `<Tool>(//<home>/**)` for the stack, the machine folder and the engine checkout (`lib.STACK`,
+    `lib.MACHINE`, `lib.ROOT`, read at call time; a home reached through a link gets a rule for each of its two paths; the engine
+    only when it is not inside the machine folder), minus the exempt ones of the comment above. Forge's own project (by name, or
+    whose project is the engine) gets none, and so does a project whose folder does not exist. `error` is the `!` line of a path
+    no rule can name."""
+    engine = os.path.realpath(lib.ROOT)
     ppath = prof.get("project_path") or ""
-    if name == FORGE_PROJECT or sysutil.same(ppath or os.curdir, root) or not os.path.isdir(ppath):
+    if name == FORGE_PROJECT or sysutil.same(ppath or os.curdir, engine) or not os.path.isdir(ppath):
         # a project folder that is not there gets nothing: writing the file would make the folder and hide the `!` line
         # the codex step prints for it
         return [], None
-    tracked, why = _tracked_entries(root)
-    for e in FORGE_DENY_ALWAYS:
-        if e in FORGE_DENY_MADE or os.path.lexists(os.path.join(root, e)):
-            tracked.setdefault(e, e in FORGE_DENY_MADE or os.path.isdir(os.path.join(root, e)))
-    entries = sorted(e for e in tracked if e not in FORGE_DENY_KEEP)
-    if why or not entries:
-        return [], "   ! forge write deny -> the checkout %s %s -- nothing written for this project" % (
-            root, why or "tracks no entry to protect")
+    folders = []
+    if not sysutil.same(ppath, lib.STACK):
+        folders += lib.home_paths(lib.STACK)
+    if not _within(ppath, lib.MACHINE):
+        folders += lib.home_paths(lib.MACHINE)
+    if not _within(ppath, engine) and not _within(engine, lib.MACHINE):
+        folders.append(engine)
     rules = []
-    for e in entries:
-        tail = "/**" if tracked[e] else ""
+    for folder in dict.fromkeys(folders):
         try:
-            paths = sysutil.rule_path(os.path.join(root, e))
-        except ValueError as err:  # a ')' in the checkout's path or in a tracked name ends a rule early: no rule form, say so
-            return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move the checkout" % (
-                os.path.join(root, e), err)
-        rules += ["%s(%s%s)" % (t, paths, tail) for t in FORGE_DENY_TOOLS]
+            paths = sysutil.rule_path(folder)
+        except ValueError as err:  # a ')' in a path ends a rule early: no rule form, say so
+            return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move it" % (folder, err)
+        rules += ["%s(%s/**)" % (t, paths) for t in FORGE_DENY_TOOLS]
     return rules, None
 
 

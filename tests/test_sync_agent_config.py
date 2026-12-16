@@ -1201,7 +1201,10 @@ DENY = ["Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R, "Read(~
 if WINDOWS:  # the checkout in a rule's //c/... form, and the two stores Windows keeps under %APPDATA% (forge/hooks.py)
     DENY[:2] = ["Read(%s/credentials/**)" % sysutil.rule_path(R), "Read(%s/config/secrets*)" % sysutil.rule_path(R)]
     DENY += ["Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"]
-N = len(DENY)  # 20 on Linux and macOS, 22 on Windows
+# the two homes' secrets follow the checkout's two (the stack's config/secrets*, the machine folder's credentials/**)
+DENY[2:2] = ["Read(%s/credentials/**)" % ("/" + lib.MACHINE if not WINDOWS else sysutil.rule_path(lib.MACHINE)),
+             "Read(%s/config/secrets*)" % ("/" + lib.STACK if not WINDOWS else sysutil.rule_path(lib.STACK))]
+N = len(DENY)  # 22 on Linux and macOS, 24 on Windows
 reset_home()
 seed(hooks.USER_SETTINGS, json.dumps({"theme": "dark"}))
 for run in ("first", "again"):
@@ -1210,7 +1213,7 @@ for run in ("first", "again"):
     line = [l for l in out.splitlines() if "settings.json" in l]
     perms = doc.get("permissions")
     check(code == 0 and isinstance(perms, dict) and perms.get("deny") == DENY and doc.get("theme") == "dark"
-          and N == (22 if WINDOWS else 20) and len(set(DENY)) == N and len(line) == 1
+          and N == (24 if WINDOWS else 22) and len(set(DENY)) == N and len(line) == 1
           and (("permissions.deny +%d (secret files)" % N in line[0]) if run == "first"
                else ("(already current)" in line[0] and "%d secret-read deny rules" % N in line[0])),
           "no permissions, %s run: exit %r, permissions %r, line %r" % (run, code, perms, line))

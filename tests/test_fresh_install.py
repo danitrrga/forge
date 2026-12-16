@@ -510,9 +510,9 @@ def main_world():
     deny = (sl.get("permissions") or {}).get("deny") or []
     tool_deny = ["PowerShell"] if sysutil.WINDOWS else []
     edit_rules = [r for r in deny if r not in tool_deny]
-    want("the demo's settings.local.json holds only permissions.deny, of Edit rules under the toy forge",
+    want("the demo's settings.local.json holds only permissions.deny, of Edit rules on the toy engine, stack and machine folder",
          (sorted(sl), sorted(sl.get("permissions") or {}),
-          set(tool_deny) <= set(deny) and bool(edit_rules) and all(r.startswith("Edit(//") and sysutil.rule_path(w.root) in r for r in edit_rules)),
+          set(tool_deny) <= set(deny) and bool(edit_rules) and all(r.startswith("Edit(//") and any(sysutil.rule_path(d) + "/**)" in r for d in (w.root, os.path.join(w.home, "forge"), os.path.join(w.home, ".forge"))) for r in edit_rules)),
          (["permissions"], ["deny"], True))
     keys = (read_json(os.path.join(w.home, ".claude.json")) or {}).get("projects", {})
     check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))

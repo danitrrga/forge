@@ -34,14 +34,18 @@ def skill_dir():
     return os.path.join(lib.CODEX_HOME, "skills")
 
 
-def _secret_rule_paths(root=None, windows=None):
+def _secret_rule_paths(root=None, windows=None, stack=None, machine=None):
     """Secret-store paths derived from hooks.secret_deny, normalised for Codex Starlark prefix_rule patterns
     (forward-slash, relative credential paths, and Windows backslash variants when `windows` is true)."""
     from forge import hooks, lib, sysutil
     win = sysutil.WINDOWS if windows is None else windows
     checkout = os.path.realpath(lib.ROOT) if root is None else root
+    if root is None:  # this machine: the two homes too (a call with a root is a pure one and names only what it is given)
+        stack = lib.home_paths(lib.STACK) if stack is None else stack
+        machine = lib.home_paths(lib.MACHINE) if machine is None else machine
+    stack, machine = stack or [], machine or []
     out = []
-    for rule in hooks.secret_deny(checkout, windows=win):
+    for rule in hooks.secret_deny(checkout, windows=win, stack=stack, machine=machine):
         if not (rule.startswith("Read(") and rule.endswith(")")):
             continue
         body = rule[5:-1]
@@ -68,6 +72,10 @@ def _secret_rule_paths(root=None, windows=None):
     base = checkout.replace("\\", "/").rstrip("/")
     out[1:1] = [base + "/credentials/secrets.json", base + "/config/secrets.json",
                 "credentials", "credentials/secrets.json", "config/secrets.json"]
+    for m in machine:
+        out.append(m.replace("\\", "/").rstrip("/") + "/credentials/secrets.json")
+    for st in stack:
+        out.append(st.replace("\\", "/").rstrip("/") + "/config/secrets.json")
     deduped = list(dict.fromkeys(out))
     if win:
         expanded = []

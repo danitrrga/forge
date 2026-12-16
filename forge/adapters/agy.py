@@ -300,15 +300,23 @@ def _native_path(path, home_str, windows):
     return p.rstrip("/")
 
 
-def secret_deny_rules(root=None, home=None, windows=None):
+def _drive_upper(path, windows):
+    """`path` (forward slashes) with its Windows drive letter upper-case, the form agy's `read_file(C:/...)` rules use."""
+    return path[0].upper() + path[1:] if windows and len(path) >= 2 and path[1] == ":" else path
+
+
+def secret_deny_rules(root=None, home=None, windows=None, stack=None, machine=None):
     """Native `read_file(<path>)` deny rules for `~/.gemini/antigravity-cli/settings.json`.
     Pure when `root`, `home`, `windows` are supplied. NEVER emits trailing `/**` or `*` globs, and ALWAYS
     keeps the native drive letter on Windows (`read_file(C:/...)`, never `/Users/...` or `//c/...`)."""
     from forge import hooks, lib, sysutil
     win = sysutil.WINDOWS if windows is None else windows
     checkout = lib.ROOT if root is None else root
-    if root is None:
+    if root is None:  # this machine: the two homes too (a call with a root is a pure one and names only what it is given)
         checkout = os.path.realpath(checkout)
+        stack = lib.home_paths(lib.STACK) if stack is None else stack
+        machine = lib.home_paths(lib.MACHINE) if machine is None else machine
+    stack, machine = stack or [], machine or []
     home_str = lib.HOME if home is None else home
     home_norm = home_str.replace("\\", "/").rstrip("/")
     checkout_norm = checkout.replace("\\", "/").rstrip("/")
@@ -328,7 +336,11 @@ def secret_deny_rules(root=None, home=None, windows=None):
         ".codex/config.toml",
         ".agents/mcp_config.json",
     ]
-    for rule in hooks.secret_deny(checkout, windows=win):
+    for m in machine:
+        paths.append(_drive_upper(m.replace("\\", "/").rstrip("/"), win) + "/credentials")
+    for st in stack:
+        paths.append(_drive_upper(st.replace("\\", "/").rstrip("/"), win) + "/config/secrets.json")
+    for rule in hooks.secret_deny(checkout, windows=win, stack=stack, machine=machine):
         if not (rule.startswith("Read(") and rule.endswith(")")):
             continue
         body = rule[5:-1]
