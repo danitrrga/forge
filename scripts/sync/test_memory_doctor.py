@@ -47,13 +47,23 @@ import sandbox  # noqa: E402
 # memory_doctor.py is loaded from a throwaway copy of the engine seeded with the fixtures' forge.json (codex on,
 # as the cases need), not from this checkout: the module reads config/forge.json at import, and
 # nothing here asserts anything about this machine's file. Red before, on a copy_engine copy in a toy HOME (M1):
-# "! config/forge.json missing -- run bin/forge init" at this load.
+# "! config/forge.json missing -- run bin/forge init" at this load (the file is the stack's, ~/forge/config, of a toy HOME).
 WORLD = sandbox.mkdtemp("memdoctor-world-")
 sandbox.copy_engine(WORLD)
-sandbox.seed(WORLD)
+STACK = os.path.join(WORLD, "home", "forge")  # lib.STACK of the toy HOME the module is loaded under: forge.json is read there
+sandbox.seed(WORLD, stack=STACK)
+_saved_env = {v: os.environ.get(v) for v in sandbox.PROFILE_VARS}
+sandbox.set_home(os.path.join(WORLD, "home"))  # before the load: lib.HOME, lib.STACK and the rest are computed there
 spec = importlib.util.spec_from_file_location("memory_doctor", os.path.join(WORLD, "scripts", "sync", "memory_doctor.py"))
 md = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(md)
+try:
+    spec.loader.exec_module(md)
+finally:
+    for _v, _val in _saved_env.items():
+        if _val is None:
+            os.environ.pop(_v, None)
+        else:
+            os.environ[_v] = _val
 
 GOOD_HOOK = {"type": "command", "command": "echo toy"}
 HOOK = {"hooks": {"SessionStart": [{"hooks": [GOOD_HOOK]}]}}
@@ -110,7 +120,7 @@ def run_full(manifest, trusted=False, known=None, hook=False, settings=None):
 
 def harness(value):
     """The toy world's config/forge.json with codex_harness set to `value` (a missing key when None)."""
-    path = os.path.join(WORLD, "config", "forge.json")
+    path = os.path.join(STACK, "config", "forge.json")
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     if value is None:
@@ -130,7 +140,7 @@ def run(manifest, trusted=False):
 
 def integration(name, value):
     """The toy world's config/forge.json with integrations.<name> set."""
-    path = os.path.join(WORLD, "config", "forge.json")
+    path = os.path.join(STACK, "config", "forge.json")
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc.setdefault("integrations", {})[name] = value
