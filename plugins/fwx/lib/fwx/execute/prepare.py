@@ -4,6 +4,7 @@
 the args dict; it raises WaveError (exit 2) for anything that must stop the run before it starts, RedBase (exit 1) when
 the base fails its own checks, and NotRun (exit 77) when a base check ran out of time. The only files are the briefs (below),
 written last, and the evidence row of a base that ran green (below).
+A red base that this part itself made is the exception to RedBase (below, `base_fix`).
 
 The part is `part_dir`: a phase folder, a subphase folder (it uses the `context.md` of the phase that
 holds it) or a job folder. Its `plan.md` and `postmortem.md` must load (`plan.load_plan`, `plan.load_postmortem`); a missing
@@ -34,6 +35,11 @@ run (its URL and failed jobs named), no run, no `default_branch`, no gh or no lo
 starts where the last stopped) runs nothing: the checks of a large project take longer than the rest of the command together. A red
 check is RedBase: needs-owner, no round spent, no row. A check killed by its time limit (`project.check_timeout_s`, default `verify.CHECK_TIMEOUT_S`) proved nothing, red
 or green: it is NotRun, a machine condition with its own exit and no row, unless another check of the recipe is red, which is RedBase.
+
+A red base is RedBase unless the part made it: red here (a check) or in CI (a run that completed red; `ci_gate.CiStop.red`, never a missing, unanswered or running one) and a commit of the
+phase branch that is not on the default branch carries this part's `Fwx-Task: <part>/` trailer. Then nothing stops: the args hold `base_fix` ({unit, brief, why, head}), the brief of a fixer for the red
+checks or CI jobs (`brief.fixer_facts`, as for a red gate, in the run's `briefs/_fix-<n>.md`), and `wave run` makes that fixer its first step, as a mechanical round, before the first wave. A run that launches
+no executor (`--fix`, `--revert`, `--from gate`) never gets `base_fix`: its red base stops as before.
 
 What else it works out: the run id `<part>-<sha7>-<n>` (n is the first number of that base whose folder is free in the git common
 dir: the folder is made at once, so two runs never share one, and a refused run removes it); the tasks already done (a commit reachable from the phase branch whose trailer says `Fwx-Task: <part>/<task>`); each
@@ -200,6 +206,16 @@ def _base_ref(top, main, environ):
         if isinstance(tree, dict) and "baseRef" in tree:
             value = tree["baseRef"]
     return value
+
+
+def _made_by_part(top, branch, part_name, cfg):
+    """Whether a commit of `branch` that no default branch holds carries this part's `Fwx-Task: <part>/<task>` trailer: the red base is then the part's own."""
+    refs = [ref for n in sorted(_defaults(top, cfg)) for ref in ("refs/remotes/origin/" + n, "refs/heads/" + n)
+            if git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}").returncode == 0]
+    if not refs:
+        return False
+    r = git(top, "log", "refs/heads/" + branch, "--not", *refs, "--no-merges", "--format=%(trailers:key=Fwx-Task,valueonly,unfold)")
+    return r.returncode == 0 and any(x.strip().startswith(part_name + "/") for x in r.stdout.splitlines())
 
 
 def _done(top, branch, part_name, tasks):
@@ -486,21 +502,38 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
     quick = evidence.project_commands(cfg["project"]["checks_quick"])
     made = _briefs(data, ctx, fixing, size, quick, revert is None and not gating)
     _setup(top, cfg, say)
+    stopped = None  # (reason, shown) of a red base: the part's own goes to a fixer (`base_fix`), any other is RedBase
     try:
         red = None if gating else _base_is_green(top, base, recipe, {part, phase}, say, cfg["project"]["check_timeout_s"], part, cfg)
     except ci_gate.CiStop as e:  # the project has CI and it does not show the base green: needs-owner, never the recipe here in its place
-        spent, limit = rounds.count(state.read_rows(paths["audit"])), rounds.cap(top)
-        raise RedBase({"status": "needs-owner", "reason": str(e), "phase_dir": phase, "rounds": "%d/%d" % (spent, limit)}, e.detail)
+        red, stopped = None, (str(e), e.detail, e.red)
     if red:
-        used, cap = rounds.count(state.read_rows(paths["audit"])), rounds.cap(top)
         reason = "base %s is red: %s" % (base[:8], ", ".join("%s=%s" % (r["cmd"], "none" if r["rc"] is None else r["rc"]) for r in red))
-        raise RedBase({"status": "needs-owner", "reason": reason, "phase_dir": phase, "rounds": "%d/%d" % (used, cap)},
-                      "\n".join("--- %s\n%s" % (r["cmd"], verify.tail(r["output"])) for r in red))
+        stopped = (reason, "\n".join("--- %s\n%s" % (r["cmd"], verify.tail(r["output"])) for r in red), True)
+    base_fix = None
+    if stopped:
+        reason, shown, is_red = stopped
+        if is_red and not gating and not revert and not fixing and _made_by_part(top, branch, name, cfg):
+            unit, path = brief.next_unit(folder, "fix")
+            facts = brief.fixer_facts("%s\n%s" % (reason, shown), base, tasks, unit, dict(ctx, quick=quick, paths=dict(ctx["paths"], config=os.path.join(main, config.FILE))))
+            problems = brief.agent_missing(facts)
+            if problems:
+                raise WaveError("; ".join(problems))
+            base_fix = {"unit": unit, "brief": path, "why": reason, "head": base, "text": brief.render_agent(facts)}
+            say("base checks: the base is red and this part made it: a fixer runs before the first wave (%s)" % reason[:200])
+        else:
+            used, cap = rounds.count(state.read_rows(paths["audit"])), rounds.cap(top)
+            raise RedBase({"status": "needs-owner", "reason": reason, "phase_dir": phase, "rounds": "%d/%d" % (used, cap)}, shown)
     if not gating:
         _unmoved(top, base)  # also after a CI answer: the wait for a run can be long
-    if not gating and red is None:
+    if not gating and red is None and not stopped:
         _remember(part, base, recipe, {part, phase}, cfg)
     _write(made, folder)
+    if base_fix:
+        try:
+            brief.put(base_fix["brief"], base_fix.pop("text"))
+        except OSError as e:
+            raise WaveError("cannot write the fixer's brief %s: %s" % (base_fix["brief"], e))
     if not gating and not revert and not fixing and tasks and len(_done(top, branch, name, tasks)) == len(tasks):
         say("every task is already on %s: `execute` has nothing to run; to run the gate and the review on it: "
             "fwx wave new --part-dir %s --plane %s --branch %s --from gate" % (branch, shlex.quote(part_dir), plane, shlex.quote(branch)))
@@ -531,6 +564,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
         "criteria": data["criteria"],
         "fix": dict(fixing, brief=made[brief.FIX][0]["brief"] if brief.FIX in made else None) if fixing else None,
         "revert": revert or [],
+        "base_fix": base_fix,  # a red base the part made: {unit, brief, why, head}, the fixer `wave run` starts first; None otherwise
         "from": start,
         "control_findings": controls,
     }

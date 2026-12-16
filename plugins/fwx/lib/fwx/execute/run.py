@@ -7,7 +7,9 @@ base check out of time have already ended the command before any worker) and dri
   `--from gate`   `wave merge --final` with no branch; ends at the gate
   `--fix F`       one fixer worker on the fix brief, `wave merge --final --findings`; ends at the gate
   `--from close`  `close_review()` (started by `fwx wave close`): the review, fixer, gate and recheck loop
-  otherwise       per wave up to `cap` executors, `wave merge` (`--final` for the last); ends at the gate
+  otherwise       per wave up to `cap` executors, `wave merge` (`--final` for the last); ends at the gate. When the base is red and this part made it (`args["base_fix"]`,
+                  execute/prepare.py: a red check or CI run, and a commit of the phase branch with the part's `Fwx-Task` trailer), `fix_base` runs first: a mechanical round
+                  (`spend`), one fixer on the brief `prepare` wrote, its branch merged, then the waves. A red base the part did not make still stops before any worker.
 In `close_review()`, the review is `wave review`, the reviewers (and the council / security reviewer where `wave review` says so), `wave findings`, the verifier
 when it says so, a fixer for what is to be fixed, `wave merge --final --findings`, and a recheck pass over the fix diff, until `wave findings` says `done`.
 
@@ -914,6 +916,15 @@ class Run:
     def owner_status(self):
         return "needs-owner" if self.plane == "session" else "failed"
 
+    def fix_base(self, fix):
+        """The base was red and this part made it (`prepare`'s `base_fix`): a fixer on the brief it wrote, as a red gate gets one: a mechanical round spent, the fixer's branch merged
+        (`merge`: a conflict or a red quick check goes to its own round), then the waves from the head that holds the fix."""
+        self.at("fix base")
+        self.spend(fix["why"], mechanical=True)
+        job = self.executor(fix["unit"], self.args["models"]["fixer"], fix["brief"], self.head)
+        self.run_jobs([job])
+        self.merge([job.result])
+
     def merge(self, branches, final=False, findings=None, update=False):
         """`wave merge` until it is ok: a failure goes to a fixer or a resolver, whose branch is merged next. Returns the ok result. `update` (the first call only) merges the
         default branch when the phase branch is behind it, before the work."""
@@ -1128,6 +1139,8 @@ class Run:
             if not todo:
                 raise Stop("needs-owner", "every task of the part is already on the phase branch: nothing to execute; to run the gate and the review on it: "
                            "fwx wave run --part-dir %s --plane %s --branch %s --from gate" % (self.part, self.plane, args["branch"]))
+            if args.get("base_fix"):
+                self.fix_base(args["base_fix"])
             self.at("update")
             self.merge([], update=True)
             for i, w in enumerate(todo):

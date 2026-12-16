@@ -1017,6 +1017,21 @@ def case_base_ci_stops(R, S):
     sc = scene(ci=False)  # the negative control: no ci.yml at the base sha, so the project has no CI to wait for
     r, n = go(sc, stub([[("completed", "failure")]], jobs))
     S.eq("no ci.yml at the sha: a red push run does not stop it, the recipe runs here", (r.returncode, n), (0, 1))
+    # A red CI run on a base that carries this part's own commit (its `Fwx-Task: <part>/` trailer) is the part's to fix: `base_fix` in the args, no stop. A CI answer that is not
+    # red (no run) still stops, trailer or not (lane L1b; test_wave_run_redbase.py has the run). Seen failing before: FAIL: ci red, own commit: base_fix, exit 0: got (1, None), want (0, True)
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))
+    got = args_of(r) or {}
+    S.eq("ci red, own commit: base_fix, exit 0", (r.returncode, bool((got.get("base_fix") or {}).get("brief"))), (0, True))
+    S.ok("ci red, own commit: the fixer's why names the failed job", "suite" in ((got.get("base_fix") or {}).get("why") or ""), repr(got.get("base_fix")))
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[]]))
+    S.eq("ci no run, own commit: still needs-owner, exit 1", (r.returncode, "base_fix" in r.stdout), (1, False))
+    sc = scene()
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))
+    S.eq("ci red, no commit of the part: still needs-owner, exit 1", (r.returncode, "base_fix" in r.stdout), (1, False))
 
 
 def case_nested(R, S):
