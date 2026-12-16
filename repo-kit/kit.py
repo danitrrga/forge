@@ -35,10 +35,10 @@ import tempfile
 KIT = os.path.dirname(os.path.realpath(__file__))
 FORGE = os.path.dirname(KIT)
 FILES = os.path.join(KIT, "files")
-# The add-ons live in the design plugin, a repository of its own cloned into plugins/design.
-ADDONS_DIR = os.path.join(FORGE, "plugins", "design", "addons")
 sys.path.insert(0, FORGE)
 from forge import lib  # noqa: E402  (NOT_RUN)
+# The add-ons live in the design plugin, a repository of its own cloned into the machine's plugins/ (`forge plugin add`).
+ADDONS_DIR = lib.machine_dir("plugins", "design", "addons")
 TOKEN = "__DEFAULT_BRANCH__"
 BRANCH_OK = re.compile(r"[A-Za-z0-9._/-]+\Z")
 # Add-ons a project may opt into with --with, one directory each under addons/.
@@ -155,7 +155,7 @@ def read_tree(root, prune=()):
         for n in names:
             p = os.path.join(d, n)
             with open(p, encoding="utf-8") as f:
-                out[os.path.relpath(p, root)] = f.read()
+                out[os.path.relpath(p, root).replace(os.sep, "/")] = f.read()
     return out
 
 

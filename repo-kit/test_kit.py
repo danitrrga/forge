@@ -440,6 +440,18 @@ def run_step(step, d, base, head, bin_dir):
     return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
 
 
+def test_paths():
+    """The add-ons are the design plugin's, a folder of the machine (`~/.forge/plugins/design`), and a published path is a `/` path on every system.
+    Red (seen, native Windows): "KeyError: '.github/workflows/ci.yml'" in test_ci_gitleaks (the key was `.github\\workflows\\ci.yml`), and
+    kit.ADDONS_DIR was <engine>/plugins/design/addons, a folder no `forge plugin add` fills."""
+    want = os.path.join(kit.lib.MACHINE, "plugins", "design", "addons")
+    if kit.ADDONS_DIR != want:
+        failures.append("kit.ADDONS_DIR is %s, want %s" % (kit.ADDONS_DIR, want))
+    tree = kit.render(kit.FILES, kit.variant("node"), "main")
+    if ".github/workflows/ci.yml" not in tree or any("\\" in k for k in tree):
+        failures.append("render keys are not `/` paths: %s" % sorted(k for k in tree if "\\" in k or k.endswith("ci.yml")))
+
+
 def test_ci_gitleaks():
     """A PR must not decide the rules its own commits are scanned by. Each world is a toy repo on
     `main` (the base) and a branch `pr`; the steps run with BASE and HEAD as the PR event gives
@@ -719,7 +731,14 @@ def test_gitignore():
         failures.append("init node over its own package.json: .gitignore %r, want node_modules/" % got)
 
 
-SKILL = os.path.join(FORGE, "skills", "new-project", "SKILL.md")
+def _skill_path():
+    """The owner's new-project skill: a leaf of the stack's skills/ (`~/forge/skills`, in a group or not)."""
+    from forge import skills
+    found, _ = skills.leaves(os.path.join(kit.lib.STACK, "skills"))
+    return os.path.join(found["new-project"], "SKILL.md") if "new-project" in found else os.path.join(kit.lib.STACK, "skills", "new-project", "SKILL.md")
+
+
+SKILL = _skill_path()
 
 
 def check_skill(text):
@@ -759,7 +778,7 @@ def test_skill():
     cannot be checked: NOT RUN, NOT ARMED (exit 77 at the end), never a pass."""
     if not os.path.isfile(SKILL):
         not_run.append("NOT RUN, NOT ARMED: %s is the owner's own skill (data, not an engine file) and is not in this tree, so its kit.py lines were not checked"
-                       % os.path.relpath(SKILL, FORGE))
+                       % SKILL.replace(os.path.expanduser("~"), "~"))
         return
     with open(SKILL, encoding="utf-8") as f:
         text = f.read()
@@ -1487,6 +1506,7 @@ def main():
     fixtures = test_render()
     test_node_npm()
     test_lint(fixtures)
+    test_paths()
     test_lefthook()
     test_ci_gitleaks()
     test_init()
