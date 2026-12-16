@@ -847,7 +847,7 @@ def guard_section(out, a, name, target, fields, gh):
         return
     prof = {"project": name, "project_path": target, **fields}
     try:
-        found = guard.find({name: prof}, os.path.join(lib.ROOT, "plugins"), gh, name)
+        found = guard.find({name: prof}, os.path.join(lib.MACHINE, "plugins"), gh, name)
     except guard.GhError as e:
         out.say("ruleset      not looked at: %s" % e)
         out.lack("review gate", "%sforge guard: %s" % (lib.NOT_ARMED, e), False)

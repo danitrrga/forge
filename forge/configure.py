@@ -96,7 +96,7 @@ def _skill_keep():
 
 def _groups():
     """{group: [its skills]} for the group folders of skills/: what `@group` and `set:NAME` mean (forge/skills.py groups)."""
-    return skills.groups(os.path.join(lib.ROOT, "skills"))
+    return skills.groups(os.path.join(lib.STACK, "skills"))
 
 
 def installed_skills():
@@ -402,7 +402,7 @@ class Plan:
         self.record("on", "skill", name, layer)
 
     def registry(self):
-        doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+        doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
         servers = doc.get("servers") if isinstance(doc, dict) else None
         return servers if isinstance(servers, dict) else {}
 
@@ -919,7 +919,7 @@ def new_profile(name, prof):
 def value_names():
     """Every TYPE:NAME that --on and --off take, one per entry: the installed skills, the sets, the registry's servers and the options.
     What `forge completion` asks at a tab; it reads files and writes none."""
-    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     servers = doc.get("servers") if isinstance(doc, dict) else None
     names = {"skill": installed_skills(), "set": set(_groups()),
              "server": set(servers) if isinstance(servers, dict) else set(), "option": set(OPTIONS)}

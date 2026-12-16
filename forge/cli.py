@@ -72,7 +72,7 @@ def skills_row():
     """The `skills` row: the skills of skills/ with their group folders (skills.leaves). A leaf name that two folders hold is a FAIL naming both
     paths, since only one of them can be linked by that name. None at all is a SKIP, NOT RUN, NOT ARMED: skills/ is the user's own data, so a
     new checkout has none and `forge init` must not stop on it."""
-    base = os.path.join(lib.ROOT, "skills")
+    base = os.path.join(lib.STACK, "skills")
     found, clashes = skills.leaves(base)
     if not found:
         return lib.Result("SKIP", "skills", lib.NOT_ARMED + "no skill in %s, so no name was looked at" % lib.short(base))
@@ -92,7 +92,7 @@ def skill_name_clashes(only=None):
     sorted order. A project with no project_path, or whose directory is gone, is not read: a WARN naming it, and a FAIL when no project at all was read
     (non-negotiable 7). A project with no .claude/skills is read, and clean. With `only`, that
     project's skills alone (forge doctor NAME)."""
-    shared = set(skills.leaves(os.path.join(lib.ROOT, "skills"))[0]) | skills.global_skills()
+    shared = set(skills.leaves(os.path.join(lib.STACK, "skills"))[0]) | skills.global_skills()
     profs = lib.projects()
     if only and profs.get(only, {}).get("frozen"):
         return lib.Result("SKIP", "skill names", "%s: frozen, forge does not read it (the frozen drift row reports it)" % only)
@@ -208,7 +208,7 @@ def frozen_drift(only=None):
     frozen = {n: p for n, p in profs.items() if p.get("frozen") and only in (None, n)}
     if not frozen:
         return lib.Result("PASS", "frozen drift", "no project is frozen, nothing to compare")
-    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "frozen drift", "config/mcp-registry.json has no servers object, so nothing was compared")
@@ -527,7 +527,7 @@ def guard_config_error(name):
     """Why config/guard/<name>.json is not usable, or None. A missing file is fine (the core runs
     alone); one that does not parse, has a key the guard does not know, or an entry of the wrong
     shape is not, because the guard refuses every call with such a file."""
-    path = os.path.join(lib.ROOT, "config", "guard", name + ".json")
+    path = os.path.join(lib.STACK, "config", "guard", name + ".json")
     if not os.path.exists(path):
         return None
     where = "config/guard/%s.json" % name
@@ -974,7 +974,7 @@ def consent_row():
             "consent is off in config/forge.json"  # the OS is the reason when the config has it on (hooks.OFF_WHY's wording)
         return lib.Result("SKIP", "consent", NOT_ARMED + why + ", so the window was not looked at")
     fail = lambda why: lib.Result("FAIL", "consent", why)
-    gateway = os.path.join(lib.ROOT, "config", "gateway.json")
+    gateway = os.path.join(lib.STACK, "config", "gateway.json")
     try:
         guard = _consent_guard()
     except Exception as e:
@@ -1119,7 +1119,7 @@ def secret_store_row():
     files held different values), so the row says to compare it with the store, then delete it; PASS counting the store's keys (names only). An old config/secrets.json link is
     harmless and left alone."""
     from forge import mcp
-    store, old = mcp.secrets_file(), os.path.join(lib.ROOT, "config", "secrets.json")
+    store, old = mcp.secrets_file(), os.path.join(lib.STACK, "config", "secrets.json")
     try:
         doc = lib.read_owned(store, None)
     except lib.Unreadable as e:
@@ -1250,7 +1250,7 @@ def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None)
     repository with the flag, or no gh, login or network, is a SKIP, NOT RUN, NOT ARMED; checkouts that are not here are named, not counted."""
     from forge import guard
     projects = lib.projects() if projects is None else projects
-    plugins_root = plugins_root or os.path.join(lib.ROOT, "plugins")
+    plugins_root = plugins_root or os.path.join(lib.MACHINE, "plugins")
     eng = eng or guard.Engine(lib.ROOT)
     dead = []
 
@@ -1427,7 +1427,7 @@ def server_programs_row():
     saying how many it looked at, and how many it leaves out with their integration off here. SKIP when no project here
     lists a server."""
     from forge import mcp
-    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
     registry = doc.get("servers") if isinstance(doc, dict) else None
     if not isinstance(registry, dict):
         return lib.Result("FAIL", "server programs", "config/mcp-registry.json has no servers object, so no server was looked at")
@@ -1544,7 +1544,7 @@ def _temp_prefixes():
     (lib.may_write refuses one holding the account's home or the checkout it runs). Another user's Temp, or a Temp at another depth, is not one."""
     dirs = {os.path.realpath(tempfile.gettempdir())}
     real_home = sysutil.real_home()
-    world = os.path.dirname(os.path.realpath(lib.ROOT))
+    world = lib.world_dir()
     if (real_home and sysutil.canonical(os.path.realpath(lib.HOME)) != sysutil.canonical(os.path.realpath(real_home))
             and sysutil.is_inside(os.path.realpath(lib.HOME), world) and lib.may_write()[0]):
         dirs.add(world)
@@ -1594,8 +1594,8 @@ def portable_config_row():
     naming `file:key`, the value and its portable form. The detail says how many files it read; zero is a FAIL."""
     hits, read, bad = [], 0, []
     for pattern in PORTABLE_FILES:
-        for path in sorted(glob.glob(os.path.join(lib.ROOT, *pattern.split("/")))):
-            rel = os.path.relpath(path, lib.ROOT).replace("\\", "/")
+        for path in sorted(glob.glob(os.path.join(lib.STACK, *pattern.split("/")))):
+            rel = os.path.relpath(path, lib.STACK).replace("\\", "/")
             try:
                 with open(path, encoding="utf-8") as fh:
                     doc = json.load(fh)
@@ -1604,12 +1604,12 @@ def portable_config_row():
                 continue
             read += 1
             _absolute_homes(rel + ":", doc, hits)
-    leaves = skills.leaves(os.path.join(lib.ROOT, "skills"))[0]
+    leaves = skills.leaves(os.path.join(lib.STACK, "skills"))[0]
     for path in sorted(os.path.join(p, "SKILL.md") for p in leaves.values()):
         read += 1
         tools = _allowed_tools(path)
         if tools is not None:
-            _absolute_homes(os.path.relpath(path, lib.ROOT).replace("\\", "/") + ":allowed-tools", tools, hits)
+            _absolute_homes(os.path.relpath(path, lib.STACK).replace("\\", "/") + ":allowed-tools", tools, hits)
     if bad:
         return lib.Result("FAIL", "portable config", "could not read %s, so it was not looked at; read %d file(s) -- fix the file"
                           % (", ".join(bad), read))
@@ -2060,7 +2060,7 @@ def cmd_guard(a):
         print("! forge guard: --apply needs a NAME or --all (it writes to every guarded repository)")
         return 2
     from forge import guard
-    return guard.run(lib.projects(), os.path.join(lib.ROOT, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
+    return guard.run(lib.projects(), os.path.join(lib.MACHINE, "plugins"), guard.gh_api, guard.Engine(lib.ROOT), a.project, a.apply, print)
 
 
 def cmd_doctor(a):
@@ -2542,14 +2542,14 @@ def init_write(integrations, track):
     project = json.loads(example_text("project.claude.json"))
     project.update(project="forge", project_path=lib.portable(lib.ROOT), writes_tracked_files=False)
     put(os.path.join(lib.PROJECTS, "forge.claude.json"), lib.dumps(project) + "\n")
-    put(os.path.join(lib.ROOT, "config", "mcp-registry.json"), example_text("mcp-registry.json"))
-    put(os.path.join(lib.ROOT, "config", "gateway.json"), example_text("gateway.json"))
-    secrets = os.path.join(lib.ROOT, "credentials", "secrets.json")
+    put(os.path.join(lib.STACK, "config", "mcp-registry.json"), example_text("mcp-registry.json"))
+    put(os.path.join(lib.STACK, "config", "gateway.json"), example_text("gateway.json"))
+    secrets = os.path.join(lib.MACHINE, "credentials", "secrets.json")
     os.makedirs(os.path.dirname(secrets), mode=0o700, exist_ok=True)
     put(secrets, "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file): no config/secrets.json link
     from forge import system_doc
     put(system_doc.CANON, example_text("AGENT-SYSTEM.md"))  # docs/AGENT-SYSTEM.md of a checkout from before the move is kept
-    skills_dir = os.path.join(lib.ROOT, "skills")
+    skills_dir = os.path.join(lib.STACK, "skills")
     if not os.path.isdir(skills_dir):
         lib.makedirs(skills_dir)
         print("made   %s/" % rel(skills_dir))

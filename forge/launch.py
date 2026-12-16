@@ -201,7 +201,7 @@ def session_files(project, prof, profile, lists):
     on.update(pl.plugin for pl in plugins.plans(prof))  # the plugins the project lists are the project's, whatever the profile
     enabled = {p: p in on for p in skills.plugin_universe()}
     enabled.update({p: True for p in on})
-    reg_doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))
+    reg_doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"))
     registry = reg_doc.get("servers") if isinstance(reg_doc, dict) and isinstance(reg_doc.get("servers"), dict) else {}
     secrets = mcp.load_secrets()
     errors, servers, env, from_secrets = [], {}, {}, set()

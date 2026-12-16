@@ -22,13 +22,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 STACK = os.path.join(HOME, "forge")  # the person's own setup: config/ and skills/
 MACHINE = os.path.join(HOME, ".forge")  # forge's engine, plugins, credentials, data, logs and state
-STATE = os.path.join(HOME, ".local", "state", "forge")
+STATE = os.path.join(MACHINE, "state")
 LOCK = os.path.join(STATE, "sync.lock")
-PROJECTS = os.path.join(ROOT, "config", "projects")
+PROJECTS = os.path.join(STACK, "config", "projects")
 # Codex's own convention for relocating ~/.codex. memory_doctor.py honoured it while the generator
 # wrote ~/.codex/hooks.json regardless, so the two could read and write different files.
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
-SETTINGS = os.path.join(ROOT, "config", "forge.json")
+SETTINGS = os.path.join(STACK, "config", "forge.json")
 # The names `on()` accepts: what a stranger's forge may switch off (in the data history: docs/portable-design.md section 5): the optional harnesses of
 # the adapter registry (forge/adapters/), then the one that is not a harness. `consent` is the consent window
 # (hooks/guard_tool_use.py --consent): absent counts as off, so adding it leaves the generated output unchanged until
@@ -44,6 +44,25 @@ LINUX_ONLY_INTEGRATIONS = ("consent",)
 # The registry servers an integration means: a project's `servers` entry of one is left out while the integration is off
 # (mcp.runnable). None today; the table stays for the next integration that brings a server.
 INTEGRATION_SERVERS = {}
+
+
+def stack_dir(*parts):
+    """A path inside the stack `~/forge` (config/, skills/), read from STACK at each call."""
+    return os.path.join(STACK, *parts)
+
+
+def world_dir():
+    """The folder a toy world lives in: the one holding the checkout, or, when the engine is cloned inside the machine folder
+    (`<home>/.forge/engine`, the shape the install script and plugin zero make), the one holding the HOME that carries it."""
+    engine = os.path.realpath(ROOT)
+    if sysutil.is_inside(engine, os.path.realpath(MACHINE)):
+        return os.path.dirname(os.path.realpath(HOME))
+    return os.path.dirname(engine)
+
+
+def machine_dir(*parts):
+    """A path inside the machine folder `~/.forge` (credentials/, data/, logs/, plugins/, state/), read from MACHINE at each call."""
+    return os.path.join(MACHINE, *parts)
 
 
 @functools.lru_cache(maxsize=None)
@@ -1467,7 +1486,7 @@ def may_write():
     # The account's own profile (real_home() reads it from the system, never from USERPROFILE) is written on Windows as elsewhere:
     # the Claude adapter renders it in a form Windows runs (exec-form hooks, //c/ deny rules, docs/harness-facts.md).
     if sysutil.canonical(os.path.realpath(HOME)) != sysutil.canonical(os.path.realpath(real_home)):
-        world_dir = os.path.dirname(os.path.realpath(ROOT))
+        world = world_dir()
         try:
             real_installed = installed_root(real_home)
         except PermissionError:
@@ -1482,28 +1501,28 @@ def may_write():
             return False, ("forge: HOME is a sandbox (%s) and cannot tell which checkout %s runs: %s "
                            "-- nothing written" % (HOME, real_home, e))
         # Every comparison through sysutil: case-blind on Windows and macOS, whole components, False across drives.
-        if real_installed and (sysutil.is_inside(real_installed, world_dir) or sysutil.is_inside(world_dir, real_installed)):
+        if real_installed and (sysutil.is_inside(real_installed, world) or sysutil.is_inside(world, real_installed)):
             return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds the checkout this machine "
-                           "runs (%s) -- nothing written" % (HOME, world_dir, real_installed))
-        if sysutil.is_inside(real_home, world_dir):
+                           "runs (%s) -- nothing written" % (HOME, world, real_installed))
+        if sysutil.is_inside(real_home, world):
             return False, ("forge: HOME is a sandbox (%s) but its world (%s) holds this account's home (%s) -- nothing written"
-                           % (HOME, world_dir, real_home))
-        if sysutil.WINDOWS and not sysutil.is_inside(HOME, world_dir):
+                           % (HOME, world, real_home))
+        if sysutil.WINDOWS and not sysutil.is_inside(HOME, world):
             # A toy HOME on Windows lies in its world: a toy USERPROFILE elsewhere could name folders of the real profile
             # (C:\\Users\\<account>\\AppData\\...), which a toy run must never write.
             return False, ("forge: HOME is a sandbox (%s) outside its world (%s) -- nothing written on Windows"
-                           % (HOME, world_dir))
+                           % (HOME, world))
         # Whole path components, in sysutil's one spelling (case and separators on Windows), False across drives.
         out = [n for n, p in projects().items()
-               if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world_dir)
-                                             or not sysutil.is_inside(p["project_path"], world_dir))]
+               if p.get("project_path") and (sysutil.canonical(os.path.realpath(p["project_path"])) == sysutil.canonical(world)
+                                             or not sysutil.is_inside(p["project_path"], world))]
         if out:
             return False, ("forge: HOME is a sandbox (%s) but projects point outside it (%s) -- nothing written"
                            % (HOME, ", ".join(out[:3])))
         # The environment can point a write outside the world too: a toy HOME that kept the real
         # XDG_CONFIG_HOME had `forge toolchain --fix` replace the real mise file. Whole path components:
         # /a/b is not inside /a/bc.
-        inside = (os.path.realpath(HOME), world_dir)
+        inside = (os.path.realpath(HOME), world)
         for var in WRITE_ENV:
             val = os.environ.get(var)
             if val and not any(sysutil.is_inside(val, d) for d in inside):

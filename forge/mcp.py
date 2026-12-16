@@ -856,11 +856,11 @@ def drop_codex_project_mcp(ctx, prof, registry, errors):
 
 
 def secrets_file(root=None):
-    """The secret store: credentials/secrets.json of `root` (lib.ROOT, read at call time, when None). Every reader opens it
+    """The secret store: credentials/secrets.json of `root` (the machine folder, lib.MACHINE read at call time, when None). Every reader opens it
     directly. config/secrets.json was once a symlink to it that every reader went through; it became a plain copy for ten
     days, so six secrets added since were invisible and nothing errored, and a file symlink cannot be made on Windows without
     Developer Mode. A config/secrets.json still on disk is read by nothing (forge doctor's `secret store` row names a copy)."""
-    return os.path.join(lib.ROOT if root is None else root, "credentials", "secrets.json")
+    return os.path.join(lib.MACHINE if root is None else root, "credentials", "secrets.json")
 
 
 def load_secrets(root=None, quiet=False):
@@ -876,15 +876,14 @@ def load_secrets(root=None, quiet=False):
 
 def load_inputs(cfg):
     """(the registry's servers, the secrets without their `_` keys): the registry read from `cfg`, the secrets from the
-    credentials/secrets.json beside it (secrets_file of cfg's parent, so a toy `cfg` never reaches the real store), after a
+    credentials/secrets.json of the machine folder (lib.MACHINE, read now: a toy world sets it, so a toy `cfg` never reaches the real store), after a
     '!!' line when that store is missing. The servers are None when the registry is unreadable, missing, or not an object
     holding a `servers` object: the caller refuses the run (a `[]` registry raised here, at the `.get`)."""
     doc = lib.read_json(os.path.join(cfg, "mcp-registry.json"))
     registry = doc.get("servers") if isinstance(doc, dict) else None
     registry = registry if isinstance(registry, dict) else None
-    root = os.path.dirname(cfg)
-    secrets = load_secrets(root)
-    if not os.path.exists(secrets_file(root)):
+    secrets = load_secrets()
+    if not os.path.exists(secrets_file()):
         # A worktree has none (git ignores credentials/), so every ${VAR} there is unresolved.
         print("!! credentials/secrets.json is missing, so no secret resolves.")
         print("   Fix: create it as {} with mode 600 (forge init does) and name each secret there")

@@ -71,7 +71,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 from forge import lib, memory  # noqa: E402
 HOME = lib.HOME
-KNOWN = os.path.join(ROOT, "config", "memory-known-empty.json")
+KNOWN = os.path.join(lib.STACK, "config", "memory-known-empty.json")
 
 # $CODEX_HOME, Codex's own convention for relocating its config: the gate can be aimed at a
 # fixture without touching the live file, and it reads the file the generator writes.
