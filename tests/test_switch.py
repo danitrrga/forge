@@ -178,7 +178,7 @@ class Ctx:
     """One toy world, with the fake claude on its own PATH, and the way to start a launcher in it."""
 
     def __init__(self):
-        self.w = tp.World(["multi", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
+        self.w = tp.World(["multi", "none", "frozen-p", "insp"], skills=tp.SKILLS + ("toy-other",))
         w = self.w
         tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
                       {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
@@ -328,6 +328,20 @@ def scenario_b(c):
     code, so, se, log, _ = c.run([{"do": [["switch", ["@toy-b"]], ["sleep", 60]]}, {}], args=("@code",))
     rs = runs(log)
     want("b: from the default label to a profile: two runs, the profile's flags", (len(rs), rs[1:] and "--settings" in rs[1]["argv"]), (2, True))
+    # a switch to a profile with instructions: the relaunch writes its prompt file and names it (review of PR 419)
+    code, so, se, log, _ = c.run([{"do": [["switch", ["@ins-only"]], ["sleep", 60]]}, {}], args=("@code",), cwd=c.w.pp("insp"))
+    rs = runs(log)
+    pfile = rs[1:] and flag(rs[1]["argv"], "--append-system-prompt-file")
+    text = None
+    if pfile and os.path.exists(pfile):
+        with open(pfile) as fh:
+            text = fh.read()
+    want("b: a switch to a profile with instructions relaunches with its prompt file", (len(rs), text and text.startswith("- a rule\n")), (2, True))
+    # Review of PR 419: a resumed conversation reuses the system prompt of its first request (claude's snapshot), so without
+    # `--system-prompt-snapshot off` the new profile's instructions would not apply, nor the old one's go, until compaction. Every
+    # relaunch rebuilds the prompt from its own flags (A -> B -> C would otherwise bring A's back).
+    want("b: the relaunch rebuilds the system prompt from the new flags", rs[1:] and flag(rs[1]["argv"], "--system-prompt-snapshot"), "off")
+    want("b: the first run keeps claude's snapshot (a new conversation)", "--system-prompt-snapshot" in rs[0]["argv"], False)
     # a /clear gave the conversation a new id: that one is resumed; a value that is not an id is not passed to claude
     new = str(uuid.uuid4())
     code, so, se, log, _ = c.run([{"do": [["switch", ["@list"], {"CLAUDE_CODE_SESSION_ID": new}], ["sleep", 60]]}, {}])
@@ -504,6 +518,15 @@ def scenario_i(c):
     rs = runs(log)
     want("i: a second switch carries the options again", rs[2:] and flag(rs[2]["argv"], "--model"), "haiku")
     want("i: nothing to drop, nothing said", "not carried over" in so, False)
+    # The user's own system-prompt flags are carried (review of PR 419): the relaunch rebuilds the prompt from its flags
+    # (--system-prompt-snapshot off), so one left behind would be gone from what the model is told.
+    code, so, se, log, _ = c.run([{"do": [["switch", ["@list"]], ["sleep", 60]]}, {}],
+                                 args=("@toy-b", "--append-system-prompt", "read only", "--system-prompt-file=/p.md", "the prompt"))
+    rs = runs(log)
+    second = rs[1]["argv"] if len(rs) > 1 else []
+    want("i: the user's --append-system-prompt is carried", flag(second, "--append-system-prompt"), "read only")
+    want("i: the user's --system-prompt-file=VALUE is carried", "--system-prompt-file=/p.md" in second, True)
+    want("i: ... and neither is named as dropped", "not carried over" in so, False)
     return out
 
 

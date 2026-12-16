@@ -88,7 +88,7 @@ def read(p):
     except (OSError, TypeError):
         return None
 doc = {"argv": argv, "env": dict(os.environ), "cwd": os.getcwd(), "ppid": os.getppid(),
-       "settings": read(take("--settings")), "mcp": read(take("--mcp-config"))}
+       "settings": read(take("--settings")), "mcp": read(take("--mcp-config")), "prompt": read(take("--append-system-prompt-file"))}
 with open(os.environ["FAKE_OUT"], "w") as fh:
     json.dump(doc, fh)
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
@@ -119,6 +119,8 @@ def profile_cases():
     tp.DEFS["toy-sec"] = {"description": "has a secret", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
                           "permissions": {"allow": ["Read"]}, "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}}
     tp.PROJECTS["multi"]["profiles"]["offered"]["toy-sec"] = {"servers": {"vault": "toy-sec"}}
+    tp.DEFS["toy-ins"] = {"description": "has instructions", "skills": ["toy-a"], "instructions": ["- Line one.", "Tools are in ~/toy-tools."]}
+    tp.PROJECTS["multi"]["profiles"]["offered"]["toy-ins"] = {}
     w = tp.World(["multi", "errs", "none", "frozen-p"], skills=tp.SKILLS + ("toy-other",))
     cfg = os.path.join(w.forge, "config")
     tp.write_json(os.path.join(cfg, "mcp-registry.json"), {"servers": {
@@ -230,6 +232,40 @@ def profile_cases():
          [c for c in changed if not c.startswith(os.path.join("home", ".local", "state", "forge", "profile-"))], [])
     for x in under_state:
         want("2: %s is private (0600), it can hold a secret" % os.path.basename(x), oct(os.stat(x).st_mode & 0o777), "0o600")
+
+    want("1: a profile without instructions adds no --append-system-prompt-file", argv and [a for a in argv if a.startswith("--append-system-prompt")], [])
+    # (7) A profile's instructions reach that session only, as one --append-system-prompt: the lines joined, `~` as this machine's home.
+    # Written first, against the code without the field: "FAIL 7: toy-ins: exit: (2, \"! forge start: profile 'toy-ins' of project 'multi':
+    # config/profile-defs/toy-ins.json: instructions is not a key of a definition ...\")". The file form, against the argv form of 7a3c905:
+    # "FAIL 7: toy-ins: --append-system-prompt-file names a file under lib.STATE: None" and "FAIL 7: toy-ins: the text is in no argument:
+    # ['- Line one.\nTools are in <home>/toy-tools.'], want []".
+    user = ["a prompt"]
+    code, so, se, d, _ = start(["@toy-ins"] + user)
+    argv = d and d["argv"]
+    want("7: toy-ins: exit", (code, se), (0, ""))
+    # Review of PR 419: a file, not argv. The text is not in `ps` (the other two files are 0600 for the same reason), has no argument
+    # length limit, and a first line that starts with `-` is never read as a flag.
+    ins = "- Line one.\nTools are in %s/toy-tools." % home
+    pfile = flag(argv, "--append-system-prompt-file")
+    want("7: toy-ins: --append-system-prompt-file names a file under lib.STATE",
+         pfile and os.path.relpath(pfile, state), os.path.join("profile-settings", "multi", "toy-ins.prompt.md"))
+    want("7: toy-ins: the file holds the instructions, joined, `~/` as the home", d and d.get("prompt"), ins + "\n")
+    want("7: toy-ins: the file is private (0600)", pfile and os.path.exists(pfile) and oct(os.stat(pfile).st_mode & 0o777), "0o600")
+    want("7: toy-ins: the text is in no argument", argv and [a for a in argv if "Line one" in a], [])
+    # Every resume or continue through forge start rebuilds the system prompt (review of PR 419): the conversation's recorded one may
+    # hold another profile's instructions, whatever this one has, the default label included (and the fork of a `forge switch` with no
+    # launcher above it is such a start). A new session keeps claude's snapshot.
+    code, so, se, d, _ = start(["@toy-ins", "--resume", "abc"])
+    want("7: toy-ins --resume: the system prompt is rebuilt", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
+    code, so, se, d, _ = start(["@toy-b", "--resume", "abc"])
+    want("7: toy-b --resume (no instructions): the system prompt is rebuilt too", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
+    code, so, se, d, _ = start(["@code", "--resume", "abc"])
+    want("7: the default label's resume rebuilds it too", d and flag(d["argv"], "--system-prompt-snapshot"), "off")
+    want("7: toy-ins, a new session: claude's snapshot stays", "--system-prompt-snapshot" in (argv or []), False)
+    code, so, se, d, _ = start(["@toy-ins", "--dry-run"])
+    want("7: toy-ins: the dry-run names the prompt file it would write", (code, "toy-ins.prompt.md" in so and "Line one" not in so), (0, True))
+    want("7: toy-ins: the profile's files and the prompt still arrive, the prompt not swallowed",
+         (bool(flag(argv, "--settings")), argv and argv[-1:], (gap(argv, len(user)) or 0) > 0), (True, user, True))
 
     # A resume gets no --session-id and no record; so does a session whose id the user gave.
     n_records = len(lists("profile-sessions"))
@@ -344,14 +380,19 @@ def profile_cases():
     # 2f85ddd: "FAIL 4: ['--settings', 'X']: refused, claude not run, nothing written: (0, {'argv': [...'--settings', '.../toy-b.json',
     # ..., '--settings', 'X'], ...}, False), want (2, None, True)" (the fake claude received both flags and the launch exited 0).
     for given in (["--settings", "X"], ["--settings=X"], ["--mcp-config", "X"], ["--mcp-config=X"], ["--strict-mcp-config"],
-                  ["--", "--settings", "X"], ["hello", "--model", "haiku", "--settings=X"]):
+                  ["--", "--settings", "X"], ["hello", "--model", "haiku", "--settings=X"], ["--append-system-prompt-file", "X"]):
         before_s = tree_of()
         code, so, se, d, _ = start(["@toy-b"] + given)
-        flag_name = next(a.split("=")[0] for a in given if a.split("=")[0] in ("--settings", "--mcp-config", "--strict-mcp-config"))
+        flag_name = next(a.split("=")[0] for a in given if a.split("=")[0] in ("--settings", "--mcp-config", "--strict-mcp-config",
+                                                                                "--append-system-prompt-file"))
         want("4: %s: refused, claude not run, nothing written" % given, (code, d, tree_of() == before_s), (2, None, True))
         want("4: %s: one line naming %s and saying the profile sets it" % (given, flag_name),
              (se.strip() == "! forge start: %s is set by the profile: a profile start refuses it in ARGS; run `forge start @toy-b` without it"
               % flag_name), True)  # 4.4 U2: the refusal names the command that fixes it
+    # The inline form stays the user's: claude (2.1.283 on) applies it after the profile's file, so neither replaces the other.
+    code, so, se, d, _ = start(["@toy-ins", "--append-system-prompt", "mine"])
+    want("4: a user's --append-system-prompt passes beside the profile's file", (code, d and d["argv"][-2:],
+         bool(d and flag(d["argv"], "--append-system-prompt-file"))), (0, ["--append-system-prompt", "mine"], True))
     code, so, se, d, _ = start(["@toy-b", "--dry-run", "--settings", "X"])
     want("4: the refusal comes before a dry-run too", (code, "is set by the profile" in se), (2, True))
     code, so, se, d, _ = start(["@code", "--settings", "X"])

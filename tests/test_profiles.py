@@ -96,17 +96,20 @@ DEFS = {
     "perm-str": {"permissions": {"allow": "Read"}}, "perm-int": {"permissions": {"allow": 5}},
     "perm-mixed": {"permissions": {"allow": [1, {"a": 1}]}}, "perm-deny": {"permissions": {"deny": "x"}},
     "perm-dirs": {"permissions": {"additionalDirectories": 1}},
+    "ins-only": {"description": "only instructions", "instructions": ["- a rule", "Tools: ~/t,~/u, **~/v**, x~/y, ~user/z"]},
+    "ins-str": {"instructions": "one line"}, "ins-mixed": {"instructions": ["a", 1]},
     "err-registry": {"server_kinds": ["analytics"]},
 }
 DEFS["from-example"] = read_json(os.path.join(ROOT, "examples", "profile-def.json"))  # the shape a stranger copies
 ERRS_ROWS = {"from-example": {}, "err-set": {}, "err-skill": {}, "err-kind": {"servers": {"analytics": "toy-echo"}},
              "err-extra": {"servers": {"analytics": "toy-echo", "search": "toy-echo"}}, "err-nodef": {},
-             "perm-str": {}, "perm-int": {}, "perm-mixed": {}, "perm-deny": {}, "perm-dirs": {}, "err-registry": {"servers": {"analytics": "no-such-server"}}}
+             "perm-str": {}, "perm-int": {}, "perm-mixed": {}, "perm-deny": {}, "perm-dirs": {}, "ins-str": {}, "ins-mixed": {}, "err-registry": {"servers": {"analytics": "no-such-server"}}}
 PROJECTS = {
     "multi": {"skills_keep": ["toy-common", "toy-a"], "plugins_keep": ["p-def@m", "p-only-default@m"], "servers": [], "env": {"TOY": "1"},
               "profiles": {"default": "code", "offered": {
                   "toy-b": {"skills": ["toy-c"], "plugins": ["toy-plugin@x"], "servers": {"analytics": "toy-echo"}},
                   "list": {}}}},
+    "insp": {"profiles": {"default": "code", "offered": {"ins-only": {}}}},  # a profile of instructions only, in a project of its own
     "errs": {"profiles": {"default": "code", "offered": ERRS_ROWS}},
     "none": {"skills_keep": ["toy-common"]},
     "frozen-p": {"frozen": True, "profiles": {"default": "code", "offered": {"list": {}}}},
@@ -251,7 +254,7 @@ def lists_of(w, profile, project="multi"):
 
 
 def main():
-    w = World(["multi", "errs", "none", "frozen-p", "bad"])
+    w = World(["multi", "errs", "none", "frozen-p", "bad", "insp"])
     sandbox.git(w.pp("multi"), "commit", "-q", "--allow-empty", "-m", "c")
     tree = os.path.join(w.root, "linked")
     sandbox.git(w.pp("multi"), "worktree", "add", "-q", tree)
@@ -281,6 +284,22 @@ def main():
         "servers": {"added": ["toy-echo"], "removed": []}, "permissions": {"added": ["allow:Read"], "removed": []},
         "env": {"added": ["MCPORTER_CONFIG=" + mcporter, "TOY_B=1", "TOY_ENV=from-def"], "removed": ["TOY=1"]}}, got and got["differs_from_default"])
 
+    # b: instructions (review of PR 419). Joined lines; a `~/` that starts a word (after a space, a comma, `*`) is the home, one inside
+    # a word or `~user/` is not; they are a field of the difference with the default; the default's JSON has the key too.
+    code, got, err = lists_of(w, "ins-only", "insp")
+    h = "@S@/home"  # forge_cmd names the world's root @S@ in its output
+    ins = "- a rule\nTools: %s/t,%s/u, **%s/v**, x~/y, ~user/z" % (h, h, h)
+    check("b: ins-only: the instructions, joined, `~/` at a word start as the home",
+          bool(got) and got.get("instructions") == ins, "got %r, want %r (%s)" % (got and got.get("instructions"), ins, err))
+    diff = {"added": ins.split("\n"), "removed": []}
+    check("b: ins-only: instructions are a field of the difference with the default",
+          bool(got) and got["differs_from_default"].get("instructions") == diff, "got %r, want %r" % (got and got["differs_from_default"], diff))
+    code, got, err = lists_of(w, "code", "insp")
+    check("b: the default's JSON has instructions too, empty", bool(got) and got.get("instructions") == "", "got %r (%s)" % (got, err))
+    code, out, err = w.forge_cmd(["list", "@ins-only"], cwd=w.pp("insp"))
+    check("b: ins-only: the card shows the instructions and their difference", code == 0 and "instructions  - a rule" in out
+          and "+- a rule" in out, "exit %d %r" % (code, out))
+
     # c: each way a resolution fails is exit 2 naming the profile and the cause.
     for profile, cause in (("err-set", "unknown skill set '@NOPE'"), ("err-skill", "unknown skill 'toy-missing'"),
                            ("err-kind", "the server kind 'search' has no server assigned"),
@@ -292,6 +311,9 @@ def main():
                            ("perm-mixed", "permissions.allow is not a list of strings"),
                            ("perm-deny", "permissions.deny is not a list of strings"),
                            ("perm-dirs", "permissions.additionalDirectories is not a list of strings"),
+                           # instructions are lines joined for --append-system-prompt: a bare string or a number is refused, not joined.
+                           ("ins-str", "instructions is not a list"),
+                           ("ins-mixed", "instructions is not a list of strings"),
                            ("err-registry", "server 'no-such-server' (kind 'analytics') is not in config/mcp-registry.json")):
         code, out, err = w.forge_cmd(["list", "@" + profile], cwd=w.pp("errs"))
         check("c: %s is exit 2" % profile, code == 2, "exit %d, stderr %r" % (code, err))

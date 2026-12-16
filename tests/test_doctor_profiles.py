@@ -84,6 +84,7 @@ sys.exit(cli.cmd_doctor(argparse.Namespace(project=only)))
 
 DEFS = {
     "empty": {"description": "contributes nothing"},
+    "notes": {"description": "only instructions", "instructions": ["Be terse."]},  # review of PR 419: was 'resolves to nothing'
     "toy-sec": {"description": "a server and an env that name a missing secret", "color": "green", "skills": ["toy-a"],
                 "server_kinds": ["vault"], "env": {"TOY_SECRET_ENV": "${TOY_TOKEN}"}},
     "toy-sec-ok": {"description": "secrets the store has", "color": "green", "skills": ["toy-a"], "server_kinds": ["vault"],
@@ -94,6 +95,7 @@ PROJECTS = {
         "toy-b": {"skills": ["toy-c"], "plugins": ["toy-plugin@x"], "servers": {"analytics": "toy-echo"}}, "list": {}}}},
     "skillbad": {"profiles": {"default": "code", "offered": {"err-skill": {}}}},
     "emptyp": {"profiles": {"default": "code", "offered": {"empty": {}}}},
+    "notesp": {"profiles": {"default": "code", "offered": {"notes": {}}}},
     "secbad": {"profiles": {"default": "code", "offered": {"toy-sec": {"servers": {"vault": "toy-sec"}}}}},
     "secok": {"profiles": {"default": "code", "offered": {"toy-sec-ok": {"servers": {"vault": "toy-sec-ok"}}}}},
     "noof": {"profiles": {"default": "code", "offered": {}}},
@@ -122,17 +124,20 @@ def world(names, **kw):
     w.fakebin = os.path.join(w.root, "fakebin")
     os.makedirs(w.fakebin)
     with open(os.path.join(w.fakebin, "claude"), "w") as fh:
-        fh.write("#!/bin/sh\nexit 0\n")
+        fh.write('#!/bin/sh\n[ -n "$FAKE_CLAUDE_LOG" ] && echo asked >> "$FAKE_CLAUDE_LOG"\necho "$FAKE_CLAUDE_VERSION (Claude Code)"\n')
     os.chmod(os.path.join(w.fakebin, "claude"), 0o755)
     os.symlink(sys.executable, os.path.join(w.fakebin, "python3"))
     os.symlink(shutil.which("git"), os.path.join(w.fakebin, "git"))
     return w
 
 
-def env(w, claude=True):
+def env(w, claude=True, version="2.1.283", log=None):
     """The toy environment. With claude, a directory holding a fake one is first on the real PATH; without it, PATH is that
     directory's python3 and git alone (ORDERS 10: the system directories behind it would find the real claude)."""
     e = sandbox.bare_env(w.home, w.root)
+    e["FAKE_CLAUDE_VERSION"] = version
+    if log:
+        e["FAKE_CLAUDE_LOG"] = log
     if claude:
         e["PATH"] = w.fakebin + os.pathsep + e["PATH"]
     else:
@@ -148,13 +153,13 @@ def env(w, claude=True):
 LINE = re.compile(r"^(PASS|FAIL|SKIP|WARN)\s+profiles\s+(.*)$", re.M)
 
 
-def row(w, only=None, whole=False, claude=True):
+def row(w, only=None, whole=False, claude=True, **kw):
     """(level, detail, the whole output) of the `profiles` row, or (None, '', output) when the doctor printed none."""
     if whole:
         cmd = [sys.executable, os.path.join(w.forge, "bin", "forge"), "doctor"] + ([only] if only else [])
     else:
         cmd = [sys.executable, "-c", CHILD] + ([only] if only else [])
-    r = subprocess.run(cmd, cwd=w.forge, env=env(w, claude), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    r = subprocess.run(cmd, cwd=w.forge, env=env(w, claude, **kw), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
     out = (r.stdout + r.stderr).replace(w.root, "@S@")
     m = LINE.search(out)
     return (m.group(1), m.group(2), out) if m else (None, "", out)
@@ -163,7 +168,7 @@ def row(w, only=None, whole=False, claude=True):
 def main():
     try:
         # World A: every way a profile fails, and a secret that resolves.
-        a = world(["good", "none", "skillbad", "emptyp", "secbad", "secok"])
+        a = world(["good", "none", "skillbad", "emptyp", "secbad", "secok", "notesp"])
         for label, only, whole in (("child, aggregate", None, False), ("forge doctor", None, True),
                                    ("child, project", "skillbad", False), ("forge doctor skillbad", "skillbad", True)):
             lvl, det, out = row(a, only, whole)
@@ -184,6 +189,9 @@ def main():
                   lvl == "FAIL" and "emptyp/empty" in det and "nothing" in det, "got %s %r" % (lvl, det))
         lvl, det, out = row(a, None, False)
         check("4: ... and the aggregate names it", "emptyp/empty" in det, "got %s %r" % (lvl, det))
+        lvl, det, out = row(a, "notesp", False)
+        check("4: a profile whose only content is instructions adds something: PASS", lvl == "PASS" and "1 profile(s)" in det,
+              "got %s %r" % (lvl, det))
 
         for label, only, whole in (("child, aggregate", None, False), ("forge doctor", None, True),
                                    ("child, project", "secbad", False), ("forge doctor secbad", "secbad", True)):
@@ -212,6 +220,23 @@ def main():
               and "2 profile(s)" in det, "got %s %r" % (lvl, det))
         lvl, det, out = row(b, "good", False, claude=False)
         check("7: ... in the project form too", lvl == "FAIL" and "claude" in det, "got %s %r" % (lvl, det))
+
+        # 8: the claude floor of `instructions` (DTC-327): asked only when a profile carries them.
+        # Written first, against the row without the floor: "FAIL 8: claude 2.1.282 with a profile that carries instructions is a
+        # FAIL naming the floor and the upgrade -- want FAIL naming 2.1.283 for claude 2.1.282, got PASS '...claude is at ...'".
+        # Negative controls: floor compared as a string ("2.1.1000" < "2.1.283") -> case 8 "2.1.1000" FAIL; the version asked for
+        # every project -> case 8 "not asked" FAIL.
+        for ver, ok in (("2.1.282", False), ("2.1.283", True), ("2.1.1000", True), ("2.2.0", True), ("1.9.999", False), ("garbage", False)):
+            lvl, det, out = row(a, "notesp", False, version=ver)
+            good = lvl == "PASS" if ok else (lvl == "FAIL" and "2.1.283" in det and "claude" in det and ("upgrade" in det or "update" in det))
+            check("8: claude %s with a profile that carries instructions is %s" % (ver, "a PASS" if ok else "a FAIL naming the floor and the upgrade"),
+                  good, "want %s for claude %s, got %s %r" % ("PASS" if ok else "FAIL naming 2.1.283", ver, lvl, det))
+        log = os.path.join(a.root, "claude-asked")
+        lvl, det, out = row(a, "good", False, version="2.1.1", log=log)
+        check("8: no profile carries instructions: claude's version is not asked and an old claude passes",
+              lvl == "PASS" and not os.path.exists(log), "got %s %r, asked=%s" % (lvl, det, os.path.exists(log)))
+        lvl, det, out = row(a, "notesp", False, version="2.1.283", log=log)
+        check("8: ... and it is asked when one does", os.path.exists(log), "claude --version never ran")
 
         # World C: nothing declares profiles (a frozen project declares them and receives none).
         c = world(["none", "frozen-p"])
