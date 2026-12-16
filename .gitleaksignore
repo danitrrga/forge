@@ -4,3 +4,7 @@
 aca68c115eafe082d7bf38244491c970a012f2b9:tests/test_verify.py:generic-api-key:340
 # The first attempt (PR 97, closed) quoted the fixture in this file's comment; its commit is still a ref on GitHub.
 229f1c9dadc230bb30acf838239f52cf9f240e8a:.gitleaksignore:generic-api-key:3
+# Phase v2/14 part 14.1 (T5): a fixed dummy GitHub-token-shaped value in tests/test_plugins.py proves a plugin's key never
+# lands in a written file. It is not a credential; a later commit builds it at runtime, so only this commit matches.
+0a57a9d0dc5759b42812700ff4d0999f5ae2b010:tests/test_plugins.py:github-pat:400
+0a57a9d0dc5759b42812700ff4d0999f5ae2b010:tests/test_plugins.py:generic-api-key:400
