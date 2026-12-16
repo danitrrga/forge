@@ -249,18 +249,19 @@ proj = os.path.join(top, "projects", "toy")
 for d in (home, tmp, proj):
     os.makedirs(d)
 sandbox.copy_engine(root)
-sandbox.seed(root)
+stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
+sandbox.seed(root, stack=stack)
 sandbox.git(root, "init", "-q")
 sandbox.git(root, "add", "-A")
 sandbox.git(root, "commit", "-q", "-m", "engine")
-cfg_dir = os.path.join(root, "config")
+cfg_dir = os.path.join(stack, "config")
 for f in os.listdir(os.path.join(cfg_dir, "projects")):  # the fixture's projects name /srv/toy/*, outside the world
     os.remove(os.path.join(cfg_dir, "projects", f))
 with open(os.path.join(cfg_dir, "projects", "toy.claude.json"), "w", encoding="utf-8") as fh:
     json.dump({"project": "toy", "project_path": proj, "enableAllProjectMcpServers": True, "servers": [],
                "plugins_keep": [], "skills_keep": ["*"], "permissions": {}}, fh)
-os.makedirs(os.path.join(root, "credentials"))
-with open(os.path.join(root, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
+os.makedirs(os.path.join(machine, "credentials"))
+with open(os.path.join(machine, "credentials", "secrets.json"), "w", encoding="utf-8") as fh:
     json.dump({"TOY_TOKEN": "toy"}, fh)
 ENV = sandbox.bare_env(home, tmp)
 W_SETTINGS = os.path.join(home, ".claude", "settings.json")
