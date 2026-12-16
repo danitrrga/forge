@@ -338,6 +338,9 @@ def doctor_row_cases():
     try:
         lib.PROJECTS = os.path.join(top, "projects")
         os.makedirs(lib.PROJECTS)
+        lib.SETTINGS = os.path.join(top, "forge.json")  # lib.projects() reads the skill_keep table: an empty one until the cases below write their own
+        write_json(lib.SETTINGS, {})
+        lib.settings.cache_clear()
 
         def project(name, **extra):
             write_json(os.path.join(lib.PROJECTS, name + ".claude.json"), dict({"project": name, "project_path": os.path.join(top, name)}, **extra))
