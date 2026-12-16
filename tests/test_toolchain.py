@@ -46,6 +46,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -591,12 +592,14 @@ def check_cases(tmp):
     # fixture, and a fake machine that holds exactly what it pins.
     root = os.path.join(tmp, "engine")
     sandbox.copy_engine(root)
-    sandbox.seed(root)
-    with open(os.path.join(root, "config", "toolchain.json"), encoding="utf-8") as fh:
+    seeded = os.path.join(tmp, "stack")  # the fixture config, which the run below finds as the toy HOME's ~/forge
+    sandbox.seed(root, stack=seeded)
+    with open(os.path.join(seeded, "config", "toolchain.json"), encoding="utf-8") as fh:
         real = json.load(fh)
     w = world(real, {e["name"]: e["version"] for e in real["tools"]}, {e["name"]: e["version"] for e in real["pip"]})
     home = os.path.join(w.base, "home")
     os.makedirs(home)  # mise is asked from HOME
+    shutil.copytree(seeded, os.path.join(home, "forge"))
     r = subprocess.run([sys.executable, os.path.join(root, "bin", "forge"), "toolchain"], capture_output=True, text=True,
                        env={**w.env(), "HOME": home, "PYTHONDONTWRITEBYTECODE": "1"})
     count = len(real["tools"]) + len(real["pip"]) + 2
