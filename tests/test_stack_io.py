@@ -31,6 +31,7 @@ sys.path.insert(0, sandbox.FORGE)
 from forge import cli, lib  # noqa: E402
 
 assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+lib.may_write = lambda: (True, "")  # the toy checkout is not the installed one; the refusal case below swaps it
 failures, looked = [], [0]
 
 
@@ -198,6 +199,18 @@ def main():
     code, out = forge("import", url, "--group", "web")
     check("a git URL imports", code == 0 and read(stack5, "skills/web/search/SKILL.md") == "search v1\n", (code, out))
     check("the commit is recorded", head in (read(stack5, "config/imports.json") or ""), read(stack5, "config/imports.json"))
+
+    # 5b. a checkout lib.may_write refuses (a linked worktree, a copy) writes nothing: the stack is the person's real ~/forge
+    # Red (seen): "a refused checkout imports nothing" failed with exit 0 and "added: skills/web/defuddle/SKILL.md" printed.
+    stack6 = fresh_stack("forge6")
+    lib.may_write = lambda: (False, "forge: toy is a linked worktree -- nothing written")
+    try:
+        code, out = forge("import", src, "--group", "web", "--server", "exa")
+    finally:
+        lib.may_write = lambda: (True, "")
+    check("a refused checkout imports nothing", code != 0 and "nothing written" in out and
+          not os.path.exists(os.path.join(stack6, "skills")) and not os.path.exists(os.path.join(stack6, "config", "imports.json")),
+          (code, out, digest(stack6, "")))
 
     # 6. wrong asks fail and name what was asked
     code, out = forge("import", src, "--group", "nope")

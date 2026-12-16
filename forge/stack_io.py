@@ -179,6 +179,10 @@ def cmd_import(a):
     if not groups and not servers:
         print("! forge import: name what to take: --group NAME and/or --server NAME")
         return 2
+    ok, why = lib.may_write()
+    if not ok:
+        print(why)
+        return 1
     tmp = None
     try:
         root, source, commit, tmp = resolve(a.source)
