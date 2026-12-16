@@ -2900,7 +2900,7 @@ def build_parser():
     c.set_defaults(fn=lambda a: completion.cmd(a, p))
     im = sub.add_parser("import", help="take skill groups and MCP servers from another stack (a folder or a git URL) into yours", formatter_class=RAW,
                         description="Copies skills/GROUP and the registry entries of the source into your stack and records the source, its commit and a sha256 per "
-                                    "file in config/imports.json. Profiles, hooks, permissions, forge.json and credentials are never taken (named as left out). "
+                                    "file in config/imports.json. Profiles, projects, hooks, forge.json and credentials are never taken (named as left out). "
                                     "--update takes upstream's changes and keeps, naming it, each file you edited. A server with a literal secret is refused.",
                         epilog=examples("forge import ~/other-stack --group web --server exa --apply", "forge import ~/other-stack --group web --update --apply"))
     im.add_argument("source", metavar="SRC", help="a folder or a git URL of the stack's shape (skills/, config/mcp-registry.json)")

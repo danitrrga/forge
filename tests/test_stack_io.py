@@ -94,9 +94,12 @@ def make_source(name, defuddle="defuddle v1\n"):
     put(src, "skills/other/mine/SKILL.md", "other\n")
     put(src, "config/mcp-registry.json", registry({"exa": EXA, "toy-echo": ECHO}))
     put(src, "config/forge.json", '{"integrations": {}}\n')
-    put(src, "config/profiles/p.json", "{}\n")
-    put(src, "config/hooks.json", "{}\n")
-    put(src, "config/permissions.json", "{}\n")
+    # Red (seen): "profiles is named as left out" failed -- the paths here were config/profiles, config/hooks.json and
+    # config/permissions.json, which forge never writes; a source with its real config/profile-defs, config/projects and config/gateway.json imported with no "left out" line.
+    put(src, "config/profile-defs/p.json", "{}\n")
+    put(src, "config/projects/app.claude.json", "{}\n")
+    put(src, "config/gateway.json", "{}\n")
+    put(src, "config/guard/rules.json", "{}\n")
     put(src, "credentials/secrets.json", '{"EXA_API_KEY": "must-never-be-copied"}\n')
     return src
 
@@ -124,10 +127,10 @@ def main():
     reg = json.loads(read(stack, "config/mcp-registry.json") or "{}").get("servers", {})
     check("server exa taken with its ${VAR} intact", reg.get("exa") == EXA, reg)
     check("the person's own server stays and an unasked one is not taken", "mine" in reg and "toy-echo" not in reg, sorted(reg))
-    for left in ("profiles", "hooks", "permissions", "credentials"):
+    for left in ("profiles", "projects", "hooks", "credentials"):
         check("%s is named as left out" % left, left in out and "left out" in out, out)
     check("profiles, hooks, permissions, secrets are not copied",
-          not any(os.path.exists(os.path.join(stack, p)) for p in ("config/profiles", "config/hooks.json", "config/permissions.json", "credentials")) and
+          not any(os.path.exists(os.path.join(stack, p)) for p in ("config/profile-defs", "config/projects", "config/gateway.json", "config/guard", "credentials")) and
           "must-never-be-copied" not in json.dumps(digest(stack, "")), digest(stack, ""))
     check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
     rec = json.loads(read(stack, "config/imports.json") or "null")

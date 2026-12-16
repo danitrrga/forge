@@ -1,7 +1,7 @@
 """`forge import` and `forge export`: skill groups and registry servers move between two stacks of the same shape
 (`skills/<group>/`, `config/mcp-registry.json`), with no converter. An import records where each thing came from and the sha256
 of each file it took in `config/imports.json`, so `--update` can tell a file upstream changed from one the person edited here.
-Profiles, hooks, permissions, the machine settings and credentials are never taken: a source that holds them is read and they are
+Profiles, projects, hooks (the gateway and guard), the machine settings and credentials are never taken: a source that holds them is read and they are
 named as left out, since a profile's permissions and env would run on the importer's machine."""
 import hashlib
 import json
@@ -16,9 +16,9 @@ from . import lib
 IMPORTS = "imports.json"
 REGISTRY = "mcp-registry.json"
 # What a source may hold that is never taken: (name printed, paths in the source).
-LEFT_OUT = (("profiles", ("config/profiles",)),
-            ("hooks", ("config/hooks.json", "config/hooks")),
-            ("permissions", ("config/permissions.json", "config/permissions")),
+LEFT_OUT = (("profiles", ("config/profile-defs",)),
+            ("projects", ("config/projects",)),
+            ("hooks", ("config/gateway.json", "config/guard")),
             ("forge.json", ("config/forge.json",)),
             ("credentials", ("credentials", "config/secrets.json")))
 URL = re.compile(r"^([a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.I)
