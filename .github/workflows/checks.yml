@@ -129,6 +129,14 @@ jobs:
           python-version: "3.12"
       - name: allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The real mise, at the version the plugin pin was measured on: tests/test_plugin_pin_mise.py reads forge's mise config with it
+      # (a fake cannot render a template); without it that file prints NOT RUN, NOT ARMED and exits 77.
+      - name: mise (pinned)
+        env:
+          MISE_VERSION: v2026.12.6
+        run: |
+          curl -fsSL https://mise.run | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
 
   # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
@@ -155,6 +163,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: mise (pinned)
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          MISE_VERSION: v2026.12.6
+        run: |
+          Invoke-WebRequest "https://github.com/jdx/mise/releases/download/$env:MISE_VERSION/mise-$env:MISE_VERSION-windows-x64.zip" -OutFile "$env:RUNNER_TEMP\mise.zip"
+          Expand-Archive "$env:RUNNER_TEMP\mise.zip" -DestinationPath "$env:RUNNER_TEMP\mise"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\mise\mise\bin"
+      - name: a plugin's pin, against the real mise
+        if: ${{ runner.os == 'Windows' }}
+        run: python tests/test_plugin_pin_mise.py
       - name: line endings and links
         run: python tests/test_gitattributes.py
       - name: the toy world's home

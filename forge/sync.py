@@ -41,7 +41,7 @@ import os
 import subprocess
 import sys
 
-from forge import adapters, framework, lib, marketplace, mcp, memory, skills, sysutil, world as worlds
+from forge import adapters, framework, lib, mcp, memory, plugins, skills, sysutil, world as worlds
 
 CFG = os.path.join(lib.ROOT, "config")
 
@@ -348,6 +348,8 @@ def _run(argv, rule, world):
             if isinstance(lines, adapters.base.Stopped):
                 break
         else:
+            for line in plugins.write(ctx, name, prof):  # the settings file, ignore block and registration of each plugin the project lists
+                print(line)
             print()
 
     for a in adapters.active():
@@ -364,11 +366,11 @@ def _run(argv, rule, world):
                 print(_unreadable(e))
         print()
 
-        # The machine's marketplace registry (config/forge.json `local_plugins`): after everything else, so a run with the key
-        # off prints what it always printed. Silent when every folder is registered.
-        local = marketplace.local_step(ctx)
+        # `local_plugins` in config/forge.json is refused (a plugin folder of one's own is `forge plugin add --edit`): after everything
+        # else, so a run with the key off prints what it always printed.
+        local = plugins.local_refusal()
         if local:
-            print("== local plugins (machine registry) ==")
+            print("== local plugins ==")
             for line in local:
                 print(line)
             print()

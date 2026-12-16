@@ -452,7 +452,7 @@ try:
     check("plugin add: no other call holds the key", [c for c in done if c["key"] and c not in inst] == [], done)
     check("plugin add: forge's own environment never held the key", os.environ.get("GITHUB_TOKEN") == before, os.environ.get("GITHUB_TOKEN"))
     for tool, argv in (("git", ["status"]), ("mise", ["where", "http:pinned@" + SHA])):
-        subprocess.run([tool] + argv, capture_output=True, env=os.environ.copy())
+        subprocess.run([shutil.which(tool)] + argv, capture_output=True, env=os.environ.copy())
     check("a git and a mise where run after the install do not hold the key", [c for c in calls()[len(done):] if c["key"]] == [], calls()[len(done):])
     leaks = []
     for base, _, names in os.walk(TOY):

@@ -248,6 +248,7 @@ reset()
 forge_json()
 lib.ROOT = os.path.join(TOY, "checkout")
 os.makedirs(os.path.join(lib.ROOT, "plugins"), exist_ok=True)
+sandbox.git(lib.ROOT, "init", "-q")  # forge's write deny asks git which files the checkout tracks
 code, out = plugin_add_edit(folder)
 if code != 0 and "Developer Mode" in out:
     print("NOT RUN, NOT ARMED: this machine cannot make a symbolic link:", out.strip()[-200:])
@@ -265,13 +266,14 @@ sync.CFG, lib.PROJECTS = w.cfg, w.pdir
 real = lib.context
 lib.context = lambda argv: lib.Ctx(True, {"app"}, True)
 try:
-    with contextlib.redirect_stdout(io.StringIO()):
+    sync_out = io.StringIO()
+    with contextlib.redirect_stdout(sync_out):
         code = sync.agent_config(["--apply"])
 finally:
     lib.context = real
 cs = calls()
 check("(d) the marketplace is added once, at the plugin's folder -- %s" % cs,
-      [c["argv"] for c in cs] == [["plugin", "marketplace", "add", os.path.join(lib.ROOT, "plugins", "toylocal"), "--scope", "local"]], cs)
+      [c["argv"] for c in cs] == [["plugin", "marketplace", "add", os.path.join(lib.ROOT, "plugins", "toylocal"), "--scope", "local"]], (cs, sync_out.getvalue()[-800:]))
 got = lib.read_json(os.path.join(proj, ".claude", "settings.local.json")) or {}
 check("(d) the project that lists it has it enabled -- %s" % got.get("enabledPlugins"), (got.get("enabledPlugins") or {}).get("toylocal@toylocal") is True, got)
 
