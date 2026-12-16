@@ -206,9 +206,56 @@ def case_pause(root):
         S.ok("pause control: --resume refuses it: %r" % (r.stdout + r.stderr)[-200:], "nothing to resume" in r.stdout + r.stderr)
 
 
+def case_pause_live(root):
+    """The git-setup pause stops every live worker of the batch (R1 of fix round 3): a worker that planted the change cannot plant it again once the owner undid it.
+    T1 changes the remote and settles, T2 is still running: the fence stops T2 (its record kept, `paused`), and the resume sends it a follow-up and carries on to done,
+    T2 started once. Seen red on the code before:
+      FAIL: pause live: T2 was stopped at the fence: got 'running', want 'stopped'
+      FAIL: pause live: --resume reaches done: ..."""
+    w = twr.world(tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], cap=2, behave={"units": {"T1": {"tamper": ["remote"]}, "T2": "later"}})
+    helpers.git(w.repo, "config", "remote.origin.url", "https://example.test/a.git")
+    r = w.run(root=root)
+    m = twr.line_of(r)
+    S.ok("pause live: the run is fenced: %r" % r.stdout[-300:], bool(m) and m.group(2) == "needs-owner")
+    if not m:
+        return
+    run = m.group(1)
+    S.ok("pause live: the message says what to do: %r" % m.group(3)[:500], "undo" in m.group(3).lower() and "new baseline" in m.group(3) and "stopped" in m.group(3))
+    t2 = [d for d in w.dispatches().values() if d["unit"] == "T2"]
+    S.eq("pause live: T2 was stopped at the fence", [d["state"] for d in t2], ["stopped"])
+    helpers.git(w.repo, "config", "remote.origin.url", "https://example.test/a.git")  # the owner undoes the change
+    helpers.write(w.dir, "go-T2", "")
+    r = w.run("--resume", run, root=root)
+    m = twr.line_of(r)
+    S.ok("pause live: --resume reaches done: exit %d, %r" % (r.returncode, (r.stdout + r.stderr)[-300:]), bool(m) and m.group(2) == "done")
+    S.eq("pause live: T2 was started once and sent a follow-up", ([u for u in twr.units(w) if u == "T2"], len([c for c in w.calls() if c.get("send") and "paused" in str(c["send"].get("body"))])), (["T2"], 1))
+
+
+def case_pause_many(root):
+    """A seat that left more than 5 paths: the fence message names every one (R3), and `stray_seen` is dropped once the seat is judged, strays or not (R4). Seen red:
+      FAIL: pause many: the message names all 8 paths: got ... 'and 3 more'
+      FAIL: pause many: stray_seen is dropped after a clean resume: got {'r1': [...]}"""
+    many = {"tamper": ["stray_many"]}
+    w, run, _ = drive(root, {"r1": [many, many]}, "pause many")
+    r = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, env=w.env())
+    m = re.search(r"run (\S+) needs-owner", r.stdout)
+    if not m:
+        S.ok("pause many: the close stopped needs-owner: %r" % r.stdout[-300:], False)
+        return
+    run = m.group(1)
+    S.ok("pause many: the message names all 8 paths: %r" % r.stdout[-500:], all("stray%d.txt" % i in r.stdout for i in range(8)) and "more" not in r.stdout)
+    wt = worktree_of(w, run, "r1")
+    for i in range(8):
+        os.remove(os.path.join(wt, "stray%d.txt" % i))
+    r2 = w.run("--resume", run, root=root)
+    m2 = twr.line_of(r2)
+    S.ok("pause many: a clean resume reaches done: %r" % (r2.stdout + r2.stderr)[-200:], bool(m2) and m2.group(2) == "done")
+    S.eq("pause many: stray_seen is dropped after a clean resume", w.state(run).get("stray_seen"), {})
+
+
 if __name__ == "__main__":
     try:
-        for case in (case_config, case_tamper, case_quiet, case_stray, case_resume, case_pause):
+        for case in (case_config, case_tamper, case_quiet, case_stray, case_resume, case_pause, case_pause_live, case_pause_many):
             case(ROOT)
     finally:
         with twr.WORLDS_LOCK:

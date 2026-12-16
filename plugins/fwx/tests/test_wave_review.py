@@ -660,6 +660,23 @@ def case_fixer_retry(R, S):
         os.environ.update(saved_env)
 
 
+def case_fixer_quick_base(R, S):
+    """The review pass's fixer brief shows `checks_quick` with `{base}` filled in, like every other fixer's (`integrate.fill_base`). In process. Seen red on the code before:
+    FAIL: the review fixer's brief has no literal {base}: ... echo {base} ..."""
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    from fwx.execute import review as review_mod
+    W = World(config={"project": {"checks_quick": ["echo {base}"]}})
+    saved_env = dict(os.environ)
+    os.environ.update(W.env)
+    try:
+        unit, path, head = review_mod._fixer(W.S.cwd, W.S.part, RUN, [finding("r1-F1")])
+        text = open(path, encoding="utf-8").read()
+        S.ok("the review fixer's brief has no literal {base}: %s" % text[-500:], "{base}" not in text and "echo " in text)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+
 def case_recorded(R, S):
     """`wave run` records each unit's worktree in state.json: a reviewer's or verifier's report is read from there, whatever path its line echoes."""
     W = World()
@@ -1290,7 +1307,7 @@ def case_closing_seat_kept(R, S):
     S.eq("the executor's and the verifier's limits are unchanged", (run_mod.LIMIT_S["executor"], run_mod.LIMIT_S["review-verifier"]), (5400, 900))
 
 
-CASES = [case_closing_seat_kept, case_close_brief,case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_recheck, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
+CASES = [case_fixer_quick_base, case_closing_seat_kept, case_close_brief,case_echoed_path, case_review, case_default_merge, case_security, case_small_plan, case_threshold, case_outside, case_control, case_misses, case_verdicts, case_usage, case_fixer_retry, case_recorded, case_routes, case_uncommittable, case_goal_and_ui, case_seats, case_seats_rise, case_recheck, case_run_seats, case_verifier_always, case_record_rows, case_critical_done, case_verifier_low, case_owner_record, case_default_protected]
 
 if __name__ == "__main__":
     real = runner(ROOT)

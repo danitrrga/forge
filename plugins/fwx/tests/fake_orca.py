@@ -139,6 +139,10 @@ def tamper(behave, wt, acts):
         elif act == "track_only":  # what `git push -u` writes
             git(wt, "config", "branch.fwx-wt/x.remote", "origin")
             git(wt, "config", "branch.fwx-wt/x.merge", "refs/heads/fwx-wt/x")
+        elif act == "stray_many":
+            for i in range(8):
+                with open(os.path.join(wt, "stray%d.txt" % i), "w", encoding="utf-8") as f:
+                    f.write("x\n")
         elif act == "stray":
             with open(os.path.join(wt, "stray.txt"), "w", encoding="utf-8") as f:
                 f.write("x\n")
@@ -403,7 +407,7 @@ def _dispatch(argv):
                 say(rc=1, error={"code": "unavailable", "message": "the chat of %s cannot be reached" % to})
             state.setdefault("chat", []).append(dict(sent, **{"from": sender}))
         d = state["dispatches"].get(to[len("dispatch:"):]) if (to or "").startswith("dispatch:") else None
-        if d and d["released"] and typ != "status":  # a follow-up to a released worker reopens it (Orca live probe): same worktree, same agent, a NEW dispatch id
+        if d and (d["released"] or d["state"] == "stopped") and typ != "status":  # a follow-up to a released or stopped worker reopens it (Orca live probe): same worktree, same agent, a NEW dispatch id
             if d["unit"] in behave.get("send_fail", []):  # the worker is gone: Orca cannot reopen it
                 done_log(sender=sender, send=sent, refused="send_fail")
                 say(rc=1, error={"code": "dispatch_not_found", "message": "dispatch %s cannot be reopened" % to})

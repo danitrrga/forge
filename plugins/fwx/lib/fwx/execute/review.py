@@ -407,7 +407,7 @@ def _fixer(top, part_dir, run, fix):
         json.dump(fix, f, indent=1)
         f.write("\n")
     try:
-        quick = evidence.project_commands(cfg["project"]["checks_quick"])
+        quick = integrate.fill_base(top, cfg, out(top, "rev-parse", "HEAD"), evidence.project_commands(cfg["project"]["checks_quick"]))  # `{base}` as the commit it stands for, as the other fixers' briefs
         facts = brief.fix_facts(fix, source, data["tasks"], quick, data["size"]["tag"], ctx, unit, subparts=list(ctx["paths"].get("subplans") or ()))
         problems = brief.missing(facts)
         if problems:
