@@ -381,6 +381,25 @@ check("a shared `plugins` naming a missing plugin adds nothing and installs noth
 row = plugins_row(shr={"shared": "team.json"})
 check("plugins row: FAIL for a shared plugin that is missing, naming `forge plugin add`", row.level == "FAIL" and "gone" in row.detail and "forge plugin add" in row.detail, row)
 
+# a member's own `plugins` stay when the shared file sets `plugins` too (the one field that adds up).
+# Seen failing: "FAIL a member's own plugin survives a shared file that lists plugins" (the rule of `rich` was missing: skills.layered
+# dropped the member's `plugins`; the project came out with plugins ['toy'] only).
+write(os.path.join(TOY, "proj-both", "team.json"), json.dumps({"plugins": ["toy"]}))
+out, skipped = projects_of(both={"shared": "team.json", "plugins": ["rich"]})
+check("a member's own plugin survives a shared file that lists plugins",
+      out.get("both", {}).get("plugins") == ["rich", "toy"] and "Bash(rich-tool run:*)" in out.get("both", {}).get("permissions", {}).get("allow", []), (out.get("both"), skipped))
+
+# a shared file whose `plugins` holds a non-string is skipped with a reason, never a crash.
+# Seen failing: "TypeError: unhashable type: 'dict'" out of lib.projects() (lib.with_shared put the items in dict.fromkeys unchecked).
+write(os.path.join(TOY, "proj-bad", "team.json"), json.dumps({"plugins": [{"bad": 1}]}))
+try:
+    out, skipped = projects_of(bad={"shared": "team.json", "plugins": ["rich"]})
+    crashed = None
+except TypeError as e:
+    out, skipped, crashed = {}, [], e
+check("a shared file with a non-string in `plugins` is skipped with a reason, not a crash",
+      crashed is None and "bad" not in out and len(skipped) == 1 and "plugins" in skipped[0][1], (crashed, skipped))
+
 # the settings file, the permissions and the ignore block of a plugin that asks for them, through forge sync
 write(os.path.join(lib.STACK, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"rounds": 7, "models": {"planner": {"small": "opus"}}}}}))
 lib.settings.cache_clear()
@@ -533,6 +552,19 @@ try:
     code, out = run_cli("plugin", "remove", "pinned")
     check("plugin remove: a pin goes from toolchain.json with its link", code == 0 and not os.path.lexists(link)
           and "http:pinned" not in json.dumps(lib.read_json(toolchain.MANIFEST)), (code, out))
+
+    # a plugin pinned, then switched to the person's own clone with --edit: an update leaves the clone's link alone.
+    # Seen failing: "FAIL a pinned plugin switched to --edit keeps its clone link on update" -- the link was moved to the mise install
+    # ('plugin pinned2: ddddddd -> c0ffee6 ...; plugins/pinned2 -> .../installs/pinned2/c0ffee...').
+    run_cli("plugin", "add", "owner/pinned2@" + "d" * 40)
+    run_cli("plugin", "add", "pinned2", "--edit", mine)
+    link2 = os.path.join(lib.MACHINE, "plugins", "pinned2")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plugins.move_pin("pinned2", True)
+    check("a pinned plugin switched to --edit keeps its clone link on update",
+          code == 0 and os.path.realpath(link2) == os.path.realpath(mine) and "left alone" in out.getvalue(), (code, out.getvalue(), os.path.realpath(link2)))
+    run_cli("plugin", "remove", "pinned2")
 
     # a private pin that GitHub answers 404: the plugins row names the repository and the two key classes
     open(os.path.join(TOY, "private"), "w").close()

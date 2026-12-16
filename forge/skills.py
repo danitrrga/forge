@@ -1154,6 +1154,7 @@ def layered(prof, fn):
     if why:  # a refused shared file: the loader names why, on the project as it is written
         return prof
     shared = shared or {}
+    shared = {k: v for k, v in shared.items() if k != "plugins"}  # the member's own plugins add to the team's (lib.with_shared)
     d, _ = resolve_lists({**prof, **shared}, lib.settings().get("skill_keep"), fn)
     return {k: v for k, v in d.items() if k not in shared}
 

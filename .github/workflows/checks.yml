@@ -183,6 +183,16 @@ jobs:
       - name: a plugin's pin, against the real mise
         if: ${{ runner.os == 'Windows' }}
         run: python tests/test_plugin_pin_mise.py
+      # The suite's in-process Windows cases (the toolchain row, mise's file, the pip interpreter) run here; the part that drives a fake mise as
+      # a shell script is Linux-only and ends the file with NOT RUN, NOT ARMED (exit 77), which is neither a pass nor a fail.
+      - name: the toolchain's Windows cases
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          rc=0
+          python tests/test_toolchain.py || rc=$?
+          if [ "$rc" -eq 77 ]; then rc=0; fi
+          exit $rc
       - name: line endings and links
         run: python tests/test_gitattributes.py
       - name: the toy world's home
