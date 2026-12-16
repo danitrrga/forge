@@ -76,9 +76,9 @@ class CiStop(Exception):
     """The project has CI (`has_ci`) and CI cannot give the answer: the caller stops and the owner decides; the checks are never run here in its
     place. `detail` is the text for whoever reads the stop (the failed jobs of a red run)."""
 
-    def __init__(self, why, detail="", red=False):
+    def __init__(self, why, detail="", red=False, tails=None):
         super().__init__(why)
-        self.detail, self.red = detail, red  # `red`: CI ran the commit and it failed (a verdict), not an answer that is missing or undecided
+        self.detail, self.red, self.tails = detail, red, tails or {}  # `tails`: a red run's failed jobs' log tails (`_log_tails`), for the fixer of the base  # `red`: CI ran the commit and it failed (a verdict), not an answer that is missing or undecided
 
 
 class Conflict(Exception):
@@ -200,11 +200,12 @@ def base_green(top, base, say, cfg):
         if bad:
             if not has_ci(top, base):
                 return no("%s on %s is %s" % (CI_WORKFLOW, branch, ", ".join(sorted({" ".join(x[1:3]).strip() for x in bad}))))
-            lines = []
+            lines, tails = [], {}
             for x in bad:
                 jobs = _failed_jobs(top, found, x[3])
+                tails.update(_log_tails(top, found, x[3], jobs))
                 lines.append("run %s %s: %s, failed jobs: %s" % (x[3], x[2] or "with no conclusion", x[4] or "no URL", ", ".join(jobs) or "none named"))
-            raise CiStop("base %s is red in CI: %s" % (base[:8], "; ".join(lines)), "\n".join(lines), red=True)
+            raise CiStop("base %s is red in CI: %s" % (base[:8], "; ".join(lines)), "\n".join(lines), red=True, tails=tails)
         say("base checks: CI passed %s (%s on %s, success)" % (base[:7], CI_WORKFLOW, branch))
         return True
 

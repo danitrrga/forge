@@ -973,17 +973,19 @@ def case_base_ci_stops(R, S):
             helpers.git(sc.cwd, "commit", "-q", "-m", "the CI workflow")
         return sc
 
-    def stub(rows, jobs="", other=(), commit=False):
+    def stub(rows, jobs="", other=(), commit=False, log=""):
         """The fake gh: the push query answers `rows` in turn (one list of (status, conclusion) per call, the last one for every later call), the
         jobs query answers `jobs`, the query of the sha in any event (the push query found nothing) answers `other`, anything else is an error."""
         count = os.path.join(helpers.mkdtemp("fwx-count-"), "n").replace("\\", "/")
         text = ""
         for i, row in enumerate(rows, 1):
             text += 'if [ "$n" -ge %d ]; then out=\'%s\'; fi\n' % (i, "".join("%s\\t%s\\t%s\\t55\\t%s\\n" % (CI, st, co, RUN) for st, co in row))
-        return ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n"api repos/example/toy/actions/runs?head_sha="*) printf \'%s\'; exit 0;;\n'
+        view = ('"run view 55 "*) printf \'%s\\n\'; exit 0;;\n' % log) if log else ""
+        script = ('case "$*" in\n*/actions/runs/55/jobs*) echo \'%s\'; exit 0;;\n"api repos/example/toy/actions/runs?head_sha="*"&event=push&"*) ;;\n"api repos/example/toy/actions/runs?head_sha="*) printf \'%s\'; exit 0;;\n'
                 '*) echo "unexpected query: $*" >&2; exit 1;; esac\n'
                 '%sn=0; if [ -f %s ]; then read n < %s; fi; n=$((n+1)); echo $n > %s\nout=\'\'\n%sprintf "$out"\n' % (jobs, "".join("%s\\t%s\\t%s\\t56\\t%s\\n" % (CI, st, co, RUN) for st, co in other),
                 "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m moved\n" if commit else "", count, count, count, text))  # builtins only: the PATH has no cat
+        return script.replace('case "$*" in\n', 'case "$*" in\n' + view, 1)
 
     def go(sc, gh, **env):
         before = ran(runs)
@@ -1037,6 +1039,19 @@ def case_base_ci_stops(R, S):
     got = args_of(r) or {}
     S.eq("ci red, own commit: base_fix, exit 0", (r.returncode, bool((got.get("base_fix") or {}).get("brief"))), (0, True))
     S.ok("ci red, own commit: the fixer's why names the failed job", "suite" in ((got.get("base_fix") or {}).get("why") or ""), repr(got.get("base_fix")))
+    # The fixer of a CI-red base gets the failed jobs' log tails as a fixer of a red gate does. Seen failing: FAIL: ci red, own commit: the fixer's brief holds the log tail of the failed job
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[("completed", "failure")]], jobs, log="suite\\ttest step\\tAssertionError: expected 3"))
+    got = args_of(r) or {}
+    text = open((got.get("base_fix") or {}).get("brief") or os.devnull, encoding="utf-8").read()
+    S.ok("ci red, own commit: the fixer's brief holds the log tail of the failed job", "AssertionError: expected 3" in text and "suite" in text, text[-400:])
+    sc = scene()
+    sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+    r, n = go(sc, stub([[("completed", "failure")]], jobs))  # the fake answers the log query with an error: the names only, the same base_fix
+    got = args_of(r) or {}
+    text = open((got.get("base_fix") or {}).get("brief") or os.devnull, encoding="utf-8").read()
+    S.ok("ci red, own commit, no log from gh: base_fix still, with the job name and no tail", bool(got.get("base_fix")) and "suite" in text and "AssertionError" not in text, text[-300:])
     sc = scene()
     sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
     r, n = go(sc, stub([[]]))
