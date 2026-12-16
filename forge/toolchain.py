@@ -22,7 +22,7 @@ import re
 import shutil
 import subprocess
 
-from forge import lib
+from forge import lib, sysutil
 
 # config/toolchain.json is user data (the engine's git ignores config/); examples/toolchain.json is the template.
 MANIFEST = os.path.join(lib.ROOT, "config", "toolchain.json")
@@ -210,6 +210,9 @@ def check():
     [(label, path, text)]}) and the mise and python3 that were asked. A list that cannot be read or is empty
     is one FAIL named `toolchain`."""
     todo = {"tools": [], "pip": [], "files": []}
+    if sysutil.WINDOWS:  # mise there holds only some tools, the rest come from their own installers (winget, Claude Code's)
+        return [lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "the mise toolchain is set up on Linux and macOS only; "
+                           "on Windows each tool comes from its own installer")], todo, ""
     if not os.path.exists(MANIFEST):
         return [lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "no config/toolchain.json, so no third-party tool is pinned "
                            "(examples/toolchain.json is the template)")], todo, ""

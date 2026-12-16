@@ -53,6 +53,27 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from forge import cli, lib, toolchain  # noqa: E402
 import sandbox  # noqa: E402
+
+
+def windows_case():
+    """On Windows the toolchain row is a SKIP `NOT RUN, NOT ARMED`: mise there holds only some tools and the rest
+    come from their own installers (winget, Claude Code's), so every session start said "36 failing" for a
+    toolchain nobody set up there. Runs on every platform, sysutil.WINDOWS set. Red before the fix: "windows row =
+    (level, not armed) = ('FAIL', False), want ('SKIP', True)"."""
+    saved = lib.sysutil.WINDOWS, toolchain.MANIFEST
+    lib.sysutil.WINDOWS = True
+    toolchain.MANIFEST = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "toolchain.json")  # a list to check
+    try:
+        r = toolchain.row()
+    finally:
+        lib.sysutil.WINDOWS, toolchain.MANIFEST = saved
+    got = (r.level, r.detail.startswith(lib.NOT_ARMED))
+    if got != ("SKIP", True):
+        print("FAIL windows row = (level, not armed) = %r, want ('SKIP', True): %s" % (got, r.detail[:200]))
+        sys.exit(1)
+
+
+windows_case()
 if sys.platform != "linux":
     sandbox.not_run("toolchain and update stay Linux-only: the suite drives a fake mise and a fake python3 as shell scripts on PATH")
 
