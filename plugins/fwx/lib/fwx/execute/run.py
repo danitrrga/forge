@@ -326,6 +326,7 @@ class Run:
         self.head = args["base"]
         self.seq, self.counts = 0, {}
         self.ci_job = None  # the fixer of a red wave CI, once started (`wave_ci_tick`, `wave_ci_settle`)
+        self.wave_now = 0  # the number of the wave being run: a pending verdict of this wave or a later one is a resume's leftover, not ours to act on
         self.ci_seen = 0.0  # when the wave CI was last asked (monotonic)
         self.taken = set()  # journal entries past `seq` already replayed (a wave's reports, matched by unit)
         self.owed = []  # blockers the review left as `consider`: no fix can close them, the record cannot pass without the owner
@@ -911,7 +912,7 @@ class Run:
         """From `run_jobs`, while the next wave's executors run: look at the pending verdict now and then, and on red hand back the fixer's job (queued inside the
         cap) and tell each running executor once, in one follow-up message, which jobs are red and that a fixer owns them."""
         cur = self.st.get("wave_ci")
-        if not cur or cur.get("settled"):
+        if not cur or cur.get("settled") or cur["wave"] >= self.wave_now:
             return []
         if cur["verdict"] is None:
             if time.monotonic() - self.ci_seen < env_seconds("FWX_CI_POLL_S", ci_gate.POLL_S):
@@ -935,7 +936,7 @@ class Run:
         """Before the merge of the next wave (or the final one): wait for the verdict of the pending wave CI, so that no push cancels its run; on red with no fixer
         started yet, run it now. The branches of the fixer, to merge before the wave's own."""
         cur = self.st.get("wave_ci")
-        if not cur or cur.get("settled"):
+        if not cur or cur.get("settled") or cur["wave"] >= self.wave_now:
             return []
         limit = config.load(self.top)["project"]["check_timeout_s"]
         started = time.monotonic()
@@ -958,7 +959,7 @@ class Run:
     def wave_ci_close(self):
         """The wave after the pending verdict merged: the verdict is settled."""
         cur = self.st.get("wave_ci")
-        if cur and not cur.get("settled"):
+        if cur and not cur.get("settled") and cur["wave"] < self.wave_now:
             cur["settled"] = True
             self.ci_job = None
             self.save()
@@ -1185,6 +1186,7 @@ class Run:
             self.merge([], update=True)
             for i, w in enumerate(todo):
                 self.at("wave %s" % w["n"])
+                self.wave_now = w["n"]
                 jobs = [self.executor(t["id"], args["models"]["executor"][t["id"]], t["brief"], self.head, self.beside(t["id"])) for t in w["tasks"] if t["id"] not in done]
                 self.run_jobs(jobs, 1 if w["serial"] else None, tick=self.wave_ci_tick)
                 first = self.wave_ci_settle()  # the fixer of the earlier wave's red CI merges before this wave's branches
