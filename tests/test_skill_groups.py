@@ -105,6 +105,18 @@ else:
     want("skills row with a second defuddle", (res.level, os.path.join("web", "defuddle") in res.detail, os.path.join("other", "defuddle") in res.detail),
          ("FAIL", True, True))
 
+# a checkout with no skills (a newcomer's: skills/ is the user's data, forge init makes none) has nothing to look at: a SKIP that says so, never
+# a FAIL that stops `forge init`. Seen failing first: FAIL skills row with no skills = ('FAIL', False), want ('SKIP', True)
+if hasattr(cli, "skills_row"):
+    empty = os.path.join(top, "empty")
+    os.makedirs(empty)
+    keep_root, lib.ROOT = lib.ROOT, empty
+    try:
+        res = cli.skills_row()
+    finally:
+        lib.ROOT = keep_root
+    want("skills row with no skills", (res.level, res.detail.startswith(lib.NOT_ARMED)), ("SKIP", True))
+
 # skill_keep.sets is refused, naming the folders that replace it
 put(lib.SETTINGS, json.dumps(dict(SETTINGS, skill_keep={"sets": {"web": ["defuddle"]}})))
 lib._settings.cache_clear()

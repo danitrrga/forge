@@ -70,11 +70,12 @@ SKILLS = [
 
 def skills_row():
     """The `skills` row: the skills of skills/ with their group folders (skills.leaves). A leaf name that two folders hold is a FAIL naming both
-    paths, since only one of them can be linked by that name; none at all is a FAIL too, since a row that looked at nothing proved nothing."""
+    paths, since only one of them can be linked by that name. None at all is a SKIP, NOT RUN, NOT ARMED: skills/ is the user's own data, so a
+    new checkout has none and `forge init` must not stop on it."""
     base = os.path.join(lib.ROOT, "skills")
     found, clashes = skills.leaves(base)
     if not found:
-        return lib.Result("FAIL", "skills", "looked at 0 skills in %s, so this row proved nothing" % lib.short(base))
+        return lib.Result("SKIP", "skills", lib.NOT_ARMED + "no skill in %s, so no name was looked at" % lib.short(base))
     if clashes:
         return lib.Result("FAIL", "skills", "%d leaf name(s) held twice, only the first is linked: %s" % (
             len(clashes), "; ".join("%s in %s and in %s" % (n, lib.short(a), lib.short(b)) for n, a, b in clashes)))
