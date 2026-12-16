@@ -637,12 +637,17 @@ def _kept(top, steps, head="HEAD", run=None):
     `wave merge --findings` that was ok."""
     found = {"reported": 0, "fix": 0, "consider": [], "note": [], "dismissed": [], "fixed": [], "outside": []}
     criteria, outside, tried, gaps, protected, severity, merged, carried = {}, [], [], [], [], {}, [], []
+    report_gaps = {}
     for rec in steps:
         res, args, step = rec.get("result"), rec.get("args"), rec.get("step")
         res, args = res if isinstance(res, dict) else {}, args if isinstance(args, dict) else {}
         if isinstance(res.get("gap"), str) and res["gap"] not in gaps:
             gaps.append(res["gap"])
+            if step == "report":
+                report_gaps[args.get("unit")] = res["gap"]
         if step == "report" and res.get("next") == "merge":
+            if report_gaps.get(args.get("unit")) in gaps:  # a rejection the unit's later merged report superseded (a repaired report rejected again, then a relaunch that was good) is no gap
+                gaps.remove(report_gaps.pop(args.get("unit")))
             outside += [o for o in res.get("outside") or [] if isinstance(o, dict)]
         elif step == "findings":
             for c in res.get("criteria") or []:

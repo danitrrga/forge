@@ -1047,6 +1047,13 @@ def case_base_ci_stops(R, S):
     sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
     r, n = go(sc, stub([[]]))
     S.eq("ci no run, own commit: still needs-owner, exit 1", (r.returncode, "base_fix" in r.stdout), (1, False))
+    # A base run that was cancelled (ci.yml cancels in-progress runs) or skipped proves nothing: only `failure` is red (review G-F3). Seen failing before:
+    # FAIL: ci cancelled, own commit: still needs-owner, no fixer: got (0, True), want (1, False)
+    for conclusion in ("cancelled", "skipped"):
+        sc = scene()
+        sc.commit("own.txt", "a wave\n\nFwx-Task: %s/T0" % os.path.basename(sc.part))
+        r, n = go(sc, stub([[("completed", conclusion)]], jobs))
+        S.eq("ci %s, own commit: still needs-owner, no fixer" % conclusion, (r.returncode, "base_fix" in r.stdout), (1, False))
     sc = scene()
     r, n = go(sc, stub([[("completed", "failure")]], jobs))
     S.eq("ci red, no commit of the part: still needs-owner, exit 1", (r.returncode, "base_fix" in r.stdout), (1, False))

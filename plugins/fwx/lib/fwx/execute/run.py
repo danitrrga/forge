@@ -37,12 +37,12 @@ FWX_RUN_LIMIT_S (seconds) so that a test need not wait minutes.
 
 Orca faults: the poll loop's calls (`show`, `last_text`, `peek_questions`, `send_status`, stop and release) are asked again by `orca.retrying` while Orca answers a transient fault
 (`runtime_unavailable`, a refused or reset connection, a CLI time-out), for FWX_ORCA_RETRY_S in all (300 s). Past it `orca.OrcaDown` ends the run as `Fenced` does: needs-owner, state
-`active`, workers kept, `--resume` re-polls the recorded workers by dispatch (`worker-show` by dispatch works across Orca runs); it is never `failed`. A run that is ending (`finish`) asks once.
+`active`, workers kept, `--resume` re-polls the recorded workers by dispatch (`worker-show` by dispatch); a recorded dispatch that Orca no longer knows ends the resumed run needs-owner naming it; the fence is never `failed`. A run that is ending (`finish`) asks once.
 Starting calls (`worker-start`, `run-create`) are never repeated. Any other OrcaError still ends the run failed.
 
 A rejected executor report (`wave report` says `relaunch` with a note, the report's `outside` list is what was wrong in all 8 cases of the data) is sent back to the same worker (`repair`):
 the note goes as a follow-up to its dispatch, which Orca reopens in the same session, worktree and branch under a new dispatch id (`orca.follow_up`), written on the worker's record; the run
-polls it as before and `wave report` judges its next `done` line. One repair per unit (`state["repaired"]`). When Orca refuses the follow-up (the worker is gone) or the repaired report is rejected
+polls it as before and `wave report` judges its next `done` line. One repair per unit (`state["repaired"]`, un-marked when Orca answered and refused; the lines it replaced stay on the record as `repaired_lines`, and a resume feeds them through `wave report` first, `replay_repairs`). When Orca refuses the follow-up (the worker is gone) or the repaired report is rejected
 too, the unit starts again as a new worker in a new worktree (attempt 2) with the note, as before this existed, and a third rejection ends the run (report._chain counts the stop). The review
 seats' relaunch (`wave findings` says `relaunch`) does not use it: a seat reads the diff fresh and holds no work a rewrite would keep, so a new seat costs minutes, not the 20-45 of an executor.
 
@@ -324,6 +324,7 @@ class Job:
         self.unit, self.role, self.model, self.brief, self.head, self.on_line = unit, role, model, brief, head, on_line
         self.branch, self.beside, self.seat = branch, beside, seat  # `seat`: the council seat is a reviewer (its agent file) that has its own agent and model
         self.note, self.prev, self.result = "", None, None
+        self.replaying = False  # `replay_repairs` is feeding the lines a repair replaced through `on_line`: no follow-up is sent for them
         self.rec, self.reopened = None, False  # the worker record being judged (set by `Run.judge`); True when `on_line` sent the report back to that same worker
 
 
@@ -492,7 +493,7 @@ class Run:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(body.rstrip("\n") + "\n")
-        orca.send_status(self.st["terminal"], self.orchestrator, subject, path)
+        orca.send_status(self.st["terminal"], self.orchestrator, subject, path, retry=not self.ending)
 
     def unreachable(self, e, what):
         return Stop("needs-owner", "cannot reach the orchestrator %s (%s), so %s" % (self.orchestrator, e, what))
@@ -525,6 +526,8 @@ class Run:
         done = self.st.setdefault("forwarded", {})
         try:
             msgs = orca.peek_questions(self.st["terminal"], self.orca_run)
+        except orca.OrcaDown:
+            raise
         except orca.OrcaError:
             self._check_sender()
             raise
@@ -600,6 +603,7 @@ class Run:
         key = "%s/%d" % (job.unit, k)
         rec = self.st["workers"].get(key)
         if rec:
+            self.replay_repairs(job, rec)
             return rec
         self._check_sender()
         have = {w["worktree"] for w in self.st["workers"].values()}
@@ -632,6 +636,20 @@ class Run:
         self.st["workers"][key] = rec
         self.note("worker %s started (%s, %s%s)" % (job.unit, job.role, model, ", attempt %d" % k if k > 1 else ""))
         return rec
+
+    def replay_repairs(self, job, rec):
+        """A resumed run: the lines this worker's reports had before it was repaired (`rec["repaired_lines"]`) go through `on_line` first, which takes the journal's rejection for each
+        without sending a follow-up again; then its current line (or its new dispatch) is judged as the journal's next entry."""
+        lines = rec.get("repaired_lines") or []
+        if not lines:
+            return
+        job.rec, job.replaying = rec, True
+        try:
+            for line in lines:
+                job.on_line(line)
+        finally:
+            job.replaying = False
+        job.note = ""
 
     def phase_parent(self):
         """The phase worktree when Orca lists it, so a worker's row goes under it; None (a top-level row) for a phase worktree Orca does not manage, or with no Orca."""
@@ -696,7 +714,12 @@ class Run:
 
     def poll(self, rec):
         """None while the worker goes on; else its last line (settled, or stopped for idling). Past its limit: Stop failed."""
-        info = orca.show(rec["dispatch"])
+        try:
+            info = orca.show(rec["dispatch"])
+        except orca.OrcaError as e:
+            if not isinstance(e, orca.OrcaDown) and orca.unknown_dispatch(e):
+                raise Stop("needs-owner", "Orca does not know the dispatch %s of %s (%s): the owner looks at its worktree %s" % (rec["dispatch"], rec["unit"], " ".join(str(e).split())[:150], rec["worktree"]))
+            raise
         state = info.get("state")
         rec["state"] = state
         waiting = _waiting(info)
@@ -865,7 +888,7 @@ class Run:
         unit (`state["repaired"]`); True when the worker was reopened, False when Orca refused (the worker is gone) and the caller relaunches as it always did."""
         rec = job.rec
         done = self.st.setdefault("repaired", [])
-        if rec is None or job.unit in done or not rec.get("dispatch"):
+        if job.replaying or rec is None or job.unit in done or not rec.get("dispatch"):
             return False
         done.append(job.unit)
         path = os.path.join(self.folder, "told", "repair-%s.md" % job.unit)
@@ -878,9 +901,12 @@ class Run:
             raise
         except orca.OrcaError as e:
             self._check_sender()
+            if orca.answered_no(e):  # Orca answered and did not reopen it: the unit is not repaired, so its relaunch's own rejection ends the run; a time-out may have reopened it, so that stays marked
+                done.remove(job.unit)
             self.note("worker %s could not be reopened for its rejected report (%s): it starts again in a new worktree" % (job.unit, " ".join(str(e).split())[:120]))
             self.save()
             return False
+        rec.setdefault("repaired_lines", []).append(rec["line"])
         rec.update(dispatch=new, released=False, state=None, line=None, started=time.time(), idle_since=None, settled_since=None, asking=None, asked_idle=None, ask_since=None)
         job.reopened = True
         self.note("worker %s: its report was rejected, sent back to the same worker" % job.unit)
@@ -906,9 +932,8 @@ class Run:
             if nxt == "merge":
                 job.result = r["branch"]
                 return True
-            if nxt == "stop" and r.get("rejected") and unit in self.st.get("repaired", []) and not self.st.get("relaunched_after_repair", {}).get(unit):
-                # the repaired report is rejected too: the relaunch the run made before the repair existed, once (the next rejection ends the run)
-                self.st.setdefault("relaunched_after_repair", {})[unit] = True
+            if nxt == "stop" and r.get("rejected") and (job.rec or {}).get("repaired_lines"):
+                # the repaired report is rejected too: the relaunch the run made before the repair existed, once (the relaunch's own rejection has no repaired line, so it ends the run)
                 job.note = "\nYour last report was rejected, so write it again: %s." % r["rejected"]
                 return False
             if nxt == "relaunch":

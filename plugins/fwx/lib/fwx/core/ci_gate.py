@@ -204,7 +204,7 @@ def base_green(top, base, say, cfg):
             for x in bad:
                 jobs = _failed_jobs(top, found, x[3])
                 lines.append("run %s %s: %s, failed jobs: %s" % (x[3], x[2] or "with no conclusion", x[4] or "no URL", ", ".join(jobs) or "none named"))
-            raise CiStop("base %s is red in CI: %s" % (base[:8], "; ".join(lines)), "\n".join(lines), red=True)
+            raise CiStop("base %s is red in CI: %s" % (base[:8], "; ".join(lines)), "\n".join(lines), red=any(x[2] == "failure" for x in bad))  # a cancelled, skipped or unfinished run proves nothing: only `failure` is a red verdict
         say("base checks: CI passed %s (%s on %s, success)" % (base[:7], CI_WORKFLOW, branch))
         return True
 
