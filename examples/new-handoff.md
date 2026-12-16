@@ -1,6 +1,6 @@
 # Finish setting up {{NAME}} for the agent framework
 
-You are a coding agent in {{FOLDER}}, a new `{{STACK}}` project that forge has just registered with the agent framework on. Two
+You are a coding agent in {{FOLDER}}, a `{{TEMPLATE}}` project that forge has just set up with its plugins on. Two
 fields cannot be known without looking at the project, so forge left them unset, and `forge doctor {{NAME}}` says `NOT RUN, NOT ARMED`
 for them until they are set.
 
@@ -27,7 +27,7 @@ For each: the proposed value, and the command you ran to check it with what it r
 - `checks_quick`: a list of shell commands, each finishing in seconds and exiting 0 on the project as it is. They are what runs
   after every task of a wave; the slow, full checks are `checks` below. Check: run each one and report its exit code and time.
 
-`checks` is already set from the stack: {{CHECKS}}. Run each one here; if one does not run on this project, say so and propose its
+`checks` is already set from its template: {{CHECKS}}. Run each one here; if one does not run on this project, say so and propose its
 replacement in the same block.
 
 ## Also
