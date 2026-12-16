@@ -893,6 +893,10 @@ def case_base_ci_retry(R, S):
     """DTC-337: the base check's own read (`rows_of`, a `gh api --jq` of its own) is tried again on a transient failure, as every `gh` read is
     (core/gh.py `retry`): an `HTTP 502` once and then the green run is CI passed, with the checks not run here. The fake counts its tries in a
     file. A gh that fails on every try ends as before (3 tries, then `CI not used` and the checks run here), and an HTTP 404 is one try.
+    The fake counts its tries with shell builtins: the PATH of a run holds git, bash and sh only (helpers.git_tools), so a `wc` is found on
+    Windows (Git's bin) and not on Linux, where the count was empty and the fake answered green at once (CI, fwx tests 3/3):
+      FAIL: a transient gh failure is retried: two tries: got 1, want 2
+      FAIL: an HTTP 404 is one try: got ('CI passed', 0, 1), want ('CI not used', 1, 1)
     Seen failing on the code before this change (the first failure ended the check):
       FAIL: a transient gh failure is retried: got 'CI not used', want 'CI passed'
       FAIL: a transient gh failure is retried: the checks are not run here: got (0, 1), want (0, 0)
@@ -906,7 +910,7 @@ def case_base_ci_retry(R, S):
         helpers.git(sc.repo, "remote", "add", "origin", "https://github.com/example/toy.git")
         want = "repos/example/toy/actions/runs?head_sha=%s&event=push&branch=master&per_page=100" % sc.head()
         gh = ('case "$*" in "api %s --jq "*) ;; *) echo "unexpected query: $*" >&2; exit 1;; esac\n' % want
-              + 'echo x >> %s\nn=$(wc -l < %s)\nif [ "$n" -le %d ]; then echo "%s" >&2; exit 1; fi\n' % (count, count, fails, msg)
+              + 'echo x >> %s\nn=0; while read _; do n=$((n+1)); done < %s\nif [ "$n" -le %d ]; then echo "%s" >&2; exit 1; fi\n' % (count, count, fails, msg)
               + 'printf "%%s\\t%%s\\t%%s\\n" %s completed success\n' % CI)
         if os.path.exists(count):
             os.remove(count)
