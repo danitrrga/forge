@@ -137,15 +137,16 @@ def _show(top, rev, path):
     return r.stdout if r.returncode == 0 else None
 
 
-def _quick(top, cfg, say=lambda line: None):
-    """{ran, cmds, rc}: project.checks_quick, run in the checkout; rc is 0 or the first exit that is not. A check stopped by
+def _quick(top, cfg, say=lambda line: None, base=None):
+    """{ran, cmds, rc}: project.checks_quick, run in the checkout, each with `{base}` in its text replaced by `base` (the head before this merge: a check
+    can scan only the commits about to be pushed; `cmds` keeps the text as written); rc is 0 or the first exit that is not. A check stopped by
     `project.check_timeout_s` is rc 1 as before, and the result also has `timed_out` (those commands) and `limit` (the seconds each
     had), so that it is not taken for a failing check; `say` says so with what to do (only then: the shape is unchanged otherwise)."""
     cmds = evidence.project_commands(cfg["project"]["checks_quick"])
     limit = cfg["project"]["check_timeout_s"]
     rc, late = 0, []
     for c in cmds:
-        r = verify.run_check(c, top, limit)
+        r = verify.run_check(c.replace("{base}", base) if base else c, top, limit)
         if r["timed_out"]:
             late.append(c)
             say("quick check %s timed out after %d s: raise `project.check_timeout_s` if the check needs longer" % (c, limit))
@@ -376,10 +377,10 @@ def _update_from_default(top, cfg, run, result, say, soft=False):
         result["ok"], result["conflict"], result["remaining"] = False, {"branch": "origin/" + name, "files": files}, []
         return 1, result
     say("merged origin/%s into the phase branch" % name)
-    result["head"] = verify.head(top)
+    before, result["head"] = result["head"], verify.head(top)
     if _setup_again(top, cfg["project"]["worktree_setup"], result, say):
         return 1, result
-    result["quick"] = _quick(top, cfg, say)
+    result["quick"] = _quick(top, cfg, say, before)
     result["ok"] = result["quick"]["rc"] == 0
     return None
 
@@ -412,8 +413,8 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     result = {"ok": False, "head": verify.head(top), "merged": [], "conflict": None, "remaining": [], "locked": [],
               "findings_check": {"ok": True, "problems": []}, "quick": {"ran": False, "cmds": [], "rc": 0},
               "verify": {"ran": False, "rc": None, "line": ""}, "trusted": [], "protected": []}
+    before = result["head"]  # `{base}` of the quick checks: the head before this merge
     if update:
-        before = result["head"]
         step = _update_from_default(top, cfg, run, result, say, soft=True)
         if result["head"] != before:
             result["base"] = update_base(top, cfg)
@@ -460,7 +461,7 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
     # (the marker makes it a no-op when no dependency file changed).
     if _setup_again(top, cfg["project"]["worktree_setup"], result, say):
         return 1, result
-    result["quick"] = _quick(top, cfg, say)
+    result["quick"] = _quick(top, cfg, say, before)
     result["ok"] = result["quick"]["rc"] == 0
     if final and result["ok"]:
         told = []
