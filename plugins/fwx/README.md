@@ -318,6 +318,10 @@ On Windows it also needs Git for Windows (a project's checks and worktree setup 
 needs `python` or `py` on `PATH` (`bin/fwx.cmd` tries `python`, then `py -3`, and exits 1 saying so when neither runs Python 3).
 `fwx wave run` also needs the Orca app and its command line (`orca` on `PATH`, at least the version `orca/orca-plugin.json` names under `engines`) because
 every agent of a part is an Orca worker, and refuses with a line that says so when it is missing; discuss, plan and the mortems do not need Orca.
+A run survives Orca's own faults: while Orca answers `runtime_unavailable` (restarting), a refused or reset connection or a CLI time-out, the calls of the poll loop are asked again with a
+growing pause for `FWX_ORCA_RETRY_S` (300 s); past that the run is fenced (`needs-owner`, state `active`, workers kept, exit 3), never `failed`, and `fwx wave run --resume <run>` polls its workers
+again. An executor whose report is rejected (for its `outside` list) gets the note back as a follow-up to its own dispatch: Orca reopens the worker with its memory, in the same worktree, under a new
+dispatch id, which the run records and polls; one repair per task, and when Orca cannot reopen it, or the rewrite is rejected too, the task starts again in a new worktree as before.
 The UI walk needs agent-browser 0.43.0 (forge's toolchain row installs it, or any install of that version on `PATH`).
 
 ## Contributing

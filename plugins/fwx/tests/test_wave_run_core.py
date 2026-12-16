@@ -51,16 +51,16 @@ def case_loop(root, S):
         return
     run = m.group(1)
     starts = w.starts()
-    S.eq("loop: starts in order (T1 relaunched once, wave 2 after wave 1, and no review: it belongs to the close)", units(w), ["T1", "T1", "T2", "T3"])
+    S.eq("loop: starts in order (T1's rejected report is rewritten by T1 itself, no second start; wave 2 after wave 1; no review: it belongs to the close)", units(w), ["T1", "T2", "T3"])
     most = max([x["open_before"] for x in starts] or [0]) + 1
     S.ok("never more open workers than the cap -> %d open, cap 1" % most, most <= 1)
     t3 = next((x for x in starts if x["unit"] == "T3"), None)
     wave1 = helpers.git(w.cwd, "log", "--format=%H", "--grep", "work T2").split()
     S.ok("loop: wave 2 starts at the head wave 1 merged into", bool(t3 and wave1) and subprocess.run(
         ["git", "-C", w.repo, "merge-base", "--is-ancestor", wave1[0], t3["head"]]).returncode == 0)
-    relaunch = [x for x in starts if x["unit"] == "T1"]
-    S.ok("loop: the rejected report's relaunch carries the rejection note", len(relaunch) == 2 and "was rejected" in relaunch[1]["spec"]
-         and "outside item 1" in relaunch[1]["spec"] and "was rejected" not in relaunch[0]["spec"])
+    back = [c["send"] for c in w.calls() if c.get("reopened")]
+    S.ok("loop: the rejected report goes back to T1 as a follow-up carrying the rejection note (test_wave_run_faults.py has the repair)", len(back) == 1 and "outside item 1" in back[0]["body"]
+         and "was rejected" not in [x for x in starts if x["unit"] == "T1"][0]["spec"])
     for x in starts:
         who = "loop: %s" % x["unit"]
         env = (x["settings"] or {}).get("env", {})
@@ -72,7 +72,7 @@ def case_loop(root, S):
         spec = x["spec"] or ""
         S.ok(who + ": the spec holds the agent body, the brief line and the worker_done line",
              orca_mod.agent_body(x["marker"]["role"]) in spec and "Your brief is" in spec and "worker_done" in spec, "spec %r" % spec[:200])
-    S.eq("loop: roles", [(x["unit"], x["marker"]["role"]) for x in starts], [("T1", "executor"), ("T1", "executor"), ("T2", "executor"), ("T3", "executor")])
+    S.eq("loop: roles", [(x["unit"], x["marker"]["role"]) for x in starts], [("T1", "executor"), ("T2", "executor"), ("T3", "executor")])
     calls = w.calls()
     S.ok("loop: no call carries an Orca session variable", all(not any(c["env"].values()) for c in calls), "got %r" % [c["env"] for c in calls if any(c["env"].values())][:1])
     S.eq("loop: one `orca repo add`", len([c for c in calls if c["argv"][:2] == ["repo", "add"]]), 1)
