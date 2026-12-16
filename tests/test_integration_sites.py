@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """T5 of docs/portable-design.md (in the data history): the call sites outside forge/hooks.py read config/forge.json.
 Codex off writes no `.codex/`, no `.agents/` links and no ignore line, and relinks no
-$CODEX_HOME/skills; Hindsight off runs neither its config writer nor its runtime check, and
-memory_doctor does not check what is off; relink_skills with no `skills/` or with none in it says
+$CODEX_HOME/skills; memory_doctor does not check what is off; relink_skills with no `skills/` or with none in it says
 SKIP and links nothing; a repo-owned project with Codex on gets its ignore line in
 .git/info/exclude instead of a refusal and exit 1; MCPORTER_CONFIG in a project's Codex config comes
 from forge.json's skill_keep.common_env, and is not written when the file has none.
 
 The generator runs in-process against a toy HOME and a toy config/ (test_sync_agent_config.py's
-way: HOME is swapped before the import, everything that reaches systemd or the Hindsight runtime is
+way: HOME is swapped before the import, everything that reaches systemd is
 stubbed); relink_skills.py and memory_doctor.py run as scripts from a toy root that carries its own
 config/forge.json. Nothing real is written.
 
@@ -67,7 +66,7 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib  # noqa: E402
-# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# The cases switch consent on and test what forge does with them; off Linux forge does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 # hooks reads the settings file when it is imported, and this checkout's config/forge.json is private
@@ -76,7 +75,7 @@ lib.LINUX_ONLY_INTEGRATIONS = ()
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
 with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
-from forge import hooks, memory, sync  # noqa: E402
+from forge import hooks, sync  # noqa: E402
 from forge import sysutil  # noqa: E402
 
 if not sysutil.can_symlink():  # Windows without Developer Mode: the Codex skill mirror is made of links
@@ -103,18 +102,15 @@ def stub(module, name, result):
     setattr(module, name, f)
 
 
-# Everything that reaches ~/.claude/settings.json, ~/.codex or the Hindsight runtime
-# is stubbed; the two Hindsight stubs say whether they ran, which is what the gate is about.
+# Everything that reaches ~/.claude/settings.json or ~/.codex is stubbed.
 stub(hooks, "write_user_settings", "   user settings (stub)")
 stub(hooks, "write_codex_hooks", "   codex hooks (stub)")
-stub(memory, "write_hindsight_config", "   hindsight config (stub)")
-stub(memory, "check_hindsight_runtime", None)
 
 _n = [0]
 
 
 def forge_json(integrations, **top):
-    """A toy config/forge.json, lib pointed at it; returns its path. Codex and Hindsight are what the
+    """A toy config/forge.json, lib pointed at it; returns its path. Codex is what the
     tests switch, so a name not given is off. `codex_harness` is true unless `top` says otherwise: this
     suite is about where Codex's files go, and the switch has its own suite (test_codex_harness.py)."""
     _n[0] += 1
@@ -193,7 +189,7 @@ def skill(project):
 
 # 1. Codex off: nothing under .codex/ or .agents/, no ignore line, and the run says why. Codex on, the
 # same project, is the control: the same assertions would pass vacuously on a run that wrote nothing.
-forge_json({"codex": False, "hindsight": True})
+forge_json({"codex": False})
 code, out, d = generate("codex-off", {}, prepare=lambda p: (repo(p), skill(p)))
 check("codex off: exit 0", code == 0, "exit %r\n%s" % (code, out))
 check("codex off: no `.codex/`", not os.path.lexists(os.path.join(d, ".codex")),
@@ -205,7 +201,7 @@ check("codex off: no ignore line", not os.path.exists(os.path.join(d, ".gitignor
 check("codex off: the run says NOT RUN, NOT ARMED",
       any("NOT RUN, NOT ARMED" in l and "codex" in l for l in out.splitlines()), "output:\n%s" % out)
 
-forge_json({"codex": True, "hindsight": True})
+forge_json({"codex": True})
 code, out, d = generate("codex-on", {}, prepare=lambda p: (repo(p), skill(p)))
 check("control, codex on: `.codex/config.toml` and the `.agents/skills/s1` link are written",
       os.path.isfile(os.path.join(d, ".codex", "config.toml")) and os.path.islink(os.path.join(d, ".agents", "skills", "s1")),
@@ -214,19 +210,6 @@ check("control, codex on: the project's .gitignore carries both lines",
       lines_of(os.path.join(d, ".gitignore")) == [".codex/", ".agents/"], "%r" % (lines_of(os.path.join(d, ".gitignore")),))
 check("control, codex on: not repo-owned, the line goes to .gitignore and not to exclude",
       "codex/" not in read(os.path.join(d, ".git", "info", "exclude")), read(os.path.join(d, ".git", "info", "exclude")))
-
-# 2. Hindsight off: neither its config writer nor its runtime check runs, and the section says so.
-forge_json({"codex": False, "hindsight": False})
-code, out, _ = generate("hs-off", {}, globals_=True, prepare=repo)
-check("hindsight off: write_hindsight_config and check_hindsight_runtime are not called",
-      "write_hindsight_config" not in called and "check_hindsight_runtime" not in called, "called %r" % (called,))
-check("hindsight off: the run says NOT RUN, NOT ARMED",
-      any("NOT RUN, NOT ARMED" in l and "hindsight" in l for l in out.splitlines()), "output:\n%s" % out)
-check("hindsight off: exit 0", code == 0, "exit %r\n%s" % (code, out))
-forge_json({"codex": False, "hindsight": True})
-code, out, _ = generate("hs-on", {}, globals_=True, prepare=repo)
-check("control, hindsight on: both are called",
-      "write_hindsight_config" in called and "check_hindsight_runtime" in called, "called %r" % (called,))
 
 # 3. A repo-owned project (writes_tracked_files false) with Codex on: the line goes to
 # .git/info/exclude, the repo's own .gitignore is not touched, and the run exits 0.
@@ -410,23 +393,19 @@ check("control, relink_skills with codex on: both mirrors are linked",
 
 MEMORY = (DOCTOR, os.path.join("forge", "memory.py"), os.path.join("forge", "mcp.py"),
           os.path.join("forge", "owned.py"))  # mcp.py imports it
-for label, integrations in (("both off", {}), ("both on", {"codex": True, "hindsight": True})):
+for label, integrations in (("both off", {}), ("both on", {"codex": True})):
     root, home = toy_root("doctor-" + label.replace(" ", "-"), integrations, *MEMORY)
     seed(os.path.join(root, "config", "memory-known-empty.json"), '{"known": {}}')
     code, out = run_script(root, home, DOCTOR)
-    shown = {k: k in out for k in ("codex-trust", "codex-untrusted", "hindsight-config")}
-    if integrations and not sysutil.LINUX:  # a child process: off Linux Hindsight is off (lib.LINUX_ONLY_INTEGRATIONS), Codex's checks run
-        check("memory_doctor with codex and hindsight on, off Linux: Codex's checks run, Hindsight's not",
-              shown["codex-trust"] and not shown["hindsight-config"], "exit %r, shown %r\n%s" % (code, shown, out))
-    elif integrations:
-        check("control, memory_doctor with codex and hindsight on: their checks run, and the missing rendered config FAILs",
-              all(shown.values()) and code == 1 and "FAIL" in out and "hindsight-config" in out,
-              "exit %r, shown %r\n%s" % (code, shown, out))
+    shown = {k: k in out for k in ("codex-trust", "codex-untrusted")}
+    if integrations:
+        check("control, memory_doctor with codex on: its checks run and it exits 0",
+              all(shown.values()) and code == 0, "exit %r, shown %r\n%s" % (code, shown, out))
     else:
-        check("memory_doctor, codex and hindsight off: none of their checks run, and it exits 0",
+        check("memory_doctor, codex off: none of its checks run, and it exits 0",
               not any(shown.values()) and code == 0, "exit %r, shown %r\n%s" % (code, shown, out))
-        check("memory_doctor, codex and hindsight off: it says NOT RUN, NOT ARMED for each",
-              len(re.findall(r"NOT RUN, NOT ARMED", out)) >= 2 and "codex" in out and "hindsight" in out, out)
+        check("memory_doctor, codex off: it says NOT RUN, NOT ARMED for it",
+              len(re.findall(r"NOT RUN, NOT ARMED", out)) >= 1 and "codex" in out, out)
 
 failed = bool(failures)
 for f in failures:

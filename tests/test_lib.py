@@ -940,7 +940,7 @@ def settings_cases(tmp):
         want("settings with no file", exits(lib.settings), ("exit", missing_line))
         want("on('codex') with no file", exits(lib.on, "codex"), ("exit", missing_line))
 
-        lib.SETTINGS = put("off.json", '{"integrations": {"codex": false, "gsd": true, "hindsight": "false"}}')
+        lib.SETTINGS = put("off.json", '{"integrations": {"codex": false, "gsd": true, "agy": "false"}}')
         want("on('codex') on a file holding false", lib.on("codex"), False)
         # D5: `gsd` is no longer an integration, so even a file that still holds the key true cannot make it one, and a
         # caller that names it fails loudly. Red on 987388c: "on('gsd') on a file still holding the leftover key true is
@@ -948,7 +948,7 @@ def settings_cases(tmp):
         want("on('gsd') on a file still holding the leftover key true is a ValueError",
              str(raised(lib.on, "gsd")).startswith("('raised', 'ValueError'"), True)
         want("lib.gsd_patched is gone", hasattr(lib, "gsd_patched"), False)
-        want("on('hindsight') on the string 'false'", lib.on("hindsight"), False)
+        want("on('agy') on the string 'false'", lib.on("agy"), False)
         want("on('codeX'), a name that is no integration", str(raised(lib.on, "codeX")).startswith("('raised', 'ValueError'"), True)
 
         got = lib.settings()
@@ -969,13 +969,21 @@ def settings_cases(tmp):
         # want True" (it was an integration, so lib.on answered the file's false instead of raising).
         lib.SETTINGS = put("legacy.json", '{"integrations": {"codex": true, "jev": false, "caveman": true, "mempalace": false, "agent_browser": true}}')
         want("on('codex') on a file that still carries removed integrations' keys", lib.on("codex"), True)
-        want("on('hindsight') with its key absent beside them", lib.on("hindsight"), False)
+        want("on('agy') with its key absent beside them", lib.on("agy"), False)
         # agent_browser went with the UI walk it served (nothing asks for the tool any more): a machine's forge.json may keep the key. Red on
         # master, with agent_browser still in INTEGRATIONS: "on('agent_browser') on a file that still carries the removed key = True, want ..."
         for gone in ("jev", "caveman", "mempalace", "agent_browser"):
             want("on(%r) on a file that still carries the removed key" % gone,
                  str(raised(lib.on, gone)).startswith("('raised', 'ValueError'"), True)
 
+        # Hindsight was removed: its key, true or false, is refused with the line that says what replaced it (the cases of
+        # tests/test_integrations.py run it through `forge sync` and `forge doctor`).
+        for val in ("true", "false"):
+            lib.SETTINGS = put("hindsight-%s.json" % val, '{"integrations": {"codex": true, "hindsight": %s}}' % val)
+            lib.settings.cache_clear()
+            got = exits(lib.settings)
+            want("a file with integrations.hindsight %s" % val,
+                 isinstance(got, tuple) and "hindsight was removed" in str(got[1]) and "claude-mem-lite" in str(got[1]), True)
         lib.SETTINGS = put("later.json", '{"integrations": {"codex": true}}')
         want("a path read first time", lib.on("codex"), True)
         put("later.json", '{"integrations": {"codex": false}}')
@@ -995,7 +1003,7 @@ def settings_cases(tmp):
         saved = sysutil.LINUX
         try:
             only = list(lib.LINUX_ONLY_INTEGRATIONS)
-            want("the Linux-only integrations", sorted(only), ["consent", "hindsight"])
+            want("the Linux-only integrations", sorted(only), ["consent"])
             sysutil.LINUX = False
             want("off Linux, on() of each Linux-only integration switched on", [lib.on(n) for n in only], [False] * len(only))
             want("off Linux, switched_on() of each is the file's true", [lib.switched_on(n) for n in only], [True] * len(only))
@@ -1014,10 +1022,10 @@ def settings_cases(tmp):
         lib.SETTINGS = real
         lib.settings.cache_clear()
 
-    want("INTEGRATIONS", lib.INTEGRATIONS, ("codex", "agy", "hindsight", "consent"))
+    want("INTEGRATIONS", lib.INTEGRATIONS, ("codex", "agy", "consent"))
     ours = json.load(open(os.path.join(FIXTURES, "forge.json")))
     want("tests/fixtures/config/forge.json integrations, all on",
-         ours["integrations"], {"codex": True, "hindsight": True})  # consent is absent from the fixture: off
+         ours["integrations"], {"codex": True})  # consent is absent from the fixture: off
     theirs = json.load(open(os.path.join(REPO, "examples", "forge.json")))
     want("examples/forge.json integrations, all off", theirs["integrations"], {n: False for n in lib.INTEGRATIONS})
     for key, empty in (("user_settings", {}), ("user_hooks", []), ("instruction_files_skip", []),

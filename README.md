@@ -28,7 +28,7 @@ git worktrees and reviews it. It is the part of forge this README leads with:
   it, every file written is named.
 - **`forge doctor` names what is broken and the command that fixes it.** One PASS / FAIL / SKIP / WARN line
   per check, exit 1 on a FAIL.
-- **Optional integrations that switch off cleanly.** Codex and Hindsight are each one switch.
+- **Optional integrations that switch off cleanly.** Codex, agy and the consent window are each one switch.
   Turning one off removes only the entries forge wrote.
 - **An agentic workflow that forge installs and configures.** `plugins/fwx` is a Claude Code plugin that takes work
   from discuss to plan, parallel worktree execution and review. One project field, `framework`, turns it on
@@ -135,8 +135,8 @@ source in a `referent:` line.
   security reviewer; the gate is GitHub CI when it can answer and the project's `checks` here when not, and a check CI cannot run goes in `checks_quick`); the project's state under `.fwx/`; the stage table; the Linear
   client and the `factory-issue` skill that offers work to the factory; the `premortem` and `execute` commands that carry a work item from the close of the discuss to the close of the phase (`plugins/fwx/skills/premortem/`, `plugins/fwx/skills/execute/`); and forge's
   framework step that installs all of it. No real session has closed yet.
-- **Retired:** MemPalace, a memory store that was tried and removed. The code projects keep claude-mem-lite, and Hindsight
-  stays an optional integration.
+- **Retired:** MemPalace, a memory store that was tried and removed. Every project keeps claude-mem-lite; Hindsight, tried as a second memory,
+  was removed.
 - **Planned, not built:** the factory's unattended runner, the weekly improvement, and an interactive version of the
   tree.
 
@@ -192,7 +192,7 @@ not yours to edit through forge.
 
 On Windows forge writes Claude Code's hooks in exec form (the Python that runs forge, no shell), renders its deny rules in the form
 Windows' Claude Code honours, denies Claude Code's PowerShell tool in every project it manages (Claude uses Git Bash, whose commands
-the guard reads) and keeps secret files private to your account. Hindsight memory, profiles, the consent window and the toolchain
+the guard reads) and keeps secret files private to your account. Profiles, the consent window and the toolchain
 stay Linux-only for now, and `forge doctor` says so. What each harness gets is in `docs/harness-support.md`.
 
 ### Your first skill and server
@@ -316,7 +316,6 @@ installed another way.
 | Integration | What it adds | What it needs | Default |
 |---|---|---|---|
 | `codex` | `~/.codex/skills`, each project's `.codex/config.toml` and `.agents/skills` links, so Codex sees the same skills; with `codex_harness` true in `config/forge.json` also its hook rows in `~/.codex/hooks.json` and each project's MCP servers in `.codex/config.toml`, with it false (the default, Codex as a reviewer) neither, and forge takes out only what it wrote | `codex` on PATH | off; `init` offers it when `codex` is found |
-| `hindsight` | the Hindsight coding-agent memory hooks and its rendered config | Hindsight's coding-agents package, `config/hindsight-coding-agents.json`, `node`; written for one machine's layout, so read `forge/memory.py` first | off |
 | `consent` | one user-scope `PreToolUse` hook row (`hooks/guard_tool_use.py --consent`, `onFailure: block`) that makes a push to a production branch, a command, or an MCP tool that acts on production wait for a yes in a window of its own; production is each project's `production` field and the rules are in `config/gateway.json` | Omarchy and `gum` for the built-in adapter, `python3` | off. Roll back: set `integrations.consent` to `false` and run `forge sync --apply --all`, which removes the row even when `config/gateway.json` is broken |
 
 ## Bring your own skills
@@ -403,7 +402,7 @@ macOS the deny rules and the guard are the protection, so keep the deny rules on
 
 ```
 forge init [--yes] [--with a,b] [--without a,b] [--track]   first run for a new checkout
-forge new PATH|NAME|@NAME [--stack S] [--profiles A,B] [--sets S] [--skills a,b] [--server N] [--account-server SERVICE[=PIN]] [--memory lite|hindsight|none] [--worktree-guard] [--no-baseline] [--no-git] [--apply]  register a directory, make a project (asks what no flag answers, in a terminal; `--sets @code:A` replaces the unscoped `--sets` for profile code), or make profile @NAME here
+forge new PATH|NAME|@NAME [--stack S] [--profiles A,B] [--sets S] [--skills a,b] [--server N] [--account-server SERVICE[=PIN]] [--memory lite|none] [--worktree-guard] [--no-baseline] [--no-git] [--apply]  register a directory, make a project (asks what no flag answers, in a terminal; `--sets @code:A` replaces the unscoped `--sets` for profile code), or make profile @NAME here
 forge sync [NAME | --all] [--apply]                         what would change (or change it), per project
 forge skills [--apply]                                      online skills from the manifest, the skill links in ~/.claude/skills
 forge doctor [NAME]                                         one line per check; exit 1 on a FAIL
@@ -467,7 +466,7 @@ schtasks /create /tn "forge prune" /sc hourly /tr "python <checkout>\bin\forge p
 
 - Linux, macOS, or Windows 11 with Developer Mode on.
 - Python 3.11 or newer, git, and Claude Code (`claude`).
-- Optional: `codex` for the Codex integration, `node` for the Hindsight hooks.
+- Optional: `codex` for the Codex integration, `node` for the read-injection scanner hook.
 
 `forge init` checks each one and says which are missing.
 

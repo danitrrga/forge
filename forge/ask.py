@@ -29,12 +29,12 @@ import sys
 from forge import configure, lib, memory, profiles, selector, suggest
 
 DEFAULT_LABEL = "default"  # the label of the project's own lists when a project offers profiles (profiles.default)
-# The memory integrations a project can be given (the project scopes of forge/hooks.py SCOPES, which read the project's `servers`), and
-# the registry servers each one means: a project is on one when its `servers` hold them. The others of lib.INTEGRATIONS are not memory.
+# The memory systems a project can be given, and the registry servers each one means: a project is on one when its `servers` hold
+# them. The others of lib.INTEGRATIONS are not memory.
 # `lite` is the claude-mem-lite plugin: no server, no integration switch; the answer adds the plugin to plugins_keep (with_memory_plugin),
 # and the generator derives its store from the project's name.
 LITE = "lite"
-MEMORY = {"hindsight": lib.INTEGRATION_SERVERS["hindsight"], LITE: ()}
+MEMORY = {LITE: ()}
 NONE = "none"
 
 
@@ -216,7 +216,7 @@ class Context:
 
 def memory_on(m):
     """Whether memory answer `m` may be chosen: an integration only when it is switched on in config/forge.json; the plugin always."""
-    return m == LITE or lib.switched_on(m)  # the shared data's word: a project made here may run where Hindsight does
+    return m == LITE or lib.switched_on(m)  # the shared data's word
 
 
 def memory_label(m):
@@ -491,19 +491,6 @@ def check_memory(ctx, ans, problems):
                     problems.append(refusal_text(e))
 
 
-def check_one_backend(ctx, ans, problems):
-    """One project, one memory backend (the doctor's memory-one-backend row): the memory answer and the memory plugin are two. The memory
-    plugin is counted wherever it comes from: the stack's --plugin, and skill_keep.common_plugins, which sync adds to a project that keeps plugins."""
-    plugins = list((ans.stack or {}).get("plugins", []))
-    keep = ctx.forge.get("skill_keep") if isinstance(ctx.forge.get("skill_keep"), dict) else {}
-    common = list(keep.get("common_plugins") or []) if plugins else []
-    if ans.memory and ans.memory != LITE and memory.LITE_PLUGIN in plugins + common:  # `lite` is that plugin: the same backend, not a second
-        problems.append("--plugin %s is a memory backend and --memory %s is another: one per project, never both" % (
-            memory.LITE_PLUGIN, ans.memory) if memory.LITE_PLUGIN in plugins else
-            "%s is in skill_keep.common_plugins, which sync adds to a project that keeps plugins (--plugin), and --memory %s is another "
-            "memory backend: one per project, never both" % (memory.LITE_PLUGIN, ans.memory))
-
-
 def check_stack(ctx, ans, problems):
     st = ans.stack
     if not st or ctx.stack is None:  # no stack: --stack is missing, and that is already said
@@ -536,7 +523,6 @@ def apply(ctx, ans):
     rows, new_defs = {}, {}
     apply_project(ctx, ans, problems)
     check_memory(ctx, ans, problems)
-    check_one_backend(ctx, ans, problems)
     check_stack(ctx, ans, problems)
     if ans.memory == LITE:
         ctx.proj["plugins_keep"] = with_memory_plugin(ctx.proj.get("plugins_keep") or [], ans)

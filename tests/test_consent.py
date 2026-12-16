@@ -70,7 +70,7 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, REPO)
 from forge import lib  # noqa: E402
-# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# The cases switch consent on and test what forge does with them; off Linux forge does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 
@@ -103,7 +103,7 @@ def world(consent, codex=False):
     """A toy forge.json with `consent` (True, False or None for the key absent), hooks reloaded over it (its rows
     are computed at import) and no file a run leaves."""
     _n[0] += 1
-    integrations = {"codex": codex, "gsd": False, "hindsight": False}
+    integrations = {"codex": codex, "gsd": False}
     if consent is not None:
         integrations["consent"] = consent
     lib.SETTINGS = os.path.join(TOY, "forge-%d.json" % _n[0])
@@ -270,7 +270,7 @@ GATEWAY = os.path.join(cfg_dir, "gateway.json")
 def set_consent(value):
     p = os.path.join(cfg_dir, "forge.json")
     fj = load(p)
-    fj["integrations"] = {k: False for k in ("codex", "gsd", "hindsight")}
+    fj["integrations"] = {k: False for k in ("codex", "gsd")}
     fj["codex_harness"] = False
     if value is not None:
         fj["integrations"]["consent"] = value

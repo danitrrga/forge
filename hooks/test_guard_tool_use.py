@@ -60,15 +60,10 @@ STORE = "credential store"
 BASH_BLOCK = [
     # One row per store pattern.
     ('cat ~/.openviking/ovcli.conf', STORE),
-    ('cat ~/.hindsight/claude-code.json', STORE),
-    ('cat ~/.hindsight/coding-agent.json', STORE),
-    ('head ~/.hindsight/coding-agent.json.bak', STORE),
-    ('cat ~/.hindsight/control.token', STORE),
-    ('cat ~/.hindsight/session.json', STORE),
-    ('cat ~/.hindsight/profiles/p.env', STORE),
-    ("ssh root@192.0.2.1 'pct exec 113 -- cat /etc/hindsight/gate.token'", STORE),
-    ('cat /etc/hindsight/cp.env', STORE),
-    ('cat /etc/hindsight/api.env | grep KEY', STORE),
+    ('cat ~/.memory/claude-code.json', STORE),
+    ("ssh root@192.0.2.1 'pct exec 113 -- cat /etc/server/gate.token'", STORE),
+    ('cat /etc/server/cp.env', STORE),
+    ('cat /etc/server/api.env | grep KEY', STORE),
     ('jq . config/secrets.json', STORE),
     ('tail -5 x/secrets.env', STORE),
     ('cat .env', STORE),
@@ -107,7 +102,7 @@ BASH_BLOCK = [
     ('cat ~/.claude.json', STORE),
     ('head -20 %s' % GF('config', 'secrets.json'), STORE),
     ('cat %s' % GF('config', 'secrets.yaml'), STORE),
-    ('cat %s' % GF('credentials', 'hindsight-bearer.txt'), STORE),
+    ('cat %s' % GF('credentials', 'bearer.txt'), STORE),
     # The real-incident shapes: a failed redaction, an interpreter, a substitution, a nested shell, a heredoc body.
     ("cat ~/.openviking/ovcli.conf | sed 's/key.*/<REDACTED>/'", STORE),
     ('python3 -c "import json;d=json.load(open(\'config/secrets.json\'));print(len(d))"', STORE),
@@ -160,8 +155,6 @@ BASH_BLOCK = [
     ('grep -r . ${HOME}/.docker', STORE),
     ('cat %s/.vercel/project-x.json' % HOME, STORE),
     ('grep -r x %s/.supabase' % HOME, STORE),
-    ('cd ~/.hindsight && grep x y', STORE),
-    ('cd ~/.hindsight/profiles; grep TOKEN coding-agent.env', STORE),
     ('cd ~/.config/gh && grep . hosts.yml', STORE),
     ('pushd ~/.aws', STORE),
     # NEW. Metadata with a wrapper in front, and readers that are not metadata. Red on master:
@@ -219,10 +212,9 @@ BASH_ALLOW = [
     'ls -la .env.local', 'stat .env.local', 'git check-ignore -v .env.local', 'git ls-files .env.local',
     'git status --short .env', 'rm .env.local', 'chmod 600 .env.local', 'mkdir -p ~/.ssh', 'git rm --cached .env.local',
     'test -f .env.local && echo present', '[ -f .env.local ] && echo present', 'ls ~/.ssh | head', 'du -sh ~/.aws',
-    'ls ~/.hindsight', 'ls -la ~/.kube/', 'ls .env 2>/dev/null',
+    'ls -la ~/.kube/', 'ls .env 2>/dev/null',
     # No walk of the folders above a store; what sits beside one stays readable.
-    'grep -r token ~', 'du -sh ~/.config', 'cat ~/.hindsight/coding-agents/x.log', 'tail ~/.hindsight/profiles/x.log',
-    'cat ~/.hindsight/coding-agents-logs/diag.jsonl', 'cat ~/.kubeconfig-notes.md',
+    'grep -r token ~', 'du -sh ~/.config', 'cat ~/.kubeconfig-notes.md',
     # Ordinary files whose names only contain a store's.
     'cat docs/credentials.md', 'grep -rn credentials docs', 'cat src/valid_dsa.py', 'cat config/mcp-registry.json',
     'cat config/projects/app.claude.json', 'cat .vercel/project.json', 'cat docker/.dockerignore',
@@ -492,7 +484,7 @@ PROJECT_CASES = [
     (GF(), 'rm -rf scripts/consent', 2, HARNESS),
     (FORGE_WT, 'rm -rf hooks', 2, HARNESS),
     (FORGE_WT, 'git checkout -- hooks/guard_tool_use.py', 2, HARNESS),
-    (GF(), 'cat credentials/hindsight-bearer.txt', 2, STORE),
+    (GF(), 'cat credentials/bearer.txt', 2, STORE),
     (GF(), 'cd credentials', 2, STORE),
     (GF(), 'cat config/secrets.yaml', 2, STORE),
     (FORGE_WT, 'jq . config/secrets.json', 2, STORE),
@@ -600,13 +592,7 @@ FILE_CASES = [
     ("Read", {"file_path": P(".env.sample")}, 0, ""),
     ("Edit", {"file_path": P(".env.tunnel.sample"), "old_string": "a", "new_string": "b"}, 0, ""),
     ("Read", {"file_path": P(".env.sample.local")}, 2, "protected file"),
-    ("Read", {"file_path": HOME + "/.hindsight/claude-code.json.disabled-20260917"}, 2, "protected file"),
-    ("Read", {"file_path": HOME + "/.hindsight/coding-agent.json"}, 2, "protected file"),
-    ("Read", {"file_path": HOME + "/.hindsight/control.token"}, 2, "protected file"),
-    ("Read", {"file_path": HOME + "/.hindsight/session.json"}, 2, "protected file"),
-    ("Read", {"file_path": HOME + "/.hindsight/profiles/p.env"}, 2, "protected file"),
-    ("Read", {"file_path": HOME + "/.hindsight/coding-agents/README.md"}, 0, ""),
-    ("Read", {"file_path": HOME + "/.hindsight/coding-agents-logs/diag.jsonl"}, 0, ""),
+    ("Read", {"file_path": HOME + "/.memory/claude-code.json.disabled-20260917"}, 2, "protected file"),
     ("Read", {"file_path": P("docs/credentials.md")}, 0, ""),
     ("Read", {"file_path": GF("config", "secrets.yaml")}, 2, "protected file"),
     ("Read", {"file_path": GF("config", "mcp-registry.json")}, 0, ""),
@@ -617,7 +603,7 @@ FILE_CASES = [
     ("Read", {"file_path": HOME + "/.aws/config"}, 2, "protected file"),
     ("Read", {"file_path": P("keys/id_ecdsa")}, 2, "protected file"),
     ("Read", {"file_path": P("keys/id_dsa")}, 2, "protected file"),
-    ("Read", {"file_path": GF("credentials", "hindsight-bearer.txt")}, 2, "protected file"),
+    ("Read", {"file_path": GF("credentials", "bearer.txt")}, 2, "protected file"),
     ("Grep", {"pattern": "x", "path": GF("credentials"), "output_mode": "content"}, 2, "protected file"),
     ("Read", {"file_path": HOME + "/.claude/settings.json"}, 0, ""),
     ("Read", {"file_path": P("src/valid_dsa.py")}, 0, ""),
@@ -1043,13 +1029,11 @@ else:
 R = forge_hooks.ROOT if forge_hooks else "<forge>"
 RP = forge_hooks.sysutil.rule_path(R) if forge_hooks else "/<forge>"
 CRED, CONFIG_SECRETS = "Read(%s/credentials/**)" % RP, "Read(%s/config/secrets*)" % RP
-HS_JSON, HS_TOKEN = "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)"
-HS_ENV = ["Read(~/.hindsight/*.env)", "Read(~/.hindsight/profiles/*.env*)"]
 KEYS = {k: "Read(~/.ssh/%s)" % k for k in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")}
 NOT_A_STORE = "none: a file the guard keeps agents from rewriting, not a credential store"
 A_PROJECT_FILE = "none: a file inside a project, which SECRET_DENY does not name; the guard is its layer"
 AGY_MCP = "none: Antigravity's resolved MCP config; its layers are agy's own deny rules (adapters/agy.py secret_deny_rules) and the guard"
-REMOTE = "none: a Hindsight server file on a remote host (/etc/hindsight), not on this machine"
+REMOTE = "none: a server file on a remote host (/etc/server), not on this machine"
 # The Windows stores under %APPDATA%, which SECRET_DENY renders on Windows only (forge/hooks.py WINDOWS_STORES).
 GH_WIN, VERCEL_WIN = "Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"
 
@@ -1075,8 +1059,8 @@ def secret_deny_table(mod):
         r"google/chrome/user data": "none: browser profiles; the guard is their layer",
         r"mozilla/": "none: browser profiles; the guard is their layer",
         r"microsoft/edge/user data": "none: browser profiles; the guard is their layer",
-        r"ovcli\.conf": "none: OpenViking's client config, retired for Hindsight",
-        r"/claude-code\.json": [HS_JSON],
+        r"ovcli\.conf": "none: OpenViking's client config, retired",
+        r"/claude-code\.json": A_PROJECT_FILE,
         r"gate\.token": REMOTE,
         r"secrets\.(?:json|env)": [CONFIG_SECRETS, CRED],
         r"/\.secrets\b": A_PROJECT_FILE,
@@ -1092,18 +1076,14 @@ def secret_deny_table(mod):
         r"/\.aws/credentials\b": ["Read(~/.aws/credentials)"],
         r"/\.kube/config\b": ["Read(~/.kube/config)"],
         r"/\.docker/config\.json\b": ["Read(~/.docker/config.json)"],
-        r"/coding-agent\.json": [HS_JSON],
-        r"/control\.token": [HS_TOKEN],
         r"credentials[^/]*\.local\b": A_PROJECT_FILE,
         r"/\.dev-credentials[^/]*$": A_PROJECT_FILE,
         r"/\.claude\.json": ["Read(~/.claude.json*)"],
         r"/\.aws/config\b": ["Read(~/.aws/config)"],
         # SECRET_FILES (Bash command words)
-        r"claude-code\.json": [HS_JSON],
+        r"claude-code\.json": A_PROJECT_FILE,
         r"cp\.env": REMOTE, r"api\.env": REMOTE,
         r"secrets\.json": [CONFIG_SECRETS, CRED], r"secrets\.env": [CONFIG_SECRETS, CRED],
-        r"coding-agent\.json": [HS_JSON],
-        r"control\.token": [HS_TOKEN],
         r"\.secrets\b": A_PROJECT_FILE,
         r"\.mcp\.json": ["Read(//**/.mcp.json)"],
         r"\.codex[\\/]config\.toml": ["Read(//**/.codex/config.toml)"],
@@ -1126,12 +1106,11 @@ def secret_deny_table(mod):
     # credentials/ (from the guard's location) and the store directories (from HOME).
     for p in mod.PROTECTED_FILES + mod.SECRET_FILES:
         if p.startswith((r"\.env(?:", r"(?<!process)", r"(?:^|/)\.env(?:", r"(?:^|[\s/'\"=])\.env(?=")):
-            t[p] = HS_ENV
+            t[p] = A_PROJECT_FILE
     for k in mod.SSH_KEYS:
         t[k] = [KEYS[next(n for n in KEYS if n in k)]]
     for name, rules in (("FORGE_CREDENTIALS", [CRED]), ("FORGE_CREDENTIALS_PATH", [CRED]),
                         ("FORGE_CONFIG_SECRETS", [CONFIG_SECRETS]), ("FORGE_CONFIG_SECRETS_PATH", [CONFIG_SECRETS]),
-                        ("HINDSIGHT_STORE", [HS_JSON, HS_TOKEN, *HS_ENV]), ("HINDSIGHT_DIRS", [HS_JSON, HS_TOKEN, *HS_ENV]),
                         ("STORE_DIRS", list(KEYS.values()) + ["Read(~/.aws/credentials)", "Read(~/.aws/config)"]),
                         ("HOME_STORE_DIRS", ["Read(~/.kube/config)", "Read(~/.docker/config.json)",
                                              "Read(~/.config/gh/hosts.yml)", "Read(~/.supabase/access-token)",

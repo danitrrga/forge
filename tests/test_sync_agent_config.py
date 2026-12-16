@@ -2,7 +2,7 @@
 """sync_agent_config.py rewrites files it does not own alone -- ~/.claude.json above all, which
 every Claude Code session writes too. This runs forge/sync.py's agent_config() in-process against a
 toy HOME and a toy config/ (the real machine is never touched: HOME is swapped before import, and
-everything that reaches systemd, VS Code or the Hindsight runtime is stubbed) and checks the ways a
+everything that reaches systemd or VS Code is stubbed) and checks the ways a
 run used to destroy what was already there.
 
 Each case seeds the state the old code got wrong, so every assertion has been seen to fail."""
@@ -65,36 +65,6 @@ def key(path):
     """A project's ~/.claude.json key: forward slashes, the form Claude Code writes (forge/mcp.py project_key)."""
     return mcp.project_key(path)
 
-
-_write_hindsight_config = memory.write_hindsight_config
-real_write_hindsight_config = lambda *a: sl(_write_hindsight_config(*a))  # noqa: E731  case 5 calls it on a toy ROOT
-_check_hindsight_runtime = memory.check_hindsight_runtime
-
-
-def real_check_hindsight_runtime(errs, *a):  # and case 17 this one, its line and errors spelled with /
-    got = _check_hindsight_runtime(errs, *a)
-    errs[:] = [sl(e) for e in errs]
-    return sl(got)
-# Everything that reaches the Hindsight runtime is stubbed, and each stub says
-# it ran: a run that went around one would reach the real thing and nothing here would notice.
-ran = set()
-
-
-def stub(module, name, result):
-    """Replace module.name. A name the module does not have is refused: the function moved, and a
-    stub set beside it would leave the real one to run (the real Hindsight runtime)."""
-    if not callable(getattr(module, name, None)):
-        sys.exit("STUB: %s has no %s -- nothing run" % (module.__name__, name))
-
-    def f(*args):
-        ran.add(name)
-        return result
-    setattr(module, name, f)
-
-
-stub(memory, "write_hindsight_config", "   hindsight config (stub)")
-stub(memory, "check_hindsight_runtime", None)
-STUBS = {"write_hindsight_config", "check_hindsight_runtime"}
 
 CJ = os.path.join(HOME, ".claude.json")
 failures = []
@@ -177,7 +147,6 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
     fence(pdir)
     for d in dirs.values():
         os.makedirs(d, exist_ok=True)
-    ran.clear()
     out, code = io.StringIO(), 0
     with contextlib.redirect_stdout(out):
         try:
@@ -188,12 +157,6 @@ def case(name, projects, relocations=(), only=None, globals_=False, secrets_link
             code = "raised %s: %s" % (type(e).__name__, e)
     exit_rule(name, code, out.getvalue())
     out = io.StringIO(sl(out.getvalue()))
-    if globals_ and lib.on("hindsight"):
-        check(ran == STUBS, "%s: stub(s) %s never ran -- the run went around them"
-              % (name, ", ".join(sorted(STUBS - ran))))
-    elif globals_:  # off Linux the Hindsight step does not run (lib.LINUX_ONLY_INTEGRATIONS): it must say so, and reach no stub
-        check(not ran and "hindsight config and runtime check -> NOT RUN" in out.getvalue(),
-              "%s: hindsight off here, stub(s) %s ran or the step did not say NOT RUN" % (name, ", ".join(sorted(ran))))
     return code, out.getvalue(), dirs
 
 
@@ -424,7 +387,7 @@ for label, cj, item, want in (
 
 # 5. A file written 0600 is never anything else, not for an instant: every chmod and replace the
 # write does is recorded with the mode its target has at that moment. Before the fix the temp
-# file was created at the umask default and chmodded after it held the text, the Hindsight
+# file was created at the umask default and chmodded after it held the text, a
 # config (a bearer in clear) was swapped in at 644 and chmodded after, and a .bak was 644 until
 # its chmod -- or for good, when it predated the file's mode.
 os.umask(0o022)
@@ -457,64 +420,6 @@ lib.write_text(sec, "three", mode=0o600, backup=True)
 check(mode_of(sec + ".bak") == 0o600, "a pre-existing 644 .bak of a 600 file stayed %o" % mode_of(sec + ".bak"))
 del seen[:]
 
-toy_root = os.path.join(TOY, "root")
-seed(os.path.join(toy_root, "config", "hindsight-coding-agents.json"), json.dumps({"apiToken": "${TOK}", "bank": "b"}))
-target = os.path.join(HOME, ".hindsight", "coding-agent.json")
-real_root, memory.ROOT = memory.ROOT, toy_root
-for label in ("created", "rewritten"):
-    errs = []
-    line = real_write_hindsight_config(run_ctx, {"TOK": "fake-%s" % label}, errs)
-    check(not errs and mode_of(target) == 0o600, "hindsight config %s: %r, mode %s, errors %r"
-          % (label, line, mode_of(target) and "%o" % mode_of(target), errs))
-    loose("hindsight config " + label)
-# A current config beside a 644 .bak (the machine's state on the bearer in both): the
-# unchanged-content return came before any .bak check, so the .bak stayed 644 for good.
-privmode.chmod(target + ".bak", 0o644)
-run_ctx = run_ctx._replace(apply=False)
-dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-run_ctx = run_ctx._replace(apply=True)
-line = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-check("would chmod 600 ~/.hindsight/coding-agent.json.bak (content current)" in dry
-      and "chmod 600 coding-agent.json.bak" in line and mode_of(target + ".bak") == 0o600,
-      "a current hindsight config and its 644 .bak: .bak %o, dry-run %r, apply %r" % (mode_of(target + ".bak"), dry, line))
-privmode.chmod(target, 0o644)  # the file alone: today's texts, unchanged
-run_ctx = run_ctx._replace(apply=False)
-dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-run_ctx = run_ctx._replace(apply=True)
-line = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-check(dry == "   would chmod 600 ~/.hindsight/coding-agent.json (content current)"
-      and line == "   config -> ~/.hindsight/coding-agent.json (content current, mode corrected to 600)"
-      and mode_of(target) == 0o600, "a current 644 hindsight config: mode %o, dry-run %r, apply %r" % (mode_of(target), dry, line))
-del seen[:]  # both were loose before these runs; they are chmodded, not written
-# A linked config: ~/.hindsight/coding-agent.json points at a current 600 file elsewhere, and the
-# once-ever .bak lib.write_json keeps beside that resolved file is 644. memory looked for the .bak
-# beside the link, where write_json never puts one, so the .bak holding the bearer was never seen.
-# Red on 1e34c0f: "a linked hindsight config and a 644 .bak beside its target: .bak 644, link kept
-# True, dry-run '   config -> ~/.hindsight/coding-agent.json (already current)', apply '   config
-# -> ~/.hindsight/coding-agent.json (already current)'".
-if CAN_SYMLINK:
-    elsewhere = os.path.join(TOY, "hindsight-real", "coding-agent.json")
-    os.makedirs(os.path.dirname(elsewhere))
-    os.rename(target, elsewhere)
-    os.rename(target + ".bak", elsewhere + ".bak")
-    os.symlink(elsewhere, target)
-    privmode.chmod(elsewhere + ".bak", 0o644)
-    before = read(elsewhere)
-    run_ctx = run_ctx._replace(apply=False)
-    dry = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-    dry_bak = mode_of(elsewhere + ".bak")
-    run_ctx = run_ctx._replace(apply=True)
-    line = real_write_hindsight_config(run_ctx, {"TOK": "fake-rewritten"}, [])
-    check(dry == "   would chmod 600 %s.bak (content current)" % sl(elsewhere) and dry_bak == 0o644
-          and line == "   config -> ~/.hindsight/coding-agent.json (content current, chmod 600 coding-agent.json.bak)"
-          and mode_of(elsewhere + ".bak") == 0o600 and mode_of(elsewhere) == 0o600
-          and os.path.islink(target) and read(elsewhere) == before,
-          "a linked hindsight config and a 644 .bak beside its target: .bak %o, link kept %s, dry-run %r, apply %r"
-          % (mode_of(elsewhere + ".bak"), os.path.islink(target), dry, line))
-    del seen[:]
-else:
-    UNARMED.append('a linked hindsight config')
-memory.ROOT = real_root
 os.chmod, os.replace = real_chmod, real_replace
 
 # 6. <project>/.codex/config.toml carries resolved secrets: it is written 0600, and a copy
@@ -696,7 +601,7 @@ for label, make in (("not UTF-8", lambda gi: open(gi, "wb").write(b"*.pyc\n\xff\
 
 # 10. A settings.json whose `env` is not an object is left as it is, said so on a '!' line of its
 # own (forge/cli.py's CHANGED shows those at session start), and the rest of the user scope still
-# runs. write_user_settings used to raise AttributeError on it, so ~/.codex/hooks.json and Hindsight
+# runs. write_user_settings used to raise AttributeError on it, so ~/.codex/hooks.json
 # never ran. The '!' line exits 1 (agent_config's exit rule): forge's env keys (the advisor switch
 # among them) are then not applied, which must not pass silently. A warning alone never rewrites the
 # file. The line used to come from Jev's setup.py; with Jev removed write_user_settings says it itself:
@@ -845,7 +750,6 @@ for i, (label, bad, why) in enumerate((
     lines = out.splitlines()
     check(code == 1 and "   ! %s -- nothing written for this project" % why in lines
           and "claude key: %s" % key(dirs["c"]) in out and "== ~/.claude.json (MCP servers, every project) ==" in lines
-          and "== Hindsight coding-agents (config + runtime) ==" in lines
           and not os.path.exists(os.path.join(TOY, name, "projects", "bad", ".claude")),
           "a project with %s: exit %r, '!' lines %r, later project %s, ~/.claude.json %s"
           % (label, code, [l for l in lines if l.lstrip().startswith("!")],
@@ -865,62 +769,12 @@ check(code == 1 and "/old/bad" in got and bad_dir not in got and len(said) == 1
       and "servers is not a list of strings" in said[0],
       "a relocation onto a badly typed project's key: exit %r, keys %r, relocation lines %r" % (code, sorted(got), said))
 
-# 17. The Hindsight files are read as objects: a canonical config/hindsight-coding-agents.json that
-# is valid JSON but not an object is an unreadable source, a '!' line with nothing rendered, and the
-# runtime check says nothing about it; a rendered ~/.hindsight/coding-agent.json or
-# .install-origin.json that is not one is no crash either. Red before: canonical 42
-# raised "AttributeError: 'int' object has no attribute 'items'" in write_hindsight_config and
-# "AttributeError: 'int' object has no attribute 'get'" in check_hindsight_runtime (true and [1]
-# the same, with 'bool' and 'list'); a [1] rendered file raised "AttributeError: 'int' object has
-# no attribute 'startswith'" and a [1] origin "AttributeError: 'list' object has no attribute 'get'".
-# The runtime check appends its failures to the list it is given, as write_hindsight_config does,
-# and returns only its status line: a missing staged runtime is one entry and None. Red before:
-# the prefix was sniffed by sync.py, and every call here "raised TypeError:
-# check_hindsight_runtime() takes 0 positional arguments but 1 was given".
 def attempt(fn, *a):
     try:
         return fn(*a)
     except Exception as e:
         return "raised %s: %s" % (type(e).__name__, e)
 
-
-real_root = memory.ROOT
-toy_root = os.path.join(TOY, "hindsight-shapes")
-canon = os.path.join(toy_root, "config", "hindsight-coding-agents.json")
-target = os.path.join(HOME, ".hindsight", "coding-agent.json")
-memory.ROOT = toy_root
-for text in ("42", "true", "[1]"):
-    reset_home()
-    seed(canon, text)
-    errs = []
-    line = attempt(real_write_hindsight_config, run_ctx, {}, errs)
-    rt_errs = []
-    runtime = attempt(real_check_hindsight_runtime, rt_errs)
-    check(line == "   ! forge/config/hindsight-coding-agents.json is not a JSON object -- nothing rendered"
-          and runtime is None and rt_errs == [] and not os.path.lexists(target),
-          "a canonical hindsight config holding %s: config line %r, runtime %r, runtime errors %r, %s rendered"
-          % (text, line, runtime, rt_errs, target.replace(HOME, "~") if os.path.lexists(target) else "nothing"))
-reset_home()
-seed(canon, json.dumps({"bank": "b", "autoInject": "recall"}))
-seed(target, "[1]")
-hook_js = os.path.join(HOME, ".hindsight", "coding-agents", "dist", "claude-hook.js")
-seed(hook_js, "autoInject")
-seed(os.path.join(HOME, ".hindsight", "coding-agents", ".install-origin.json"), "[1]")
-line = attempt(real_write_hindsight_config, run_ctx, {}, [])
-rt_errs = []
-runtime = attempt(real_check_hindsight_runtime, rt_errs)
-os.remove(hook_js)
-gone_errs = []
-gone = attempt(real_check_hindsight_runtime, gone_errs)
-check(line == "   config -> ~/.hindsight/coding-agent.json (replaced: was not a JSON object)"
-      and json.loads(read(target)) == {"bank": "b", "autoInject": "recall"}
-      and runtime == "   runtime -> ~/.hindsight/coding-agents honours autoInject 'recall' (unknown origin)"
-      and rt_errs == [] and gone is None
-      and gone_errs == ["hindsight: config asks for autoInject 'recall' but the staged runtime is missing "
-                        "(~/.hindsight/coding-agents/dist/claude-hook.js). Memory injection is not running."],
-      "a rendered config and an install origin holding [1]: config line %r, runtime %r, runtime errors %r; "
-      "with the staged runtime gone: runtime %r, runtime errors %r" % (line, runtime, rt_errs, gone, gone_errs))
-memory.ROOT = real_root
 
 # 18. A hook entry whose "command" is not a string is malformed: dropped, and counted, in an event
 # forge owns; left as it is in a foreign one, which reconcile never touches. Red before:
@@ -1157,65 +1011,6 @@ said = [l.strip() for l in out.splitlines() if "project-relocations.json" in l]
 check(code == 1 and len(said) == 1 and said[0].startswith("! could not read "),
       "an unparsable relocations file: exit %r, lines %r" % (code, said))
 
-# 26. A canonical config/hindsight-coding-agents.json with an empty apiToken renders with no secrets at
-# all: the bank lives in the laptop's coding server at 127.0.0.1:9077, which
-# takes no bearer, so HINDSIGHT_API_TOKEN can leave credentials/ without the generator failing.
-# Dry-run against the toy HOME: nothing is written, and the real ~/.hindsight is never read.
-# Red before (e2388fb): "the real canonical hindsight config with secrets = {}: errors ["server
-# 'hindsight-coding-agents' config apiToken -> secret HINDSIGHT_API_TOKEN is EMPTY/missing"], line
-# '   ! secret unresolved -- ~/.hindsight/coding-agent.json NOT written', nothing rendered".
-# The file is the fixture's (a copy_engine copy has no config/hindsight-coding-agents.json: red there
-# before, M1, "FileNotFoundError" at the read of it). Where this checkout has its own, the rest of the
-# case runs on that one too: the connection itself, top-level apiUrl/apiToken name 9077 with no token,
-# bankId stays the one bank, and there is no `banks` section for it (the doctor's per-bank checks iterate
-# mapPathToBank, where the default bank is not, so a section would be a second copy of the URL nobody reads). No
-# text in the file names the destroyed containers, Hermes or the old tailnet host. Red before (e2388fb): "the real
-# canonical hindsight config: apiUrl '<the tailnet URL>', apiToken
-# '${HINDSIGHT_API_TOKEN}', bankId '<bank>', banks.<bank> False, dead names in ['_bankId_doc',
-# '_banks_doc', '_doc', '_mapPathToBank_doc', '_retainTags_doc', 'apiToken', 'apiUrl']".
-reset_home()
-assert memory.ROOT == os.path.dirname(os.path.dirname(os.path.abspath(__file__))), memory.ROOT
-REAL_CANON = os.path.join(memory.ROOT, "config", "hindsight-coding-agents.json")
-canon_root = os.path.join(TOY, "canon-fixture")
-seed(os.path.join(canon_root, "config", "hindsight-coding-agents.json"), read(os.path.join(FIXTURES, "hindsight-coding-agents.json")))
-for label, root26 in (("the fixture's", canon_root), ("this machine's", memory.ROOT)):
-    if root26 == memory.ROOT and not os.path.exists(REAL_CANON):
-        print("NOT RUN: this machine's canonical hindsight config -- no config/hindsight-coding-agents.json in this checkout")
-        continue
-    real_root26, memory.ROOT = memory.ROOT, root26
-    run_ctx = run_ctx._replace(apply=False)
-    errs = []
-    try:
-        line = real_write_hindsight_config(run_ctx, {}, errs)
-    finally:
-        memory.ROOT = real_root26
-    run_ctx = run_ctx._replace(apply=True)
-    target = os.path.join(HOME, ".hindsight", "coding-agent.json")
-    check(not errs and "NOT written" not in line and not line.lstrip().startswith("!")
-          and not os.path.lexists(target),
-          "%s canonical hindsight config with secrets = {}: errors %r, line %r, %s rendered"
-          % (label, errs, line, "something" if os.path.lexists(target) else "nothing"))
-if os.path.exists(REAL_CANON):
-    real_canon = json.loads(read(REAL_CANON))
-    DEAD = re.compile(r"ts\\.net|\bCT ?11[13]\b|Hermes|HINDSIGHT_API_TOKEN")
-    dead = sorted(k for k, v in real_canon.items() if DEAD.search(json.dumps(v)))
-    check(real_canon.get("apiUrl") == "http://127.0.0.1:9077" and real_canon.get("apiToken") == ""
-          and bool(real_canon.get("bankId")) and real_canon.get("bankId") not in (real_canon.get("banks") or {})
-          and not dead,
-          "the real canonical hindsight config: apiUrl %r, apiToken %r, bankId %r, bank in banks %s, "
-          "dead names in %r" % (real_canon.get("apiUrl"), real_canon.get("apiToken"),
-                                real_canon.get("bankId"), real_canon.get("bankId") in (real_canon.get("banks") or {}), dead))
-
-    # S5 of the memory design doc: the default bank is recalled with every fact type, so a
-    # fresh save is found before consolidation. The hook and the recall wrapper read the TOP-LEVEL key.
-    want = ["observation", "world", "experience"]
-    got = (real_canon.get("recallOptions") or {}).get("types")
-    doc = real_canon.get("_recallOptions_doc", "")
-    OLD_DOC = "keeps the runtime default (observations only)"
-    check(got == want and OLD_DOC not in doc,
-          "the real canonical recallOptions: %r, doc still says the bank keeps observations only: %s"
-          % (real_canon.get("recallOptions"), OLD_DOC in doc))
-
 # 27. A registry server's top-level keys that start with '_' are notes, never config: none reaches
 # ~/.claude.json (plan step 2). The registry carries `_doc` on twelve servers and `_deny_tools_doc`
 # on one, and they were written into every project's mcpServers entry; only `_headers_present` was
@@ -1245,10 +1040,10 @@ check(sorted(k for k in direct if k.startswith("_")) == [] and "deny_tools" not 
 
 # 27a. A server this machine cannot start is left out of the project with a plain line, never written (heal 04, E6): a bare
 # program no PATH folder holds, an absolute program that is not a file. A remote server and one whose program is here are
-# written, and the run exits 0. A server of an integration that is off here (hindsight's, off Linux) is left out the same
+# written, and the run exits 0. A server of an integration that is off here (lib.INTEGRATION_SERVERS) is left out the same
 # way. Red at 2bce86c ("AttributeError: module 'forge.mcp' has no attribute 'runnable'"; with stand-ins that keep every
 # server): "exit 0, written ['gone', 'ok', 'path-gone', 'remote'], lines [] -- want ['ok', 'remote'] and two lines" and
-# "off Linux, hindsight switched on: kept ['hindsight-coding-agents', 'ok'], left []".
+# "an integration's server, its integration off: kept ['toy-agy-server', 'ok'], left []" (the case then read hindsight's).
 reset_home()
 d27a = os.path.join(TOY, "unrunnable", "projects", "a")
 repo(d27a)
@@ -1266,18 +1061,18 @@ want_written, want_lines = (["ok", "remote"], 2) if sysutil.WINDOWS else (["gone
 check(code == 0 and written == want_written and len(lines) == want_lines and all(l.startswith("server ") for l in lines)
       and ("forge-test-no-such-program" in lines[0]) == sysutil.WINDOWS and not any(l.lstrip().startswith("!") for l in out.splitlines()),
       "exit %r, written %r, lines %r -- want %r and %d line(s)" % (code, written, lines, want_written, want_lines))
-_saved_linux = sysutil.LINUX
-try:  # the fixture forge.json switches hindsight on
-    reg_hs = {"hindsight-coding-agents": {"command": sys.executable}, "ok": {"command": sys.executable}}
-    sysutil.LINUX = False
-    kept, left = mcp.runnable(["hindsight-coding-agents", "ok"], reg_hs)
-    check(lib.switched_on("hindsight") and kept == ["ok"] and [s for s, _ in left] == ["hindsight-coding-agents"]
-          and "hindsight" in left[0][1], "off Linux, hindsight switched on: kept %r, left %r" % (kept, left))
-    sysutil.LINUX = True
-    kept, left = mcp.runnable(["hindsight-coding-agents", "ok"], reg_hs)
-    check(kept == ["hindsight-coding-agents", "ok"] and left == [], "on Linux (control): kept %r, left %r" % (kept, left))
+_saved_servers = lib.INTEGRATION_SERVERS
+try:  # no integration has a server today: one is made up, and the fixture forge.json has agy off
+    lib.INTEGRATION_SERVERS = {"agy": ("toy-agy-server",)}
+    reg_is = {"toy-agy-server": {"command": sys.executable}, "ok": {"command": sys.executable}}
+    kept, left = mcp.runnable(["toy-agy-server", "ok"], reg_is)
+    check(not lib.on("agy") and kept == ["ok"] and [s for s, _ in left] == ["toy-agy-server"] and "agy" in left[0][1],
+          "an integration's server, its integration off: kept %r, left %r" % (kept, left))
+    lib.INTEGRATION_SERVERS = {}
+    kept, left = mcp.runnable(["toy-agy-server", "ok"], reg_is)
+    check(kept == ["toy-agy-server", "ok"] and left == [], "no integration owns it (control): kept %r, left %r" % (kept, left))
 finally:
-    sysutil.LINUX = _saved_linux
+    lib.INTEGRATION_SERVERS = _saved_servers
 
 # 27b. The .mcp.json approval keys (enabledMcpjsonServers, enableAllProjectMcpServers) belong in
 # a project's settings.local.json, where Claude Code reads them; in ~/.claude.json they did
@@ -1380,11 +1175,8 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
              cmds("Notification"), again))
 
 # 29. Native deny rules for secret files (T3, in the data history: docs/archive/designs/hooks-phase-design.md): write_user_settings unions
-# twenty-four Read rules (ten of forge's own, fourteen machine credential stores) into
+# twenty Read rules (six of forge's own, fourteen machine credential stores) into
 # ~/.claude/settings.json permissions.deny, in order, after whatever is there.
-# The design's six paths, the ~/.hindsight/ one as three rules, because T0 measured that
-# Read(~/.hindsight/*) also refused a file one level down (hs/sub/ok.txt: "File is in a directory that is
-# denied by your permission settings.") while *.json*, *.token and *.env left subdirectories readable.
 # The expected list is spelled out here, not taken from hooks.py.
 # Controls: a foreign deny rule (and `allow`, `defaultMode`) survives in its place; one of our rules
 # already present is not added twice and the note counts only what was added; a permissions value that
@@ -1397,8 +1189,7 @@ for agent in (hooks.CLAUDE, hooks.CODEX):
 R = hooks.ROOT
 DENY = ["Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R, "Read(~/.claude.json*)",
         "Read(~/.claude/.credentials.json)",
-        "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)", "Read(~/.hindsight/*.env)",
-        "Read(~/.hindsight/profiles/*.env*)", "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
+        "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
         "Read(~/.npmrc)", "Read(~/.config/gh/hosts.yml)", "Read(~/.git-credentials)",
         "Read(~/.local/share/com.vercel.cli/**)", "Read(~/.vercel/auth.json)", "Read(~/.supabase/access-token)",
         "Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)", "Read(~/.docker/config.json)",
@@ -1406,7 +1197,7 @@ DENY = ["Read(/%s/credentials/**)" % R, "Read(/%s/config/secrets*)" % R, "Read(~
 if WINDOWS:  # the checkout in a rule's //c/... form, and the two stores Windows keeps under %APPDATA% (forge/hooks.py)
     DENY[:2] = ["Read(%s/credentials/**)" % sysutil.rule_path(R), "Read(%s/config/secrets*)" % sysutil.rule_path(R)]
     DENY += ["Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"]
-N = len(DENY)  # 24 on Linux and macOS, 26 on Windows
+N = len(DENY)  # 20 on Linux and macOS, 22 on Windows
 reset_home()
 seed(hooks.USER_SETTINGS, json.dumps({"theme": "dark"}))
 for run in ("first", "again"):
@@ -1415,7 +1206,7 @@ for run in ("first", "again"):
     line = [l for l in out.splitlines() if "settings.json" in l]
     perms = doc.get("permissions")
     check(code == 0 and isinstance(perms, dict) and perms.get("deny") == DENY and doc.get("theme") == "dark"
-          and N == (26 if WINDOWS else 24) and len(set(DENY)) == N and len(line) == 1
+          and N == (22 if WINDOWS else 20) and len(set(DENY)) == N and len(line) == 1
           and (("permissions.deny +%d (secret files)" % N in line[0]) if run == "first"
                else ("(already current)" in line[0] and "%d secret-read deny rules" % N in line[0])),
           "no permissions, %s run: exit %r, permissions %r, line %r" % (run, code, perms, line))
@@ -1442,25 +1233,6 @@ for label, value, warn in (("null", None, "   ! permissions is not an object, le
               and warn in out.splitlines() and "secret files" not in out,
               "permissions %s, %s run: exit %r, permissions %r, warning present %s"
               % (label, run, code, doc.get("permissions"), warn in out.splitlines()))
-# The three ~/.hindsight/ patterns against the names that directory held when T0 measured (names only):
-# every top-level file that can carry a secret matches one; the directories and the plain logs match
-# none. `*` stops at a slash, as in the rule syntax T0 measured.
-def hs_match(rule, name):
-    body = rule[len("Read(~/.hindsight/"):-1]
-    return re.fullmatch("[^/]*".join(re.escape(part) for part in body.split("*")), name) is not None
-hs_rules = [r for r in DENY if r.startswith("Read(~/.hindsight/")]
-for name in ("claude-code.json.disabled-20260917", "coding-agent.json", "coding-agent.json.bak", "control-plane.env",
-             "control.token"):
-    check(any(hs_match(r, name) for r in hs_rules), "no ~/.hindsight/ rule covers the top-level secret name %s" % name)
-# profiles/ holds the Hindsight daemon's env and its .bak-* copies (names): one rule covers
-# them, and the lock, log and metadata files beside them stay readable.
-for name in ("profiles/coding-agent.env", "profiles/coding-agent.env.bak-pre-nvidia-20260922"):
-    check(any(hs_match(r, name) for r in hs_rules), "no ~/.hindsight/ rule covers the secret name %s" % name)
-for name in ("profiles/metadata.json", "profiles/coding-agent.log"):
-    check(not any(hs_match(r, name) for r in hs_rules), "a ~/.hindsight/ rule covers %s, which must stay readable" % name)
-for name in ("coding-agents", "coding-agents-logs", "profiles", "control.pid", "control.log", "control-plane.log"):
-    check(not any(hs_match(r, name) for r in hs_rules), "a ~/.hindsight/ rule covers %s, which must stay readable" % name)
-
 # The machine-store rules against names under a toy ~ (names only, nothing is read). `*` stops at a slash
 # and `**` crosses it, as in the rule syntax. Every credential file matches one rule; the public or
 # harmless neighbours (the .pub files, known_hosts, ssh config, gh's config.yml, docker's buildx directory,
@@ -1470,13 +1242,13 @@ def home_match(rule, name):
     rx = "".join(".*" if t == "**" else "[^/]*" if t == "*" else re.escape(t)
                  for t in re.split(r"(\*\*|\*)", body) if t)
     return re.fullmatch(rx, name) is not None
-store_rules = [r for r in DENY if r.startswith("Read(~/") and not r.startswith("Read(~/.hindsight/")
+store_rules = [r for r in DENY if r.startswith("Read(~/")
                and r not in ("Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)") and not r.startswith("Read(~/AppData/")]
 check(len(store_rules) == 14, "%d machine-store rules, expected 14: %r" % (len(store_rules), store_rules))
-# Claude Code's own OAuth store is one of forge's ten: it matches its rule, and its neighbours in ~/.claude/ match none.
+# Claude Code's own OAuth store is one of forge's six: it matches its rule, and its neighbours in ~/.claude/ match none.
 check(home_match("Read(~/.claude/.credentials.json)", ".claude/.credentials.json"), "the OAuth store matches no rule")
 for name in (".claude/settings.json", ".claude/projects/x/y.jsonl", ".claude/credentials.json"):
-    check(not any(home_match(r, name) for r in DENY if r.startswith("Read(~/") and not r.startswith("Read(~/.hindsight/")),
+    check(not any(home_match(r, name) for r in DENY if r.startswith("Read(~/")),
           "a ~/ rule covers %s, which must stay readable" % name)
 for name in (".npmrc", ".config/gh/hosts.yml", ".git-credentials", ".local/share/com.vercel.cli/auth.json",
              ".local/share/com.vercel.cli/sub/config.json", ".vercel/auth.json", ".supabase/access-token",

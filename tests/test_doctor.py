@@ -1054,14 +1054,6 @@ def project_world(tmp):
     with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
         json.dump({}, fh)
     os.chmod(os.path.join(root, "credentials", "secrets.json"), 0o600)
-    # A bank for the healthy project: the per-project hindsight row (gone since T6) showed it, so a doctor
-    # that still printed that row would fail "a healthy project has no hindsight row".
-    canon = os.path.join(root, "config", "hindsight-coding-agents.json")
-    with open(canon, encoding="utf-8") as fh:
-        doc = json.load(fh)
-    doc["mapPathToBank"][paths["healthy"]] = "toybank"
-    with open(canon, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh)
     sandbox.installed_settings(home, root)
     return root, sandbox.bare_env(home, base), paths
 
@@ -1420,7 +1412,7 @@ def toy_settings(path):
         lib.settings.cache_clear()
 
 
-OFF = {"codex": False, "hindsight": False}
+OFF = {"codex": False}
 
 
 def lines_of(results):
@@ -1558,7 +1550,6 @@ def integrations_cases(tmp):
     want("control: the same row naming a script that exists PASSes", got,
          [("SKIP", "NOT RUN, NOT ARMED: codex is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: agy is off in config/forge.json"),
-          ("SKIP", "NOT RUN, NOT ARMED: hindsight is off in config/forge.json"),
           ("SKIP", "NOT RUN, NOT ARMED: consent is off in config/forge.json"),
           ("PASS", "user_hooks row here.py (UserPromptSubmit): %s is there" % present),
           ("PASS", "checked 1: 0 integration(s) on, 1 user_hooks script(s)")])
@@ -1631,14 +1622,6 @@ def integrations_cases(tmp):
         want("a leftover gsd key, npm and pnpm on PATH, is ignored", [l for l in got if "gsd" in l[1]], [])
     finally:
         os.environ["PATH"] = real_path
-    got = run("quiet", dict(OFF, hindsight=True), [])
-    if sys.platform.startswith("linux"):
-        want("hindsight on needs nothing here", [l for l in got if l[0] != "SKIP"], [
-            ("PASS", "hindsight is on, no dependency checked here"),
-            ("PASS", "checked 1: 1 integration(s) on, 0 user_hooks script(s)")])
-    else:  # Hindsight is Linux-only by decision: tests/test_doctor_platform.py holds the rule
-        want("hindsight on, off Linux: a SKIP that says it is Linux-only, nothing else",
-             ([l[0] for l in got], any("hindsight is Linux-only" in l[1] for l in got)), (["SKIP", "SKIP", "SKIP", "SKIP", "SKIP"], True))
     # A hook row that is not an object: the generator exits on it, the doctor says so as a FAIL.
     with toy_settings(settings_world(tmp, "hook-garbage", dict(integrations=OFF, user_hooks=["nope"]))):
         got = call("integrations_row")
@@ -1744,7 +1727,7 @@ def codex_hooks_cases(tmp):
 
 
 def skip_cases(tmp):
-    """instruction_files_skip, session_wait and the gsd step, each read from the toy file."""
+    """instruction_files_skip, read from the toy file."""
     base = inst_world(tmp, "skipcfg", {"skipme": {"CLAUDE.md": "x\n<!-- BEGIN:other-tool -->\n"}})
     with toy_settings(settings_world(tmp, "skip-listed", dict(integrations=OFF, instruction_files_skip=["skipme"]))):
         got = inst(base, "skipme")
@@ -1753,63 +1736,6 @@ def skip_cases(tmp):
         want("a project the config does not skip", inst(base, "skipme")[0][0], "WARN")
     with toy_settings(settings_world(tmp, "skip-absent", dict(integrations=OFF))):
         want("no instruction_files_skip key skips nothing", inst(base, "skipme")[0][0], "WARN")
-
-    wait = {"project": "toyproj", "health": "http://127.0.0.1:1/health", "unit": "toy-unit"}
-    # The session wait belongs to Hindsight, which off Linux is off (lib.LINUX_ONLY_INTEGRATIONS): these cases run as on Linux.
-    saved_only, lib.LINUX_ONLY_INTEGRATIONS = lib.LINUX_ONLY_INTEGRATIONS, ()
-    with toy_settings(settings_world(tmp, "wait-absent", dict(integrations=dict(OFF, hindsight=True)))):
-        want("session_wait with the key absent", getattr(cli, "session_wait", lambda: "no cli.session_wait")(), None)
-    with toy_settings(settings_world(tmp, "wait-off", dict(integrations=OFF, session_wait=wait))):
-        want("session_wait with hindsight off", getattr(cli, "session_wait", lambda: "no cli.session_wait")(), None)
-    with toy_settings(settings_world(tmp, "wait-on", dict(integrations=dict(OFF, hindsight=True), session_wait=wait))):
-        want("session_wait with hindsight on", getattr(cli, "session_wait", lambda: "no cli.session_wait")(), wait)
-        want("the unit comes from the config", getattr(cli, "memory_unit", lambda: "no cli.memory_unit")(), "toy-unit")
-
-        # Forced to FAIL, whatever the machine says: a session that still reaches toolchain.row (through
-        # cli.check_and_tell) prints "toolchain: 1 failing: ..." and "another project is not special" fails. With
-        # check_and_tell stubbed below nothing reaches it, so the want() stays '' on a green and a red machine alike.
-        toolchain_row = lambda: lib.Result("FAIL", "toolchain", "1 failing: file:mise (forced by the test)")
-
-        def session(project):
-            """What a session start in `project` prints, with the sync steps, lock, resolver and machine check stubbed out."""
-            # cli.check_and_tell reads machine state: the real config/toolchain.json against the
-            # real ~/.config/mise/conf.d/forge.toml ("toolchain: 1 failing: file:mise" when they differ). It is
-            # stubbed whole, like the sync steps; the row itself is test_toolchain.py's. toolchain.row is also forced
-            # to FAIL as a tripwire: if the stub stops covering it, "another project is not special" goes red.
-            saved = (cli.SYNC, cli.MEMORY_WAIT, cli.MEMORY_POLL, cli.unit_state, lib.resolve_project, lib.projects, lib.lock,
-                     cli.toolchain.row, cli.check_and_tell)
-            cli.SYNC, cli.MEMORY_WAIT, cli.MEMORY_POLL, cli.unit_state = [], 0.3, 0.1, lambda: "activating"
-            cli.toolchain.row, cli.check_and_tell = toolchain_row, lambda: []
-            lib.resolve_project, lib.projects = (lambda path: project), (lambda skipped=None: {project: {}})
-            lib.lock = lambda timeout=20: contextlib.nullcontext()
-            out = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(out):
-                    cli.cmd_session_start(None)
-            finally:
-                (cli.SYNC, cli.MEMORY_WAIT, cli.MEMORY_POLL, cli.unit_state, lib.resolve_project, lib.projects, lib.lock,
-                 cli.toolchain.row, cli.check_and_tell) = saved
-            return json.loads(out.getvalue())["systemMessage"] if out.getvalue().strip() else ""
-        msg = session("toyproj")
-        want("a session in the configured project waits", ("memory is starting (toy-unit: activating" in msg), True)
-        want("another project is not special", session("otherproj"), "")
-    with toy_settings(settings_world(tmp, "wait-missing", dict(integrations=dict(OFF, hindsight=True)))):
-        os.remove(lib.SETTINGS)
-        lib.settings.cache_clear()
-        # A session start exits 0 whatever happens: lib.settings() exits on a missing file.
-        saved = (cli.SYNC, lib.resolve_project, lib.projects, lib.lock)
-        cli.SYNC, lib.resolve_project, lib.projects = [], (lambda path: "p"), (lambda skipped=None: {"p": {}})
-        lib.lock = lambda timeout=20: contextlib.nullcontext()
-        out = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(out):
-                code = cli.cmd_session_start(None)
-        except BaseException as e:
-            code = "raised %s" % type(e).__name__
-        finally:
-            cli.SYNC, lib.resolve_project, lib.projects, lib.lock = saved
-        want("a session start with no config/forge.json still exits 0, and says why", (code, "config/forge.json missing" in out.getvalue()), (0, True))
-    lib.LINUX_ONLY_INTEGRATIONS = saved_only
 
 
 def main():

@@ -647,7 +647,7 @@ def absent_cases(engine, home, env):
             check("L4: forge doctor: %s is a SKIP saying it is not on this machine" % name,
                   bool(got) and all(l == "SKIP" and "not on this machine" in d for l, d in got), got)
         code, out = run(engine, env, os.path.join(engine, "scripts", "sync", "memory_doctor.py"), "--project", "ghost", "--verbose")
-        # The toy world's machine checks (no Hindsight server) fail on their own; only ghost's lines are this case's.
+        # The toy world's machine checks fail on their own; only ghost's lines are this case's.
         ghost_fails = [l for l in out.splitlines() if l.lstrip().startswith("FAIL") and "ghost/" in l]
         check("L4: memory_doctor.py (the full doctor's memory row) has no FAIL of ghost, and says it is not on this machine",
               not ghost_fails and "ghost is not on this machine" in out, "exit %d: %s" % (code, ghost_fails or out[-800:]))

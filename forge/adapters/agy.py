@@ -314,9 +314,6 @@ def secret_deny_rules(root=None, home=None, windows=None):
         checkout_norm + "/credentials",
         checkout_norm + "/config/secrets.json",
         home_norm + "/.claude.json",
-        home_norm + "/.hindsight/coding-agent.json",
-        home_norm + "/.hindsight/control.token",
-        home_norm + "/.hindsight/profiles/coding-agent.env",
         # The plaintext MCP configs agy reads: the global one, and (workspace-relative, as agy resolves them against the
         # workspace it runs in) the project's own, `.mcp.json` and `.codex/config.toml`.
         home_norm + "/.gemini/config/mcp_config.json",

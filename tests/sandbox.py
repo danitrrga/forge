@@ -201,8 +201,8 @@ def bare_env(home, tmp, bin_dir=None, **extra):
 
 
 def stub_systemctl(bin_dir, log):
-    """A systemctl that only appends its argv to `log`: forge asks `systemctl --user` about the Hindsight
-    unit, and the real one would answer for this machine's session, not the toy world's."""
+    """A systemctl that only appends its argv to `log`: a run that asks `systemctl --user` about a
+    unit would get the real one's answer for this machine's session, not the toy world's."""
     os.makedirs(bin_dir, exist_ok=True)
     p = os.path.join(bin_dir, "systemctl")
     with open(p, "w") as f:

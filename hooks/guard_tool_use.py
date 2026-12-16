@@ -204,10 +204,6 @@ ENV_TEMPLATE = r"(?:example|sample|template|dist)"
 # relative `forge/credentials` are seen as well as the absolute path.
 _FORGE_BASE = os.path.basename(FORGE).lower()
 _FORGE_NAME = re.escape(_FORGE_BASE)
-# ~/.hindsight/'s top level as forge/hooks.py SECRET_DENY names it (`*.json*`, `*.token`, `*.env`,
-# `profiles/*.env*`); its subdirectories stay readable, so `[^/]*` and not `.*` (a rule on the whole
-# directory also shut coding-agents/ and coding-agents-logs/, forge/hooks.py T0).
-HINDSIGHT_STORE = r"/\.hindsight/(?:profiles/[^/\s'\"]*\.env|[^/\s'\"]*\.(?:json|token|env))"
 FORGE_CREDENTIALS_PATH = r"/" + _FORGE_NAME + r"/credentials(?:/|$)"
 FORGE_CREDENTIALS = r"(?:^|[\s/'\"=])" + _FORGE_NAME + r"/credentials\b"
 # forge's config/secrets*, which SECRET_DENY names with a `*`: secrets.json is a symlink into
@@ -243,15 +239,12 @@ PROTECTED_FILES = [
     r"/\.(?:aws|kube)$",
     r"/\.git-credentials\b", r"/\.supabase/access-token\b", r"/\.vercel/auth\.json\b",
     r"supabase/\.temp/", r"/\.aws/credentials\b", r"/\.kube/config\b", r"/\.docker/config\.json\b",
-    # Hindsight's live client config (its `apiToken`) and its local control panel's token.
-    # A `.bak` copy may sit beside coding-agent.json.
-    r"/coding-agent\.json", r"/control\.token",
     # Local test/dev credential files (e.g. `.dev-credentials.local`, `e2e-credentials.local`).
     r"credentials[^/]*\.local\b", r"/\.dev-credentials[^/]*$",
     # Additional stores forge/hooks.py SECRET_DENY denies to Read:
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
     r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
-    HINDSIGHT_STORE, FORGE_CONFIG_SECRETS_PATH,
+    FORGE_CONFIG_SECRETS_PATH,
     # agy's config folders as a Grep reaches them (`path`, `glob`).
     AGY_STORES,
 ]
@@ -269,16 +262,12 @@ STORE_DIRS = r"(?:^|/)\.(?:ssh|aws)(?:/|$)"
 HOME_STORE_DIRS = HOME_WORD + r"/\.(?:kube|docker|config/gh|supabase|vercel)(?:/|$)"
 # The same CLIs' stores on Windows, under %APPDATA% as a command writes it.
 APPDATA_STORE_DIRS = r"(?:/appdata/roaming|%appdata%|\$env:appdata|\$\{env:appdata\}|\$\{?appdata\}?)/(?:github cli|com\.vercel\.cli)(?:/|$)"
-# ~/.hindsight itself and its profiles/ as bare words (a `cd` into them, a recursive read), not what is under them.
-HINDSIGHT_DIRS = HOME_WORD + r"/\.hindsight(?:/profiles)?/?$"
 # The same, as a word of a shell command: relative (`.agents`, `.agents/mcp_config.json`) or not.
 AGY_STORES_WORD = r"(?:^|[\s/'\"=])\.(?:agents|codex)/?$|(?:^|[\s/'\"=])\.(?:agents|codex)/\*|\.gemini/config/?$|\.gemini/config/\*"
 SECRET_FILES = [
-    # OpenViking's client config and Hindsight's server/client configs carrying bearer tokens.
+    # OpenViking's client config and other server/client configs carrying bearer tokens.
     r"ovcli\.conf", r"claude-code\.json", r"gate\.token", r"cp\.env", r"api\.env",
     r"secrets\.json", r"secrets\.env",
-    # Hindsight's live client config (its `apiToken`) and local control panel token.
-    r"coding-agent\.json", r"control\.token",
     # `process.env` and `import.meta.env` are JavaScript, not files, and searching source
     # for them is ordinary work. An env template carries placeholder names only and is tracked.
     # A backslash before it is the regex's escape (`process\.env\.X` in a sed or grep pattern), a `/` in the
@@ -303,8 +292,8 @@ SECRET_FILES = [
     # `.claude.json` starts a path segment so project files named `<project>.claude.json` stay
     # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
     # is not refused.
-    r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS, HINDSIGHT_STORE,
-    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS, AGY_STORES_WORD,
+    r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS,
+    FORGE_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,
 ]
 STORE_ANY = re.compile("|".join("(?:%s)" % p for p in SECRET_FILES))
 # In forge itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.

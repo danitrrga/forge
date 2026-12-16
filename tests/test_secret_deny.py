@@ -65,11 +65,10 @@ def build(root, windows):
         return "raised %s: %s" % (type(e).__name__, e)
 
 
-# The 24 rules, spelled out: the 23 there were, plus the OAuth store after ~/.claude.json*.
+# The 20 rules, spelled out: the 24 there were, less the four of ~/.hindsight/ when Hindsight left.
 HOME_RULES = [
     "Read(~/.claude.json*)", "Read(~/.claude/.credentials.json)",
-    "Read(~/.hindsight/*.json*)", "Read(~/.hindsight/*.token)", "Read(~/.hindsight/*.env)",
-    "Read(~/.hindsight/profiles/*.env*)", "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
+    "Read(//**/.mcp.json)", "Read(//**/.codex/config.toml)",
     "Read(~/.npmrc)", "Read(~/.config/gh/hosts.yml)", "Read(~/.git-credentials)",
     "Read(~/.local/share/com.vercel.cli/**)", "Read(~/.vercel/auth.json)", "Read(~/.supabase/access-token)",
     "Read(~/.aws/credentials)", "Read(~/.aws/config)", "Read(~/.kube/config)", "Read(~/.docker/config.json)",
@@ -107,7 +106,7 @@ check("control: the old formula on a Windows root is the form Claude Code does n
 # (tests/test_deny_paths.py holds that they are Windows-only).
 if isinstance(posix, list) and isinstance(got, list):
     check("the platform changes the two root rules only, then Windows adds its stores",
-          posix[2:] + hooks.WINDOWS_STORES == got[2:] and len(posix) == 24, (len(posix), len(got)))
+          posix[2:] + hooks.WINDOWS_STORES == got[2:] and len(posix) == 20, (len(posix), len(got)))
 # A root the form cannot name is an error, never a guess: `/C:\...` would be a rule that refuses nothing.
 for label, root in (("a POSIX root", "/srv/a/forge"), ("a UNC path", "\\\\server\\share\\forge"), ("a relative path", "forge")):
     got = build(root, True)
@@ -120,7 +119,7 @@ check("an injected platform, not os.name", build("C:\\a\\b", True) != build("C:\
 check("the OAuth store is denied to Read -- missing Read(~/.claude/.credentials.json)",
       "Read(~/.claude/.credentials.json)" in hooks.SECRET_DENY, hooks.SECRET_DENY)
 check("SECRET_DENY has no duplicate", len(set(hooks.SECRET_DENY)) == len(hooks.SECRET_DENY)
-      == 24 + (len(hooks.WINDOWS_STORES) if os.name == "nt" else 0), len(hooks.SECRET_DENY))
+      == 20 + (len(hooks.WINDOWS_STORES) if os.name == "nt" else 0), len(hooks.SECRET_DENY))
 
 
 # 4. The doctor row.

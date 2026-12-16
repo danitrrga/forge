@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/sync/sync_agent_config.py writes ~/.claude.json, ~/.claude/settings.json,
-~/.codex/hooks.json, ~/.hindsight/coding-agent.json and, in every project, settings.local.json,
+~/.codex/hooks.json and, in every project, settings.local.json,
 .codex/ and .agents/. docs/archive/unify-plan.md (in the data history) is about to cut it into forge/ components, and the gate
 for every step is that nothing it prints or writes changes. This proves the generator's contract
 on a sandbox and records what it did, so a refactor can be diffed against the code before it.
@@ -201,7 +201,7 @@ class Sandbox:
 
     def _secrets(self):
         names = set()
-        for rel in ("config/mcp-registry.json", "config/hindsight-coding-agents.json"):
+        for rel in ("config/mcp-registry.json",):
             names |= set(re.findall(r"\$\{(\w+)\}", read(os.path.join(self.forge, rel))))
         # A project's `env` value of the form ${NAME} is resolved from the secrets too (skills.write_settings_local).
         for p in glob.glob(os.path.join(self.forge, "config", "projects", "*.claude.json")):
@@ -243,8 +243,6 @@ class Sandbox:
             "junk", {"hooks": [42, {"type": "command", "command": "node /old/hooks/read-injection-scanner.js", "timeout": 10},
                                {"type": "command", "command": "node %s/hooks/read-injection-scanner.js" % self.forge,
                                 "timeout": 10}]}]}})
-        write(os.path.join(h, ".hindsight", "coding-agents", "dist", "claude-hook.js"), "// stub runtime; knows autoInject\n")
-        write_json(os.path.join(h, ".hindsight", "coding-agents", ".install-origin.json"), {"commit": "63da8d7" + "0" * 33})
         os.makedirs(os.path.join(h, ".vscode", "extensions"))
         sandbox.stub_systemctl(os.path.join(self.root, "bin"), self.log)
         sandbox.stub_claude(os.path.join(self.root, "bin"), self.claude_log)
@@ -365,8 +363,7 @@ def exercise(sb, check):
     seeds = {"warded": not any("claude-sessionstart-hook.js" in c for c in cmds),
              "foreign hook kept": "node /opt/herdr/herdr.js" in cmds,
              "model": st.get("model") == "sonnet",
-             "codex hooks.json repaired": isinstance(cx["hooks"]["Stop"], list)
-             and all(isinstance(g, dict) for g in cx["hooks"]["PostToolUse"])}
+             "codex hooks.json repaired": all(isinstance(g, dict) for g in cx["hooks"]["PostToolUse"])}  # forge writes no row under Stop: that key stays as it was
     check("--apply repairs the seeded user-scope files", all(seeds.values()), [k for k, v in seeds.items() if not v])
     dirty = git(sb.forge, "status", "--porcelain")
     check("--apply writes nothing git would track in the forge copy", not dirty, dirty.strip())
@@ -568,8 +565,8 @@ def session_cases(sb, check):
     # Content current, mode loose: the writes the old pattern caught only by their wording
     # ("chmod 600 ~/.claude.json", "(content current, chmod 600 config.toml)") or not at all
     # ("(content current, mode corrected to 600)").
-    loose = {"forge": [os.path.join(sb.home, ".hindsight", "coding-agent.json")],
-             APP: [sb.cjp, os.path.join(sb.pp(APP), ".codex", "config.toml")]}
+    loose = {"forge": [sb.cjp],
+             APP: [os.path.join(sb.pp(APP), ".codex", "config.toml")]}
     for proj in ("forge", APP):
         for p in loose[proj]:
             os.chmod(p, 0o644)

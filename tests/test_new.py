@@ -1616,7 +1616,7 @@ INJECT = (os.path.join("forge", "cli.py"), '        ("framework fields", lambda:
 # What Windows cannot arm: printed NOT RUN with why, without making the file exit 77 (the rest of the file runs there).
 OFF_OS_CANNOT = {a_signals: "SIGTERM and SIGINT reach no handler of a Windows child (send_signal there is TerminateProcess)"} if WINDOWS else {}
 if sys.platform != "linux":  # the memory row is a SKIP off Linux (memory stays Linux-only by decision), so it cannot fail there
-    OFF_OS_CANNOT[a_other_memory_fail] = "the memory row is a SKIP off Linux (Hindsight and memory are Linux-only), so no failure of it is seen"
+    OFF_OS_CANNOT[a_other_memory_fail] = "the memory row is a SKIP off Linux (memory is Linux-only), so no failure of it is seen"
 
 
 def main():
