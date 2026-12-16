@@ -743,7 +743,7 @@ def create(a):
         # What a framework project needs: the stack's checks, and plugins_keep (the plugin is turned on through it) holding every plugin a
         # plain project of the stack has on. --check and --plugin choose among these later (ask.check_stack).
         project.update(plugins=["fwx"], factory="off", checks=list(stack["checks"]), plugins_keep=framework_plugins(stack["plugins"], doc))
-        why = lib.project_error(project)
+        why = lib.project_error(project) or plugins.load("fwx")[1]
         if why:
             return refuse(2, "nothing written, --framework would make a project every forge sync refuses: %s" % why)
         try:

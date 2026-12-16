@@ -151,8 +151,8 @@ def load(name):
     env, catalogue = doc.get("env", {}), doc.get("catalogue", [])
     if not isinstance(env, dict) or not all(isinstance(k, str) and ENVVAR.match(k) and isinstance(v, str) for k, v in env.items()):
         return None, "plugins/%s/%s: env is not a table of variable name to the project field that names its secret" % (name, FILE)
-    if not _strings(catalogue) or (catalogue and _script_error(name, catalogue[0])):
-        return None, "plugins/%s/%s: catalogue is not a command whose first word is a file of the plugin" % (name, FILE)
+    if not _strings(catalogue) or (catalogue and (not SCRIPT.match(catalogue[0]) or catalogue[0].startswith("/") or ".." in catalogue[0].split("/"))):
+        return None, "plugins/%s/%s: catalogue is not a command whose first word is a relative path in the plugin" % (name, FILE)
     why = next(filter(None, (_script_error(name, r) for r in scripts)), None)
     if why:
         return None, "plugins/%s/%s: %s" % (name, FILE, why)
@@ -656,7 +656,7 @@ def _catalogue(plugin, project_path):
         return None, 0, 0, "NOT RUN: %s did not run: %s" % (" ".join(cmd), e)
     if r.returncode:
         lines = r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
-        return None, 0, 0, next((l for l in lines if l.startswith("%s tags:" % plugin)), lines[-1])
+        return None, 0, 0, next((l for l in lines if re.match(r"^[a-z0-9._-]+ tags:", l)), lines[-1])  # the command's own line, not the usage under it
     try:
         doc = json.loads(r.stdout)
         tags = doc["catalogue"]["tags"]

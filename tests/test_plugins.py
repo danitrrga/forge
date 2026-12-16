@@ -405,7 +405,7 @@ spec, why = plugins.load("wt")
 check("a manifest with worktrees, env and catalogue loads", spec is not None and spec["worktrees"] is True and spec["env"] == {"WT_KEY": "wt_key"}
       and spec["catalogue"] == ["bin/wt", "tags", "list"], why)
 for label, doc in (("env is not a table of names", {"env": ["WT_KEY"]}), ("env names a variable in lower case", {"env": {"wt_key": "x"}}),
-                   ("catalogue starts with a file that is not the plugin's", {"catalogue": ["bin/nope"]}),
+                   ("catalogue starts with an absolute path", {"catalogue": ["/bin/sh"]}),
                    ("catalogue starts with a path out of the plugin", {"catalogue": ["../x"]}), ("worktrees is not a boolean", {"worktrees": "yes"})):
     plugin_file("bad", doc)
     check("manifest refused: " + label, plugins.load("bad")[0] is None, plugins.load("bad"))

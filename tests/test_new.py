@@ -160,17 +160,22 @@ class World:
         if projects_dir:
             doc["projects_dir"] = self.projects
         self.plugin = None
-        if framework:  # a directory marketplace of one plugin, so the framework step can serve a project, and a `claude` that only logs
-            self.plugin = os.path.join(self.top, "plug", "toyfw")
-            os.makedirs(os.path.join(self.plugin, ".claude-plugin"))
-            write_json(os.path.join(self.plugin, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
-            doc["framework"]["plugin_source"] = {"source": "directory", "path": self.plugin}
+        if framework:  # the plugin fwx in the engine's plugins/ (framework "full": the whole plugin, with its bin/fwx), and a `claude` that only logs
+            self.plugin = os.path.join(self.root, "plugins", "fwx")
+            real = os.path.join(sandbox.FORGE, "plugins", "fwx")
+            if framework == "full":
+                shutil.copytree(real, self.plugin, ignore=shutil.ignore_patterns("__pycache__", ".git", "tests"))
+            else:
+                for rel in ("forge-plugin.json", "permissions.json"):
+                    os.makedirs(self.plugin, exist_ok=True)
+                    shutil.copy(os.path.join(real, rel), os.path.join(self.plugin, rel))
+                shutil.copytree(os.path.join(real, ".claude-plugin"), os.path.join(self.plugin, ".claude-plugin"))
             doc["skill_keep"]["common_plugins"] = ["common@mk"]
             doc["skill_keep"]["common_skills"] = ["toy-common"]  # a framework project must keep these (a_framework_made)
             sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), "toy-common")
             # forge new --framework copies fwx's default tag catalogue from the checkout's plugins/fwx/data (12.5 T1); sandbox.SPARE leaves plugins/ out
-            os.makedirs(os.path.join(self.root, "plugins", "fwx", "data"))
-            shutil.copy(os.path.join(sandbox.FORGE, "plugins", "fwx", "data", "tags.default.json"), os.path.join(self.root, "plugins", "fwx", "data"))
+            os.makedirs(os.path.join(self.plugin, "data"), exist_ok=True)
+            shutil.copy(os.path.join(sandbox.FORGE, "plugins", "fwx", "data", "tags.default.json"), os.path.join(self.plugin, "data"))
             # the plugins a project without plugins_keep has on: the user scope's (a project that names none inherits them)
             write_json(os.path.join(self.home, ".claude", "settings.json"), {"enabledPlugins": {"mine@mk": True, "off@mk": False}})
         write_json(os.path.join(cfg, "forge.json"), doc)
@@ -624,16 +629,15 @@ def a_flags_by_mode(w):
 
 
 def a_framework(w):
-    """--framework on a checkout whose framework plugin cannot be served (no plugin_source here) would make a project every
-    `forge sync` and `forge doctor` refuse: so the run is refused before the first write, exit 2, in one line that names what is
-    missing. Control (the check taken out): `--framework wrote a project that sync refuses`."""
+    """--framework on a checkout without the plugin fwx (no plugins/fwx here) would make a project that lists a plugin nobody can load: so the
+    run is refused before the first write, exit 2, in one line that names what is missing. Control (the check taken out): `--framework wrote a project that sync refuses`."""
     before = w.snapshot()
     code, out = w.forge("new", "demo", "--stack", "generic", "--framework", "--apply")
     bad = []
     if os.path.lexists(w.path("config", "projects", "demo.claude.json")) or os.path.lexists(w.project("demo")):
         bad.append("--framework wrote a project that sync refuses: %s" % tail(out, 4))
-    if code != 2 or "plugin_source" not in out or len([l for l in out.splitlines() if l.strip()]) != 1:
-        bad.append("--framework: exit %d, want 2 and ONE line naming plugin_source: %s" % (code, tail(out, 4)))
+    if code != 2 or "plugins/fwx" not in out or len([l for l in out.splitlines() if l.strip()]) != 1:
+        bad.append("--framework: exit %d, want 2 and ONE line naming plugins/fwx: %s" % (code, tail(out, 4)))
     if w.snapshot() != before:
         bad.append("--framework wrote something: %s" % changed(before, w.snapshot())[:4])
     return bad
@@ -660,7 +664,7 @@ def a_framework_made(w):
         return bad + ["--framework --apply: exit %d: %s" % (code, tail(out, 6))]
     pf = read_json(w.path("config", "projects", "demo.claude.json")) or {}
     # plugins_keep: what a project without it has on (the user scope's), the stack's, and common_plugins, in that order
-    for key, want in (("framework", True), ("factory", "off"), ("checks", NODE["checks"]),
+    for key, want in (("plugins", ["fwx"]), ("factory", "off"), ("checks", NODE["checks"]),
                       ("plugins_keep", ["mine@mk"] + NODE["plugins"] + ["common@mk"])):
         if pf.get(key) != want:
             bad.append("project file: %s is %r, want %r" % (key, pf.get(key), want))
@@ -696,7 +700,7 @@ def a_framework_made(w):
     entries = sorted(os.listdir(w.project("demo")))
     # 12.5 T1: and `.github` (tags.json, the catalogue; tests/test_new_framework_tags.py checks it). Seen failing first: the project folder holds
     # ['.claude', '.git', '.github', '.gitignore', 'README.md'] ... want what sync writes and nothing else
-    if entries != [".claude", ".git", ".github", ".gitignore", "README.md"] or sorted(os.listdir(os.path.join(w.project("demo"), ".claude"))) != ["settings.local.json", "toyfw.json"]:
+    if entries != [".claude", ".git", ".github", ".gitignore", "README.md"] or sorted(os.listdir(os.path.join(w.project("demo"), ".claude"))) != ["fwx.json", "settings.local.json"]:
         bad.append("the project folder holds %s (.claude: %s), want what sync writes and nothing else" % (
             entries, sorted(os.listdir(os.path.join(w.project("demo"), ".claude")))))
     code, out = w.forge("new", "plain", "--stack", "node", "--apply")
@@ -770,7 +774,7 @@ def a_framework_fields(w):
 
 
 SHARED = os.path.join(".claude", "forge-project.json")
-SHARED_DOC = {"_doc": "a note", "framework": True, "factory": "off", "checks": ["pnpm check"], "checks_quick": ["pnpm lint"],
+SHARED_DOC = {"_doc": "a note", "plugins": ["fwx"], "factory": "off", "checks": ["pnpm check"], "checks_quick": ["pnpm lint"],
               "worktree_setup": ["pnpm install"], "linear_project": "shared-proj", "protected_paths": [SHARED],
               "skills_keep": ["toy-common"]}
 
@@ -813,7 +817,7 @@ def a_shared(w):
         bad.append("register: exit %d, want 0 and a line that names the shared file: %s" % (code, tail(out, 4)))
     if pf.get("shared") != ".claude/forge-project.json":
         bad.append("project file: shared is %r, want '.claude/forge-project.json'" % pf.get("shared"))
-    for key in ("framework", "factory", "checks"):
+    for key in ("plugins", "factory", "checks"):
         if key in pf:
             bad.append("project file carries %s, which the shared file sets (a field in both is an error)" % key)
     if "skills_keep" in pf:
@@ -822,14 +826,14 @@ def a_shared(w):
         bad.append("project file: plugins_keep is %r, want ['mine@mk', 'common@mk'] (derived as --framework does)" % pf.get("plugins_keep"))
     projs, skipped = read_projects(w)
     p = projs.get("team") or {}
-    if p.get("checks") != ["pnpm check"] or p.get("framework") is not True or p.get("linear_project") != "shared-proj":
+    if p.get("checks") != ["pnpm check"] or p.get("plugins") != ["fwx"] or p.get("linear_project") != "shared-proj":
         bad.append("shared fields read: checks is %r, want ['pnpm check'] (the file is not read); skipped %s" % (p.get("checks"), skipped))
     if p.get("_doc") == "a note":
         bad.append("a `_` key of the shared file was merged")
-    os.remove(os.path.join(d, ".claude", "toyfw.json"))  # the registration's sync wrote it; the dry-run lists it once it is gone
+    os.remove(os.path.join(d, ".claude", "fwx.json"))  # the registration's sync wrote it; the dry-run lists it once it is gone
     code, out = w.forge("sync", "team")
-    if code != 0 or "toyfw.json" not in out:
-        bad.append("shared framework on: plan.on is False? the dry-run does not list .claude/toyfw.json (exit %d): %s" % (code, tail(out, 6)))
+    if code != 0 or "fwx.json" not in out:
+        bad.append("shared plugins fwx: the dry-run does not list .claude/fwx.json (exit %d): %s" % (code, tail(out, 6)))
     # sync_skill_keep reads the project raw: a field the shared file sets (skills_keep) must not be written into the project file, or
     # the project is refused (a field in both). Seen failing first: after --apply, team is unreadable: skills_keep is set in the project
     # file and in the shared file
