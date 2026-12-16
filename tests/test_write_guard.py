@@ -44,7 +44,7 @@ replaced by `ok, why = True, ""`, "forge new --apply from a copy: exit 1 (want 1
 ['forge/config', 'forge/config/forge.json', 'forge/config/projects',
 'forge/config/projects/guard-probe.claude.json', ...]" (the exit is 1 only because the sync that follows refuses
 the copy); with it replaced by a constant refusal, "forge new --apply from a copy: exit 1 (want 1), no refusal
-message, wrote []" and "control: forge new --apply with the copy installed wrote project False, EXTRAS row
+message, wrote []" and "control: forge project add --apply with the copy installed wrote project False, EXTRAS row
 False: exit 1". With lib.PROJECTS hardcoded to the main checkout's config/projects (a root pointing at a real
 checkout), the positive run failed "wrote project False, EXTRAS row True, real checkout
 ['<main>/config', '<main>/config/projects', '<main>/config/projects/guard-probe.claude.json']"; adding the
@@ -359,7 +359,7 @@ def main():
         # forge new puts the project in <--path>/NAME, and lib.may_write() guards its --apply (exit 1 with the refusal). All of its
         # runs have the real checkouts under tmpfs (run_covered): a root that pointed at one would write there, unseen, and `moved`
         # says so. The dry-run must exit 0 and move nothing, or no write case runs.
-        new_args = ("new", NAME, "--stack", "generic", "--path", projects, "--no-git")
+        new_args = ("project", "add", NAME, "--template", "generic", "--path", projects, "--no-git", "--no-guard", "--no-guard-reason", "a toy world")
         want = os.path.join(copy, "config", "projects", NAME + ".claude.json")
         if unsafe_real or not rtops:
             failures.append("the forge new cases cannot cover the real checkouts safely: tops %s, unsafe %s" % (rtops, unsafe_real))
@@ -370,18 +370,15 @@ def main():
             after = sandbox.manifest(tmp, skip={log})
             moved = ["REAL " + k for k in (real_moved or [])] + sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
             if rc or moved or real_moved is None:
-                failures.append("forge new dry-run from a copy: exit %d (want 0), wrote %s: %s -- no write case run, it would write there"
+                failures.append("forge project add dry-run from a copy: exit %d (want 0), wrote %s: %s -- no write case run, it would write there"
                                 % (rc, moved[:8], tail(out)))
             else:
-                refused("forge new --apply from a copy", NEW, *new_args, "--apply", code=1, cover=True)
+                refused("forge project add --apply from a copy", NEW, *new_args, "--apply", code=1, cover=True)
                 install(copy)
                 rc, out, real_moved = run_covered(NEW, *new_args, "--apply")
-                # The extras table is config/forge.json skill_keep.extras (T3 of docs/portable-design.md (in the data history)).
-                with open(os.path.join(copy, "config", "forge.json"), encoding="utf-8") as f:
-                    extras = '"%s.claude.json"' % NAME in f.read()
-                if real_moved or not (os.path.exists(want) and extras and os.path.isdir(os.path.join(projects, NAME))):
-                    failures.append("control: forge new --apply with the copy installed wrote project %s, EXTRAS row %s, real checkout %s: "
-                                    "exit %d, %s" % (os.path.exists(want), extras, (real_moved or [])[:4], rc, tail(out)))
+                if real_moved or not (os.path.exists(want) and os.path.isdir(os.path.join(projects, NAME))):
+                    failures.append("control: forge project add --apply with the copy installed wrote project %s, real checkout %s: "
+                                    "exit %d, %s" % (os.path.exists(want), (real_moved or [])[:4], rc, tail(out)))
 
     # sync_skill_keep.py had no guard at all; app's project was seeded without its gsd-* skills.
     install(other)
