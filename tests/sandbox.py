@@ -271,6 +271,11 @@ def mini_root(root, *scripts):
                 os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
         shutil.copy(os.path.join(FORGE, rel), os.path.join(root, rel))
+    cfg = os.path.join(root, "config", "forge.json")  # lib.settings() exits without it, and plugins.cross reads it: an empty one, a test's own wins
+    if not os.path.exists(cfg):
+        os.makedirs(os.path.dirname(cfg), exist_ok=True)
+        with open(cfg, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("{}\n")
     return root
 
 

@@ -46,6 +46,9 @@ shutil.copy(os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "AGENT-SY
 sd.CANON = DOC
 lib.PROJECTS = os.path.join(TOY, "projects")
 os.makedirs(lib.PROJECTS)
+lib.SETTINGS = os.path.join(TOY, "forge.json")  # lib.projects() reads the skill_keep table: the toy has an empty one
+with open(lib.SETTINGS, "w", encoding="utf-8", newline="\n") as _fh:
+    _fh.write("{}\n")
 LINE = ".claude/AGENT-SYSTEM.md"
 LOCAL_LINE = "AGENTS.local.md"
 failures, n_checks, n_proj = [], [0], [0]
