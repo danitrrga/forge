@@ -6,9 +6,11 @@ diff), so phase 19's close stopped needs-owner with "r1-sec left changes" for a 
 committed 100755 file whose worktree copy has lost its exec bit (what NTFS gives a checkout), filemode true. A real content change, a new file and a moved
 HEAD still count.
 
-Seen red against `git status --porcelain -uall -z` as it was:
+Seen red against `git status --porcelain -uall -z` as it was (Windows; there the later `git checkout` also leaves the exec bit off, so the new-file case
+shows tool.sh too; on Linux only the first line fails, the content, new-file and HEAD cases guard what still counts):
   FAIL: mode-only change: stray lists: got ['tool.sh'], want []
   FAIL: new file: stray lists it: got ['tool.sh', 'new.txt'], want ['new.txt']
+A seat's own chmod on a tracked file is no longer seen: accepted, a seat has no reason to change one.
 """
 import os
 import subprocess

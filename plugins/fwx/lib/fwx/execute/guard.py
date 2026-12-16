@@ -110,7 +110,7 @@ def compare(repo, snap):
 
 
 def stray(worktree, head):
-    """What a read-only seat left in `worktree`: a moved HEAD, and each path `git status` shows."""
+    """What a read-only seat left in `worktree`: a moved HEAD, and each path `git status` shows (a mode-only difference not counted)."""
     found = []
     here = out(worktree, "rev-parse", "HEAD")
     if here != head:
