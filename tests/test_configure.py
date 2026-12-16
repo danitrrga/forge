@@ -146,17 +146,18 @@ def _world_base():
     if _WORLD_BASE is None:
         base = sandbox.mkdtemp("forge-conf-base-")
         fg, hm, empty = os.path.join(base, "forge"), os.path.join(base, "home"), os.path.join(base, "empty-repo")
+        stack, machine = os.path.join(hm, "forge"), os.path.join(hm, ".forge")  # the toy ~/forge and ~/.forge, inside the toy HOME
         sandbox.copy_engine(fg)
-        sandbox.seed(fg)
+        sandbox.seed(fg, stack=stack)
         for s in SKILLS:
             sandbox.make_skill(os.path.join(hm, ".claude", "skills"), s)
-        cfg = os.path.join(fg, "config")
+        cfg = os.path.join(stack, "config")
         doc = read_json(os.path.join(cfg, "forge.json"))
         doc["integrations"] = {}
         doc.pop("codex_harness", None)
         for group, names in SETS.items():  # a set is a group folder of skills/
             for n in names:
-                sandbox.make_skill(os.path.join(fg, "skills", group), n)
+                sandbox.make_skill(os.path.join(stack, "skills", group), n)
         doc["skill_keep"]["extras"] = EXTRAS
         write_json(os.path.join(cfg, "forge.json"), doc)
         write_json(os.path.join(cfg, "mcp-registry.json"), {"servers": REGISTRY})
@@ -164,8 +165,8 @@ def _world_base():
             os.remove(os.path.join(cfg, "projects", f))
         for name, d in DEFS.items():
             write_json(os.path.join(cfg, "profile-defs", name + ".json"), d)
-        os.makedirs(os.path.join(fg, "credentials"))
-        write_json(os.path.join(fg, "credentials", "secrets.json"), {})
+        os.makedirs(os.path.join(machine, "credentials"))
+        write_json(os.path.join(machine, "credentials", "secrets.json"), {})
         os.makedirs(empty)
         sandbox.git(empty, "init", "-q")
         _WORLD_BASE = base
@@ -181,6 +182,7 @@ class World:
         self.forge, self.home = os.path.join(self.root, "forge"), os.path.join(self.root, "home")
         shutil.copytree(os.path.join(base, "forge"), self.forge)
         shutil.copytree(os.path.join(base, "home"), self.home)
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
         if mutate:
             rel, old, new = mutate
             p = os.path.join(self.forge, rel)
@@ -188,7 +190,7 @@ class World:
             assert text.count(old) == 1, "the control's anchor is not in %s" % rel
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new))
-        cfg = os.path.join(self.forge, "config")
+        cfg = os.path.join(self.stack, "config")
         empty = os.path.join(base, "empty-repo")
         for name, body in PROJECTS.items():
             write_json(os.path.join(cfg, "projects", name + ".claude.json"), dict(body, project=name, project_path=self.pp(name)))
@@ -220,13 +222,13 @@ class World:
         return r.returncode, r.stdout.replace(self.root, "@S@"), r.stderr.replace(self.root, "@S@")
 
     def doc(self):
-        return read_json(os.path.join(self.forge, "config", "forge.json"))
+        return read_json(os.path.join(self.stack, "config", "forge.json"))
 
     def proj(self, name):
-        return read_json(os.path.join(self.forge, "config", "projects", name + ".claude.json"))
+        return read_json(os.path.join(self.stack, "config", "projects", name + ".claude.json"))
 
     def forge_text(self):
-        return read_text(os.path.join(self.forge, "config", "forge.json"))
+        return read_text(os.path.join(self.stack, "config", "forge.json"))
 
     def settings_hash(self, name):
         with open(os.path.join(self.pp(name), ".claude", "settings.local.json"), "rb") as fh:
@@ -431,7 +433,7 @@ def case_f():
     code, out, err = w.forge_cmd(["config", "multi", "--off", "skill:toy-c", "--yes"])
     check("f: --yes writes too", code == 0 and "toy-c" not in w.proj("multi")["skills_keep"], (code, out, err))
     # A file in another form (here four-space JSON) would be reformatted whole by a write: refused, nothing written.
-    path, doc = os.path.join(w.forge, "config", "projects", "plain.claude.json"), w.proj("plain")
+    path, doc = os.path.join(w.stack, "config", "projects", "plain.claude.json"), w.proj("plain")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=4)
         fh.write("\n")
@@ -489,7 +491,7 @@ def case_g():
 def snapshot(w, name):
     """The files an undo must restore, as text. The project file's `skills_keep` is generated (sync_skill_keep.py puts a common
     skill that comes back at the end, whatever its place was), so its order is not compared; the rows of forge.json are."""
-    proj = json.loads(read_text(os.path.join(w.forge, "config", "projects", name + ".claude.json")))
+    proj = json.loads(read_text(os.path.join(w.stack, "config", "projects", name + ".claude.json")))
     if isinstance(proj.get("skills_keep"), list):
         proj["skills_keep"] = sorted(proj["skills_keep"])
     return {"forge.json": w.forge_text(), "project file": json.dumps(proj, indent=2), "settings.local.json": w.settings_hash(name)}
@@ -587,7 +589,7 @@ def case_k_excluded():
     doc = w.doc()
     doc["skill_keep"]["common_exclude"] = ["profiled.claude.json"]
     doc["skill_keep"]["extras"]["profiled.claude.json"] = ["@TOYSET"]
-    write_json(os.path.join(w.forge, "config", "forge.json"), doc)
+    write_json(os.path.join(w.stack, "config", "forge.json"), doc)
     r = w.script("sync_skill_keep.py", "--apply")
     code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
     assert r.returncode == 0 and code == 0, "the setup of the excluded project failed: %s%s%s%s" % (r.stdout, r.stderr, out, err)
@@ -598,7 +600,7 @@ def case_k_excluded():
     doc = w.doc()
     doc["skill_keep"]["common_exclude"] = ["profiled.claude.json"]
     doc["skill_keep"]["extras"]["profiled.claude.json"] = ["@TOYSET", "toy-c"]
-    write_json(os.path.join(w.forge, "config", "forge.json"), doc)
+    write_json(os.path.join(w.stack, "config", "forge.json"), doc)
     r = w.script("sync_skill_keep.py", "--apply")
     code, out, err = w.forge_cmd(["sync", "--apply", "--all"])
     assert r.returncode == 0 and code == 0, "the setup failed: %s%s%s%s" % (r.stdout, r.stderr, out, err)
@@ -611,7 +613,7 @@ def case_k_excluded():
 def case_l():
     w = World()
     reg = dict(REGISTRY, **{"toy-sec": {"type": "stdio", "command": "toy-sec", "args": [], "env": {"K": "${NOPE_MISSING_SECRET}"}}})
-    write_json(os.path.join(w.forge, "config", "mcp-registry.json"), {"servers": reg})
+    write_json(os.path.join(w.stack, "config", "mcp-registry.json"), {"servers": reg})
     before = w.tree()
     code, out, err = w.forge_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
     # Control: before the fix this wrote the project file and then failed with `written, but forge sync plain --apply exits 1`.
@@ -622,7 +624,7 @@ def case_l():
     # config/secrets.json: configure and the generator read credentials/secrets.json directly. Red on master, which read only
     # the link: the world's first sync stopped, "AssertionError: the world's first sync failed: ... !! config/secrets.json is
     # missing, so no secret resolves.".
-    write_json(os.path.join(w.forge, "credentials", "secrets.json"), {"NOPE_MISSING_SECRET": "toy-not-a-secret"})
+    write_json(os.path.join(w.machine, "credentials", "secrets.json"), {"NOPE_MISSING_SECRET": "toy-not-a-secret"})
     code, out, err = w.forge_cmd(["config", "plain", "--on", "server:toy-sec", "--apply"])
     check("l: with the secret in credentials/secrets.json the same call writes", code == 0 and "toy-sec" in w.proj("plain")["servers"], (code, out, err))
     check("l: and no output carries the value", "toy-not-a-secret" not in out + err, "the secret's value was printed")
@@ -651,7 +653,7 @@ def case_m():
 
 def case_o():
     w = World()
-    projects = os.path.join(w.forge, "config", "projects")
+    projects = os.path.join(w.stack, "config", "projects")
     before = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
     os.chmod(projects, 0o555)  # the second file (the project's) cannot be replaced; the first (forge.json) was written
     try:
@@ -693,13 +695,13 @@ def case_p():
     with open(driver, "w", encoding="utf-8") as fh:
         fh.write(FAULT_DRIVER)
     for fault in ("first", "second", "restore"):
-        projects = os.path.join(w.forge, "config", "projects")
+        projects = os.path.join(w.stack, "config", "projects")
         before = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
         r = subprocess.run([sys.executable, driver, w.forge, fault], cwd=w.forge, env=w.env(), capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=120)
         err = r.stderr.replace(w.root, "@S@")
         after = {"forge.json": w.forge_text(), "project": read_text(os.path.join(projects, "multi.claude.json"))}
-        leftovers = [f for f in os.listdir(os.path.join(w.home, ".local", "state", "forge")) if f.startswith("config-restore")]
+        leftovers = [f for f in os.listdir(os.path.join(w.machine, "state")) if f.startswith("config-restore")]
         check("p: %s: one message, exit 1, no traceback" % fault, r.returncode == 1 and "Traceback" not in err and err.count("forge config:") == 1,
               "exit %d; %s" % (r.returncode, err))
         check("p: %s: it names the original error" % fault, "No space left on device" in err, err)
@@ -713,7 +715,7 @@ def case_p():
                 src, dst = (g.replace("@S@", w.root) for g in m.groups())
                 check("p: restore: the saved copy holds what forge.json held", os.path.isfile(src) and read_text(src) == before["forge.json"],
                       "saved copy %s" % src)
-                check("p: restore: the saved copy is in forge's state folder", os.path.dirname(src) == os.path.join(w.home, ".local", "state", "forge"), src)
+                check("p: restore: the saved copy is in forge's state folder", os.path.dirname(src) == os.path.join(w.machine, "state"), src)
                 with open(src, encoding="utf-8") as fin, open(dst, "w", encoding="utf-8") as fout:  # the command it prints, done
                     fout.write(fin.read())
                 check("p: restore: the printed command puts forge.json back", w.forge_text() == before["forge.json"], "differ")
