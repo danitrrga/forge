@@ -380,6 +380,25 @@ def main():
     if not r.stdout.startswith("FAIL|") or "skills/web/research/SKILL.md:allowed-tools" not in r.stdout or "2 of them skills" not in r.stdout:
         failures.append("portable config row: want a FAIL naming skills/web/research/SKILL.md:allowed-tools after reading 2 skills, got %s" % tail(r.stdout, 2))
 
+    # A forge plugin that is itself a Claude Code plugin (a .claude-plugin/plugin.json) already reaches Claude Code as <plugin>:<skill>:
+    # its skills are not linked flat as well, or each shows twice. One without it (design) keeps its flat links.
+    # Red before: "claude plugin skills: linked ['dsk', 'fsk'], want ['dsk']" (fwx's skill linked flat beside fwx:fsk).
+    tmp = bare_root()
+    tmps.append(tmp)
+    for plugin, claude in (("fwx", True), ("design", False)):
+        pdir = os.path.join(tmp, "home", ".forge", "plugins", plugin)
+        skill_dir(os.path.join(pdir, "skills", "fsk" if claude else "dsk"))
+        with open(os.path.join(pdir, "forge-plugin.json"), "w") as f:
+            json.dump({"name": plugin}, f)
+        if claude:
+            os.makedirs(os.path.join(pdir, ".claude-plugin"))
+            with open(os.path.join(pdir, ".claude-plugin", "plugin.json"), "w") as f:
+                json.dump({"name": plugin}, f)
+    rc, out = run(tmp, "--apply")
+    flat = sorted(n for n in os.listdir(os.path.join(tmp, "home", ".claude", "skills")) if n in ("fsk", "dsk"))
+    if rc or flat != ["dsk"]:
+        failures.append("claude plugin skills: exit %d, linked %s, want ['dsk']: %s" % (rc, flat, tail(out, 2)))
+
     failures += RULE
     for msg in failures:
         print("FAIL", msg)
