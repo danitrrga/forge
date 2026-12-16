@@ -85,8 +85,7 @@ def world(top, rev, plant=False):
     # the toy stack (~/forge) and machine folder (~/.forge). The same files go to both places, so one world serves both revisions.
     for src, dst in (("config", os.path.join(home, "forge", "config")), ("skills", os.path.join(home, "forge", "skills")),
                      ("credentials", os.path.join(home, ".forge", "credentials"))):
-        shutil.copytree(os.path.join(engine, src), dst)
-    os.chmod(os.path.join(home, ".forge", "credentials", "secrets.json"), 0o600)
+        shutil.copytree(os.path.join(engine, src), dst)  # copy2 keeps the secret store's 0600
     sandbox.installed_settings(home, engine)
     if plant:
         rel, old, new = PLANT
