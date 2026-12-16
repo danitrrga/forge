@@ -655,6 +655,9 @@ class Run:
             raise
         except orca.OrcaError as e:
             self._check_sender()
+            if not orca.answered_no(e):  # no answer: it may have been reopened and be running, so no second worker beside it
+                raise Stop("needs-owner", "%s was stopped when the run paused and Orca did not answer the follow-up that carries it on (%s): the owner looks at its worktree %s and its dispatch %s"
+                           % (rec["unit"], " ".join(str(e).split())[:150], rec["worktree"], rec["dispatch"]))
             self.note("worker %s could not be reopened after the pause (%s): it starts again in a new worktree" % (rec["unit"], " ".join(str(e).split())[:120]))
             rec.update(paused=False, state="stopped", line="failed: stopped by the run's pause and not reopened")
             self.save()
@@ -816,29 +819,29 @@ class Run:
 
     def vet(self, job, rec, snap, batch):
         """Whether the line of the settled worker `rec` may be judged. A change to the shared git setup since `snap` fences the run (`Fenced`) naming it and every worker
-        of the batch, whose worktrees are kept; the batch's live workers are stopped first (not released), `paused`, and `--resume` sends each a follow-up (`unpause`). A read-only seat that left its worktree dirty (or its HEAD moved) is False once, its review discarded and the job started
+        of the batch, whose worktrees are kept; every live worker of the run is stopped first (not released; one that cannot be stopped ends the run needs-owner, through `finish`), `paused`, and `--resume` sends each a follow-up (`unpause`; an answer that is no starts the job again, no answer ends needs-owner). A read-only seat that left its worktree dirty (or its HEAD moved) is False once, its review discarded and the job started
         again with a note; the second time it fences the run naming every path it left. The attempts are in the state: a resume keeps them."""
         changes = guard.compare(self.repo, snap)
         if changes:
             live, failed = [], []
-            for b in batch:  # a worker still running may have planted the change and plant it again once the owner undid it: stopped (not released) before the run lets go
+            for b in list(self.st["workers"].values()):  # every worker of the run still running, not only this batch's (a resume replays an earlier wave under the cut batch's baseline)
                 if b is not rec and b.get("line") is None and not b.get("released") and b.get("dispatch"):
-                    try:
+                    try:  # it may have planted the change and plant it again once the owner undid it: stopped (not released) before the run lets go
                         orca.stop(b["dispatch"])
                         b["paused"] = True
                         live.append(b["unit"])
-                    except orca.OrcaDown:
-                        raise
-                    except orca.OrcaError as e:
+                    except orca.OrcaError as e:  # also Orca not answering: the change is told, not Orca's message
                         failed.append("%s (%s)" % (b["unit"], " ".join(str(e).split())[:100]))
+            said = ("the shared git setup changed while %s ran (%s): %s. Any worker of the run may have made the change (%s); %s"
+                    % (rec["unit"], rec["role"], "; ".join(changes), ", ".join(sorted({x["unit"] for x in self.st["workers"].values()})),
+                       ("%s stopped now" % ", ".join(live)) if live else "none was still running"))
+            if failed:  # a worker that could not be stopped may plant it again: the old safe end, which stops and releases every worker
+                self.st.pop("batch_snap", None)
+                raise Stop("needs-owner", "%s; COULD NOT stop %s, so the run ends and `finish` stops and releases every worker: undo every listed change you did not make" % (said, ", ".join(failed)))
             self.st.pop("batch_snap", None)  # the owner takes it from here: the resume starts from a new baseline, with whatever they left or undid
             self.save()
-            raise Fenced("the shared git setup changed while %s ran (%s): %s. Any worker of the batch may have made the change (%s); %s. Worktrees are kept and nothing is released. "
-                         "Undo every listed change you did not make, then `fwx wave run --resume %s`: it takes the git setup as it is then as the new baseline, and carries on "
-                         "with the stopped workers (a follow-up to each, else it starts them again)"
-                         % (rec["unit"], rec["role"], "; ".join(changes), ", ".join(b["unit"] for b in batch),
-                            ("%s stopped now" % ", ".join(live)) if live else "none was still running",
-                            self.run) + ("; COULD NOT stop " + ", ".join(failed) + ": check them" if failed else ""))
+            raise Fenced("%s. Worktrees are kept and nothing is released. Undo every listed change you did not make, then `fwx wave run --resume %s`: it takes the git setup as it is "
+                         "then as the new baseline, and carries on with the stopped workers (a follow-up to each, else it starts them again)" % (said, self.run))
         if job.role not in READ_ONLY:
             return True
         left = guard.stray(rec["worktree"], job.head)
@@ -854,12 +857,16 @@ class Run:
         if key not in tries:
             tries.append(key)
         self.save()
-        shown = ", ".join(left)  # every path: the owner is shown exactly what a resume will accept
+        shown = ", ".join(left[:5]) + (" and %d more" % (len(left) - 5) if len(left) > 5 else "")  # the note and the progress line stay short
         if len([k for k in tries if k.split("/")[0] == job.unit]) >= 2:
+            listing = os.path.join(self.folder, "told", "stray-%s.txt" % rec["unit"])  # every path, one per line: what a resume will accept
+            os.makedirs(os.path.dirname(listing), exist_ok=True)
+            with open(listing, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(left) + "\n")
             self.st["stray_seen"][rec["unit"]] = list(left)
             self.save()
-            raise Fenced("%s, a read-only seat, left changes in its worktree %s twice, the last time: %s (test output, or a write?). Look at them, then "
-                         "`fwx wave run --resume %s`: it judges the seat's report with those paths as they are, a path that is not among them stops it again" % (rec["unit"], rec["worktree"], shown, self.run))
+            raise Fenced("%s, a read-only seat, left changes in its worktree %s twice, the last time: %s (test output, or a write?); all of them are listed in %s. Look at them, then "
+                         "`fwx wave run --resume %s`: it judges the seat's report with those paths as they are, a path that is not among them stops it again" % (rec["unit"], rec["worktree"], shown, listing, self.run))
         job.prev = None
         job.note += ("\nYour last attempt left changes in its worktree (%s) and its review was discarded. You read and write nothing but your report: "
                               "run nothing that writes in the worktree." % shown)

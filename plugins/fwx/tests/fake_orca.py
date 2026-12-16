@@ -408,6 +408,9 @@ def _dispatch(argv):
             state.setdefault("chat", []).append(dict(sent, **{"from": sender}))
         d = state["dispatches"].get(to[len("dispatch:"):]) if (to or "").startswith("dispatch:") else None
         if d and (d["released"] or d["state"] == "stopped") and typ != "status":  # a follow-up to a released or stopped worker reopens it (Orca live probe): same worktree, same agent, a NEW dispatch id
+            if d["unit"] in behave.get("send_timeout", []):  # the call may have been delivered: an error that is no answer
+                done_log(sender=sender, send=sent, refused="send_timeout")
+                say(rc=1, error={"code": "internal", "message": "timed out"})
             if d["unit"] in behave.get("send_fail", []):  # the worker is gone: Orca cannot reopen it
                 done_log(sender=sender, send=sent, refused="send_fail")
                 say(rc=1, error={"code": "dispatch_not_found", "message": "dispatch %s cannot be reopened" % to})
@@ -564,6 +567,10 @@ def _dispatch(argv):
              "cursor": nxt})
     if argv[:2] == ["orchestration", "worker-stop"]:
         d = state["dispatches"].get(flag(argv, "--dispatch"))
+        if d and d["unit"] in (behave.get("stop_fail") or {}):  # `stop_fail: {unit: [code, message]}`: Orca refuses to stop that worker
+            code, message = behave["stop_fail"][d["unit"]]
+            done_log(dispatch=flag(argv, "--dispatch"), refused="stop_fail")
+            say(rc=1, error={"code": code, "message": message})
         if d and d["state"] != "stopped" and shape(d)["state"] not in ("succeeded", "failed"):
             d["state"] = "stopped"
         done_log(dispatch=flag(argv, "--dispatch"))

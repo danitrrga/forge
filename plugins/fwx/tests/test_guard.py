@@ -243,7 +243,12 @@ def case_pause_many(root):
         S.ok("pause many: the close stopped needs-owner: %r" % r.stdout[-300:], False)
         return
     run = m.group(1)
-    S.ok("pause many: the message names all 8 paths: %r" % r.stdout[-500:], all("stray%d.txt" % i in r.stdout for i in range(8)) and "more" not in r.stdout)
+    mf = re.search(r"(\S+stray-r1\.txt)", r.stdout)
+    listed = open(mf.group(1), encoding="utf-8").read().split() if mf and os.path.exists(mf.group(1)) else []
+    S.ok("pause many: the message names the first paths and the file with all of them: %r" % r.stdout[-500:], "stray0.txt" in r.stdout and "stray4.txt" in r.stdout and "3 more" in r.stdout and bool(mf))
+    S.ok("pause many: the progress and the message stay short, stray7 is only in the file: %r" % r.stdout[-300:], "stray7.txt" not in r.stdout and any(x.endswith("stray7.txt") for x in listed))
+    S.eq("pause many: the file holds all 8 paths", sorted(x[-10:] for x in listed), ["stray0.txt", "stray1.txt", "stray2.txt", "stray3.txt", "stray4.txt", "stray5.txt", "stray6.txt", "stray7.txt"])
+    S.eq("pause many: stray_seen is the full list the file shows", sorted(w.state(run)["stray_seen"]["r1"]), sorted(listed))
     wt = worktree_of(w, run, "r1")
     for i in range(8):
         os.remove(os.path.join(wt, "stray%d.txt" % i))
@@ -253,9 +258,82 @@ def case_pause_many(root):
     S.eq("pause many: stray_seen is dropped after a clean resume", w.state(run).get("stray_seen"), {})
 
 
+def fenced_two(root, extra=None, **env):
+    """T1 (wave 1) changes the remote and settles while T2 (the same wave, cap 2) runs: (world, the result line's match, the run id or None)."""
+    behave = {"units": {"T1": {"tamper": ["remote"]}, "T2": "later"}}
+    behave.update(extra or {})
+    w = twr.world(tasks=[task("T1", 1, ["src/a.py"]), task("T2", 1, ["src/b.py"])], cap=2, behave=behave)
+    helpers.git(w.repo, "config", "remote.origin.url", "https://example.test/a.git")
+    r = w.run(root=root, **env)
+    m = twr.line_of(r)
+    return w, m, (m.group(1) if m else None)
+
+
+def case_pause_cut(root):
+    """A cut run whose live worker planted a change: the resume's first run_jobs replays an EARLIER wave under the cut batch's kept baseline, so the fence fires there and the
+    cut batch's live worker (T2, wave 2) is not in that batch. Every unreleased worker with no line is stopped (Q1 of fix round 4). Seen red on the code before:
+      FAIL: pause cut: T2 was stopped at the fence: got ['running'], want ['stopped']"""
+    w = twr.world(tasks=[task("T1", 1, ["src/a.py"]), task("T2", 2, ["src/b.py"])], behave={"units": {"T2": "later"}})
+    helpers.git(w.repo, "config", "remote.origin.url", "https://example.test/a.git")
+    p = twr.start_run(w, root, FWX_RUN_LIMIT_S=str(60 * twr.T))
+    S.ok("pause cut: the first run recorded T2", bool(twr.wait_for(lambda: twr.recorded(w, "T2"))))
+    helpers.git(w.repo, "config", "remote.origin.url", "https://example.test/planted.git")  # what T2 planted
+    twr.kill_group(p)
+    run = w.runs()[0] if w.runs() else ""
+    r = w.run("--resume", run, root=root)
+    m = twr.line_of(r)
+    S.ok("pause cut: the resume is fenced, naming T2: %r" % (r.stdout + r.stderr)[-300:], bool(m) and m.group(2) == "needs-owner" and "T2" in m.group(3))
+    S.eq("pause cut: T2 was stopped at the fence", [d["state"] for d in w.dispatches().values() if d["unit"] == "T2"], ["stopped"])
+    helpers.git(w.repo, "config", "remote.origin.url", "https://example.test/a.git")
+    helpers.write(w.dir, "go-T2", "")
+    r = w.run("--resume", run, root=root)
+    m = twr.line_of(r)
+    S.ok("pause cut: the next resume reaches done: %r" % (r.stdout + r.stderr)[-200:], bool(m) and m.group(2) == "done")
+
+
+def case_pause_unpause(root):
+    """The resume's follow-up to a stopped worker (Q2): Orca answered and did not reopen it -> the job starts again; an error that is no answer (a time-out may have delivered it) ->
+    the run ends needs-owner naming the worktree and the old dispatch. Seen red on the code before:
+      FAIL: unpause timeout: needs-owner naming the dispatch: got 'done'"""
+    for label, extra, want in (("refused", {"send_fail": ["T2"]}, "done"), ("timeout", {"send_timeout": ["T2"]}, "needs-owner")):
+        w, m, run = fenced_two(root)
+        if not run:
+            S.ok("unpause %s: the first run is fenced" % label, False)
+            continue
+        old = [k for k, d in w.dispatches().items() if d["unit"] == "T2"]
+        w.behave.update(extra)
+        w.set_behave()
+        helpers.write(w.dir, "go-T2", "")
+        r = w.run("--resume", run, root=root)
+        m = twr.line_of(r)
+        got = (m.group(2) if m else None)
+        S.ok("unpause %s: the resumed run ends %s: got %r, %r" % (label, want, got, (r.stdout + r.stderr)[-300:]), got == want)
+        if want == "needs-owner" and m:
+            S.ok("unpause %s: it names the old dispatch and the worktree: %r" % (label, m.group(3)[:400]), old[0] in m.group(3) and "T2" in m.group(3))
+            S.eq("unpause %s: T2 was not started again" % label, [u for u in twr.units(w) if u == "T2"], ["T2"])
+            S.eq("unpause %s: the state is needs-owner (finish stopped and released the workers)" % label, w.state(run)["state"], "needs-owner")
+        if want == "done":
+            S.eq("unpause %s: T2 started again" % label, [u for u in twr.units(w) if u == "T2"], ["T2", "T2"])
+
+
+def case_pause_stop_fails(root):
+    """A worker the fence cannot stop (Orca refuses, or does not answer): no fence, the run ends needs-owner through `finish` (it stops and releases every worker) with the git-setup
+    message, and `--resume` refuses it (Q3, Q5). Seen red on the code before: the refusal was a fence ('COULD NOT stop') and Orca's down answer replaced the git-setup message:
+      FAIL: stop refused: the run ends needs-owner, state needs-owner: got 'active'
+      FAIL: stop down: the message names the git change: ... orca: ...runtime_unavailable"""
+    for label, fail in (("refused", ["internal", "cannot stop"]), ("down", ["runtime_unavailable", "Orca is restarting"])):
+        w, m, run = fenced_two(root, {"stop_fail": {"T2": fail}}, FWX_ORCA_RETRY_S="1", FWX_ORCA_RETRY_POLL_S="0.02")
+        ok = bool(m) and m.group(2) == "needs-owner" and "remote.origin.url" in m.group(3) and "T2" in m.group(3)
+        S.ok("stop %s: the run ends needs-owner naming the git change and T2: %r" % (label, m.group(0)[:400] if m else None), ok)
+        if run:
+            S.eq("stop %s: the state is needs-owner, not active" % label, w.state(run)["state"], "needs-owner")
+            r = w.run("--resume", run, root=root)
+            S.ok("stop %s: --resume refuses it" % label, "nothing to resume" in r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     try:
-        for case in (case_config, case_tamper, case_quiet, case_stray, case_resume, case_pause, case_pause_live, case_pause_many):
+        for case in (case_config, case_tamper, case_quiet, case_stray, case_resume, case_pause, case_pause_live, case_pause_many, case_pause_cut, case_pause_unpause, case_pause_stop_fails):
             case(ROOT)
     finally:
         with twr.WORLDS_LOCK:
