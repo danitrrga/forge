@@ -20,6 +20,8 @@ from . import adapters, sysutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
+STACK = os.path.join(HOME, "forge")  # the person's own setup: config/ and skills/
+MACHINE = os.path.join(HOME, ".forge")  # forge's engine, plugins, credentials, data, logs and state
 STATE = os.path.join(HOME, ".local", "state", "forge")
 LOCK = os.path.join(STATE, "sync.lock")
 PROJECTS = os.path.join(ROOT, "config", "projects")
@@ -158,6 +160,13 @@ def projects(skipped=None, raw=False):
 
 # The data in config/ is shared by every machine, so it names a path under the home folder `~/...` and one under this checkout
 # `<ROOT>/...`, never as one machine spells it. expand() reads a value for this machine, portable() writes a path back in that form.
+def home_paths(path):
+    """`path` and, when it is a symlink or sits behind one, its real path: the names a rule has to cover, since a tool may reach the
+    folder by either (`~/forge` a link to a stack kept elsewhere)."""
+    own = os.path.abspath(path)
+    return list(dict.fromkeys([own, os.path.realpath(own)]))
+
+
 ROOT_TOKEN = "<ROOT>"
 # `<ROOT>` names the checkout only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
 # the checkout, so a value holding one is left as written (and refused where a path must be absolute, as the guards refuse it).

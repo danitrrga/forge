@@ -123,21 +123,21 @@ def rendering():
     check("a checkout path with ')': import forge.hooks does not crash", r.returncode == 0, (r.returncode, r.stderr[-300:]))
     want = r.stdout.split(None, 3)
     check("...the two rules naming the checkout are skipped, the rest kept, and the error names the path",
-          r.returncode == 0 and want[:3] == [str(len(hooks.SECRET_DENY) - 2), "0", "True"] and "x)y" in want[3], r.stdout)
-    # forge_deny, per entry: red before, "ValueError: ... holds ')'" out of sync.forge_deny.
+          r.returncode == 0 and want[:3] == [str(len(hooks.SECRET_DENY) - 2), "2", "True"] and "x)y" in want[3], r.stdout)
+    # forge_deny: red before, "ValueError: ... holds ')'" out of sync.forge_deny.
     proj = os.path.join(TOY, "odd-project")
     os.makedirs(proj)
-    saved = (lib.ROOT, sync._tracked_entries)
-    lib.ROOT, sync._tracked_entries = odd, lambda root: ({"a.py": False}, None)
+    saved = lib.ROOT
+    lib.ROOT = odd
     try:
         try:
             rules, err = sync.forge_deny("p", {"project_path": proj})
         except ValueError as e:
             rules, err = None, "raised %s" % e
     finally:
-        lib.ROOT, sync._tracked_entries = saved
+        lib.ROOT = saved
     check("forge_deny for a checkout path with ')': no crash, no rule, a `!` line naming the path and the fix",
-          rules == [] and err and err.lstrip().startswith("!") and "x)y" in err and "move the checkout" in err, (rules, err))
+          rules == [] and err and err.lstrip().startswith("!") and "x)y" in err and "move it" in err, (rules, err))
     # The doctor's `secret deny` row: WARN, never a PASS, while the error stands (a toy settings.json holding every rule).
     cli = importlib.import_module("forge.cli")
     toy_settings = os.path.join(TOY, "toy-settings.json")
@@ -153,8 +153,8 @@ def rendering():
         hooks.USER_SETTINGS, hooks.SECRET_DENY_ERROR = saved
     check("doctor secret deny row: PASS with no error (control), WARN naming the fix with one",
           (ok_row.level, warn_row.level, "move the checkout" in warn_row.detail), (ok_row.level, warn_row.level, warn_row.detail))
-    check("control: a path with no ')' keeps the two rules and no error",
-          sum('/credentials/' in x or '/config/secrets' in x for x in hooks.SECRET_DENY) == 2 and not hooks.SECRET_DENY_ERROR, hooks.SECRET_DENY_ERROR)
+    check("control: a path with no ')' keeps the four rules (the checkout's two and the homes' two) and no error",
+          sum('/credentials/' in x or '/config/secrets' in x for x in hooks.SECRET_DENY) == 4 and not hooks.SECRET_DENY_ERROR, hooks.SECRET_DENY_ERROR)
 
 
 def add_secret_server(engine):

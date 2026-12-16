@@ -329,16 +329,21 @@ HOOK_WARDS = {CLAUDE: ("claude-sessionstart-hook.js", "reap_claude_mem_worker.py
 # reach it, being a sibling of the directory and not a file in it.
 
 
-def secret_deny(root, windows=False, agy=False):
-    """SECRET_DENY for the checkout at `root`, on Windows (`windows` true) or elsewhere. Pure: nothing is read from
-    the machine. The two rules derived from `root` are written in sysutil.rule_path's form for the platform, and Windows
-    adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. ValueError for a root that
-    form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none.
+def secret_deny(root, windows=False, agy=False, stack=(), machine=()):
+    """SECRET_DENY for the checkout at `root` (None: no rule names it), on Windows (`windows` true) or elsewhere. Pure: nothing is
+    read from the machine. The rules derived from a path are written in sysutil.rule_path's form for the platform, and Windows
+    adds WINDOWS_STORES after the rest, so the Linux and macOS list is what it always was. `stack` and `machine` are the paths
+    of `~/forge` and `~/.forge` (several when one is reached through a link, lib.home_paths): the stack's `config/secrets*` and the
+    machine folder's `credentials/**` are denied as the checkout's are, which still hold secrets until the move is done. ValueError
+    for a path that form cannot name (a Windows path with no drive letter, a relative one): a rule that refuses nothing is worse than none.
     `agy` (the integration is on) adds agy's two MCP configs, which hold resolved secrets like `.mcp.json` does."""
-    base = sysutil.rule_path(root, windows).rstrip("/")
-    return [
-        "Read(%s/credentials/**)" % base,
-        "Read(%s/config/secrets*)" % base,
+    def one(path, tail):
+        return "Read(%s/%s)" % (sysutil.rule_path(path, windows).rstrip("/"), tail)
+
+    own = [one(root, "credentials/**"), one(root, "config/secrets*")] if root else []
+    homes = [one(m, "credentials/**") for m in ([machine] if isinstance(machine, str) else machine)]
+    homes += [one(st, "config/secrets*") for st in ([stack] if isinstance(stack, str) else stack)]
+    return list(dict.fromkeys(own + homes)) + [
         "Read(~/.claude.json*)",
         "Read(~/.claude/.credentials.json)",
         "Read(//**/.mcp.json)",
@@ -377,21 +382,23 @@ WINDOWS_STORES = [
 ]
 
 
-def _secret_deny_soft(root, windows, agy=False):
-    """(rules, error): secret_deny(root), or, for a root the rule form cannot name (a ')' in the path ends a rule early), the
-    list without its two root rules and a one-line `!` message naming the path and the fix. Import must never crash."""
+def _secret_deny_soft(root, windows, agy=False, stack=(), machine=()):
+    """(rules, error): secret_deny(root, ...), or, for a path the rule form cannot name (a ')' in it ends a rule early), the list
+    without the rules that name paths and a one-line `!` message naming the paths and the fix. Import must never crash."""
     try:
-        return secret_deny(root, windows, agy), None
+        return secret_deny(root, windows, agy, stack, machine), None
     except ValueError as e:
-        rest = secret_deny("/x", False)[2:]  # the rules that do not name the checkout
-        rest += (AGY_STORES if agy else []) + (WINDOWS_STORES if windows else [])
-        return rest, ("! secret deny: the checkout %s cannot be named in a deny rule (%s), so its credentials/ and config/secrets* "
-                      "are not denied to Read -- move the checkout to a path without it" % (root, e))
+        try:  # the homes may be fine when only the checkout's path is not
+            kept = secret_deny(None, windows, agy, stack, machine)
+        except ValueError:
+            kept = secret_deny(None, windows, agy)
+        return kept, ("! secret deny: a path of forge's (%s) cannot be named in a deny rule (%s), so its credentials/ and config/secrets* "
+                      "are not denied to Read -- move it to a path without it" % (", ".join(p for p in [root] + list(stack) + list(machine) if p), e))
 
 
-_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt", lib.on("agy"))  # resolved, as sync.forge_deny resolves it
+_soft = _secret_deny_soft(os.path.realpath(ROOT), os.name == "nt", lib.on("agy"), lib.home_paths(lib.STACK), lib.home_paths(lib.MACHINE))
 SECRET_DENY = _soft[0]
-SECRET_DENY_ERROR = _soft[1]  # a `!` line when the checkout's path cannot be named in a rule, else None
+SECRET_DENY_ERROR = _soft[1]  # a `!` line when a path cannot be named in a rule, else None
 
 
 def deny_secret_files(s):

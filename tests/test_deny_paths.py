@@ -64,9 +64,10 @@ def forge_deny_case():
         failures.append("forge_deny returned no rule for a project beside a checkout that tracks files")
         return
     want("forge_deny on this system: a rule in a form that refuses nothing", [r for r in rules if VOID.match(r)][:3], [])
-    root = sysutil.rule_path(os.path.realpath(lib.ROOT))
-    want("forge_deny on this system: a rule not under the checkout's rule path %s" % root,
-         [r for r in rules if not body(r).startswith(root + "/")][:3], [])
+    homes = [sysutil.rule_path(os.path.realpath(p)) for p in (lib.ROOT, lib.STACK, lib.MACHINE)]
+    want("forge_deny on this system: a rule not under the engine's, the stack's or the machine folder's rule path %s" % homes,
+         [r for r in rules if not any(body(r) == h + "/**" for h in homes)][:3], [])
+    want("forge_deny on this system: one rule for each of the three homes", len(rules), 3)
     if sysutil.WINDOWS:
         want("forge_deny on Windows: a rule with a backslash or a drive colon",
              [r for r in rules if "\\" in r or ":" in body(r)][:3], [])
@@ -85,7 +86,8 @@ def secret_deny_case():
             want("the Linux rendering names no Windows store", stores, [])
     want("the Windows stores are the GitHub CLI's and Vercel's under %APPDATA%", hooks.WINDOWS_STORES,
          ["Read(~/AppData/Roaming/GitHub CLI/hosts.yml)", "Read(~/AppData/Roaming/com.vercel.cli/**)"])
-    want("SECRET_DENY is this system's rendering", hooks.SECRET_DENY, hooks.secret_deny(hooks.ROOT, windows=sysutil.WINDOWS))
+    want("SECRET_DENY is this system's rendering", hooks.SECRET_DENY,
+         hooks.secret_deny(hooks.ROOT, windows=sysutil.WINDOWS, stack=lib.home_paths(lib.STACK), machine=lib.home_paths(lib.MACHINE)))
     # control: the formula forge/sync.py used is void on Windows and the pattern catches it
     want("control: the old formula on a Windows root is caught", bool(VOID.match("Edit(/%s/%s)" % ("C:\\work\\forge", "x"))), True)
     want("control: the MSYS form is caught", bool(VOID.match("Read(/c/work/forge/x)")), True)
