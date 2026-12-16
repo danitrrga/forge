@@ -226,7 +226,7 @@ def world_error(target):
         return "this account has no home on record, so whether HOME is a sandbox is unknown"
     if sysutil.same(lib.HOME, real_home):
         return None
-    world = os.path.dirname(os.path.realpath(lib.ROOT))
+    world = lib.world_dir()
     if sysutil.same(target, world) or not sysutil.is_inside(target, world):  # strictly inside, in sysutil's one spelling
         return "HOME is a sandbox (%s) and %s is outside its world (%s)" % (lib.HOME, target, world)
     return None

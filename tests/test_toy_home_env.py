@@ -124,6 +124,11 @@ def geometry_cases(world, home, stack, outside):
     project_file(stack, "app", app)
     with with_env(**toy_env(home)):
         want("may_write, engine at <home>/.forge/engine, its project inside the world", lib.may_write(), (True, ""))
+        # `forge project add` asks the same world of a folder that does not exist yet. Red (seen): "world_error, a new project inside the world of an
+        # engine at <home>/.forge/engine = 'HOME is a sandbox (<home>) and <world>/projects/demo is outside its world (<home>/.forge)', want None".
+        from forge import new
+        want("world_error, a new project inside the world of an engine at <home>/.forge/engine", new.world_error(os.path.join(world, "projects", "demo")), None)
+        want("world_error, a new project outside that world is refused", bool(new.world_error(os.path.join(outside, "demo"))), True)
         project_file(stack, "app", outside)
         ok, why = lib.may_write()
         want("may_write, the same toy world with a project outside it", (ok, "projects point outside it (app)" in why), (False, True))
