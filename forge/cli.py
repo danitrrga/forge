@@ -2450,8 +2450,6 @@ def cmd_metrics(a):
 EXAMPLES = os.path.join(lib.ROOT, "examples")
 # What init asks about, and what it asks. The others are switched on by hand with --with.
 QUESTIONS = {a.NAME: "%s found: manage its config too? [Y/n]" % a.TITLE for a in adapters.registry() if a.OPTIONAL}
-# Local, never shared: the data history must not take a secret or a file the generators rewrite.
-DATA_EXCLUDE = ("credentials/", "config/secrets.json", "config/secrets.*.json", ".claude/settings.local.json", ".claude/AGENT-SYSTEM.md", ".codex/", ".mcp.json", "*.bak")
 
 
 def names_list(text):
@@ -2518,12 +2516,12 @@ def example_text(name):
         return fh.read()
 
 
-def init_write(integrations, track):
-    """Writes the checkout's own data, each path printed. config/forge.json is the one that is always
-    written (it is what says this checkout is initialised); every other file is kept when it exists, so
-    a checkout that already holds data never has any of it replaced."""
+def init_write(integrations):
+    """Writes the two homes from the starter stack of examples/, each path printed relative to HOME: the stack's config/ and skills/
+    (and its .gitignore), then the machine folder's folders and its empty secrets file, then core.hooksPath of the engine.
+    Every file is kept when it exists, so a stack cloned with `--from` or one that already holds data never has any of it replaced."""
     def rel(p):
-        return os.path.relpath(p, lib.ROOT)
+        return os.path.relpath(p, lib.HOME)
 
     def put(path, text, mode=None):
         if os.path.lexists(path):
@@ -2537,22 +2535,25 @@ def init_write(integrations, track):
     merged.update(integrations or {})
     forge_json["integrations"].update(merged)
     forge_json["codex_harness"] = bool(forge_json["integrations"].get("codex"))
-    lib.write_text(lib.SETTINGS, lib.dumps(forge_json) + "\n")
-    print("wrote  %s" % rel(lib.SETTINGS))
+    put(lib.SETTINGS, lib.dumps(forge_json) + "\n")
     project = json.loads(example_text("project.claude.json"))
     project.update(project="forge", project_path=lib.portable(lib.ROOT), writes_tracked_files=False)
     put(os.path.join(lib.PROJECTS, "forge.claude.json"), lib.dumps(project) + "\n")
-    put(os.path.join(lib.STACK, "config", "mcp-registry.json"), example_text("mcp-registry.json"))
-    put(os.path.join(lib.STACK, "config", "gateway.json"), example_text("gateway.json"))
-    secrets = os.path.join(lib.MACHINE, "credentials", "secrets.json")
-    os.makedirs(os.path.dirname(secrets), mode=0o700, exist_ok=True)
-    put(secrets, "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file): no config/secrets.json link
+    put(lib.stack_dir("config", "mcp-registry.json"), example_text("mcp-registry.json"))
+    put(lib.stack_dir("config", "gateway.json"), example_text("gateway.json"))
     from forge import system_doc
     put(system_doc.CANON, example_text("AGENT-SYSTEM.md"))  # docs/AGENT-SYSTEM.md of a checkout from before the move is kept
-    skills_dir = os.path.join(lib.STACK, "skills")
+    put(lib.stack_dir(".gitignore"), example_text("stack.gitignore"))
+    skills_dir = lib.stack_dir("skills")
     if not os.path.isdir(skills_dir):
         lib.makedirs(skills_dir)
         print("made   %s/" % rel(skills_dir))
+    for name in ("credentials", "data", "logs", "state", "plugins"):
+        folder = lib.machine_dir(name)
+        if not os.path.isdir(folder):
+            os.makedirs(folder, mode=0o700 if name == "credentials" else 0o777, exist_ok=True)
+            print("made   %s/" % rel(folder))
+    put(lib.machine_dir("credentials", "secrets.json"), "{}\n", mode=0o600)  # every reader opens it directly (mcp.secrets_file)
     if lib.in_git_repo(lib.ROOT):
         # The personal-data guard of githooks/ then protects a fork of this checkout as well.
         r = subprocess.run(["git", "-C", lib.ROOT, "config", "core.hooksPath", "githooks"], capture_output=True, text=True,
@@ -2560,15 +2561,19 @@ def init_write(integrations, track):
         print("set    git config core.hooksPath githooks" if r.returncode == 0 else "!      git config core.hooksPath failed: %s" % r.stderr.strip())
     else:
         print("note   %s is not a git repository, so core.hooksPath is not set" % lib.ROOT)
-    if track:
-        data = os.path.join(lib.ROOT, ".forge-data.git")
-        if os.path.exists(data):
-            print("kept   .forge-data.git")
-        else:
-            subprocess.run(["git", "init", "-q", "--bare", data], check=True)
-            subprocess.run(["git", "--git-dir", data, "config", "core.bare", "false"], check=True)
-            lib.write_text(os.path.join(data, "info", "exclude"), "\n".join(DATA_EXCLUDE) + "\n")
-            print("made   .forge-data.git (your data's own history, no remote; forge commit puts each path in the history that owns it)")
+
+
+def clone_stack(repo):
+    """`git clone REPO ~/forge`; returns why it did not, or None. ~/forge must not exist or be empty: a stack that holds files, a
+    repository above all, is somebody's and nothing is written over it."""
+    stack = lib.stack_dir()
+    if os.path.isdir(stack) and os.listdir(stack):
+        return "%s holds %s -- nothing written" % (stack, "another repository" if os.path.exists(os.path.join(stack, ".git")) else "files already")
+    r = subprocess.run(["git", "clone", "-q", "--", repo, stack], capture_output=True, text=True, env=lib.git_env())
+    if r.returncode:
+        return "git clone %s failed: %s" % (repo, r.stderr.strip() or "exit %d" % r.returncode)
+    print("cloned %s into %s" % (repo, stack))
+    return None
 
 
 def init_step(label, argv):
@@ -2580,6 +2585,9 @@ def init_step(label, argv):
 
 
 def cmd_init(a):
+    if a.track:
+        print("! forge init: --track is gone: your stack ~/forge is its own git repository (git init there, or forge init --from REPO)")
+        return 2
     have, broken = init_preflight()
     if broken:
         print("! forge init: a required tool or setting is missing (its FAIL line says how) -- nothing written")
@@ -2595,7 +2603,12 @@ def cmd_init(a):
     if integrations is None:
         print("! forge init: %s" % why)
         return 1
-    init_write(integrations, a.track)
+    if a.from_repo:
+        why = clone_stack(a.from_repo)
+        if why:
+            print("! forge init --from: %s" % why)
+            return 1
+    init_write(integrations)
     # A step that ran and broke exits non-zero and lands here with its code. What could not run (a tool that
     # is not there, an integration that is off) never gets this far: init_choices leaves Codex off without codex,
     # and the generators and the doctor print NOT RUN, NOT ARMED / SKIP and exit 0.
@@ -2611,8 +2624,7 @@ def cmd_init(a):
         failed.append(("doctor", code))
     if failed:
         print("! forge init: failed -- %s" % ", ".join("%s (exit %d)" % f for f in failed))
-    print("put your own skills in %s/skills/<name>/SKILL.md (git ignores them; forge init --track versions them), "
-          "then run forge skills --apply" % lib.ROOT)
+    print("put your own skills in %s/<name>/SKILL.md (your stack's own git versions them), then run forge skills --apply" % lib.stack_dir("skills"))
     print("next: forge project add <path>")
     return 1 if failed else 0
 
@@ -2823,11 +2835,12 @@ def build_parser():
     c.add_argument("paths", nargs="*", help="only these paths")
     c.add_argument("--all", action="store_true", help="every change the two statuses show, when no path is named (a new data file goes in only when named)")
     c.set_defaults(fn=lambda a: _publish().cmd_commit(a))
-    i = sub.add_parser("init", help="first run for a new checkout: its data, sync --apply --all, doctor")
+    i = sub.add_parser("init", help="first run: the two homes (~/forge stack, ~/.forge machine folder), sync --apply --all, doctor")
     i.add_argument("--yes", action="store_true", help="take what init found (Codex) without asking")
     i.add_argument("--with", dest="with_names", type=names_list, default=[], metavar="a,b", help="switch these integrations on")
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
-    i.add_argument("--track", action="store_true", help="also make .forge-data.git, a local history of your data")
+    i.add_argument("--from", dest="from_repo", metavar="REPO", help="clone this repository into ~/forge as your stack (refused when ~/forge holds anything)")
+    i.add_argument("--track", action="store_true", help=argparse.SUPPRESS)
     i.set_defaults(fn=cmd_init)
     i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,
                        description="forge new @NAME, run in a project's folder, makes the session profile NAME for it. In a terminal, what no flag "

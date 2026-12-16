@@ -38,9 +38,9 @@ import os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOME = os.path.expanduser("~")
 GLOBAL_SKILLS = os.path.join(HOME, ".claude", "skills")
-PROF = os.path.join(lib.STACK, "config", "projects")
 sys.path.insert(0, ROOT)
 from forge import lib, skills  # noqa: E402
+PROF = os.path.join(lib.STACK, "config", "projects")
 CHECK = "--check" in sys.argv
 if CHECK and "--apply" in sys.argv:
     sys.exit("! --check never writes: drop --apply (or drop --check to write)")
