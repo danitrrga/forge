@@ -168,22 +168,17 @@ class Sandbox:
             self.registry[name] = prof
 
     def _framework(self):
-        """A project with `framework: true` (config/projects/fwx.claude.json on this machine) names a plugin source
-        in config/forge.json, `~/dev/Projects/.../plugins/fwx`, which `~` reads from the toy HOME: nothing there, so the
-        framework step printed "! framework -> ~/dev/.../marketplace.json does not exist" on every run, the second
-        --apply exited 1 ("a second --apply writes nothing ...: exit 1, lines [], changed []") and no run reached the
-        registration. The toy world gets a marketplace of its own and the generator its own `claude` (sandbox.stub_claude),
-        so what the machine's projects say about the framework never decides what this world does."""
-        self.framework = any(prof.get("framework") is True for prof in self.registry.values())
+        """A project that lists `plugins: ["fwx"]` (config/projects/fwx.claude.json on this machine) needs the plugin in the world's
+        plugins/: the copy of the engine leaves plugins/ out, so the toy world gets a folder of its own (a directory marketplace and a
+        manifest that asks for the settings file and the ignore block) and the generator its own `claude` (sandbox.stub_claude), so what
+        the machine's projects say about the plugin never decides what this world does."""
+        self.framework = any("fwx" in (prof.get("plugins") or []) for prof in self.registry.values())
         if not self.framework:
             return
-        self.plugin_src = os.path.join(self.root, "plugin-src")
+        self.plugin_src = os.path.join(self.forge, "plugins", "fwx")
         write_json(os.path.join(self.plugin_src, ".claude-plugin", "marketplace.json"),
-                   {"name": "toyfw", "plugins": [{"name": "toyfw", "source": "./"}]})
-        settings = os.path.join(self.forge, "config", "forge.json")
-        doc = read_json(settings)
-        doc["framework"] = dict(doc.get("framework") or {}, plugin_source={"source": "directory", "path": self.plugin_src})
-        write_json(settings, doc)
+                   {"name": "fwx", "plugins": [{"name": "fwx", "source": "./"}]})
+        write_json(os.path.join(self.plugin_src, "forge-plugin.json"), {"harness": ["claude"], "ignore": True, "settings": True, "worktrees": True})
 
     def _local_plugins(self):
         """config/forge.json `local_plugins` of this machine names forge-owned plugin folders as `~/dev/Projects/.../plugins/<name>`,
