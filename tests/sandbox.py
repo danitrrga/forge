@@ -316,7 +316,6 @@ def data_history():
 
 
 _LS_CACHE = {}
-_ENGINE_FILES = None
 
 
 def ls_files(*args):
@@ -374,35 +373,23 @@ SPARE = {"benchmarks", "docs", "plugins", "tests"}
 
 
 def copy_engine(dst, trees=()):
-    """The engine files only, as they are on disk: what git tracks (`ls-files -c`) less what
-    publish/engine.gitignore leaves out (`ls-files -c -i --exclude-from=...`), which is what a
-    stranger's checkout holds (in the data history: docs/portable-design.md section 10), less the SPARE trees not named in
-    `trees`. No config/forge.json, no projects, no skills/. Not a git repo: a suite that needs one runs
-    `git init` itself. Where there is no publish/engine.gitignore (a checkout that is already an engine, after
-    the split, or a copy of one that a suite is running in) every tracked file is an engine file:
-    copy_checkout(untracked=False)."""
-    global _ENGINE_FILES
-    left_out = SPARE - set(trees)
-    if not os.path.exists(os.path.join(FORGE, "publish", "engine.gitignore")):
-        return copy_checkout(dst, untracked=False, skip=left_out)
-
-    if _ENGINE_FILES is None:
-        def listed(*args):
-            return {f for f in git(FORGE, "ls-files", "-z", "-c", *args).split("\0") if f}
-        _ENGINE_FILES = sorted(listed() - listed("-i", "--exclude-from=publish/engine.gitignore"))
-    _copy_files(_ENGINE_FILES, dst, NEVER_COPY | left_out)
+    """The engine files only, as they are on disk: what git tracks, less the SPARE trees not named in `trees`. No config/forge.json,
+    no projects, no skills/: those are the stack's (`seed(dst, stack=...)`). Not a git repo: a suite that needs one runs `git init`
+    itself."""
+    copy_checkout(dst, untracked=False, skip=SPARE - set(trees))
 
 
-def seed(dst):
+def seed(dst, stack=None):
     """Gives a copy a world to run in, from fixtures and never from this machine's data: examples/
-    into dst/examples/ and tests/fixtures/config/ into dst/config/ (AGENT-SYSTEM.md among them, where the
-    engine looks for it). Files already there are overwritten."""
-    for src, out in (("examples", "examples"), (os.path.join("tests", "fixtures", "config"), "config")):
+    into dst/examples/ and tests/fixtures/config/ into the stack's config/ (`stack`, the toy `~/forge`; dst/config/ when none is
+    given, the one-folder shape), AGENT-SYSTEM.md among them, where the engine looks for it. Files already there are overwritten."""
+    for src, out in (("examples", os.path.join(dst, "examples")),
+                     (os.path.join("tests", "fixtures", "config"), os.path.join(stack or dst, "config"))):
         base = os.path.join(FORGE, src)
         for d, _, files in os.walk(base):
             for n in files:
                 rel = os.path.relpath(os.path.join(d, n), base)
-                target = os.path.join(dst, out, rel)
+                target = os.path.join(out, rel)
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 shutil.copy2(os.path.join(d, n), target)
 

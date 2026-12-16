@@ -264,7 +264,7 @@ def describe(ctx, ans, rows, new_defs):
         out.append("  default     the project's own lists are the profile %r; the profiles are offered beside it" % ask.DEFAULT_LABEL)
     if ans.memory == ask.LITE:
         out.append("  memory      lite: the %s plugin (plugins_keep); its store %s is derived by the generator" % (
-            memory.LITE_PLUGIN, os.path.join(os.path.relpath(memory.LITE_ROOT, lib.ROOT), memory.lite_store_name(ctx.proj, ctx.name) or ctx.name)))
+            memory.LITE_PLUGIN, os.path.join(os.path.relpath(memory.LITE_ROOT, lib.MACHINE), memory.lite_store_name(ctx.proj, ctx.name) or ctx.name)))
     elif ans.memory:
         out.append("  memory      %s (servers %s)" % (ans.memory, ", ".join(ask.MEMORY[ans.memory])))
     st = ans.stack or {}
@@ -369,7 +369,7 @@ def create_profile(a):
                 saved = save_copy(project_file, text)
                 undo.append(("restore", project_file, text, saved))  # before the write that can fail: the file is put back as it was
                 lib.write_text(project_file, lib.dumps(doc) + "\n", mode="keep")
-                print("wrote  %s" % os.path.relpath(project_file, lib.ROOT))
+                print("wrote  %s" % os.path.relpath(project_file, lib.STACK))
                 forget(saved)
             except BaseException:
                 made = bool(undo)
@@ -726,7 +726,7 @@ def add(a, gh=None):  # noqa: C901
                         write_file(undo, folder, "README.md", FWX_README)
                     undo.append(("file", project_file))
                     lib.write_text(project_file, lib.dumps(project) + "\n")
-                    print("wrote  %s" % os.path.relpath(project_file, lib.ROOT))
+                    print("wrote  %s" % os.path.relpath(project_file, lib.STACK))
                 except BaseException:
                     made = bool(undo)
                     complete = rollback(undo)
