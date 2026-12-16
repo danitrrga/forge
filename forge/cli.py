@@ -14,7 +14,7 @@
   forge start @NAME [--dry-run] [ARGS...]  claude started with this project's session profile NAME, by flags alone (forge/launch.py)
   forge list [NAME]      every project's short card, or one project's full card (--json, --names; forge/configure.py)
   forge list @ | @NAME   the profiles of this directory's project, or one of them (--json, --names, --session ID; forge/profiles.py)
-  forge config [NAME] [@PROFILE] --on|--off TYPE:NAME ...  change a project's skills, sets, servers and options, in the layer that owns each
+  forge config [NAME] [@PROFILE] --on|--off TYPE:NAME ...  change a project's skills, groups, servers and options, in the layer that owns each
   forge switch [@NAME]   inside a session started by `forge start @A`: restart claude with profile NAME and resume the conversation
   forge run @NAME "PROMPT"  one headless session with profile NAME; its final answer on stdout (forge/run.py)
   forge shim [--shell S] print a shell function `claude`, so that `claude @NAME` runs `forge start @NAME` (--check @NAME: the probe; forge/shim.py)
@@ -68,6 +68,19 @@ SKILLS = [
 ]
 
 
+def skills_row():
+    """The `skills` row: the skills of skills/ with their group folders (skills.leaves). A leaf name that two folders hold is a FAIL naming both
+    paths, since only one of them can be linked by that name; none at all is a FAIL too, since a row that looked at nothing proved nothing."""
+    base = os.path.join(lib.ROOT, "skills")
+    found, clashes = skills.leaves(base)
+    if not found:
+        return lib.Result("FAIL", "skills", "looked at 0 skills in %s, so this row proved nothing" % lib.short(base))
+    if clashes:
+        return lib.Result("FAIL", "skills", "%d leaf name(s) held twice, only the first is linked: %s" % (
+            len(clashes), "; ".join("%s in %s and in %s" % (n, lib.short(a), lib.short(b)) for n, a, b in clashes)))
+    return lib.Result("PASS", "skills", "looked at %d skill(s) in %d group(s), every name once" % (len(found), len(skills.groups(base))))
+
+
 def skill_name_clashes(only=None):
     """A WARN when a project skill (<project_path>/.claude/skills/<name>) is named like a global
     skill, else a PASS saying how many project skills in how many projects it read. The global names
@@ -78,7 +91,7 @@ def skill_name_clashes(only=None):
     sorted order. A project with no project_path, or whose directory is gone, is not read: a WARN naming it, and a FAIL when no project at all was read
     (non-negotiable 7). A project with no .claude/skills is read, and clean. With `only`, that
     project's skills alone (forge doctor NAME)."""
-    shared = set(skills.skill_dirs(os.path.join(lib.ROOT, "skills"))) | skills.global_skills()
+    shared = set(skills.leaves(os.path.join(lib.ROOT, "skills"))[0]) | skills.global_skills()
     profs = lib.projects()
     if only and profs.get(only, {}).get("frozen"):
         return lib.Result("SKIP", "skill names", "%s: frozen, forge does not read it (the frozen drift row reports it)" % only)
@@ -1628,7 +1641,8 @@ def portable_config_row():
                 continue
             read += 1
             _absolute_homes(rel + ":", doc, hits)
-    for path in sorted(glob.glob(os.path.join(lib.ROOT, "skills", "*", "SKILL.md"))):
+    leaves = skills.leaves(os.path.join(lib.ROOT, "skills"))[0]
+    for path in sorted(os.path.join(p, "SKILL.md") for p in leaves.values()):
         read += 1
         tools = _allowed_tools(path)
         if tools is not None:
@@ -1640,10 +1654,10 @@ def portable_config_row():
         return lib.Result("FAIL", "portable config", "read 0 files (no config/forge.json, project file or skill), so this row proved nothing")
     if hits:
         shown = "; ".join("%s %s -> %s" % (w, json.dumps(v, ensure_ascii=False), json.dumps(p, ensure_ascii=False)) for w, v, p in hits[:10])
-        return lib.Result("FAIL", "portable config", "%d value(s) with an absolute home path in %d file(s) read, which one config for every "
+        return lib.Result("FAIL", "portable config", "%d value(s) with an absolute home path in %d file(s) read (%d of them skills, groups included), which one config for every "
                           "machine cannot hold: %s%s -- write each in its portable form (~/... or <ROOT>/...)"
-                          % (len(hits), read, shown, "; +%d more" % (len(hits) - 10) if len(hits) > 10 else ""))
-    return lib.Result("PASS", "portable config", "read %d file(s), no absolute home path in a value" % read)
+                          % (len(hits), read, len(leaves), shown, "; +%d more" % (len(hits) - 10) if len(hits) > 10 else ""))
+    return lib.Result("PASS", "portable config", "read %d file(s) (%d of them skills, groups included), no absolute home path in a value" % (read, len(leaves)))
 
 
 def prune_module():
@@ -1721,6 +1735,7 @@ def orca_leftovers_row():
 
 CHECKS = [
     ("skill refs", ["scripts/sync/verify_skill_refs.py"], "fix the project's skills_keep"),
+    ("skills", skills_row, "rename or delete one of the two folders: a skill's name is its folder's, wherever the group puts it"),
     ("skill keep", ["scripts/sync/sync_skill_keep.py", "--check"], "python3 scripts/sync/sync_skill_keep.py --apply"),
     ("skill names", skill_name_clashes, "rename the project skill, or delete it if it was meant to be the global one"),
     ("project roots", nested_project_roots, "git init in the nested project's directory and ignore it from the outer repository: an outer project's skill overrides switch the inner project's skills off, and an inner 'on' does not win (skills/new-project makes every project its own repository)"),
@@ -2793,7 +2808,7 @@ def build_parser():
     t.add_argument("--session", metavar="ID", help="with @: mark the profile that session ID runs (its record's; the project's default one "
                    "when it has none) as `current`; inside a session started by forge start, FORGE_SESSION is the default")
     t.set_defaults(fn=configure.cmd_list)
-    t = sub.add_parser("config", help="change a project's skills, sets, servers and options, each in the layer that owns it: by --on/--off flags, or, with none and a terminal, on a selector screen",
+    t = sub.add_parser("config", help="change a project's skills, groups, servers and options, each in the layer that owns it: by --on/--off flags, or, with none and a terminal, on a selector screen",
                        formatter_class=RAW, epilog=examples("forge config myapp --off skill:grilling --on server:neon", "forge config --off option:ui",
                                                             "forge config myapp --on option:framework --apply",
                                                             "forge config myapp @marketing --off skill:grilling --apply", "forge config --names"))
@@ -2889,7 +2904,7 @@ def build_parser():
     i.add_argument("--no-baseline", action="store_true", help="making: leave out the project's skill_keep.extras row in config/forge.json (a client site that stays bare)")
     i.add_argument("--no-git", action="store_true", help="making: no git init in the new folder")
     i.add_argument("--profiles", metavar="A,B", help="question 1: the profiles the project offers (none: no profile); each is then asked like the project")
-    i.add_argument("--sets", action="append", metavar="[@PROFILE:]SET,SET", help="question 2: the skill sets (skill_keep.sets); repeat for several profiles. A scoped value replaces the unscoped one for that profile; it does not add to it")
+    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 2: the skill groups (the group folders of skills/; --sets is the old name); repeat for several profiles. A scoped value replaces the unscoped one for that profile; it does not add to it")
     i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the sets give (a scoped value replaces the unscoped one for that profile)")
     i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each (an account server is <service>-<project>; a scoped value replaces the unscoped one for that profile)")
     i.add_argument("--memory", metavar="NAME|none", help="question 4: the project's memory: lite (the claude-mem-lite plugin, added to plugins_keep) or none")

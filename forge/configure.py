@@ -94,6 +94,11 @@ def _skill_keep():
     return lib.settings().get("skill_keep") or {}
 
 
+def _groups():
+    """{group: [its skills]} for the group folders of skills/: what `@group` and `set:NAME` mean (forge/skills.py groups)."""
+    return skills.groups(os.path.join(lib.ROOT, "skills"))
+
+
 def installed_skills():
     """The global skills a project could keep: the skills of ~/.claude/skills (a folder with a SKILL.md, skills.skill_dirs)."""
     return set(skills.skill_dirs(os.path.join(lib.HOME, ".claude", "skills")))
@@ -103,7 +108,7 @@ def origins(name, prof, sk):
     """{skill: sorted layers it comes from} for each skill the project file keeps: `common`, `extras` (named in the row),
     `set:NAME` (through a set of the row), `project` (the file's own list, for a project with no row); `unsynced` when
     no layer explains it (the file is behind the tables: sync_skill_keep.py --apply)."""
-    fn, extras, sets = name + ".claude.json", sk.get("extras") or {}, sk.get("sets") or {}
+    fn, extras, sets = name + ".claude.json", sk.get("extras") or {}, _groups()
     labels = {}
     if fn in extras:
         for item in extras[fn]:
@@ -274,7 +279,7 @@ class Plan:
         for a project that keeps every global skill. Mirrors that script's layers (extras row, common union, opt-out); the script
         prunes nothing, since a skill not installed here may be installed on another machine that shares config/ (it names it on a
         WARN line instead). commit() compares it with what the script then writes."""
-        sk, sets, common = self.sk(), self.sk().get("sets") or {}, self.sk().get("common_skills") or []
+        sk, sets, common = self.sk(), _groups(), self.sk().get("common_skills") or []
         own, row, opt, excluded = self.proj.get("skills_keep"), self.row(), self.opted_out(), self.excluded()
         if row is not None:
             names = [n for item in row for n in (sets.get(item[1:], []) if item.startswith("@") else [item])]
@@ -303,10 +308,10 @@ class Plan:
         self.need("skill", name, installed_skills(), " in %s" % lib.short(os.path.join(lib.HOME, ".claude", "skills")))
 
     def need_set(self, name):
-        self.need("set", name, self.sk().get("sets") or {}, " in skill_keep.sets of %s" % FORGE_REL)
+        self.need("set", name, _groups(), " among the group folders of skills/")
 
     def need_members_installed(self, set_name):
-        missing = sorted(set(self.sk()["sets"][set_name]) - installed_skills())
+        missing = sorted(set(_groups()[set_name]) - installed_skills())
         if missing:
             raise Refusal("set '%s' names skills that are not installed on this machine (%s): the project would keep them and they would do "
                           "nothing here. Install them first, or take them out of the set" % (set_name, ", ".join(missing)))
@@ -337,7 +342,7 @@ class Plan:
         """The Refusal for a skill that arrives through a set: why, and the two commands that work."""
         prefix = prefix or "forge config %s" % self.name
         row = self.row() if row is None else row
-        sets = self.sk().get("sets") or {}
+        sets = _groups()
         carriers = [i[1:] for i in row or [] if i.startswith("@") and name in sets.get(i[1:], [])]
         if not carriers:
             raise Refusal("skill '%s' of project '%s' is still kept after the change and arrives through no layer this command can edit" % (name, self.name))
@@ -504,7 +509,7 @@ class Plan:
         row = self.profile_row()
         row["skills"] = [i for i in row.get("skills", []) if i != name]
         if name in self.resolved():
-            sets = self.sk().get("sets") or {}
+            sets = _groups()
             if any(i.startswith("@") and name in sets.get(i[1:], []) for i in row.get("skills", [])):
                 self.via_set(name, "forge config %s @%s" % (self.name, self.profile), row.get("skills", []))
             d = profiles.definition(self.profile)["skills"]
@@ -587,7 +592,7 @@ class Plan:
         flags). When none holds the commands are [] and `by_hand` says, for each place the plan changed, what it held before
         (places()): a printed command is never one that would be refused."""
         turned = [("on" if o == "off" else "off", t, n) for o, t, n in self.forward()]
-        sets = self.sk().get("sets") or {}
+        sets = _groups()
         skills_off = {n for o, t, n in turned if o == "off" and t == "skill"}
         late = [f for f in turned if f[:2] == ("on", "set") and skills_off & set(sets.get(f[2], []))]
         first = [f for f in turned if f not in late]
@@ -847,7 +852,7 @@ NO_CHOICE = "forge config: nothing was changed, nothing was written"
 def _skill_rows(p, on, groups, label):
     """The skill rows: one group per set of `groups` (the sets that bring skills here), then every other installed skill. A row
     is `skill:NAME`, on when `on` (None: every skill is) holds it; a skill in two groups is in the first only."""
-    sets, have, seen, out = p.sk().get("sets") or {}, installed_skills(), set(), []
+    sets, have, seen, out = _groups(), installed_skills(), set(), []
     for g in groups:
         members = [n for n in sets.get(g, []) if n in have and n not in seen]
         seen.update(members)
@@ -862,7 +867,7 @@ def sections(name, profile):
     """The screen's rows as selector sections for project `name` (or its profile `profile`). Refusal/Failure/ProfileError when the
     state cannot be read; nothing is applied, and nothing here decides what a toggle may do (change() does)."""
     p = Plan(name, profile)
-    sets = sorted(p.sk().get("sets") or {})
+    sets = sorted(_groups())
     if profile:
         carried = [i[1:] for i in p.profile_row().get("skills", []) + profiles.definition(profile)["skills"] if i.startswith("@")]
         out = _skill_rows(p, p.resolved(), carried, lambda n: n)
@@ -934,7 +939,7 @@ def value_names():
     What `forge completion` asks at a tab; it reads files and writes none."""
     doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
     servers = doc.get("servers") if isinstance(doc, dict) else None
-    names = {"skill": installed_skills(), "set": set(_skill_keep().get("sets") or {}),
+    names = {"skill": installed_skills(), "set": set(_groups()),
              "server": set(servers) if isinstance(servers, dict) else set(), "option": set(OPTIONS)}
     return ["%s:%s" % (t, n) for t in ORDER for n in sorted(names[t])]
 

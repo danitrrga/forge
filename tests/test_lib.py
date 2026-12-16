@@ -295,8 +295,9 @@ def project_type_cases(tmp):
     real_projects, lib.PROJECTS = lib.PROJECTS, d
     skipped = []
     got = raised(lib.projects, skipped)
-    want("projects() beside a project_path 5", (got, skipped),
-         ({"ok": {"project_path": "/x"}}, [("pp5.claude.json", "project_path is not a string")]))
+    # the common layers (the fixture's common_env) are computed at load, so `ok` carries them: the file itself stays {"project_path": "/x"}
+    want("projects() beside a project_path 5", ({n: p.get("project_path") for n, p in got.items()}, skipped),
+         ({"ok": "/x"}, [("pp5.claude.json", "project_path is not a string")]))
     want("resolve_project beside a project_path 5", raised(lib.resolve_project, "/x/sub"), "ok")
     lib.PROJECTS = real_projects
     return failures, want.count()
@@ -1421,7 +1422,7 @@ def main():
         open(os.path.join(bad, n + ".claude.json"), "w").write(text)
     real_projects, lib.PROJECTS = lib.PROJECTS, bad
     got = raised(lib.projects)
-    if got != {"ok": {"project_path": "/x"}}:
+    if {n: p.get("project_path") for n, p in got.items()} != {"ok": "/x"}:
         failures.append("projects() over bad projects = %r, want only 'ok'" % (got,))
     os.remove(os.path.join(bad, "broken.claude.json"))
     got = raised(lib.resolve_project, "/x/sub")

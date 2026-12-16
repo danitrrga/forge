@@ -72,6 +72,13 @@ def _write_forge_json(root, common=SKILLS):
         json.dump(doc, fh)
 
 
+def skill_dir(path):
+    """A skill folder: a folder without a SKILL.md is a group (forge/skills.py leaves), so the toy skills carry one."""
+    os.makedirs(path)
+    with open(os.path.join(path, "SKILL.md"), "w") as f:
+        f.write("---\nname: %s\n---\n" % os.path.basename(path))
+
+
 def bare_root():
     """forge/ with the four skills and an empty toy HOME: no ~/.claude, no ~/.codex."""
     tmp = sandbox.mkdtemp("relink-test-")
@@ -80,7 +87,7 @@ def bare_root():
     sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
     _write_forge_json(root)  # relink reads integrations.codex and skill_keep.common_skills
     for n in SKILLS:
-        os.makedirs(os.path.join(root, "skills", n))
+        skill_dir(os.path.join(root, "skills", n))
     os.makedirs(os.path.join(tmp, "home"))
     return tmp
 
@@ -255,9 +262,9 @@ def main():
     def gsd_world(gsd_on):
         t = bare_root()
         tmps.append(t)
-        os.makedirs(os.path.join(t, "forge", "skills", "gsd-toy"))
+        skill_dir(os.path.join(t, "forge", "skills", "gsd-toy"))
         for n in ("gsd-a", "gsd-b"):
-            os.makedirs(os.path.join(t, "forge", "skills", n))
+            skill_dir(os.path.join(t, "forge", "skills", n))
             for m in (".claude", ".codex"):
                 d = os.path.join(t, "home", m, "skills")
                 os.makedirs(d, exist_ok=True)
@@ -314,7 +321,7 @@ def main():
     tmp = bare_root()
     tmps.append(tmp)
     for n in ("skipped-skill", "test-driven-development"):
-        os.makedirs(os.path.join(tmp, "forge", "skills", n))
+        skill_dir(os.path.join(tmp, "forge", "skills", n))
     cfg = os.path.join(tmp, "forge", "config", "forge.json")
     with open(cfg) as f:
         doc = json.load(f)
@@ -343,12 +350,42 @@ def main():
         failures.append("a memory link into <root>/memories survives the apply: link kept %s, output %r"
                         % (os.path.islink(mem), tail(out, 2).replace("--", "-- ")))
 
+    # Grouped skills (skills/<group>/<skill>/SKILL.md): the doctor's portable config row looks at them and says how many, and
+    # verify_skill_refs.py does not report `@group` as a dangling skill while it still reports a group no folder answers to. Seen failing on
+    # 647ffee: "portable config row: want 2 skill(s) read in skills/web/, got detail 'read 2 file(s), no absolute home path in a value'"
+    # and "verify_skill_refs: @web reported dangling: '  ! app  2 dangling: @web, @nope' want only @nope".
+    tmp = bare_root()
+    tmps.append(tmp)
+    root = os.path.join(tmp, "forge")
+    for n in SKILLS:
+        shutil.rmtree(os.path.join(root, "skills", n))
+    _write_forge_json(root, common=())  # the common layer is computed at load: no name here is a skill this world lacks
+    for g, n in (("web", "defuddle"), ("web", "research")):
+        skill_dir(os.path.join(root, "skills", g, n))
+    with open(os.path.join(root, "skills", "web", "research", "SKILL.md"), "w") as f:
+        f.write("---\nname: research\nallowed-tools: Read(/home/alice/notes)\n---\n")
+    with open(os.path.join(root, "config", "projects", "site.claude.json"), "w") as f:
+        json.dump({"skills_keep": ["@web", "@nope"], "project_path": "~/site"}, f)
+    sandbox.mini_root(root, os.path.join("scripts", "sync", "verify_skill_refs.py"))
+    run(tmp, "--apply")
+    env = sandbox.bare_env(os.path.join(tmp, "home"), tmp)
+    r = subprocess.run([sys.executable, os.path.join(root, "scripts", "sync", "verify_skill_refs.py")], cwd=tmp, env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    if "dangling: @nope" not in r.stdout or "@web" in r.stdout.replace("dangling: @nope", ""):
+        failures.append("verify_skill_refs: @web reported dangling, or @nope not: %s" % tail(r.stdout, 3))
+    code = (
+        "import sys; sys.path.insert(0, %r); from forge import lib, cli; lib.ROOT = %r; r = cli.portable_config_row(); print(r.level + '|' + r.detail)"
+        % (sandbox.FORGE, root))
+    r = subprocess.run([sys.executable, "-c", code], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    if not r.stdout.startswith("FAIL|") or "skills/web/research/SKILL.md:allowed-tools" not in r.stdout or "2 of them skills" not in r.stdout:
+        failures.append("portable config row: want a FAIL naming skills/web/research/SKILL.md:allowed-tools after reading 2 skills, got %s" % tail(r.stdout, 2))
+
     failures += RULE
     for msg in failures:
         print("FAIL", msg)
     for why in NOT_RUN:
         print("NOT RUN, NOT ARMED on this system:", why)
-    print("%d failure(s) over %d cases" % (len(failures), 10 - len(NOT_RUN)))
+    print("%d failure(s) over %d cases" % (len(failures), 11 - len(NOT_RUN)))
     for t in tmps:  # writable again, so a kept dir can be removed too
         m = os.path.join(t, "home", ".claude", "skills")
         if os.path.isdir(m):

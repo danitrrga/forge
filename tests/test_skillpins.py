@@ -43,6 +43,9 @@ def put(path, data):
 
 
 def get(path):
+    """The file's bytes, None for a file that is not there: a missing file is a failed `want`, not a crash."""
+    if not os.path.isfile(path):
+        return None
     with open(path, "rb") as fh:
         return fh.read()
 
@@ -165,6 +168,42 @@ _, why = skillpins.entries()
 want("a skill listed twice is refused", "twice" in (why or ""), True)
 manifest([ALPHA])
 want("toolchain.entries still reads a manifest with a skills list", toolchain.entries()[1], None)
+
+# a pin with a `group`: the archive's skills (the folders of `path`) land under skills/<group>/, the folders named in `with` (a suite's
+# tools/) and the NOTICE.md beside them; a skill of the owner's own in the same group folder is not the pin's and is never touched.
+# Seen failing on 647ffee (skillpins before groups): the `group` key was ignored and the pin went to skills/marketing-suite:
+# "FAIL group pin: tools/ sits beside the skills = None, want b\"print('suite tool')\\n\"" (no skills/marketing/tools/, no skills/marketing/alpha:
+# "FAIL group pin: the archive's skills sit under the group = None") and "FAIL a group that leaves skills/ is refused = False, want True".
+put(os.path.join(src, "tools", "run.py"), "print('suite tool')\n")
+GROUP = {"name": "marketing-suite", "group": "marketing", "source": TOOL, "path": "skills/eng", "with": ["tools"],
+         "repo": "https://github.com/o/toy-skills", "license_file": "LICENSE", "why": "toy suite"}
+GDEST = os.path.join(root, "skills", "marketing")
+put(os.path.join(GDEST, "mine", "SKILL.md"), "the owner's own skill in the same group\n")
+manifest([GROUP])
+items, why = skillpins.entries()
+want("group pin: entries() reads it", (len(items), why), (1, None))
+code, out = run()
+want("group pin dry-run: names the group, writes nothing", (code, "marketing" in out and "would create" in out, os.path.exists(os.path.join(GDEST, "alpha"))), (0, True, False))
+code, out = run(apply=True)
+want("group pin apply: exit 0", code, 0)
+want("group pin: the archive's skills sit under the group", get(os.path.join(GDEST, "alpha", "SKILL.md")), get(os.path.join(src, "skills", "eng", "alpha", "SKILL.md")))
+want("group pin: a nested file of a skill is copied byte for byte", get(os.path.join(GDEST, "alpha", "ref", "x.bin")), bytes(range(256)))
+want("group pin: tools/ sits beside the skills", get(os.path.join(GDEST, "tools", "run.py")), b"print('suite tool')\n")
+gnotice = get(os.path.join(GDEST, "NOTICE.md")).decode() if os.path.exists(os.path.join(GDEST, "NOTICE.md")) else ""
+want("group pin: NOTICE.md beside them names repo, commit and path", gnotice.startswith("From https://github.com/o/toy-skills at commit %s, skills/eng.\n" % SHA), True)
+want("group pin: no skills/<name> folder is made", os.path.exists(os.path.join(root, "skills", "marketing-suite")), False)
+want("group pin: the owner's own skill in the group is untouched", get(os.path.join(GDEST, "mine", "SKILL.md")), b"the owner's own skill in the same group\n")
+problems = []
+want("forge lock reads the group's NOTICE.md as one pin", (lockfile.skills(problems).get("marketing"), problems),
+     ({"repo": "https://github.com/o/toy-skills", "commit": SHA}, []))
+put(os.path.join(GDEST, "alpha", "junk.md"), "not upstream\n")
+code, out = run(apply=True)
+want("group pin: a drifted file of a skill is restored, the extra one removed", (os.path.exists(os.path.join(GDEST, "alpha", "junk.md")), os.path.exists(os.path.join(GDEST, "mine", "SKILL.md"))), (False, True))
+manifest([dict(GROUP, group="../outside")])
+want("a group that leaves skills/ is refused", "group" in (skillpins.entries()[1] or ""), True)
+manifest([dict(GROUP, **{"with": ["../outside"]})])
+want("a `with` path that leaves the archive is refused", "with" in (skillpins.entries()[1] or ""), True)
+manifest([ALPHA])
 
 for msg in failures:
     print("FAIL", msg)

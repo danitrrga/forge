@@ -9,8 +9,9 @@ the output it always had. The World belongs to one run: it is never cached acros
 files between them.
 """
 import copy
+import os
 
-from forge import lib, mcp
+from forge import lib, mcp, skills
 
 
 class World:
@@ -46,11 +47,11 @@ class World:
             docs, refused = {}, {}
             for pf in sorted(paths):
                 prof = lib.read_json(pf)
-                merged, why = lib.with_shared(prof) if lib.project_error(prof) is None else (prof, None)
+                merged, why = lib.with_shared(skills.layered(prof, os.path.basename(pf))) if lib.project_error(prof) is None else (prof, None)
                 if why:
                     refused[pf] = why
                 elif lib.project_error(prof) is None and lib.project_error(merged) is None:
                     merged = lib._with_plugins(merged)
-                docs[pf] = lib.resolved(merged)
+                docs[pf] = skills.expand_keep(lib.resolved(merged))
             return docs, refused
         return self._once(("claude", tuple(sorted(paths))), read)

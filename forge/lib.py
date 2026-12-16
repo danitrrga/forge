@@ -58,6 +58,10 @@ def _settings(path):
     table = doc.get("integrations")
     if isinstance(table, dict) and "hindsight" in table:
         sys.exit("! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key")
+    keep = doc.get("skill_keep")
+    if isinstance(keep, dict) and "sets" in keep:
+        sys.exit("! config/forge.json: skill_keep.sets was removed, a set is a group folder of skills/ now (skills/<group>/<skill>/SKILL.md) "
+                 "and `@group` in a skills list names it -- move each set's skills into a folder named for the set and delete the key")
     return doc
 
 
@@ -140,12 +144,13 @@ def projects(skipped=None, raw=False):
                 why = project_error(prof)
                 merged = prof
                 if why is None:
-                    merged, why = with_shared(prof)
+                    from forge import skills  # here, not at the top: forge/skills.py imports this module
+                    merged, why = with_shared(prof if raw else skills.layered(prof, n))
                     why = why or project_error(merged)
             except Unreadable as e:
                 why = e.reason
             if why is None:
-                out[n[:-len(".claude.json")]] = prof if raw else resolved(_with_plugins(merged))
+                out[n[:-len(".claude.json")]] = prof if raw else skills.expand_keep(resolved(_with_plugins(merged)))
             elif skipped is not None:
                 skipped.append((n, why))
     return out

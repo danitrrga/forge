@@ -465,6 +465,8 @@ def drift_world(tmp, name, projects, registry=DRIFT_REGISTRY, forge_deny=True):
     os.makedirs(os.path.join(root, "config", "projects"))
     with open(os.path.join(root, "config", "mcp-registry.json"), "w") as fh:
         json.dump(registry, fh)
+    with open(os.path.join(root, "config", "forge.json"), "w") as fh:  # no skill_keep: the common layers computed at load add nothing to a project here
+        json.dump({"integrations": {}}, fh)
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
     for proj, (extra, settings) in projects.items():
@@ -487,12 +489,16 @@ def drift(root, only=None):
     """cli.frozen_drift in the toy `root` (a toy HOME beside it) as a tuple of (level, name, detail)."""
     skills.global_skills.cache_clear()
     skills.plugin_universe.cache_clear()
+    real_settings, lib.SETTINGS = lib.SETTINGS, os.path.join(root, "config", "forge.json")
+    lib._settings.cache_clear()
     try:
         with toy(root, os.path.join(root, "home")):
             return tuple(cli.frozen_drift(only))
     except Exception as e:
         return ("raised", type(e).__name__, str(e))
     finally:
+        lib.SETTINGS = real_settings
+        lib._settings.cache_clear()
         skills.global_skills.cache_clear()
         skills.plugin_universe.cache_clear()
 

@@ -244,13 +244,9 @@ def skill_keep_cases(engine, home, env):
     tool = read_json(tool_p)
     tool["skills_keep"] = ["toy-common", "toy-gone"]
     write_json(tool_p, tool)
-    cfg = read_json(cfg_p)
-    cfg["skill_keep"]["sets"] = {"toyset": ["toy-setgone"]}  # a set no extras row uses, naming a skill not installed here
-    write_json(cfg_p, cfg)
     code, out = run(engine, env, script, "--apply")
     check("skill keep --apply: runs", code == 0, "exit %d: %s" % (code, out))
     check("skill keep: a project's own skill not installed here is a WARN naming it", "WARN" in out and "toy-gone" in out, out)
-    check("skill keep: a set's skill not installed here is a WARN naming it", "toy-setgone" in out, out)
     with open(app_p, "rb") as fh:
         raw = fh.read()
     app = json.loads(raw)
