@@ -485,7 +485,9 @@ def private_cases():
             ("a private word in a task file", task, "secret-word on " + day, True),
             ("a date outside the tasks", "forge/x.py", "# decided " + day, True),
             ("a date in the benchmark's own docs", "benchmarks/skill-bench/SOURCES.md", "Researched " + day, True),
-            ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True)):
+            ("a date under a look-alike directory", "benchmarks/skill-bench/tasks-old/x.txt", day, True),
+            ("an upload time in the kit's lockfile", "repo-kit/skeleton/python-uv/uv.lock", 'upload-time = "' + day + 'T02:36:22Z"', False),
+            ("a date in another kit file", "repo-kit/skeleton/python-uv/README.md", day, True)):
         write(root, rel, line + "\n")
         git_out(root, "add", rel)
         code, out = forge(root, "lint", "--all")
