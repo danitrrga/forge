@@ -311,6 +311,12 @@ def case_ignored(R, S):
     tried("a .gitignore in a parent folder of the path", [task("T1", 1, ["config/.gitignore", "config/forge.json"])], 0)
     tried("control: a later wave lists it", [task("T1", 1, ["config/forge.json"]), task("T2", 2, [".gitignore"], deps=["T1"])], 2)
     tried("control: a .gitignore of another folder", [task("T1", 1, ["config/forge.json", "src/.gitignore"])], 2)
+    # G-F8: every task that lists the path needs the edit, not only one of them. Red before the fix:
+    #   FAIL: ignored: the first task lists the path before any .gitignore: exit 0: got 0, want 2
+    tried("the first task lists the path before any .gitignore", [task("T1", 1, ["config/forge.json"]),
+          task("T2", 2, ["config/forge.json", ".gitignore"], deps=["T1"])], 2)
+    tried("control: .gitignore in wave 1 covers a later task and its own", [task("T1", 1, [".gitignore", "config/forge.json"]),
+          task("T2", 2, ["config/forge.json"], deps=["T1"])], 0)
     tried("control: no .gitignore listed", [task("T1", 1, ["config/forge.json", "src/a.py"])], 2)
 
 

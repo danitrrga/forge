@@ -170,8 +170,8 @@ def _repo_checked(top, main, part, cfg):
 
 
 def _ignored(top, tasks):
-    """The task files git ignores in `top` (a tracked file is not ignored: it can be committed), but not one whose own task, or a task of
-    an earlier wave, lists a `.gitignore` in its folder or a parent: that task edits the rule itself."""
+    """The task files git ignores in `top` (a tracked file is not ignored: it can be committed), except a path that every task listing it
+    covers: that task, or a task of an earlier wave, lists a `.gitignore` in its folder or a parent, so the task edits the rule itself."""
     files = sorted({plan._norm(f) for t in tasks for f in t["files"]})
     r = git(top, "check-ignore", "-z", "--stdin", input="\0".join(files))
     if r.returncode not in (0, 1):
@@ -187,7 +187,7 @@ def _ignored(top, tasks):
                 if posixpath.basename(f) == ".gitignore" and (posixpath.dirname(f) == "" or path.startswith(posixpath.dirname(f) + "/")):
                     return True
         return False
-    return [f for f in found if not any(edited(f, t) for t in tasks if f in map(plan._norm, t["files"]))]
+    return [f for f in found if not all(edited(f, t) for t in tasks if f in map(plan._norm, t["files"]))]
 
 
 def _defaults(top, cfg):
