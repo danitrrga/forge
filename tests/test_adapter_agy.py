@@ -172,7 +172,7 @@ def test_skills_json(agy):
     lines = agy.sync_user(lib.Ctx(True, None, True))
     doc = json.loads(read(skills_path))
     entries = doc.get("entries", [])
-    forge_skills = os.path.realpath(os.path.join(lib.ROOT, "skills")).replace("\\", "/")
+    forge_skills = os.path.realpath(os.path.join(lib.STACK, "skills")).replace("\\", "/")
     mine = [e for e in entries if isinstance(e, dict) and e.get("path", "").replace("\\", "/").lower() == forge_skills.lower()]
 
     check("skills.json: forge entry written with include_only from common_skills",

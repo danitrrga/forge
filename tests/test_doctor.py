@@ -182,18 +182,24 @@ def want(label, got, expected):
         failures.append("%s = %r, want %r" % (label, got, expected))
 
 
+def stack_of(root):
+    """The toy ~/forge of a world whose engine copy is `root`: its toy home is beside it."""
+    return os.path.join(os.path.dirname(root), "home", "forge")
+
+
 @contextlib.contextmanager
 def toy(root, home=None):
     """lib pointed at the toy `root` (and HOME at `home`, when given), restored on the way out: a
     toy ROOT left behind would leak into every later case."""
-    real = lib.ROOT, lib.PROJECTS, lib.HOME
+    real = lib.ROOT, lib.PROJECTS, lib.HOME, lib.STACK, lib.MACHINE
     lib.ROOT, lib.PROJECTS = root, os.path.join(root, "config", "projects")
+    lib.STACK = lib.MACHINE = root  # the toy root also holds the stack's config/ and skills/ and the machine folder's credentials/ and data/
     if home is not None:
         lib.HOME = home
     try:
         yield
     finally:
-        lib.ROOT, lib.PROJECTS, lib.HOME = real
+        lib.ROOT, lib.PROJECTS, lib.HOME, lib.STACK, lib.MACHINE = real
 
 
 def put_project(root, name, prof):
@@ -206,16 +212,17 @@ def keep_world(tmp):
     holding TOY_SKILLS, and a settings.json naming the toy checkout so --apply may write."""
     base = os.path.join(tmp, "keep")
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    sandbox.mini_root(root, SCRIPT)
-    os.makedirs(os.path.join(root, "config", "projects"))
+    stack = os.path.join(home, "forge")  # the toy ~/forge
+    sandbox.mini_root(root, SCRIPT, stack=stack)
+    os.makedirs(os.path.join(stack, "config", "projects"))
     # The skill tables live in config/forge.json (T3 of docs/portable-design.md (in the data history)): a toy root without it exits 1.
-    shutil.copy(os.path.join(FIXTURES, "forge.json"), os.path.join(root, "config", "forge.json"))
+    shutil.copy(os.path.join(FIXTURES, "forge.json"), os.path.join(stack, "config", "forge.json"))
     for f in glob.glob(os.path.join(FIXTURES, "projects", "*.claude.json")):
         with open(f, encoding="utf-8") as fh:
             prof = json.load(fh)
         prof["project_path"] = os.path.join(base, "projects", os.path.basename(f)[:-len(".claude.json")])
         os.makedirs(prof["project_path"])
-        with open(os.path.join(root, "config", "projects", os.path.basename(f)), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack, "config", "projects", os.path.basename(f)), "w", encoding="utf-8") as fh:
             json.dump(prof, fh)
     for name in TOY_SKILLS:
         sandbox.make_skill(os.path.join(home, ".claude", "skills"), name)
@@ -230,7 +237,7 @@ def keep(root, env, *flags):
 
 def keep_cases(tmp):
     root, env = keep_world(tmp)
-    projects = os.path.join(root, "config", "projects")
+    projects = os.path.join(stack_of(root), "config", "projects")
     drifted = os.path.join(projects, "app.claude.json")
     # A world that was never synced is drift too: every project lacks COMMON_ENV.
     want("--check on a never-synced world", keep(root, env, "--check")[0], 1)
@@ -243,15 +250,15 @@ def keep_cases(tmp):
     prof["skills_keep"].remove("toy-common")
     with open(drifted, "w", encoding="utf-8") as fh:
         json.dump(prof, fh)
-    before = sandbox.manifest(root, tops=("config",))
+    before = sandbox.manifest(stack_of(root), tops=("config",))
     want("--check on a drifted world", keep(root, env, "--check"), (1, "1 project(s) would change."))
-    want("--check wrote nothing", sandbox.manifest(root, tops=("config",)) == before, True)
+    want("--check wrote nothing", sandbox.manifest(stack_of(root), tops=("config",)) == before, True)
     # What the flag must not change: the plain dry-run still reports and exits 0.
     want("a dry-run on a drifted world", keep(root, env)[0], 0)
     code, last = keep(root, env, "--check", "--apply")
     # forge's exit rule is a line starting with "! ", as every other sys.exit message in the script does.
     want("--check with --apply", (code, "--check" in last and "--apply" in last, last.startswith("! ")), (1, True, True))
-    want("--check with --apply wrote nothing", sandbox.manifest(root, tops=("config",)) == before, True)
+    want("--check with --apply wrote nothing", sandbox.manifest(stack_of(root), tops=("config",)) == before, True)
     want("--apply repairs the drift", keep(root, env, "--apply")[0], 0)
     want("--check after the repair", keep(root, env, "--check")[0], 0)
 
@@ -1034,13 +1041,14 @@ def project_world(tmp):
     """(forge copy, its env, {project: path}). Nothing is synced yet."""
     base = os.path.join(tmp, "project-world")
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
     sandbox.copy_engine(root)
-    sandbox.seed(root)
+    sandbox.seed(root, stack=stack)
     # 3.6 U2c: the generator lists the entries git tracks in the checkout (forge/sync.py forge_deny), and a copy has no history
     # of its own: without this index every toy project would get the `!` line "tracks no entry to protect" and nothing written.
     sandbox.git(root, "init", "-q")
     sandbox.git(root, "add", "-A")
-    projects = os.path.join(root, "config", "projects")
+    projects = os.path.join(stack, "config", "projects")
     for f in os.listdir(projects):
         os.remove(os.path.join(projects, f))
     paths = {}
@@ -1051,15 +1059,15 @@ def project_world(tmp):
         with open(os.path.join(projects, name + ".claude.json"), "w") as fh:
             json.dump(dict(extra, project=name, project_path=paths[name]), fh)
     sandbox.make_skill(os.path.join(paths["clash"], ".claude", "skills"), "gsd-fast")
-    sandbox.make_skill(os.path.join(root, "skills"), "gsd-fast")  # the global skill it clashes with: a copy_engine copy has no skills/
+    sandbox.make_skill(os.path.join(stack, "skills"), "gsd-fast")  # the global skill it clashes with: the stack of a copy_engine world has none
     # The frozen project's stale file: a dry-run of an unfrozen one would want to rewrite it.
     with open(os.path.join(paths["frozen"], ".claude", "settings.local.json"), "w") as fh:
         json.dump({"env": {"STALE": "1"}}, fh)
     # The secret store every reader opens (mcp.secrets_file); without it the generator prints a '!' line.
-    os.makedirs(os.path.join(root, "credentials"))
-    with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
+    os.makedirs(os.path.join(machine, "credentials"))
+    with open(os.path.join(machine, "credentials", "secrets.json"), "w") as fh:
         json.dump({}, fh)
-    os.chmod(os.path.join(root, "credentials", "secrets.json"), 0o600)
+    os.chmod(os.path.join(machine, "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, root)
     return root, sandbox.bare_env(home, base), paths
 
@@ -1273,7 +1281,7 @@ def project_cases(tmp):
     want("doctor of an empty project name", (code, first.startswith("! "), "unknown project: " in first, len(lines)),
          (1, True, True, 1))
 
-    bad = os.path.join(root, "config", "projects", "bad.claude.json")
+    bad = os.path.join(stack_of(root), "config", "projects", "bad.claude.json")
     with open(bad, "w") as fh:
         json.dump({"project": "bad", "project_path": os.path.join(root, "..", "projects", "bad"), "frozen": "yes"}, fh)
     code, lines = forge(root, env, "doctor", "bad")
@@ -1321,7 +1329,7 @@ def project_cases(tmp):
     want("the guarded project's guard row", (code, row(rows_of(lines), "guard guarded")[0]), (1, "FAIL"))
 
     # Nothing to write, but the dry-run exits 1: a server the registry does not have is a '!' line.
-    hp = os.path.join(root, "config", "projects", "healthy.claude.json")
+    hp = os.path.join(stack_of(root), "config", "projects", "healthy.claude.json")
     with open(hp, encoding="utf-8") as fh:
         clean = fh.read()
     with open(hp, "w", encoding="utf-8") as fh:
@@ -1383,7 +1391,7 @@ def project_cases(tmp):
     # config), so this runs cmd_doctor in-process over one WARN row, the toy projects and a CHECKS
     # whose only row FAILs (what the default doctor would run instead).
     real = lib.PROJECTS, cli.CHECKS, getattr(cli, "project_checks", None)
-    lib.PROJECTS = os.path.join(root, "config", "projects")
+    lib.PROJECTS = os.path.join(stack_of(root), "config", "projects")
     cli.CHECKS = [("f", lambda: lib.Result("FAIL", "f", "the default doctor ran"), "")]
     cli.project_checks = lambda name, prof, why: [("w", lambda: lib.Result("WARN", "w", "only a warning"), "")]
     try:

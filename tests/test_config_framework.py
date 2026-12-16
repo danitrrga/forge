@@ -84,7 +84,8 @@ class World:
             assert text.count(old) == 1, "the control's anchor is not in %s: %r" % (rel, old)
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(text.replace(old, new))
-        cfg = os.path.join(self.root, "config")
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")  # the toy ~/forge and ~/.forge
+        cfg = os.path.join(self.stack, "config")
         os.makedirs(os.path.join(cfg, "projects"))
         doc = read_json(os.path.join(self.root, "examples", "forge.json"))
         doc.pop("projects_dir", None)
@@ -97,8 +98,8 @@ class World:
         for name in ("mcp-registry.json", "gateway.json"):
             with open(os.path.join(self.root, "examples", name), encoding="utf-8") as fh, open(os.path.join(cfg, name), "w", encoding="utf-8") as out:
                 out.write(fh.read())
-        os.makedirs(os.path.join(self.root, "credentials"), mode=0o700)
-        write_json(os.path.join(self.root, "credentials", "secrets.json"), {})
+        os.makedirs(os.path.join(self.machine, "credentials"), mode=0o700)
+        write_json(os.path.join(self.machine, "credentials", "secrets.json"), {})
         with open(os.path.join(self.root, "examples", "AGENT-SYSTEM.md"), encoding="utf-8") as fh, \
                 open(os.path.join(cfg, "AGENT-SYSTEM.md"), "w", encoding="utf-8") as out:
             out.write(fh.read())
@@ -115,7 +116,7 @@ class World:
         return os.path.join(self.top, "projects", name)
 
     def pfile(self, name):
-        return os.path.join(self.root, "config", "projects", name + ".claude.json")
+        return os.path.join(self.stack, "config", "projects", name + ".claude.json")
 
     def proj(self, name):
         return read_json(self.pfile(name))
@@ -127,7 +128,7 @@ class World:
 
     def fingerprint(self):
         h = hashlib.sha256()
-        for base in (os.path.join(self.root, "config"), self.pp("demo"), self.pp("fixed")):
+        for base in (os.path.join(self.stack, "config"), self.pp("demo"), self.pp("fixed")):
             for d, dirs, files in os.walk(base):
                 dirs[:] = sorted(x for x in dirs if x != ".git")
                 for f in sorted(files):

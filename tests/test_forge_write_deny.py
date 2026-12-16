@@ -139,7 +139,7 @@ _w = [0]
 
 
 class World:
-    """A toy config/ (registry, secrets link, projects)."""
+    """A toy config/ (registry, projects); the secret store is the machine folder's, which run() gives each Homes."""
 
     def __init__(self):
         _w[0] += 1
@@ -149,9 +149,6 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        os.makedirs(os.path.join(self.base, "credentials"))
-        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
-            f.write("{}")
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
         self.names = set()
@@ -168,6 +165,11 @@ class World:
             pp = json.load(open(os.path.join(self.pdir, pf)))["project_path"]
             if not os.path.realpath(pp).startswith(TOY + os.sep):
                 sys.exit("FENCE: a toy project points outside the toy world -- nothing run")
+        store = os.path.join(homes.machine, "credentials", "secrets.json")  # every reader opens the machine folder's store
+        if not os.path.exists(store):
+            os.makedirs(os.path.dirname(store), exist_ok=True)
+            with open(store, "w") as f:
+                f.write("{}")
         real = lib.context, lib.ROOT, getattr(lib, "STACK", None), getattr(lib, "MACHINE", None)
         lib.context = lambda argv: lib.Ctx(bool(argv), set(self.names), False)
         lib.ROOT, lib.STACK, lib.MACHINE = homes.engine, homes.stack, homes.machine
@@ -395,7 +397,7 @@ lib.SETTINGS = fwpath
 lib.settings.cache_clear()
 fakebin.script(BIN, "claude", "import sys\nsys.exit(0)\n")
 H9 = Homes()
-plug = os.path.join(H9.engine, "plugins", "toyfw")  # the plugin is a folder of the checkout's plugins/, its list named by its manifest
+plug = os.path.join(H9.machine, "plugins", "toyfw")  # the plugin is a folder of the machine's plugins/ (lib.MACHINE), its list named by its manifest
 os.makedirs(os.path.join(plug, ".claude-plugin"))
 with open(os.path.join(plug, ".claude-plugin", "marketplace.json"), "w") as f:
     json.dump({"name": "toyfw", "owner": {"name": "toy"}, "plugins": [{"name": "toyfw", "source": "./"}]}, f)
