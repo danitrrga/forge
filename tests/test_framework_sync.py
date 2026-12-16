@@ -68,6 +68,7 @@ def check(label, ok, detail=""):
 
 
 FWX = os.path.join(sandbox.FORGE, "plugins", "fwx")
+shutil.copytree(FWX, os.path.join(lib.MACHINE, "plugins", "fwx"), ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))  # installed: the head reads plugins from ~/.forge
 SECRET = "fake-linear-key-5d1e-NOT-REAL"
 with open(os.path.join(FWX, "permissions.json"), encoding="utf-8") as fh:
     ROLES = sorted({r for row in json.load(fh)["allow"] for r in row["roles"]})
@@ -118,7 +119,10 @@ def make_world(base, forge_path, projects):
         fh.write('{"servers": {}}')
     with open(os.path.join(cfg, "project-relocations.json"), "w") as fh:
         fh.write('{"relocations": []}')
-    with open(os.path.join(base, "credentials", "secrets.json"), "w") as fh:
+    with open(os.path.join(base, "credentials", "secrets.json"), "w") as fh:  # where base's code reads it (the one-folder layout)
+        json.dump({"LINEAR_API_KEY": SECRET}, fh)
+    os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # where the head reads it: the toy HOME's ~/.forge
+    with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as fh:
         json.dump({"LINEAR_API_KEY": SECRET}, fh)
     shutil.copyfile(os.path.join(FWX, "permissions.json"), os.path.join(cfg, "framework-permissions.json"))
     for name, prof in projects.items():
@@ -196,6 +200,14 @@ def run_base(tree, cfg, names, forge_path, home):
     return r.returncode, r.stdout + r.stderr
 
 
+def moved(data):
+    """Base's bytes with the folder base read the plugin from (<checkout>/plugins) written as the head's (<machine>/plugins, 14.2): the one
+    difference between the two that is intended, in each spelling a file holds it (native, forward slashes, JSON-escaped)."""
+    for spell in (lambda p: p, lambda p: p.replace("\\", "/"), lambda p: json.dumps(p)[1:-1]):
+        data = (data or b"").replace(spell(os.path.join(sandbox.FORGE, "plugins")).encode(), spell(os.path.join(lib.MACHINE, "plugins")).encode()) if data else data
+    return data
+
+
 def first_diff(a, b):
     """The text around the first byte where `a` (base) and `b` (head) differ."""
     a, b = a or b"", b or b""
@@ -260,8 +272,8 @@ else:
               want["fwx.json"] and want["settings.local.json"] and any(b"FORGE-FWX" in (want[k] or b"") for k in ("info/exclude", ".gitignore"))
               and want["agy plugins.json"] and any(k.startswith("agy agent") for k in want), sorted(k for k, v in want.items() if v))
         for key in sorted(set(want) | set(got)):
-            check("identical (%s): %s" % (label, key), want[key] == got[key] if key in got and key in want else False,
-                  first_diff(want.get(key), got.get(key)))
+            check("identical (%s): %s" % (label, key), moved(want[key]) == got[key] if key in got and key in want else False,
+                  first_diff(moved(want.get(key)), got.get(key)))
         check("identical (%s): the secret is in no output" % label, SECRET not in out, out[-300:])
 
 # ---------------------------------------------------------------------------------------------------------- 2. refused
@@ -323,23 +335,27 @@ check("no plugins_keep: no settings file for the plugin", not os.path.exists(os.
 # ---------------------------------------------------------------------------------------------------------- 5. the manifest drives it
 # Control: the same plugin with `settings` and `ignore` off writes neither (a toy checkout holding a copy of the manifest only).
 toy_root = os.path.join(TOY, "toyroot")
-shutil.copytree(os.path.join(FWX, ".claude-plugin"), os.path.join(toy_root, "plugins", "fwx", ".claude-plugin"))
-shutil.copyfile(os.path.join(FWX, "permissions.json"), os.path.join(toy_root, "plugins", "fwx", "permissions.json"))
+toy_machine = os.path.join(TOY, "toymachine")  # the plugin is a folder of the machine's plugins/
+os.makedirs(toy_root)
+with open(os.path.join(toy_root, "README.md"), "w") as fh:
+    fh.write("toy\n")
+shutil.copytree(os.path.join(FWX, ".claude-plugin"), os.path.join(toy_machine, "plugins", "fwx", ".claude-plugin"))
+shutil.copyfile(os.path.join(FWX, "permissions.json"), os.path.join(toy_machine, "plugins", "fwx", "permissions.json"))
 man = json.load(open(os.path.join(FWX, "forge-plugin.json")))
 man.update(settings=False, ignore=False)
-with open(os.path.join(toy_root, "plugins", "fwx", "forge-plugin.json"), "w") as fh:
+with open(os.path.join(toy_machine, "plugins", "fwx", "forge-plugin.json"), "w") as fh:
     json.dump(man, fh)
-real_root = lib.ROOT
+real_root, real_machine = lib.ROOT, lib.MACHINE
 sandbox.git(toy_root, "init", "-q", "-b", "toy")
 sandbox.git(toy_root, "add", "-A")
 sandbox.git(toy_root, "commit", "-q", "-m", "toy")
-lib.ROOT = toy_root
+lib.ROOT, lib.MACHINE = toy_root, toy_machine
 try:
     project = make_project(os.path.join(TOY, "toyproj-manifest"))
     cfg = make_world(os.path.join(TOY, "world-manifest"), fjson, {"toyapp": dict(RICH, project_path=project, plugins=["fwx"])})
     code, out = run_head(cfg, ["toyapp"], fjson)
 finally:
-    lib.ROOT = real_root
+    lib.ROOT, lib.MACHINE = real_root, real_machine
 check("manifest: settings false and ignore false write no file and no block",
       code == 0 and not os.path.exists(os.path.join(project, ".claude", "fwx.json"))
       and "FORGE-FWX" not in (open(os.path.join(project, ".gitignore")).read() if os.path.exists(os.path.join(project, ".gitignore")) else ""), (code, out[-400:]))
