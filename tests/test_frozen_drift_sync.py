@@ -36,11 +36,12 @@ PROJECT = {"servers": [], "plugins_keep": [LITE_PLUGIN], "skills_keep": ["*"], "
 def world(tmp):
     """(forge copy, its env, the project's settings.local.json path), nothing synced yet."""
     root, home = os.path.join(tmp, "forge"), os.path.join(tmp, "home")
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")  # the toy ~/forge and ~/.forge
     sandbox.copy_engine(root)
-    sandbox.seed(root)
+    sandbox.seed(root, stack=stack)
     sandbox.git(root, "init", "-q")  # forge_deny lists what the checkout tracks
     sandbox.git(root, "add", "-A")
-    projects = os.path.join(root, "config", "projects")
+    projects = os.path.join(stack, "config", "projects")
     for f in os.listdir(projects):
         os.remove(os.path.join(projects, f))
     path = os.path.join(tmp, "projects", "fz")
@@ -48,10 +49,10 @@ def world(tmp):
     sandbox.git(path, "init", "-q")
     with open(os.path.join(projects, "fz.claude.json"), "w") as fh:
         json.dump(dict(PROJECT, project="fz", project_path=path), fh)
-    os.makedirs(os.path.join(root, "credentials"))
-    with open(os.path.join(root, "credentials", "secrets.json"), "w") as fh:
+    os.makedirs(os.path.join(machine, "credentials"))
+    with open(os.path.join(machine, "credentials", "secrets.json"), "w") as fh:
         json.dump({"TOY_SECRET": "toy-value"}, fh)
-    os.chmod(os.path.join(root, "credentials", "secrets.json"), 0o600)
+    os.chmod(os.path.join(machine, "credentials", "secrets.json"), 0o600)
     sandbox.installed_settings(home, root)
     return root, sandbox.bare_env(home, tmp), os.path.join(path, ".claude", "settings.local.json")
 
@@ -77,11 +78,12 @@ want("sync --apply exit code", code, 0)
 want("the steps the row once left out are in the file",
      (doc.get("env", {}).get("TOK"), "CLAUDE_MEM_DIR" in doc.get("env", {}), bool(doc.get("permissions", {}).get("deny"))),
      ("toy-value", True, True))
-pf = os.path.join(root, "config", "projects", "fz.claude.json")
+home = os.path.join(tmp, "home")
+pf = os.path.join(home, "forge", "config", "projects", "fz.claude.json")
 with open(pf, "w") as fh:
     json.dump(dict(PROJECT, project="fz", project_path=os.path.dirname(os.path.dirname(slp)), frozen=True), fh)
 before = sandbox.manifest(os.path.dirname(os.path.dirname(slp)))
-store = os.path.join(root, "data", "memory-lite", "fz")
+store = os.path.join(home, ".forge", "data", "memory-lite", "fz")
 want("the sync made the project's memory store", os.path.isdir(store), True)
 os.rmdir(store)
 code, lines = forge(root, env, "doctor", "fz")
