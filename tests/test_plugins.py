@@ -146,7 +146,7 @@ for bad in ("../x", "x/y", "X", "", ".", "..", "a b"):
     why = lib.project_error({"plugins": [bad]})
     check("plugins [%r] refused as not one lowercase name" % bad, why is not None and "one lowercase name" in why and "plugins_keep" not in why, why)
 
-check("plugins is no field of the shared file (D28)", "plugins" not in lib.SHARED_FIELDS, lib.SHARED_FIELDS)
+check("plugins is a field of the shared file (14.1/T5)", "plugins" in lib.SHARED_FIELDS, lib.SHARED_FIELDS)
 
 # 7. a plugin file that lists a script it does not ship, or grants anything else, adds nothing and the project still syncs
 write(os.path.join(CHECKOUT, "outside.py"), "")
@@ -261,8 +261,8 @@ check("the doctor has a plugins row", row is not None, sorted(ROWS))
 if row is not None:
     check("plugins row: PASS naming the plugin and its projects", row.level == "PASS" and "toy" in row.detail and "2 project" in row.detail, row)
     row = plugins_row(a={"plugins": ["absent"]})
-    check("plugins row: FAIL naming a missing folder and where to clone it", row.level == "FAIL" and "absent" in row.detail
-          and "clone its repository into" in row.detail and "plugins/absent" in row.detail.replace(os.sep, "/"), row)
+    check("plugins row: FAIL naming a missing folder and `forge plugin add`", row.level == "FAIL" and "absent" in row.detail
+          and "forge plugin add" in row.detail, row)
     plugin_file("evil", "{not json")
     row = plugins_row(a={"plugins": ["toy", "evil"]})
     check("plugins row: FAIL naming the reason a plugin file is refused", row.level == "FAIL" and "evil" in row.detail and "not valid JSON" in row.detail, row)
@@ -340,6 +340,166 @@ shutil.rmtree(os.path.join(RW_ROOT, "plugins", "toy"))
 rc, out = relink("--apply")
 check("after the plugin folder is gone no dangling link is left", rc == 0 and not os.path.lexists(os.path.join(MIRROR, "toy-skill")), (rc, out))
 check("after the plugin folder is gone skills/ keeps its links", points_to("clash", "skills", "clash") and points_to("mine", "skills", "mine"), out)
+
+# 12. 14.1/T5: the manifest keys `harness`, `permissions_file`, `ignore`, `settings`, `setup`, `guide`, followed for any plugin name.
+# Seen failing before the keys existed (today's plugins.load refuses nothing it does not know and writes nothing of them):
+#   FAIL a plugin with harness, a permissions file, settings, setup and guide loads -- (None, 'unknown manifest key harness')
+write(os.path.join(CHECKOUT, "plugins", "rich", "perms.json"), json.dumps(
+    {"schema": 1, "allow": [{"rule": "Bash(rich-tool run:*)", "roles": ["executor"]}]}))
+RICH = {"harness": ["claude"], "permissions_file": "perms.json", "ignore": True, "settings": True, "setup": ["rich-tool init <PROJECT>"],
+        "guide": "GUIDE.md", "instructions": "Rich at <PLUGIN>, design at <PLUGIN:design>/x."}
+plugin_file("rich", RICH)
+spec, why = plugins.load("rich")
+check("a plugin with harness, a permissions file, settings, setup and guide loads", spec is not None, why)
+if spec:
+    check("the permissions file's rule is allowed", "Bash(rich-tool run:*)" in spec["allow"], spec["allow"])
+    check("harness, ignore, settings, setup and guide are read", (spec["harness"], spec["ignore"], spec["settings"], spec["setup"], spec["guide"])
+          == (["claude"], True, True, ["rich-tool init <PROJECT>"], "GUIDE.md"), spec)
+    check("<PLUGIN:design> resolves to design's folder", "<ROOT>/plugins/design/x" in plugins.cross(spec["instructions"], "<ROOT>"), spec["instructions"])
+for label, doc in {"an unknown key": {"harnes": []}, "a harness that is not a list": {"harness": "claude"}, "an unknown harness": {"harness": ["vim"]},
+                   "a permissions file that is too broad": {"permissions_file": "broad.json"}, "a permissions file that is missing": {"permissions_file": "nope.json"},
+                   "setup that is not a list": {"setup": "x"}}.items():
+    write(os.path.join(CHECKOUT, "plugins", "rich", "broad.json"), json.dumps({"schema": 1, "allow": [{"rule": "Bash(python3:*)", "roles": ["x"]}]}))
+    plugin_file("rich", doc)
+    check("%s refuses the file" % label, plugins.load("rich")[0] is None, plugins.load("rich"))
+plugin_file("rich", RICH)
+
+# a shared file's `plugins` switches on only installed plugins; a listed missing one is a doctor FAIL naming `forge plugin add`
+write(os.path.join(TOY, "proj-shr", "team.json"), json.dumps({"plugins": ["toy", "gone"]}))
+out, skipped = projects_of(shr={"shared": "team.json", "skills_keep": ["mine"]})
+check("a shared file listing plugins: the project is read", "shr" in out and skipped == [], skipped)
+check("a shared `plugins` switches on the installed plugin", rule("toy", "run.py") in out.get("shr", {}).get("permissions", {}).get("allow", []), out.get("shr"))
+check("a shared `plugins` naming a missing plugin adds nothing and installs nothing", not os.path.exists(os.path.join(CHECKOUT, "plugins", "gone")), None)
+row = plugins_row(shr={"shared": "team.json"})
+check("plugins row: FAIL for a shared plugin that is missing, naming `forge plugin add`", row.level == "FAIL" and "gone" in row.detail and "forge plugin add" in row.detail, row)
+
+# the settings file, the permissions and the ignore block of a plugin that asks for them, through forge sync
+write(os.path.join(CHECKOUT, "config", "forge.json"), json.dumps({"integrations": {}, "plugin_settings": {"rich": {"mode": "fast"}}}))
+lib.settings.cache_clear()
+projects_of(rp={"skills_keep": ["mine"], "plugins": ["rich"], "servers": [], "checks": ["make test"]})
+sandbox.git(os.path.join(TOY, "proj-rp"), "init", "-q", "-b", "trunk")
+lib.context = lambda argv: lib.Ctx(True, {"rp"}, False)
+try:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = sync.agent_config(["--apply"])
+finally:
+    lib.context = real_context
+doc = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "rich.json")) or {}
+check("forge sync writes the plugin's settings file from the fixed context", doc.get("project", {}).get("name") == "rp" and doc.get("project", {}).get("checks") == ["make test"]
+      and doc.get("git", {}).get("default_branch") == "trunk" and doc.get("plugin_settings") == {"mode": "fast"}, (code, doc, buf.getvalue()[-500:]))
+written = lib.read_json(os.path.join(TOY, "proj-rp", ".claude", "settings.local.json")) or {}
+check("forge sync writes the permissions file's rule", "Bash(rich-tool run:*)" in written.get("permissions", {}).get("allow", []), written.get("permissions"))
+check("forge sync writes the ignore block naming the settings file", ".claude/rich.json" in (lib.read_text(os.path.join(TOY, "proj-rp", ".gitignore")) or ""), buf.getvalue()[-500:])
+check("setup commands carry the project's name", plugins.setup_commands("rich", "rp") == ["rich-tool init rp"], plugins.setup_commands("rich", "rp"))
+
+# 13. `forge plugin add|list|remove`, against a fake git and a fake mise (the real mise: tests/test_plugin_pin_mise.py)
+import subprocess  # noqa: E402,F811
+import fakebin  # noqa: E402
+from forge import toolchain  # noqa: E402
+KEY = "ghp_PLANTEDKEY0123456789abcdefghijklmnopqr"
+SHA = "c0ffee" * 6 + "c0ff"
+BIN, LOG = os.path.join(TOY, "bin"), os.path.join(TOY, "calls.jsonl")
+os.makedirs(BIN)
+RECORD = ('import json, os, sys\nrec = {"tool": %r, "argv": sys.argv[1:], "key": os.environ.get("GITHUB_TOKEN") == %r}\n'
+          'open(%r, "a").write(json.dumps(rec) + "\\n")\n') % ("%s", KEY, LOG)
+fakebin.script(BIN, "git", RECORD % "git" + 'if sys.argv[1:2] == ["ls-remote"]:\n    print(%r + "\\tHEAD")\n' % SHA)
+INSTALLS = os.path.join(TOY, "installs")
+fakebin.script(BIN, "mise", RECORD % "mise" + (
+    'a = sys.argv[1:]\nroot = %r\n'
+    'if a[:1] == ["install"]:\n    n, sha = a[1].split("@")\n    n = n.split(":")[1]\n'
+    '    if os.path.exists(os.path.join(root, "private")) and os.environ.get("GITHUB_TOKEN") != %r:\n'
+    '        sys.stderr.write("mise ERROR HTTP status client error (404 Not Found) for url (https://github.com/owner/%%s/archive/%%s.tar.gz)\\n" %% (n, sha))\n'
+    '        sys.exit(1)\n'
+    '    d = os.path.join(root, "installs", n, sha)\n    os.makedirs(d, exist_ok=True)\n'
+    '    open(os.path.join(d, "forge-plugin.json"), "w").write(\'{"instructions": "pinned"}\')\n'
+    'if a[:1] == ["where"]:\n    n, sha = a[1].split("@")\n    print(os.path.join(root, "installs", n.split(":")[1], sha))\n'
+    'if a[:2] == ["ls", "--json"]:\n    print("{}")\n') % (TOY, KEY))
+OLD_PATH = os.environ["PATH"]
+os.environ["PATH"] = fakebin.path_with(BIN)
+os.environ["MISE_CONFIG_DIR"] = os.path.join(TOY, "mise")
+toolchain.MANIFEST = os.path.join(CHECKOUT, "config", "toolchain.json")
+write(os.path.join(CHECKOUT, "credentials", "secrets.json"), json.dumps({"GITHUB_TOKEN": KEY}))
+
+
+def calls():
+    return [json.loads(l) for l in open(LOG)] if os.path.exists(LOG) else []
+
+
+def run_cli(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        args = cli.build_parser().parse_args(list(argv))
+        code = args.fn(args)
+    return code, out.getvalue()
+
+
+try:
+    shutil.rmtree(os.path.join(CHECKOUT, "plugins", "pinned"), ignore_errors=True)
+    before = os.environ.get("GITHUB_TOKEN")
+    code, out = run_cli("plugin", "add", "owner/pinned")
+    check("plugin add: exit 0", code == 0, (code, out))
+    tc = lib.read_json(toolchain.MANIFEST) or {}
+    pin = next((e for e in tc.get("tools", []) if e.get("name") == "http:pinned"), {})
+    check("plugin add: an http:<name> pin at the newest commit", pin.get("version") == SHA and "owner/pinned" in pin.get("options", {}).get("url", ""), tc)
+    check("plugin add: the header names the key with a default and holds no value",
+          pin.get("options", {}).get("headers", {}).get("Authorization") == "Bearer {{ env.GITHUB_TOKEN | default(value='') }}", pin)
+    link = os.path.join(CHECKOUT, "plugins", "pinned")
+    check("plugin add: the plugin folder is a link to the install", os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(INSTALLS, "pinned", SHA)), (out, os.path.lexists(link)))
+    done = calls()
+    inst = [c for c in done if c["tool"] == "mise" and c["argv"][:1] == ["install"]]
+    check("plugin add: one mise install of the pin, with the key", len(inst) == 1 and inst[0]["argv"] == ["install", "http:pinned@" + SHA] and inst[0]["key"], done)
+    check("plugin add: no other call holds the key", [c for c in done if c["key"] and c not in inst] == [], done)
+    check("plugin add: forge's own environment never held the key", os.environ.get("GITHUB_TOKEN") == before, os.environ.get("GITHUB_TOKEN"))
+    for tool, argv in (("git", ["status"]), ("mise", ["where", "http:pinned@" + SHA])):
+        subprocess.run([shutil.which(tool)] + argv, capture_output=True, env=os.environ.copy())
+    check("a git and a mise where run after the install do not hold the key", [c for c in calls()[len(done):] if c["key"]] == [], calls()[len(done):])
+    leaks = []
+    for base, _, names in os.walk(TOY):
+        for n in names:
+            p = os.path.join(base, n)
+            if os.path.islink(p) or p.endswith(("secrets.json", "calls.jsonl", "mise.py", "git.py", "mise.cmd", "git.cmd", "mise", "git")) or os.sep + "installs" + os.sep in p:
+                continue
+            try:
+                if KEY in open(p, encoding="utf-8", errors="ignore").read():
+                    leaks.append(p)
+            except OSError:
+                pass
+    check("the planted key is in no file forge wrote and in no output", leaks == [] and KEY not in out, (leaks, out))
+    code, out = run_cli("plugin", "list")
+    check("plugin list: shows the plugin with its pin", code == 0 and "pinned" in out and SHA[:7] in out, out)
+    code, out = run_cli("plugin", "add", "owner/pinned@" + "d" * 40)
+    check("plugin add REPO@sha pins that commit", ("d" * 40) in json.dumps(lib.read_json(toolchain.MANIFEST)), out)
+
+    # --edit: a link to a folder of the person's own; remove never deletes the target
+    mine = os.path.join(TOY, "mine")
+    write(os.path.join(mine, "forge-plugin.json"), "{}")
+    write(os.path.join(mine, "keep.txt"), "x")
+    code, out = run_cli("plugin", "add", "editable", "--edit", mine)
+    elink = os.path.join(CHECKOUT, "plugins", "editable")
+    check("plugin add --edit: the folder is a link to PATH", code == 0 and os.path.realpath(elink) == os.path.realpath(mine), (code, out))
+    code, out = run_cli("plugin", "list")
+    check("plugin list: shows the link's target", "editable" in out and "mine" in out, out)
+    projects_of(user={"plugins": ["editable"]})
+    code, out = run_cli("plugin", "remove", "editable")
+    check("plugin remove refuses while a project lists the plugin", code == 1 and "user" in out and os.path.islink(elink), (code, out))
+    projects_of(user={})
+    code, out = run_cli("plugin", "remove", "editable")
+    check("plugin remove: the link goes, the target stays", code == 0 and not os.path.lexists(elink) and os.path.isfile(os.path.join(mine, "keep.txt")), (code, out))
+    code, out = run_cli("plugin", "remove", "pinned")
+    check("plugin remove: a pin goes from toolchain.json with its link", code == 0 and not os.path.lexists(link)
+          and "http:pinned" not in json.dumps(lib.read_json(toolchain.MANIFEST)), (code, out))
+
+    # a private pin that GitHub answers 404: the plugins row names the repository and the two key classes
+    open(os.path.join(TOY, "private"), "w").close()
+    write(os.path.join(CHECKOUT, "credentials", "secrets.json"), "{}")
+    code, out = run_cli("plugin", "add", "owner/secretplug")
+    check("a private pin answered 404: plugin add exits 1", code == 1 and "owner/secretplug" in out, (code, out))
+    row = plugins_row(a={"plugins": ["secretplug"]})
+    check("plugins row: FAIL naming the repository and the two key classes", row.level == "FAIL" and "owner/secretplug" in row.detail
+          and "gh" in row.detail and "classic" in row.detail and "repo" in row.detail, row)
+finally:
+    os.environ["PATH"] = OLD_PATH
 
 sandbox.cleanup(bool(failures))
 if failures:

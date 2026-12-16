@@ -101,7 +101,14 @@ def _when_ok(when):
 
 
 def _scalar_or_list(v):
-    return isinstance(v, (str, int, float, bool)) or (isinstance(v, list) and all(isinstance(x, (str, int, float, bool)) for x in v))
+    """A scalar, a list of them, or a table of strings (mise's `headers`): the three things an inline table of mise's takes here."""
+    return (isinstance(v, (str, int, float, bool)) or (isinstance(v, list) and all(isinstance(x, (str, int, float, bool)) for x in v))
+            or (isinstance(v, dict) and all(isinstance(k, str) and isinstance(x, str) for k, x in v.items())))
+
+
+def _toml(v):
+    """A JSON value as TOML: a table is an inline table with quoted keys (JSON's `{"k": v}` is not TOML), the rest is JSON's own text."""
+    return "{ %s }" % ", ".join("%s = %s" % (json.dumps(k), json.dumps(x)) for k, x in v.items()) if isinstance(v, dict) else json.dumps(v)
 
 
 def platform():
@@ -132,7 +139,7 @@ def render_mise(tools):
     lines = [HEADER, "[tools]\n"]
     for e in tools:
         opts = e.get("options")
-        body = ("{ " + ", ".join(["version = " + json.dumps(e["version"])] + ["%s = %s" % (k, json.dumps(v)) for k, v in opts.items()]) + " }"
+        body = ("{ " + ", ".join(["version = " + json.dumps(e["version"])] + ["%s = %s" % (k, _toml(v)) for k, v in opts.items()]) + " }"
                 if opts else json.dumps(e["version"]))
         lines.append("%s = %s\n" % (json.dumps(e["name"]), body))
     return "".join(lines)

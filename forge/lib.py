@@ -412,10 +412,11 @@ PROJECT_FIELDS = {
 REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
 # What a shared file (a project's `shared` field) may set: the project's shape and its checks, never a hook, a permission, an
 # environment variable, a plugin or an MCP server, which run or allow something on every member's machine (each member lists their own
-# servers in their own project file). A `_` key is a note. The one thing a shared `framework: true` brings besides is what fwx's
+# servers in their own project file). A `_` key is a note. `plugins` is honoured only for a plugin installed on this machine (forge/plugins.py
+# reads nothing of one that is not, and installs nothing). The one thing a shared `framework: true` brings besides is what fwx's
 # own sync gives any framework project: LINEAR_API_KEY from the member's own secret and fwx's permission rules.
 SHARED_FIELDS = ("framework", "factory", "factory_ui_bugs", "checks", "checks_quick", "worktree_setup", "protected_paths",
-                 "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep", "team", "docs_branch")
+                 "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep", "team", "docs_branch", "plugins")
 # The names of the secrets that `linear_key` may point at: it is written into a `${NAME}` that settings.local.json resolves.
 SECRET_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The keys of the `app_run` object field: (key, type, required, may be empty). The type `float` stands for a positive finite number, int or
@@ -535,7 +536,7 @@ def shared_fields(prof):
                           "file (config/projects/NAME.claude.json), never in a file the team commits" % rel)
         if key not in SHARED_FIELDS:
             return None, "the shared file %s sets %s, which it may not (it may set: %s)" % (rel, key, ", ".join(SHARED_FIELDS))
-        if key in prof:
+        if key in prof and key != "plugins":  # the one field that adds up: a member lists plugins of their own beside the team's
             return None, "%s is set in the project file and in the shared file %s: it has one home, the shared file" % (key, rel)
         fields[key] = value
     return fields, None
@@ -549,7 +550,11 @@ def with_shared(prof):
     if "shared" not in prof or not os.path.isdir(expand(prof.get("project_path") or "")):
         return prof, None
     fields, why = shared_fields(prof)
-    return (prof, why) if why else ({**prof, **fields}, None)
+    if why:
+        return prof, why
+    if "plugins" in fields and isinstance(fields["plugins"], list):
+        fields["plugins"] = list(dict.fromkeys(list(prof.get("plugins") or []) + fields["plugins"]))
+    return {**prof, **fields}, None
 
 
 def project_error(prof):

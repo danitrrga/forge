@@ -1367,8 +1367,11 @@ def _guard_pr_problems(guard, r, ask, eng):
 def local_plugins_row():
     """The `local plugins` row: every folder of config/forge.json `local_plugins` is registered in the machine's marketplace
     registry at its path (forge/marketplace.py); a SKIP, NOT RUN, NOT ARMED, with the key empty or missing."""
-    from forge import marketplace
-    return marketplace.row()
+    from forge import plugins
+    if not plugins.local_refusal():
+        return lib.Result("SKIP", "local plugins", NOT_ARMED + "local_plugins in config/forge.json is empty or missing, so no local plugin was looked at")
+    return lib.Result("FAIL", "local plugins", "local_plugins in config/forge.json is not read any more -- `forge plugin add NAME --edit PATH` links a "
+                      "plugin folder of your own; then empty local_plugins")
 
 
 # (name, command, fix). A command exits 0 when healthy. A callable returns a lib.Result instead,
@@ -1523,7 +1526,7 @@ def plugins_row():
     clone it, or the reason a file is refused; SKIP (NOT RUN, NOT ARMED) when no project lists a plugin."""
     from forge import plugins
     listed = {}
-    for prof in lib.projects(raw=True).values():
+    for prof in lib.projects().values():  # not raw: a plugin a shared file lists counts
         for n in prof.get("plugins") or []:
             listed[n] = listed.get(n, 0) + 1
     if not listed:
@@ -1532,7 +1535,10 @@ def plugins_row():
     for n in sorted(listed):
         spec, why = plugins.load(n)
         if spec is None:
-            bad.append("%s: %s" % (n, "clone its repository into %s" % plugins.folder(n) if why.startswith("no folder") else why))
+            pin = plugins.pins().get(n)
+            fix = (plugins.pin_problem(n, pin) if pin else "no plugin of that name here: `forge plugin add OWNER/REPO` installs it, "
+                   "`forge plugin add %s --edit PATH` links a folder of your own" % n)
+            bad.append("%s: %s" % (n, fix if why.startswith("no folder") else why))
     if bad:
         return lib.Result("FAIL", "plugins", "; ".join(bad))
     return lib.Result("PASS", "plugins", "; ".join("%s listed by %d project(s)" % (n, listed[n]) for n in sorted(listed)))
@@ -2734,6 +2740,13 @@ def examples(*lines):
     return "examples:\n" + "\n".join("  " + line for line in lines)
 
 
+def plugins_cmd(a, parser):
+    from forge import plugins
+    if a.verb != "list" and not a.target:
+        parser.error("%s needs %s" % (a.verb, "a repository or a name" if a.verb == "add" else "a plugin name"))
+    return plugins.cmd(a)
+
+
 def build_parser():
     """The whole argument parser, built and not run: main() parses with it, `forge completion` reads the commands and flags from it,
     and tests/test_discover.py parses every example of the help with it."""
@@ -2785,6 +2798,13 @@ def build_parser():
                    "together they are every file, once); a slice with no file is a failure")
     t.add_argument("--mutants", action="store_true", help="run only the on-demand suites (the guard's mutant check)")
     t.set_defaults(fn=cmd_test)
+    t = sub.add_parser("plugin", help="add, list or remove a forge plugin: a pin of a GitHub repository, or a link to a folder of your own")
+    t.add_argument("verb", choices=("add", "list", "remove"))
+    t.add_argument("target", nargs="?", metavar="REPO|NAME", help="add: OWNER/REPO[@COMMIT] (a pin in config/toolchain.json, installed by mise), or NAME with --edit; remove: NAME")
+    t.add_argument("--edit", metavar="PATH", help="add NAME as a link to this folder of your own, changes in it are the plugin's")
+    t.add_argument("--name", help="the plugin's name when it is not the repository's")
+    t.add_argument("--key-var", metavar="VAR", help="the secret of credentials/secrets.json that reads a private repository (default GITHUB_TOKEN)")
+    t.set_defaults(fn=lambda a: plugins_cmd(a, t))
     t = sub.add_parser("toolchain", help="the third-party tools config/toolchain.json pins, installed by mise")
     t.add_argument("--fix", action="store_true", help="install the missing ones at their pinned version; never upgrades what is present")
     t.set_defaults(fn=toolchain.cmd)
