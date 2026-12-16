@@ -14,7 +14,7 @@ In `close_review()`, the review is `wave review`, the reviewers (and the council
 when it says so, a fixer for what is to be fixed, `wave merge --final --findings`, and a recheck pass over the fix diff, until `wave findings` says `done`.
 
 With `project.wave_ci` (and a project with CI) the loop also runs CI after every wave but the last: once wave N is merged and its quick checks passed, `wave_ci_start` pushes the phase
-branch through core/ci_gate.py (`start`, never forced) and keeps the pending verdict in `state.json["wave_ci"]`; wave N+1's executors start at once, from that head. While they run,
+branch through core/ci_gate.py (`start`, never forced) and keeps the pending verdict in `state.json["wave_ci"][<wave>]` (one record per wave, so a resume replaying a wave finds its own); wave N+1's executors start at once, from that head. While they run,
 `run_jobs` hands each turn to `wave_ci_tick`, which looks at the verdict (`ci_gate.look`, by the head's sha, so a resume asks again). Wave N+1's merge, the final one included, first
 calls `wave_ci_settle`, which waits for it (no push cancels a run in flight). Green: go on. Red on a job no wave fixer has had: the fixer of wave N's files starts beside the executors
 (inside the cap), with the log tails; its branch is merged before wave N+1's own; each running executor gets one `orca orchestration send --to dispatch:<id>` message naming the red jobs
@@ -956,13 +956,26 @@ class Run:
         """After wave `w` merged and its quick checks passed (and it is not the last): push the phase branch and keep the pending verdict in the state, under
         `wave_ci`; the next wave's executors start at once. Nothing when the switch is off or the project has no CI."""
         cfg = config.load(self.top)
-        cur = self.st.get("wave_ci")
-        if cfg["project"].get("wave_ci") is not True or (cur and cur["sha"] == self.head):  # a resume knows the head already
+        recs = self.st.setdefault("wave_ci", {})
+        if cfg["project"].get("wave_ci") is not True or str(w["n"]) in recs:  # a resume replaying this wave has its record already: no second push
             return
         protected = verify.default_names(self.top, cfg) | set((cfg["project"].get("production") or {}).get("branches") or [])
         pend = ci_gate.start(self.top, self.head, cfg, self.note, protected)
-        self.st["wave_ci"] = dict(pend, wave=w["n"], tasks=[t["id"] for t in w["tasks"]], verdict=None, fixer=None, noted=[]) if pend else None
+        recs[str(w["n"])] = (dict(pend, wave=w["n"], tasks=[t["id"] for t in w["tasks"]], verdict=None, fixer=None, noted=[]) if pend
+                             else {"wave": w["n"], "sha": self.head, "verdict": "none", "settled": True})  # no CI to ask: nothing to wait for
         self.save()
+
+    def wave_ci_prev(self):
+        """The record of the wave before the one being run (the one whose CI runs beside it), or None: the records are kept per wave under `wave_ci`, so a resume
+        replaying an earlier wave finds that wave's own record and never the latest one."""
+        before = [r for r in (self.st.get("wave_ci") or {}).values() if r["wave"] < self.wave_now]
+        return max(before, key=lambda r: r["wave"]) if before else None
+
+    def next_files(self):
+        """The files of the tasks of the wave being run: its executors run beside the fixer of the wave before."""
+        wave = next((w for w in self.args["waves"] if w["n"] == self.wave_now), None)
+        done = set(self.args["done"])
+        return sorted({f for t in (wave or {"tasks": []})["tasks"] if t["id"] not in done for f in t["files"]})
 
     def wave_ci_judge(self, cur):
         """One look at the pending verdict; when it is in, record it: green, lost (the final gate decides), carried (every red job already had a wave fixer: the final
@@ -987,7 +1000,7 @@ class Run:
             else:
                 why = "wave %s's CI is red at %s on %s (%s)" % (n, cur["sha"][:8], ", ".join(new), ", ".join(ev.get("urls") or ["no URL"]))
                 try:
-                    unit, path = integrate.wave_fix_brief(self.top, self.part, self.run, cur["sha"], why, cur["tasks"], {j: t for j, t in (ev.get("tails") or {}).items() if j in new})
+                    unit, path = integrate.wave_fix_brief(self.top, self.part, self.run, cur["sha"], why, cur["tasks"], {j: t for j, t in (ev.get("tails") or {}).items() if j in new}, self.next_files())
                 except (WaveError, config.ConfigError, audit.StateError, OSError) as e:
                     cur["verdict"] = "carried"
                     self.note("wave %s CI is red on %s and no fixer brief could be written (%s): the final gate decides" % (n, ", ".join(new), e))
@@ -1006,8 +1019,8 @@ class Run:
     def wave_ci_tick(self, active):
         """From `run_jobs`, while the next wave's executors run: look at the pending verdict now and then, and on red hand back the fixer's job (queued inside the
         cap) and tell each running executor once, in one follow-up message, which jobs are red and that a fixer owns them."""
-        cur = self.st.get("wave_ci")
-        if not cur or cur.get("settled") or cur["wave"] >= self.wave_now:
+        cur = self.wave_ci_prev()
+        if not cur or cur.get("settled"):
             return []
         if cur["verdict"] is None:
             if time.monotonic() - self.ci_seen < env_seconds("FWX_CI_POLL_S", ci_gate.POLL_S):
@@ -1017,6 +1030,8 @@ class Run:
         if cur["verdict"] != "red" or self.ci_job is not None:
             return []
         for _job, rec in active:
+            if rec.get("asking") or rec.get("state") in orca.SETTLED:  # a note to a settled worker reopens it untracked, one to a worker with an open question reads as its answer
+                continue
             if rec.get("dispatch") and rec["dispatch"] not in cur["noted"]:
                 body = "Wave %s's CI is red on %s; a fixer owns them: do not fix them." % (cur["wave"], ", ".join(cur["jobs"]))
                 try:
@@ -1030,11 +1045,13 @@ class Run:
     def wave_ci_settle(self):
         """Before the merge of the next wave (or the final one): wait for the verdict of the pending wave CI, so that no push cancels its run; on red with no fixer
         started yet, run it now. The branches of the fixer, to merge before the wave's own."""
-        cur = self.st.get("wave_ci")
-        if not cur or cur.get("settled") or cur["wave"] >= self.wave_now:
+        cur = self.wave_ci_prev()
+        if not cur:
+            return []
+        if cur.get("settled") and cur["verdict"] != "red":
             return []
         limit = config.load(self.top)["project"]["check_timeout_s"]
-        started = time.monotonic()
+        started = time.monotonic()  # a settled red record (a replayed wave) has its verdict: the loop below is skipped, and the fixer's report is replayed from the journal
         while cur["verdict"] is None:
             self.wave_ci_judge(cur)
             if cur["verdict"] is None:
@@ -1048,13 +1065,15 @@ class Run:
             job = self.wave_ci_fixer(cur)
             if not job.result:
                 self.run_jobs([job])
+            cur["fixer"]["branch"] = job.result
+            self.save()
             return [job.result]
         return []
 
     def wave_ci_close(self):
         """The wave after the pending verdict merged: the verdict is settled."""
-        cur = self.st.get("wave_ci")
-        if cur and not cur.get("settled") and cur["wave"] < self.wave_now:
+        cur = self.wave_ci_prev()
+        if cur and not cur.get("settled"):
             cur["settled"] = True
             self.ci_job = None
             self.save()

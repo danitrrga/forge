@@ -20,7 +20,7 @@ owner, `why` the text for `fwx wave fix --why`, and `brief` for resolve and fix 
 (execute/brief.py `resolver_facts`, `fixer_facts`), whose BASE is the head the merge left. A brief that cannot be written (no plan, a missing
 context file) makes the next step `owner` and says why. The session spends the round with `fix_round` before it launches either agent.
 
-`project.checks_quick` commands get `{base}` replaced by the head before this merge (`_quick`: a plain substitution in the command text, the same in every shell). A red CI gate's log
+`project.checks_quick` commands get `{base}` replaced by the commit origin holds of the phase branch, else the merge-base with the default branch, else the head before this merge (`scan_base`, `_quick`: a plain substitution in the command text, the same in every shell). A red CI gate's log
 tails (`verify.tails`, from core/ci_gate.py) go in the fixer's brief, and `wave_fix_brief(...)` writes the brief of the fixer of a red wave CI (`project.wave_ci`, execute/run.py), scoped to the files of that wave's tasks.
 
 `fix_round(cwd, part_dir, why)` decides whether a failure may be fixed and spends the round for it. If the last audit row that is not a `stage` row is
@@ -140,13 +140,26 @@ def _show(top, rev, path):
     return r.stdout if r.returncode == 0 else None
 
 
+def scan_base(top, cfg, fallback):
+    """The commit `{base}` stands for: what origin already holds of the phase branch (`refs/remotes/origin/<branch>`, as the gate's push leaves it), when
+    that is in the history of HEAD, else the merge-base of HEAD and the default branch: exactly the range the next push sends, so a leaking commit that a
+    red check left merged and a fixer then removed is still in it. `fallback` (the head before this merge) when neither is known."""
+    name = out(top, "symbolic-ref", "--short", "-q", "HEAD")
+    ref = "refs/remotes/origin/%s" % name if name else None
+    if ref and git(top, "rev-parse", "--verify", "--quiet", ref + "^{commit}").returncode == 0 and git(top, "merge-base", "--is-ancestor", ref, "HEAD").returncode == 0:
+        return out(top, "rev-parse", ref) or fallback
+    return update_base(top, cfg) or fallback
+
+
 def _quick(top, cfg, say=lambda line: None, base=None):
-    """{ran, cmds, rc}: project.checks_quick, run in the checkout, each with `{base}` in its text replaced by `base` (the head before this merge: a check
-    can scan only the commits about to be pushed; `cmds` keeps the text as written); rc is 0 or the first exit that is not. A check stopped by
+    """{ran, cmds, rc}: project.checks_quick, run in the checkout, each with `{base}` in its text replaced by `scan_base` (`base`, the head before this merge, when
+    origin and the default branch say nothing: a check can scan only the commits about to be pushed; `cmds` keeps the text as written); rc is 0 or the first exit that is not. A check stopped by
     `project.check_timeout_s` is rc 1 as before, and the result also has `timed_out` (those commands) and `limit` (the seconds each
     had), so that it is not taken for a failing check; `say` says so with what to do (only then: the shape is unchanged otherwise)."""
     cmds = evidence.project_commands(cfg["project"]["checks_quick"])
     limit = cfg["project"]["check_timeout_s"]
+    used = any("{base}" in c for c in cmds)
+    base = scan_base(top, cfg, base) if base and used else base
     rc, late = 0, []
     for c in cmds:
         r = verify.run_check(c.replace("{base}", base) if base else c, top, limit)
@@ -156,6 +169,8 @@ def _quick(top, cfg, say=lambda line: None, base=None):
         if r["rc"] != 0 and rc == 0:
             rc = 1 if r["rc"] is None else r["rc"]
     out = {"ran": bool(cmds), "cmds": cmds, "rc": rc}
+    if used and base:
+        out["base"] = base  # what `{base}` stood for, so a fixer is told the command as it ran
     if late:
         out.update(timed_out=late, limit=limit)
     return out
@@ -215,7 +230,7 @@ def next_step(result, final):
         return "resolve", "the branch %s conflicts in %s" % (result["conflict"]["branch"], ", ".join(result["conflict"]["files"]))
     q, v = result["quick"], result["verify"]
     if q["ran"] and q["rc"] != 0:
-        why = "checks_quick failed with exit %s on %s: %s" % (q["rc"], result["head"], " ; ".join(q["cmds"]))
+        why = "checks_quick failed with exit %s on %s: %s" % (q["rc"], result["head"], " ; ".join(c.replace("{base}", q["base"]) if q.get("base") else c for c in q["cmds"]))
         if q.get("timed_out"):
             why += " (stopped after %s s: %s; raise project.check_timeout_s if the check needs longer)" % (q["limit"], " ; ".join(q["timed_out"]))
         return "fix", why
@@ -258,7 +273,7 @@ def _findings_brief(folder, findings):
     return None
 
 
-def _brief_context(top, part_dir, run, cfg):
+def _brief_context(top, part_dir, run, cfg, head=None):
     """(tasks, ctx) of the briefs of a resolver or a fixer: the plan's tasks (and those of its subphases) and what the brief names around them."""
     part = _resolve_part(part_dir)
     try:
@@ -281,12 +296,12 @@ def _brief_context(top, part_dir, run, cfg):
         paths["subplans"] = subplans
     folder = brief.folder_of(config.fwx_dir(top), run)
     return tasks, {"run": run, "part": os.path.basename(part), "folder": folder, "paths": paths,
-                   "quick": evidence.project_commands(cfg["project"]["checks_quick"])}
+                   "quick": [c.replace("{base}", scan_base(top, cfg, head)) if head else c for c in evidence.project_commands(cfg["project"]["checks_quick"])]}
 
 
 def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
     """(unit, path) of the brief written for the resolver or the fixer this result calls for, or raise WaveError saying why none could be."""
-    tasks, ctx = _brief_context(top, part_dir, run, cfg)
+    tasks, ctx = _brief_context(top, part_dir, run, cfg, result["head"])  # a brief shows `{base}` as the commit it stood for
     folder = ctx["folder"]
     kind = "resolve" if result["next"] == "resolve" else "fix"
     unit, path = brief.next_unit(folder, kind)
@@ -306,13 +321,13 @@ def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
     return unit, path
 
 
-def wave_fix_brief(cwd, part_dir, run, head, why, task_ids, tails=None):
+def wave_fix_brief(cwd, part_dir, run, head, why, task_ids, tails=None, beside=()):
     """(unit, path) of the brief of the fixer of a red wave CI (`project.wave_ci`, execute/run.py): scoped to the files of the tasks `task_ids` (the wave's),
-    with the log `tails` of the red jobs; its BASE is `head`, the wave's merged head. Raises WaveError when the plan or a context file is missing."""
+    with the log `tails` of the red jobs and the `beside` files of the next wave's executors, which run while the fixer does; its BASE is `head`, the wave's merged head. Raises WaveError when the plan or a context file is missing."""
     top = _top(cwd)
-    tasks, ctx = _brief_context(top, part_dir, run, config.load(top))
+    tasks, ctx = _brief_context(top, part_dir, run, config.load(top), head)
     unit, path = brief.next_unit(ctx["folder"], "fix")
-    facts = brief.fixer_facts(why, head, [t for t in tasks if t["id"] in task_ids], unit, ctx, tails=tails)
+    facts = brief.fixer_facts(why, head, [t for t in tasks if t["id"] in task_ids], unit, ctx, tails=tails, beside=list(beside))
     missing = brief.agent_missing(facts)
     if missing:
         raise WaveError("; ".join(missing))

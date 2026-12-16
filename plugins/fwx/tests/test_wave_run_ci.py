@@ -20,7 +20,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 from test_wave_prepare import task  # noqa: E402
-from wave_run_world import kill_group, ROOT, T, WORLDS, WORLDS_LOCK, finish_run, journal_units, line_of, sent, start_run, wait_for, world  # noqa: E402
+from wave_run_world import ORCH, orchestra, kill_group, ROOT, T, WORLDS, WORLDS_LOCK, finish_run, journal_units, line_of, sent, start_run, wait_for, world  # noqa: E402
 from fwx import state as state_mod  # noqa: E402
 
 s = helpers.Suite()
@@ -227,7 +227,9 @@ def case_red(root, S):
     briefs = [os.path.join(d, f) for d, _, fs in os.walk(folder) for f in fs if f.startswith("_fix") and f.endswith(".md")]
     text = open(briefs[0], encoding="utf-8").read() if briefs else ""
     S.ok("red: the fixer's brief holds the log tail", "AssertionError: expected 3" in text, text[-400:])
-    S.ok("red: the fixer's scope is wave 1's file, not wave 2's", "src/a.py" in text and "src/b.py" not in text and "src/c.py" not in text, text[:600])
+    S.ok("red: the fixer's scope is wave 1's file, not wave 2's", "\n- src/a.py" in text and "\n- src/b.py" not in text and "\n- src/c.py" not in text, text[:600])
+    # Seen red: FAIL: red: the brief says wave 2's executors run beside the fixer, with their files: 'nothing else runs beside you' and no src/b.py
+    S.ok("red: the brief says wave 2's executors run beside the fixer, with their files", "run beside you, in these files: src/b.py" in text and "nothing else runs beside you" not in text, text[-1500:])
     t2 = next((d for d in w.dispatches().items() if d[1]["unit"] == "T2"), None)
     notes = sent(w, "dispatch:%s" % t2[0]) if t2 else []
     S.eq("red: the running wave 2 executor got one note", len(notes), 1)
@@ -257,7 +259,7 @@ def case_resume_pending(root, S):
     c = CiWorld(TWO, [{"hold": True, "conclusion": "success"}, GREEN], behave={"units": {"T2": "later"}})
     w = c.w
     p = c.start(root)
-    wait_for(lambda: "T2" in [x["unit"] for x in w.starts()] and w.runs() and (w.state(w.runs()[0]).get("wave_ci") or {}).get("sha"))
+    wait_for(lambda: "T2" in [x["unit"] for x in w.starts()] and w.runs() and ((w.state(w.runs()[0]).get("wave_ci") or {}).get("1") or {}).get("sha"))
     head1 = c.pushed()
     kill_group(p)
     run = w.runs()[0]
@@ -295,7 +297,51 @@ def case_resume_fixer(root, S):
     S.eq("resume fixer: the fixer's branch merged before wave 2's", order, ["T1", "fix-1", "T2"])
 
 
-CASES = [case_off, case_on, case_red, case_lost, case_resume_pending, case_resume_fixer]
+def case_resume_three(root, S):
+    """3 waves, wave 1's CI red and fixed beside wave 2, the run cut during wave 3, `--resume`: replaying wave 1 and 2 pushes nothing again (the records are
+    kept per wave, one slot overwritten by wave 2's made the replay start wave 1's CI again), the replayed merge of wave 2 still names the fixer's branch, no
+    second fixer starts, and the run is done.
+    Seen red: FAIL: resume three waves: the run goes on to done: ... run <id> failed: the journal of run <id> has `wave merge` at step ... the run now makes `wave merge`"""
+    three = [task("T1", 1, ["src/a.py"]), task("T2", 2, ["src/b.py"]), task("T3", 3, ["src/c.py"])]
+    red = {"conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
+    c = CiWorld(three, [red, GREEN, GREEN], behave={"units": {"T3": "later"}, "files": {"T1": {"src/a.py": "a1\n"}, "T2": {"src/b.py": "b1\n"}, "T3": {"src/c.py": "c1\n"}, "fix-1": {"src/a.py": "a2\n"}}})
+    w = c.w
+    p = c.start(root)
+    wait_for(lambda: "T3" in [x["unit"] for x in w.starts()], secs=90 * T)
+    kill_group(p)
+    run = w.runs()[0]
+    infos = lambda: len([x for x in c.calls() if x.endswith(" repos/example/toy")])
+    before = infos()
+    helpers.write(w.dir, "go-T3", "")
+    r = c.resume(root, run)
+    m = line_of(r)
+    S.ok("resume three waves: the run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-400:], r.stderr[-300:]))
+    from wave_run_world import units
+    S.eq("resume three waves: one fixer, no worker started again", sorted(units(w)), ["T1", "T2", "T3", "fix-1"])
+    S.eq("resume three waves: the resume asked gh once for the repository (the final gate's push), not for waves 1 and 2 again", infos() - before, 1)
+
+
+def case_note_skips_asking(root, S):
+    """The note of a red wave CI goes to no worker that is parked on a question of its own (it would read as the answer): wave 2's executor asks, wave 1's CI
+    then turns red, the fixer starts, and the asking worker gets no note.
+    Seen red: FAIL: note: the asking executor got no note: got 1, want 0"""
+    red = {"hold": True, "conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
+    c = CiWorld(TWO, [red, GREEN], behave={"units": {"T2": {"mode": "ask", "question": "which colour?"}}, "files": {"fix-1": {"src/a.py": "a2\n"}}})
+    w = c.w
+    p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S="120", FWX_CI_POLL_S="0.05", FWX_CI_NO_RUN_S="20")
+    S.ok("note: the executor's question reached the orchestrator", bool(wait_for(lambda: [x for x in sent(w, ORCH) if "which colour?" in x["subject"]] or p.poll() is not None)))
+    time.sleep(0.5 * T)  # the run records the forward after the send
+    c.go(0)
+    S.ok("note: the fixer started", bool(wait_for(lambda: "fix-1" in [x["unit"] for x in w.starts()] or p.poll() is not None)))
+    t2 = next((k for k, d in w.dispatches().items() if d["unit"] == "T2"), None)
+    S.eq("note: the asking executor got no note", len(sent(w, "dispatch:%s" % t2)) if t2 else -1, 0)
+    orchestra(w, "orchestration", "send", "--to", "dispatch:%s" % t2, "--subject", "Answer", "--body", "blue")
+    r = finish_run(p, timeout=120 * T)
+    m = line_of(r)
+    S.ok("note: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+
+
+CASES = [case_off, case_on, case_red, case_lost, case_resume_pending, case_resume_fixer, case_resume_three, case_note_skips_asking]
 
 
 if __name__ == "__main__":
