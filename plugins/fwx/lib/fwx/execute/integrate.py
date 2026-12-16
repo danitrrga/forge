@@ -289,7 +289,7 @@ def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
         findings_failed = result["findings_check"]["ok"] is False
         earlier = _findings_brief(folder, findings) if findings_failed else None
         facts = brief.fixer_facts(why, result["head"], tasks, unit, ctx, findings=list(findings) if findings_failed else (),
-                                  refused=list(branches) if findings_failed else (), fix_brief=earlier)
+                                  refused=list(branches) if findings_failed else (), fix_brief=earlier, tails=(result.get("verify") or {}).get("tails"))
     missing = brief.agent_missing(facts)
     if missing:
         raise WaveError("; ".join(missing))
@@ -484,6 +484,8 @@ def _merge(cwd, part_dir, run, branches, findings=(), final=False, say=lambda li
         line = verify.evidence_line(ev["sha"], ev["commands"]) if ev else (told[-1] if code == 2 and told else "")
         urls = [u for u in (ev or {}).get("urls") or [] if isinstance(u, str) and u]
         result["verify"] = {"ran": True, "rc": code, "line": line + (" (%s)" % ", ".join(urls) if urls else "")}
+        if (ev or {}).get("tails"):  # a red CI run's failed steps' log tails, for the fixer's brief (never audited)
+            result["verify"]["tails"] = ev["tails"]
         result["ok"] = code == 0
         if result["ok"]:
             changed = _changed(top, base, cfg)

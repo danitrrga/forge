@@ -98,6 +98,34 @@ def _failed_jobs(top, found, run_id):
         return []
 
 
+_STAMP = re.compile(r"\A\d{4}-\d\d-\d\dT[\d:.]+Z ?")
+LOG_TIMEOUT_S = 60  # `gh run view --log-failed` downloads the logs of the run
+
+
+def _log_tails(top, found, run_id, jobs):
+    """{job: the end of its failed steps' log} for the failed `jobs` of a run, redacted and cut to `verify.tail`'s lines and characters (the fixer reads
+    it, so it need not ask for the log). Best effort: a gh that is missing, slow or failing, or a log in another shape, gives {} and the fixer has the
+    names, as before; this never changes a verdict."""
+    from fwx.core import verify  # not at the top: core.verify imports this module
+    if not jobs:
+        return {}
+    try:
+        cmd = [sysutil.program("gh"), "run", "view", str(run_id), "-R", "%s/%s" % found, "--log-failed"]
+        r = gh.retry(lambda: subprocess.run(cmd, cwd=top, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                            stdin=subprocess.DEVNULL, timeout=LOG_TIMEOUT_S))
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
+    if r.returncode != 0:
+        return {}
+    lines = {}
+    for row in r.stdout.splitlines():  # `<job>\t<step>\t<timestamp> <line>`
+        job, _, rest = row.partition("\t")
+        if job in jobs and rest:
+            step, _, text = rest.partition("\t")
+            lines.setdefault(job, []).append("%s: %s" % (step, _STAMP.sub("", text)))
+    return {job: verify.tail("\n".join(got)) for job, got in lines.items() if got}
+
+
 def base_green(top, base, say, cfg):
     """True when GitHub has run `CI_WORKFLOW` on a push of the sha `base` to `project.default_branch` (that one name), at least once, and
     every such run is completed with the conclusion success. Only when that push query finds no run is the sha asked for in any event (a
@@ -211,9 +239,10 @@ def _verdict(root, owner, repo, sha, runs, say):
     """(evidence, None) for finished runs that decide the gate, (None, why) when they do not (`run` then stops: the project has CI, so the checks are not run here)."""
     failed = [r for r in runs if r.get("conclusion") == "failure"]
     if failed:
-        commands, urls = [], []
+        commands, urls, tails = [], [], {}
         for r in failed:
             jobs = _failed_jobs(root, (owner, repo), r.get("id")) if isinstance(r.get("id"), int) else []  # the names are for the fixer; the run is red either way
+            tails.update(_log_tails(root, (owner, repo), r.get("id"), jobs))
             url = r.get("html_url") if isinstance(r.get("html_url"), str) and r.get("html_url") else ""
             if url and url not in urls:
                 urls.append(url)
@@ -222,6 +251,8 @@ def _verdict(root, owner, repo, sha, runs, say):
         ev = _evidence(sha, commands, 1)
         if urls:
             ev["urls"] = urls
+        if tails:
+            ev["tails"] = tails
         return ev, None
     odd = sorted({"run %s ended %s" % (r.get("id"), r.get("conclusion") or "with no conclusion") for r in runs if r.get("conclusion") != "success"})
     if odd:
