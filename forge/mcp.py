@@ -66,6 +66,14 @@ def project_key(path):
     return os.path.normpath(path).replace("\\", "/")
 
 
+def is_drive_twin(k, fk):
+    """Whether key `k` is `fk` with only its drive letter's case changed (`c:/x` beside `C:/x`): Claude Code writes both
+    on Windows, so the twin is its own key, never a duplicate to fold in. Off Windows no key has a drive letter."""
+    k = project_key(k)
+    return (sysutil.WINDOWS and len(fk) > 1 and fk[1] == ":" and k != fk
+            and k[0].lower() == fk[0].lower() and k[1:] == fk[1:])
+
+
 def merge_project_entry(dst, src):
     """Fold a project entry that is going away into the one that stays: the survivor's values win,
     and every key only the other has (trust, allowedTools, disabledMcpServers, history...) is
@@ -984,7 +992,10 @@ class ClaudeJson:
         # INVARIANT: exactly one canonical forward-slash project key. Fold in any duplicate path
         # key (slash, trailing separator; case and drive letter only where the filesystem ignores
         # case -- on Linux `/x/App` is another directory, not a duplicate of `/x/app`).
-        dups = [k for k in projects if k != fk and os.path.normcase(project_key(k)) == os.path.normcase(fk)]
+        # Claude Code's own drive-letter twin is not a duplicate: it writes a Windows folder as both `C:/x` and `c:/x`
+        # and reads the trust from `c:/x`, so folding it in asked the trust question every session.
+        twins = [k for k in projects if k != fk and is_drive_twin(k, fk)]
+        dups = [k for k in projects if k != fk and k not in twins and os.path.normcase(project_key(k)) == os.path.normcase(fk)]
         for dk in dups:
             print("   ! removing duplicate project key:", dk)
             merge_project_entry(projects.setdefault(fk, {}), projects.pop(dk))
@@ -995,9 +1006,10 @@ class ClaudeJson:
         print("   claude key:", fk)
         print("   servers +%s  -%s" % (add or "[]", rem or "[]"))
         if not errors:
-            proj["mcpServers"] = new_ms
-            self.claims[fk] = [owned.claim("key", ["projects", fk, "mcpServers", s], d, prof.get("project") or "")
-                               for s, d in new_ms.items()]
+            for k in [fk] + twins:  # the twin carries the same servers, whichever key Claude Code reads them from
+                projects[k]["mcpServers"] = copy.deepcopy(new_ms)
+                self.claims[k] = [owned.claim("key", ["projects", k, "mcpServers", s], d, prof.get("project") or "")
+                                  for s, d in new_ms.items()]
             # The .mcp.json approval keys are not written here: Claude Code reads them from the
             # project's settings.local.json (forge/skills.py), and removes them from this entry on
             # its own, so putting them back made every run a write. Neither added nor removed.

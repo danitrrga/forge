@@ -365,6 +365,34 @@ want = dict(entry, allowedTools=["canonical wins"])
 check(key(a) + "/" not in got and all(got.get(key(a), {}).get(k) == v for k, v in want.items()),
       "folding the duplicate key lost part of its entry: %r" % got)
 
+# Claude Code (2.1.348, Windows) writes a folder under two keys that differ only in the drive letter's case,
+# `C:/x` and `c:/x`, and reads the folder's trust from the lowercase one. Folding that twin in deleted Claude
+# Code's own key every session: the run exited 1 and the next session asked the trust question again. The twin
+# stays, with the same servers. Red before the fix: "the drive-letter twin was folded in: ['C:/...']" and
+# "a run with a drive-letter twin printed a '!' line: '   ! removing duplicate project key: c:/...'".
+if WINDOWS:
+    reset_home()
+    a = os.path.join(TOY, "drivetwin", "projects", "a")
+    twin = key(a)[0].swapcase() + key(a)[1:]
+    seed(CJ, json.dumps({"projects": {key(a): dict(entry), twin: {"hasTrustDialogAccepted": True, "mcpServers": {}}}}))
+    code, out, _ = case("drivetwin", {"a": {"servers": ["s1"]}},
+                        registry=json.dumps({"servers": {"s1": {"command": sys.executable, "args": ["x"]}}}))
+    got = json.loads(read(CJ))["projects"]
+    check(twin in got and got[twin].get("hasTrustDialogAccepted") is True,
+          "the drive-letter twin was folded in: %r" % sorted(got))
+    check(sorted((got.get(twin) or {}).get("mcpServers") or {}) == ["s1"] == sorted(got.get(key(a), {}).get("mcpServers") or {}),
+          "the twin and the key do not carry the same servers: %r" % {k: sorted((got.get(k) or {}).get("mcpServers") or {}) for k in (key(a), twin)})
+    check(code == 0 and not BANG.search(out), "a run with a drive-letter twin printed a '!' line: %r" % (BANG.findall(out)[:1] or code))
+    # A twin is only the drive letter: a key differing elsewhere in case is still folded in.
+    reset_home()
+    a = os.path.join(TOY, "drivecase", "projects", "a")
+    other = key(a)[:-1] + key(a)[-1].swapcase()
+    seed(CJ, json.dumps({"projects": {key(a): {}, other: {"allowedTools": ["kept"]}}}))
+    case("drivecase", {"a": {}})
+    got = json.loads(read(CJ))["projects"]
+    check(other not in got and got.get(key(a), {}).get("allowedTools") == ["kept"],
+          "a key differing in case past the drive letter was not folded in: %r" % sorted(got))
+
 # The same fold when a relocation lands on a key that already exists.
 reset_home()
 b = os.path.join(TOY, "relocmerge", "projects", "b")
