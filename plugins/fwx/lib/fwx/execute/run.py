@@ -56,7 +56,8 @@ the run, before its terminal is closed; a wave's merge sends none (the panel not
 A worker Orca shows as `working` whose `lastActivity` (Orca's text, "20m ago") is STALL_S (15 minutes) old or older is reported to the orchestrator once, as one `status` message: the run does not stop it, its limit goes on, and a send that fails is dropped (the run is not ended for it).
 
 The guard (execute/guard.py) is read around every batch of workers (`run_jobs`): a snapshot of the shared git setup when it starts, a comparison as each worker settles, before its line is judged.
-A change stops the run needs-owner naming it and holds the worktrees of the batch (`state["held"]`, kept); a read-only seat that left its worktree dirty is started once more, the second time stops the run.
+A change fences the run (`Fenced`: needs-owner, state `active`, every worker and worktree kept, nothing released) naming it and the batch; a read-only seat that left its worktree dirty is started once more, the second time fences the run too.
+Both are pauses: the owner checks, then `--resume`: the git-setup stop takes a new baseline (`batch_snap` dropped); the seat stop keeps the paths it showed (`state["stray_seen"]`) and the resume judges that seat's report with exactly those, a path not among them is a new write and stops it again. The other needs-owner stops (review findings, rounds or the mechanical limit used up, a trusted edit, a red base the part did not make) are ends: `--resume` refuses them.
 
 State is `<fwx folder>/runs/<run>/state.json`: the Orca run and the terminal made for it (the sender of `run-create`, closed after the workers when the run ends), the pid, the workers, the worktrees the run made, the journal of the `fwx wave`
 calls it made (in order, with their results) and the result. `--resume R` runs the same path again: a call the journal holds is not made again (its
@@ -794,15 +795,18 @@ class Run:
         again with a note; the second time it stops the run naming what it left. The attempts are in the state: a resume keeps them."""
         changes = guard.compare(self.repo, snap)
         if changes:
-            self.st.pop("batch_snap", None)  # the owner takes it from here: a resume after they dealt with the change starts from a new baseline
-            held = self.st.setdefault("held", {})
-            for b in batch:
-                held[b["worktree"]] = "kept: a change to the shared git setup was found while it was live"
-            raise Stop("needs-owner", "the shared git setup changed while %s ran (%s): %s. Workers live since: %s; their worktrees are kept"
-                       % (rec["unit"], rec["role"], "; ".join(changes), ", ".join(b["unit"] for b in batch)))
+            self.st.pop("batch_snap", None)  # the owner takes it from here: the resume starts from a new baseline, with whatever they left or undid
+            raise Fenced("the shared git setup changed while %s ran (%s): %s. Workers live since: %s; their worktrees are kept and nothing is released. Check the change, "
+                         "then `fwx wave run --resume %s` (it takes a new baseline and judges the settled workers as they are)"
+                         % (rec["unit"], rec["role"], "; ".join(changes), ", ".join(b["unit"] for b in batch), self.run))
         if job.role not in READ_ONLY:
             return True
         left = guard.stray(rec["worktree"], job.head)
+        seen = self.st.setdefault("stray_seen", {}).get(rec["unit"])
+        if left and seen is not None and set(left) <= set(seen):  # a resume after the stop below: the owner looked at exactly these, a path that is not among them is a new write
+            self.st["stray_seen"].pop(rec["unit"], None)
+            self.save()
+            return True
         if not left:
             return True
         tries = self.st.setdefault("strays", [])
@@ -812,7 +816,9 @@ class Run:
         self.save()
         shown = ", ".join(left[:5]) + (" and %d more" % (len(left) - 5) if len(left) > 5 else "")
         if len([k for k in tries if k.split("/")[0] == job.unit]) >= 2:
-            raise Stop("needs-owner", "%s, a read-only seat, left changes in its worktree %s twice, the last time: %s (test output, or a write?)" % (rec["unit"], rec["worktree"], shown))
+            self.st["stray_seen"][rec["unit"]] = list(left)
+            raise Fenced("%s, a read-only seat, left changes in its worktree %s twice, the last time: %s (test output, or a write?). Look at them, then "
+                         "`fwx wave run --resume %s`: it judges the seat's report with those paths as they are, a path that is not among them stops it again" % (rec["unit"], rec["worktree"], shown, self.run))
         job.prev = None
         job.note += ("\nYour last attempt left changes in its worktree (%s) and its review was discarded. You read and write nothing but your report: "
                               "run nothing that writes in the worktree." % shown)

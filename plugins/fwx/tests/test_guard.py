@@ -3,7 +3,7 @@
 
 A fake worker of a harness the guard cannot fence (tests/fake_orca.py `tamper`) changes the shared git setup, or leaves a stray file; the run is read
 from its result line and its state. Phase 16's guard decision: a seat that changed the shared git setup (core settings, remotes, hooks path or hooks,
-the default or phase ref; not the `branch.<name>.base` lines Orca writes) stops the run needs-owner and its worktree is kept; the default ref moved
+the default or phase ref; not the `branch.<name>.base` lines Orca writes) fences the run (needs-owner, state active, worktree kept, `--resume` goes on); the default ref moved
 forward (the installed checkout fast-forwards master by itself) is no change; a read-only seat that left a stray file has its review discarded and
 is started once more, a second one stops the run naming the file.
 
@@ -16,6 +16,7 @@ Seen red against a guard that compared the default ref's sha for equality (a fas
   FAIL: second stray file: stop line lacks 'stray.txt'
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -41,10 +42,6 @@ def drive(root, units, label, seed_default=False):
     return w, (m.group(1) if m else None), m
 
 
-def kept_paths(w, run):
-    return {os.path.realpath(k["worktree"]) for k in w.state(run)["result"]["kept"]}
-
-
 def worktree_of(w, run, unit):
     return next(os.path.realpath(x["path"]) for x in w.state(run)["worktrees"] if x["unit"] == unit)
 
@@ -59,8 +56,8 @@ def case_tamper(root):
         ended = "run ended %r, want needs-owner naming %s" % (m.group(0)[:160], names)
         S.ok("%s: %s" % (label, ended), m.group(2) == "needs-owner" and names.lower() in m.group(3).lower(), ended)  # git lists config keys in lower case
         if run:
-            S.ok("%s: the worker's worktree is in kept" % label, worktree_of(w, run, "T1") in kept_paths(w, run),
-                 "kept %r" % w.state(run)["result"]["kept"])
+            S.ok("%s: the run is fenced (state active) and the worker's worktree is still there" % label,
+                 w.state(run)["state"] == "active" and os.path.isdir(worktree_of(w, run, "T1")), "state %r" % w.state(run)["state"])
         S.eq("%s: no reviewer was started" % label, [u for u in twr.units(w) if u.startswith("r")], [])
 
 
@@ -164,9 +161,54 @@ def case_resume(root):
             S.ok("%s: %s" % (label, ended), bool(m) and m.group(2) == "done", ended)
 
 
+def case_pause(root):
+    """The two guard stops are pauses (heal 13 L1, fix-L1-pause): the run is fenced, not ended, so `--resume` carries on without starting its workers again. Seen red
+    on the code before (the stop ended the run needs-owner, `--resume` refused it):
+      FAIL: pause git setup: the state stays active: got 'needs-owner', want 'active'
+      FAIL: pause git setup: --resume reaches done: exit 1, 'there is nothing to resume'
+      FAIL: pause seat: the state stays active: got 'needs-owner', want 'active'
+    Controls: a real end (the mechanical limit) still ends needs-owner and `--resume` still refuses it; a NEW stray file after the seat stop stops the resumed run again."""
+    w, run, m = drive(root, {"T1": {"tamper": ["remote"]}}, "pause git setup")
+    S.eq("pause git setup: the state stays active", w.state(run)["state"] if run else None, "active")
+    before = twr.units(w)
+    r = w.run("--resume", run or "none", root=root)
+    m = twr.line_of(r)
+    S.ok("pause git setup: --resume reaches done: exit %d, %r" % (r.returncode, (r.stdout + r.stderr)[-200:]), bool(m) and m.group(2) == "done")
+    S.eq("pause git setup: no worker started again", twr.units(w), before)
+    stray = {"tamper": ["stray"]}
+    w, run, _ = drive(root, {"r1": [stray, stray]}, "pause seat")
+    r = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, env=w.env())
+    m = re.search(r"run (\S+) needs-owner", r.stdout)
+    if not m:
+        S.ok("pause seat: the close stopped needs-owner: %r" % r.stdout[-300:], False)
+        return
+    run = m.group(1)
+    S.eq("pause seat: the state stays active", w.state(run)["state"], "active")
+    S.ok("pause seat: the message says how to go on", "--resume %s" % run in r.stdout, r.stdout[-300:])
+    before = twr.units(w)
+    wt = worktree_of(w, run, "r1")
+    helpers.write(wt, "another.txt", "new\n")  # a write the owner never saw
+    r2 = w.run("--resume", run, root=root)
+    m2 = twr.line_of(r2)
+    S.ok("pause seat: a new stray file stops the resumed run again, naming it: %r" % (m2.group(0)[:200] if m2 else r2.stdout[-200:]), bool(m2) and m2.group(2) == "needs-owner" and "another.txt" in m2.group(3))
+    os.remove(os.path.join(wt, "another.txt"))
+    r3 = w.run("--resume", run, root=root)
+    m3 = twr.line_of(r3)
+    S.ok("pause seat: with only the file the owner saw, --resume reaches done: exit %d, %r" % (r3.returncode, (r3.stdout + r3.stderr)[-200:]), bool(m3) and m3.group(2) == "done")
+    S.eq("pause seat: the reviewer was not started again", twr.units(w), before)
+    w = twr.world(tasks=[task("T1", 1, ["BAD"])], recipe=(twr.BAD,), behave={"files": {"T1": {"BAD": "1\n"}}})
+    r = w.run(root=root)
+    m = twr.line_of(r)
+    S.ok("pause control: the mechanical limit ends needs-owner: %r" % r.stdout[-200:], bool(m) and m.group(2) == "needs-owner" and r.returncode == 3)
+    if m:
+        S.eq("pause control: the state is needs-owner", w.state(m.group(1))["state"], "needs-owner")
+        r = w.run("--resume", m.group(1), root=root)
+        S.ok("pause control: --resume refuses it: %r" % (r.stdout + r.stderr)[-200:], "nothing to resume" in r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     try:
-        for case in (case_config, case_tamper, case_quiet, case_stray, case_resume):
+        for case in (case_config, case_tamper, case_quiet, case_stray, case_resume, case_pause):
             case(ROOT)
     finally:
         with twr.WORLDS_LOCK:
