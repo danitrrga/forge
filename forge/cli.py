@@ -1932,6 +1932,7 @@ def cmd_sync(a):
         if a.project not in known and a.project not in lib.unreadable_projects(skipped):
             print("! forge sync: unknown project: %s (known: %s)" % (a.project, ", ".join(sorted(known))))
             return 1
+    lib.settings()  # a config/forge.json that is missing or refused stops here with its one line, not once in each generator
     steps = [("system doc migration", "scripts/sync/sync_system_doc.py", "--apply", ["--migrate"])] if getattr(a, "migrate", False) else SYNC
     return run_steps("sync", steps, a.apply, (["--project", a.project] if a.project else []) + (["--all"] if a.all else []))
 
