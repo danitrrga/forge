@@ -2079,8 +2079,7 @@ def cmd_session_start(a):
 
 
 # Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
-LINUX_ONLY = {"memory": "the memory checks", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
-              "profiles": "profiles"}
+LINUX_ONLY = {"memory": "the memory checks", "consent": "the consent window", "profiles": "profiles"}
 
 
 def linux_only(name):

@@ -56,21 +56,52 @@ import sandbox  # noqa: E402
 
 
 def windows_case():
-    """On Windows the toolchain row is a SKIP `NOT RUN, NOT ARMED`: mise there holds only some tools and the rest
-    come from their own installers (winget, Claude Code's), so every session start said "36 failing" for a
-    toolchain nobody set up there. Runs on every platform, sysutil.WINDOWS set. Red before the fix: "windows row =
-    (level, not armed) = ('FAIL', False), want ('SKIP', True)"."""
-    saved = lib.sysutil.WINDOWS, toolchain.MANIFEST
-    lib.sysutil.WINDOWS = True
-    toolchain.MANIFEST = os.path.join(sandbox.FORGE, "tests", "fixtures", "config", "toolchain.json")  # a list to check
+    """On faked win32 the toolchain row runs and `forge toolchain --fix` writes mise's config with only the pins whose `os` includes
+    windows; a pin whose `os` excludes it is a SKIP `NOT RUN, NOT ARMED` naming the pin. mise and pip are stubbed in-process, so it
+    runs on every platform. Red before (the row was a SKIP 'set up on Linux and macOS only' on Windows, and `os` was no key of a
+    pin): "windows row = (level, not armed) = ('SKIP', True), want ('PASS', False)"; a negative control that ignores `os` fails
+    "windows mise file = '...\"linux-only-tool\" = ...', want only the windows pins"."""
+    tmp = sandbox.mkdtemp("toolchain-windows-")
+    manifest = os.path.join(tmp, "toolchain.json")
+    doc = {"tools": [{"name": "node", "version": "1.0.0", "why": "everywhere"},
+                     {"name": "linux-only-tool", "version": "2.0.0", "why": "no windows build", "os": ["linux", "macos"]},
+                     {"name": "windows-tool", "version": "3.0.0", "why": "windows only", "os": ["windows"]}],
+           "pip": [{"name": "PyYAML", "version": "6.0.3", "why": "yaml"}]}
+    with open(manifest, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    mise_path = os.path.join(tmp, "mise", "conf.d", "forge.toml")
+    saved = (lib.sysutil.WINDOWS, lib.sysutil.LINUX, toolchain.MANIFEST, toolchain.mise_state, toolchain.pip_state, toolchain.mise_file,
+             toolchain.pip_file, toolchain.install, toolchain.lib.may_write)
+    lib.sysutil.WINDOWS, lib.sysutil.LINUX = True, False
+    toolchain.MANIFEST = manifest
+    toolchain.mise_state = lambda: ({"node": [("1.0.0", True)], "windows-tool": [("3.0.0", True)]}, None)
+    toolchain.pip_state = lambda: ({"pyyaml": "6.0.3"}, None)
+    toolchain.mise_file = lambda: mise_path
+    toolchain.pip_file = lambda: os.path.join(tmp, "default-python-packages")
+    toolchain.install = lambda todo: {}
+    toolchain.lib.may_write = lambda: (True, "")
     try:
         r = toolchain.row()
+        got = (r.level, r.detail.startswith(lib.NOT_ARMED))
+        want_win = ("FAIL", False)  # the two generated files are missing: looked at, and failing
+        if got != want_win:
+            print("FAIL windows row = (level, not armed) = %r, want %r: %s" % (got, want_win, r.detail[:200]))
+            sys.exit(1)
+        results, _, _ = toolchain.check()
+        skip = [r for r in results if r.name == "linux-only-tool"]
+        if [(r.level, r.detail.startswith(lib.NOT_ARMED)) for r in skip] != [("SKIP", True)] or "windows" not in skip[0].detail:
+            print("FAIL windows: the pin whose os excludes windows is a SKIP naming it = %r" % skip)
+            sys.exit(1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = toolchain.cmd(type("A", (), {"fix": True})())
+        with open(mise_path, encoding="utf-8") as fh:
+            text = fh.read()
+        if code != 0 or text != toolchain.render_mise([doc["tools"][0], doc["tools"][2]]) or "linux-only-tool" in text:
+            print("FAIL windows mise file = (exit, text) = %r, want only the windows pins" % ((code, text),))
+            sys.exit(1)
     finally:
-        lib.sysutil.WINDOWS, toolchain.MANIFEST = saved
-    got = (r.level, r.detail.startswith(lib.NOT_ARMED))
-    if got != ("SKIP", True):
-        print("FAIL windows row = (level, not armed) = %r, want ('SKIP', True): %s" % (got, r.detail[:200]))
-        sys.exit(1)
+        (lib.sysutil.WINDOWS, lib.sysutil.LINUX, toolchain.MANIFEST, toolchain.mise_state, toolchain.pip_state, toolchain.mise_file,
+         toolchain.pip_file, toolchain.install, toolchain.lib.may_write) = saved
 
 
 windows_case()
