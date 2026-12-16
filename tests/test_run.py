@@ -97,7 +97,7 @@ def cases():
             failures.append("FAIL %s: %s, want %s" % (label, got, expected))
 
     w = tp.World(["multi", "none", "frozen-p", "insp"], skills=tp.SKILLS + ("toy-other",))
-    tp.write_json(os.path.join(w.forge, "config", "mcp-registry.json"),
+    tp.write_json(os.path.join(w.stack, "config", "mcp-registry.json"),
                   {"servers": {"toy-echo": {"type": "stdio", "command": "toy-echo", "args": [], "env": {}}}})
     home, multi = w.home, w.pp("multi")
     tp.write_json(os.path.join(home, ".claude", "settings.json"), {"enabledPlugins": {"p-def@m": True, "toy-plugin@x": True}})
@@ -112,7 +112,7 @@ def cases():
     os.symlink(sys.executable, os.path.join(fakebin, "python3"))
     os.symlink(shutil.which("git"), os.path.join(fakebin, "git"))
     dumps = sandbox.mkdtemp("forge-dumps-")
-    state = os.path.join(home, ".local", "state", "forge")
+    state = os.path.join(w.machine, "state")
     n = [0]
 
     def fenv(extra=None, fake=True):

@@ -180,8 +180,8 @@ def sync_run(name, secrets_doc, apply=True):
     os.makedirs(proj)
     with open(os.path.join(cfg, "mcp-registry.json"), "w") as f:
         f.write('{"servers": {}}')
-    os.makedirs(os.path.join(base, "credentials"))
-    with open(os.path.join(base, "credentials", "secrets.json"), "w") as f:
+    os.makedirs(lib.machine_dir("credentials"), exist_ok=True)  # the store every reader opens: the toy HOME's ~/.forge/credentials
+    with open(lib.machine_dir("credentials", "secrets.json"), "w") as f:
         json.dump(secrets_doc, f)
     with open(os.path.join(cfg, "project-relocations.json"), "w") as f:
         f.write('{"relocations": []}')

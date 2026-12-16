@@ -2,7 +2,7 @@
 .github/scripts/select_suites.py textwrite 1
 docs/assets/src/build.py textwrite 3
 docs/assets/src/capture.py textwrite 5
-forge/cli.py textwrite 6
+forge/cli.py textwrite 4
 forge/configure.py textwrite 3
 forge/fwxignore.py textwrite 2
 forge/launch.py kill0 1

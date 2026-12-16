@@ -130,6 +130,11 @@ def want(label, got, expected):
         failures.append("%s = %r, want %r" % (label, got, expected))
 
 
+def stack_of(root):
+    """The toy `~/forge` (config/, skills/) of a world whose checkout is `root`: lib.STACK, under the world's HOME."""
+    return os.path.join(os.path.dirname(root), "home", "forge")
+
+
 def world(tmp, name, projects, tables=None, gsd=True, forge_json=None, real=False):
     """(root, env): a toy forge holding the script, config/forge.json, the given projects ({file name:
     dict}), and a toy HOME with TOY_SKILLS installed, so check_declared finds every declared name
@@ -139,7 +144,7 @@ def world(tmp, name, projects, tables=None, gsd=True, forge_json=None, real=Fals
     ships plus omarchy."""
     base = os.path.join(tmp, name)
     root, home = os.path.join(base, "forge"), os.path.join(base, "home")
-    sandbox.mini_root(root, SCRIPT)
+    sandbox.mini_root(root, SCRIPT, stack=stack_of(root))
     if forge_json is None:
         forge_json = load(REAL_JSON if real else FIXTURE_JSON)
         forge_json["integrations"]["gsd"] = gsd
@@ -147,11 +152,11 @@ def world(tmp, name, projects, tables=None, gsd=True, forge_json=None, real=Fals
             toy_declaration(forge_json["skill_keep"])
         if tables:
             tables(forge_json["skill_keep"])
-    os.makedirs(os.path.join(root, "config", "projects"))
-    with open(os.path.join(root, "config", "forge.json"), "w", encoding="utf-8") as fh:
+    os.makedirs(os.path.join(stack_of(root), "config", "projects"))
+    with open(os.path.join(stack_of(root), "config", "forge.json"), "w", encoding="utf-8") as fh:
         json.dump(forge_json, fh)
     for fn, prof in projects.items():
-        with open(os.path.join(root, "config", "projects", fn), "w", encoding="utf-8") as fh:
+        with open(os.path.join(stack_of(root), "config", "projects", fn), "w", encoding="utf-8") as fh:
             json.dump(prof, fh)
     for skill in (os.listdir(os.path.join(sandbox.FORGE, "skills")) + ["omarchy"]) if real else TOY_SKILLS:
         sandbox.make_skill(os.path.join(home, ".claude", "skills"), skill)  # a skill holds a SKILL.md
@@ -171,12 +176,12 @@ def run_full(root, env, *flags):
 
 
 def env_of(root, fn):
-    with open(os.path.join(root, "config", "projects", fn), encoding="utf-8") as fh:
+    with open(os.path.join(stack_of(root), "config", "projects", fn), encoding="utf-8") as fh:
         return json.load(fh).get("env", {})
 
 
 def skills_of(root, fn):
-    with open(os.path.join(root, "config", "projects", fn), encoding="utf-8") as fh:
+    with open(os.path.join(stack_of(root), "config", "projects", fn), encoding="utf-8") as fh:
         return json.load(fh)["skills_keep"]
 
 
@@ -239,7 +244,7 @@ def main():
     stray = '{"skills_keep": ["gsd-fast"]}\n'
     good = {fn: trimmed() for fn in (PLAIN_FILE, EXTRAS_FILE)}
     root, env = world(tmp, "bad", dict(good, **OPT_OUT_PROJECTS))
-    pdir = os.path.join(root, "config", "projects")
+    pdir = os.path.join(stack_of(root), "config", "projects")
     bad = {"trunc.claude.json": '{"project": "toy", "skills_keep": [', "null.claude.json": "null",
            "typed.claude.json": '{"project": "toy", "skills_keep": 5}', "notes.json": stray}
     for fn, text in bad.items():
@@ -287,7 +292,7 @@ def main():
         sk["extras"][PLAIN_FILE] = ["@TOY_SET", "watch"]
     root, env = world(tmp, "set", dict({PLAIN_FILE: trimmed()}, **OPT_OUT_PROJECTS), toy_set)
     for n in ("defuddle", "summarize"):
-        sandbox.make_skill(os.path.join(root, "skills", "TOY_SET"), n)
+        sandbox.make_skill(os.path.join(stack_of(root), "skills", "TOY_SET"), n)
     want("@SET: --apply", run(root, env, "--apply")[0], 0)
     got = skills_of(root, PLAIN_FILE)
     want("@SET: the set's names are in", [n in got for n in ("defuddle", "summarize", "watch")], [True, True, True])
@@ -340,7 +345,7 @@ def main():
              (code, [l for l in lines if "EXTRAS[%s] -> gsd-gone" % NAMED in l] != []), (1, True))
     # Flipping the integration changes nothing: the apply with it off is in sync with it on.
     root, env = gsd_roots[False]
-    fjson = os.path.join(root, "config", "forge.json")
+    fjson = os.path.join(stack_of(root), "config", "forge.json")
     doc = load(fjson)
     doc["integrations"]["gsd"] = True
     with open(fjson, "w", encoding="utf-8") as fh:
@@ -381,7 +386,7 @@ def main():
     want("plugins_keep, no skills_keep: --apply", run(root, env, "--apply")[0], 0)
 
     def skills_or_none(fn):
-        return load(os.path.join(root, "config", "projects", fn)).get("skills_keep")
+        return load(os.path.join(stack_of(root), "config", "projects", fn)).get("skills_keep")
     want("plugins_keep, no skills_keep: skills_keep after --apply", skills_or_none(PK), ["toy-common"])
     want("neither key: still no skills_keep", skills_or_none(BARE), None)
     want("excluded project with plugins_keep: still no skills_keep", skills_or_none(TOY["excluded"]), None)

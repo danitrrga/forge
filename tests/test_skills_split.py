@@ -51,8 +51,9 @@ root, home, tmp = (os.path.join(top, d) for d in ("forge", "home", "tmp"))
 for d in (home, tmp):
     os.makedirs(d)
 sandbox.copy_engine(root)
-sandbox.seed(root)
-fj = os.path.join(root, "config", "forge.json")
+stack = os.path.join(home, "forge")  # the toy ~/forge: config/ and skills/
+sandbox.seed(root, stack=stack)
+fj = os.path.join(stack, "config", "forge.json")
 doc = json.load(open(fj))
 doc["integrations"] = {n: False for n in doc["integrations"]}
 json.dump(doc, open(fj, "w"))
@@ -113,11 +114,12 @@ aroot, ahome, atmp = (os.path.join(atop, d) for d in ("forge", "home", "tmp"))
 for d in (ahome, atmp):
     os.makedirs(d)
 sandbox.copy_engine(aroot)
-sandbox.seed(aroot)
-sandbox.make_skill(os.path.join(aroot, "skills"), "toy-skill")
+astack = os.path.join(ahome, "forge")
+sandbox.seed(aroot, stack=astack)
+sandbox.make_skill(os.path.join(astack, "skills"), "toy-skill")
 sandbox.installed_settings(ahome, aroot)
-shutil.rmtree(os.path.join(aroot, "config", "projects"))  # the fixture projects' paths lie outside the toy HOME, which lib.may_write refuses
-afj = os.path.join(aroot, "config", "forge.json")
+shutil.rmtree(os.path.join(astack, "config", "projects"))  # the fixture projects' paths lie outside the toy HOME, which lib.may_write refuses
+afj = os.path.join(astack, "config", "forge.json")
 adoc = json.load(open(afj))
 adoc["integrations"] = {n: False for n in adoc["integrations"]}
 json.dump(adoc, open(afj, "w"))
@@ -128,7 +130,7 @@ check("forge skills (a dry-run) links nothing", r.returncode == 0 and not os.pat
       "exit %d, lexists %s: %s" % (r.returncode, os.path.lexists(link), tail(r.stdout + r.stderr)))
 r = subprocess.run([sys.executable, os.path.join(aroot, "bin", "forge"), "skills", "--apply"], cwd=aroot, env=AENV, capture_output=True, text=True, timeout=600)
 check("forge skills --apply links the toy skill",
-      r.returncode == 0 and os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(aroot, "skills", "toy-skill")),
+      r.returncode == 0 and os.path.islink(link) and os.path.realpath(link) == os.path.realpath(os.path.join(astack, "skills", "toy-skill")),
       "~/.claude/skills/toy-skill islink %s, exit %d: %s" % (os.path.islink(link), r.returncode, tail(r.stdout + r.stderr)))
 
 # examples/: what forge init copies for a stranger. No personal launcher, no key nothing reads, and the one command for

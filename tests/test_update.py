@@ -295,7 +295,7 @@ class World:
         """(exit code, output, {"fetched": urls, "skills": [what a `forge skills --apply` saw]}) of cli.main(argv) in this process, in this world."""
         e = dict(self.env, **env)
         saved = {k: os.environ.get(k) for k in e}
-        keep = (lib.ROOT, lib.HOME, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen)
+        keep = (lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen)
         pages = web() if web_pages is None else web_pages
         seen = {"fetched": [], "skills": []}
 
@@ -312,7 +312,8 @@ class World:
         def no_network(*a, **k):
             raise AssertionError("urlopen reached in a test: %r" % (a,))
 
-        lib.ROOT, lib.HOME, lib.SETTINGS, toolchain.MANIFEST = self.root, self.home, os.path.join(self.base, "forge.json"), self.manifest
+        # self.root holds config/ (the toolchain manifest, the lock): it is the toy stack, lib.STACK
+        lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, toolchain.MANIFEST = self.root, self.home, self.root, os.path.join(self.base, "forge.json"), self.manifest
         lib.settings.cache_clear()
         lib.may_write = lambda: may_write
         update.fetch, cli.cmd_skills, urllib.request.urlopen = fake_fetch, fake_skills, no_network
@@ -336,7 +337,7 @@ class World:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-            lib.ROOT, lib.HOME, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen = keep
+            lib.ROOT, lib.HOME, lib.STACK, lib.SETTINGS, lib.may_write, toolchain.MANIFEST, update.fetch, cli.cmd_skills, urllib.request.urlopen = keep
             lib.settings.cache_clear()
         return code, out.getvalue(), seen
 

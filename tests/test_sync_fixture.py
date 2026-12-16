@@ -100,13 +100,14 @@ class Sandbox:
     def __init__(self):
         self.root = sandbox.mkdtemp("forge-s0-")  # removed at exit however the run ends, unless FORGE_TEST_KEEP=1 or --keep
         self.forge, self.home, self.projects = (os.path.join(self.root, d) for d in ("forge", "home", "projects"))
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
         self.cjp = os.path.join(self.home, ".claude.json")
         self.settings = os.path.join(self.home, ".claude", "settings.json")
         self.log = os.path.join(self.root, "systemctl.log")
         self.claude_log = os.path.join(self.root, "claude.log")
         self.outputs, self.manifests, self.portal_keys = {}, {}, {}
         self._copy()
-        settings = os.path.join(self.forge, "config", "forge.json")
+        settings = os.path.join(self.stack, "config", "forge.json")
         doc = read_json(settings)
         # codex_harness: the fixture checks Codex's hook rows and .codex/config.toml. Red before,
         # with it false in the real config/forge.json: "FileNotFoundError: ... projects/<app>/.codex/config.toml".
@@ -141,13 +142,13 @@ class Sandbox:
     def _copy_fixture_world(self):
         # The engine files plus the fixtures, for a copy that has no projects and skills of this machine's.
         sandbox.copy_engine(self.forge)
-        sandbox.seed(self.forge)
+        sandbox.seed(self.forge, stack=self.stack)
         # One toy skill, so relink has something to link and the stale links seeded for it to remove.
-        write(os.path.join(self.forge, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
+        write(os.path.join(self.stack, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
 
     def _registry(self):
         self.registry = {}
-        for p in sorted(glob.glob(os.path.join(self.forge, "config", "projects", "*.claude.json"))):
+        for p in sorted(glob.glob(os.path.join(self.stack, "config", "projects", "*.claude.json"))):
             name = os.path.basename(p)[:-len(".claude.json")]
             prof = read_json(p)
             prof["project_path"] = self.pp(name)
@@ -182,15 +183,15 @@ class Sandbox:
     def _secrets(self):
         names = set()
         for rel in ("config/mcp-registry.json",):
-            names |= set(re.findall(r"\$\{(\w+)\}", read(os.path.join(self.forge, rel))))
+            names |= set(re.findall(r"\$\{(\w+)\}", read(os.path.join(self.stack, rel))))
         # A project's `env` value of the form ${NAME} is resolved from the secrets too (skills.write_settings_local).
-        for p in glob.glob(os.path.join(self.forge, "config", "projects", "*.claude.json")):
+        for p in glob.glob(os.path.join(self.stack, "config", "projects", "*.claude.json")):
             env = read_json(p).get("env")
             names |= {m.group(1) for v in (env.values() if isinstance(env, dict) else ())
                       for m in [re.fullmatch(r"\$\{(\w+)\}", v) if isinstance(v, str) else None] if m}
-        write_json(os.path.join(self.forge, "credentials", "secrets.json"), {n: "fake-" + n for n in sorted(names)}, 0o600)
+        write_json(os.path.join(self.machine, "credentials", "secrets.json"), {n: "fake-" + n for n in sorted(names)}, 0o600)
         # Every reader opens credentials/secrets.json (mcp.secrets_file); an old config/secrets.json the copy carried goes.
-        link = os.path.join(self.forge, "config", "secrets.json")
+        link = os.path.join(self.stack, "config", "secrets.json")
         if os.path.lexists(link):
             os.remove(link)
 
@@ -212,10 +213,10 @@ class Sandbox:
             "statusLine": {"type": "command", "command": "bash /opt/statusline.sh"},
             "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node /opt/herdr/herdr.js"}]}],
                       "SessionStart": [{"hooks": [{"type": "command", "command": 'node "/old/claude-sessionstart-hook.js"'}]}]}})
-        for s in sorted(os.listdir(os.path.join(self.forge, "skills"))):
-            if os.path.isdir(os.path.join(self.forge, "skills", s)):
+        for s in sorted(os.listdir(os.path.join(self.stack, "skills"))):
+            if os.path.isdir(os.path.join(self.stack, "skills", s)):
                 os.makedirs(os.path.join(h, ".claude", "skills"), exist_ok=True)
-                os.symlink(os.path.join(self.forge, "skills", s), os.path.join(h, ".claude", "skills", s))
+                os.symlink(os.path.join(self.stack, "skills", s), os.path.join(h, ".claude", "skills", s))
         # The fixture's forge.json has codex_harness true: --apply repairs this file like Claude's, and the entry
         # of forge's own (the exact command) stays, written as the row says. With the switch false it would
         # take that entry out and leave the rest (tests/test_codex_harness.py).
@@ -247,14 +248,14 @@ class Sandbox:
         return r.returncode, out
 
     def manifest(self):
-        """sandbox.manifest of the toy HOME, the projects and the forge copy's data/, the sandbox
+        """sandbox.manifest of the toy HOME, the projects and the machine folder (data/, state/), the sandbox
         path masked so two sandboxes compare equal. The ownership record (forge/owned.py) keeps the
         SHA-256 of each value forge wrote, and a value can hold the sandbox path (a hook's command),
         which no mask reaches inside a hash: its entry is the hash of the record with every "sum"
         dropped, so the files, kinds, `at`s and owners still compare. With the raw hash, two runs of
         the same code differed only in that file (gate diff: "owned.json f 600 <hash>", both ways)."""
-        m = sandbox.manifest(self.root, ("home", "projects", "forge/data"), mask=True)
-        rel = os.path.join("home", ".local", "state", "forge", "owned.json")
+        m = sandbox.manifest(self.root, ("home", "projects"), mask=True)
+        rel = os.path.join("home", ".forge", "state", "owned.json")
         if rel in m and m[rel][0] == "f":
             doc = read_json(os.path.join(self.root, rel))
             for claims in doc.get("claims", {}).values():
@@ -300,7 +301,7 @@ def exercise(sb, check):
         moved = changed(before, sb.manifests[step])
         # a .bak forge creates is claimed in the ownership record (forge/owned.py claim_backup), so the
         # first write of ~/.claude.json creates the registry: those two paths are expected, nothing else
-        record = ("home/.local/state/forge", "home/.local/state/forge/owned.json")
+        record = ("home/.forge/state", "home/.forge/state/owned.json")
         stray = [p for p in moved if not under(p, "projects/" + own) and p != "home/.claude.json" and p not in record]
         return code, out, moved, stray, [sb.norm(k) for k in cj_diff(cj0, read_json(cjp))]
 
@@ -397,16 +398,7 @@ def exercise(sb, check):
     git(sb.forge, "worktree", "add", "-q", wt)
     for d in NEVER_COPY:  # as in a real forge worktree
         os.symlink(os.path.join("..", "forge", d), os.path.join(wt, d))
-    if not REAL:
-        # The engine's .gitignore leaves config/forge.json untracked, so `git worktree add` does not carry
-        # the seeded one over and the run stops at "! config/forge.json missing -- run bin/forge init"
-        # before it reaches the worktree line. Red before, in a pure engine clone: "FAIL a worktree --apply
-        # says so on its first line: ! config/forge.json missing -- run bin/forge init". A private
-        # checkout tracks it, so there the worktree has it already and this does not run.
-        for rel in ("config/forge.json",):
-            if not os.path.exists(os.path.join(wt, rel)):
-                os.makedirs(os.path.dirname(os.path.join(wt, rel)), exist_ok=True)
-                shutil.copy2(os.path.join(sb.forge, rel), os.path.join(wt, rel))
+    # The config is the stack's (~/forge), not the checkout's, so the worktree needs no copy of config/forge.json.
     d = read_json(cjp)
     d["projects"][sb.key(OLD_KEY)] = {"mcpServers": {"old": {"command": "old"}}}
     write_json(cjp, d, 0o644)
@@ -422,10 +414,10 @@ def exercise(sb, check):
     check("a worktree --apply writes nothing", not moved, "changed %s" % moved)
 
     touched = [s for s, m in sb.manifests.items() if {k: v for k, v in m.items() if under(k, "projects/" + FROZEN)} != portal0
-               or sb.portal_keys[s] != PORTAL_KEY or "forge/data/memory-lite/" + FROZEN in m]
+               or sb.portal_keys[s] != PORTAL_KEY or "home/.forge/data/memory-lite/" + FROZEN in m]
     check("the frozen Portal gets not a byte, in any run (dir, ~/.claude.json key, lite store)", not touched, touched)
 
-    p = os.path.join(sb.forge, "config", "projects", FROZEN + ".claude.json")
+    p = os.path.join(sb.stack, "config", "projects", FROZEN + ".claude.json")
     prof = read_json(p)
     prof.pop("frozen")
     write_json(p, prof)
@@ -459,7 +451,7 @@ def session_start(sb, proj):
     log = os.path.join(sb.root, "writes.log")
     write(log, "")
     # cli's own lock, not a step's write: made before the baseline, as any earlier sync made it.
-    lock = os.path.join(sb.home, ".local", "state", "forge", "sync.lock")
+    lock = os.path.join(sb.machine, "state", "sync.lock")
     if not os.path.exists(lock):
         write(lock, "")
     before = sb.manifest()
@@ -552,7 +544,7 @@ def session_cases(sb, check):
     code, msg, logged, before, after = session_start(sb, FROZEN)
     check("a frozen project's session start logs nothing and writes nothing",
           code == 0 and not logged and not msg and not changed_by_forge(before, after), "logged %s, note %r" % (logged[:8], msg))
-    p = os.path.join(sb.forge, "config", "projects", FROZEN + ".claude.json")
+    p = os.path.join(sb.stack, "config", "projects", FROZEN + ".claude.json")
     prof = read_json(p)
     prof.pop("frozen")
     write_json(p, prof)

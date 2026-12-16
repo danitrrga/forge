@@ -223,7 +223,7 @@ def standalone_cases():
     root, home = os.path.join(w, "forge"), os.path.join(w, "home")
     os.makedirs(home)
     sandbox.copy_engine(root)
-    sandbox.seed(root, stack=os.path.join(home, "forge"))
+    sandbox.seed(root, stack=os.path.join(home, "forge"))  # the toy ~/forge: config/ is the stack's
     r = subprocess.run([sys.executable, "-c", CHILD, root, os.path.join(w, "work"), "1" if CAN_LINK else "0"], cwd=root,
                        env=sandbox.bare_env(home, os.path.join(w, "tmp")), capture_output=True, text=True, timeout=300)
     rows = [l.split("\t", 3) for l in r.stdout.splitlines() if l.startswith("RESULT\t")]
@@ -252,7 +252,8 @@ def _world_base():
     global _WORLD_BASE
     if _WORLD_BASE is None:
         base = os.path.join(TOP, "_base")
-        root, app, stack, machine = (os.path.join(base, d) for d in ("forge", "app", "stack", "machine"))  # the engine; the toy ~/forge and ~/.forge
+        root, app = os.path.join(base, "forge"), os.path.join(base, "app")
+        stack, machine = os.path.join(base, "stack"), os.path.join(base, "machine")  # a World's ~/forge and ~/.forge
         os.makedirs(app)
         sandbox.copy_engine(root)
         sandbox.seed(root, stack=stack)
@@ -280,10 +281,10 @@ class World:
         self.top = os.path.join(TOP, tag)
         self.root, self.home, self.app = (os.path.join(self.top, d) for d in ("forge", "home", os.path.join("projects", "app")))
         self.tmp = os.path.join(self.top, "tmp")
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")  # lib.STACK and lib.MACHINE
         for d in (self.home, os.path.dirname(self.app), self.tmp):
             os.makedirs(d)
         shutil.copytree(os.path.join(base, "forge"), self.root)
-        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
         shutil.copytree(os.path.join(base, "stack"), self.stack)
         shutil.copytree(os.path.join(base, "machine"), self.machine)
         shutil.copytree(os.path.join(base, "app"), self.app)
@@ -531,7 +532,7 @@ if os.name == "nt":
 
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
-# '~/.local/state/forge -> remove', owned.json gone and every claimed value left in place.
+# '~/.forge/state -> remove', owned.json gone and every claimed value left in place.
 w = World("badrec")
 raw = read(w.registry)
 write(w.registry, raw[:len(raw) // 2])
@@ -661,8 +662,10 @@ w = World("olddocbanner")
 copy = os.path.join(w.app, ".claude", "AGENT-SYSTEM.md")
 synced = read(copy)
 check("olddocbanner: the synced copy's banner names config/AGENT-SYSTEM.md", "/config/AGENT-SYSTEM.md by " in synced, synced[:200])
-fs = lambda p: os.path.realpath(p).replace("\\", "/")
-write(copy, synced.replace(fs(w.stack) + "/config/AGENT-SYSTEM.md by ", fs(w.root) + "/docs/AGENT-SYSTEM.md by ", 1))  # the old banner names the checkout's docs/
+# a frozen copy's banner names the checkout's docs/ (what the engine's other banner, system_doc.BANNERS, holds), not the stack's config/
+stack_fs, root_fs = w.stack.replace("\\", "/"), w.root.replace("\\", "/")
+write(copy, synced.replace("from %s/config/AGENT-SYSTEM.md by " % stack_fs, "from %s/docs/AGENT-SYSTEM.md by " % root_fs, 1))
+check("olddocbanner: the copy now names the checkout's docs/", "%s/docs/AGENT-SYSTEM.md by " % root_fs in read(copy), read(copy)[:200])
 code, out = w.forge("uninstall", "--apply")
 check("a copy whose banner names docs/AGENT-SYSTEM.md is removed -- %s" % sandbox.tail(out, 3), not os.path.lexists(copy), out)
 
@@ -675,7 +678,7 @@ code, out = w.forge("uninstall", "--apply")
 check("an edited copy of AGENT-SYSTEM.md stays and is named -- %s" % sandbox.tail(out, 3),
       os.path.isfile(copy) and read(copy).endswith("MY NOTE\n") and bang_lines(out, "AGENT-SYSTEM.md"), out)
 
-# F11 and F17: ~/.cache/forge and ~/.local/state/forge as links are removed as links, their targets kept.
+# F11 and F17: ~/.cache/forge and ~/.forge/state as links are removed as links, their targets kept.
 # Red on 34c191b: 'OSError: Cannot call rmtree on a symbolic link', exit 1, the SessionStart row and the record left.
 w = World("symdirs")
 cache, state = os.path.join(w.home, ".cache", "forge"), os.path.dirname(w.registry)
@@ -693,14 +696,14 @@ check("symlinked cache and state dirs: the SessionStart row is gone", not settin
 
 # F12: a second whole uninstall finds nothing left of forge: exit 0, no FAIL, the state directory not made and unmade.
 # Red on 34c191b: exit 1, 'FAIL: looked at zero: no ownership record and nothing forge made by construction' and
-# '~/.local/state/forge -> remove' printed for the directory the run's own lock made.
+# '~/.forge/state -> remove' printed for the directory the run's own lock made.
 w = World("twice")
 code, out = w.forge("uninstall", "--apply")
 code, out = w.forge("uninstall", "--apply")
 check("second whole uninstall: exit 0, nothing left of forge -- exit %d: %s" % (code, sandbox.tail(out, 4)),
       code == 0 and "nothing left of forge" in out and "FAIL" not in out, out)
 check("second whole uninstall: no line for the state directory, and none left",
-      ".local/state/forge ->" not in out and not os.path.lexists(os.path.dirname(w.registry)), out)
+      ".forge/state ->" not in out and not os.path.lexists(os.path.dirname(w.registry)), out)
 
 # F18: the record is read under lib.lock. The driver stands for a sync that recorded a claim just before uninstall got
 # the lock. Red on 34c191b: extra.txt is still there, its claim missing from the record uninstall read before the lock.
