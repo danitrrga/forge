@@ -126,8 +126,8 @@ for act in step.get("do", []):
         with open(os.path.join(d, sid + ".json"), "w") as fh:
             json.dump({"to": spec["to"], "launcher_pid": pid, "at": time.time() - spec.get("age", 0)}, fh)
         put({"request": {"sid": sid, "pid": pid, "to": spec["to"]}})  # what was written, and that it was
-    elif kind == "edit":  # a user edits a file of the engine copy while claude runs: {"a.b": value} sets that nested key, null removes it
-        p = os.path.join(os.path.dirname(os.path.dirname(env["FAKE_FORGE"])), act[1])
+    elif kind == "edit":  # a user edits a file of the stack (~/forge) while claude runs: {"a.b": value} sets that nested key, null removes it
+        p = os.path.join(env["HOME"], "forge", act[1])  # the stack ~/forge: the config/ paths
         doc = json.load(open(p)) if os.path.exists(p) else {}
         for dotted, value in act[2].items():
             if dotted == "=":  # the whole document
@@ -546,11 +546,11 @@ def scenario_j(c):
 
 
 class restored:
-    """With-block: the files `rels` (relative to the engine copy) are what they were when it ends, also when a case raised: a fake that
+    """With-block: the files `rels` (relative to the stack ~/forge) are what they were when it ends, also when a case raised: a fake that
     edits the shared toy world must not leave the next scenario another one."""
 
     def __init__(self, c, *rels):
-        self.paths = [os.path.join(c.w.forge, r) for r in rels]
+        self.paths = [os.path.join(c.w.stack, r) for r in rels]
 
     def __enter__(self):
         self.saved = {}
