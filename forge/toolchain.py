@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 from forge import lib, sysutil
 
@@ -208,9 +209,15 @@ def mise_state():
         return {}, "`%s` printed no JSON object of tools (%s: %s)" % (" ".join(cmd), type(e).__name__, e)
 
 
+def python_exe():
+    """The interpreter pip is asked of: `python3`, which mise puts first on PATH; on Windows the one forge runs in, since `python3` there
+    is the Microsoft Store stub (exit 9009)."""
+    return sys.executable if sysutil.WINDOWS else "python3"
+
+
 def pip_state():
     """({normalised name: version}, why not) of what the current `python3` has installed."""
-    cmd = ["python3", "-m", "pip", "list", "--format=json", "--disable-pip-version-check"]
+    cmd = [python_exe(), "-m", "pip", "list", "--format=json", "--disable-pip-version-check"]
     code, out, err = tool_run(cmd, LIST_TIMEOUT)
     if code != 0:
         return {}, "`%s` failed (exit %s): %s" % (" ".join(cmd), code, err)
@@ -316,7 +323,7 @@ def install(todo):
     if todo["tools"]:
         calls.append((["mise", "install"] + ["%s@%s" % t for t in todo["tools"]], [n for n, _ in todo["tools"]]))
     if todo["pip"]:
-        calls.append((["python3", "-m", "pip", "install", "--disable-pip-version-check"] + ["%s==%s" % p for p in todo["pip"]],
+        calls.append(([python_exe(), "-m", "pip", "install", "--disable-pip-version-check"] + ["%s==%s" % p for p in todo["pip"]],
                       ["pip:" + n for n, _ in todo["pip"]]))
     ran = {}
     for argv, labels in calls:

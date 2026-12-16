@@ -105,6 +105,24 @@ def windows_case():
          toolchain.pip_file, toolchain.install, toolchain.lib.may_write) = saved
 
 
+def windows_interpreter_case():
+    """On Windows pip is asked of the interpreter forge runs in: `python3` there is the Microsoft Store stub (exit 9009). The calls
+    are recorded, nothing runs. Red before: "windows pip argv[0] = ['python3', 'python3'], want sys.executable" (pip_state and install)."""
+    seen = []
+    saved = (toolchain.tool_run, lib.sysutil.WINDOWS)
+    lib.sysutil.WINDOWS = True
+    toolchain.tool_run = lambda argv, timeout, cwd=None, env=None: (seen.append(argv[0]) or (0, "[]", ""))
+    try:
+        toolchain.pip_state()
+        toolchain.install({"tools": [], "pip": [("PyYAML", "6.0.3")]})
+    finally:
+        toolchain.tool_run, lib.sysutil.WINDOWS = saved
+    if seen != [sys.executable, sys.executable]:
+        print("FAIL windows pip argv[0] = %r, want sys.executable" % (seen,))
+        sys.exit(1)
+
+
+windows_interpreter_case()
 windows_case()
 if sys.platform != "linux":
     sandbox.not_run("toolchain and update stay Linux-only: the suite drives a fake mise and a fake python3 as shell scripts on PATH")
