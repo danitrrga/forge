@@ -134,9 +134,13 @@ jobs:
       - name: mise (pinned)
         env:
           MISE_VERSION: v2026.12.6
+          # The SHA-256 of that release's mise-<version>-linux-x64.tar.gz, from its SHASUMS256.txt and checked against a download.
+          MISE_SHA256: 073b574ef96a105ce36b0a7cfd714f5f2030b4da6639a5189e08cf95d32377a8
         run: |
-          curl -fsSL https://mise.run | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -fsSL -o "$RUNNER_TEMP/mise.tar.gz" "https://github.com/jdx/mise/releases/download/$MISE_VERSION/mise-$MISE_VERSION-linux-x64.tar.gz"
+          echo "$MISE_SHA256  $RUNNER_TEMP/mise.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/mise.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/mise/bin" >> "$GITHUB_PATH"
       - run: python3 bin/forge test --jobs 4 --shard ${{ matrix.shard }}
 
   # Every pull request, on Windows and macOS: the portability suites, run as plain scripts (the whole engine suite runs there on a
@@ -168,8 +172,12 @@ jobs:
         shell: pwsh
         env:
           MISE_VERSION: v2026.12.6
+          # The SHA-256 of that release's mise-<version>-windows-x64.zip, from its SHASUMS256.txt and checked against a download.
+          MISE_SHA256: fb7f1e496c64343c94170e21a21a2d8ec944df98930c3b608d043ed4281a85b2
         run: |
           Invoke-WebRequest "https://github.com/jdx/mise/releases/download/$env:MISE_VERSION/mise-$env:MISE_VERSION-windows-x64.zip" -OutFile "$env:RUNNER_TEMP\mise.zip"
+          $got = (Get-FileHash "$env:RUNNER_TEMP\mise.zip" -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:MISE_SHA256) { throw "mise.zip: SHA-256 $got, want $env:MISE_SHA256" }
           Expand-Archive "$env:RUNNER_TEMP\mise.zip" -DestinationPath "$env:RUNNER_TEMP\mise"
           Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\mise\mise\bin"
       - name: a plugin's pin, against the real mise
