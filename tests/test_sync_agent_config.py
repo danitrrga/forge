@@ -833,11 +833,15 @@ for i, (sub, apply) in enumerate(((".agents", True), (".agents", False), (os.pat
 # (already current)']".
 STALE = {"skillOverrides": {"gsd-x": "off"}, "enabledPlugins": {"p@x": False}, "env": {"OLD": "1"},
          "permissions": {"allow": ["Bash(ls:*)"]}}
+# The layers of skill_keep are computed at every load (14.1/T3), so every project, trimmed or not, also carries the fixture's common_env
+# (TOY_ENV, MCPORTER_CONFIG): the env is the project's own plus those two. Red before this edit: "a bare project over a trimmed
+# settings.local.json: exit 0, keys ['env', 'permissions'], overrides lines [... perms allow 1, env 2)]" against the old "env removed".
+COMMON_ENV = {"TOY_ENV": "1", "MCPORTER_CONFIG": os.path.join(HOME, ".config", "mcporter", "mcporter.json")}
 for label, prof, keys, said in (
-        ("a bare project", {}, ["permissions"], "enabledPlugins and skillOverrides removed, perms allow 1, env removed"),
-        ("a project with env", {"env": {"K": "v"}}, ["env", "permissions"], "enabledPlugins and skillOverrides removed"),
-        ("a project trimming skills only", {"skills_keep": []}, ["permissions", "skillOverrides"],
-         "plugins untrimmed, skills off 0, kept-global 0, enabledPlugins removed, perms allow 1, env removed")):
+        ("a bare project", {}, ["env", "permissions"], "enabledPlugins and skillOverrides removed, perms allow 1, env 2"),
+        ("a project with env", {"env": {"K": "v"}}, ["env", "permissions"], "enabledPlugins and skillOverrides removed, perms allow 1, env 3"),
+        ("a project trimming skills only", {"skills_keep": []}, ["env", "permissions", "skillOverrides"],
+         "plugins untrimmed, skills off 0, kept-global 1, enabledPlugins removed, perms allow 1, env 2")):
     reset_home()
     name = "untrim-" + label.split()[-1]
     d = os.path.join(TOY, name, "projects", "a")
@@ -850,7 +854,7 @@ for label, prof, keys, said in (
     # its permissions are the stale allow plus that one key (the run said "perms allow 1" where it said nothing before).
     perms = doc["permissions"]
     check(code == 0 and sorted(doc) == keys and perms.get("allow") == STALE["permissions"]["allow"] and sorted(perms) == ["allow", "deny"]
-          and doc.get("env", {"K": "v"}) == {"K": "v"} and len(line) == 1 and said in line[0],
+          and doc.get("env") == dict(COMMON_ENV, **prof.get("env", {})) and len(line) == 1 and said in line[0],
           "%s over a trimmed settings.local.json: exit %r, keys %r, overrides lines %r" % (label, code, sorted(doc), line))
     code, out, _ = case(name + "-again", {"a": dict(prof, project_path=d)})
     line = [l for l in out.splitlines() if "overrides ->" in l]
@@ -1307,7 +1311,7 @@ reset_home()
 code, out, dirs = case("sl-normal-secret", {"a": {"env": {"K": "${K}"}}}, secrets={"K": "fake-secret"})
 slp = os.path.join(dirs["a"], ".claude", "settings.local.json")
 check(code == 0 and os.path.isfile(slp) and not os.path.islink(slp) and mode_of(slp) == 0o600
-      and json.loads(read(slp)).get("env") == {"K": "fake-secret"},
+      and json.loads(read(slp)).get("env") == dict(COMMON_ENV, K="fake-secret"),
       "normal settings.local.json with secret: exit %r, mode %s, env %r"
       % (code, mode_of(slp) and "%o" % mode_of(slp), json.loads(read(slp)).get("env") if os.path.exists(slp) else None))
 
@@ -1321,7 +1325,7 @@ if CAN_SYMLINK:
     code, out, _ = case("sl-link-nosecret", {"a": {"project_path": d, "env": {"PLAIN": "hello"}}})
     target_slp = os.path.join(shared, "settings.local.json")
     check(code == 0 and os.path.islink(os.path.join(d, ".claude")) and os.path.exists(target_slp)
-          and json.loads(read(target_slp)).get("env") == {"PLAIN": "hello"} and "NOT written" not in out,
+          and json.loads(read(target_slp)).get("env") == dict(COMMON_ENV, PLAIN="hello") and "NOT written" not in out,
           "symlinked .claude with no secrets: exit %r, link kept %s, target exists %s, output %r"
           % (code, os.path.islink(os.path.join(d, ".claude")), os.path.exists(target_slp),
              [l for l in out.splitlines() if "overrides ->" in l]))
