@@ -154,7 +154,9 @@ def _world_base():
         doc = read_json(os.path.join(cfg, "forge.json"))
         doc["integrations"] = {}
         doc.pop("codex_harness", None)
-        doc["skill_keep"]["sets"] = SETS
+        for group, names in SETS.items():  # a set is a group folder of skills/
+            for n in names:
+                sandbox.make_skill(os.path.join(fg, "skills", group), n)
         doc["skill_keep"]["extras"] = EXTRAS
         write_json(os.path.join(cfg, "forge.json"), doc)
         write_json(os.path.join(cfg, "mcp-registry.json"), {"servers": REGISTRY})

@@ -22,7 +22,6 @@ def want(label, got, expected):
 
 
 TABLE = {
-    "sets": {"web": ["w1", "w2"]},
     "extras": {"ex.claude.json": ["@web", "own"], "excl.claude.json": ["own"], "optx.claude.json": ["own"]},
     "common_skills": ["c1", "c2"],
     "common_plugins": ["p1"],
@@ -31,14 +30,15 @@ TABLE = {
     "common_opt_out": {"opt.claude.json": ["c2", "p1", "OFF"], "optx.claude.json": ["c2", "OFF"]},
     "common_exclude": ["excl.claude.json"],
 }
+GROUPS = {"web": ["w1", "w2"]}  # the group folders of skills/ (skills.groups): what `@web` means
 # A common_env value is written as config/forge.json has it (heal 04, E2): `~` stays, lib.resolved reads it as this HOME's.
 # Red on 2bce86c: "FAIL: trimmed env = {'K': '<HOME>/x', 'OFF': 'v'}, want {'K': '~/x', 'OFF': 'v'}" (and the same for opt-out env).
 HOME_X = "~/x"
 
 
-def run(fn, prof, table=TABLE, **kw):
+def run(fn, prof, sk=TABLE, **kw):
     before = copy.deepcopy(prof)
-    out, notes = skills.resolve_lists(prof, table, fn, **kw)
+    out, notes = skills.resolve_lists(prof, sk, fn, table=GROUPS, **kw)
     want("%s: the input is not changed" % fn, prof, before)
     return out, notes
 
@@ -108,7 +108,7 @@ out, _ = run("e.claude.json", {"plugins_keep": []})
 want("empty plugins_keep: no skills_keep", "skills_keep" in out, False)
 
 # a missing table is an empty table
-out, notes = run("bare.claude.json", {"skills_keep": ["a"]}, table={})
+out, notes = run("bare.claude.json", {"skills_keep": ["a"]}, sk={})
 want("empty table", (out, notes), ({"skills_keep": ["a"]}, []))
 
 # @SET: expansion, and an unknown set is an error that names the row
@@ -117,7 +117,7 @@ try:
     skills.expand_extras({"f": ["@nope"]}, {})
     failures.append("an unknown @SET did not raise")
 except ValueError as e:
-    want("unknown set message", str(e), "config/forge.json skill_keep.extras[f] names @nope, which is not in skill_keep.sets")
+    want("unknown set message", str(e), "config/forge.json skill_keep.extras[f] names @nope, which is no group folder of skills/")
 
 # a skill_keep of None (config/forge.json without the table) is an empty table
 try:

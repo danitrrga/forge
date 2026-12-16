@@ -140,7 +140,8 @@ class World:
         doc = read_json(os.path.join(cfg, "forge.json"))
         doc["integrations"] = {}
         doc.pop("codex_harness", None)
-        doc["skill_keep"]["sets"] = {"TOYSET": ["toy-a", "toy-b"]}
+        for n in ("toy-a", "toy-b"):  # a set is a group folder of skills/
+            sandbox.make_skill(os.path.join(self.forge, "skills", "TOYSET"), n)
         write_json(os.path.join(cfg, "forge.json"), doc)
         for f in os.listdir(os.path.join(cfg, "projects")):
             os.remove(os.path.join(cfg, "projects", f))
@@ -278,11 +279,13 @@ def main():
     # the profile -- ['p-def@m', 'toy-plugin@x', 'p-only-default@m']".
     check("b: the plugin only the default has is not in the profile",
           got and "p-only-default@m" not in got["plugins_keep"], got and got["plugins_keep"])
+    # The project's own lists now carry the common layer at load (computed, never written), so the default holds TOY_ENV=1 and MCPORTER_CONFIG
+    # too: the profile differs by its own TOY_ENV, and MCPORTER_CONFIG is in both.
     # The definition's env wins over the common layer's (TOY_ENV is in both). Red on 720a93d: the want of case b above, "TOY_ENV": "1".
     check("b: the difference with the default", got and masked(got["differs_from_default"]) == {
         "skills_keep": {"added": ["toy-b", "toy-c"], "removed": []}, "plugins_keep": {"added": ["toy-plugin@x"], "removed": ["p-only-default@m"]},
         "servers": {"added": ["toy-echo"], "removed": []}, "permissions": {"added": ["allow:Read"], "removed": []},
-        "env": {"added": ["MCPORTER_CONFIG=" + mcporter, "TOY_B=1", "TOY_ENV=from-def"], "removed": ["TOY=1"]}}, got and got["differs_from_default"])
+        "env": {"added": ["TOY_B=1", "TOY_ENV=from-def"], "removed": ["TOY=1", "TOY_ENV=1"]}}, got and got["differs_from_default"])
 
     # b: instructions (review of PR 419). Joined lines; a `~/` that starts a word (after a space, a comma, `*`) is the home, one inside
     # a word or `~user/` is not; they are a field of the difference with the default; the default's JSON has the key too.
@@ -301,7 +304,7 @@ def main():
           and "+- a rule" in out, "exit %d %r" % (code, out))
 
     # c: each way a resolution fails is exit 2 naming the profile and the cause.
-    for profile, cause in (("err-set", "unknown skill set '@NOPE'"), ("err-skill", "unknown skill 'toy-missing'"),
+    for profile, cause in (("err-set", "unknown skill group '@NOPE'"), ("err-skill", "unknown skill 'toy-missing'"),
                            ("err-kind", "the server kind 'search' has no server assigned"),
                            ("err-extra", "the kind 'search', which the definition does not list"),
                            ("err-nodef", "no definition: config/profile-defs/err-nodef.json does not exist"),

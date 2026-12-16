@@ -7,7 +7,6 @@
   "user_settings": {"model": "sonnet", "advisorModel": "opus", "env": {"TOY_FLAG": "1"}},
   "user_hooks": [],
   "skill_keep": {
-    "sets": {},
     "extras": {
       "app.claude.json": []
     },

@@ -359,12 +359,13 @@ def main():
     root = os.path.join(tmp, "forge")
     for n in SKILLS:
         shutil.rmtree(os.path.join(root, "skills", n))
+    _write_forge_json(root, common=())  # the common layer is computed at load: no name here is a skill this world lacks
     for g, n in (("web", "defuddle"), ("web", "research")):
         skill_dir(os.path.join(root, "skills", g, n))
     with open(os.path.join(root, "skills", "web", "research", "SKILL.md"), "w") as f:
         f.write("---\nname: research\nallowed-tools: Read(/home/alice/notes)\n---\n")
-    with open(os.path.join(root, "config", "projects", "app.claude.json"), "w") as f:
-        json.dump({"skills_keep": ["@web", "@nope"], "project_path": "~/app"}, f)
+    with open(os.path.join(root, "config", "projects", "site.claude.json"), "w") as f:
+        json.dump({"skills_keep": ["@web", "@nope"], "project_path": "~/site"}, f)
     sandbox.mini_root(root, os.path.join("scripts", "sync", "verify_skill_refs.py"))
     run(tmp, "--apply")
     env = sandbox.bare_env(os.path.join(tmp, "home"), tmp)

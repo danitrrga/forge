@@ -282,11 +282,12 @@ def main():
     want("no extras row: --apply keeps defuddle", run(root, env, "--apply")[0], 0)
     want("no extras row: defuddle kept", "defuddle" in skills_of(root, EXTRAS_FILE), True)
 
-    # @SET in an extras row expands to the set, in place; an unknown set is refused, naming it.
+    # @group in an extras row expands to the skills of that folder of skills/, in place; an unknown group is refused, naming it.
     def toy_set(sk):
-        sk["sets"]["TOY_SET"] = ["defuddle", "summarize"]
         sk["extras"][PLAIN_FILE] = ["@TOY_SET", "watch"]
     root, env = world(tmp, "set", dict({PLAIN_FILE: trimmed()}, **OPT_OUT_PROJECTS), toy_set)
+    for n in ("defuddle", "summarize"):
+        sandbox.make_skill(os.path.join(root, "skills", "TOY_SET"), n)
     want("@SET: --apply", run(root, env, "--apply")[0], 0)
     got = skills_of(root, PLAIN_FILE)
     want("@SET: the set's names are in", [n in got for n in ("defuddle", "summarize", "watch")], [True, True, True])

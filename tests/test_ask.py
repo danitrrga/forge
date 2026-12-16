@@ -168,9 +168,10 @@ def prep(w):
             fh.write("---\nname: %s\ndescription: toy\n---\n" % n)
     path = w.path("config", "forge.json")
     doc = test_new.read_json(path)
-    doc["skill_keep"]["sets"] = {"ARCH_SET": ["alpha", "beta"], "OTHER_SET": ["gamma"]}
-    doc["skill_keep"]["set_docs"] = {"ARCH_SET": "architecture skills"}
     write_json(path, doc)
+    for group, names in {"ARCH_SET": ["alpha", "beta"], "OTHER_SET": ["gamma"]}.items():  # a set is a group folder of skills/
+        for n in names:
+            sandbox.make_skill(w.path("skills", group), n)
     stdio = {"type": "stdio", "command": "true", "args": []}
     write_json(w.path("config", "mcp-registry.json"), {"servers": {n: dict(stdio) for n in (
         "analytics-demo", "analytics-other", "analytics-my-other", "vercel-el-hero", "plain", "plain-demo")}})
@@ -611,22 +612,6 @@ def forge_only(snap):  # the driver and its spec are the test's own files, not s
     return {k: v for k, v in snap.items() if not k.startswith("driver")}
 
 
-def a_set_docs_type(w):
-    """skill_keep.set_docs of the wrong type: one line, exit 2, nothing written (a traceback is exit 1 with `Traceback`)."""
-    path = w.path("config", "forge.json")
-    doc = test_new.read_json(path)
-    bad = []
-    for wrong in ("oops", ["a"]):
-        doc["skill_keep"]["set_docs"] = wrong
-        write_json(path, doc)
-        before = w.snapshot()
-        code, out = w.forge("new", "demo", "--stack", "generic", *answered(sets="ARCH_SET"), "--apply")
-        if (code != 2 or "set_docs" not in out or "Traceback" in out or len([l for l in out.splitlines() if l.strip()]) != 1
-                or w.snapshot() != before):
-            bad.append("set_docs %r: exit %d, want 2, one line naming set_docs, nothing written: %s" % (wrong, code, tail(out)))
-    return bad
-
-
 def a_ctrl_c(w):
     """Ctrl-C at a question that reads a line (the profiles of forge new, the name of the screen's new profile): one line, exit 130, nothing
     written."""
@@ -762,7 +747,7 @@ PLAIN = [("order", a_order, {}), ("flags and prompts", a_same_by_flags_and_promp
          ("failure after the first write", a_failure_after_write, {"mutate": [INJECT]}), ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}),
          ("partial answers", a_partial_answers, {}), ("resolves", a_resolves, {}),
          ("lite and the guard asked", a_lite_and_guard_asked, {}), ("restore fails", a_restore_fails, {}), ("lock through rollback", a_lock_through_rollback, {}),
-         ("opt-out persisted", a_optout_persisted, {}), ("extras row edited", a_extras_row_edited, {}), ("definition edited", a_definition_edited, {}), ("set_docs type", a_set_docs_type, {}), ("ctrl-c", a_ctrl_c, {}),
+         ("opt-out persisted", a_optout_persisted, {}), ("extras row edited", a_extras_row_edited, {}), ("definition edited", a_definition_edited, {}), ("ctrl-c", a_ctrl_c, {}),
          ("sets alone", a_sets_alone, {}), ("stack question", a_stack_question, {}), ("scoped", a_scoped, {}),
          ("confirm no", a_confirm_no, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {})]
 
