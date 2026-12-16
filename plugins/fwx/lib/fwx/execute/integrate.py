@@ -20,6 +20,9 @@ owner, `why` the text for `fwx wave fix --why`, and `brief` for resolve and fix 
 (execute/brief.py `resolver_facts`, `fixer_facts`), whose BASE is the head the merge left. A brief that cannot be written (no plan, a missing
 context file) makes the next step `owner` and says why. The session spends the round with `fix_round` before it launches either agent.
 
+`project.checks_quick` commands get `{base}` replaced by the head before this merge (`_quick`: a plain substitution in the command text, the same in every shell). A red CI gate's log
+tails (`verify.tails`, from core/ci_gate.py) go in the fixer's brief, and `wave_fix_brief(...)` writes the brief of the fixer of a red wave CI (`project.wave_ci`, execute/run.py), scoped to the files of that wave's tasks.
+
 `fix_round(cwd, part_dir, why)` decides whether a failure may be fixed and spends the round for it. If the last audit row that is not a `stage` row is
 the red evidence of the checkout's HEAD, `verify` already made that failure a round and nothing more is spent. A failure is
 allowed only when fewer than `rounds` were spent before it: the third round is fixed, only the failure after it ends the job.
@@ -255,8 +258,8 @@ def _findings_brief(folder, findings):
     return None
 
 
-def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
-    """(unit, path) of the brief written for the resolver or the fixer this result calls for, or raise WaveError saying why none could be."""
+def _brief_context(top, part_dir, run, cfg):
+    """(tasks, ctx) of the briefs of a resolver or a fixer: the plan's tasks (and those of its subphases) and what the brief names around them."""
     part = _resolve_part(part_dir)
     try:
         data = plan.load_plan(state.phase_paths(part)["plan"])
@@ -277,8 +280,14 @@ def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
     if subplans:
         paths["subplans"] = subplans
     folder = brief.folder_of(config.fwx_dir(top), run)
-    ctx = {"run": run, "part": os.path.basename(part), "folder": folder, "paths": paths,
-           "quick": evidence.project_commands(cfg["project"]["checks_quick"])}
+    return tasks, {"run": run, "part": os.path.basename(part), "folder": folder, "paths": paths,
+                   "quick": evidence.project_commands(cfg["project"]["checks_quick"])}
+
+
+def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
+    """(unit, path) of the brief written for the resolver or the fixer this result calls for, or raise WaveError saying why none could be."""
+    tasks, ctx = _brief_context(top, part_dir, run, cfg)
+    folder = ctx["folder"]
     kind = "resolve" if result["next"] == "resolve" else "fix"
     unit, path = brief.next_unit(folder, kind)
     if kind == "resolve":
@@ -290,6 +299,20 @@ def _write_brief(top, part_dir, run, cfg, result, why, branches, findings):
         earlier = _findings_brief(folder, findings) if findings_failed else None
         facts = brief.fixer_facts(why, result["head"], tasks, unit, ctx, findings=list(findings) if findings_failed else (),
                                   refused=list(branches) if findings_failed else (), fix_brief=earlier, tails=(result.get("verify") or {}).get("tails"))
+    missing = brief.agent_missing(facts)
+    if missing:
+        raise WaveError("; ".join(missing))
+    brief.put(path, brief.render_agent(facts))
+    return unit, path
+
+
+def wave_fix_brief(cwd, part_dir, run, head, why, task_ids, tails=None):
+    """(unit, path) of the brief of the fixer of a red wave CI (`project.wave_ci`, execute/run.py): scoped to the files of the tasks `task_ids` (the wave's),
+    with the log `tails` of the red jobs; its BASE is `head`, the wave's merged head. Raises WaveError when the plan or a context file is missing."""
+    top = _top(cwd)
+    tasks, ctx = _brief_context(top, part_dir, run, config.load(top))
+    unit, path = brief.next_unit(ctx["folder"], "fix")
+    facts = brief.fixer_facts(why, head, [t for t in tasks if t["id"] in task_ids], unit, ctx, tails=tails)
     missing = brief.agent_missing(facts)
     if missing:
         raise WaveError("; ".join(missing))

@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""`fwx wave run` with CI after every wave (`project.wave_ci`; lib/fwx/execute/run.py, core/ci_gate.py `start` and `look`, execute/integrate.py `wave_fix_brief`).
+
+The toy world, its fake `orca` and the helpers are wave_run_world.py's. On top: the repo's `origin` is a GitHub-looking URL whose push goes to a bare
+repository, the phase worktree holds the CI workflow, and `gh` is a script that answers from `gh.json`: entry k is the verdict of the k-th head sha it is asked
+about (run id 100 + k), `hold` keeps that run `in_progress` until the test creates `ci-go-<k>`, and every call is logged in `gh-calls`.
+
+Seen red before the code (no `project.wave_ci` in run.py, no `ci_gate.start`):
+  FAIL: on: the phase branch is pushed after wave 1: got '', want '<head of wave 1>'
+  FAIL: on: wave 2's executor starts while wave 1's CI is still running: no start of T2
+  FAIL: red: a fixer starts beside wave 2: got ['T1', 'T2', 'T3'], want [..., 'fix-1', ...]
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import helpers  # noqa: E402
+from test_wave_prepare import task  # noqa: E402
+from wave_run_world import ROOT, T, WORLDS, WORLDS_LOCK, finish_run, journal_units, line_of, sent, start_run, wait_for, world  # noqa: E402
+from fwx import state as state_mod  # noqa: E402
+
+s = helpers.Suite()
+URL = "https://github.com/example/toy.git"
+CI = ".github/workflows/ci.yml"
+
+FAKE_GH = '''import json, os, subprocess, sys, time
+D = %r
+args = sys.argv[1:]
+with open(os.path.join(D, "gh-calls"), "a") as f:
+    f.write(" ".join(args) + "\\n")
+SC = json.load(open(os.path.join(D, "gh.json")))
+ST = os.path.join(D, "gh-state.json")
+state = json.load(open(ST)) if os.path.exists(ST) else {"shas": [], "prs": []}
+
+
+def done(obj):
+    json.dump(state, open(ST, "w"))
+    print(json.dumps(obj))
+    sys.exit(0)
+
+
+def fail(msg):
+    sys.stderr.write(msg + "\\n")
+    sys.exit(1)
+
+
+P = "repos/example/toy"
+entries = SC["entries"]
+
+
+def entry(k):
+    return entries[min(k, len(entries) - 1)]
+
+
+if args[:2] == ["run", "view"]:
+    k = int(args[2]) - 100
+    print("\\n".join("suite\\ttest step\\t20" + "00-01-01T10:00:00.0000000Z " + x for x in entry(k).get("log", [])))
+    sys.exit(0)
+if args[:1] != ["api"]:
+    fail("unexpected: " + " ".join(args))
+method, path, rest = "GET", None, args[1:]
+while rest:
+    a = rest.pop(0)
+    if a == "--method":
+        method = rest.pop(0)
+    elif a == "--input":
+        rest.pop(0)
+        json.load(sys.stdin)
+    else:
+        path = a
+route, _, query = path.partition("?")
+q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+if route == P + "/pulls" and method == "GET":
+    done([pr for pr in state["prs"]])
+if route == P + "/pulls" and method == "POST":
+    pr = {"number": 7, "head": {"ref": "phase"}}
+    state["prs"].append(pr)
+    done(pr)
+if route == P + "/pulls/7":
+    tip = subprocess.run(["git", "--git-dir", SC["bare"], "rev-parse", "refs/heads/phase"], capture_output=True, text=True).stdout.strip()
+    done({"number": 7, "mergeable": True, "head": {"ref": "phase", "sha": tip}})
+if route == P:
+    done({"default_branch": "master"})
+if route == P + "/actions/runs":
+    if q.get("event") != "pull_request":
+        done({"workflow_runs": []})
+    sha = q["head_sha"]
+    if sha not in state["shas"]:
+        state["shas"].append(sha)
+    k = state["shas"].index(sha)
+    e = entry(k)
+    if e.get("norun"):
+        done({"workflow_runs": []})
+    held = e.get("hold") and not os.path.exists(os.path.join(D, "ci-go-%%d" %% k))
+    run = {"id": 100 + k, "path": ".github/workflows/ci.yml", "html_url": "https://github.com/example/toy/actions/runs/%%d" %% (100 + k)}
+    if held:
+        run.update(status="in_progress", conclusion=None)
+    else:
+        run.update(status="completed", conclusion=e.get("conclusion", "success"))
+        with open(os.path.join(D, "gh-verdicts"), "a") as f:
+            f.write("%%d %%s\\n" %% (k, sha))
+    done({"workflow_runs": [run]})
+if route.startswith(P + "/actions/runs/") and route.endswith("/jobs"):
+    k = int(route.split("/")[-2]) - 100
+    done({"jobs": [{"name": j, "conclusion": "failure"} for j in entry(k).get("jobs", [])]})
+fail("unexpected: " + " ".join(args))
+'''
+
+
+class CiWorld:
+    """A wave-run world (cap 2 unless told) with CI: `entries` are gh's verdicts in the order the head shas are asked about."""
+
+    def __init__(self, tasks, entries, wave_ci=True, cap=2, behave=None):
+        self.w = world(tasks=tasks, cap=cap, behave=behave)
+        w, sc = self.w, self.w.scene
+        cfg_path = os.path.join(sc.repo, ".claude", "fwx.json")
+        cfg = json.load(open(cfg_path))
+        if wave_ci:
+            cfg["project"]["wave_ci"] = True
+        open(cfg_path, "w").write(json.dumps(cfg))
+        helpers.write(w.cwd, CI, "name: CI\n")
+        helpers.git(w.cwd, "add", "-A")
+        helpers.git(w.cwd, "commit", "-q", "-m", "the CI workflow")
+        self.bare = os.path.join(w.dir, "origin.git")
+        helpers.git(w.dir, "init", "-q", "--bare", self.bare)
+        helpers.git(sc.repo, "remote", "add", "origin", URL)
+        helpers.git(sc.repo, "config", "remote.origin.pushurl", self.bare)
+        helpers.git(sc.repo, "config", "url.%s.insteadOf" % self.bare.replace("\\", "/"), URL)
+        head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
+        ev = {"sha": head, "clean": True, "source": "ci", "commands": [{"cmd": "ci:%s:run-9" % CI, "rc": 0}], "rc": 0}
+        state_mod.append_audit(w.part, "evidence", detail=json.dumps(ev), rc=0, sha=head)  # the base's green CI record: the base check reuses it
+        self.dir = os.path.join(w.dir, "gh")
+        helpers.write(self.dir, "gh.json", json.dumps({"entries": entries, "bare": self.bare}))
+        helpers.stub(w.bin, "gh", FAKE_GH % self.dir)
+
+    def go(self, k):
+        helpers.write(self.dir, "ci-go-%d" % k, "")
+
+    def calls(self):
+        p = os.path.join(self.dir, "gh-calls")
+        return open(p).read().splitlines() if os.path.exists(p) else []
+
+    def pushed(self):
+        r = subprocess.run(["git", "-C", self.bare, "rev-parse", "--verify", "-q", "refs/heads/phase"], env=helpers.clean_env(), capture_output=True, text=True)
+        return r.stdout.strip()
+
+    def verdicts(self):
+        p = os.path.join(self.dir, "gh-verdicts")
+        return open(p).read().splitlines() if os.path.exists(p) else []
+
+    def start(self, root, no_run="20"):
+        return start_run(self.w, root, FWX_RUN_LIMIT_S="120", FWX_CI_POLL_S="0.05", FWX_CI_NO_RUN_S=no_run)
+
+    def merged(self, unit):
+        return bool(helpers.git(self.w.cwd, "log", "--format=%H", "--grep", "work %s" % unit).split())
+
+
+def finish(p):
+    r = finish_run(p, timeout=120 * T)
+    return r, line_of(r)
+
+
+TWO = [task("T1", 1, ["src/a.py"]), task("T2", 2, ["src/b.py"])]
+GREEN = {"conclusion": "success"}
+
+
+def case_off(root, S):
+    """The switch is off (the default): the project has CI, but no push follows a wave; only the final gate pushes."""
+    c = CiWorld(TWO, [GREEN], wave_ci=False)
+    r, m = finish(c.start(root))
+    S.ok("off: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.eq("off: gh is asked about one head only (the final gate's)", len(c.verdicts()), 1)
+    S.ok("off: no wave CI line", "wave 1 CI" not in r.stdout)
+
+
+def case_on(root, S):
+    """On: after wave 1 merges the branch is pushed and wave 2's executor starts at once, while CI still runs; wave 2's merge waits for the verdict.
+    Red before: see the module's lines."""
+    c = CiWorld(TWO, [{"hold": True, "conclusion": "success"}, GREEN], behave={"units": {"T2": "later"}})
+    w = c.w
+    p = c.start(root)
+    started = wait_for(lambda: "T2" in [x["unit"] for x in w.starts()])
+    S.ok("on: wave 2's executor starts while wave 1's CI is still running: no start of T2", bool(started) and not c.verdicts(), "starts %r verdicts %r" % ([x["unit"] for x in w.starts()], c.verdicts()))
+    head1 = helpers.git(w.cwd, "log", "--format=%H", "--first-parent", "-1").strip()
+    S.eq("on: the phase branch is pushed after wave 1: got '', want '<head of wave 1>'", c.pushed(), head1)
+    t2 = next((x for x in w.starts() if x["unit"] == "T2"), None)
+    S.ok("on: wave 2's executor starts at the head wave 1 left", bool(t2) and subprocess.run(["git", "-C", w.repo, "merge-base", "--is-ancestor", head1, t2["head"]]).returncode == 0,
+         "head %r, wave 1's %s" % ((t2 or {}).get("head"), head1))
+    helpers.write(w.dir, "go-T2", "")
+    time.sleep(1.5 * T)
+    S.ok("on: wave 2's merge waits for the verdict of wave 1's CI", not c.merged("T2"), "T2 already merged")
+    c.go(0)
+    r, m = finish(p)
+    S.ok("on: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.ok("on: wave 2 merged after the verdict", c.merged("T2"))
+    S.ok("on: the stdout says wave 1's CI is green", "wave 1 CI green" in r.stdout, r.stdout[-600:])
+    S.eq("on: gh is asked about two heads: wave 1's and the final gate's", len(c.verdicts()), 2)
+
+
+def case_red(root, S):
+    """Red on wave 1: a fixer scoped to wave 1's files, with the log tail, starts beside wave 2 and its branch merges before wave 2's; the running wave 2
+    executors get one note; a job red again after its wave fixer gets no second one (wave 2's CI is red on the same job: wave 3 has no `fix-2`)."""
+    three = [task("T1", 1, ["src/a.py"]), task("T2", 2, ["src/b.py"]), task("T3", 3, ["src/c.py"])]
+    red = {"conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
+    c = CiWorld(three, [red, red, GREEN], cap=2, behave={"units": {"T2": "later"}, "files": {"T1": {"src/a.py": "a1\n"}, "T2": {"src/b.py": "b1\n"}, "T3": {"src/c.py": "c1\n"}, "fix-1": {"src/a.py": "a2\n"}}})
+    w = c.w
+    p = c.start(root)
+    got = wait_for(lambda: "fix-1" in [x["unit"] for x in w.starts()])
+    S.ok("red: a fixer starts beside wave 2: got %r" % [x["unit"] for x in w.starts()], bool(got))
+    fx = next((x for x in w.starts() if x["unit"] == "fix-1"), None) or {}
+    spec = fx.get("spec") or ""
+    brief_path = next((l.split()[-1] for l in spec.splitlines() if "Your brief is" in l), "")
+    folder = os.path.join(w.common, "fwx", "runs")
+    briefs = [os.path.join(d, f) for d, _, fs in os.walk(folder) for f in fs if f.startswith("_fix") and f.endswith(".md")]
+    text = open(briefs[0], encoding="utf-8").read() if briefs else ""
+    S.ok("red: the fixer's brief holds the log tail", "AssertionError: expected 3" in text, text[-400:])
+    S.ok("red: the fixer's scope is wave 1's file, not wave 2's", "src/a.py" in text and "src/b.py" not in text and "src/c.py" not in text, text[:600])
+    t2 = next((d for d in w.dispatches().items() if d[1]["unit"] == "T2"), None)
+    notes = sent(w, "dispatch:%s" % t2[0]) if t2 else []
+    S.eq("red: the running wave 2 executor got one note", len(notes), 1)
+    S.ok("red: the note names the job and says a fixer owns it", bool(notes) and "suite" in notes[0]["body"] and "do not fix them" in notes[0]["body"], repr(notes))
+    helpers.write(w.dir, "go-T2", "")
+    r, m = finish(p)
+    S.ok("red: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    from wave_run_world import units
+    S.eq("red: no second wave fixer for the job that stayed red", [u for u in units(w) if u.startswith("fix")], ["fix-1"])
+    merges = helpers.git(w.cwd, "log", "--merges", "--first-parent", "--reverse", "--format=%s").splitlines()
+    order = [re.search(r"-(T\d+|fix-\d+)'", x).group(1) for x in merges if x.startswith("Merge branch 'fwx-wt/")]
+    S.eq("red: the fixer's branch merges before wave 2's", order[:3], ["T1", "fix-1", "T2"])
+
+
+def case_lost(root, S):
+    """A wave CI that never shows a run is no stop: the run says it has no verdict and goes on to the final gate, which decides.
+    Seen red (the lost branch returning a stop): FAIL: lost: the run is done: got 'failed'"""
+    c = CiWorld(TWO, [{"norun": True}, GREEN])
+    r, m = finish(c.start(root, no_run="0.3"))
+    S.ok("lost: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    S.ok("lost: it said there was no verdict", "wave 1 CI gave no verdict" in r.stdout, r.stdout[-500:])
+
+
+CASES = [case_off, case_on, case_red, case_lost]
+
+
+if __name__ == "__main__":
+    for case in [c for c in CASES if not sys.argv[1:] or c.__name__ in sys.argv[1:]]:
+        case(ROOT, s)
+    with WORLDS_LOCK:
+        left = list(WORLDS)
+    for x in left:
+        x.stop()
+    s.done()
