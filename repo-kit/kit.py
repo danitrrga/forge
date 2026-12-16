@@ -303,7 +303,7 @@ def gitignore(var, into):
 
 def put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:  # LF on every platform: the kit's files are rendered text
         f.write(text)
 
 
