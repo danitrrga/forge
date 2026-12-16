@@ -187,9 +187,22 @@ def home_paths(path):
 
 
 ROOT_TOKEN = "<ROOT>"
-# `<ROOT>` names the checkout only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
+STACK_TOKEN = "<STACK>"  # the person's own setup, ~/forge (config/, skills/): where a user hook or a rule names a file of it
+TOKENS = (ROOT_TOKEN, STACK_TOKEN)
+# A token names its folder only where the end of the value or a separator follows it: `<ROOT>xyz` would be a sibling folder of
 # the checkout, so a value holding one is left as written (and refused where a path must be absolute, as the guards refuse it).
-_ROOT_SIBLING = re.compile(re.escape(ROOT_TOKEN) + r"[^/\\\s)'\":*;&|<>]")  # a shell operator ends the word too
+_ROOT_SIBLING = re.compile("(?:%s)" % "|".join(map(re.escape, TOKENS)) + r"[^/\\\s)'\":*;&|<>]")  # a shell operator ends the word too
+
+
+def has_token(text):
+    """Whether `text` names a path token (`<ROOT>` or `<STACK>`)."""
+    return any(t in text for t in TOKENS)
+
+
+def replace_tokens(text, root=None, stack=None):
+    """`text` with each token replaced by its folder (`root`, None the checkout; `stack`, None ~/forge), as it is written. No guard: expand()
+    and expand_command() decide whether a token is one."""
+    return text.replace(ROOT_TOKEN, ROOT if root is None else root).replace(STACK_TOKEN, STACK if stack is None else stack)
 # The permission rules whose body is a path: Claude Code reads `/x` there relative to the settings file and wants `//x` for an
 # absolute one (sysutil.rule_path), so `<ROOT>` is never expanded into one; project_error refuses it, naming the absolute form.
 PATH_RULE = re.compile(r"^(Read|Edit|Write|MultiEdit|NotebookEdit)\(")
@@ -210,14 +223,15 @@ def expand(value):
         return value
     if _home_word(value):
         return os.path.normpath(HOME + value[1:])
-    if ROOT_TOKEN not in value or _ROOT_SIBLING.search(value):
+    if not has_token(value) or _ROOT_SIBLING.search(value):
         return value
-    if value.startswith(ROOT_TOKEN):
-        rest = value[len(ROOT_TOKEN):]
-        if rest and rest[0] not in "/\\":  # `<ROOT>;x`: a sibling folder, left as written as the guards leave it (S1)
-            return value
-        return os.path.normpath(ROOT + rest)
-    return value.replace(ROOT_TOKEN, ROOT.replace("\\", "/"))
+    for token, folder in ((ROOT_TOKEN, ROOT), (STACK_TOKEN, STACK)):
+        if value.startswith(token):
+            rest = value[len(token):]
+            if rest and rest[0] not in "/\\":  # `<ROOT>;x`: a sibling folder, left as written as the guards leave it (S1)
+                return value
+            return os.path.normpath(folder + replace_tokens(rest, ROOT.replace("\\", "/"), STACK.replace("\\", "/")))
+    return replace_tokens(value, ROOT.replace("\\", "/"), STACK.replace("\\", "/"))
 
 
 def portable(path):
@@ -237,25 +251,26 @@ def portable(path):
     return path
 
 
-def expand_command(command, root=None):
-    """A hook command with `<ROOT>` expanded (`root`, None is this checkout). On Windows a command naming `<ROOT>` becomes an exec
+def expand_command(command, root=None, stack=None):
+    """A hook command with `<ROOT>` and `<STACK>` expanded (`root`, None is this checkout; `stack`, None is ~/forge). On Windows a command naming `<ROOT>` becomes an exec
     form (hook_command): the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted
     shell line; FileNotFoundError when its program is on no absolute PATH folder. On POSIX, when the root holds whitespace or
     shell-special characters, each word is expanded and shell-quoted so paths stay one argument. A command that does not split as a
     plain word list (a shell operator, an open quote) is expanded in place, as everywhere else. Once split, a `~` or `~/...` word is
     HOME too: no shell reads it any more (an exec form, a quoted word)."""
     root = ROOT if root is None else root
-    if ROOT_TOKEN not in command or _ROOT_SIBLING.search(command):  # `<ROOT>-evil/x.py` is no checkout path: as written (expand)
+    stack = STACK if stack is None else stack
+    if not has_token(command) or _ROOT_SIBLING.search(command):  # `<ROOT>-evil/x.py` is no checkout path: as written (expand)
         return command
-    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for c in root):
-        return command.replace(ROOT_TOKEN, root)
+    if not sysutil.WINDOWS and not any(c.isspace() or c in "'\"$" for f in (root, stack) for c in f):
+        return replace_tokens(command, root, stack)
     try:  # split as Windows quotes, so `<ROOT>\\hooks\\x.py` keeps its backslashes, then the quotes taken off
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in shlex.split(command, posix=False)]
     except ValueError:
         words = None
     if not words or any(w in ("||", "&&", "|", ";", ">", "<", "&") for w in words):
-        return command.replace(ROOT_TOKEN, root)
-    expanded = [HOME + w[1:] if _home_word(w) else w.replace(ROOT_TOKEN, root) for w in words]
+        return replace_tokens(command, root, stack)
+    expanded = [HOME + w[1:] if _home_word(w) else replace_tokens(w, root, stack) for w in words]
     if sysutil.WINDOWS:
         return hook_command(*expanded)
     return " ".join(shlex.quote(w.replace("\\", "/")) for w in expanded)
@@ -264,7 +279,7 @@ def expand_command(command, root=None):
 def _hook_words(h):
     """(program, words) of a project hook entry that names `<ROOT>`, else None: its exec form's command and args, or its shell
     line's words (None too for a line that does not split)."""
-    if not (isinstance(h, dict) and isinstance(h.get("command"), str) and ROOT_TOKEN in h["command"] + str(h.get("args"))):
+    if not (isinstance(h, dict) and isinstance(h.get("command"), str) and has_token(h["command"] + str(h.get("args")))):
         return None
     if isinstance(h.get("args"), list):
         return [h["command"]] + [a for a in h["args"] if isinstance(a, str)]
@@ -286,7 +301,7 @@ def _hook_program_error(hooks):
             for h in g.get("hooks") if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []:
                 words = _hook_words(h)
                 prog = words[0] if words else None
-                if prog and prog != "python3" and sysutil.find_program(prog.replace(ROOT_TOKEN, ROOT)) is None:
+                if prog and prog != "python3" and sysutil.find_program(replace_tokens(prog)) is None:
                     return ("hooks: `%s` is on no absolute PATH folder, and Windows would start a bare name from the current folder -- "
                             "install it, or write its full path in the command" % prog)
     return None
@@ -309,7 +324,7 @@ def _resolved_hooks(hooks):
                 continue
             entries = []
             for h in g["hooks"]:
-                if isinstance(h, dict) and isinstance(h.get("command"), str) and ROOT_TOKEN in h["command"] + str(h.get("args")):
+                if isinstance(h, dict) and isinstance(h.get("command"), str) and has_token(h["command"] + str(h.get("args"))):
                     try:
                         if isinstance(h.get("args"), list):
                             words = [expand(w) for w in [h["command"]] + h["args"]]
@@ -366,9 +381,10 @@ def _rule_error(perms):
         return None
     for key in ("allow", "deny", "ask"):
         for rule in perms.get(key) if isinstance(perms.get(key), list) else []:
-            if isinstance(rule, str) and ROOT_TOKEN in rule and (key != "allow" or PATH_RULE.match(rule)):
-                return ("permissions.%s rule %r names <ROOT>: a deny or ask rule, and a Read/Edit/Write rule anywhere, is written with "
-                        "the absolute path (//abs/... in a path rule), never <ROOT>" % (key, rule))
+            if isinstance(rule, str) and has_token(rule) and (key != "allow" or PATH_RULE.match(rule)):
+                token = ROOT_TOKEN if ROOT_TOKEN in rule else STACK_TOKEN
+                return ("permissions.%s rule %r names %s: a deny or ask rule, and a Read/Edit/Write rule anywhere, is written with "
+                        "the absolute path (//abs/... in a path rule), never %s" % (key, rule, token, token))
     return None
 
 

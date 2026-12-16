@@ -160,7 +160,7 @@ def _row_on(marker):
 
 
 def _expand(command):
-    """A `user_hooks` command with `<ROOT>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
+    """A `user_hooks` command with `<ROOT>` and `<STACK>` expanded. On Windows a command naming `<ROOT>` becomes an exec form (lib.hook_command):
     the checkout's path may hold a space, and Claude Code lets a call through when it cannot start an unquoted shell line. On POSIX
     when ROOT itself holds whitespace or shell-special characters, each word is expanded and shell-quoted so paths stay one
     argument. A command that does not split as a plain word list (a shell operator, an open quote) is expanded in place, as
@@ -171,7 +171,7 @@ def _expand(command):
         # Never a bare name: Windows would start a program of that name from the current directory.
         program = shlex.split(command, posix=False)[0].strip("\"'")
         sys.exit("forge: a `user_hooks` command in config/forge.json starts `%s`, which no absolute PATH folder holds as an .exe or "
-                 ".com -- install it, or write its full path in the command" % program.replace("<ROOT>", ROOT))
+                 ".com -- install it, or write its full path in the command" % lib.replace_tokens(program, ROOT))
 
 
 def _split_codex_words(cmd):
@@ -260,7 +260,7 @@ def _config_rows(needs=None):
         except SystemExit:
             if not lacks:
                 raise
-            command = r["command"].replace("<ROOT>", ROOT)  # not written here: only its old entry is taken out, by this command
+            command = lib.replace_tokens(r["command"], ROOT)  # not written here: only its old entry is taken out, by this command
         rows.append(((r["event"], command, r["timeout"], r["marker"],
                       r["matcher"], tuple(r["agents"])), r.get("on") is not False and not lacks))
         if needs is not None:
