@@ -195,6 +195,8 @@ def case_update_pushed(S):
         # Red before: FAIL: an update that moved HEAD gates the merged head before the review: got [{'update': True}, 'review', {'final': True}], want [{'update': True}, {'final': True}, 'review']
         S.eq("an update that moved HEAD gates the merged head before the review, so a gate fix is reviewed", case(True), [{"update": True}, {"final": True}, "review"])
         S.eq("no move: no extra merge", case(False), [{"update": True}, "review"])
+        # Red before: FAIL: a resumed close keeps the head it started from: got [{'update': True}, 'review'], want [{'update': True}, {'final': True}, 'review']
+        S.eq("a resume (HEAD already past the update) still gates the merged head", case(False, {"close_before": "older"}), [{"update": True}, {"final": True}, "review"])
     finally:
         run_mod.config.load = real
         run_mod.integrate.update_base = saved
