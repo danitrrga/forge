@@ -160,8 +160,8 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        os.makedirs(os.path.join(self.base, "credentials"))
-        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
+        os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the secret store is the toy HOME's machine folder
+        with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             f.write("{}")
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
@@ -273,7 +273,7 @@ finally:
     lib.context = real
 cs = calls()
 check("(d) the marketplace is added once, at the plugin's folder -- %s" % cs,
-      [c["argv"] for c in cs] == [["plugin", "marketplace", "add", os.path.join(lib.ROOT, "plugins", "toylocal"), "--scope", "local"]], (cs, sync_out.getvalue()[-800:]))
+      [c["argv"] for c in cs] == [["plugin", "marketplace", "add", lib.machine_dir("plugins", "toylocal"), "--scope", "local"]], (cs, sync_out.getvalue()[-800:]))
 got = lib.read_json(os.path.join(proj, ".claude", "settings.local.json")) or {}
 check("(d) the project that lists it has it enabled -- %s" % got.get("enabledPlugins"), (got.get("enabledPlugins") or {}).get("toylocal@toylocal") is True, got)
 
