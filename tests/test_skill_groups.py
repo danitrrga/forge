@@ -20,11 +20,11 @@ import sandbox  # noqa: E402
 
 sandbox.need_symlinks()
 top = sandbox.mkdtemp("skill-groups-")
-root, home = os.path.join(top, "forge"), os.path.join(top, "home")
-os.makedirs(os.path.join(root, "config", "projects"))
-os.makedirs(home)
+root, home = os.path.join(top, "engine"), os.path.join(top, "home")
+stack = os.path.join(home, "forge")  # the toy `~/forge`: config/ and skills/ (lib.STACK)
+os.makedirs(os.path.join(stack, "config", "projects"))
 sandbox.set_home(home)
-sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
+sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"), stack=stack)
 from forge import lib, skills, world  # noqa: E402
 
 failures = []
@@ -42,19 +42,18 @@ def put(path, text):
 
 
 def skill(*parts):
-    put(os.path.join(root, "skills", *parts, "SKILL.md"), "---\nname: %s\ndescription: toy\n---\n" % parts[-1])
+    put(os.path.join(stack, "skills", *parts, "SKILL.md"), "---\nname: %s\ndescription: toy\n---\n" % parts[-1])
 
 
 for parts in (("web", "defuddle"), ("web", "research"), ("marketing", "seo", "openseo-a"), ("marketing", "copy"), ("solo",)):
     skill(*parts)
-put(os.path.join(root, "skills", "web", "defuddle", "ref", "notes.md"), "a file below a skill is not a skill\n")
+put(os.path.join(stack, "skills", "web", "defuddle", "ref", "notes.md"), "a file below a skill is not a skill\n")
 skill("web", "defuddle", "ref", "deep")  # a folder with a SKILL.md below a leaf: the leaf is not entered
-put(os.path.join(root, "skills", "_private", "hidden", "SKILL.md"), "x\n")  # a `_` folder is left out
+put(os.path.join(stack, "skills", "_private", "hidden", "SKILL.md"), "x\n")  # a `_` folder is left out
 SETTINGS = {"integrations": {"codex": False}, "skill_keep": {"common_skills": ["solo"], "extras": {}}}
-put(os.path.join(root, "config", "forge.json"), json.dumps(SETTINGS))
-lib.ROOT, lib.PROJECTS, lib.SETTINGS = root, os.path.join(root, "config", "projects"), os.path.join(root, "config", "forge.json")
+put(lib.SETTINGS, json.dumps(SETTINGS))
 lib._settings.cache_clear()
-SK = os.path.join(root, "skills")
+SK = os.path.join(stack, "skills")
 
 # relink: linked flat, never a group's name
 env = sandbox.bare_env(home, top)
@@ -110,11 +109,11 @@ else:
 if hasattr(cli, "skills_row"):
     empty = os.path.join(top, "empty")
     os.makedirs(empty)
-    keep_root, lib.ROOT = lib.ROOT, empty
+    keep_stack, lib.STACK = lib.STACK, empty
     try:
         res = cli.skills_row()
     finally:
-        lib.ROOT = keep_root
+        lib.STACK = keep_stack
     want("skills row with no skills", (res.level, res.detail.startswith(lib.NOT_ARMED)), ("SKIP", True))
 
 # skill_keep.sets is refused, naming the folders that replace it
