@@ -1039,6 +1039,8 @@ MACHINE_CRED = ["Read(%s/credentials/**)" % forge_hooks.sysutil.rule_path(m)
                 for m in forge_hooks.lib.home_paths(forge_hooks.lib.MACHINE)] if forge_hooks else []
 STACK_SECRETS = ["Read(%s/config/secrets*)" % forge_hooks.sysutil.rule_path(m)
                  for m in forge_hooks.lib.home_paths(forge_hooks.lib.STACK)] if forge_hooks else []
+PROFILE_SETTINGS = ["Read(%s/state/profile-settings/**)" % forge_hooks.sysutil.rule_path(m)
+                    for m in forge_hooks.lib.home_paths(forge_hooks.lib.MACHINE)] if forge_hooks else []
 KEYS = {k: "Read(~/.ssh/%s)" % k for k in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")}
 NOT_A_STORE = "none: a file the guard keeps agents from rewriting, not a credential store"
 A_PROJECT_FILE = "none: a file inside a project, which SECRET_DENY does not name; the guard is its layer"
@@ -1120,6 +1122,7 @@ def secret_deny_table(mod):
     for k in mod.SSH_KEYS:
         t[k] = [KEYS[next(n for n in KEYS if n in k)]]
     for name, rules in (("MACHINE_CREDENTIALS", MACHINE_CRED), ("MACHINE_CREDENTIALS_PATH", MACHINE_CRED),
+                        ("MACHINE_PROFILE_SETTINGS_PATH", PROFILE_SETTINGS),
                         ("STACK_CONFIG_SECRETS", STACK_SECRETS), ("STACK_CONFIG_SECRETS_PATH", STACK_SECRETS),
                         ("FORGE_CREDENTIALS", [CRED]), ("FORGE_CREDENTIALS_PATH", [CRED]),
                         ("FORGE_CONFIG_SECRETS", [CONFIG_SECRETS]), ("FORGE_CONFIG_SECRETS_PATH", [CONFIG_SECRETS]),
@@ -1281,6 +1284,12 @@ HOME_CASES = [
     ("Bash", {"command": "cat ~/.forge/credentials/bearer.txt"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cat ~/forge/config/secrets.yaml"}, HOME_ENV, 2, STORE),
     ("Bash", {"command": "cat ~/.forge/credentials/secrets.json"}, {}, 2, STORE),  # the real HOME too
+    # A profile session's servers file holds the MCP servers' resolved secrets; it is named `<profile>.mcp.json`, so `/\.mcp\.json` misses it.
+    # Seen failing: "home Read <home>/.forge/state/profile-settings/app/dev.mcp.json: wanted rc=2 'protected file', got rc=0".
+    ("Read", {"file_path": TH + "/.forge/state/profile-settings/app/dev.mcp.json"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": (TH + "/.forge/state/profile-settings/app/dev.mcp.json").replace("/", "\\")}, HOME_ENV, 2, "protected file"),
+    ("Grep", {"pattern": "x", "path": TH + "/.forge/state/profile-settings", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
+    ("Read", {"file_path": TH + "/.forge/state/sync.lock"}, HOME_ENV, 0, ""),
     # What is not a store stays readable: the machine folder's data and logs, the stack's own config.
     ("Read", {"file_path": TH + "/.forge/logs/alerts.jsonl"}, HOME_ENV, 0, ""),
     ("Read", {"file_path": TH + "/forge/config/forge.json"}, HOME_ENV, 0, ""),

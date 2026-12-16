@@ -126,7 +126,7 @@ check("an injected platform, not os.name", build("C:\\a\\b", True) != build("C:\
 check("the OAuth store is denied to Read -- missing Read(~/.claude/.credentials.json)",
       "Read(~/.claude/.credentials.json)" in hooks.SECRET_DENY, hooks.SECRET_DENY)
 check("SECRET_DENY has no duplicate", len(set(hooks.SECRET_DENY)) == len(hooks.SECRET_DENY)
-      == 22 + (len(hooks.WINDOWS_STORES) if os.name == "nt" else 0), len(hooks.SECRET_DENY))
+      == 23 + (len(hooks.WINDOWS_STORES) if os.name == "nt" else 0), len(hooks.SECRET_DENY))
 
 
 # 4. The doctor row.
@@ -236,6 +236,16 @@ try:
 except AttributeError as e:
     mod_ok = "raised %s" % e
 check("the module's SECRET_DENY names this machine's two homes (no rule for ~/.forge/credentials/**)", mod_ok is True, (mod_ok, hooks.SECRET_DENY[:6]))
+# 6. The profile sessions' servers files (launch.py: ~/.forge/state/profile-settings/<project>/<profile>.mcp.json) hold the MCP servers' resolved
+# secrets and are named neither `.mcp.json` nor under credentials/: a Read of one was not denied.
+# Seen failing: FAIL profile-settings: no rule for ~/.forge/state/profile-settings/** -- ['Read(//srv/h/.forge/credentials/**)', ...]
+check("profile-settings: the machine folder's state/profile-settings/** is denied to Read (posix and windows)",
+      isinstance(got, list) and "Read(//srv/h/.forge/state/profile-settings/**)" in got
+      and isinstance(got_w, list) and "Read(//c/Users/user/.forge/state/profile-settings/**)" in got_w, (got, got_w))
+check("profile-settings: the module's SECRET_DENY names this machine's",
+      "Read(%s/state/profile-settings/**)" % sysutil.rule_path(lib.MACHINE) in hooks.SECRET_DENY, hooks.SECRET_DENY[:8])
+check("profile-settings: control, no rule for the rest of state/ (the lock and the logs stay readable)",
+      isinstance(got, list) and not [r for r in got if "/state/" in r and "profile-settings" not in r], got)
 check("lib.home_paths: a plain folder gives one path",
       getattr(lib, "home_paths", lambda p: None)(os.path.realpath(TOY)) == [os.path.realpath(TOY)], "")
 

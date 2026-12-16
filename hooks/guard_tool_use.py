@@ -228,6 +228,9 @@ MACHINE_CREDENTIALS_PATH = "|".join([r"/\.forge/credentials(?:/|$)"] + [
     re.escape(norm(m)) + r"/credentials(?:/|$)" for m in MACHINES[1:]])
 MACHINE_CREDENTIALS = "|".join([_WORD_START + r"\.forge/credentials\b"] + [
     r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/credentials\b" for m in MACHINES[1:]])
+# The profile sessions' servers files (`<project>/<profile>.mcp.json`, resolved secrets) under the machine folder's state/.
+MACHINE_PROFILE_SETTINGS_PATH = "|".join([r"/\.forge/state/profile-settings(?:/|$)"] + [
+    re.escape(norm(m)) + r"/state/profile-settings(?:/|$)" for m in MACHINES[1:]])
 STACK_CONFIG_SECRETS_PATH = "|".join([r"/forge/config/secrets"] + [re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
 STACK_CONFIG_SECRETS = "|".join([_WORD_START + r"forge/config/secrets"] + [
     r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
@@ -266,6 +269,7 @@ PROTECTED_FILES = [
     # ~/.claude.json carries every MCP server's resolved secrets, and its backups beside it.
     r"/\.claude\.json", r"/\.aws/config\b", r"/id_ecdsa", r"/id_dsa", FORGE_CREDENTIALS_PATH,
     FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,
+    MACHINE_PROFILE_SETTINGS_PATH,
     # agy's config folders as a Grep reaches them (`path`, `glob`).
     AGY_STORES,
 ]

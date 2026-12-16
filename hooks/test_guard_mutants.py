@@ -101,6 +101,8 @@ MUTANTS = {
     "K1: ~/.forge/credentials dropped from the paths a file tool names":
         ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
          "FORGE_CONFIG_SECRETS_PATH, STACK_CONFIG_SECRETS_PATH,"),
+    "S1: the profile sessions' servers files dropped from the paths a file tool names":
+        ("    MACHINE_PROFILE_SETTINGS_PATH,\n", "\n"),
     "K1: ~/forge/config/secrets* dropped from the words of a command":
         ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STACK_CONFIG_SECRETS, STORE_DIRS,",
          "FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STORE_DIRS,"),

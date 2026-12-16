@@ -341,7 +341,10 @@ def secret_deny(root, windows=False, agy=False, stack=(), machine=()):
         return "Read(%s/%s)" % (sysutil.rule_path(path, windows).rstrip("/"), tail)
 
     own = [one(root, "credentials/**"), one(root, "config/secrets*")] if root else []
-    homes = [one(m, "credentials/**") for m in ([machine] if isinstance(machine, str) else machine)]
+    machines = [machine] if isinstance(machine, str) else machine
+    homes = [one(m, "credentials/**") for m in machines]
+    # A profile session's servers file (launch.py) holds the MCP servers' resolved secrets, and is named `<profile>.mcp.json`, not `.mcp.json`.
+    homes += [one(m, "state/profile-settings/**") for m in machines]
     homes += [one(st, "config/secrets*") for st in ([stack] if isinstance(stack, str) else stack)]
     return list(dict.fromkeys(own + homes)) + [
         "Read(~/.claude.json*)",
