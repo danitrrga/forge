@@ -1,0 +1,14 @@
+# Git hooks. Install once per clone: `mise x lefthook@2.1.17 -- lefthook install`.
+# The main block is copied from trigger.dev (lefthook.yml, Apache-2.0). gitleaks scans only
+# what is staged.
+pre-commit:
+  jobs:
+    - name: block direct commits to __DEFAULT_BRANCH__
+      only:
+        - ref: __DEFAULT_BRANCH__
+      run: echo "Direct commits to __DEFAULT_BRANCH__ are blocked. Commit on a branch and open a PR." && exit 1
+    # --verbose names each finding's rule, file and line, with the secret still redacted;
+    # without it a refusal said only "leaks found: 1".
+    - name: gitleaks
+      run: mise x gitleaks@8.30.1 -- gitleaks git --pre-commit --staged --redact --verbose --no-banner
+    # project jobs below this line are the project's

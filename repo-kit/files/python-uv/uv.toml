@@ -1,0 +1,4 @@
+# A version published less than three days ago is not resolved. Dependabot's cooldown
+# (.github/dependabot.yml) waits the same three days. This file takes precedence over
+# [tool.uv] in pyproject.toml.
+exclude-newer = "3 days"
