@@ -113,13 +113,14 @@ def rendering():
     # 'C:\...\x)y' holds ')', which ends a permission rule early" . It now imports, drops the two rules it cannot name and
     # says so (hooks.SECRET_DENY_ERROR, shown by `forge sync` and the doctor's `secret deny` row).
     odd = os.path.join(TOY, "odd", "x)y")
-    os.makedirs(os.path.join(odd, "config"))
+    odd_home = os.path.join(TOY, "odd-home")  # the stack is the toy HOME's ~/forge, where lib reads config/forge.json
+    os.makedirs(os.path.join(odd_home, "forge", "config"))
     shutil.copytree(os.path.join(sandbox.FORGE, "forge"), os.path.join(odd, "forge"), ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy(os.path.join(sandbox.FORGE, "examples", "forge.json"), os.path.join(odd, "config", "forge.json"))
+    shutil.copy(os.path.join(sandbox.FORGE, "examples", "forge.json"), os.path.join(odd_home, "forge", "config", "forge.json"))
     probe = ("from forge import hooks; "
              "print(len(hooks.SECRET_DENY), sum('/credentials/' in r or '/config/secrets' in r for r in hooks.SECRET_DENY), bool(hooks.SECRET_DENY_ERROR), "
              "hooks.SECRET_DENY_ERROR)")
-    r = subprocess.run([sys.executable, "-c", probe], cwd=odd, capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=odd))
+    r = subprocess.run([sys.executable, "-c", probe], cwd=odd, capture_output=True, text=True, env=sandbox.bare_env(odd_home, TOY, PYTHONPATH=odd))
     check("a checkout path with ')': import forge.hooks does not crash", r.returncode == 0, (r.returncode, r.stderr[-300:]))
     want = r.stdout.split(None, 3)
     check("...the two rules naming the checkout are skipped, the rest kept, and the error names the path",
@@ -159,14 +160,14 @@ def rendering():
 
 def add_secret_server(engine):
     """A registry server whose env names a secret credentials/secrets.json lacks, asked for by the `app` project."""
-    reg = os.path.join(engine, "config", "mcp-registry.json")
+    reg = os.path.join(test_adapters.stack_of(engine), "config", "mcp-registry.json")
     with open(reg, encoding="utf-8") as fh:
         doc = json.load(fh)
     # The command is this Python, which the machine has: a program no PATH folder holds is left out (mcp.runnable), before its secrets are read.
     doc["servers"]["toy-secret"] = {"type": "stdio", "command": sys.executable, "args": [], "env": {"TOKEN": "${%s}" % MISSING}}
     with open(reg, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
-    app = os.path.join(engine, "config", "projects", "app.claude.json")
+    app = os.path.join(test_adapters.stack_of(engine), "config", "projects", "app.claude.json")
     with open(app, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc["servers"] = ["toy-secret"]
@@ -201,7 +202,7 @@ def council_cases(engine, env, app):
     ghost = os.path.join(TOY, "w-ghost", "projects", "ghost")  # inside the toy world, or nothing is written at all
 
     def add_ghost(e):
-        with open(os.path.join(e, "config", "projects", "ghost.claude.json"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(test_adapters.stack_of(e), "config", "projects", "ghost.claude.json"), "w", encoding="utf-8") as fh:
             json.dump({"project": "ghost", "project_path": ghost}, fh)
     eng, env3, _ = test_adapters.world(os.path.join(TOY, "w-ghost"), None, edit=add_ghost)
     test_adapters.forge(eng, env3, "sync", "--apply", "--all")
@@ -257,13 +258,13 @@ def world():
 
 def linux_only_and_absent(engine):
     """The fixture config with consent switched on and the `other` project's folder gone from this machine."""
-    cfg = os.path.join(engine, "config", "forge.json")
+    cfg = os.path.join(test_adapters.stack_of(engine), "config", "forge.json")
     with open(cfg, encoding="utf-8") as fh:
         doc = json.load(fh)
     doc["integrations"].update(consent=True)
     with open(cfg, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2)
-    p = os.path.join(engine, "config", "projects", "other.claude.json")
+    p = os.path.join(test_adapters.stack_of(engine), "config", "projects", "other.claude.json")
     with open(p, encoding="utf-8") as fh:
         doc = json.load(fh)
     shutil.rmtree(doc["project_path"])

@@ -437,6 +437,20 @@ def masked(text, root, to):
     return text
 
 
+def homes(root, home):
+    """The two homes of a toy world whose `root` (an engine copy) still holds config/, skills/, credentials/ and data/ as the one-folder
+    shape did: config/ and skills/ move to the stack `<home>/forge`, credentials/ and data/ to the machine folder `<home>/.forge`, which is
+    where lib.STACK and lib.MACHINE name them. What is not there is left out. Returns (stack, machine)."""
+    stack, machine = os.path.join(home, "forge"), os.path.join(home, ".forge")
+    for homedir, names in ((stack, ("config", "skills")), (machine, ("credentials", "data"))):
+        for n in names:
+            src = os.path.join(root, n)
+            if os.path.lexists(src):
+                os.makedirs(homedir, exist_ok=True)
+                shutil.move(src, os.path.join(homedir, n))
+    return stack, machine
+
+
 def installed_settings(home, *roots, hooks=None, **top):
     """home's ~/.claude/settings.json with a SessionStart hook that runs each root's bin/forge, in
     the form of forge/hooks.py's USER_HOOKS row, which lib.installed_root() parses. `hooks`
