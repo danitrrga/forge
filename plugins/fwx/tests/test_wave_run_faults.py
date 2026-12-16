@@ -112,6 +112,29 @@ def case_repair(root, S):
     S.eq("repair: the repaired report was judged and merged", helpers.git(w.cwd, "log", "--format=%s", "--grep", "work T1").strip(), "work T1")
 
 
+def case_repair_follow_up_delivery(root, S):
+    """Orca answers `delivery: follow_up` (a settled worker not yet released) with a new dispatch id: the repair takes it like `reopened`. Unit: follow_up accepts
+    both deliveries and raises for another delivery or an unchanged dispatch id (the run then relaunches).
+    Seen red on the code before it: FAIL: follow_up delivery: the repair, no second worker: got ['T1', 'T1'], want ['T1']"""
+    w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": ["bad-outside", "ok"]}, "delivery": "follow_up"})
+    r = w.run(root=root)
+    m = line_of(r)
+    S.ok("follow_up delivery: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-200:]))
+    S.eq("follow_up delivery: the repair, no second worker", units(w), ["T1"])
+    from fwx.execute import orca
+    real = orca.result
+    try:
+        for delivery, new, want in (("reopened", "ctx_2", "ctx_2"), ("follow_up", "ctx_2", "ctx_2"), ("queued", "ctx_2", None), ("follow_up", "ctx_1", None), ("follow_up", None, None)):
+            orca.result = lambda *a, d=delivery, n=new: dict({"delivery": d}, **({"dispatchId": n} if n else {}))
+            try:
+                got = orca.follow_up("t", "ctx_1", "s", "f")
+            except orca.OrcaError:
+                got = None
+            S.eq("follow_up: %s with %s" % (delivery, new), got, want)
+    finally:
+        orca.result = real
+
+
 def case_repair_send_fails(root, S):
     """The follow-up is refused (the worker is gone): the run falls back to today's relaunch, a new worker in a new worktree."""
     w = world(tasks=[task("T1", 1, ["src/a.py"])], behave={"units": {"T1": ["bad-outside", "ok"]}, "send_fail": ["T1"]})
@@ -132,7 +155,7 @@ def case_repair_rejected_again(root, S):
     S.eq("rejected twice: one repair, then one relaunch", (len([c for c in w.calls() if c.get("reopened")]), units(w)), (1, ["T1", "T1"]))
 
 
-CASES = [case_retrying, case_down_retried, case_down_fenced, case_repair, case_repair_send_fails, case_repair_rejected_again]
+CASES = [case_retrying, case_down_retried, case_down_fenced, case_repair, case_repair_follow_up_delivery, case_repair_send_fails, case_repair_rejected_again]
 
 if __name__ == "__main__":
     try:

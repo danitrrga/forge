@@ -325,12 +325,12 @@ def release(dispatch, state, retry=True):
 
 def follow_up(term, dispatch, subject, body_file):
     """A follow-up message to the worker of `dispatch`, even one already released: Orca reopens it in the same session with its memory, in the same worktree,
-    under a NEW dispatch id (`delivery: reopened`, live probe). That id, or OrcaError when Orca did not reopen it (the worker is gone). Not repeated: a lost
+    under a NEW dispatch id (`delivery: reopened`; a settled worker not yet released answers `delivery: follow_up`, also a new dispatch id, same session: both live). That id, or OrcaError when Orca did not reopen it (the worker is gone). Not repeated: a lost
     answer may have been a delivery."""
     got = result("orchestration", "send", "--from", term, "--to", "dispatch:" + dispatch, "--subject", subject, "--body-file", body_file)
     new = _first(got, ("dispatchId",))
-    if _first(got, ("delivery",)) != "reopened" or not new or new == dispatch:
-        raise OrcaError("orca send to dispatch:%s did not reopen the worker: %s" % (dispatch, json.dumps(got)[:200]))
+    if _first(got, ("delivery",)) not in ("reopened", "follow_up") or not new or new == dispatch:
+        raise OrcaError("orca send to dispatch:%s did not take the follow-up: %s" % (dispatch, json.dumps(got)[:200]))
     return new
 
 
