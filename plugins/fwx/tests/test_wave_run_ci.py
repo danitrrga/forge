@@ -20,7 +20,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import helpers  # noqa: E402
 from test_wave_prepare import task  # noqa: E402
-from wave_run_world import ROOT, T, WORLDS, WORLDS_LOCK, finish_run, journal_units, line_of, sent, start_run, wait_for, world  # noqa: E402
+from wave_run_world import kill_group, ROOT, T, WORLDS, WORLDS_LOCK, finish_run, journal_units, line_of, sent, start_run, wait_for, world  # noqa: E402
 from fwx import state as state_mod  # noqa: E402
 
 s = helpers.Suite()
@@ -133,6 +133,8 @@ class CiWorld:
         head = helpers.git(w.cwd, "rev-parse", "HEAD").strip()
         ev = {"sha": head, "clean": True, "source": "ci", "commands": [{"cmd": "ci:%s:run-9" % CI, "rc": 0}], "rc": 0}
         state_mod.append_audit(w.part, "evidence", detail=json.dumps(ev), rc=0, sha=head)  # the base's green CI record: the base check reuses it
+        helpers.write(os.path.join(self.bare, "hooks"), "update", "#!/bin/sh\necho \"$3\" >> \"%s\"\n" % os.path.join(w.dir, "pushes").replace("\\", "/"))
+        os.chmod(os.path.join(self.bare, "hooks", "update"), 0o755)
         self.dir = os.path.join(w.dir, "gh")
         helpers.write(self.dir, "gh.json", json.dumps({"entries": entries, "bare": self.bare}))
         helpers.stub(w.bin, "gh", FAKE_GH % self.dir)
@@ -154,6 +156,13 @@ class CiWorld:
 
     def start(self, root, no_run="20"):
         return start_run(self.w, root, FWX_RUN_LIMIT_S="120", FWX_CI_POLL_S="0.05", FWX_CI_NO_RUN_S=no_run)
+
+    def pushes(self):
+        p = os.path.join(self.w.dir, "pushes")
+        return open(p).read().split() if os.path.exists(p) else []
+
+    def resume(self, root, run):
+        return self.w.run("--resume", run, root=root, FWX_RUN_LIMIT_S="120", FWX_CI_POLL_S="0.05", FWX_CI_NO_RUN_S="20")
 
     def merged(self, unit):
         return bool(helpers.git(self.w.cwd, "log", "--format=%H", "--grep", "work %s" % unit).split())
@@ -242,7 +251,51 @@ def case_lost(root, S):
     S.ok("lost: it said there was no verdict", "wave 1 CI gave no verdict" in r.stdout, r.stdout[-500:])
 
 
-CASES = [case_off, case_on, case_red, case_lost]
+def case_resume_pending(root, S):
+    """A run cut while wave 1's CI verdict is pending: the resumed run asks the verdict again by the same sha (one sha known to gh), pushes nothing new for
+    the wave, and goes on to done. Seen red when `wave_ci_start` did not know the head a resume replays: FAIL: resume pending: gh was asked about 3 shas"""
+    c = CiWorld(TWO, [{"hold": True, "conclusion": "success"}, GREEN], behave={"units": {"T2": "later"}})
+    w = c.w
+    p = c.start(root)
+    wait_for(lambda: "T2" in [x["unit"] for x in w.starts()] and w.runs() and (w.state(w.runs()[0]).get("wave_ci") or {}).get("sha"))
+    head1 = c.pushed()
+    kill_group(p)
+    run = w.runs()[0]
+    S.ok("resume pending: cut with the verdict pending and wave 1 pushed", bool(head1) and not c.verdicts(), "pushed %r verdicts %r" % (head1, c.verdicts()))
+    helpers.write(w.dir, "go-T2", "")
+    c.go(0)
+    r = c.resume(root, run)
+    m = line_of(r)
+    S.ok("resume pending: the run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    shas = json.load(open(os.path.join(c.dir, "gh-state.json")))["shas"]
+    S.eq("resume pending: gh was asked about two shas (wave 1's, asked again by sha, and the final gate's): %d shas" % len(shas), (len(shas), shas[0]), (2, head1))
+    S.eq("resume pending: pushed twice in all (wave 1's head, the final head), never wave 1's again", (len(c.pushes()), c.pushes()[:1]), (2, [head1]))
+    from wave_run_world import units
+    S.eq("resume pending: no worker started again", units(w), ["T1", "T2"])
+
+
+def case_resume_fixer(root, S):
+    """A run cut while wave 1's fixer runs: the resumed run starts no second fixer, merges the first one's branch before wave 2's, and goes on to done."""
+    red = {"conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
+    c = CiWorld(TWO, [red, GREEN], behave={"units": {"T2": "later", "fix-1": "later"}, "files": {"fix-1": {"src/a.py": "a2\n"}}})
+    w = c.w
+    p = c.start(root)
+    wait_for(lambda: "fix-1" in [x["unit"] for x in w.starts()])
+    kill_group(p)
+    run = w.runs()[0]
+    helpers.write(w.dir, "go-T2", "")
+    helpers.write(w.dir, "go-fix-1", "")
+    r = c.resume(root, run)
+    m = line_of(r)
+    S.ok("resume fixer: the run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    from wave_run_world import units
+    S.eq("resume fixer: one fixer, no worker started again", sorted(units(w)), ["T1", "T2", "fix-1"])
+    merges = helpers.git(w.cwd, "log", "--merges", "--first-parent", "--reverse", "--format=%s").splitlines()
+    order = [re.search(r"-(T\d+|fix-\d+)'", x).group(1) for x in merges if x.startswith("Merge branch 'fwx-wt/")]
+    S.eq("resume fixer: the fixer's branch merged before wave 2's", order, ["T1", "fix-1", "T2"])
+
+
+CASES = [case_off, case_on, case_red, case_lost, case_resume_pending, case_resume_fixer]
 
 
 if __name__ == "__main__":
