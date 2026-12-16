@@ -858,10 +858,17 @@ def _agy_listed():
     return [n for n in plugins.installed() if n in wanted and "agy" in (plugins.load(n)[0] or {}).get("harness", ())]
 
 
+def _plugin_parent(name):
+    """The folder Antigravity scans for plugin `name`: the one holding its link, never the parent of what the link points at (a pinned
+    plugin is `plugins/NAME -> .../<sha>`, and `include_only` NAME must be a child of the entry's path)."""
+    from forge import plugins
+    return os.path.dirname(os.path.abspath(plugins.folder(name))).replace("\\", "/")
+
+
 def _agy_targets():
     """(name, the parent folder of its folder) of every installed plugin whose manifest says `agy`, listed by a project or not."""
     from forge import plugins
-    return [(n, os.path.dirname(os.path.realpath(plugins.folder(n))).replace("\\", "/")) for n in plugins.installed()
+    return [(n, _plugin_parent(n)) for n in plugins.installed()
             if "agy" in (plugins.load(n)[0] or {}).get("harness", ())]
 
 
@@ -878,7 +885,7 @@ def sync_agy(ctx):
         return drop_agy(ctx)
     out = []
     paths = {n: os.path.realpath(plugins.folder(n)) for n in active}
-    wants = [{"path": os.path.dirname(paths[n]).replace("\\", "/"), "include_only": [n]} for n in active]
+    wants = [{"path": _plugin_parent(n), "include_only": [n]} for n in active]
     pfile = agy_plugins_json()
     pshort = lib.short(pfile)
     pdoc = lib.read_owned(pfile)
@@ -1090,7 +1097,7 @@ def agy_row():
             return lib.Result("FAIL", "agy fwx", "%s is missing or invalid" % lib.short(manifest))
         if pe is not None or not isinstance(pdoc, dict) or not isinstance(pdoc.get("entries"), list):
             return lib.Result("FAIL", "agy fwx", "%s does not register %s" % (lib.short(pfile), plugin_name))
-        parent_dir = os.path.dirname(plugin_path).replace("\\", "/")
+        parent_dir = _plugin_parent(plugin_name)
         if not any(_agy_entry_matches(e, parent_dir, plugin_name, ()) for e in pdoc["entries"]):
             return lib.Result("FAIL", "agy fwx", "%s lacks entry for %s (%s)" % (lib.short(pfile), plugin_name, parent_dir))
         src_dir = os.path.join(plugin_path, "agents")
