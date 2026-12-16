@@ -88,6 +88,8 @@ def main(app):
         {SERVER: {"type": "stdio", "command": "echo", "args": ["newcomer"], "env": {}}}))
     os.makedirs(app, exist_ok=True)
     subprocess.run(["git", "init", "-q", app], check=True)
+    with open(os.path.join(app, "AGENTS.md"), "w", encoding="utf-8", newline="\n") as fh:  # the project's own instructions: forge never writes in a tracked file
+        fh.write("# newcomer-app\n\nA toy project for the newcomer run.\n")
     name = os.path.basename(os.path.normpath(app))
     code, _ = forge("project", "add", app, "--no-guard", "--no-guard-reason", "a toy checkout with no GitHub repository", "--apply")
     if code:
