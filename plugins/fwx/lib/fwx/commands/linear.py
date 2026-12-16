@@ -10,6 +10,8 @@
                                 v2-14 must be a phase folder of .fwx/milestones (to-place, "place it at the next planning", always passes)
   close ISSUE                   move the issue to its team's completed state; --canceled to a canceled one, --duplicate-of KEY
                                 by a duplicate relation to KEY (Linear then closes it into the team's Duplicate state); one line, `already closed` is a no-op
+  project ensure NAME           make the Linear project NAME in the team `linear.team` of .claude/fwx.json (a team key) when Linear has
+                                none by that name; `exists` and no change when it has: what `forge project add` runs for a new project
   new --template T [--phase V]  stdin is JSON: one issue {title, context, expected, ...} or a list of them; the keys are
                                 the ones lib/fwx/linear.py lists in FIELDS plus `title`, `labels` and `phase`, and an issue gets
                                 exactly the neutral labels it names (none if it names none: `factory` is set apart); `--phase V`
@@ -36,6 +38,7 @@ USAGE = ("usage: fwx linear [--project NAME] list --label L [--json]\n"
          "       fwx linear [--project NAME] comment ISSUE --kind K   (body on stdin)\n"
          "       fwx linear [--project NAME] label ISSUE +LABEL -LABEL ...\n"
          "       fwx linear [--project NAME] close ISSUE [--canceled | --duplicate-of KEY]\n"
+         "       fwx linear project ensure NAME   (the project in the team `linear.team` of .claude/fwx.json)\n"
          "       fwx linear [--project NAME] new --template T [--phase V]   (JSON on stdin: one issue or a list)\n")
 KEY = "LINEAR_API_KEY"
 ENDPOINT = "FWX_LINEAR_ENDPOINT"
@@ -113,6 +116,15 @@ def show(issues, as_json):
     else:
         for i in issues:
             print(line(i))
+
+
+def ensure_project(client, args, team):
+    if args[:1] != ["ensure"] or len(args) != 2:
+        raise Usage("project needs `ensure NAME` and nothing else")
+    if not team:
+        raise Usage("no Linear team: set linear.team (a team key) in .claude/fwx.json, in the plugin's table of config/forge.json")
+    got = client.ensure_project(team)
+    print("%s %s %s" % ("created" if got["created"] else "exists", "Linear project", got["name"]))
 
 
 def run(client, sub, args):
@@ -194,14 +206,19 @@ def main(argv):
             sys.stdout.write(USAGE)
             return 0
         sub = args.pop(0)
-        if sub not in ("list", "waiting", "open", "comment", "label", "close", "create"):
+        if sub not in ("list", "waiting", "open", "comment", "label", "close", "create", "project"):
             raise Usage("unknown subcommand %r" % sub)
         try:
             cfg = config.load()
         except config.ConfigError as e:
             sys.stderr.write("fwx linear: %s\n" % e)
             return 2
-        project = project_name(cfg, asked)
+        if sub == "project":
+            if asked is not None or len(args) != 2:
+                raise Usage("project needs `ensure NAME` and takes no --project")
+            project = args[1]
+        else:
+            project = project_name(cfg, asked)
         key = os.environ.get(KEY)
         if not key:
             sys.stderr.write("%s is not set: forge puts it in the environment of a project with the framework (run "
@@ -210,7 +227,10 @@ def main(argv):
             return 2
         client = linear.Client(key, project, cfg, endpoint=os.environ.get(ENDPOINT) or linear.ENDPOINT,
                                phases=known_phases())
-        run(client, sub, args)
+        if sub == "project":
+            ensure_project(client, args, (cfg.get("linear") or {}).get("team"))
+        else:
+            run(client, sub, args)
     except Usage as e:
         sys.stderr.write("fwx linear: %s\n%s" % (e, USAGE))
         return 2
