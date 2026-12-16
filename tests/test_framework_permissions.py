@@ -67,12 +67,13 @@ def check(label, ok, detail=""):
 
 NAME = "toyfw"
 ROOT = os.path.join(TOY, "checkout")  # lib.ROOT: forge's write deny asks git for its tracked entries
-PLUGIN = os.path.join(ROOT, "plugins", NAME)
+PLUGIN = os.path.join(HOME, ".forge", "plugins", NAME)  # a folder of the machine's plugins/ (lib.MACHINE)
 os.makedirs(os.path.join(PLUGIN, ".claude-plugin"))
 with open(os.path.join(PLUGIN, ".claude-plugin", "marketplace.json"), "w") as f:
     json.dump({"name": NAME, "owner": {"name": "toy"}, "plugins": [{"name": NAME, "source": "./"}]}, f)
 with open(os.path.join(PLUGIN, "forge-plugin.json"), "w") as f:
     json.dump({"harness": ["claude"], "permissions_file": "permissions.json", "worktrees": True}, f)
+os.makedirs(ROOT)  # the plugin folder no longer creates it
 with open(os.path.join(ROOT, "README.md"), "w") as f:
     f.write("toy\n")
 sandbox.git(ROOT, "init", "-q", "-b", "main")
@@ -112,8 +113,8 @@ class World:
         os.makedirs(self.pdir)
         with open(os.path.join(self.cfg, "mcp-registry.json"), "w") as f:
             f.write('{"servers": {}}')
-        os.makedirs(os.path.join(self.base, "credentials"))
-        with open(os.path.join(self.base, "credentials", "secrets.json"), "w") as f:
+        os.makedirs(os.path.join(lib.MACHINE, "credentials"), exist_ok=True)  # the store is the toy HOME's ~/.forge
+        with open(os.path.join(lib.MACHINE, "credentials", "secrets.json"), "w") as f:
             f.write("{}")
         with open(os.path.join(self.cfg, "project-relocations.json"), "w") as f:
             f.write('{"relocations": []}')
