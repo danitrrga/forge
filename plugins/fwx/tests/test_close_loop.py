@@ -140,6 +140,7 @@ def case_resolved_update_base(S):
     helpers.git(repo, "checkout", "-q", "phase")
     r = object.__new__(run_mod.Run)
     r.top, r.args, r.head = repo, {"base": first}, helpers.git(repo, "rev-parse", "HEAD").strip()
+    r.st = {}
     r.at = lambda *a, **k: None
     seen = []
     r.review = lambda: seen.append(r.args["base"])
@@ -172,9 +173,10 @@ def case_update_pushed(S):
     real = run_mod.config.load
     run_mod.config.load = lambda *a, **k: {"project": {"default_branch": "master"}}
 
-    def case(moves, fixes):
+    def case(moves, st=None):
         r = object.__new__(run_mod.Run)
         r.top, r.args, r.head = repo, {"base": first}, first
+        r.st = {} if st is None else st
         r.at = lambda *a, **k: None
         calls = []
 
@@ -184,15 +186,15 @@ def case_update_pushed(S):
                 r.head = "moved"
             return {"ok": True}
         r.merge = merge
-        r.review = lambda: fixes
+        r.review = lambda: calls.append("review") or False
         run_mod.integrate.update_base = lambda *a, **k: first
         r.close_review()
         return calls
     saved = run_mod.integrate.update_base
     try:
-        S.eq("an update with nothing to fix runs the gate", case(True, False), [{"update": True}, {"final": True}])
-        S.eq("no move: no extra merge", case(False, False), [{"update": True}])
-        S.eq("a fix's final merge already ran: no extra merge", case(True, True), [{"update": True}])
+        # Red before: FAIL: an update that moved HEAD gates the merged head before the review: got [{'update': True}, 'review', {'final': True}], want [{'update': True}, {'final': True}, 'review']
+        S.eq("an update that moved HEAD gates the merged head before the review, so a gate fix is reviewed", case(True), [{"update": True}, {"final": True}, "review"])
+        S.eq("no move: no extra merge", case(False), [{"update": True}, "review"])
     finally:
         run_mod.config.load = real
         run_mod.integrate.update_base = saved
