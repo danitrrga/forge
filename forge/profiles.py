@@ -134,7 +134,7 @@ def not_a_project(cwd):
     """`CWD is not inside a project ...` with the command that registers a folder as one. `forge new` takes the folder's name for the
     project's, and refuses one that is not kebab-case (new.KEBAB, the rule it checks with): then the command carries `--name` with
     that name lowercased, its runs of other characters made one dash, and `project` when nothing is left."""
-    from forge import new  # at call time: forge/new.py imports forge.framework
+    from forge import new  # at call time: forge/new.py imports forge.plugins
     base = os.path.basename(cwd)
     name = ""
     if not new.KEBAB.match(base):

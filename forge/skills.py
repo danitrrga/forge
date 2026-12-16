@@ -392,14 +392,14 @@ def _prune_excludes(sl, c, slp_short):
 Settings = collections.namedtuple("Settings", "path doc before claims summary from_secrets")
 
 
-def settings_document(prof, secrets=None, errors=None, framework=None):
+def settings_document(prof, secrets=None, errors=None, plans=()):
     """What <project>/.claude/settings.local.json should hold, built in memory and written nowhere (write_settings_local
     writes it; the frozen drift row of `forge doctor` compares it): everything the project says goes there, merged
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
       * enabledPlugins -- full canonical map (kept=True, rest=False; whole-object,
         because CC ignores per-key partial overrides). Written ONLY while `plugins_keep` is non-empty, and
-        for a framework project with `plugins_keep` [], which is untrimmed: the user scope's map as it is, the
-        framework plugin on.
+        for a project with `plugins_keep` [] that lists a Claude Code plugin, which is untrimmed: the user scope's map as it is, the
+        plugin on.
       * skillOverrides -- every user-global standalone skill, and every project skill of an
         ancestor or nested project in the same git repository (neighbour_skills), set to
         "off", EXCEPT the project's own .claude/skills/ names AND any in `skills_keep` (an
@@ -419,12 +419,12 @@ def settings_document(prof, secrets=None, errors=None, framework=None):
         line is absent, except what the project's own `hooks` declares (_own_guard).
       * worktree guard -- `worktree_guard` (lib.worktree_guard_on) does the same for
         hooks/worktree_guard.py, its group behind the matcher of every writing tool (GUARDS).
-      * framework -- the Plan of forge/framework.py when it is on (its `.plugin`, `.name` and `.source`): the
-        plugin is switched on in enabledPlugins and its marketplace declared under extraKnownMarketplaces, each
-        an owned claim of its own, so turning the framework off takes out the marketplace key (an edited one
-        stays and is named) while the whole enabledPlugins map goes by declaration as ever. The same plan sets
-        worktree.baseRef to "head", also an owned claim: without it a worktree starts from origin's default branch,
-        not from the checkout's HEAD, and the framework's wave refuses to run.
+      * plans -- the Plans of forge/plugins.py (each plugin the project lists that Claude Code loads: `.plugin`, `.name`, `.source`
+        and `.worktrees`): the plugin is switched on in enabledPlugins and its marketplace declared under extraKnownMarketplaces, each
+        an owned claim of its own, so delisting the plugin takes out the marketplace key (an edited one stays and is named) while
+        the whole enabledPlugins map goes by declaration as ever. A plan with `worktrees` sets worktree.baseRef to "head", also
+        an owned claim: without it a worktree starts from origin's default branch, not from the checkout's HEAD, and the
+        plugin's wave refuses to run.
     Returns a Settings; the `NOT written` line when the file is a link elsewhere and secrets would go into it; or None if
     the project carries none of those keys and the
     file holds none of the three written only while declared (skillOverrides, enabledPlugins, env),
@@ -481,38 +481,39 @@ def settings_document(prof, secrets=None, errors=None, framework=None):
     written = []  # what this run writes into the file besides the project's lists and hooks: _claims
     pl_summary = "plugins unchanged"
     removed = []
-    untrimmed_fw = bool(framework) and keep == []  # untrimmed, as [] is without the framework, plus the framework plugin
+    untrimmed_fw = bool(plans) and keep == []  # untrimmed, as [] is without a plugin, plus the plugins it lists
     if keep or untrimmed_fw:
-        if untrimmed_fw:  # turning the framework on never turns a plugin off (new.framework_plugins)
+        if untrimmed_fw:  # listing a plugin never turns another off
             enabled = {p: v is True for p, v in _user_plugins().items()}
         else:
             enabled = {p: (p in keep) for p in plugin_universe()}
         for p in keep:               # keep entries not in the current universe -> still enable
             enabled.setdefault(p, True)
-        if framework:
-            enabled[framework.plugin] = True
+        for pl in plans:
+            enabled[pl.plugin] = True
         sl["enabledPlugins"] = enabled
         written.append(("key", ["enabledPlugins"], enabled, None))
-        if framework:
-            written.append(("key", ["enabledPlugins", framework.plugin], True, None))
+        for pl in plans:
+            written.append(("key", ["enabledPlugins", pl.plugin], True, None))
         pl_summary = "plugins %d/%d on%s" % (sum(1 for v in enabled.values() if v), len(enabled),
-                                             " (the user scope's, untrimmed, and %s)" % framework.plugin if untrimmed_fw else "")
+                                             " (the user scope's, untrimmed, and %s)" % ", ".join(pl.plugin for pl in plans) if untrimmed_fw else "")
     elif sl.pop("enabledPlugins", None) is not None:
         # Written whole only while `plugins_keep` asks for it, like env: left behind, the map from
         # the last trimmed run keeps every plugin it switched off, off.
         removed.append("enabledPlugins")
         pl_summary = "plugins untrimmed"
     market_summary = ""
-    if framework:
+    for pl in plans:
         # The marketplace's declaration, in the form `claude plugin marketplace add --scope local` writes.
         have = sl.get("extraKnownMarketplaces")
         if have is None or isinstance(have, dict):
-            decl = {"source": copy.deepcopy(framework.source)}
-            sl.setdefault("extraKnownMarketplaces", {})[framework.name] = decl
-            written.append(("key", ["extraKnownMarketplaces", framework.name], decl, None))
-            market_summary = ", marketplace %s" % framework.name
+            decl = {"source": copy.deepcopy(pl.source)}
+            sl.setdefault("extraKnownMarketplaces", {})[pl.name] = decl
+            written.append(("key", ["extraKnownMarketplaces", pl.name], decl, None))
+            market_summary += ", marketplace %s" % pl.name
         elif errors is not None:
             errors.append("%s: extraKnownMarketplaces is not an object, left alone" % lib.short(slp))
+    if any(pl.worktrees for pl in plans):
         have = sl.get("worktree")
         if have is None or isinstance(have, dict):
             sl.setdefault("worktree", {})["baseRef"] = "head"
@@ -715,10 +716,10 @@ def settings_document(prof, secrets=None, errors=None, framework=None):
     return Settings(slp, sl, sl_before, now, summary, from_secrets)
 
 
-def write_settings_local(ctx, prof, secrets=None, errors=None, framework=None):
+def write_settings_local(ctx, prof, secrets=None, errors=None, plans=()):
     """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
     (forge/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document."""
-    built = settings_document(prof, secrets, errors, framework)
+    built = settings_document(prof, secrets, errors, plans)
     if not isinstance(built, Settings):
         return built
     slp, sl, sl_before, now, summary, from_secrets = built

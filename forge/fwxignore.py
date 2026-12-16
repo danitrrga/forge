@@ -4,7 +4,7 @@ framework generates or creates out of `git status`.
 The framework keeps a project's working documents (markdown, tsv and the demo pages) under
 <project>/.fwx/. They are the project's memory and must be tracked, but a project's own `*.md` rule ignores every one
 of them, and nothing ignores the worktrees the framework creates under .claude/worktrees/, so the main checkout looks
-dirty and the framework's own "clean tree" checks refuse to run. For a project with `framework: true`, forge/framework.py has this module keep ONE
+dirty and the framework's own "clean tree" checks refuse to run. For a project that lists a plugin with an ignore block, forge/plugins.py has this module keep ONE
 block (forge/gitblock.py) at the END of the project's .gitignore, because a negation only works after the rule it
 negates:
 
@@ -464,7 +464,7 @@ def drop(apply, ppath, owner):
     """Take out the blocks this module claimed for `owner` in the project's .gitignore and, the one tagged with the
     project's place, in its repository's .git/info/exclude, while their markers are whole: the lines to print. Everything between the markers is forge's, so
     an edited block goes too; one with broken markers is left and named. The claim goes in either case (as
-    framework._drop_stale does for the generated file). Nothing claimed, nothing said, and no git process: the registry
+    plugins._drop_stale does for the generated file). Nothing claimed, nothing said, and no git process: the registry
     knows what to look at."""
     mine = [(f, c) for f, cs in sorted(owned.load()[0].items()) for c in cs
             if c.get("part") == PART and owned.is_block(c) and c["owner"] == owner]

@@ -4,7 +4,6 @@ docs/assets/src/build.py textwrite 3
 docs/assets/src/capture.py textwrite 5
 forge/cli.py textwrite 7
 forge/configure.py textwrite 3
-forge/framework.py textwrite 1
 forge/fwxignore.py textwrite 2
 forge/launch.py kill0 1
 forge/launch.py killpg 2
@@ -16,6 +15,7 @@ forge/lockfile.py textwrite 1
 forge/mcp.py chmod600 1
 forge/mcp.py textwrite 2
 forge/new.py textwrite 7
+forge/plugins.py textwrite 2
 forge/profiles.py textwrite 2
 forge/selector.py termios 2
 forge/shim.py textwrite 1

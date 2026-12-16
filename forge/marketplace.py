@@ -1,4 +1,4 @@
-"""Directory marketplaces on the machine: what the framework step and the `local_plugins` step share.
+"""Directory marketplaces on the machine: what the plugin step and the `local_plugins` step share.
 
 Claude Code loads a plugin from a marketplace folder once ~/.claude/plugins/known_marketplaces.json holds that folder
 (measured on 2.1.308: declaring the marketplace in a settings file does not, and `claude plugin install` is not needed).
@@ -6,7 +6,7 @@ The registry belongs to the machine, so one `claude plugin marketplace add <fold
 project, and which project turns the plugin on is `enabledPlugins` in its settings.local.json (written whole by
 forge/skills.py from plugins_keep and common_plugins; nothing here touches it).
 
-  * plugin_name, registry_path, registered, register: the primitives. framework.py (one plugin) and local_step (any
+  * plugin_name, registry_path, registered, register: the primitives. plugins.py (each plugin a project lists) and local_step (any
     number of plugins) both call them; every registration runs in a temporary folder.
   * config/forge.json `local_plugins`: a list of forge-owned plugin folders, absolute or ~/..., each a directory marketplace
     whose `name` is the plugin's name (and which lists a plugin of that name). Empty or missing is off: nothing is printed,

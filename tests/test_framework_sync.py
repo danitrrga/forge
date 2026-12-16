@@ -196,6 +196,13 @@ def run_base(tree, cfg, names, forge_path, home):
     return r.returncode, r.stdout + r.stderr
 
 
+def first_diff(a, b):
+    """The text around the first byte where `a` (base) and `b` (head) differ."""
+    a, b = a or b"", b or b""
+    i = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
+    return "first difference at byte %d: base %r | head %r" % (i, a[max(0, i - 60):i + 120], b[max(0, i - 60):i + 120])
+
+
 def snapshot(project, home):
     """{what: bytes or None}: every file the fwx step may write for the project and the machine."""
     files = {"fwx.json": os.path.join(project, ".claude", "fwx.json"),
@@ -213,6 +220,10 @@ def snapshot(project, home):
                 out[k] = fh.read()
         except OSError:
             out[k] = None
+    if out["settings.local.json"]:  # forge's own write deny names the checkout that ran the sync (BASE's folder or this one): not the plugin's
+        doc = json.loads(out["settings.local.json"])
+        (doc.get("permissions") or {}).pop("deny", None)
+        out["settings.local.json"] = json.dumps(doc, indent=2).encode()
     return out
 
 
@@ -250,7 +261,7 @@ else:
               and want["agy plugins.json"] and any(k.startswith("agy agent") for k in want), sorted(k for k, v in want.items() if v))
         for key in sorted(set(want) | set(got)):
             check("identical (%s): %s" % (label, key), want[key] == got[key] if key in got and key in want else False,
-                  "base %r\n head %r" % ((want.get(key) or b"")[:400], (got.get(key) or b"")[:400]))
+                  first_diff(want.get(key), got.get(key)))
         check("identical (%s): the secret is in no output" % label, SECRET not in out, out[-300:])
 
 # ---------------------------------------------------------------------------------------------------------- 2. refused
@@ -293,8 +304,9 @@ check("delisted: the fwx permission rules are taken out", "Bash(fwx linear new:*
 # an edited file stays, named once
 make_world(os.path.join(TOY, "world-delist"), fjson, {"toyapp": listed})
 run_head(cfg, ["toyapp"], fjson)
-with open(fwx_json, "a") as fh:
-    fh.write(" ")
+doc = json.load(open(fwx_json))
+doc["rounds"] = 99  # an edit of the value, which a claim sees (white space it does not)
+json.dump(doc, open(fwx_json, "w"), indent=2)
 make_world(os.path.join(TOY, "world-delist"), fjson, {"toyapp": unlisted})
 code, out = run_head(cfg, ["toyapp"], fjson)
 check("delisted: a file edited by hand stays and is named", os.path.exists(fwx_json) and "edited by hand" in out, out[-400:])

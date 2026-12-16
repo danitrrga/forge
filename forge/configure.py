@@ -42,7 +42,7 @@ from forge import lib, mcp, profiles, render, selector, skills, suggest
 
 TYPES = ("skill", "set", "server", "option")
 ORDER = ("set", "skill", "server", "option")  # the order the flags are applied in: a set goes before the skills that were taken from it
-OPTIONS = ("ui", "command_guard", "enableAllProjectMcpServers", "framework")
+OPTIONS = ("ui", "command_guard", "enableAllProjectMcpServers")
 FORGE_REL = "config/forge.json"
 
 
@@ -437,6 +437,8 @@ class Plan:
             self.record("on", "server", name, "servers in %s" % self.project_rel())
 
     def option(self, op, name):
+        if name == "framework":
+            raise Refusal('option:framework is gone: fwx is a plugin, switched on by "plugins": ["fwx"] in the project file (`forge plugin list` says what is installed)')
         self.need("option", name, OPTIONS)
         now = self.proj.get(name) is True
         if now == (op == "on"):
@@ -444,27 +446,7 @@ class Plan:
         else:
             self.proj[name] = op == "on"
             layer = "%s in %s" % (name, self.project_rel())
-            if name == "framework" and op == "on":
-                layer += self.framework_ready()
             self.record(op, "option", name, layer)
-
-    def framework_ready(self):
-        """What the framework needs before it is on, the way `forge new --framework` leaves a project: plugins_keep (the plugin is turned on
-        through it), filled from the plugins the project already has on when the key is absent (a present one, even `[]`, is the owner's and stays). Refusal when the generator would still refuse the
-        project, so a change is never written that every sync then stops on. Returns the text for the layer column."""
-        from forge import framework, new  # not at import: forge/new.py imports this module
-        added = ""
-        if "plugins_keep" not in self.proj:
-            self.proj["plugins_keep"] = new.framework_plugins([], self.forge)
-            added = " and plugins_keep (the plugins the project had on)"
-            common = lib.common_skills_for(self.fn, self.sk())
-            if self.proj["plugins_keep"] and "skills_keep" not in self.proj and common:  # trimming with no skills kept hides every global skill
-                self.proj["skills_keep"] = common
-                added += " and skills_keep (the common skills)"
-        why = lib.project_error(self.proj) or framework.plan(self.proj, self.name).error
-        if why:
-            raise Refusal("framework cannot be switched on for project '%s': %s. Every sync of it would stop on that" % (self.name, why))
-        return added
 
     # -- a profile's row
     def profile_row(self):

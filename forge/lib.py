@@ -384,7 +384,7 @@ PROJECT_FIELDS = {
     "linear_key": str,
     # A path inside the project's checkout (relative, no ..) of a JSON file the team commits: its SHARED_FIELDS are the project's too.
     "shared": str,
-    # Fields the framework's plugin reads from .claude/fwx.json (forge/framework.py writes them): `checks_quick` the
+    # Fields the fwx plugin reads from .claude/fwx.json (forge/plugins.py writes them): `checks_quick` the
     # build commands `fwx wave` runs, `default_branch_protected` where `.fwx/` lives, `ui_image` the factory's UI image,
     # `app_run` how the UI walk starts and stops the app. The shapes of the two objects are in APP_RUN_FIELDS and UI_IMAGE_KEYS,
     # checked by _object_error.
@@ -413,8 +413,8 @@ REPO_LISTS = ("checks", "checks_quick", "worktree_setup", "protected_paths")
 # What a shared file (a project's `shared` field) may set: the project's shape and its checks, never a hook, a permission, an
 # environment variable, a plugin or an MCP server, which run or allow something on every member's machine (each member lists their own
 # servers in their own project file). A `_` key is a note. `plugins` is honoured only for a plugin installed on this machine (forge/plugins.py
-# reads nothing of one that is not, and installs nothing). The one thing a shared `framework: true` brings besides is what fwx's
-# own sync gives any framework project: LINEAR_API_KEY from the member's own secret and fwx's permission rules.
+# reads nothing of one that is not, and installs nothing). `framework` stays here only so that a shared `framework: true` is read and refused
+# with the line that replaces it (project_error), as in a project file.
 SHARED_FIELDS = ("framework", "factory", "factory_ui_bugs", "checks", "checks_quick", "worktree_setup", "protected_paths",
                  "linear_project", "check_timeout_s", "default_branch_protected", "skills_keep", "team", "docs_branch", "plugins")
 # The names of the secrets that `linear_key` may point at: it is written into a `${NAME}` that settings.local.json resolves.
@@ -576,6 +576,8 @@ def project_error(prof):
             return "%s is not a %s%s" % (field, _TYPE_NAMES[kind], " of %ss" % _TYPE_NAMES[item] if item else "")
         if field in PROJECT_CHOICES and v not in PROJECT_CHOICES[field]:
             return "%s is not %s" % (field, " or ".join('"%s"' % c for c in PROJECT_CHOICES[field]))
+    if prof.get("framework") is True:  # a project file or a shared file
+        return 'framework: true is not read any more: list the plugin instead, plugins: ["fwx"]'
     if "plugins" in prof:
         from forge import plugins  # here, not at the top: forge/plugins.py imports this module
         why = plugins.list_error(prof["plugins"])
