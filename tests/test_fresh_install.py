@@ -476,10 +476,13 @@ def main_world():
     code, out = w.forge("skills", "--apply")
     check("forge skills --apply links its skills", code == 0, "exit %d: %s" % (code, tail(out)))
     skills_dir = os.path.join(w.home, ".claude", "skills")
-    # The installed plugins' skills (plugins/<name>/skills/) are linked beside the user's own (forge skills, 14.1/T3): the user's skills/ is
-    # empty here, so the links are exactly the bundled plugin's.
+    # The bundled fwx is itself a Claude Code plugin (.claude-plugin/plugin.json): its skills reach Claude Code as fwx:<skill>, so forge skills
+    # links none of them flat (relink_skills.plugin_skills). The user's skills/ is empty here, so nothing is linked at all.
+    # Red on 81c2eb9a: "FAIL only the bundled plugin's skills are linked -- [], want ['catch-up', ...]" (the old expectation, after the plugin skip).
     bundled = sorted(os.listdir(w.path("plugins", "fwx", "skills")))
-    want("only the bundled plugin's skills are linked", sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else [], bundled)
+    check("the bundled plugin is a Claude Code plugin with skills (%d)" % len(bundled),
+          bundled and os.path.isfile(w.path("plugins", "fwx", ".claude-plugin", "plugin.json")), "no skills or no .claude-plugin/plugin.json")
+    want("no skill of the bundled Claude Code plugin is linked flat", sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else [], [])
     if REAL_HOME is None:
         notrun.append("no file holds the real HOME: this account has no home on record")
     else:
@@ -510,7 +513,7 @@ def main_world():
     code, out = w.forge("skills")
     check("forge skills exits 0", code == 0, "exit %d: %s" % (code, tail(out, 12)))
     # docs/portable-design.md (in the data history) section 10 says the relink line reads NOT RUN, NOT ARMED; the code (T5) prints a SKIP line.
-    check("the relink step links the bundled plugin's skills, and does not say there is nothing to link", "so there is nothing to link" not in out and "skill links" in out, tail(out, 12))
+    check("the relink step runs and says there is nothing to link (the bundled plugin's skills are not linked flat)", "so there is nothing to link" in out and "skill links" in out, tail(out, 12))
     # Control: a ("gsd runtime", ...) step put back into cli.SKILLS gives "111 check(s), 2 failure(s)": "FAIL forge skills
     # has no gsd runtime step" and "FAIL forge skills with gsd on has no gsd runtime step and no '!' line".
     check("forge skills has no gsd runtime step", "gsd runtime" not in out, tail(out, 12))
