@@ -61,7 +61,7 @@ NOTE = "IMPORTANT USER NOTE: never commit the staging database.\n"
 STRAY = {"stray-prose": "# app\n\nforge puts its block between %s markers.\n\n" % BEGIN + NOTE,
          "stray-orphan": "# app\n\n%s\n\n" % BEGIN + NOTE}
 VERDICT_CMD = "pnpm verdict <dir>"
-PLUGIN_TEXT = "Use <PLUGIN>/run.py to make the toy."
+PLUGIN_TEXT = "Use <PLUGIN>/run.py to make the toy, then <PLUGIN:alt>/x.py."
 VERDICT_BAD = {"verdict-bad-int": 5, "verdict-bad-empty": "", "verdict-bad-blank": "  ", "verdict-bad-null": None}
 BAD = {"broken.claude.json": "{broken", "null.claude.json": "null", "list.claude.json": "[1]"}
 
@@ -421,11 +421,12 @@ def main():
 
     # A listed plugin's `instructions` go in the pointer block, `<PLUGIN>` written as the plugin folder in its home form (~/.forge/plugins/<name>);
     # a project that does not list it gets none. Red before the code: "plugin paragraph in the pointer: got ''".
+    # `<PLUGIN:alt>` is the machine folder of the other plugin: red (seen) the paragraph said <ROOT>/plugins/alt/x.py.
     for case, want in (("plugin", True), ("plugin-unlisted", False), ("plugin-ui", True)):
         t = world(case)
         rc, out = run(t, "--apply")
         got = text(os.path.join(projects(t), "toy", "AGENTS.md")) or ""
-        para = "\n" + PLUGIN_TEXT.replace("<PLUGIN>", "~/.forge/plugins/toy") + "\n"
+        para = "\n" + PLUGIN_TEXT.replace("<PLUGIN>", "~/.forge/plugins/toy").replace("<PLUGIN:alt>", "~/.forge/plugins/alt") + "\n"
         has = (para + END_LINE) in got
         if rc or has != want or "<PLUGIN>" in got or "design.py" in got:
             failures.append("%s: plugin paragraph in the pointer present %s (want %s), exit %d: %r" % (case, has, want, rc, got[-400:]))

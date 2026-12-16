@@ -164,12 +164,13 @@ def load(name):
             "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", ""), "harness": list(harness), "ignore": doc.get("ignore", False),
             "settings": doc.get("settings", False), "worktrees": doc.get("worktrees", False), "env": dict(env),
-            "catalogue": list(catalogue), "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lib.ROOT_TOKEN) for c in setup], "guide": guide}, None
+            "catalogue": list(catalogue), "permissions_file": doc.get("permissions_file"), "setup": [cross(c, lambda n: lib.portable(folder(n))) for c in setup], "guide": guide}, None
 
 
-def cross(text, root):
-    """`text` with each `<PLUGIN:other>` written as the folder of that plugin under `root` (a path, or lib.ROOT_TOKEN)."""
-    return CROSS.sub(lambda m: "%s/plugins/%s" % (root, m.group(1)), text)
+def cross(text, where):
+    """`text` with each `<PLUGIN:other>` written as `where("other")`, the form of that plugin's folder (`folder`, under the machine's plugins/)
+    the text is kept in."""
+    return CROSS.sub(lambda m: where(m.group(1)), text)
 
 
 def _permission_rules(name, rel):
@@ -189,7 +190,7 @@ def _permission_rules(name, rel):
     errs = permission_errors(doc, roles, [])
     if errs:
         return None, "the permissions file %s: %s" % (rel, "; ".join(errs))
-    return [cross(r["rule"], lib.ROOT_TOKEN) for r in doc["allow"]], None
+    return [cross(r["rule"], lambda n: lib.portable(folder(n))) for r in doc["allow"]], None
 
 
 def production_error(name, prof):
