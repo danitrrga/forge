@@ -48,20 +48,20 @@ APPLY = lib.apply_allowed("--apply" in sys.argv)  # a worktree or a copy of forg
 
 # The tables are data, in config/forge.json's skill_keep (in the data history: docs/portable-design.md section 4); the
 # WHY of each is the `_doc` key beside it there. Order is output (the unions append in list order),
-# so nothing here sorts. `~` in a common_env value is written as it is (lib.resolved reads it as this HOME's), and `@NAME` in an extras row is
-# skill_keep.sets[NAME], in place. A missing key is an empty table, which is a stranger's forge.
+# so nothing here sorts. `~` in a common_env value is written as it is (lib.resolved reads it as this HOME's), and `@group` in an extras row is
+# the skills of that folder of skills/, in place. A missing key is an empty table, which is a stranger's forge.
 SKILL_KEEP = lib.settings().get("skill_keep") or {}
 
 
-def expand_extras(rows, sets):
-    """skills.expand_extras, an unknown `@NAME` exits 1."""
+def expand_extras(rows, table):
+    """skills.expand_extras, an unknown `@group` exits 1."""
     try:
-        return skills.expand_extras(rows, sets)
+        return skills.expand_extras(rows, table)
     except ValueError as e:
         sys.exit("! %s" % e)
 
 
-EXTRAS = expand_extras(SKILL_KEEP.get("extras") or {}, SKILL_KEEP.get("sets") or {})
+EXTRAS = expand_extras(SKILL_KEEP.get("extras") or {}, skills.groups(os.path.join(ROOT, "skills")))
 COMMON_SKILLS = SKILL_KEEP.get("common_skills") or []
 COMMON_PERMISSIONS = SKILL_KEEP.get("common_permissions") or {"allow": []}
 COMMON_ENV = SKILL_KEEP.get("common_env") or {}
@@ -81,12 +81,10 @@ def installed_skills():
 
 
 def declared_names():
-    """Every skill name config/forge.json declares: COMMON_SKILLS, the EXTRAS rows (their @SETs expanded) and every set."""
+    """Every skill name config/forge.json declares: COMMON_SKILLS and the EXTRAS rows (their @groups expanded)."""
     names = set(COMMON_SKILLS)
     for row in EXTRAS.values():
         names.update(row)
-    for row in (SKILL_KEEP.get("sets") or {}).values():
-        names.update(n for n in row if isinstance(n, str))
     return names
 
 
@@ -106,10 +104,6 @@ def check_declared(installed):
         for name in names:
             if name not in installed:
                 missing.append("EXTRAS[%s] -> %s" % (fn, name))
-    for set_name, names in (SKILL_KEEP.get("sets") or {}).items():
-        for name in names if isinstance(names, list) else []:
-            if isinstance(name, str) and name not in installed:
-                missing.append("sets[%s] -> %s" % (set_name, name))
     if missing:
         print("WARN declared skill(s) not installed in %s (kept in the projects: installed on another machine, or deleted -- then "
               "take it out of config/forge.json by hand):\n    %s" % (GLOBAL_SKILLS, "\n    ".join(missing)))

@@ -64,13 +64,31 @@ def notice(text):
     return {"npm": m.group(1)} if m else None
 
 
+def _notices(base, rel=()):
+    """[relative folder path] of every folder under `base` that holds a NOTICE.md, down the group folders (skills/<group>/NOTICE.md of a
+    suite, skills/<group>/<skill>/NOTICE.md of a copy), `_` and `.` folders left out."""
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for d in names:
+        path = os.path.join(base, d)
+        if d.startswith(("_", ".")) or not os.path.isdir(path):
+            continue
+        if os.path.isfile(os.path.join(path, "NOTICE.md")):
+            out.append(rel + (d,))
+        if len(rel) < 3:
+            out += _notices(path, rel + (d,))
+    return out
+
+
 def skills(problems):
-    """{skill: pin} for each skills/<name>/NOTICE.md; one that records no pin is a line in `problems`."""
+    """{skill or group: pin} for each NOTICE.md under skills/ (a flat skill by its name, one in a group or a group's own by its folder path);
+    one that records no pin is a line in `problems`."""
     out, base = {}, os.path.join(lib.ROOT, "skills")
-    for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
-        f = os.path.join(base, name, "NOTICE.md")
-        if not os.path.isfile(f):
-            continue  # forge's own skill, not a third-party copy
+    for parts in _notices(base):
+        name, f = "/".join(parts), os.path.join(base, *parts, "NOTICE.md")
         with open(f, encoding="utf-8") as fh:
             pin = notice(fh.read())
         if pin:

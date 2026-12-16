@@ -3,8 +3,8 @@ the two commands that read them, `forge list @` and `forge list @NAME`, and the 
 (session_record, which forge/launch.py writes). Nothing else here writes a file.
 
 Two layers (in the data history: docs/modes-design.md, "Where modes live"). A definition, shared by every project, is
-config/profile-defs/<name>.json (examples/profile-def.json has its shape): description, color, skills (names or `@SET` of
-config/forge.json skill_keep.sets), plugins, the kinds of MCP server it needs, permissions, env and the instructions its sessions
+config/profile-defs/<name>.json (examples/profile-def.json has its shape): description, color, skills (names or `@group` of
+the group folders of skills/), plugins, the kinds of MCP server it needs, permissions, env and the instructions its sessions
 get appended to their system prompt. A project file chooses
 among them in its `profiles` field:
 
@@ -224,7 +224,7 @@ def resolve(project, prof, profile):
     """The lists one session of `profile` runs with: {"description", "color", "skills_keep", "plugins_keep", "servers",
     "permissions", "env", "instructions"} (instructions: the text of instructions(), "" for none). The base is the one skills.resolve_lists gives every project (the common skills, plugins,
     permissions and env), then the definition, then the project's row, then what the forge plugins the project lists bring (their skills,
-    rules and directories); the `@SET` of a skill is expanded from skill_keep.sets. Nothing is read from the project's own lists (a profile does not inherit from
+    rules and directories); the `@group` of a skill is expanded from the group folders of skills/. Nothing is read from the project's own lists (a profile does not inherit from
     the default) and nothing is written. ProfileError, naming the project, the profile and the cause, when it cannot."""
     def fail(cause):
         return ProfileError("profile '%s' of project '%s': %s" % (profile, project, cause))
@@ -240,12 +240,12 @@ def resolve(project, prof, profile):
     except ProfileError as e:
         raise fail(e)
     sk = _skill_keep()
-    sets = sk.get("sets") or {}
+    table = skills.groups(os.path.join(lib.ROOT, "skills"))
     names = d["skills"] + row.get("skills", [])
     for n in names:
-        if n.startswith("@") and n[1:] not in sets:
-            raise fail("unknown skill set '%s' (skill_keep.sets in config/forge.json has: %s)" % (n, ", ".join(sorted(sets)) or "none"))
-    skills_of = skills.expand_extras({profile: names}, sets)[profile]
+        if n.startswith("@") and n[1:] not in table:
+            raise fail("unknown skill group '%s' (the group folders of skills/ are: %s)" % (n, ", ".join(sorted(table)) or "none"))
+    skills_of = skills.expand_extras({profile: names}, table)[profile]
     installed = _installed()
     for n in skills_of:
         if n not in installed:
@@ -438,9 +438,9 @@ def cmd_list(a):
 def _contributes(prof, profile, lists):
     """Whether the profile adds anything of its own to the common layer every project starts from: a skill (a `@SET` expanded),
     a plugin, a server or instructions. The common layer is in resolve()'s lists, so they cannot say it."""
-    d, row, sk = definition(profile), prof["profiles"]["offered"][profile], _skill_keep()
+    d, row = definition(profile), prof["profiles"]["offered"][profile]
     names = d["skills"] + row.get("skills", [])
-    return bool(skills.expand_extras({profile: names}, sk.get("sets") or {})[profile]
+    return bool(skills.expand_extras({profile: names}, skills.groups(os.path.join(lib.ROOT, "skills")))[profile]
                 or d["plugins"] or row.get("plugins") or lists["servers"] or lists.get("instructions"))
 
 

@@ -23,6 +23,58 @@ def skill_dirs(path):
            if os.path.isdir(path) else []
 
 
+def _walk(base, rel=(), seen=()):
+    """[(group folders, name, path)] of every skill leaf under `base`: a folder (or a link to one) that holds a SKILL.md is a leaf and
+    is not entered; one without is a group and is. `_` and `.` folders are left out. The flat layout is the same walk with no group."""
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for d in names:
+        path = os.path.join(base, d)
+        if d.startswith(("_", ".")) or not os.path.isdir(path):
+            continue
+        if os.path.isfile(os.path.join(path, "SKILL.md")):
+            out.append((rel, d, path))
+            continue
+        real = os.path.realpath(path)
+        if real not in seen and len(rel) < 4:
+            out += _walk(path, rel + (d,), seen + (real,))
+    return out
+
+
+def leaves(base):
+    """({leaf name: its path}, [(name, first path, second path)] for each leaf name a second folder also holds): the skills under `base`,
+    groups flattened. A group is only a folder; it is never a skill's name. The first path in sorted order keeps the name."""
+    found, clashes = {}, []
+    for _, name, path in _walk(base):
+        if name in found:
+            clashes.append((name, found[name], path))
+        else:
+            found[name] = path
+    return found, clashes
+
+
+def groups(base):
+    """{group: [its leaf names]} for each folder of `base` that is a group, nested ones by their path (`marketing`, `marketing/seo`): a
+    group holds every leaf below it. What `@group` in a project's skills means."""
+    out = {}
+    for rel, name, _ in _walk(base):
+        for i in range(1, len(rel) + 1):
+            out.setdefault("/".join(rel[:i]), []).append(name)
+    return {g: sorted(set(n)) for g, n in out.items()}
+
+
+def expand_groups(names, table):
+    """`names` with each `@group` replaced by the leaves `table` (groups()) lists for it, in place and once; an unknown group stays as written, so
+    the doctor's reference check names it."""
+    out = []
+    for n in names or []:
+        out += table[n[1:]] if isinstance(n, str) and n.startswith("@") and n[1:] in table else [n]
+    return list(dict.fromkeys(out))
+
+
 @functools.lru_cache(maxsize=None)
 def global_skills():
     """~/.claude/skills, read once per run rather than once per project (20 x ~140 stats)."""
@@ -720,8 +772,9 @@ def _agents_link(name):
 
 
 def _extra_link(name, forge_skills=None):
-    """The target of our link .agents/skills/<name> for a skill_keep extra: the skill in forge's skills/."""
-    return os.path.join(forge_skills or os.path.join(lib.ROOT, "skills"), name)
+    """The target of our link .agents/skills/<name> for a skill_keep extra: the skill in forge's skills/, wherever its group folder puts it."""
+    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    return leaves(root)[0].get(name) or os.path.join(root, name)
 
 
 def is_forge_agents_link(link, name=None, forge_skills=None):
@@ -797,7 +850,7 @@ def project_extra_skills(prof, skill_keep=None, forge_skills=None):
     if not keep:
         return []
     root = forge_skills or os.path.join(lib.ROOT, "skills")
-    available = set(skill_dirs(root))
+    available = set(leaves(root)[0])
     if not available:
         return []
     sk = (lib.settings().get("skill_keep") or {}) if skill_keep is None else (skill_keep or {})
@@ -959,17 +1012,17 @@ def union(existing, additions):
     return list(dict.fromkeys(list(existing or []) + list(additions)))
 
 
-def expand_extras(rows, sets):
-    """{project file: names} with each `@NAME` replaced by sets[NAME]. A name no set answers to is a ValueError:
-    left as it is, `@NAME` would be written into a project as a skill."""
+def expand_extras(rows, table):
+    """{project file: names} with each `@group` replaced by the leaves `table` (groups(): {group: names}) lists for it. A group no folder
+    answers to is a ValueError: left as it is, `@group` would be written into a project as a skill."""
     out = {}
     for fn, row in rows.items():
         names = []
         for n in row:
             if n.startswith("@"):
-                if n[1:] not in sets:
-                    raise ValueError("config/forge.json skill_keep.extras[%s] names %s, which is not in skill_keep.sets" % (fn, n))
-                names += sets[n[1:]]
+                if n[1:] not in table:
+                    raise ValueError("config/forge.json skill_keep.extras[%s] names %s, which is no group folder of skills/" % (fn, n))
+                names += table[n[1:]]
             else:
                 names.append(n)
         out[fn] = names
@@ -1060,7 +1113,7 @@ def _apply_common(skill_keep, fn, d):
     return changes
 
 
-def resolve_lists(prof, skill_keep, fn, extras=True):
+def resolve_lists(prof, skill_keep, fn, extras=True, table=None):
     """(lists, notes): `prof` (a project file's dict, not changed) with the layers of `skill_keep` on it, and one
     human-readable note for each thing a layer changed. `fn` is the project file's name (NAME.claude.json), the key of
     the per-project rows. Pure: it reads nothing from disk and writes nothing.
@@ -1074,9 +1127,11 @@ def resolve_lists(prof, skill_keep, fn, extras=True):
     notes = []
     rows = skill_keep.get("extras") or {}
     if extras and fn in rows:
+        if table is None:  # the folders are read only when a row names one
+            table = groups(os.path.join(lib.ROOT, "skills")) if any(n.startswith("@") for n in rows[fn]) else {}
         # common_skills folded in HERE too: this branch full-replaces skills_keep, so leaving them to the union below
         # would strip and re-add them every run (a rewrite on each invocation instead of a clean no-op).
-        want = sorted(expand_extras({fn: rows[fn]}, skill_keep.get("sets") or {})[fn])
+        want = sorted(expand_extras({fn: rows[fn]}, table)[fn])
         if fn not in (skill_keep.get("common_exclude") or []):
             want = union(want, _common_names(skill_keep, fn, "common_skills"))
         old = d.get("skills_keep", [])
@@ -1088,3 +1143,23 @@ def resolve_lists(prof, skill_keep, fn, extras=True):
     notes += _apply_common(skill_keep, fn, d)
     notes += _apply_common_plugins(skill_keep, fn, d)
     return d, notes
+
+
+def layered(prof, fn):
+    """`prof` (a project file's dict, as written) with the layers of config/forge.json's skill_keep on it, computed here at every load and
+    never written back. A project with a shared file is resolved with the fields that file sets and only its own keys keep the result:
+    a key the shared file sets is the team's, whole (the shared file's merge overrides it afterwards)."""
+    shared, why = lib.shared_fields(prof) if "shared" in prof else (None, None)
+    if why:  # a refused shared file: the loader names why, on the project as it is written
+        return prof
+    shared = shared or {}
+    d, _ = resolve_lists({**prof, **shared}, lib.settings().get("skill_keep"), fn)
+    return {k: v for k, v in d.items() if k not in shared}
+
+
+def expand_keep(prof):
+    """`prof` with each `@group` of its skills_keep replaced by the skills of that folder of skills/. Not changed when it names none."""
+    keep = prof.get("skills_keep")
+    if not isinstance(keep, list) or not any(isinstance(n, str) and n.startswith("@") for n in keep):
+        return prof
+    return {**prof, "skills_keep": expand_groups(keep, groups(os.path.join(lib.ROOT, "skills")))}

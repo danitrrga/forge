@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """relink_skills.py — keep global skill dirs synced to the single source of truth.
 
-Source of truth:  forge/skills/    (every global skill is FULLY written here)
+Source of truth:  forge/skills/    (every global skill is FULLY written here; a folder without a SKILL.md is a
+                  group (skills/web/defuddle) and its skills are linked flat, by their own name)
 Mirrors (links):  ~/.claude/skills   (Claude Code — every skill in skills/, then each installed forge
                   plugin's plugins/<name>/skills/<skill>; skills/ wins a name both hold)
                   $CODEX_HOME/skills (Codex CLI, ~/.codex/skills by default — ONLY
@@ -23,17 +24,19 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from forge import adapters, lib, plugins, sysutil  # noqa: E402
+from forge import adapters, lib, plugins, skills, sysutil  # noqa: E402
 HOME = lib.HOME
 SRC = os.path.join(ROOT, "skills")
 
 
+def skill_sources():
+    """({leaf name: its folder}, [(name, first path, second path)] of each name two folders hold): the skills of skills/ with their group
+    folders flattened, so skills/web/defuddle is linked as `defuddle` and `web` is never a skill. The first path in sorted order keeps the name."""
+    return skills.leaves(SRC)
+
+
 def skill_names():
-    return [
-        d for d in os.listdir(SRC)
-        if os.path.isdir(os.path.join(SRC, d))
-        and not d.startswith("_") and not d.startswith(".")
-    ]
+    return list(skill_sources()[0])
 
 
 def plugin_skills():
@@ -80,8 +83,10 @@ def main(argv=None, world=None):
     if not ctx.globals:
         return 0  # user-scope files; a SessionStart outside forge leaves them alone
     dry = not ctx.apply
-    names = skill_names() if os.path.isdir(SRC) else []
+    own, dups = skill_sources() if os.path.isdir(SRC) else ({}, [])
+    names = list(own)
     extra, clashes = plugin_skills()
+    clashes = ["relink_skills: skill %s is in %s and in %s, only the first is linked" % (n, a, b) for n, a, b in dups] + clashes
     if not names and not extra:
         # A checkout with no skills/ (a stranger's, before it has any) or none in it: no mirror is
         # made and no link is touched. Said, so a run that did nothing is not mistaken for one that
@@ -110,9 +115,9 @@ def main(argv=None, world=None):
         if trim_to_common:
             if common is None:
                 common = common_skills(world)
-            sources = {n: os.path.join(SRC, n) for n in names if n in common}
+            sources = {n: own[n] for n in names if n in common}
         else:
-            sources = {**extra, **{n: os.path.join(SRC, n) for n in names}}
+            sources = {**extra, **own}
         target_names = list(sources)
         target_set = set(target_names)
         if os.path.islink(t):
