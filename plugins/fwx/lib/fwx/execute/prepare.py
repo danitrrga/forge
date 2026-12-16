@@ -59,6 +59,7 @@ Imports the standard library, fwx.plan, plan_form, plan_step, state, config, sys
 import itertools
 import json
 import os
+import posixpath
 import re
 import shlex
 
@@ -163,12 +164,24 @@ def _repo_checked(top, main, part, cfg):
 
 
 def _ignored(top, tasks):
-    """The task files git ignores in `top` (a tracked file is not ignored: it can be committed)."""
+    """The task files git ignores in `top` (a tracked file is not ignored: it can be committed), but not one whose own task, or a task of
+    an earlier wave, lists a `.gitignore` in its folder or a parent: that task edits the rule itself."""
     files = sorted({plan._norm(f) for t in tasks for f in t["files"]})
     r = git(top, "check-ignore", "-z", "--stdin", input="\0".join(files))
     if r.returncode not in (0, 1):
         raise WaveError("git check-ignore failed in %s: %s" % (top, r.stderr.strip()))
-    return [f for f in r.stdout.split("\0") if f]
+    found = [f for f in r.stdout.split("\0") if f]
+
+    def edited(path, task):
+        """Whether `task`, or an earlier one, lists a `.gitignore` of `path`'s folder or a parent."""
+        for other in tasks:
+            if other is not task and not (other["wave"] < task["wave"]):
+                continue
+            for f in map(plan._norm, other["files"]):
+                if posixpath.basename(f) == ".gitignore" and (posixpath.dirname(f) == "" or path.startswith(posixpath.dirname(f) + "/")):
+                    return True
+        return False
+    return [f for f in found if not any(edited(f, t) for t in tasks if f in map(plan._norm, t["files"]))]
 
 
 def _defaults(top, cfg):
