@@ -324,15 +324,20 @@ def case_resume_three(root, S):
 def case_note_skips_asking(root, S):
     """The note of a red wave CI goes to no worker that is parked on a question of its own (it would read as the answer): wave 2's executor asks, wave 1's CI
     then turns red, the fixer starts, and the asking worker gets no note.
-    Seen red: FAIL: note: the asking executor got no note: got 1, want 0"""
+    Seen red: FAIL: note: the asking executor got no note: got 1, want 0
+    The waits are on the conditions the run records (the forwarded question in its state, the fixer's start), with generous bounds: a pause and a 20 s bound flaked once under load."""
     red = {"hold": True, "conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
     c = CiWorld(TWO, [red, GREEN], behave={"units": {"T2": {"mode": "ask", "question": "which colour?"}}, "files": {"fix-1": {"src/a.py": "a2\n"}}})
     w = c.w
     p = start_run(w, root, "--orchestrator", ORCH, FWX_RUN_LIMIT_S="120", FWX_CI_POLL_S="0.05", FWX_CI_NO_RUN_S="20")
-    S.ok("note: the executor's question reached the orchestrator", bool(wait_for(lambda: [x for x in sent(w, ORCH) if "which colour?" in x["subject"]] or p.poll() is not None)))
-    time.sleep(0.5 * T)  # the run records the forward after the send
+    def forwarded():  # the run records the forwarded question in its state after the send: the condition, not a pause; a read that races the save is "not yet"
+        try:
+            return bool(w.runs() and w.state(w.runs()[0]).get("forwarded"))
+        except (OSError, ValueError):
+            return False
+    S.ok("note: the executor's question reached the orchestrator and the run recorded it", bool(wait_for(lambda: (forwarded() and sent(w, ORCH)) or p.poll() is not None, secs=120 * T)) and forwarded())
     c.go(0)
-    S.ok("note: the fixer started", bool(wait_for(lambda: "fix-1" in [x["unit"] for x in w.starts()] or p.poll() is not None)))
+    S.ok("note: the fixer started", bool(wait_for(lambda: "fix-1" in [x["unit"] for x in w.starts()] or p.poll() is not None, secs=120 * T)))
     t2 = next((k for k, d in w.dispatches().items() if d["unit"] == "T2"), None)
     S.eq("note: the asking executor got no note", len(sent(w, "dispatch:%s" % t2)) if t2 else -1, 0)
     orchestra(w, "orchestration", "send", "--to", "dispatch:%s" % t2, "--subject", "Answer", "--body", "blue")
@@ -360,7 +365,8 @@ def case_settle_fixer(root, S):
 
 def case_old_record_shape(root, S):
     """A state written before the records were kept per wave holds one record (or None) under `wave_ci`: it reads as no records, never as a record of wave 1.
-    Seen red: AttributeError: 'str' object has no attribute 'values'-style crash, or a bogus record: FAIL: old shape: one record reads as none"""
+    Seen red with the dict-of-dicts guard of `wave_ci_recs` removed (only `isinstance(recs, dict)` left):
+      FAIL: old shape: one record and None read as none, a per-wave dict as itself (... if r["wave"] < self.wave_now] ... TypeError: string indices must be integers)"""
     code = ("import sys\nsys.path.insert(0, %r)\nfrom fwx.execute import run\nr = object.__new__(run.Run)\nr.wave_now = 3\nout = []\n"
             "for old in ({'sha': 'abc', 'wave': 1, 'verdict': 'red'}, None, {'1': {'wave': 1, 'verdict': 'green'}}):\n"
             "    r.st = {'wave_ci': old}\n    out.append(r.wave_ci_prev() and r.wave_ci_prev()['verdict'])\nprint(out)\n") % os.path.join(ROOT, "lib")
