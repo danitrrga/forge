@@ -257,7 +257,7 @@ def case_resume_pending(root, S):
     c = CiWorld(TWO, [{"hold": True, "conclusion": "success"}, GREEN], behave={"units": {"T2": "later"}})
     w = c.w
     p = c.start(root)
-    wait_for(lambda: "T2" in [x["unit"] for x in w.starts()] and w.runs() and (w.state(w.runs()[0]).get("wave_ci") or {}).get("sha"))
+    wait_for(lambda: "T2" in [x["unit"] for x in w.starts()] and w.runs() and ((w.state(w.runs()[0]).get("wave_ci") or {}).get("1") or {}).get("sha"))
     head1 = c.pushed()
     kill_group(p)
     run = w.runs()[0]
@@ -295,7 +295,31 @@ def case_resume_fixer(root, S):
     S.eq("resume fixer: the fixer's branch merged before wave 2's", order, ["T1", "fix-1", "T2"])
 
 
-CASES = [case_off, case_on, case_red, case_lost, case_resume_pending, case_resume_fixer]
+def case_resume_three(root, S):
+    """3 waves, wave 1's CI red and fixed beside wave 2, the run cut during wave 3, `--resume`: replaying wave 1 and 2 pushes nothing again (the records are
+    kept per wave, one slot overwritten by wave 2's made the replay start wave 1's CI again), the replayed merge of wave 2 still names the fixer's branch, no
+    second fixer starts, and the run is done.
+    Seen red: FAIL: resume three waves: the run goes on to done: ... run <id> failed: the journal of run <id> has `wave merge` at step ... the run now makes `wave merge`"""
+    three = [task("T1", 1, ["src/a.py"]), task("T2", 2, ["src/b.py"]), task("T3", 3, ["src/c.py"])]
+    red = {"conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
+    c = CiWorld(three, [red, GREEN, GREEN], behave={"units": {"T3": "later"}, "files": {"T1": {"src/a.py": "a1\n"}, "T2": {"src/b.py": "b1\n"}, "T3": {"src/c.py": "c1\n"}, "fix-1": {"src/a.py": "a2\n"}}})
+    w = c.w
+    p = c.start(root)
+    wait_for(lambda: "T3" in [x["unit"] for x in w.starts()], secs=90 * T)
+    kill_group(p)
+    run = w.runs()[0]
+    infos = lambda: len([x for x in c.calls() if x.endswith(" repos/example/toy")])
+    before = infos()
+    helpers.write(w.dir, "go-T3", "")
+    r = c.resume(root, run)
+    m = line_of(r)
+    S.ok("resume three waves: the run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-400:], r.stderr[-300:]))
+    from wave_run_world import units
+    S.eq("resume three waves: one fixer, no worker started again", sorted(units(w)), ["T1", "T2", "T3", "fix-1"])
+    S.eq("resume three waves: the resume asked gh once for the repository (the final gate's push), not for waves 1 and 2 again", infos() - before, 1)
+
+
+CASES = [case_off, case_on, case_red, case_lost, case_resume_pending, case_resume_fixer, case_resume_three]
 
 
 if __name__ == "__main__":
