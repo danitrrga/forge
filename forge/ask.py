@@ -177,7 +177,7 @@ class Context:
         self.name, self.forge, self.proj, self.stack = name, forge, proj, stack
         self.draft = Draft(name, forge, proj)
         self.defs_read = {}  # {profile: its definition} for each existing definition the answers were checked against (apply fills it)
-        self.sets = skills.groups(os.path.join(lib.ROOT, "skills"))  # the folders of skills/ a project can name with `@group`
+        self.sets = skills.groups(os.path.join(lib.STACK, "skills"))  # the folders of skills/ a project can name with `@group`
         self.docs = {}
         self.error = None  # why the tables of config/forge.json cannot be asked about: gather() says it and nothing is asked
         self.installed = sorted(configure.installed_skills())

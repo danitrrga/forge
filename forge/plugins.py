@@ -79,13 +79,13 @@ def list_error(names):
 
 
 def folder(name):
-    return os.path.join(lib.ROOT, "plugins", name)
+    return os.path.join(lib.MACHINE, "plugins", name)
 
 
 def installed():
     """The names of the folders of `plugins/` that hold a forge-plugin.json, sorted."""
     try:
-        names = os.listdir(os.path.join(lib.ROOT, "plugins"))
+        names = os.listdir(os.path.join(lib.MACHINE, "plugins"))
     except FileNotFoundError:
         return []
     return sorted(n for n in names if NAME.match(n) and os.path.isfile(os.path.join(folder(n), FILE)))
@@ -199,9 +199,10 @@ def _union(*lists):
 def merge(prof, names):  # noqa: C901
     """A copy of `prof` with what each plugin of `names` brings: its skills in `skills_keep` of a project that trims skills (one with
     `skills_keep`, or `plugins_keep` that is not empty; adding the list to an untrimmed project would trim it), and its rules and
-    directories in `permissions`, `<PLUGIN>` written `<ROOT>/plugins/<name>`. A checkout under HOME also gets each rule in the home
-    form (`~/.../plugins/<name>`): the system document's paragraph shows the script that way, and Claude Code matches a Bash rule by
-    the prefix of the typed command. A plugin with no folder or that `load` refuses adds nothing. `<ROOT>` is left for lib.resolved."""
+    directories in `permissions`, `<PLUGIN>` written as the plugin's folder (`folder`) in the home form (`~/.forge/plugins/<name>`):
+    the system document's paragraph shows the script that way, and Claude Code matches a Bash rule by the prefix of the typed
+    command; a folder outside HOME keeps its absolute path. A plugin with no folder or that `load` refuses adds nothing. `~` is left for
+    lib.resolved."""
     from forge.system_doc import home_form  # here: a script that never merges (relink_skills.py) does not need system_doc
     out = dict(prof)
     trims = "skills_keep" in out or bool(out.get("plugins_keep"))
@@ -209,9 +210,8 @@ def merge(prof, names):  # noqa: C901
         spec, _ = load(name)
         if spec is None:
             continue
-        here = "%s/plugins/%s" % (lib.ROOT_TOKEN, name)
-        home = "%s/plugins/%s" % (home_form(lib.ROOT.replace("\\", "/")), name)  # as sync_system_doc.py names it
-        roots = [here, home] if home.startswith("~") else [here]  # outside HOME the two are the same path
+        here = home_form(folder(name))  # as sync_system_doc.py names it
+        roots = [here]
         if trims and "*" not in out.get("skills_keep", []):
             out["skills_keep"] = _union(out.get("skills_keep", []), spec["skills"])
         if "claude" in spec["harness"] and out.get("plugins_keep"):
@@ -242,7 +242,7 @@ def setup_commands(name, project):
     """The `setup` commands of plugin `name` with `<PROJECT>` written as `project` (what `forge project add` runs); [] for a plugin that
     cannot be read."""
     spec, _ = load(name)
-    return [c.replace("<PROJECT>", project).replace(TOKEN, "%s/plugins/%s" % (lib.ROOT_TOKEN, name)) for c in spec["setup"]] if spec else []
+    return [c.replace("<PROJECT>", project).replace(TOKEN, lib.portable(folder(name))) for c in spec["setup"]] if spec else []
 
 
 def _remote_name(ppath):
@@ -909,7 +909,7 @@ def _remove(name):
 def _list():
     pinned, rows = pins(), {}
     try:
-        names = os.listdir(os.path.join(lib.ROOT, "plugins"))
+        names = os.listdir(os.path.join(lib.MACHINE, "plugins"))
     except FileNotFoundError:
         names = []
     for n in sorted(set(pinned) | {x for x in names if NAME.match(x)}):

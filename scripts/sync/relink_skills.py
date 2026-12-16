@@ -26,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 from forge import adapters, lib, plugins, skills, sysutil  # noqa: E402
 HOME = lib.HOME
-SRC = os.path.join(ROOT, "skills")
+SRC = os.path.join(lib.STACK, "skills")
 
 
 def skill_sources():

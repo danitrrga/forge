@@ -361,7 +361,7 @@ def _agents_links(run, pp, forge_skills):
 def _by_construction(run, scope):
     """What forge made that needs no claim, in scope. Returns how many items it found."""
     n = 0
-    forge_skills = os.path.realpath(os.path.join(lib.ROOT, "skills"))
+    forge_skills = os.path.realpath(os.path.join(lib.STACK, "skills"))
     for agent, d in SKILL_DIRS.items():
         if not scope.has("whole", agent) or not os.path.isdir(d):
             continue

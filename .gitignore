@@ -1,108 +1,26 @@
-# The engine allowlist: what the public history tracks. Everything else is private data.
-#
-# `/*` ignores every top-level entry; each `!/dir/` below lets one back in, and a `/dir/*` pair
-# narrows a directory that is only partly public. Last match wins, so order matters. A new file
-# in an allowlisted directory is public; a new file anywhere else is private until a line here
-# names it (`forge commit` says which line). At the split this file becomes the engine's own
-# .gitignore, and until then `git ls-files -c -i --exclude-from=publish/engine.gitignore` lists
-# what it would leave out.
-/*
-
-# Root files the engine owns.
-!/.gitignore
-!/README.md
-!/LICENSE
-!/NOTICE
-!/.gitleaksignore
-!/AGENTS.md
-!/.coderabbit.yaml
-!/.gitattributes
-
-# Whole directories.
-!/bin/
-!/forge/
-!/githooks/
-!/examples/
-!/.github/
-!/.claude-plugin/
-!/repo-kit
-!/tests/
+# The engine's ignore file. The person's own setup is not in this folder: `~/forge` holds their config/ and skills/, `~/.forge`
+# their credentials, data, logs and state. What is listed first is what an old checkout may still hold here.
+/config/
+/skills/
+/credentials/
+/data/
+/logs/
+/design/
+/.fwx/
+/CLAUDE.md
+/CLAUDE.local.md
+/AGENTS.local.md
+/.forge-data.git
 /tests/test_gate.py
-
-# hooks/: the guards, the read scanner, Ponytail's scoping, and their tests.
-!/hooks/
-/hooks/*
-!/hooks/guard_tool_use.py
-!/hooks/consent_guard.py
-!/hooks/worktree_guard.py
-!/hooks/read-injection-scanner.js
-!/hooks/ponytail_subagent.py
-!/hooks/test_ponytail_subagent.py
-!/hooks/test_guard_tool_use.py
-!/hooks/test_guard_mutants.py
-!/hooks/test_guard_windows_spellings.py
-!/hooks/test_consent_guard.py
-!/hooks/test_consent_mutants.py
-!/hooks/test_worktree_guard.py
-!/hooks/test_read_injection_scanner.py
-!/hooks/test_read_injection_scanner.mjs
-
-# scripts/: the metrics, the maintenance scripts, the dev tools (the review clone among them), and the sync generators with their tests.
-!/scripts/
-/scripts/*
-!/scripts/metrics/
-!/scripts/bench/
-!/scripts/sync/
-!/scripts/consent/
-!/scripts/maintenance/
-!/scripts/dev/
-/scripts/sync/*
-# scripts/dev/: the public tools one by one; gate.py, the merge gate, is the checkout owner's.
-/scripts/dev/*
-!/scripts/dev/review_clone.py
-!/scripts/dev/newcomer.py
-!/scripts/dev/dryrun_cmp.py
-!/scripts/dev/posix_calls.py
-!/scripts/dev/posix_baseline.txt
-!/scripts/dev/support_table.py
-!/scripts/dev/live_check.py
-!/scripts/sync/relink_skills.py
-!/scripts/sync/materialise_skills.py
-!/scripts/sync/verify_skill_refs.py
-!/scripts/sync/sync_skill_keep.py
-!/scripts/sync/sync_agent_config.py
-!/scripts/sync/sync_system_doc.py
-!/scripts/sync/memory_doctor.py
-!/scripts/sync/test_relink_skills.py
-!/scripts/sync/test_sync_skill_keep.py
-!/scripts/sync/test_sync_system_doc.py
-!/scripts/sync/test_memory_doctor.py
-
-# docs/: the README's images and the two harness documents; the rest of docs/ is the checkout owner's.
-!/docs/
+/scripts/dev/gate.py
+# docs/: the README's images and the two harness documents are public; the rest is the checkout owner's.
 /docs/*
 !/docs/assets/
 !/docs/harness-facts.md
 !/docs/harness-support.md
-
-# config/: the lock only.
-!/config/
-/config/*
-# The lock records the versions a release ships (forge lock); the engine publishes it.
-!/config/forge.lock.json
-
-# plugins/: fwx, the agentic-workflow framework, is part of the engine; every other plugin
-# (a separate repo of its own, e.g. cache-tax) stays private. fwx's local-only paths are
-# ignored: its project state (.fwx/); its own .gitignore already ignores .claude/ and __pycache__/.
-!/plugins/
-/plugins/*
-!/plugins/fwx/
+# fwx's local-only paths (its own .gitignore ignores .claude/ and __pycache__/).
 /plugins/fwx/.fwx/
 
-# The private history lives here, in the same folder.
-/.forge-data.git
-
-# ---- today's .gitignore, verbatim ----
 # The credential store — app secrets, OAuth files. Never commit.
 credentials/
 config/secrets.json

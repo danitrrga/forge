@@ -42,7 +42,7 @@ import sys
 
 from forge import adapters, lib, mcp, memory, plugins, skills, sysutil, world as worlds
 
-CFG = os.path.join(lib.ROOT, "config")
+CFG = os.path.join(lib.STACK, "config")
 
 # The agents of a project do not write in forge's homes: the stack `~/forge` (lib.STACK), the machine folder `~/.forge` (lib.MACHINE) and
 # the engine checkout, three fixed `Edit` rules per project, never read from git (a new folder is covered at once). A deny beats any allow

@@ -172,11 +172,14 @@ def main_checkout(root):
 
 def load_deny(root):
     """The private list as [(line number, compiled pattern)], None when the file is not there. A linked
-    worktree has no private files of its own, so it reads the main checkout's."""
+    worktree has no private files of its own, so it reads the main checkout's; the engine has none at all (config/ is the
+    stack's): the last place is the stack's own `config/publish-deny.txt`."""
     p = os.path.join(root, DENY)
     if not os.path.exists(p):
         main = main_checkout(root)
         p = os.path.join(main, DENY) if main else p
+    if not os.path.exists(p):
+        p = os.path.join(lib.STACK, DENY)
     if not os.path.exists(p):
         return None
     pats = []

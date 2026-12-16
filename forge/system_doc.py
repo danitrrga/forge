@@ -7,6 +7,7 @@ import os
 from forge import lib, sysutil
 
 ROOT_FS = lib.ROOT.replace("\\", "/")  # forward-slash form for doc text
+STACK_FS = lib.STACK.replace("\\", "/")  # the stack, where the canonical doc lives
 
 
 def home_form(path):
@@ -31,13 +32,13 @@ def doc_text(canon):
 # it in docs/ until the owner moves it, and the engine's code runs at its SessionStart in between: docs/ is read until
 # config/ has the file, so the sync never stops on a missing doc and init never writes an example over the owner's.
 LEGACY = os.path.join(lib.ROOT, "docs", "AGENT-SYSTEM.md")
-_REL = "docs" if os.path.exists(LEGACY) and not os.path.exists(os.path.join(lib.ROOT, "config", "AGENT-SYSTEM.md")) else "config"
-CANON = os.path.join(lib.ROOT, _REL, "AGENT-SYSTEM.md")
+_REL = "docs" if os.path.exists(LEGACY) and not os.path.exists(os.path.join(lib.STACK, "config", "AGENT-SYSTEM.md")) else "config"
+CANON = os.path.join(lib.ROOT if _REL == "docs" else lib.STACK, _REL, "AGENT-SYSTEM.md")
 
 
 def _banner(rel):
     return ("<!-- GENERATED — DO NOT EDIT. Synced from "
-            + ROOT_FS + "/" + rel + "/AGENT-SYSTEM.md by "
+            + (ROOT_FS if rel == "docs" else STACK_FS) + "/" + rel + "/AGENT-SYSTEM.md by "
             "scripts/sync/sync_system_doc.py. Edit the canonical copy in forge. -->\n\n")
 
 

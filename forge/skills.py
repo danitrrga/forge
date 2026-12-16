@@ -774,7 +774,7 @@ def _agents_link(name):
 
 def _extra_link(name, forge_skills=None):
     """The target of our link .agents/skills/<name> for a skill_keep extra: the skill in forge's skills/, wherever its group folder puts it."""
-    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    root = forge_skills or os.path.join(lib.STACK, "skills")
     return leaves(root)[0].get(name) or os.path.join(root, name)
 
 
@@ -792,7 +792,7 @@ def is_forge_agents_link(link, name=None, forge_skills=None):
         return False
     if raw == _agents_link(name) or os.path.normpath(raw) == os.path.normpath(_agents_link(name)):
         return True
-    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    root = forge_skills or os.path.join(lib.STACK, "skills")
     try:
         target = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(link), raw)
         return sysutil.is_inside(target, root) and not sysutil.same(target, root)
@@ -838,7 +838,7 @@ def forge_agents_links(ppath, forge_skills=None):
         return [], err
     if not os.path.isdir(dst):
         return [], None
-    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    root = forge_skills or os.path.join(lib.STACK, "skills")
     return [x for x in sorted(os.listdir(dst)) if is_forge_agents_link(os.path.join(dst, x), x, root)], None
 
 
@@ -850,7 +850,7 @@ def project_extra_skills(prof, skill_keep=None, forge_skills=None):
     keep = prof.get("skills_keep")
     if not keep:
         return []
-    root = forge_skills or os.path.join(lib.ROOT, "skills")
+    root = forge_skills or os.path.join(lib.STACK, "skills")
     available = set(leaves(root)[0])
     if not available:
         return []
@@ -884,7 +884,7 @@ def mirror_for_codex(ctx, prof):
     # them (README-VENDOR-POLICY.md, AUDIT-SYNTHESIS.md) and any
     # half-made directory that would show up in Codex's listing as a broken entry.
     own = sorted(skill_dirs(src)) if os.path.isdir(src) else []
-    forge_skills = os.path.join(lib.ROOT, "skills")
+    forge_skills = os.path.join(lib.STACK, "skills")
     extras = project_extra_skills(prof, forge_skills=forge_skills)
     # {name: (link target string, resolved source path for sysutil.same)}
     wanted = {name: (_agents_link(name), os.path.join(src, name)) for name in own}
@@ -1129,7 +1129,7 @@ def resolve_lists(prof, skill_keep, fn, extras=True, table=None):
     rows = skill_keep.get("extras") or {}
     if extras and fn in rows:
         if table is None:  # the folders are read only when a row names one
-            table = groups(os.path.join(lib.ROOT, "skills")) if any(n.startswith("@") for n in rows[fn]) else {}
+            table = groups(os.path.join(lib.STACK, "skills")) if any(n.startswith("@") for n in rows[fn]) else {}
         # common_skills folded in HERE too: this branch full-replaces skills_keep, so leaving them to the union below
         # would strip and re-add them every run (a rewrite on each invocation instead of a clean no-op).
         want = sorted(expand_extras({fn: rows[fn]}, table)[fn])
@@ -1163,4 +1163,4 @@ def expand_keep(prof):
     keep = prof.get("skills_keep") if isinstance(prof, dict) else None  # a project file that is no JSON object reaches here unread: project_error names it
     if not isinstance(keep, list) or not any(isinstance(n, str) and n.startswith("@") for n in keep):
         return prof
-    return {**prof, "skills_keep": expand_groups(keep, groups(os.path.join(lib.ROOT, "skills")))}
+    return {**prof, "skills_keep": expand_groups(keep, groups(os.path.join(lib.STACK, "skills")))}

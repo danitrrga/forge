@@ -160,12 +160,12 @@ def state_hint():
 
 
 def definition_path(name):
-    return os.path.join(lib.ROOT, "config", "profile-defs", name + ".json")
+    return os.path.join(lib.STACK, "config", "profile-defs", name + ".json")
 
 
 def definition(name):
     """config/profile-defs/<name>.json as a dict with every key present, or ProfileError saying why not."""
-    rel = os.path.relpath(definition_path(name), lib.ROOT)
+    rel = os.path.relpath(definition_path(name), lib.STACK)
     try:
         text = lib.read_text(definition_path(name))
     except lib.Unreadable as e:
@@ -240,7 +240,7 @@ def resolve(project, prof, profile):
     except ProfileError as e:
         raise fail(e)
     sk = _skill_keep()
-    table = skills.groups(os.path.join(lib.ROOT, "skills"))
+    table = skills.groups(os.path.join(lib.STACK, "skills"))
     names = d["skills"] + row.get("skills", [])
     for n in names:
         if n.startswith("@") and n[1:] not in table:
@@ -254,7 +254,7 @@ def resolve(project, prof, profile):
     if extra:
         raise fail("the row assigns a server to the kind '%s', which the definition does not list (server_kinds: %s)"
                    % (extra[0], ", ".join(d["server_kinds"]) or "none"))
-    doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))
+    doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"))
     registry = doc.get("servers") if isinstance(doc, dict) and isinstance(doc.get("servers"), dict) else {}
     servers = []
     for kind in d["server_kinds"]:
@@ -440,7 +440,7 @@ def _contributes(prof, profile, lists):
     a plugin, a server or instructions. The common layer is in resolve()'s lists, so they cannot say it."""
     d, row = definition(profile), prof["profiles"]["offered"][profile]
     names = d["skills"] + row.get("skills", [])
-    return bool(skills.expand_extras({profile: names}, skills.groups(os.path.join(lib.ROOT, "skills")))[profile]
+    return bool(skills.expand_extras({profile: names}, skills.groups(os.path.join(lib.STACK, "skills")))[profile]
                 or d["plugins"] or row.get("plugins") or lists["servers"] or lists.get("instructions"))
 
 

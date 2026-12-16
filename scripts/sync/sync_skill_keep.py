@@ -38,7 +38,7 @@ import os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOME = os.path.expanduser("~")
 GLOBAL_SKILLS = os.path.join(HOME, ".claude", "skills")
-PROF = os.path.join(ROOT, "config", "projects")
+PROF = os.path.join(lib.STACK, "config", "projects")
 sys.path.insert(0, ROOT)
 from forge import lib, skills  # noqa: E402
 CHECK = "--check" in sys.argv
@@ -61,7 +61,7 @@ def expand_extras(rows, table):
         sys.exit("! %s" % e)
 
 
-EXTRAS = expand_extras(SKILL_KEEP.get("extras") or {}, skills.groups(os.path.join(ROOT, "skills")))
+EXTRAS = expand_extras(SKILL_KEEP.get("extras") or {}, skills.groups(os.path.join(lib.STACK, "skills")))
 COMMON_SKILLS = SKILL_KEEP.get("common_skills") or []
 COMMON_PERMISSIONS = SKILL_KEEP.get("common_permissions") or {"allow": []}
 COMMON_ENV = SKILL_KEEP.get("common_env") or {}

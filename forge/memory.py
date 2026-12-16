@@ -15,7 +15,7 @@ ROOT = lib.ROOT
 # observations spent four months in the wrong database. The path must be absolute; the package rejects a relative one loudly and
 # a missing one silently resolves to the single shared default.
 LITE_PLUGIN = "claude-mem-lite@sdsrss"
-LITE_ROOT = os.path.join(ROOT, "data", "memory-lite")
+LITE_ROOT = os.path.join(lib.MACHINE, "data", "memory-lite")
 
 # claude-mem (thedotmack) was retired: every project uses claude-mem-lite. Its stores stay on disk under data/memory/ as an archive.
 # A project that grants either half again would bring back a worker per store and capture hooks

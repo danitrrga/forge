@@ -25,7 +25,7 @@ import subprocess
 from forge import lib, sysutil
 
 # config/toolchain.json is user data (the engine's git ignores config/); examples/toolchain.json is the template.
-MANIFEST = os.path.join(lib.ROOT, "config", "toolchain.json")
+MANIFEST = os.path.join(lib.STACK, "config", "toolchain.json")
 SECTIONS = ("tools", "pip")
 OSES = ("linux", "macos", "windows")  # the values of a tool's `os`
 TRACKS = ("latest", "frozen")  # what `forge update` does with an entry: follow upstream, or leave it (the why says why)

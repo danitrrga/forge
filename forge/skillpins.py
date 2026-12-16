@@ -170,7 +170,7 @@ def main(argv):
             print("! %s: %s" % (e["name"], why))
             failed = 1
             continue
-        dest = os.path.join(lib.ROOT, "skills", *e.get("group", e["name"]).split("/"))
+        dest = os.path.join(lib.STACK, "skills", *e.get("group", e["name"]).split("/"))
         have = read_tree(dest) if os.path.isdir(dest) else {}
         if "group" in e:  # the pin's own folders only: the group's other skills are the owner's
             tops = {rel.split(os.sep)[0] for rel in want}

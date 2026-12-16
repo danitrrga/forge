@@ -128,7 +128,7 @@ def _common_skills():
 
 def _forge_skills_path():
     from forge import lib
-    return _norm_slash(os.path.realpath(os.path.join(lib.ROOT, "skills")))
+    return _norm_slash(os.path.realpath(os.path.join(lib.STACK, "skills")))
 
 
 def _claimed_entry_paths(path):
@@ -1296,7 +1296,7 @@ def uninstall(run, scope):
 
     # 5. Per-project .agents/mcp_config.json
     if scope.has("whole", "agy", "project"):
-        reg_doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"), quiet=True)
+        reg_doc = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"), quiet=True)
         reg_keys = set(reg_doc.get("servers", {})) if isinstance(reg_doc, dict) and isinstance(reg_doc.get("servers"), dict) else set()
         for pp in scope.ppaths:
             mp = project_mcp_path(pp)

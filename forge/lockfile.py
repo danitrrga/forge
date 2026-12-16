@@ -1,11 +1,11 @@
-"""config/forge.lock.json: the versions forge ships that mise does not install (in the data history: docs/toolchain-design.md section 4).
+"""config/forge.lock.json of the stack (~/forge): the versions forge ships that mise does not install (in the data history: docs/toolchain-design.md section 4).
 
 `forge lock` reads what is on this machine and writes the file; `forge update --check [--md]` prints it next to the
 pins of config/toolchain.json, for release notes. A release is a commit of both, so a newcomer gets the versions
 the maintainer runs. Three sections:
 
-  plugins  Claude Code plugins: the newest install of each (installed_plugins.json lists one per project), less
-           the names in config/forge.json `lock_exclude`: the lock is published, and a plugin of the user's own is not
+  plugins  Claude Code plugins: the newest install of each (installed_plugins.json lists one per project); the
+           lock is the stack's own file, `lock_exclude` is gone
   skills   outside skills, from each skills/<name>/NOTICE.md: a repository and a commit, or an npm package
   mcp      the package each `npx` server in config/mcp-registry.json launches, by package (a server's name can
            carry a project's), with the version as written or "floating" (resolving it needs the network, and
@@ -27,7 +27,7 @@ FROM_NPM = re.compile(r"From the npm package (\S+@\S+) \(")
 
 
 def path():
-    return os.path.join(lib.ROOT, "config", "forge.lock.json")
+    return os.path.join(lib.STACK, "config", "forge.lock.json")
 
 
 def dumps(doc):
@@ -38,9 +38,9 @@ def plugins():
     """{"name@market": {"version", "sha"?}}: the entry with the newest lastUpdated of each plugin."""
     raw = lib.read_json(os.path.join(lib.HOME, ".claude", "plugins", "installed_plugins.json"))
     doc = raw.get("plugins") if isinstance(raw, dict) and isinstance(raw.get("plugins"), dict) else {}
-    out, skip = {}, lib.settings().get("lock_exclude") or []
+    out = {}
     for name, installs in doc.items():
-        if name in skip or not isinstance(installs, list):
+        if not isinstance(installs, list):
             continue
         entries = [e for e in installs if isinstance(e, dict) and "version" in e]
         if not entries:
@@ -86,7 +86,7 @@ def _notices(base, rel=()):
 def skills(problems):
     """{skill or group: pin} for each NOTICE.md under skills/ (a flat skill by its name, one in a group or a group's own by its folder path);
     one that records no pin is a line in `problems`."""
-    out, base = {}, os.path.join(lib.ROOT, "skills")
+    out, base = {}, os.path.join(lib.STACK, "skills")
     for parts in _notices(base):
         name, f = "/".join(parts), os.path.join(base, *parts, "NOTICE.md")
         with open(f, encoding="utf-8") as fh:
@@ -102,7 +102,7 @@ def mcp():
     """{package: version} for the `npx` servers of the registry: the first argument that is no flag, split at the
     version's `@` (a leading one is the scope's), "floating" when there is none or it is `latest`."""
     out = {}
-    raw = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))
+    raw = lib.read_json(os.path.join(lib.STACK, "config", "mcp-registry.json"))
     servers = raw.get("servers") if isinstance(raw, dict) and isinstance(raw.get("servers"), dict) else {}
     for server in servers.values():
         if isinstance(server, dict) and server.get("command") == "npx":
