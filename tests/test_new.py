@@ -111,7 +111,7 @@ def engine_base():
 
 
 class World:
-    def __init__(self, tag, origin=True):
+    def __init__(self, tag, origin=True, mutate=()):
         """`origin`: the engine copy has a github.com origin and a fetched default branch, as the checkout a gate caller is pinned to has."""
         self.top = sandbox.mkdtemp("new-%s-" % tag)
         self.root, self.home = os.path.join(self.top, "forge"), os.path.join(self.top, "home")
@@ -120,6 +120,15 @@ class World:
         for d in (self.home, os.path.join(self.home, ".claude"), self.projects, self.cwd, self.tmp, self.logs):
             os.makedirs(d)
         shutil.copytree(engine_base(), self.root)
+        self.anchors_missing = []
+        for rel, old, new, *every in mutate:  # a control: one place of the engine copy changed; a fourth item True replaces every occurrence
+            p = os.path.join(self.root, rel)
+            text = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+            if text.count(old) < 1 or (text.count(old) != 1 and not every):
+                self.anchors_missing.append("control anchor not found in %s: %r" % (rel, old))
+                continue
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(text.replace(old, new))
         if origin:
             sandbox.git(self.root, "remote", "add", "origin", "https://github.com/example-org/forge.git")
             sandbox.git(self.root, "update-ref", "refs/remotes/origin/master", "HEAD")
@@ -170,6 +179,20 @@ class World:
         except OSError:
             return []
 
+    def path(self, *parts):
+        return os.path.join(self.root, *parts)
+
+    def snapshot(self):
+        """Every file of the world by kind, mode and content (not mtime), the write log left out; .git directories are not walked
+        by sandbox.manifest, so their paths are added."""
+        snap = {k: v[:3] for k, v in sandbox.manifest(self.top).items() if k != "log" and not k.startswith("log" + os.sep)
+                and not k.startswith("home" + os.sep + ".local")}
+        for d, dirs, _ in os.walk(self.top):
+            if ".git" in dirs:
+                snap[os.path.relpath(os.path.join(d, ".git"), self.top) + "/"] = ("dir-git",)
+                dirs.remove(".git")
+        return snap
+
     def project(self, name="myapp"):
         return os.path.join(self.projects, name)
 
@@ -197,6 +220,14 @@ class World:
         sandbox.git(d, "add", "-A")
         sandbox.git(d, "commit", "-q", "-m", "first")
         return d
+
+
+def changed(before, after):
+    return sorted(k for k, v in after.items() if before.get(k) != v)
+
+
+def left_behind(before, after):
+    return changed(before, after) + [k for k in before if k not in after]
 
 
 def sections_of(out):

@@ -1,42 +1,21 @@
 #!/usr/bin/env python3
-"""4.4 U6: the questions of `forge new NAME` and `forge new @NAME` (forge/ask.py), in the owner's order, and what each answer writes.
-Every run is in a toy world of tests/sandbox.py (test_new.World): W/forge with its own config, W/home with four toy skills, W/projects.
-A question is answered by recorded keys and lines through tests' own driver (a script that replaces `ask.make_asker` and calls
-`forge.cli.main`), so what the owner would press is tested without a terminal, and the flags run through `bin/forge` as an agent runs them.
+"""The questions and answers of `forge new @NAME` (forge/ask.py), in a toy world of tests/sandbox.py (test_new.World): W/forge with its own
+config, W/home with four toy skills, W/projects. The project `demo` is written directly (`forge new NAME` is gone: `forge project add`
+makes projects, and its suite is test_new.py). A question is answered by recorded keys and lines through the test's own driver (a script
+that replaces `ask.make_asker` and calls `forge.cli.main`), so what the owner would press is tested without a terminal.
 
-Assertions, each seen failing once: the control of each was a world whose engine copy is mutated in one place; its failure message is
-what is quoted, and the assertion must produce it; the controls are no longer run.
-  - the questions come in the owner's order: profiles, sets, skills, servers, memory, stack.
-      control (the servers block moved before the skills block): `order: servers before skills`
-  - the same data by flags and by recorded keys and lines writes the same project file and the same forge.json row.
-      control (the flags' final list kept in the order it was typed): `flags and prompts differ`
-  - the final list the owner edited (a skill off, a skill on) is what reaches the file.
-      control (the edited list ignored): `edited list did not reach the file`
-  - `forge new @NAME` in a made project leaves the profiles row, the project's default label and the definition.
-      control (no definition written): `forge new @code left no definition`
-  - `forge new @list` makes a profile called list; `@-x`, `@@x` and `@Bad` are refused with the reason and write nothing.
-      controls (a reserved word list; no name check): `profile named 'list' rejected`, `profile named '-x' created`
-  - a profile with nothing answered and no definition, with no terminal: exit 2 naming every such profile in ONE error, nothing written.
-      control (the check taken out): `a profile with nothing was made`
-  - a failure after the first write (the project file's step fails) leaves the world as it was, definitions and their folder included.
-      control (the definitions' folder not on the undo list): `left behind`
-  - a failure after `forge new @NAME` wrote its definition leaves the world as it was.
-      control (that rollback taken out): `left behind`
-  - the "new profile" row of the `forge config NAME` screen, toggled, asks a name and the questions and leaves the profile.
-      control (the row does nothing): `the new-profile row made no profile`
-  - the plan shows every answer, and the dry-run writes nothing.
-      control (a plan without the answers): `the plan does not show`
-  - CodeRabbit's round on pull request 191 (each seen failing against the code before it):
-      the common layer's memory plugin counts as a backend: `common memory plugin: exit 0, want 2 saying one per project`;
-      a restore that fails says where the original is saved and never to remove the file: `the message does not say how to put the project file back`;
-      the creation lock is held while the file is put back: `lock released before rollback` (the probe printed `LOCK FREE DURING RESTORE`);
-      a chosen skill's opt-out is written, not only planned: `opt-out kept: alpha chosen, common_opt_out of demo is still ['alpha']`;
-      an extras row or an existing definition edited while the plan waits stops the run: `an extras row edited meanwhile: exit 0, want 2 saying changed meanwhile`,
-      `a definition edited meanwhile (@code): exit 0, want 2 saying changed meanwhile`.
-Also: the old behaviour (no new flag, no terminal) is test_new.py's, unchanged.
-
-Seen failing first (this file, before forge/ask.py existed): `forge new demo --profiles code ...` died with `unrecognized arguments:
---profiles code` (exit 2) and every assertion failed."""
+Each case was seen failing once against a world whose engine copy was mutated in one place (the two that still run it are named `mutate`):
+  - `forge new @NAME` in a project leaves the profiles row, the default label and the definition: `forge new @code left no definition`.
+  - `@list` is a profile; `@-x`, `@@x`, `@Bad`, `@default` are refused with the reason and write nothing.
+  - a failure after the definition was written leaves the world as it was (mutate: INJECT_PROFILE): `left behind`.
+  - the "new profile" row of the `forge config NAME` screen makes a profile: `the new-profile row made no profile`.
+  - a profile that resolves to nothing, or to an unknown skill set, is refused before the first write.
+  - a restore that fails says where the original is saved: `the message does not say how to put the project file back`; the creation
+    lock is held while the file is put back: `lock released before rollback`.
+  - Ctrl-C at the name of the screen's new profile: exit 130, no traceback, nothing written.
+  - a frozen project is refused; two servers of one kind are refused: `both the kind`.
+Cases of `forge new NAME` (order of the questions, flags against prompts, the stack and memory questions, the plan, the confirmation) went
+with the command: forge project add."""
 import json
 import os
 import subprocess
@@ -153,7 +132,7 @@ def answered(**over):
 
 
 def write_json(path, doc):
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(doc, fh, indent=2)
         fh.write("\n")
 
@@ -224,41 +203,6 @@ FULL_KEYS = [["space", "enter"],                 # sets: ARCH_SET
 PROJECT_LINES = [""]                             # profiles: none
 
 
-def a_order(w):
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--apply"], [list(k) for k in FULL_KEYS], list(PROJECT_LINES))
-    bad = []
-    if asked is None:
-        return ["the driver did not report the questions: %s" % tail(out)]
-    if "servers" in asked and "skills" in asked and asked.index("servers") < asked.index("skills"):
-        bad.append("order: servers before skills (%s)" % asked)
-    elif asked != ORDER:
-        bad.append("order: asked %s, want %s" % (asked, ORDER))
-    return bad
-
-
-def a_same_by_flags_and_prompts(w):
-    """w makes `byflags` by flags, then `byprompts` by the same data recorded as keys and lines, in two projects of one world; the
-    files compare with the project's own path and name left out."""
-    bad = []
-    # the final list is typed out of order on purpose: the file must not depend on how it was typed
-    code, out = w.forge("new", "byflags", "--stack", "generic", "--sets", "ARCH_SET", "--skills", "gamma,delta,alpha,beta", "--server",
-                        "plain", "--memory", "none", "--profiles", "none", "--apply")
-    if code != 0:
-        bad.append("flags: exit %d: %s" % (code, tail(out)))
-    keys = [["space", "enter"],                  # sets: ARCH_SET
-            ["down", "down", "space", "down", "space", "enter"],   # final list: alpha, beta on already; delta and gamma on
-            ["down", "space", "enter"],          # servers: analytics-demo, plain -> plain
-            ["enter"],                           # memory: none
-            ["enter"]]                           # stack: nothing
-    code, out, asked = asked_run(w, ["new", "byprompts", "--stack", "generic", "--apply"], keys, [""])
-    if code != 0:
-        bad.append("prompts: exit %d: %s" % (code, tail(out)))
-    a, b = comparable_pair(w, "byflags", "byprompts")
-    if a != b:
-        bad.append("flags and prompts differ: %s | %s" % (a, b))
-    return bad
-
-
 def comparable_pair(w, one, two):
     out = []
     for name in (one, two):
@@ -269,20 +213,12 @@ def comparable_pair(w, one, two):
     return out
 
 
-def a_edited_list(w):
-    keys = [["space", "enter"],                  # sets: ARCH_SET (alpha, beta)
-            ["down", "space", "down", "down", "space", "enter"],  # final list: beta off, gamma on -> alpha, gamma
-            ["enter"], ["enter"], ["enter"]]
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--apply"], keys, [""])
-    row = row_of(w)
-    if code != 0 or row != ["alpha", "gamma"]:
-        return ["edited list did not reach the file: exit %d, row %s: %s" % (code, row, tail(out))]
-    return []
-
-
 def made_demo(w):
-    code, out = w.forge("new", "demo", "--stack", "generic", "--apply")
-    return [] if code == 0 else ["demo was not made: exit %d: %s" % (code, tail(out))]
+    """The project `demo` a profile is made in: its folder and its project file, as `forge project add` leaves them (forge new NAME is gone)."""
+    folder = w.project("demo")
+    os.makedirs(folder, exist_ok=True)
+    write_json(w.path("config", "projects", "demo.claude.json"), {"project": "demo", "project_path": folder, "servers": []})
+    return []
 
 
 def a_profile_here(w):
@@ -325,48 +261,6 @@ def a_profile_names(w):
     return bad
 
 
-def a_nothing_answered(w):
-    before = w.snapshot()
-    code, out = w.forge("new", "demo", "--stack", "generic", "--profiles", "code,docs", "--sets", "none", "--server", "none", "--memory", "none",
-                        "--apply")
-    bad = []
-    if code != 2 or "@code" not in out or "@docs" not in out or len([l for l in out.splitlines() if l.strip()]) != 1:
-        bad.append("a profile with nothing was made or not named in one error: exit %d: %s" % (code, tail(out)))
-    if w.snapshot() != before or os.path.lexists(w.project("demo")):
-        bad.append("a profile with nothing was made: it wrote %s" % test_new.changed(before, w.snapshot())[:4])
-    # --stack missing and the answers missing: one error naming both
-    code, out = w.forge("new", "demo", "--profiles", "code", "--apply")
-    if code != 2 or "--stack" not in out or "@code" not in out or len([l for l in out.splitlines() if l.strip()]) != 1:
-        bad.append("--stack and the profile's answer not named together: exit %d: %s" % (code, tail(out)))
-    return bad
-
-
-def a_partial_answers(w):
-    """One question flag given, no terminal or --yes: every other question must be answered by its flag, all named in one error."""
-    bad = []
-    before = w.snapshot()
-    code, out = w.forge("new", "demo", "--stack", "generic", "--sets", "ARCH_SET", "--apply")
-    if (code != 2 or any(f not in out for f in ("--profiles", "--server", "--memory")) or len([l for l in out.splitlines() if l.strip()]) != 1):
-        bad.append("a partial answer: exit %d, want 2 naming --profiles, --server and --memory in one line: %s" % (code, tail(out)))
-    if w.snapshot() != before or os.path.lexists(w.project("demo")):
-        bad.append("a partial answer wrote %s" % test_new.changed(before, w.snapshot())[:4])
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--profiles", "none", "--yes", "--apply"], [], [])
-    if code != 2 or "--server" not in out or asked != []:
-        bad.append("--yes in a terminal with one answer: exit %d, asked %s, want 2 naming --server: %s" % (code, asked, tail(out)))
-    code, out = w.forge("new", "demo", "--stack", "generic", "--ui", "--apply")
-    if code != 2 or "--memory" not in out:
-        bad.append("a stack flag alone: exit %d, want 2 naming --memory: %s" % (code, tail(out)))
-    code, out = w.forge("new", "demo", "--stack", "generic")  # no new flag: as on master
-    if code != 0 or "PLAN" not in out:
-        bad.append("no new flag: exit %d, want the plan of master: %s" % (code, tail(out)))
-    bad += made_demo(w)
-    before = w.snapshot()
-    code, out = w.forge("new", "@code", "--sets", "ARCH_SET", "--apply", cwd=w.project("demo"))
-    if code != 2 or "--server" not in out or w.snapshot() != before:
-        bad.append("forge new @code with the sets and no --server: exit %d, want 2 naming --server and nothing written: %s" % (code, tail(out)))
-    return bad
-
-
 def a_resolves(w):
     """A profile is resolved as it will be before the first write: a definition that does not resolve, or that gives nothing, is refused."""
     bad = made_demo(w)
@@ -382,19 +276,6 @@ def a_resolves(w):
         if code != 2 or needle not in out or w.snapshot() != before:
             bad.append("unresolved profile was written: definition %s, exit %d, want 2 naming %r and nothing written: %s" % (
                 text, code, needle, tail(out)))
-    return bad
-
-
-def a_failure_after_write(w):
-    before = w.snapshot()
-    code, out = w.forge("new", "demo", "--stack", "generic", "--profiles", "code", "--sets", "ARCH_SET",
-                        "--server", "none", "--memory", "none", "--apply")
-    bad = []
-    if code != 1 or "injected" not in out:
-        bad.append("the injected failure did not stop the run: exit %d: %s" % (code, tail(out)))
-    after = w.snapshot()
-    if after != before:
-        bad.append("left behind: %s" % ", ".join(test_new.left_behind(before, after)[:6]))
     return bad
 
 
@@ -428,60 +309,6 @@ def a_screen_row(w):
     offered = ((project_doc(w) or {}).get("profiles") or {}).get("offered")
     if r.returncode != 0 or offered != {"docs": {"skills": ["@ARCH_SET"]}}:
         bad.append("the new-profile row made no profile: exit %d, offered %s: %s" % (r.returncode, offered, tail(r.stdout + r.stderr)))
-    return bad
-
-
-def a_plan_shows_answers(w):
-    before = w.snapshot()
-    code, out = w.forge("new", "demo", "--stack", "next", "--profiles", "code", "--sets", "ARCH_SET", "--server", "analytics-demo",
-                        "--memory", "none", "--check", "pnpm lint", "--plugin", "vercel@claude-plugins-official", "--ui")
-    bad = []
-    for needle in ("profile     @code", "skills @ARCH_SET", "analytics=analytics-demo", "checks      pnpm lint", "plugins     only vercel@claude-plugins-official",
-                   "options     ui"):
-        if needle not in out:
-            bad.append("the plan does not show %r: %s" % (needle, tail(out, 12)))
-    if code != 0 or w.snapshot() != before:
-        bad.append("the dry-run: exit %d, wrote %s" % (code, test_new.changed(before, w.snapshot())[:4]))
-    return bad
-
-
-def a_stack_and_memory(w):
-    bad = []
-    code, out = w.forge("new", "demo", "--stack", "next", *answered(), "--check", "pnpm nope", "--plugin", "nope@x")
-    for needle in ("pnpm nope", "nope@x"):
-        if code != 2 or needle not in out:
-            bad.append("a wrong %s: exit %d: %s" % (needle, code, tail(out)))
-    for name in ("nope", "hindsight"):  # Hindsight was removed: it is an unknown memory like any other name
-        needle = "no memory '%s'" % name
-        code, out = w.forge("new", "demo", "--stack", "next", *answered(memory=name))
-        if code != 2 or needle not in out:
-            bad.append("--memory %s: exit %d, want 2 saying %r: %s" % (name, code, needle, tail(out)))
-    # MemPalace is retired: it is no memory choice, so it is refused as an unknown name and not as an integration that is off.
-    code, out = w.forge("new", "demo", "--stack", "next", *answered(memory="mempalace"))
-    if code != 2 or "mempalace" not in out or "off in config/forge.json" in out:
-        bad.append("--memory mempalace (retired): exit %d, want 2 as an unknown name, not 'off in config/forge.json': %s" % (code, tail(out)))
-    code, out = w.forge("new", "demo", "--stack", "next", *answered(server="analytics-other"))
-    if code != 2 or "account server of project other" not in out:
-        bad.append("another project's account server: exit %d: %s" % (code, tail(out)))
-    code, out = w.forge("new", "demo", "--stack", "next", *answered(sets="NOPE"))
-    if code != 2 or "NOPE" not in out:
-        bad.append("an unknown set: exit %d: %s" % (code, tail(out)))
-    code, out = w.forge("new", "demo", "--stack", "next", *answered(sets="@code:ARCH_SET"))
-    if code != 2 or "not one of the profiles" not in out:
-        bad.append("a scope that names no profile: exit %d: %s" % (code, tail(out)))
-    return bad
-
-
-def a_own_account_server(w):
-    """A server is another project's when it ends with that project's name, but a project's own `<service>-<name>` is its own, and the
-    longest project name wins (hero does not take vercel-el-hero, which is el-hero's)."""
-    bad = []
-    code, out = w.forge("new", "my-other", "--stack", "generic", *answered(server="analytics-my-other"))
-    if code != 0 or "servers     analytics-my-other" not in out:
-        bad.append("the own account server of my-other refused: exit %d: %s" % (code, tail(out)))
-    code, out = w.forge("new", "hero", "--stack", "generic", *answered(server="vercel-el-hero"))
-    if code != 2 or "account server of project el-hero" not in out:
-        bad.append("another project's account server taken by a shorter name: exit %d: %s" % (code, tail(out)))
     return bad
 
 
@@ -538,74 +365,7 @@ def edited_run(w, argv, edits, cwd=None):
     return r.returncode, r.stdout + r.stderr
 
 
-def a_optout_persisted(w):
-    """A skill the owner picks that the project's opt-out row (skill_keep.common_opt_out) switches off: the opt-out is lifted in config/forge.json,
-    not only in the plan, or sync leaves the chosen skill off."""
-    path = w.path("config", "forge.json")
-    doc = test_new.read_json(path)
-    doc["skill_keep"]["common_skills"] = ["alpha"]
-    doc["skill_keep"]["common_opt_out"] = {"demo.claude.json": ["alpha"]}
-    write_json(path, doc)
-    code, out = w.forge("new", "demo", "--stack", "generic", *answered(), "--skills", "alpha", "--apply")
-    opt = ((test_new.read_json(path).get("skill_keep") or {}).get("common_opt_out") or {}).get("demo.claude.json")
-    if project_doc(w) is None or (opt and "alpha" in opt):
-        return ["opt-out kept: alpha chosen, common_opt_out of demo is still %s (exit %d): %s" % (opt, code, tail(out))]
-    return []
-
-
-def a_extras_row_edited(w):
-    """The extras row of the new project is edited while the plan waits: nothing is written over it (exit 2, forge.json as the edit left it)."""
-    path = w.path("config", "forge.json")
-    doc = test_new.read_json(path)
-    doc["skill_keep"]["extras"] = {"demo.claude.json": ["alpha"]}
-    write_json(path, doc)
-    edited = json.loads(json.dumps(doc))
-    edited["skill_keep"]["extras"]["demo.claude.json"] = ["alpha", "beta"]
-    text = json.dumps(edited, indent=2) + "\n"
-    code, out = edited_run(w, ["new", "demo", "--stack", "generic", *answered(), "--skills", "gamma", "--apply"], {path: text})
-    with open(path, encoding="utf-8") as fh:
-        now = fh.read()
-    bad = []
-    if code != 2 or "changed meanwhile" not in out:
-        bad.append("an extras row edited meanwhile: exit %d, want 2 saying changed meanwhile: %s" % (code, tail(out)))
-    if now != text or project_doc(w) is not None:
-        bad.append("an extras row edited meanwhile was overwritten or a project was made: row %s" % (
-            ((test_new.read_json(path).get("skill_keep") or {}).get("extras") or {}).get("demo.claude.json")))
-    return bad
-
-
 DEF_CODE = {"description": "a", "color": "", "skills": [], "plugins": [], "server_kinds": [], "permissions": {}, "env": {}}
-
-
-def a_definition_edited(w):
-    """An existing profile definition the answers were checked against is edited while the plan waits: `forge new @code` and `forge new NAME
-    --profiles code` both stop (exit 2, nothing written)."""
-    folder = w.path("config", "profile-defs")
-    os.makedirs(folder)
-    def_path = os.path.join(folder, "code.json")
-    write_json(def_path, DEF_CODE)
-    text = json.dumps(dict(DEF_CODE, description="b"), indent=2) + "\n"
-    bad = made_demo(w)
-    if bad:
-        return bad
-    before = project_doc(w)
-    code, out = edited_run(w, ["new", "@code", "--sets", "ARCH_SET", "--server", "none", "--apply"], {def_path: text}, cwd=w.project("demo"))
-    if code != 2 or "changed meanwhile" not in out or project_doc(w) != before:
-        bad.append("a definition edited meanwhile (@code): exit %d, want 2 saying changed meanwhile, project file unchanged: %s" % (code, tail(out)))
-    write_json(def_path, DEF_CODE)
-    code, out = edited_run(w, ["new", "other-demo", "--stack", "generic", "--profiles", "code", "--sets", "none", "--sets", "@code:ARCH_SET",
-                               "--server", "none", "--memory", "none", "--apply"], {def_path: text})
-    if code != 2 or "changed meanwhile" not in out or project_doc(w, "other-demo") is not None:
-        bad.append("a definition edited meanwhile (a project): exit %d, want 2 saying changed meanwhile, no project: %s" % (code, tail(out)))
-    return bad
-
-
-def a_cancelled(w):
-    before = forge_only(w.snapshot())
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--apply"], [["esc"]], ["code"])
-    if code != 1 or "cancelled" not in out or forge_only(w.snapshot()) != before:
-        return ["Esc at a question: exit %d, want 1 'cancelled' and nothing written: %s" % (code, tail(out))]
-    return []
 
 
 def forge_only(snap):  # the driver and its spec are the test's own files, not something forge wrote
@@ -618,10 +378,6 @@ def a_ctrl_c(w):
     bad = made_demo(w)
     if bad:
         return bad
-    before = forge_only(w.snapshot())
-    code, out, asked = asked_run(w, ["new", "other-demo", "--stack", "generic", "--apply"], [], [], interrupt=True)
-    if code != 130 or "Traceback" in out or forge_only(w.snapshot()) != before:
-        bad.append("Ctrl-C at the profiles question: exit %d, want 130, no traceback and nothing written: %s" % (code, tail(out)))
     d = write_driver(w)
     with open(os.path.join(d, "screen.py"), "w") as fh:
         fh.write(SCREEN_DRIVER)
@@ -632,73 +388,6 @@ def a_ctrl_c(w):
     if r.returncode != 130 or "Traceback" in r.stderr or forge_only(w.snapshot()) != before:
         bad.append("Ctrl-C at the name of the new profile: exit %d, want 130, no traceback and nothing written: %s" % (
             r.returncode, tail(r.stdout + r.stderr)))
-    return bad
-
-
-def a_sets_alone(w):
-    """`--sets` alone answers the lists question (the final list is its members), as `--skills` alone does: nothing else is asked, and the
-    stack question is skipped, because every answer came by flag."""
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", *answered(sets="ARCH_SET", server="plain"), "--apply"], [], [])
-    row = row_of(w)
-    if code != 0 or asked != [] or row != ["@ARCH_SET"]:
-        return ["--sets alone in a terminal: exit %d, asked %s (want none), row %s: %s" % (code, asked, row, tail(out))]
-    return []
-
-
-def a_stack_question(w):
-    """The stack question is skipped only when every other answer came by flag."""
-    bad = []
-    flags = ["--stack", "generic", "--apply"]
-    code, out, asked = asked_run(w, ["new", "one", *flags, *answered(memory=None, server="plain")], [["enter"], ["enter"]], [])
-    if asked != ["memory", "stack"]:
-        bad.append("memory unanswered: asked %s, want ['memory', 'stack'] (exit %d): %s" % (asked, code, tail(out)))
-    code, out, asked = asked_run(w, ["new", "two", *flags, *answered(server="plain")], [], [])
-    if asked != []:
-        bad.append("every answer by flag: asked %s, want nothing (exit %d): %s" % (asked, code, tail(out)))
-    return bad
-
-
-def a_lite_and_guard_asked(w):
-    """The memory question offers the claude-mem-lite plugin (`lite`, with no integration switched on) and the stack question offers the
-    option worktree_guard; each answer reaches the project file the way its flag does. `forge new @code --worktree-guard` is refused: a
-    profile has neither a memory nor the options of the stack."""
-    bad = []
-    stack_rows = 1 + 3  # the generic stack: context7 as a plugin, then the options ui, command_guard and worktree_guard
-    keys = [["enter"], ["enter"],                                    # sets, final list: nothing
-            ["enter"],                                               # servers: none
-            ["down", "space", "up", "space", "enter"],               # memory: none off, lite on (lite is the only memory row)
-            ["down"] * (stack_rows - 1) + ["space", "enter"]]        # stack: the last row, worktree_guard
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--apply"], keys, [""])
-    doc = project_doc(w) or {}
-    if doc.get("plugins_keep") != ["claude-mem-lite@sdsrss"] or doc.get("worktree_guard") is not True:
-        bad.append("asked: plugins_keep %s and worktree_guard %s, want [claude-mem-lite@sdsrss] and True (exit %d, asked %s): %s" % (
-            doc.get("plugins_keep"), doc.get("worktree_guard"), code, asked, tail(out)))
-    before = w.snapshot()
-    code, out = w.forge("new", "@code", "--worktree-guard", cwd=w.project("demo"))
-    if code != 2 or "--worktree-guard" not in out or w.snapshot() != before:
-        bad.append("@code --worktree-guard: exit %d, want 2 naming --worktree-guard and nothing written: %s" % (code, tail(out)))
-    return bad
-
-
-def a_scoped(w):
-    """A value scoped `@code:` replaces the unscoped one for that profile and stays out of the others; the unscoped one does not also reach
-    `code`."""
-    code, out = w.forge("new", "demo", "--stack", "generic", *answered(profiles="code,docs", sets="ARCH_SET"), "--sets", "@code:OTHER_SET", "--apply")
-    got = ((project_doc(w) or {}).get("profiles") or {}).get("offered")
-    want = {"code": {"skills": ["@OTHER_SET"]}, "docs": {"skills": ["@ARCH_SET"]}}
-    return [] if got == want else ["scoped sets: profiles %s, want %s (exit %d): %s" % (got, want, code, tail(out))]
-
-
-def a_confirm_no(w):
-    """`n` at the `make it?` prompt writes nothing; `y` makes the project."""
-    bad = []
-    before = forge_only(w.snapshot())
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic"], [list(k) for k in FULL_KEYS], list(PROJECT_LINES), confirm="n")
-    if code != 0 or "nothing written" not in out or forge_only(w.snapshot()) != before or os.path.lexists(w.project("demo")):
-        bad.append("n at make it: exit %d, want 0, 'nothing written' and no file: %s" % (code, tail(out)))
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic"], [list(k) for k in FULL_KEYS], list(PROJECT_LINES), confirm="y")
-    if not os.path.isdir(w.project("demo")):
-        bad.append("y at make it made nothing: exit %d: %s" % (code, tail(out)))
     return bad
 
 
@@ -728,28 +417,13 @@ def a_two_servers_one_kind(w):
     return bad
 
 
-def a_profile_twice(w):
-    before = w.snapshot()
-    code, out = w.forge("new", "demo", "--stack", "generic", *answered(profiles="code,code", sets="ARCH_SET"), "--apply")
-    if code != 2 or "twice" not in out or w.snapshot() != before:
-        return ["a profile named twice: exit %d, want 2 'twice' and nothing written: %s" % (code, tail(out))]
-    return []
-
-
 INJECT_PROFILE = (NEW, '                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n',
                   '                raise OSError("injected")\n                lib.write_text(project_file, lib.dumps(doc) + "\\n", mode="keep")\n')
 INJECT = (NEW, '                if (not a.no_baseline and (row or extras)) or lifted:\n', '                raise OSError("injected")\n                if (not a.no_baseline and (row or extras)) or lifted:\n')
-READONLY = [("nothing answered", a_nothing_answered), ("plan", a_plan_shows_answers),
-            ("stack and memory", a_stack_and_memory), ("own account server", a_own_account_server),
-            ("profile twice", a_profile_twice), ("cancelled", a_cancelled)]
-PLAIN = [("order", a_order, {}), ("flags and prompts", a_same_by_flags_and_prompts, {}), ("edited list", a_edited_list, {}),
-         ("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}),
-         ("failure after the first write", a_failure_after_write, {"mutate": [INJECT]}), ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}),
-         ("partial answers", a_partial_answers, {}), ("resolves", a_resolves, {}),
-         ("lite and the guard asked", a_lite_and_guard_asked, {}), ("restore fails", a_restore_fails, {}), ("lock through rollback", a_lock_through_rollback, {}),
-         ("opt-out persisted", a_optout_persisted, {}), ("extras row edited", a_extras_row_edited, {}), ("definition edited", a_definition_edited, {}), ("ctrl-c", a_ctrl_c, {}),
-         ("sets alone", a_sets_alone, {}), ("stack question", a_stack_question, {}), ("scoped", a_scoped, {}),
-         ("confirm no", a_confirm_no, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {})]
+PLAIN = [("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}),
+         ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}),
+         ("resolves", a_resolves, {}), ("restore fails", a_restore_fails, {}), ("lock through rollback", a_lock_through_rollback, {}),
+         ("ctrl-c", a_ctrl_c, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {})]
 
 
 def world(tag, mutate=()):
@@ -760,16 +434,6 @@ def world(tag, mutate=()):
 
 def main():
     only = [t for t in os.environ.get("ASK_ONLY", "").split(",") if t]  # a subset while working: labels (or parts of them); a full run has none
-    ro_cases = [(label, fn) for label, fn in READONLY if not only or any(t in label for t in only)]
-    if ro_cases:
-        w = world("ask-ro")
-        try:
-            for label, fn in ro_cases:
-                for why in fn(w):
-                    failures.append("%s -- %s" % (label, why))
-                n_checks[0] += 1
-        finally:
-            w.close()
     for label, fn, kw in PLAIN:
         if only and not any(t in label for t in only):
             continue
