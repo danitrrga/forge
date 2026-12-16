@@ -2902,11 +2902,12 @@ def build_parser():
                         description="Copies skills/GROUP and the registry entries of the source into your stack and records the source, its commit and a sha256 per "
                                     "file in config/imports.json. Profiles, hooks, permissions, forge.json and credentials are never taken (named as left out). "
                                     "--update takes upstream's changes and keeps, naming it, each file you edited. A server with a literal secret is refused.",
-                        epilog=examples("forge import ~/other-stack --group web --server exa", "forge import ~/other-stack --group web --update"))
+                        epilog=examples("forge import ~/other-stack --group web --server exa --apply", "forge import ~/other-stack --group web --update --apply"))
     im.add_argument("source", metavar="SRC", help="a folder or a git URL of the stack's shape (skills/, config/mcp-registry.json)")
     im.add_argument("--group", action="append", metavar="NAME", help="a skill group, a folder of skills/ (repeat)")
     im.add_argument("--server", action="append", metavar="NAME", help="a server of config/mcp-registry.json (repeat)")
     im.add_argument("--update", action="store_true", help="take upstream's changes to what was imported before, keeping files you edited")
+    im.add_argument("--apply", action="store_true", help="write; without it, only show what would be taken")
     im.set_defaults(fn=lambda a: _stack_io().cmd_import(a))
     ex = sub.add_parser("export", help="write skill groups and MCP servers of your stack as a folder another forge imports", formatter_class=RAW,
                         epilog=examples("forge export --group web --server exa ~/out"))

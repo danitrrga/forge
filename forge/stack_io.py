@@ -123,7 +123,7 @@ def put_file(src, dst):
     shutil.copyfile(src, dst)
 
 
-def take_group(group, files, recorded, dest_root, say):
+def take_group(group, files, recorded, dest_root, say, apply=True):
     """Brings `files` of one group into the stack: a file the person edited (its sha is not the recorded one) stays and is named;
     a file upstream dropped goes only when unedited. Returns the new record {path: sha}."""
     base = os.path.join(dest_root, "skills", *group.split("/"))
@@ -138,7 +138,8 @@ def take_group(group, files, recorded, dest_root, say):
             say("kept: %s (removed here, not restored)" % label)
             new[rel] = recorded[rel]
         elif have is None or recorded.get(rel) == have:
-            put_file(path, dst)
+            if apply:
+                put_file(path, dst)
             new[rel] = up
             say("%s: %s" % ("updated" if have else "added", label))
         else:
@@ -152,7 +153,8 @@ def take_group(group, files, recorded, dest_root, say):
         if not os.path.isfile(dst):
             continue
         if sha_file(dst) == old:
-            os.remove(dst)
+            if apply:
+                os.remove(dst)
             say("removed: skills/%s/%s (gone upstream)" % (group, rel))
         else:
             say("kept: skills/%s/%s (edited here, gone upstream)" % (group, rel))
@@ -179,10 +181,11 @@ def cmd_import(a):
     if not groups and not servers:
         print("! forge import: name what to take: --group NAME and/or --server NAME")
         return 2
-    ok, why = lib.may_write()
-    if not ok:
-        print(why)
-        return 1
+    if a.apply:
+        ok, why = lib.may_write()
+        if not ok:
+            print(why)
+            return 1
     tmp = None
     try:
         root, source, commit, tmp = resolve(a.source)
@@ -192,23 +195,27 @@ def cmd_import(a):
         again = [g for g in groups if g in (entry.get("groups") or {})] + [s for s in servers if s in (entry.get("servers") or {})]
         if again and not a.update:
             raise Refused("%s already imported from %s -- run it again with --update to take upstream's changes" % (", ".join(again), source))
-        say = print
+        say = print if a.apply else (lambda line: print("would " + line))
         rec_groups, rec_servers = dict(entry.get("groups") or {}), dict(entry.get("servers") or {})
         for g in groups:
-            rec_groups[g] = take_group(g, files[g], rec_groups.get(g) or {}, lib.STACK, say)
+            rec_groups[g] = take_group(g, files[g], rec_groups.get(g) or {}, lib.STACK, say, a.apply)
         if servers:
             reg_doc, registry = read_registry(lib.STACK)
             registry = dict(registry)
             for s in servers:
                 rec_servers[s] = take_server(s, defs[s], rec_servers.get(s), registry, say)
             reg_doc["servers"] = registry
-            lib.write_json(lib.stack_dir("config", REGISTRY), reg_doc, newline=True)
+            if a.apply:
+                lib.write_json(lib.stack_dir("config", REGISTRY), reg_doc, newline=True)
         record = {"source": source, "commit": commit, "groups": rec_groups, "servers": rec_servers}
         doc.setdefault("imports", {})[source] = record
-        lib.write_json(lib.stack_dir("config", IMPORTS), doc, newline=True)
+        if a.apply:
+            lib.write_json(lib.stack_dir("config", IMPORTS), doc, newline=True)
         out = left_out(root)
         if out:
             print("left out, never taken: %s" % ", ".join(out))
+        if not a.apply:
+            print("dry-run: nothing written; pass --apply")
         return 0
     except Refused as e:
         print("! forge import: %s" % e)
