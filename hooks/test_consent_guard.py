@@ -310,7 +310,7 @@ def consent_project_row(label, projects_fn, cwd, want, why, home=False):
         with open(os.path.join(stack_of(f), "config", "projects", name + ".claude.json"), "w", encoding="utf-8") as fh:
             json.dump(dict(prof, project=name), fh)
     env = {"CLAUDE_PROJECT_DIR": f}
-    where = f + "/home" + cwd if home else f + cwd   # `~/p/a` is <engine>/home/p/a, `<ROOT>/p/a` <engine>/p/a
+    where = f + "/home" + cwd if home else f + cwd   # a `~/` project_path lands in the toy home, a `<ROOT>/` one in the engine
     os.makedirs(where, exist_ok=True)
     rc, err = run_tool("Bash", {"command": "git status"}, env, guard, ["--consent"], cwd=where)
     if rc != want or why.lower() not in err.lower() or (want == 2 and not err.startswith("CONSENT_ERROR:")):
