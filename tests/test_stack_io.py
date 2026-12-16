@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""`forge import` and `forge export` (forge/stack_io.py): a skill group and registry servers move between two stacks of the same shape.
+
+Red, before the code (seen): `forge import` and `forge export` are no subcommands: argparse exits 2 on each ("invalid choice: 'import'").
+Against a version of --update that copies the whole group, "an edited file survives --update" fails: the edited
+skills/web/defuddle/SKILL.md was overwritten.
+Negative controls: a second source of the same shape without the edit proves the edit check reads the file (the unedited file does move),
+and a server with a `${VAR}` value is taken while one with a literal is refused.
+
+In-process against a toy HOME; the sources are toy folders and one toy git repository (file:// URL). Nothing real is touched.
+"""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+TOY = sandbox.mkdtemp("stack-io-test-")
+HOME = os.path.join(TOY, "home")
+os.makedirs(HOME)
+sandbox.set_home(HOME)
+for var in ("CLAUDE_PROJECT_DIR", "FORGE_WRITE_LOG"):
+    os.environ.pop(var, None)
+os.environ.update(sandbox.GIT_ENV)
+sys.argv = sys.argv[:1]
+sys.path.insert(0, sandbox.FORGE)
+from forge import cli, lib  # noqa: E402
+
+assert lib.HOME == HOME, "forge/lib.py saw the real HOME"
+failures, looked = [], [0]
+
+
+def check(label, ok, detail=""):
+    looked[0] += 1
+    if not ok:
+        failures.append("%s -- %s" % (label, str(detail)[:900]))
+
+
+def forge(*argv):
+    """(exit code, output) of `forge ARGV` in-process."""
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = cli.main(list(argv))
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    return code, out.getvalue()
+
+
+def put(root, rel, text):
+    path = os.path.join(root, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def read(root, rel):
+    try:
+        with open(os.path.join(root, *rel.split("/")), encoding="utf-8", newline="") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def digest(root, top):
+    """{path under root/top: sha256} of every file there."""
+    found = {}
+    for d, _, files in os.walk(os.path.join(root, top)):
+        for n in files:
+            p = os.path.join(d, n)
+            with open(p, "rb") as f:
+                found[os.path.relpath(p, root).replace(os.sep, "/")] = hashlib.sha256(f.read()).hexdigest()
+    return found
+
+
+def registry(servers):
+    return json.dumps({"_doc": "toy", "servers": servers}, indent=2) + "\n"
+
+
+EXA = {"type": "http", "url": "https://mcp.exa.example.com/mcp", "headers": {"x-api-key": "${EXA_API_KEY}"}}
+ECHO = {"type": "stdio", "command": "toy-echo", "args": [], "env": {"NODE_ENV": "production"}}
+
+
+def make_source(name, defuddle="defuddle v1\n"):
+    src = os.path.join(TOY, name)
+    put(src, "skills/web/defuddle/SKILL.md", defuddle)
+    put(src, "skills/web/search/SKILL.md", "search v1\n")
+    put(src, "skills/web/search/refs/notes.md", "notes\n")
+    put(src, "skills/other/mine/SKILL.md", "other\n")
+    put(src, "config/mcp-registry.json", registry({"exa": EXA, "toy-echo": ECHO}))
+    put(src, "config/forge.json", '{"integrations": {}}\n')
+    put(src, "config/profiles/p.json", "{}\n")
+    put(src, "config/hooks.json", "{}\n")
+    put(src, "config/permissions.json", "{}\n")
+    put(src, "credentials/secrets.json", '{"EXA_API_KEY": "must-never-be-copied"}\n')
+    return src
+
+
+def fresh_stack(name):
+    """Points lib at a new empty toy stack and returns its path."""
+    stack = os.path.join(HOME, name)
+    os.makedirs(os.path.join(stack, "config"))
+    lib.STACK = stack
+    lib.SETTINGS = os.path.join(stack, "config", "forge.json")
+    return stack
+
+
+def main():
+    src = make_source("src-a")
+    stack = fresh_stack("forge")
+    put(stack, "config/mcp-registry.json", registry({"mine": ECHO}))
+    put(stack, "skills/mine/own/SKILL.md", "mine\n")
+
+    # 1. the import: group and server in, the rest left out, the record kept
+    code, out = forge("import", src, "--group", "web", "--server", "exa")
+    check("import exits 0", code == 0, (code, out))
+    check("group copied byte for byte", digest(src, "skills/web") == digest(stack, "skills/web"), (digest(src, "skills/web"), digest(stack, "skills/web")))
+    check("the other group is not taken", not os.path.exists(os.path.join(stack, "skills", "other")), out)
+    reg = json.loads(read(stack, "config/mcp-registry.json") or "{}").get("servers", {})
+    check("server exa taken with its ${VAR} intact", reg.get("exa") == EXA, reg)
+    check("the person's own server stays and an unasked one is not taken", "mine" in reg and "toy-echo" not in reg, sorted(reg))
+    for left in ("profiles", "hooks", "permissions", "credentials"):
+        check("%s is named as left out" % left, left in out and "left out" in out, out)
+    check("profiles, hooks, permissions, secrets are not copied",
+          not any(os.path.exists(os.path.join(stack, p)) for p in ("config/profiles", "config/hooks.json", "config/permissions.json", "credentials")) and
+          "must-never-be-copied" not in json.dumps(digest(stack, "")), digest(stack, ""))
+    check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
+    rec = json.loads(read(stack, "config/imports.json") or "null")
+    text = json.dumps(rec)
+    check("imports.json records the source", src in text, text)
+    sha = hashlib.sha256(b"defuddle v1\n").hexdigest()
+    check("imports.json records a sha256 per file", sha in text and hashlib.sha256(b"notes\n").hexdigest() in text, text)
+    check("imports.json records the commit field", "commit" in text, text)
+    again_code, again = forge("import", src, "--group", "web")
+    check("a second plain import of the same group points at --update", again_code != 0 and "--update" in again, (again_code, again))
+
+    # 2. --update: upstream changes move, a file the person edited stays and is named
+    put(stack, "skills/web/defuddle/SKILL.md", "defuddle edited by me\n")
+    put(src, "skills/web/defuddle/SKILL.md", "defuddle v2\n")
+    put(src, "skills/web/search/SKILL.md", "search v2\n")
+    code, out = forge("import", src, "--group", "web", "--update")
+    check("update exits 0", code == 0, (code, out))
+    check("an edited file survives --update", read(stack, "skills/web/defuddle/SKILL.md") == "defuddle edited by me\n",
+          "the edited skills/web/defuddle/SKILL.md was overwritten: %r" % read(stack, "skills/web/defuddle/SKILL.md"))
+    check("the kept file is named", "skills/web/defuddle/SKILL.md" in out and "kept" in out, out)
+    check("an unedited file takes the upstream change", read(stack, "skills/web/search/SKILL.md") == "search v2\n",
+          read(stack, "skills/web/search/SKILL.md"))
+    check("the record follows the taken file only",
+          hashlib.sha256(b"search v2\n").hexdigest() in (read(stack, "config/imports.json") or "") and
+          hashlib.sha256(b"defuddle v2\n").hexdigest() not in (read(stack, "config/imports.json") or ""))
+    put(src, "config/mcp-registry.json", registry({"exa": dict(EXA, url="https://mcp.exa.example.com/v2"), "toy-echo": ECHO}))
+    code, out = forge("import", src, "--server", "exa", "--update")
+    check("an unedited server moves on --update", json.loads(read(stack, "config/mcp-registry.json"))["servers"].get("exa", {}).get("url", "").endswith("/v2"), out)
+
+    # 3. a literal secret is refused with its field, and nothing is written
+    bad = make_source("src-bad")
+    put(bad, "config/mcp-registry.json", registry({"leaky": {"type": "stdio", "command": "x", "env": {"LEAK_API_KEY": "sk-live-123"}}}))
+    stack2 = fresh_stack("forge2")
+    code, out = forge("import", bad, "--group", "web", "--server", "leaky")
+    check("a literal secret is refused", code != 0 and "servers.leaky.env.LEAK_API_KEY" in out, (code, out))
+    check("a refused import writes nothing", not os.path.exists(os.path.join(stack2, "skills")) and
+          not os.path.exists(os.path.join(stack2, "config", "imports.json")), digest(stack2, ""))
+    code, out = forge("export", "--server", "leaky", os.path.join(TOY, "out-bad"))
+    check("export refuses a literal secret with its field", code != 0 and "servers.leaky.env.LEAK_API_KEY" in out and
+          not os.path.exists(os.path.join(TOY, "out-bad")), (code, out))
+
+    # 4. export then import takes back identically
+    stack3 = fresh_stack("forge3")
+    put(stack3, "config/mcp-registry.json", registry({"exa": EXA, "toy-echo": ECHO}))
+    for rel in digest(src, "skills/web"):
+        put(stack3, rel, read(src, rel))
+    out_dir = os.path.join(TOY, "exported")
+    code, out = forge("export", "--group", "web", "--server", "exa", out_dir)
+    check("export exits 0", code == 0, (code, out))
+    check("export holds the group and only the asked server", digest(out_dir, "skills/web") == digest(stack3, "skills/web") and
+          list(json.loads(read(out_dir, "config/mcp-registry.json") or "{}").get("servers", {})) == ["exa"], (digest(out_dir, ""), out))
+    stack4 = fresh_stack("forge4")
+    code, out = forge("import", out_dir, "--group", "web", "--server", "exa")
+    check("the export imports back", code == 0, (code, out))
+    check("round trip is identical", digest(stack4, "skills/web") == digest(stack3, "skills/web") and
+          json.loads(read(stack4, "config/mcp-registry.json"))["servers"].get("exa") == EXA, digest(stack4, ""))
+    code, out = forge("export", "--group", "web", out_dir)
+    check("export into a folder that holds files is refused", code != 0, (code, out))
+
+    # 5. a git URL source records its commit
+    repo = make_source("src-git")
+    sandbox.git(repo, "init", "-q")
+    sandbox.git(repo, "add", "-A")
+    sandbox.git(repo, "commit", "-q", "-m", "toy")
+    head = sandbox.git(repo, "rev-parse", "HEAD").strip()
+    stack5 = fresh_stack("forge5")
+    url = "file://" + repo.replace(os.sep, "/") if not repo.startswith("/") else "file://" + repo
+    code, out = forge("import", url, "--group", "web")
+    check("a git URL imports", code == 0 and read(stack5, "skills/web/search/SKILL.md") == "search v1\n", (code, out))
+    check("the commit is recorded", head in (read(stack5, "config/imports.json") or ""), read(stack5, "config/imports.json"))
+
+    # 6. wrong asks fail and name what was asked
+    code, out = forge("import", src, "--group", "nope")
+    check("an unknown group is refused by name", code != 0 and "nope" in out, (code, out))
+    code, out = forge("import", src, "--group", "../escape")
+    check("a group that climbs out is refused", code != 0, (code, out))
+    code, out = forge("import", src)
+    check("import with neither group nor server asks for one", code != 0, (code, out))
+
+    sandbox.cleanup(failed=bool(failures))
+
+
+if __name__ == "__main__":
+    main()
+    for f in failures:
+        print("FAIL", f)
+    print("%s: %d checks, %d failures" % ("FAIL" if failures else "ok", looked[0], len(failures)))
+    sys.exit(1 if failures else 0)
