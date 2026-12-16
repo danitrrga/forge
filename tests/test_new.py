@@ -310,7 +310,9 @@ def a_team(w):
     for want in ("PATCH repos/alice/myapp", "POST repos/alice/myapp/rulesets", "PUT repos/alice/myapp/contents/.github/workflows/review-gate.yml",
                  "POST repos/alice/myapp/pulls"):
         check("team guard: %s" % want, any(c.startswith(want) for c in calls), "calls %s" % calls)
-    check("team missing", "failed" not in section(out, "missing") and "403" not in out, tail(section(out, "missing")))
+    # Seen failing with TMPDIR=/tmp/t403d (a random temp name holding "403" is in the output's paths): "FAIL team missing -- nothing"
+    # (CI Engine suite 1/4). GitHub's words are the datum, not the digits.
+    check("team missing", "failed" not in section(out, "missing") and "HTTP 403" not in out, tail(section(out, "missing")))
 
 
 def a_no_guard(w):
