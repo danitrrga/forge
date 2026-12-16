@@ -956,7 +956,7 @@ class Run:
         """After wave `w` merged and its quick checks passed (and it is not the last): push the phase branch and keep the pending verdict in the state, under
         `wave_ci`; the next wave's executors start at once. Nothing when the switch is off or the project has no CI."""
         cfg = config.load(self.top)
-        recs = self.st.setdefault("wave_ci", {})
+        recs = self.wave_ci_recs()
         if cfg["project"].get("wave_ci") is not True or str(w["n"]) in recs:  # a resume replaying this wave has its record already: no second push
             return
         protected = verify.default_names(self.top, cfg) | set((cfg["project"].get("production") or {}).get("branches") or [])
@@ -965,10 +965,17 @@ class Run:
                              else {"wave": w["n"], "sha": self.head, "verdict": "none", "settled": True})  # no CI to ask: nothing to wait for
         self.save()
 
+    def wave_ci_recs(self):
+        """`st["wave_ci"]`: {wave: record}. A state written before the records were kept per wave (one record, or None) is not that shape and starts empty."""
+        recs = self.st.get("wave_ci")
+        if not isinstance(recs, dict) or not all(isinstance(v, dict) for v in recs.values()):
+            recs = self.st["wave_ci"] = {}
+        return recs
+
     def wave_ci_prev(self):
         """The record of the wave before the one being run (the one whose CI runs beside it), or None: the records are kept per wave under `wave_ci`, so a resume
         replaying an earlier wave finds that wave's own record and never the latest one."""
-        before = [r for r in (self.st.get("wave_ci") or {}).values() if r["wave"] < self.wave_now]
+        before = [r for r in self.wave_ci_recs().values() if r["wave"] < self.wave_now]
         return max(before, key=lambda r: r["wave"]) if before else None
 
     def next_files(self):
@@ -977,9 +984,9 @@ class Run:
         done = set(self.args["done"])
         return sorted({f for t in (wave or {"tasks": []})["tasks"] if t["id"] not in done for f in t["files"]})
 
-    def wave_ci_judge(self, cur):
+    def wave_ci_judge(self, cur, beside=True):
         """One look at the pending verdict; when it is in, record it: green, lost (the final gate decides), carried (every red job already had a wave fixer: the final
-        gate decides) or red with the brief of its fixer."""
+        gate decides) or red with the brief of its fixer. `beside`: the next wave's executors are running, so the fixer's brief names their files (not from the settle)."""
         state, ev = ci_gate.look(self.top, cur, self.note)
         if state == "running":
             return
@@ -1000,7 +1007,7 @@ class Run:
             else:
                 why = "wave %s's CI is red at %s on %s (%s)" % (n, cur["sha"][:8], ", ".join(new), ", ".join(ev.get("urls") or ["no URL"]))
                 try:
-                    unit, path = integrate.wave_fix_brief(self.top, self.part, self.run, cur["sha"], why, cur["tasks"], {j: t for j, t in (ev.get("tails") or {}).items() if j in new}, self.next_files())
+                    unit, path = integrate.wave_fix_brief(self.top, self.part, self.run, cur["sha"], why, cur["tasks"], {j: t for j, t in (ev.get("tails") or {}).items() if j in new}, self.next_files() if beside else None)
                 except (WaveError, config.ConfigError, audit.StateError, OSError) as e:
                     cur["verdict"] = "carried"
                     self.note("wave %s CI is red on %s and no fixer brief could be written (%s): the final gate decides" % (n, ", ".join(new), e))
@@ -1053,7 +1060,7 @@ class Run:
         limit = config.load(self.top)["project"]["check_timeout_s"]
         started = time.monotonic()  # a settled red record (a replayed wave) has its verdict: the loop below is skipped, and the fixer's report is replayed from the journal
         while cur["verdict"] is None:
-            self.wave_ci_judge(cur)
+            self.wave_ci_judge(cur, beside=False)  # nothing runs beside a fixer started here: the wave's executors are done
             if cur["verdict"] is None:
                 if time.monotonic() - started >= limit:
                     cur["verdict"] = "lost"
@@ -1066,6 +1073,7 @@ class Run:
             if not job.result:
                 self.run_jobs([job])
             cur["fixer"]["branch"] = job.result
+            self.ci_job = None  # taken: the next wave's replay or tick builds its own record's fixer, never this one
             self.save()
             return [job.result]
         return []

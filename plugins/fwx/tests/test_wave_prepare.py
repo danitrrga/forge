@@ -1074,6 +1074,19 @@ def case_base_ci_stops(R, S):
     S.eq("ci red, no commit of the part: still needs-owner, exit 1", (r.returncode, "base_fix" in r.stdout), (1, False))
 
 
+def case_quick_base(R, S):
+    """The briefs `wave new` writes show `{base}` of `checks_quick` filled in (the head the part starts from, when origin and the default branch say nothing), never
+    the literal text. Seen red: FAIL: quick {base}: the executor's brief has no literal {base}: ... python3 -c ... {base}"""
+    cmd = 'echo {base}'
+    sc = Scene(config={"project": {"checks": ["true"], "checks_quick": [cmd]}})
+    f = os.path.join(helpers.mkdtemp("fwx-find-"), "f.json")
+    helpers.write(os.path.dirname(f), "f.json", json.dumps([{"id": "F1", "file": "src/a.py", "line": 1, "claim": "c", "evidence": "e", "severity": "low"}]))
+    a = ok_args(S, "quick {base}", sc.prepare(R, "--fix", f))
+    path = (a.get("fix") or {}).get("brief") or os.devnull
+    text = open(path, encoding="utf-8").read()
+    S.ok("quick {base}: the --fix brief shows the command with the head filled in", "{base}" not in text and ("echo %s" % sc.head()) in text, text[-600:])
+
+
 def case_nested(R, S):
     """A workspace whose code lives in nested repos (DTC-64): a part is prepared in a worktree of the repo it works in, and in no other.
     Seen red on the code before the check existed (the toy has `a` and `b` declared, the part names `a`):
@@ -1179,7 +1192,7 @@ def case_run_id_claimed(R, S):
 
 CASES = [case_base, case_models, case_clash, case_red_base, case_ignored, case_default_branch, case_plan, case_base_ref,
          case_unattended, case_cap, case_security, case_small_plan, case_done, case_worktree_checks, case_subphase, case_fix_options, case_from_gate, case_check_base,
-         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_base_ci_retry, case_base_ci_stops, case_nested, case_run_id_claimed, case_orca_missing]
+         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_base_ci_retry, case_base_ci_stops, case_quick_base, case_nested, case_run_id_claimed, case_orca_missing]
 
 
 

@@ -71,7 +71,7 @@ import shlex
 
 from fwx import config, plan, plan_form, plan_step, state, sysutil
 from fwx.core import ci_gate, evidence, rounds, verify
-from fwx.execute import brief, worktree_setup
+from fwx.execute import brief, integrate, worktree_setup
 from fwx.execute.base import WaveError, git, linked, out, require_top
 
 PLANES = ("session", "factory")
@@ -512,7 +512,7 @@ def _prepare(cwd, part_dir, plane, branch, unattended=False, security=False, fix
     ctx = {"run": run, "part": name, "folder": folder,
            "paths": {"context": str(owner["context"]),
                      "plan": str(paths["plan"])}}
-    quick = evidence.project_commands(cfg["project"]["checks_quick"])
+    quick = integrate.fill_base(top, cfg, base, evidence.project_commands(cfg["project"]["checks_quick"]))  # the briefs show `{base}` as the commit it stands for
     made = _briefs(data, ctx, fixing, size, quick, revert is None and not gating)
     _setup(top, cfg, say)
     stopped = None  # (reason, shown) of a red base: the part's own goes to a fixer (`base_fix`), any other is RedBase

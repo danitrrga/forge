@@ -341,7 +341,63 @@ def case_note_skips_asking(root, S):
     S.ok("note: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
 
 
-CASES = [case_off, case_on, case_red, case_lost, case_resume_pending, case_resume_fixer, case_resume_three, case_note_skips_asking]
+def case_settle_fixer(root, S):
+    """A wave fixer started after wave 2's executors finished (the verdict came late, at the settle) is not told that wave 2's executors run beside it: none does.
+    Seen red: FAIL: settle fixer: the brief does not say executors run beside it: ... 'run beside you, in these files: src/b.py'"""
+    red = {"hold": True, "conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
+    c = CiWorld(TWO, [red, GREEN], behave={"files": {"fix-1": {"src/a.py": "a2\n"}}})
+    w = c.w
+    p = c.start(root)
+    wait_for(lambda: "T2" in [x["unit"] for x in w.starts()] and "worker T2 done" in "".join((w.state(w.runs()[0]).get("events") or [])) if w.runs() else False, secs=60 * T)
+    time.sleep(0.5 * T)
+    c.go(0)
+    r, m = finish(p)
+    S.ok("settle fixer: the run is done", bool(m) and m.group(2) == "done", "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    briefs = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(w.common, "fwx", "runs")) for f in fs if f.startswith("_fix") and f.endswith(".md")]
+    text = open(briefs[0], encoding="utf-8").read() if briefs else ""
+    S.ok("settle fixer: the brief does not say executors run beside it", bool(text) and "run beside you" not in text and "nothing else runs beside you" in text.lower(), text[text.find("## OUTSIDE"):][:300].replace("\n", " ") or "no OUTSIDE: %r" % briefs)
+
+
+def case_old_record_shape(root, S):
+    """A state written before the records were kept per wave holds one record (or None) under `wave_ci`: it reads as no records, never as a record of wave 1.
+    Seen red: AttributeError: 'str' object has no attribute 'values'-style crash, or a bogus record: FAIL: old shape: one record reads as none"""
+    code = ("import sys\nsys.path.insert(0, %r)\nfrom fwx.execute import run\nr = object.__new__(run.Run)\nr.wave_now = 3\nout = []\n"
+            "for old in ({'sha': 'abc', 'wave': 1, 'verdict': 'red'}, None, {'1': {'wave': 1, 'verdict': 'green'}}):\n"
+            "    r.st = {'wave_ci': old}\n    out.append(r.wave_ci_prev() and r.wave_ci_prev()['verdict'])\nprint(out)\n") % os.path.join(ROOT, "lib")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=helpers.clean_env())
+    S.eq("old shape: one record and None read as none, a per-wave dict as itself (%s)" % r.stderr.strip()[-150:], r.stdout.strip(), "[None, None, 'green']")
+
+
+def case_resume_two_red(root, S):
+    """3 waves, wave 1's CI red on one job and wave 2's on another (two fixers), cut during wave 3 while wave 2's fixer runs, `--resume`: the wave 2 replay
+    must not leave wave 1's fixer job in `ci_job`, or wave 3 never queues wave 2's fixer. Both fixers merge once, in order, no extra push.
+    Seen red: FAIL: resume two red: the run goes on to done: ... failed: the journal of run <id> has ... (the wave 3 tick returned no fixer)"""
+    three = [task("T1", 1, ["src/a.py"]), task("T2", 2, ["src/b.py"]), task("T3", 3, ["src/c.py"])]
+    red1 = {"conclusion": "failure", "jobs": ["suite"], "log": ["AssertionError: expected 3"]}
+    red2 = {"conclusion": "failure", "jobs": ["lint"], "log": ["unused import os"]}
+    files = {"T1": {"src/a.py": "a1\n"}, "T2": {"src/b.py": "b1\n"}, "T3": {"src/c.py": "c1\n"}, "fix-1": {"src/a.py": "a2\n"}, "fix-2": {"src/b.py": "b2\n"}}
+    c = CiWorld(three, [red1, red2, GREEN], behave={"units": {"T3": "later", "fix-2": "later"}, "files": files})
+    w = c.w
+    p = c.start(root)
+    wait_for(lambda: "fix-2" in [x["unit"] for x in w.starts()], secs=90 * T)
+    kill_group(p)
+    run = w.runs()[0]
+    infos = lambda: len([x for x in c.calls() if x.endswith(" repos/example/toy")])
+    before = infos()
+    helpers.write(w.dir, "go-T3", "")
+    helpers.write(w.dir, "go-fix-2", "")
+    r = c.resume(root, run)
+    m = line_of(r)
+    S.ok("resume two red: the run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-400:], r.stderr[-300:]))
+    from wave_run_world import units
+    S.eq("resume two red: two fixers, no worker started again", sorted(units(w)), ["T1", "T2", "T3", "fix-1", "fix-2"])
+    merges = helpers.git(w.cwd, "log", "--merges", "--first-parent", "--reverse", "--format=%s").splitlines()
+    order = [re.search(r"-(T\d+|fix-\d+)'", x).group(1) for x in merges if x.startswith("Merge branch 'fwx-wt/")]
+    S.eq("resume two red: each fixer merged once, before the wave after its own", order, ["T1", "fix-1", "T2", "fix-2", "T3"])
+    S.eq("resume two red: the resume asked gh once for the repository (the final gate's), not for waves 1 and 2 again", infos() - before, 1)
+
+
+CASES = [case_off, case_on, case_red, case_lost, case_resume_pending, case_resume_fixer, case_resume_three, case_resume_two_red, case_old_record_shape, case_settle_fixer, case_note_skips_asking]
 
 
 if __name__ == "__main__":

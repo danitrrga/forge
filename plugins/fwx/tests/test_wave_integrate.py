@@ -309,6 +309,7 @@ def case_quick_base_brief(R, S):
     b = sc.agent("one", [("src/a.py", "a1\n", None)])
     v = ok_json(S, "red quick with {base}", sc.integrate(R, b), code=1)
     text = open(v["brief"], encoding="utf-8").read() if v.get("brief") and os.path.exists(v["brief"]) else ""
+    S.ok("red quick with {base}: the why says a leak already in the range cannot be removed by a new commit", "cannot be removed by a new commit" in (v.get("why") or ""), repr(v.get("why")))
     S.ok("red quick with {base}: the why has no literal {base}", "{base}" not in (v.get("why") or "") and sc.base in (v.get("why") or ""), repr(v.get("why")))
     S.ok("red quick with {base}: the brief has no literal {base}", bool(text) and "{base}" not in text, text[-500:])
     S.eq("red quick with {base}: the result keeps the text as written", (v.get("quick") or {}).get("cmds"), ['python3 -c "import sys; sys.exit(3)" {base}'])
