@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """consent_guard.py — the consent window: `guard_tool_use.py --consent`, the user-scope PreToolUse row written when
 integrations.consent is on, loads this file by path and runs consent_main(). A Bash or MCP call that matches a rule of
-<forge>/config/gateway.json (a push to a production branch, a production command) is asked about through the adapter;
+~/forge/config/gateway.json (a push to a production branch, a production command) is asked about through the adapter,
+which is the engine's own script;
 everything else passes. The rules, the window and the log are described where they start, below.
 
 consent_config() and production_error() are the one definition of a valid gateway.json and `production`:
@@ -553,7 +554,7 @@ SHELL_TOOLS = {"Bash", "run_shell_command", "shell"}
 # ------------------------------------------------------------------ the consent window
 #
 # `--consent` (the user-scope hook row, written when integrations.consent is on) runs only the consent
-# rules, never the core: it loads <forge>/config/gateway.json and the `production` of the
+# rules, never the core: it loads ~/forge/config/gateway.json and the `production` of the
 # project the call runs in, validates both, and refuses EVERY call with CONSENT_ERROR when either is
 # invalid, as `--project` does for a bad config/guard/NAME.json. It never decides to ask a human on its
 # own authority from a half-read file. consent_config() and production_error() are the one definition of
@@ -617,14 +618,16 @@ def expand_project_path(p, root):
     return p
 
 
-def consent_config(forge_root):
-    """The validated consent configuration of the forge at forge_root: {"adapter": real path, "timeout_s",
+def consent_config(forge_root, stack=None):
+    """The validated consent configuration of the engine at forge_root (its adapter) and the stack (default ~/forge: its
+    config/gateway.json and config/projects/): {"adapter": real path, "timeout_s",
     "rules", "notify", "projects": [{"file", "project_path", "production"?}, ...]}. ValueError, with the
     file in the message, when config/gateway.json is missing, unreadable or invalid, and when a project file
     cannot be read or has no project_path string. The projects are otherwise only loaded: a project's
     `production` is checked by production_error for the project that uses it."""
     root = os.path.realpath(forge_root)
-    path = os.path.join(root, "config", "gateway.json")
+    stack = stack or os.path.join(HOME, "forge")
+    path = os.path.join(stack, "config", "gateway.json")
     try:
         with open(path, encoding="utf-8") as fh:
             doc = json.load(fh)
@@ -669,7 +672,7 @@ def consent_config(forge_root):
             _strings("%s.risks" % where, r["risks"])
     except ValueError as e:
         raise ValueError("%s: %s" % (path, e))
-    pdir = os.path.join(root, "config", "projects")
+    pdir = os.path.join(stack, "config", "projects")
     # A registered project file that cannot be read, or has no usable project_path, is refused, not skipped: skipped,
     # its production rules never applied, and the guard cannot tell which project, so which policy, covers a call.
     projects = []
@@ -1227,13 +1230,11 @@ def consent_request(payload, matches):
 def consent_log(decision, digest, request, rule_ids):
     """One TSV line: date, decision, sha256[:12] of the request, project, rule ids, command[:200]. Returns None,
     or the reason it could not be written."""
-    base = os.environ.get("XDG_STATE_HOME")
-    base = base if base and os.path.isabs(base) else os.path.join(HOME, ".local", "state")
     fields = [request["requested_at"], decision, digest, request["project"], rule_ids]
     line = "\t".join([_one_line(f) for f in fields] + [_one_line(request["command"], CONSENT_COMMAND_LOG)]) + "\n"
     try:
-        os.makedirs(os.path.join(base, "forge"), exist_ok=True)
-        fd = os.open(os.path.join(base, "forge", "consent.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.makedirs(os.path.join(HOME, ".forge", "state"), exist_ok=True)
+        fd = os.open(os.path.join(HOME, ".forge", "state", "consent.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(fd, line.encode("utf-8"))
         finally:
