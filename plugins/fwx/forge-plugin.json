@@ -1,0 +1,12 @@
+{
+  "harness": [
+    "claude",
+    "agy"
+  ],
+  "permissions_file": "permissions.json",
+  "ignore": true,
+  "settings": true,
+  "setup": [
+    "python3 <PLUGIN>/bin/fwx linear project ensure <PROJECT>"
+  ]
+}
