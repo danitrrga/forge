@@ -25,6 +25,7 @@
 !/examples/
 !/.github/
 !/.claude-plugin/
+!/repo-kit
 !/tests/
 /tests/test_gate.py
 
