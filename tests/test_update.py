@@ -714,7 +714,7 @@ def plugin_cases(tmp):
         want("%s: exit 0" % label, code, 0)
         want("%s: the pin is the upstream's newest commit" % label, pin_version(w), PIN_NEW)
         want("%s: mise installed it with the key filled as at plugin add" % label,
-             [l for l in w.calls() if l.startswith("mise install") or l.startswith("mise-env")], ["mise install http:fwx@%s" % PIN_NEW, "mise-env GITHUB_TOKEN=%s" % KEY])
+             [l.split(" | ")[0] for l in w.calls() if l.startswith("mise install") or l.startswith("mise-env")], ["mise install http:fwx@%s" % PIN_NEW, "mise-env GITHUB_TOKEN=%s" % KEY])
         want("%s: the link follows the new install" % label, os.path.realpath(w.link), os.path.realpath(w.new))
         want("%s: no toolchain entry was asked and nothing was fetched" % label, ([l for l in w.calls() if l.startswith("mise latest")], fetched["fetched"]), ([], []))
         want("%s: the line says what moved" % label, "plugin fwx: %s -> %s" % (PIN_OLD[:7], PIN_NEW[:7]) in out, True)

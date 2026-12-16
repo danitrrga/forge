@@ -12,6 +12,12 @@ leaves it (`frozen`, the why says why). What "latest" means depends on the entry
   pip library   the newest release on PyPI, only when it has a wheel for the python minor the manifest pins
                 (a library that would not install leaves a new python with none: docs/toolchain-design.md (in the data history) section 5)
 
+A NAME that is a plugin (`forge plugin list`) or `forge` (the engine, plugin zero) is not an entry of the manifest: a plugin's `http:` pin moves
+to its repository's newest commit and is installed and relinked as at `forge plugin add` (plugins.move_pin; `forge plugin update NAME` is
+this same command), a plugin linked with `--edit` is left alone, the engine moves by `git pull --ff-only` when it is a clone under ~/.forge, and
+then the stack: `git pull --ff-only` in ~/forge when it is a git repository. `--all` covers the entries, the plugins, the engine and the stack.
+The pip libraries pin Linux wheels, so off Linux they are a SKIP. The pull steps and the pin moves run on every OS.
+
 `forge update --check [--md]` asks upstream nothing: it prints the pins of the manifest and the lock as they are, for release
 notes (lockfile.cmd_versions; it was `forge versions`). A dry-run prints one line per entry and writes nothing. --apply writes config/toolchain.json and then runs what makes
 the machine match it, stopping at the first step that fails and saying what to run from there:
@@ -33,7 +39,7 @@ import tarfile
 import urllib.parse
 import urllib.request
 
-from forge import lib, lockfile, skillpins, toolchain
+from forge import lib, lockfile, plugins, skillpins, sysutil, toolchain
 
 LATEST_TIMEOUT, FETCH_TIMEOUT, MAX_BYTES, WORKERS = 120, 60, 256 * 1024 * 1024, 6
 VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]*$")
@@ -42,6 +48,7 @@ ARCHIVE_URL = re.compile(r"^(https://github\.com/[^/]+/[^/]+)/archive/\{\{ versi
 PYPI = "https://pypi.org/pypi/%s/json"
 NEWER = "held: pin %s is newer than upstream's latest %s"  # never a downgrade; an archive's commit has no order, so it has none of this
 ARCH = platform.machine()
+ENGINE = "forge"  # plugin zero: the engine answers to this name beside the plugins
 
 
 class Row:
@@ -250,7 +257,7 @@ def pmap(fn, items):
 def select(doc, names):
     """([(label, section, entry)] in the manifest's order, the names that match no entry). A pip library answers to
     `pip:NAME`, or to NAME when no tool has that name."""
-    every = [(e["name"], "tools", e) for e in doc["tools"]] + [("pip:" + e["name"], "pip", e) for e in doc["pip"]]
+    every = [(e["name"], "tools", e) for e in doc["tools"] if not e.get("plugin")] + [("pip:" + e["name"], "pip", e) for e in doc["pip"]]
     if not names:
         return every, []
     tool_names = {e["name"] for e in doc["tools"]}
@@ -269,6 +276,8 @@ def resolve(doc, skills, chosen):
             rows[label] = Row(label, sec, e, "skip", note="frozen: " + e["why"])
         elif sec == "tools" and not toolchain.wanted(e)[0]:
             rows[label] = Row(label, sec, e, "skip", note=toolchain.wanted(e)[1])
+        elif sec == "pip" and not sysutil.LINUX:
+            rows[label] = Row(label, sec, e, "skip", note=lib.NOT_ARMED + "the pinned libraries ship Linux wheels only, not looked at on %s" % sys.platform)
         else:
             ask.append((label, sec, e))
     by_source = {}
@@ -366,10 +375,101 @@ def step_lock():
     return lockfile.cmd_lock(argparse.Namespace(apply=True))
 
 
+def checkout_pull(label, path, apply):
+    """The lines of a git checkout moved by `git pull --ff-only`; the exit code. A pull that cannot fast-forward (a local commit, or an edit
+    the incoming change would overwrite, or no upstream) changes nothing and says what to run."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    git = lambda *argv: plugins._run(["git", "-C", path] + list(argv), LATEST_TIMEOUT, env)  # noqa: E731
+    code, head, err = git("rev-parse", "HEAD")
+    if code != 0:
+        print("! %s: `git rev-parse HEAD` in %s failed (%s)" % (label, lib.short(path), err))
+        return 1
+    if not apply:
+        print("%s: %s is a git repository; --apply runs `git pull --ff-only` there" % (label, lib.short(path)))
+        return 0
+    code, _, err = git("pull", "--ff-only")
+    if code != 0:
+        print("! %s: %s cannot be fast-forwarded (a local commit, an edit in the way or no upstream: %s); nothing changed. Run `git -C %s status`, "
+              "commit or set aside what is there, then `git -C %s pull --rebase`" % (label, lib.short(path), err, path, path))
+        return 1
+    code, new, err = git("rev-parse", "HEAD")
+    if code != 0 or new.strip() == head.strip():
+        print("%s: up to date" % label)
+        return 0
+    _, log, _ = git("log", "--format=%h %s", "%s..%s" % (head.strip(), new.strip()))
+    came = log.strip().splitlines()
+    print("%s: pulled %d commit(s)" % (label, len(came)))
+    for l in came[:10]:
+        print("  " + l)
+    return 0
+
+
+def engine_step(apply):
+    """The engine is plugin zero: a git clone under ~/.forge moves by git; any other checkout is the developer's own."""
+    root, machine = (os.path.normcase(os.path.realpath(p)) for p in (lib.ROOT, lib.MACHINE))
+    if not (root.startswith(machine + os.sep) and os.path.exists(os.path.join(lib.ROOT, ".git"))):
+        print("engine: %s is not a git clone under ~/.forge, left alone (update it with git where it lives)" % lib.short(lib.ROOT))
+        return 0
+    return checkout_pull("engine", lib.ROOT, apply)
+
+
+def stack_step(apply):
+    """The stack, ~/forge: `git pull --ff-only` when it is a git repository, so a second machine keeps up with it."""
+    if not os.path.exists(os.path.join(lib.STACK, ".git")):
+        print("stack: %s is not a git repository, so the stack is not tracked: nothing to pull" % lib.short(lib.STACK))
+        return 0
+    return checkout_pull("stack", lib.STACK, apply)
+
+
+def plugin_names():
+    """Every plugin of this machine: the pinned ones and the folders or links of plugins/."""
+    try:
+        folders = [n for n in os.listdir(os.path.join(lib.MACHINE, "plugins")) if plugins.NAME.match(n)]
+    except FileNotFoundError:
+        folders = []
+    return sorted(set(plugins.pins()) | set(folders))
+
+
+def plugin_part(names, apply):
+    """The plugins and engine of `names` (all of them when None), then the stack: one line or more each. The exit code."""
+    known = plugin_names()
+    asked = [n for n in (names if names is not None else [ENGINE] + known)]
+    if apply:
+        ok, refusal = lib.may_write()
+        if not ok:
+            print(refusal)
+            return 1
+    code = 0
+    for n in asked:
+        code |= engine_step(apply) if n == ENGINE else plugins.move_pin(n, apply)
+    return code | stack_step(apply)
+
+
+def plugin_cmd(a):
+    """forge plugin update NAME [--apply]: the same implementation as `forge update NAME`, for a plugin or the engine."""
+    if a.target not in plugin_names() + [ENGINE]:
+        print("! forge plugin update %s: no plugin of that name (known: %s)" % (a.target, ", ".join([ENGINE] + plugin_names())))
+        return 1
+    return cmd(argparse.Namespace(names=[a.target], all=False, apply=a.apply, check=False, md=False))
+
+
 def cmd(a):
     """forge update [NAME... | --all] [--apply] | --check [--md]: see the module docstring. Exit 1 when an entry could not be asked, a
     NAME is unknown, an --apply names no scope, or a step failed."""
     names = list(a.names or [])
+    scoped = [n for n in names if n == ENGINE or n in plugin_names()] if not (a.check or a.md) else []
+    if scoped and a.all:
+        print("! forge update: NAME... and --all together: give one or the other")
+        return 1
+    if not scoped and not (a.all and not a.check and not a.md):
+        return toolchain_part(a, names)
+    rest = [n for n in names if n not in scoped]
+    code = toolchain_part(a, rest) if rest or a.all else 0
+    return code | plugin_part(scoped or None, a.apply)
+
+
+def toolchain_part(a, names):
+    """The entries of config/toolchain.json of `names` (all with --all), and --check: what `cmd` did before plugins."""
     if a.md and not a.check:
         print("! forge update --md: only with --check")
         return 1

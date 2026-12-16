@@ -19,7 +19,8 @@
   forge run @NAME "PROMPT"  one headless session with profile NAME; its final answer on stdout (forge/run.py)
   forge shim [--shell S] print a shell function `claude`, so that `claude @NAME` runs `forge start @NAME` (--check @NAME: the probe; forge/shim.py)
   forge lock [--apply]   config/forge.lock.json: the plugin, outside-skill and MCP package versions this machine runs
-  forge update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock
+  forge update [NAME... | --all] [--apply]  move the entries of config/toolchain.json that follow upstream, then install, relink and relock;
+                                       a plugin's NAME (or `forge`, the engine) moves it by its pin or by git, and the stack ~/forge is pulled
   forge update --check [--md]  the lock and the mise pins of config/toolchain.json as they are now, for release notes (asks no one)
   forge metrics NAME     a project's harness metrics from its Claude Code transcripts (--baseline: one session)
   forge session-start    the SessionStart hook: this session's project only, then a note if the toolchain is off;
@@ -2745,12 +2746,13 @@ def build_parser():
                    "together they are every file, once); a slice with no file is a failure")
     t.add_argument("--mutants", action="store_true", help="run only the on-demand suites (the guard's mutant check)")
     t.set_defaults(fn=cmd_test)
-    t = sub.add_parser("plugin", help="add, list or remove a forge plugin: a pin of a GitHub repository, or a link to a folder of your own")
-    t.add_argument("verb", choices=("add", "list", "remove"))
+    t = sub.add_parser("plugin", help="add, list, update or remove a forge plugin: a pin of a GitHub repository, or a link to a folder of your own")
+    t.add_argument("verb", choices=("add", "list", "remove", "update"))
     t.add_argument("target", nargs="?", metavar="REPO|NAME", help="add: OWNER/REPO[@COMMIT] (a pin in config/toolchain.json, installed by mise), or NAME with --edit; remove: NAME")
     t.add_argument("--edit", metavar="PATH", help="add NAME as a link to this folder of your own, changes in it are the plugin's")
     t.add_argument("--name", help="the plugin's name when it is not the repository's")
     t.add_argument("--key-var", metavar="VAR", help="the secret of credentials/secrets.json that reads a private repository (default GITHUB_TOKEN)")
+    t.add_argument("--apply", action="store_true", help="update: move the pin and install it (a dry-run without it, as `forge update NAME`)")
     t.set_defaults(fn=lambda a: plugins_cmd(a, t))
     t = sub.add_parser("toolchain", help="the third-party tools config/toolchain.json pins, installed by mise")
     t.add_argument("--fix", action="store_true", help="install the missing ones at their pinned version; never upgrades what is present")
