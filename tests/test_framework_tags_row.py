@@ -5,7 +5,7 @@ how many tags and globs it looked at and how many protected_paths globs fwx stil
 tests/test_new.py (World), once with the real plugins/fwx as the framework plugin (so the answer is the real fwx's) and once with World's
 toy plugin, which has no bin/fwx.
 
-Cases (a project made by `forge new --framework --apply`, then committed on branch master):
+Cases (a project made by `forge project add --plugin fwx --apply`, then committed on branch master):
   a  no catalogue committed: PASS naming fwx's default catalogue, the counts and the protected_paths globs.
   b  its own `.github/tags.json` committed (the copy `forge new` wrote): PASS naming it as the project's own.
   c  a catalogue with floor `huge`: FAIL naming the field, the value and the file to edit; `forge doctor` (no name) FAILs too, exit 1.
@@ -17,6 +17,7 @@ Seen failing first, on the code before the row existed:
 Controls (one line of forge/framework.py changed in the world), seen when written, not run since the purge of inline mutants: the
 FAIL branch taken out is caught by c; a row that PASSes with nothing looked at is caught by e."""
 import os
+import shutil
 import subprocess
 import sys
 
@@ -29,7 +30,16 @@ looked = [0]
 
 
 def world(tag, real=True, mutate=()):
-    return tn.World(tag, mutate=mutate, framework="full" if real else True)
+    """A toy world whose framework plugin, the one with a `catalogue` command, is the real plugins/fwx or (not real) a toy one without bin/fwx."""
+    w = tn.World(tag, mutate=mutate)
+    if real:
+        shutil.rmtree(os.path.join(w.root, "plugins", "fwx"))
+        shutil.copytree(REAL_FWX, os.path.join(w.root, "plugins", "fwx"), ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        w.fw = "fwx"
+    else:
+        tn.write(os.path.join(w.plugin, "forge-plugin.json"), '{"harness": ["claude"], "catalogue": ["bin/fwx", "tags", "list", "--json"]}\n')
+        w.fw = "toyplug"
+    return w
 
 
 def git(path, *args):
@@ -44,11 +54,14 @@ def git(path, *args):
 
 
 def make(w):
-    """forge new demo --framework --apply, then the project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
-    code, out = w.forge("new", "demo", "--stack", "node", "--framework", "--apply")
-    if code != 0:
-        raise AssertionError("forge new demo --framework --apply: exit %d: %s" % (code, tn.tail(out, 5)))
+    """forge project add demo --team --plugin <the framework plugin> --apply (a team project: a plugin Claude Code loads turns on through plugins_keep only there) (its setup command may fail: the project file is what matters), then the
+    project's first commit on `master`, the default branch fwx.json names (fwx reads the catalogue of a commit)."""
+    code, out = w.forge("project", "add", "demo", "--template", "generic", "--team", "--plugin", w.fw, "--no-guard", "--no-guard-reason", "toy world", "--apply")
     p = w.project("demo")
+    if not os.path.isfile(os.path.join(w.root, "config", "projects", "demo.claude.json")):
+        raise AssertionError("forge project add demo --plugin %s --apply: exit %d: %s" % (w.fw, code, tn.tail(out, 5)))
+    os.makedirs(os.path.join(p, ".github"), exist_ok=True)  # the project's own copy of fwx's default catalogue (nothing in forge writes it now)
+    shutil.copy(os.path.join(REAL_FWX, "data", "tags.default.json"), os.path.join(p, ".github", "tags.json"))
     git(p, "checkout", "-q", "-B", "master")
     git(p, "add", "-A")
     git(p, "commit", "-q", "-m", "first")
@@ -113,7 +126,7 @@ def case_d(w):
     r, _ = row(w)
     if not r or not r.startswith("SKIP") or "NOT RUN, NOT ARMED" not in r or "no catalogue was looked at" not in r:
         bad.append("d: no framework project: want SKIP, NOT RUN, NOT ARMED, nothing looked at: %s" % r)
-    code, out = w.forge("new", "plain", "--stack", "node", "--apply")
+    code, out = w.forge("project", "add", "plain", "--template", "generic", "--no-guard", "--no-guard-reason", "toy world", "--apply")
     looked[0] += 1
     r, _ = row(w, "plain")
     if code != 0 or not r or not r.startswith("SKIP") or "plain has framework off" not in r:

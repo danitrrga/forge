@@ -222,6 +222,10 @@ class World:
         return d
 
 
+def write_json(path, doc):
+    write(path, json.dumps(doc, indent=2) + "\n")
+
+
 def changed(before, after):
     return sorted(k for k, v in after.items() if before.get(k) != v)
 

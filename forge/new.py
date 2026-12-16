@@ -658,8 +658,10 @@ def add(a, gh=None):  # noqa: C901
     elif a.team:
         shared_text = lib.dumps(fields) + "\n"
         project["shared"] = SHARED_FILE
+        with_claude_plugins(project, name, fields, lib.settings())
     else:
         project.update(fields)
+        with_claude_plugins(project, name, fields, lib.settings())
     why = lib.project_error(lib.resolved({**project, **fields}))
     if why:
         return no(2, "nothing written, the project file would not be valid: %s" % why)
