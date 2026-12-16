@@ -158,9 +158,8 @@ def write_json(path, doc):
         fh.write("\n")
 
 
-def prep(w, hindsight=False):
-    """The world's skills, sets, registry and two other projects; hindsight on only where a test asks (a sync then cannot
-    finish). The registry's names are what the tests of an account server need: analytics-my-other (suffix `-other`, the name a project
+def prep(w):
+    """The world's skills, sets, registry and two other projects. The registry's names are what the tests of an account server need: analytics-my-other (suffix `-other`, the name a project
     my-other would own), vercel-el-hero (another project's, whose name ends with a shorter project's: hero), plain and plain-demo (the
     same kind of server twice)."""
     for n in ("alpha", "beta", "gamma", "delta"):
@@ -171,12 +170,10 @@ def prep(w, hindsight=False):
     doc = test_new.read_json(path)
     doc["skill_keep"]["sets"] = {"ARCH_SET": ["alpha", "beta"], "OTHER_SET": ["gamma"]}
     doc["skill_keep"]["set_docs"] = {"ARCH_SET": "architecture skills"}
-    doc["integrations"]["hindsight"] = hindsight
     write_json(path, doc)
     stdio = {"type": "stdio", "command": "true", "args": []}
     write_json(w.path("config", "mcp-registry.json"), {"servers": {n: dict(stdio) for n in (
-        "analytics-demo", "analytics-other", "analytics-my-other", "vercel-el-hero", "plain", "plain-demo",
-        "hindsight-coding-agents", "hindsight-recall")}})
+        "analytics-demo", "analytics-other", "analytics-my-other", "vercel-el-hero", "plain", "plain-demo")}})
     for name in ("other", "el-hero"):
         folder = os.path.join(w.top, name)
         os.makedirs(folder)
@@ -221,7 +218,7 @@ def comparable(w):
 FULL_KEYS = [["space", "enter"],                 # sets: ARCH_SET
              ["enter"],                          # final list: the set's members as they are
              ["space", "enter"],                 # servers: analytics-demo
-             ["enter"],                          # memory: none (hindsight is off here, so it is not offered)
+             ["enter"],                          # memory: none (lite is the only choice)
              ["enter"]]                          # stack: nothing
 PROJECT_LINES = [""]                             # profiles: none
 
@@ -453,10 +450,11 @@ def a_stack_and_memory(w):
     for needle in ("pnpm nope", "nope@x"):
         if code != 2 or needle not in out:
             bad.append("a wrong %s: exit %d: %s" % (needle, code, tail(out)))
-    for name, needle in (("nope", "nope"), ("hindsight", "off in config/forge.json")):
+    for name in ("nope", "hindsight"):  # Hindsight was removed: it is an unknown memory like any other name
+        needle = "no memory '%s'" % name
         code, out = w.forge("new", "demo", "--stack", "next", *answered(memory=name))
-        if code != 2 or needle not in out or "no memory" in out and name != "nope":
-            bad.append("--memory %s with the integration off: exit %d, want 2 saying %r: %s" % (name, code, needle, tail(out)))
+        if code != 2 or needle not in out:
+            bad.append("--memory %s: exit %d, want 2 saying %r: %s" % (name, code, needle, tail(out)))
     # MemPalace is retired: it is no memory choice, so it is refused as an unknown name and not as an integration that is off.
     code, out = w.forge("new", "demo", "--stack", "next", *answered(memory="mempalace"))
     if code != 2 or "mempalace" not in out or "off in config/forge.json" in out:
@@ -483,70 +481,6 @@ def a_own_account_server(w):
     code, out = w.forge("new", "hero", "--stack", "generic", *answered(server="vercel-el-hero"))
     if code != 2 or "account server of project el-hero" not in out:
         bad.append("another project's account server taken by a shorter name: exit %d: %s" % (code, tail(out)))
-    return bad
-
-
-def a_memory_asked(w):
-    """Hindsight on: it is a memory choice (asked, and by --memory), written into `servers`, and the registry servers it means are not
-    ordinary rows of the servers question nor an answer of --server."""
-    bad = []
-    both = ["hindsight-coding-agents", "hindsight-recall"]
-    keys = [["enter"], ["enter"],                           # sets, final list: nothing
-            ["down", "space", "enter"],                     # servers: the second row (analytics-demo, plain): never a hindsight one
-            ["down", "space", "up", "space", "enter"],      # memory: none off, hindsight on
-            ["enter"]]                                      # stack
-    code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--apply"], keys, [""])
-    servers = (project_doc(w) or {}).get("servers")
-    if servers != ["plain"] + both:
-        bad.append("asked: servers %s, want %s (exit %d): %s" % (servers, ["plain"] + both, code, tail(out)))
-    code, out = w.forge("new", "flags", "--stack", "generic", *answered(memory="hindsight"), "--apply")
-    servers = (project_doc(w, "flags") or {}).get("servers")
-    if servers != both:
-        bad.append("--memory hindsight: servers %s, want %s (exit %d): %s" % (servers, both, code, tail(out)))
-    code, out = w.forge("new", "ordinary", "--stack", "generic", *answered(server="hindsight-coding-agents"))
-    if code != 2 or "--memory hindsight" not in out:
-        bad.append("--server hindsight-coding-agents: exit %d, want 2 pointing at --memory hindsight: %s" % (code, tail(out)))
-    return bad
-
-
-def a_one_backend(w):
-    """A project never ends with two memory backends: --plugin claude-mem-lite with a memory integration is refused."""
-    stack = os.path.join(w.root, "examples", "stacks", "mem")
-    os.makedirs(stack)
-    write_json(os.path.join(stack, "stack.json"), {"description": "toy", "servers": [], "plugins": ["claude-mem-lite@sdsrss"], "checks": [],
-                                                  "skill_sets": []})
-    with open(os.path.join(stack, "gitignore"), "w") as fh:
-        fh.write(".env\n")
-    code, out = w.forge("new", "demo", "--stack", "mem", *answered(memory="hindsight"), "--plugin", "claude-mem-lite@sdsrss")
-    if code != 2 or "one per project" not in out:
-        return ["two memory backends: exit %d, want 2 saying one per project: %s" % (code, tail(out))]
-    code, out = w.forge("new", "demo", "--stack", "mem", *answered(), "--plugin", "claude-mem-lite@sdsrss")
-    return [] if code == 0 else ["the memory plugin alone refused: exit %d: %s" % (code, tail(out))]
-
-
-def a_common_memory_plugin(w):
-    """The common layer adds claude-mem-lite to every project that keeps plugins (skill_keep.common_plugins), so --memory with any --plugin
-    is two backends once synced, though --plugin names only another plugin. A project with no plugin list gets no common plugin."""
-    path = w.path("config", "forge.json")
-    doc = test_new.read_json(path)
-    doc["skill_keep"]["common_plugins"] = ["claude-mem-lite@sdsrss"]
-    write_json(path, doc)
-    stack = os.path.join(w.root, "examples", "stacks", "plug")
-    os.makedirs(stack)
-    write_json(os.path.join(stack, "stack.json"), {"description": "toy", "servers": [], "plugins": ["other@example.test"], "checks": [],
-                                                  "skill_sets": []})
-    with open(os.path.join(stack, "gitignore"), "w") as fh:
-        fh.write(".env\n")
-    code, out = w.forge("new", "demo", "--stack", "plug", *answered(memory="hindsight"), "--plugin", "other@example.test")
-    bad = []
-    if code != 2 or "one per project" not in out:
-        bad.append("common memory plugin: exit %d, want 2 saying one per project: %s" % (code, tail(out)))
-    code, out = w.forge("new", "demo", "--stack", "plug", *answered(memory="hindsight"))
-    if code != 0:
-        bad.append("memory with no plugin list refused: exit %d: %s" % (code, tail(out)))
-    code, out = w.forge("new", "demo", "--stack", "plug", *answered(), "--plugin", "other@example.test")
-    if code != 0:
-        bad.append("the common memory plugin alone refused: exit %d: %s" % (code, tail(out)))
     return bad
 
 
@@ -747,7 +681,7 @@ def a_lite_and_guard_asked(w):
     stack_rows = 1 + 3  # the generic stack: context7 as a plugin, then the options ui, command_guard and worktree_guard
     keys = [["enter"], ["enter"],                                    # sets, final list: nothing
             ["enter"],                                               # servers: none
-            ["down", "space", "up", "space", "enter"],               # memory: none off, lite on (hindsight is off here, so it is not a row)
+            ["down", "space", "up", "space", "enter"],               # memory: none off, lite on (lite is the only memory row)
             ["down"] * (stack_rows - 1) + ["space", "enter"]]        # stack: the last row, worktree_guard
     code, out, asked = asked_run(w, ["new", "demo", "--stack", "generic", "--apply"], keys, [""])
     doc = project_doc(w) or {}
@@ -827,18 +761,15 @@ PLAIN = [("order", a_order, {}), ("flags and prompts", a_same_by_flags_and_promp
          ("profile here", a_profile_here, {}), ("profile names", a_profile_names, {}),
          ("failure after the first write", a_failure_after_write, {"mutate": [INJECT]}), ("profile failure", a_profile_failure, {"mutate": [INJECT_PROFILE]}), ("screen row", a_screen_row, {}),
          ("partial answers", a_partial_answers, {}), ("resolves", a_resolves, {}),
-         ("lite and the guard asked", a_lite_and_guard_asked, {}), ("memory asked", a_memory_asked, {"hindsight": True}),
-         ("one backend", a_one_backend, {"hindsight": True}),
-         ("common memory plugin", a_common_memory_plugin, {"hindsight": True}),
-         ("restore fails", a_restore_fails, {}), ("lock through rollback", a_lock_through_rollback, {}),
+         ("lite and the guard asked", a_lite_and_guard_asked, {}), ("restore fails", a_restore_fails, {}), ("lock through rollback", a_lock_through_rollback, {}),
          ("opt-out persisted", a_optout_persisted, {}), ("extras row edited", a_extras_row_edited, {}), ("definition edited", a_definition_edited, {}), ("set_docs type", a_set_docs_type, {}), ("ctrl-c", a_ctrl_c, {}),
          ("sets alone", a_sets_alone, {}), ("stack question", a_stack_question, {}), ("scoped", a_scoped, {}),
          ("confirm no", a_confirm_no, {}), ("frozen", a_frozen, {}), ("two servers one kind", a_two_servers_one_kind, {})]
 
 
-def world(tag, mutate=(), hindsight=False):
+def world(tag, mutate=()):
     w = World(tag, mutate=mutate)
-    prep(w, hindsight=hindsight)
+    prep(w)
     return w
 
 
@@ -857,7 +788,7 @@ def main():
     for label, fn, kw in PLAIN:
         if only and not any(t in label for t in only):
             continue
-        w = world("ask", mutate=kw.get("mutate", ()), hindsight=kw.get("hindsight", False))
+        w = world("ask", mutate=kw.get("mutate", ()))
         try:
             for why in fn(w):
                 failures.append("%s -- %s" % (label, why))

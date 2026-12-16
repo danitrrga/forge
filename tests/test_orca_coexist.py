@@ -83,7 +83,7 @@ def world():
     """Codex on with its harness, so both files are forge's to write; hooks reloaded over that forge.json."""
     lib.SETTINGS = os.path.join(TOY, "forge-1.json")
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
-        json.dump({"integrations": {"codex": True, "gsd": False, "hindsight": False}, "user_settings": {}, "codex_harness": True},
+        json.dump({"integrations": {"codex": True, "gsd": False}, "user_settings": {}, "codex_harness": True},
                   fh)
     lib.settings.cache_clear()
     importlib.reload(hooks)

@@ -28,20 +28,20 @@ PROJECTS = os.path.join(ROOT, "config", "projects")
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 SETTINGS = os.path.join(ROOT, "config", "forge.json")
 # The names `on()` accepts: what a stranger's forge may switch off (in the data history: docs/portable-design.md section 5): the optional harnesses of
-# the adapter registry (forge/adapters/), then the two that are not harnesses. `consent` is the consent window
+# the adapter registry (forge/adapters/), then the one that is not a harness. `consent` is the consent window
 # (hooks/guard_tool_use.py --consent): absent counts as off, so adding it leaves the generated output unchanged until
 # config/forge.json turns it on.
 try:
-    INTEGRATIONS = adapters.integrations() + ("hindsight", "consent")
+    INTEGRATIONS = adapters.integrations() + ("consent",)
 except adapters.base.Refused as _e:
     sys.exit("! %s -- fix or remove the adapter file" % _e)
 # The integrations the engine runs on Linux only for now (the README: they "stay Linux-only for now"): off Linux on() answers
 # False for each whatever config/forge.json says, so one shared file can keep them on for a Linux machine while another OS writes
 # none of their rows, servers or config, and takes out only what forge wrote (the off path of each). switched_on() is the file's word.
-LINUX_ONLY_INTEGRATIONS = ("hindsight", "consent")
-# The registry servers an integration means (forge/ask.py MEMORY reads it): a project's `servers` entry of one is left out while
-# the integration is off (mcp.runnable).
-INTEGRATION_SERVERS = {"hindsight": ("hindsight-coding-agents", "hindsight-recall")}
+LINUX_ONLY_INTEGRATIONS = ("consent",)
+# The registry servers an integration means: a project's `servers` entry of one is left out while the integration is off
+# (mcp.runnable). None today; the table stays for the next integration that brings a server.
+INTEGRATION_SERVERS = {}
 
 
 @functools.lru_cache(maxsize=None)
@@ -55,6 +55,9 @@ def _settings(path):
         sys.exit("! config/forge.json unreadable (%s)" % e)
     if not isinstance(doc, dict):
         sys.exit("! config/forge.json unreadable (top level is %s, not an object)" % type(doc).__name__)
+    table = doc.get("integrations")
+    if isinstance(table, dict) and "hindsight" in table:
+        sys.exit("! config/forge.json: integrations.hindsight was removed, claude-mem-lite is the memory -- delete the key")
     return doc
 
 
@@ -896,8 +899,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
 
     `mode` is applied to the temp file BEFORE the swap, never to the live file afterwards:
     chmod-ing after os.replace() leaves a window, however short, where a file holding real
-    tokens is readable by anyone on the machine. The rendered hindsight config has been written
-    0600 since it was introduced; ~/.claude.json carries resolved secrets for every MCP server and
+    tokens is readable by anyone on the machine. ~/.claude.json carries resolved secrets for every MCP server and
     was once 644 -- seven of the twenty-eight values in credentials/secrets.json
     appear in it in plain text. None is the umask default. "keep" is the target's own mode, 0600
     when there is no target (rotate_secret.py's rule for credentials/, which has no .bak).
@@ -926,8 +928,7 @@ def write_text(path, text, mode=None, backup=False, fsync=False, check=None):
     bak_ours = backup and not os.path.islink(bak)
     if mode is not None and bak_ours and os.path.exists(bak) and (
             (mode == 0o600 and readable_by_others(bak)) if sysutil.WINDOWS else os.stat(bak).st_mode & 0o777 & ~mode):
-        # A .bak made before its file was written with a mode (~/.hindsight/coding-agent.json.bak
-        # was 644, holding the bearer). Checked before the unchanged-content return:
+        # A .bak made before its file was written with a mode (one was 644, holding a bearer). Checked before the unchanged-content return:
         # so was every project's .codex/config.toml.bak was 644 beside a current file.
         try:
             chmod(bak, mode)
@@ -1655,7 +1656,7 @@ def run(args, capture=False, env=None, low=False):
 # The exit code of a test that could not run (automake's "skipped"): shown as a WARN.
 NOT_RUN = 77
 # The `forge session-start` hook's timeout in seconds: forge.hooks writes it into the hook row and
-# cli.memory_budget fits Hindsight's wait inside it, so the two cannot drift apart.
+# the session start's waits fit inside it, so the two cannot drift apart.
 SESSION_START_TIMEOUT = 60
 
 

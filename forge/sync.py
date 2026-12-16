@@ -19,7 +19,6 @@ Targets written:
   <project>/.gitignore  (the .codex/ and .agents/ lines, before either is written)
   ~/.claude/settings.json  (user-scope hooks and defaults)
   ~/.codex/hooks.json  (the same hooks, for Codex, with codex_harness true; false takes forge's out; $CODEX_HOME when set)
-  ~/.hindsight/coding-agent.json  (rendered from config/hindsight-coding-agents.json)
   data/memory-lite/<project>  (each project's claude-mem-lite store directory)
   ~/.claude/plugins/known_marketplaces.json  (one `claude plugin marketplace add` per config/forge.json `local_plugins` folder the
     registry lacks, run in a temporary folder; nothing with the key empty or missing, and a registration is never removed)
@@ -42,7 +41,7 @@ import os
 import subprocess
 import sys
 
-from forge import adapters, framework, hooks, lib, marketplace, mcp, memory, skills, sysutil
+from forge import adapters, framework, lib, marketplace, mcp, memory, skills, sysutil
 
 CFG = os.path.join(lib.ROOT, "config")
 
@@ -144,9 +143,9 @@ def tool_deny(windows=None):
     return list(WINDOWS_TOOL_DENY) if (sysutil.WINDOWS if windows is None else windows) else []
 
 
-# What skills.write_settings_local is handed for one project (its `prof`, `project_hooks` and `framework` arguments),
+# What skills.write_settings_local is handed for one project (its `prof` and `framework` arguments),
 # with the framework's plan and permissions step and the `deny` rules on forge, whose lines the generator prints after the file.
-Inputs = collections.namedtuple("Inputs", "prof hooks framework fw fp denied")
+Inputs = collections.namedtuple("Inputs", "prof framework fw fp denied")
 
 
 def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
@@ -176,7 +175,7 @@ def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
                                                                         sel, registry), denied),
                                   # a project folder that is not there gets nothing, as in forge_deny
                                   tool_deny() if os.path.isdir(prof.get("project_path") or "") else []),
-                  hooks.project_hooks(prof), fw if fw.on else None, fw, fp, denied)
+                  fw if fw.on else None, fw, fp, denied)
 
 
 def _deny_lines(prof, rules):
@@ -252,9 +251,8 @@ def agent_config(argv):
 
     The rule is applied to everything the run prints (lib.Rule wraps its stdout), not per call site:
     lib.read_json prints its own '! could not read' line, and so does every component that reaches
-    it (a relocations file, secrets.json, the settings.json the plugin listing reads, the rendered
-    Hindsight config and its install origin). A line printed inside lib is as much the run's line
-    as one printed here, and a new print needs no flag to count.
+    it (a relocations file, secrets.json, the settings.json the plugin listing reads, a codex config). A line printed inside lib is as much the run's
+    line as one printed here, and a new print needs no flag to count.
 
     A line that deliberately carries no '!' and exits 0:
       * `~/.claude.json -> changed by another process ... next run retries`: a retry.
@@ -289,7 +287,6 @@ def _run(argv, rule):
     projects =[os.path.join(lib.PROJECTS, f) for f in os.listdir(lib.PROJECTS) if f.endswith(".claude.json")]
     print("MODE:", "APPLY" if ctx.apply else "DRY-RUN (no files written; pass --apply to write)")
     print("registry servers: %d | secrets: %d | projects: %d\n" % (len(registry), len(secrets), len(projects)))
-    hindsight_errors = []
 
     # Each project is read once, for the harnesses' start (Claude's relocation scope) and for the loop below. Keyed and
     # ordered by path, as the loop always ran: by name, `app` would come before `app-hero`. Read when a harness first asks,
@@ -379,20 +376,6 @@ def _run(argv, rule):
                     print(line)
             except lib.Unreadable as e:
                 print(_unreadable(e))
-        print()
-
-        print("== Hindsight coding-agents (config + runtime) ==")
-        if lib.on("hindsight"):
-            print(memory.write_hindsight_config(ctx, secrets, hindsight_errors))
-            rt = memory.check_hindsight_runtime(hindsight_errors)
-            if rt:
-                print(rt)
-            for e in hindsight_errors:
-                print("   ! " + e)
-        else:
-            # Off (config/forge.json integrations.hindsight): neither the rendered config nor the
-            # runtime check, so a missing canonical file is not an error either.
-            print(hooks._not_run("hindsight config and runtime check", "hindsight"))
         print()
 
         # The machine's marketplace registry (config/forge.json `local_plugins`): after everything else, so a run with the key

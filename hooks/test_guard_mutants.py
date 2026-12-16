@@ -92,11 +92,9 @@ MUTANTS = {
     "K1: the user CLI stores dropped":
         ('    r"\\.config/gh/hosts\\.yml", r"\\.npmrc\\b", r"com\\.vercel\\.cli/(?:data/)?auth\\.json", r"github cli/hosts\\.yml",\n',
          ''),
-    "K1: Hindsight's store dropped":
-        ('FORGE_CREDENTIALS, HINDSIGHT_STORE,\n', 'FORGE_CREDENTIALS,\n'),
     "K1: forge's credentials/ and config/secrets dropped":
-        ('    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b", FORGE_CREDENTIALS, HINDSIGHT_STORE,\n    FORGE_CONFIG_SECRETS,',
-         '    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b", HINDSIGHT_STORE,\n   '),
+        ('    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b", FORGE_CREDENTIALS,\n    FORGE_CONFIG_SECRETS,',
+         '    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b",\n   '),
     "K1: forge's stores written relatively not seen in forge":
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + secrets'),
@@ -104,11 +102,9 @@ MUTANTS = {
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + FORGE_RELATIVE_STORES + secrets'),
     "K1: .ssh and .aws as directories dropped":
-        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,', 'HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,'),
     "K1: the home store directories dropped":
-        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,'),
-    "K1: ~/.hindsight's bare directories dropped":
-        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,', 'STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,'),
     "K1: the project's secret_paths not read":
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else [])'),
@@ -268,7 +264,7 @@ MUTANTS = {
     "Codex: an argv's items read with the metadata exception":
         ('        pat = argv and store_named([Stage(argv, raw=True)], cmd, secrets)', '        pat = None'),
     "Windows: the %APPDATA% store directories dropped":
-        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, HINDSIGHT_DIRS,', 'STORE_DIRS, HOME_STORE_DIRS, HINDSIGHT_DIRS,'),
+        ('STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,', 'STORE_DIRS, HOME_STORE_DIRS, AGY_STORES_WORD,'),
     "harness_paths: resolved under the project only, not every root agy names":
         ('for h in out["harness_paths"] for root in dict.fromkeys([PROJECT] + ROOTS)]',
          'for h in out["harness_paths"] for root in [PROJECT]]'),

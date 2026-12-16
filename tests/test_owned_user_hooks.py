@@ -46,7 +46,7 @@ os.environ.update(sandbox.GIT_ENV)
 sys.argv = sys.argv[:1]
 sys.path.insert(0, sandbox.FORGE)
 from forge import lib, owned  # noqa: E402
-# The cases switch consent or Hindsight on and test what forge does with them; off Linux forge does none of it
+# The cases switch consent on and test what forge does with them; off Linux forge does none of it
 # (lib.LINUX_ONLY_INTEGRATIONS, whose gate tests/test_lib.py and tests/test_adapter_claude.py test): here they run as on Linux.
 lib.LINUX_ONLY_INTEGRATIONS = ()
 lib.SETTINGS = os.path.join(TOY, "forge-0.json")
@@ -81,10 +81,10 @@ _n = [0]
 
 
 def world(harness=True, keep=False):
-    """A toy forge.json (hindsight on so a code row has an integration owner, codex on, two config rows),
+    """A toy forge.json (codex on, two config rows),
     hooks reloaded over it (its rows are computed at import), and none of the files a run leaves."""
     _n[0] += 1
-    doc = {"integrations": {"codex": True, "gsd": False, "hindsight": True},
+    doc = {"integrations": {"codex": True, "gsd": False},
            "user_settings": {}, "user_hooks": [KEEP, GONE], "codex_harness": harness}
     lib.SETTINGS = os.path.join(TOY, "forge-%d.json" % _n[0])
     with open(lib.SETTINGS, "w", encoding="utf-8") as fh:
@@ -182,8 +182,7 @@ for which, path in (("claude", SETTINGS), ("codex", CODEX)):
           sorted(json.dumps(c["at"]) for c in claims if c["kind"] == "hook")
           == sorted(json.dumps([r[0], r[4], hooks._agent_line(r[1], which)]) for r in rows), claims)
     owners = {c["at"][2]: c["owner"] for c in claims}
-    check("%s: owner is core, or the row's integration" % tag,
-          owners.get(GONE_CMD) == "core" and any(o == "hindsight" for o in owners.values()), owners)
+    check("%s: owner is core" % tag, owners and set(owners.values()) == {"core"}, owners)
     check("%s: the record holds no command text beyond `at` and no entry body" % tag,
           all(set(c) == {"kind", "at", "sum", "owner"} for c in claims), claims)
     line = run(h, which)

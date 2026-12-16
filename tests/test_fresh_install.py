@@ -20,10 +20,8 @@ at a count of 0):
   and its untracked files are exactly the set pinned below; init twice, and add of a missing directory, a
   registered name and a name that is not kebab-case are each refused and write nothing.
 Controls, run every time in the same world and put back afterwards:
-  (a) integrations.hindsight true and the demo project granted hindsight-coding-agents: the hook-path assertion,
-      over ~/.claude/settings.json and demo's settings.local.json (where those rows are written per project),
-      fails and names the world's ~/.hindsight/coding-agents/dist/claude-hook.js, then passes again once both
-      are put back (the put-back sync takes the rows out of demo's file);
+  (a) a user_hooks row whose script is not there: the hook-path assertion, over ~/.claude/settings.json and demo's
+      settings.local.json, fails and names the missing script, then passes again once the row is taken out;
   (b) the real HOME in a project env: the no-real-HOME assertion fails and names the file, then passes again;
   (c) on a machine that has the private data (config/projects/ beside publish/engine.gitignore or
       config/publish-deny.txt): a world built with sandbox.copy_checkout(untracked=True), which carries every
@@ -60,8 +58,8 @@ failures, notrun, n_checks = [], [], [0]
 # XDG_CONFIG_HOME an empty directory: git reads $XDG_CONFIG_HOME/git/ignore whatever GIT_CONFIG_GLOBAL says, and a developer's own global
 # ignore of `.claude/settings.local.json` hid a file from `git status` here while CI listed it (3.6 U2c: ci-local passed, CI failed).
 GIT_ENV = dict(os.environ, XDG_CONFIG_HOME=sandbox.mkdtemp("fresh-install-xdg-"), **sandbox.GIT_ENV)
-HINDSIGHT_HOOK = os.path.join(".hindsight", "coding-agents", "dist", "claude-hook.js")
-INTEGRATIONS = ("codex", "agy", "hindsight", "consent")
+MISSING_HOOK = os.path.join("nope", "missing-hook.py")
+INTEGRATIONS = ("codex", "agy", "consent")
 # What `forge new` leaves untracked in a project whose own files it must not touch: nothing. An untrimmed
 # project with no servers needs no .claude/settings.local.json, there is no pointer in CLAUDE.md, no ignore
 # line and no .codex/ with Codex off, and sync_system_doc.py writes the copy of AGENT-SYSTEM.md into a
@@ -292,7 +290,7 @@ def choice_cases():
     # D5: `gsd` is no longer an integration, so init neither asks about GSD nor returns a `gsd` key, whatever is on PATH.
     # Red on 987388c (as the checks printed there):
     #   "FAIL init_choices --yes with pnpm on PATH asks nothing and returns no gsd key -- ({'codex': False, 'gsd': True,
-    #    'hindsight': False, ...}, None, []), want ({'codex': False, 'hindsight': False, ...}, None, [])"
+    #    'consent': False, ...}, None, []), want ({'codex': False, 'consent': False, ...}, None, [])"
     #   "FAIL init_choices asks the one question, and takes `no` -- ({... 'gsd': False ...}, [ASK_CODEX, ASK_GSD]), want (..., [ASK_CODEX])",
     #   "... asks only about what --without left open" and "... asks only about the tools it found" (each still asked ASK_GSD), and
     #   "FAIL init_choices --with gsd is refused as an unknown integration is refused, naming gsd -- got {... 'gsd': True ...}, None".
@@ -308,8 +306,8 @@ def choice_cases():
     want("init_choices asks only about what --without left open", (got, q), (off, []))
     got, why, q = run(False, [], [], {"codex": False, "agy": False, "pnpm": True})
     want("init_choices asks only about the tools it found", (got, q), (off, []))
-    want("init_choices --with switches on what is not detected", run(True, ["hindsight"], [], neither),
-         (dict(off, hindsight=True), None, []))
+    want("init_choices --with switches on what is not detected", run(True, ["consent"], [], neither),
+         (dict(off, consent=True), None, []))
     for label, with_names, have, names, in (("--with codex without codex on PATH", ["codex"], neither, "codex"),
                                            ("--with gsd is refused as an unknown integration", ["gsd"], both, "gsd"),
                                            ("--with an unknown name", ["nope"], both, "nope")):
@@ -320,9 +318,9 @@ def choice_cases():
     for flag, with_names, without_names in (("--with", ["caveman"], []), ("--without", [], ["caveman"])):
         got, why, q = run(True, with_names, without_names, both)
         want("init_choices %s caveman is refused as an unknown integration" % flag, (got, why),
-             (None, "unknown integration 'caveman' (one of codex, agy, hindsight, consent)"))
-    got, why, q = run(True, ["hindsight"], ["hindsight"], both)
-    check("init_choices a name in both lists is refused", got is None and "hindsight" in (why or ""), "got %r, %r" % (got, why))
+             (None, "unknown integration 'caveman' (one of codex, agy, consent)"))
+    got, why, q = run(True, ["agy"], ["agy"], both)
+    check("init_choices a name in both lists is refused", got is None and "agy" in (why or ""), "got %r, %r" % (got, why))
 
 
 # ---------------------------------------------------------------- the rows that FAIL on a legitimate zero
@@ -401,7 +399,7 @@ def main_world():
     # nothing. Red with "caveman" put back in lib.INTEGRATIONS: "init --with caveman is refused as an unknown integration, exit 1, nothing written -- exit 1: ! forge init: failed -- doctor (exit 1) | ..." (init ran and wrote config/forge.json).
     code, out = w.forge("init", "--yes", "--with", "caveman")
     check("init --with caveman is refused as an unknown integration, exit 1, nothing written",
-          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, agy, hindsight, consent)" in out
+          code == 1 and "! forge init: unknown integration 'caveman' (one of codex, agy, consent)" in out
           and not os.path.exists(w.path("config", "forge.json")), "exit %d: %s" % (code, tail(out, 3)))
     code, out = w.forge("init", "--yes", "--without", "codex")
     check("init --yes --without codex exits 0", code == 0, "exit %d: %s" % (code, tail(out)))
@@ -558,36 +556,30 @@ def controls(w, before):
     fj_path = w.path("config", "forge.json")
     good_fj = open(fj_path).read()
 
-    # (a) hindsight on and demo using it: its hook rows, written into demo's settings.local.json (a project
-    # uses Hindsight when its servers list hindsight-coding-agents), name files under the world's HOME that
-    # do not exist. The world's registry lacks the server: sync says so and still writes the file.
+    # (a) a user_hooks row whose script is not there: sync writes the row into ~/.claude/settings.json, and the hook-path
+    # assertion must name the script.
     fj = json.loads(good_fj)
-    fj["integrations"]["hindsight"] = True
+    fj["user_hooks"] = [{"event": "UserPromptSubmit", "command": "python3 <ROOT>/" + MISSING_HOOK.replace("\\", "/"), "timeout": 5,
+                         "marker": "missing-hook.py", "matcher": None, "agents": ["claude"]}]
     write_json(fj_path, fj)
-    dp_path = w.path("config", "projects", "demo.claude.json")
-    good_dp = open(dp_path).read()
-    dp = json.loads(good_dp)
-    dp["servers"] = dp.get("servers", []) + ["hindsight-coding-agents"]
-    write_json(dp_path, dp)
     demo_sl = (os.path.join(w.demo, ".claude", "settings.local.json"),)
     code, out = w.forge("sync", "--apply", "--all")
     checked, missing = hook_check(w.home, demo_sl)
-    target = os.path.join(w.home, HINDSIGHT_HOOK)
-    print("control (a), hindsight on: %d hook command(s) checked, missing %s" % (checked, sorted({p for _, p in missing})))
-    if sysutil.LINUX:
-        check("control (a): with hindsight on the hook-path assertion fails and names %s" % target, any(os.path.normpath(p) == target for _, p in missing),
-              "sync exit %d; %d checked; missing %s; %s" % (code, checked, sorted({p for _, p in missing}), tail(out)))
-    else:  # Hindsight is Linux-only (lib.LINUX_ONLY_INTEGRATIONS): forge writes none of its rows here, so the assertion has nothing to fail on
-        print("NOT RUN, NOT ARMED: control (a), Hindsight is Linux-only and forge writes none of its rows on %s" % sys.platform)
-        check("control (a), off Linux: no Hindsight row is written", not any(os.path.normpath(p) == target for _, p in missing), missing)
+    named = sorted({p for _, p in missing})
+    print("control (a), a hook row naming a missing script: %d hook command(s) checked, missing %s" % (checked, named))
+    check("control (a): with a missing hook script the hook-path assertion fails and names it",
+          any(os.path.normpath(p).endswith(MISSING_HOOK) for p in named),
+          "sync exit %d; %d checked; missing %s; %s" % (code, checked, named, tail(out)))
+    fj = json.loads(good_fj)
+    fj["user_hooks"] = [dict(r, on=False) for r in json.loads(open(fj_path).read())["user_hooks"]]
+    write_json(fj_path, fj)
+    code, out = w.forge("sync", "--apply", "--all")  # the row is off: sync takes its entry out by its exact command
     with open(fj_path, "w") as fh:
         fh.write(good_fj)
-    with open(dp_path, "w") as fh:
-        fh.write(good_dp)
-    code, out = w.forge("sync", "--apply", "--all")
+    code2, out2 = w.forge("sync", "--apply", "--all")
     checked, missing = hook_check(w.home, demo_sl)
     check("control (a) put back: the hook-path assertion passes again (%d checked)" % checked, checked > 0 and not missing,
-          "sync exit %d, missing %s" % (code, missing[:2]))
+          "sync exit %d/%d, missing %s" % (code, code2, missing[:2]))
 
     # (b) the real HOME in a project's env: the no-real-HOME assertion must see it.
     if REAL_HOME is None:

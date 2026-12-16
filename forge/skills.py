@@ -99,8 +99,7 @@ def guard_command(name, script=GUARD_SCRIPT):
 
 
 # What a guard's entry is when it can stop a call. The one definition: _own_guard writes it and the
-# doctor's rows (cli.guard_problem, cli.worktree_guard_problem) compare against it. A row written per
-# project (forge.hooks.project_hooks) is the same shape with its own timeout.
+# doctor's rows (cli.guard_problem, cli.worktree_guard_problem) compare against it.
 def canonical_hook(command, timeout=GUARD_TIMEOUT):
     return dict({"type": "command"}, **lib.hook_fields(command), timeout=timeout)
 
@@ -341,7 +340,7 @@ def _prune_excludes(sl, c, slp_short):
 Settings = collections.namedtuple("Settings", "path doc before claims summary from_secrets")
 
 
-def settings_document(prof, secrets=None, errors=None, project_hooks=(), framework=None):
+def settings_document(prof, secrets=None, errors=None, framework=None):
     """What <project>/.claude/settings.local.json should hold, built in memory and written nowhere (write_settings_local
     writes it; the frozen drift row of `forge doctor` compares it): everything the project says goes there, merged
     into the file. For a claude project carrying `plugins_keep` and/or `skills_keep`, that is:
@@ -368,10 +367,6 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
         line is absent, except what the project's own `hooks` declares (_own_guard).
       * worktree guard -- `worktree_guard` (lib.worktree_guard_on) does the same for
         hooks/worktree_guard.py, its group behind the matcher of every writing tool (GUARDS).
-      * project_hooks -- the rows forge writes per project instead of at user scope
-        (forge.hooks.project_hooks: Hindsight's, for a project that uses it), each owned by its
-        exact command the same way and claimed by its own integration: a wanted row ends as one entry, one not wanted goes. The
-        callers pass them, so this module never reads config/forge.json.
       * framework -- the Plan of forge/framework.py when it is on (its `.plugin`, `.name` and `.source`): the
         plugin is switched on in enabledPlugins and its marketplace declared under extraKnownMarketplaces, each
         an owned claim of its own, so turning the framework off takes out the marketplace key (an edited one
@@ -412,8 +407,7 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
             return "   ! overrides -> %s NOT written: it resolves to %s" % (lib.short(slp), lib.short(where))
     declared = (trim or prof.get("permissions") or prof.get("env") or prof.get("hooks") or prof.get("command_guard")
                 or prof.get("worktree_guard") or prof.get("mcpjson_approved") is not None or prof.get("mcpjson_disabled") is not None
-                or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None
-                or any(row[5] for row in project_hooks))
+                or prof.get("enableAllProjectMcpServers") is not None or prof.get("claude_md_excludes") is not None)
     # A project that declares none of it still owns the keys written only while declared: read
     # the file, and leave early only when it holds none of them. Returning first, as it once did,
     # kept a stale skillOverrides hiding skills in a project that had stopped trimming.
@@ -424,7 +418,7 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     if warn:
         print(warn)
     if not declared and not prev and not any(k in sl for k in ("skillOverrides", "enabledPlugins", "env")) \
-            and not _has_forge_guard(sl) and not _holds(sl, lambda cmd: any(cmd == row[1] for row in project_hooks)):
+            and not _has_forge_guard(sl):
         return None
     on_machine = global_skills() | neighbour_skills(ppath)
     proj_skills = set(skill_dirs(os.path.join(ppath, ".claude", "skills")))
@@ -597,11 +591,6 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     # every entry that runs one of its guards, which the append-only merge above could never remove.
     for row in GUARDS:
         hooks_summary += _own_guard(sl, prof, row)
-    for event, cmd, timeout, marker, matcher, wanted, owner in project_hooks:
-        hooks_summary += _own_hook(sl, prof, lambda c, cmd=cmd: c == cmd, event, canonical_hook(cmd, timeout),
-                                   matcher, wanted, "%s %s" % (marker, event), marker)
-        if wanted and _holds(sl, lambda c, cmd=cmd: c == cmd):  # not merged into a hooks that is not an object: not claimed
-            written.append(("hook", ["hooks", event, cmd], canonical_hook(cmd, timeout), owner))
 
     # What the project declared last time and no longer does goes, if it is still what forge wrote: forge
     # cannot tell its leftovers from the user's in-session approvals in the same lists, so only an element
@@ -674,10 +663,10 @@ def settings_document(prof, secrets=None, errors=None, project_hooks=(), framewo
     return Settings(slp, sl, sl_before, now, summary, from_secrets)
 
 
-def write_settings_local(ctx, prof, secrets=None, errors=None, project_hooks=(), framework=None):
+def write_settings_local(ctx, prof, secrets=None, errors=None, framework=None):
     """Owns <project>/.claude/settings.local.json: writes settings_document's document there and records its claims
     (forge/owned.py). Returns a one-line summary string, or what settings_document returns instead of a document."""
-    built = settings_document(prof, secrets, errors, project_hooks, framework)
+    built = settings_document(prof, secrets, errors, framework)
     if not isinstance(built, Settings):
         return built
     slp, sl, sl_before, now, summary, from_secrets = built

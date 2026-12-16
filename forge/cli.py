@@ -46,7 +46,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 
 from forge import accounts, adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from forge import new as new_cmd
@@ -158,7 +157,7 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
         raise lib.Unreadable(pf, one_line(inputs))
-    built = skills.settings_document(inputs.prof, secrets, None, inputs.hooks, inputs.framework)
+    built = skills.settings_document(inputs.prof, secrets, None, inputs.framework)
     if isinstance(built, str):
         raise lib.Unreadable(pf, one_line(built))
     if built is None or (lib.dumps(built.doc) == built.before and os.path.exists(built.path)):
@@ -795,8 +794,7 @@ def ponytail_row(only=None):
 
 
 # What each integration needs that forge itself does not ship: a check returning the problem or None,
-# and what a PASS says. Hindsight needs nothing from the machine here: its runtime
-# has its own doctor row (doctor_extra) and the generator's `!` lines.
+# and what a PASS says.
 NOT_ARMED = lib.NOT_ARMED
 
 
@@ -808,7 +806,6 @@ def _tool_missing(a):
 
 INTEGRATION_NEEDS = dict({a.NAME: (_tool_missing(a), "%s found on PATH" % a.TOOL if a.TOOL else "no dependency checked here")
                           for a in adapters.registry() if a.OPTIONAL},
-                         hindsight=(None, "no dependency checked here"),
                          consent=(None, "its own row, `consent`, looks at the adapter, the projects and the hook"))
 
 
@@ -862,19 +859,19 @@ def integrations_row():
     integrations = checked
     try:
         from forge import hooks  # not at import: it reads config/forge.json
-        scopes, needs = [], []
-        rows = hooks._config_rows(scopes, needs)
+        needs = []
+        rows = hooks._config_rows(needs)
     except (Exception, SystemExit) as e:
         out.append(lib.Result("FAIL", "integrations", "user_hooks not checked, forge.hooks could not read them: %s: %s"
                               % (type(e).__name__, e)))
-        rows, scopes, needs, unread = [], [], [], True
+        rows, needs, unread = [], [], True
     else:
         for marker, tool in hooks.ROW_NEEDS.items():
             if hooks.missing_tool(marker):
                 # a security row (the injection scanner) dropped, so a WARN naming the fix, never a SKIP
                 out.append(lib.Result("WARN", "integrations", "the %s hook row is not written, so it is not in force: %s is not on PATH"
                                       " -- install %s or put it on PATH, then run forge sync --apply --all" % (marker, tool, tool)))
-    for ((event, command, _, marker, _, _), on), scope, lacks in zip(rows, scopes, needs):
+    for ((event, command, _, marker, _, _), on), lacks in zip(rows, needs):
         scripts = hook_scripts(command)
         if not scripts:
             continue
@@ -884,11 +881,6 @@ def integrations_row():
             continue
         if not on:
             out.append(lib.Result("SKIP", "integrations", '%suser_hooks row %s is "on": false in config/forge.json' % (NOT_ARMED, marker)))
-            continue
-        if scope and not lib.on(scope):  # written per project only while its integration is on (forge.hooks)
-            out.append(lib.Result("SKIP", "integrations", "%suser_hooks row %s has scope %s, which is %s"
-                                  % (NOT_ARMED, marker, scope, "Linux-only for now, off on %s" % sys.platform
-                                     if lib.switched_on(scope) else "off in config/forge.json")))
             continue
         for script in scripts:
             checked += 1
@@ -1366,7 +1358,7 @@ def local_plugins_row():
 
 # (name, command, fix). A command exits 0 when healthy. A callable returns a lib.Result instead,
 # which is how a check can be a WARN: a command's exit code is only ever PASS or FAIL
-# (hindsight_doctor exits with its failure count, argparse with 2). The fix is appended to the
+# (argparse exits with 2). The fix is appended to the
 # detail of any result that is not a PASS.
 def devmode_row():
     """The `developer mode` row: on Windows, FAIL when this process may not make a symbolic link (Developer Mode off and not an
@@ -1868,68 +1860,6 @@ def project_checks(name, prof, why):
 FOLDER_ROWS = {"skill names", "project roots", "frozen drift", "instruction files", "agents md", "powershell deny", "memory"}
 
 
-# A session start in the project config/forge.json's `session_wait` names waits for the local Hindsight
-# (memory design, S3): the memory hook of a session that opens before the server answers
-# is silently memory-less. Only with the hindsight integration on. The wait has to fit the SessionStart
-# hook's 60 s timeout, so it is what is left of it after a 10 s margin and whatever the sync steps
-# already took, never more than MEMORY_WAIT. Counting the elapsed time at run time replaces a p95
-# estimate: the sync can wait up to 20 s on the lock.
-MEMORY_HEALTH = None  # a test points it at a stand-in server; None reads session_wait["health"]
-MEMORY_WAIT = 30
-MEMORY_POLL = 2
-HOOK_TIMEOUT, HOOK_MARGIN = lib.SESSION_START_TIMEOUT, 10
-
-
-def session_wait():
-    """config/forge.json's `session_wait` ({project, health, unit}), or None: the key absent, an
-    integration off, or no project and health URL to wait for. Read when asked, never at import."""
-    wait = lib.settings().get("session_wait")
-    if not lib.on("hindsight") or not isinstance(wait, dict) or not wait.get("project") or not wait.get("health"):
-        return None
-    return wait
-
-
-def memory_budget(elapsed):
-    """Seconds this session start may still spend waiting for Hindsight, `elapsed` s into the hook."""
-    return max(0, min(MEMORY_WAIT, HOOK_TIMEOUT - HOOK_MARGIN - elapsed))
-
-
-def memory_up():
-    import urllib.request  # only the waiting project health-checks; every session start would pay for it
-    try:
-        with urllib.request.urlopen(MEMORY_HEALTH or session_wait()["health"], timeout=2) as r:
-            return r.status == 200
-    except Exception:
-        return False
-
-
-def memory_unit():
-    return (session_wait() or {}).get("unit") or "the memory unit"
-
-
-def unit_state():
-    """`systemctl --user is-active` of the Hindsight unit, or why it could not be asked."""
-    try:
-        r = subprocess.run(["systemctl", "--user", "is-active", memory_unit()], text=True,
-                           capture_output=True, timeout=3)
-        return r.stdout.strip() or r.stderr.strip() or "unknown"
-    except Exception as e:
-        return "unknown (%s)" % type(e).__name__
-
-
-def memory_note(started):
-    """"" when Hindsight answers (waiting up to memory_budget for it), else the one plain line."""
-    t = time.monotonic()
-    limit = memory_budget(t - started)
-    while not memory_up():
-        if time.monotonic() - t >= limit:
-            return ("memory is starting (%s: %s, waited %d s); this session has no automatic memory: "
-                    "hindsight_recall works once the server is up, or open a new session"
-                    % (memory_unit(), unit_state(), round(time.monotonic() - t)))
-        time.sleep(MEMORY_POLL)
-    return ""
-
-
 def note_writes(log):
     """What the step just wrote, from its write log (lib.record): handed on to the log this process
     itself was given, if any. Returns the (what, path) pairs."""
@@ -2055,9 +1985,7 @@ def cmd_session_start(a):
     exits 0: a broken sync must never block a session. What a step wrote comes from the write log
     it is handed (FORGE_WRITE_LOG, lib.record), and goes on into this process's own log when it
     has one, so a caller of session start sees every path too."""
-    started = time.monotonic()
     notes, seen, log = [], set(), None
-    session = None
     try:
         session = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
         skipped = []
@@ -2091,21 +2019,13 @@ def cmd_session_start(a):
         if log:
             with contextlib.suppress(OSError):
                 os.remove(log)
-    try:
-        wait = session_wait()
-        if wait and session and lib.resolve_project(session) == wait["project"]:
-            note = memory_note(started)
-            if note:
-                notes.append(note)
-    except (Exception, SystemExit) as e:
-        notes.append("session-start: memory wait: %s: %s" % (type(e).__name__, e))
     if notes:
         print(json.dumps({"systemMessage": "forge -- " + " | ".join(notes)}))
     return 0
 
 
 # Doctor rows of features that run on Linux only for now: elsewhere each is a SKIP saying so, and its check never runs.
-LINUX_ONLY = {"memory": "Hindsight memory", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
+LINUX_ONLY = {"memory": "the memory checks", "toolchain": "the toolchain (mise) and forge update", "consent": "the consent window",
               "profiles": "profiles"}
 
 
@@ -2933,7 +2853,7 @@ def build_parser():
     i.add_argument("--sets", action="append", metavar="[@PROFILE:]SET,SET", help="question 2: the skill sets (skill_keep.sets); repeat for several profiles. A scoped value replaces the unscoped one for that profile; it does not add to it")
     i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the sets give (a scoped value replaces the unscoped one for that profile)")
     i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each (an account server is <service>-<project>; a scoped value replaces the unscoped one for that profile)")
-    i.add_argument("--memory", metavar="NAME|none", help="question 4: the project's memory: lite (the claude-mem-lite plugin, added to plugins_keep), hindsight (when that integration is on), or none")
+    i.add_argument("--memory", metavar="NAME|none", help="question 4: the project's memory: lite (the claude-mem-lite plugin, added to plugins_keep) or none")
     i.add_argument("--check", action="append", metavar="CMD", help="question 5: one of the stack's checks, written as the project's checks")
     i.add_argument("--plugin", action="append", metavar="NAME", help="question 5: one of the stack's plugins; the project then keeps only these (besides the common ones)")
     i.add_argument("--ui", action="store_true", help="question 5: the project has a user interface (ui: true)")

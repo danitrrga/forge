@@ -3,7 +3,7 @@
 
 Each world is W/forge (an engine copy plus tests/fixtures/config, one toy skill, one project `app`), W/home
 and W/projects/app (a repository with a .gitignore line and a CLAUDE.md of its own), side by side, the shape
-lib.may_write allows a toy HOME to write. Codex, codex_harness and Hindsight are on, GSD is off;
+lib.may_write allows a toy HOME to write. Codex and codex_harness are on, GSD is off;
 systemctl is a logging stub. `forge sync --all --apply` builds what forge writes, and then, by hand: a user
 hook in ~/.claude/settings.json, a user allow rule and an edited env in app's settings.local.json; the
 .gitignore line `node_modules/` and ~/.claude/settings.json.bak were there before the sync. Nothing real is
@@ -13,9 +13,7 @@ Assertions:
   the doctor row: PASS over a record holding .gitignore lines, a config.toml, a link and .bak files; WARN
   naming settings.local.json ["env"] (never its value) after the hand edit;
   a dry-run changes no byte (manifest of home and projects, mtimes included) and says how much it looked at;
-  `--integration hindsight` while hindsight is on and `app` (a live project) are refused, exit 1,
-  writing nothing; with hindsight switched off in the toy config/forge.json, `--integration hindsight --apply`
-  takes out hindsight's claims only;
+  `app` (a live project) is refused, exit 1, writing nothing;
   `--apply`: every claim of the record is gone but the edited env, which is named on a '  ! ' line; the
   by-construction items are gone (skill links in both mirrors, the .agents link, the guard entry, the copy of
   AGENT-SYSTEM.md, the pointer block, ~/.cache/forge, the state dir), the claimed
@@ -53,7 +51,7 @@ CAN_LINK = sandbox._sysutil().can_symlink()  # the sync that builds each world l
 TOP = sandbox.mkdtemp("uninstall-test-")
 sandbox.set_home(os.path.join(TOP, "nohome"))  # before the import: nothing here may see the real HOME
 sys.path.insert(0, sandbox.FORGE)
-from forge import lib, owned, sysutil, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
+from forge import lib, owned, system_doc  # noqa: E402  (owned.current only: it reads the files a claim names)
 
 failures, n_checks = [], [0]
 USER_HOOK = "node /opt/toy/mine.js"
@@ -261,13 +259,9 @@ def _world_base():
         write(os.path.join(root, "skills", "toy-common", "SKILL.md"), "---\nname: toy-common\ndescription: stub\n---\n")
         cfg_p = os.path.join(root, "config", "forge.json")
         cfg = load(cfg_p)
-        cfg["integrations"] = {"codex": True, "gsd": False, "hindsight": True}
+        cfg["integrations"] = {"codex": True, "gsd": False}
         cfg["codex_harness"] = True
         write_json(cfg_p, cfg)
-        reg = os.path.join(root, "config", "mcp-registry.json")
-        doc = load(reg)
-        doc["servers"]["hindsight-coding-agents"] = {"type": "stdio", "command": "toy-hs", "args": [], "env": {}}
-        write_json(reg, doc)
         projects = os.path.join(root, "config", "projects")
         for n in os.listdir(projects):
             os.remove(os.path.join(projects, n))
@@ -291,7 +285,7 @@ class World:
         shutil.copytree(os.path.join(base, "forge"), self.root)
         shutil.copytree(os.path.join(base, "app"), self.app)
         write_json(os.path.join(self.root, "config", "projects", "app.claude.json"), {
-            "project": "app", "project_path": self.app, "servers": ["toy-echo", "hindsight-coding-agents"],
+            "project": "app", "project_path": self.app, "servers": ["toy-echo"],
             "env": {"TOY": "1"}, "permissions": {"allow": ["Bash(toy:*)"]}, "skills_keep": ["toy-common"],
             "plugins_keep": [], "command_guard": True})
         sandbox.git(self.root, "init", "-q")
@@ -305,7 +299,6 @@ class World:
         os.makedirs(os.path.join(self.top, FOREIGN))
         os.makedirs(os.path.join(self.home, ".claude", "skills"))
         sandbox.link(os.path.join(self.top, FOREIGN), os.path.join(self.home, ".claude", "skills", FOREIGN))
-        write(os.path.join(self.home, ".hindsight", "coding-agents", "dist", "claude-hook.js"), "// stub runtime; knows autoInject\n")
         bin_dir = sandbox.stub_systemctl(os.path.join(self.top, "bin"), os.path.join(self.top, "systemctl.log"))
         self.env = sandbox.bare_env(self.home, self.tmp, bin_dir)
         if sync:
@@ -401,64 +394,10 @@ check("dry-run: says how many claims and by-construction items it looked at -- %
       seen is not None and seen[0] > 0 and seen[1] > 0, out)
 
 # Refusals.
-# Hindsight is Linux-only (lib.LINUX_ONLY_INTEGRATIONS): off Linux forge never writes it, so its cases do not run there.
-HS_HERE = sysutil.LINUX
-if HS_HERE:
-    code, out = w.forge("uninstall", "--integration", "hindsight", "--apply")
-    check("--integration hindsight while on: refused, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-          code == 1 and "! hindsight is on in config/forge.json: set it false first" in out, out)
-else:
-    print("NOT RUN, NOT ARMED: the --integration hindsight cases: Hindsight is Linux-only, forge writes none of it on %s" % sys.platform)
 code, out = w.forge("uninstall", "app", "--apply")
 check("NAME of a live project: refused, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 2)), code == 1 and "!" in out, out)
 diff = sorted(k for k in set(before) | set(w.manifest()) if before.get(k) != w.manifest().get(k))
 check("the refusals wrote nothing -- %s" % diff[:8], not diff)
-
-# --integration hindsight once it is off: hindsight's claims only.
-reg = load(w.registry)["claims"]
-mine = {f: [c for c in cs if c["owner"] == "hindsight"] for f, cs in reg.items()}
-mine = {f: cs for f, cs in mine.items() if cs}
-rest = {f: [c for c in cs if c["owner"] != "hindsight" and c.get("part") != "bak"] for f, cs in reg.items()}
-# Its per-project rows (in the project's settings.local.json) and the doctor's session-start row (user scope, claimed for hindsight)
-# are claims too: they go with it. (Until MemPalace was retired the rows of two memory systems were told apart here.)
-HS_ROWS = ("claude-hook.js", "claude-stop-hook.js")
-HS_EVENT = {"claude-hook.js": "UserPromptSubmit", "claude-stop-hook.js": "Stop", "memory_doctor.py": "SessionStart"}
-
-
-def rows_in(path, markers):
-    """The markers some hook of the file runs, under any event (after the uninstall, so a hook left under a wrong event is seen)."""
-    cmds = commands(load(path)) if os.path.exists(path) else []
-    return [m for m in markers if any(m in c for c in cmds)]
-
-
-def rows_under(path, markers):
-    """The markers run under the event they belong to (HS_EVENT): before the uninstall, so a misplaced row is not a present one."""
-    doc = load(path) if os.path.exists(path) else {}
-    return [m for m in markers
-            if any(m in lib.hook_text(h) for g in (doc.get("hooks") or {}).get(HS_EVENT[m], []) for h in g.get("hooks", []))]
-
-
-if HS_HERE:
-    # Seen red with the doctor's row moved from SessionStart to Stop in forge/hooks.py (the old all-events search still found it):
-    #   "FAIL control: Hindsight's two rows and the doctor's row were written before, each under its event -- (['claude-hook.js', 'claude-stop-hook.js'], [])"
-    rows_before = (rows_under(w.slp, HS_ROWS), rows_under(w.settings, ("memory_doctor.py",)))
-    w.set_integration("hindsight", False)
-    code, out = w.forge("uninstall", "--integration", "hindsight", "--apply")
-    check("--integration hindsight, off: exit 0 -- exit %d: %s" % (code, sandbox.tail(out, 4)), code == 0, out)
-    check("control: hindsight has claims in three files at least -- %s" % sorted(mine), len(mine) >= 3)
-    check("--integration hindsight: every hindsight claim is gone -- %s" % claims_left(w, mine)[:6], not claims_left(w, mine))
-    check("control: Hindsight's two rows and the doctor's row were written before, each under its event -- %s" % (rows_before,),
-          rows_before == (list(HS_ROWS), ["memory_doctor.py"]))
-    check("--integration hindsight: its two rows and the doctor's row go -- app has %s, user settings %s"
-          % (rows_in(w.slp, HS_ROWS), rows_in(w.settings, ("memory_doctor.py",))),
-          not rows_in(w.slp, HS_ROWS) and not rows_in(w.settings, ("memory_doctor.py",)), out)
-    left = claims_left(w, rest)
-    check("--integration hindsight: every other claim stays -- %d of %d"
-          % (len(left), sum(len(v) for v in rest.values())), len(left) == sum(len(v) for v in rest.values()), left)
-    check("--integration hindsight: its claims leave the record, the others stay",
-          not any(c["owner"] == "hindsight" for cs in load(w.registry)["claims"].values() for c in cs)
-          and any(c["owner"] == "codex" for cs in load(w.registry)["claims"].values() for c in cs))
-    w.set_integration("hindsight", True)
 
 # The whole uninstall.
 reg = load(w.registry)["claims"]
@@ -475,7 +414,7 @@ sl = load(w.slp) if os.path.exists(w.slp) else {}
 check("apply: the edited env stays as the user left it -- %r" % sl.get("env"), sl.get("env") == {"TOY": "9"})
 check("apply: the user's allow rule stays, forge's goes -- %r" % sl.get("permissions"),
       sl.get("permissions") == {"allow": [USER_RULE]})
-check("apply: the guard entry and the Hindsight rows are out of settings.local.json -- %r" % sl.get("hooks"), "hooks" not in sl)
+check("apply: the guard entry is out of settings.local.json -- %r" % sl.get("hooks"), "hooks" not in sl)
 s = load(w.settings)
 check("apply: the user's hook stays, every forge row goes, the SessionStart row too -- %r" % commands(s), commands(s) == [USER_HOOK])
 check("apply: settings.json keeps its own keys, forge's go -- %r" % sorted(s), sorted(s) == ["hooks", "theme"])
@@ -497,7 +436,6 @@ gone = {"~/.claude/skills/toy-common": os.path.join(w.home, ".claude", "skills",
         "app/.agents/skills/x": os.path.join(w.app, ".agents", "skills", "x"),
         "app/.claude/AGENT-SYSTEM.md": os.path.join(w.app, ".claude", "AGENT-SYSTEM.md"),
         "app/.codex/config.toml": os.path.join(w.app, ".codex", "config.toml"),
-        "~/.hindsight/coding-agent.json": os.path.join(w.home, ".hindsight", "coding-agent.json"),
         "~/.cache/forge": os.path.join(w.home, ".cache", "forge"),
         "~/.local/state/forge": os.path.join(w.home, ".local", "state", "forge")}
 check("apply: every by-construction item is gone -- left %s" % [k for k, p in gone.items() if os.path.lexists(p)],
@@ -809,7 +747,7 @@ check("no record: the by-construction count is above 0, exit 0 -- exit %d, %r" %
 def unquoted(out):
     """argparse quotes the choices from Python 3.13 on (`choose from 'codex', ...`) and not before (3.12 on the CI runner, 3.15 here):
     the choice that was refused keeps its quotes, the list of the valid ones is compared without them. Red on the 3.12 runner before:
-    "FAIL --integration caveman: argparse refuses it, exit 2 -- exit 2: ... invalid choice: 'caveman' (choose from codex, agy, hindsight, consent)"."""
+    "FAIL --integration caveman: argparse refuses it, exit 2 -- exit 2: ... invalid choice: 'caveman' (choose from codex, agy, consent)"."""
     return re.sub(r"(choose from )(.*)\)", lambda m: m.group(1) + m.group(2).replace("'", "") + ")", out)
 
 
@@ -825,7 +763,7 @@ check("an empty world, whole: exit 0, nothing left of forge -- exit %d: %s" % (c
 # "FAIL --integration mempalace: argparse refuses it, exit 2 -- exit 1: ... looked at zero".
 code, out = e.forge("uninstall", "--integration", "caveman")
 check("--integration caveman: argparse refuses it, exit 2 -- exit %d: %s" % (code, sandbox.tail(out, 2)),
-      code == 2 and "invalid choice: 'caveman' (choose from codex, agy, hindsight, consent)" in unquoted(out), out)
+      code == 2 and "invalid choice: 'caveman' (choose from codex, agy, consent)" in unquoted(out), out)
 code, out = e.forge("uninstall", "--integration", "consent")
 check("an empty world, --integration consent: FAIL, looked at zero, exit 1 -- exit %d: %s" % (code, sandbox.tail(out, 3)),
       code == 1 and "FAIL" in out and "looked at zero" in out, out)

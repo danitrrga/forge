@@ -57,7 +57,7 @@ def sync_project(p):
     # LINEAR_API_KEY, its permissions); the framework's own lines come after.
     settings_ok = True
     try:
-        ov = skills.write_settings_local(ctx, inputs.prof, p.secrets, env_errors, inputs.hooks, inputs.framework)
+        ov = skills.write_settings_local(ctx, inputs.prof, p.secrets, env_errors, inputs.framework)
     except lib.Unreadable as e:
         ov, settings_ok = sync._unreadable(e), False
     if ov:

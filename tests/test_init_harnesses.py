@@ -84,7 +84,7 @@ def run_init_flow(name, path_tools, yes=True, with_names=(), without_names=(), e
         if extra_adapters:
             base_mods = tuple(saved_registry()) + tuple(extra_adapters)
             adapters.registry = lambda: base_mods
-            lib.INTEGRATIONS = tuple(m.NAME for m in base_mods if m.OPTIONAL) + ("hindsight", "consent")
+            lib.INTEGRATIONS = tuple(m.NAME for m in base_mods if m.OPTIONAL) + ("consent",)
 
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):

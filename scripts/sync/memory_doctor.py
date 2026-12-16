@@ -30,16 +30,12 @@ WHAT IT CHECKS, and why each one earns its place:
                     the directory present and writable, rows written, no session stuck
                     'active' (it breaks the next SessionStart), rows labelled for this
                     project, and the plugin actually enabled.
-  hindsight-*       The rendered config names a server, and every server it names answers.
 
-  memory-one-backend  Always, whatever is switched on and also under --hook: each project has exactly one memory
-                    backend (hindsight-coding-agents in `servers` or the claude-mem-lite plugin in `plugins_keep`).
-                    None or two is a FAIL naming the project; a project without memory on
+  memory-one-backend  Always, also under --hook: each project has the claude-mem-lite plugin in `plugins_keep`. None is a
+                    FAIL naming the project; a project without memory on
                     purpose is declared in config/memory-known-empty.json as `<project>/memory-backend`; a project file
-                    that could not be read is a FAIL, and so is looking at none. A checkout that uses no memory (no
-                    memory integration on, no project granting a backend: a fresh install) is NOT RUN.
-
-  --bank            The hindsight bank answers a real recall over the network.
+                    that could not be read is a FAIL, and so is looking at none. A checkout whose projects grant no backend
+                    (a fresh install) is NOT RUN.
 
 claude-mem itself (thedotmack) was retired, and its per-store checks
 (store-*, claude-env, codex-mcp, codex-hook-env, capture-agrees, --mcp) went with it. Its
@@ -52,17 +48,11 @@ live in config/memory-known-empty.json with a reason and a date, are silent in -
 and are listed separately in full output. A known entry that has STOPPED failing is itself
 reported, so the backlog cannot quietly rot.
 
-IT NEVER WRITES A MEMORY. hindsight_doctor.py learned this the hard way -- seventeen canary
-probe sessions were retained as real documents and then outranked the user's own memories on
-any similarly-worded query. Every check here is a read, a stat, or a handshake.
+IT NEVER WRITES A MEMORY. Every check here is a read or a stat.
 
     python3 scripts/sync/memory_doctor.py
     python3 scripts/sync/memory_doctor.py --project forge --verbose
-    python3 scripts/sync/memory_doctor.py --bank
     python3 scripts/sync/memory_doctor.py --all          # ignore the backlog, show everything
-
-Under --hook the whole run has one budget (HOOK_BUDGET_S) that every network call draws from, Hindsight's probes
-included; a call is bounded as a whole request (fetch), and rows the spent budget did not reach are one WARN line that says so.
 
 Exits 1 on any unexpected failure (the count is printed), 0 otherwise. Known-backlog entries
 and warnings do not fail.
@@ -75,19 +65,13 @@ import os
 import re
 import sqlite3
 import sys
-import threading
-import time
 import tomllib
-import urllib.error
-import urllib.parse
-import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 from forge import lib, memory  # noqa: E402
 HOME = lib.HOME
 KNOWN = os.path.join(ROOT, "config", "memory-known-empty.json")
-HINDSIGHT_RENDERED = os.path.join(HOME, ".hindsight", "coding-agent.json")
 
 # $CODEX_HOME, Codex's own convention for relocating its config: the gate can be aimed at a
 # fixture without touching the live file, and it reads the file the generator writes.
@@ -244,153 +228,38 @@ def resolve_codex_hook_source(src: str) -> str | None:
     return None
 
 
-# ------------------------------------------------------------------------------- hindsight
-
-def hindsight_recall(cfg: dict, bank: str, query: str, timeout: float = 20.0):
-    """Read-only recall against the bank. urllib.error is imported here: import cost on a path
-    --hook never takes."""
-    import urllib.error
-    import urllib.request
-
-    url = "%s/v1/default/banks/%s/memories/recall" % (cfg["apiUrl"].rstrip("/"), bank)
-    req = urllib.request.Request(url, data=json.dumps({"query": query}).encode(),
-                                 method="POST",
-                                 headers={"Content-Type": "application/json"})
-    if cfg.get("apiToken"):
-        req.add_header("Authorization", "Bearer %s" % cfg["apiToken"])
-    t0 = time.time()
-    timeout, why = call_timeout(timeout, host_of(url))
-    if timeout is None:
-        return False, 0, 0.0, why
-    try:
-        data = json.loads(fetch(req, timeout)[1].decode())
-        return True, len(data.get("results", [])), time.time() - t0, None
-    except urllib.error.HTTPError as e:
-        return False, 0, time.time() - t0, "HTTP %s" % e.code
-    except Exception as e:                                    # noqa: BLE001 - report anything
-        return False, 0, time.time() - t0, type(e).__name__ + ": " + str(e)[:80]
-
-
-# ------------------------------------------------------------------------------- --hook budget
-
-HOOK_CALL_S = 3.0        # --hook: the longest one call to a server may take
-HOOK_BUDGET_S = 8.0      # --hook: the whole run, every network call of it; forge/hooks.py
-                         # gives this script 15 s and what it found has to be printed before that
-deadline = None          # --hook: when the budget ends (set by main at its start)
-silent: dict = {}        # --hook: per server (host:port), why nothing more is asked of it (its first call that did not answer)
-not_run: list = []       # --hook: the rows the spent budget did not let run, named in the one line that says so
-
-
-def host_of(url: str) -> str:
-    try:
-        return urllib.parse.urlsplit(url).netloc or url
-    except ValueError:
-        return url
-
-
-def budget_spent() -> bool:
-    return QUIET and deadline is not None and deadline - time.monotonic() < 0.2
-
-
-def call_timeout(full: float, host: str = ""):
-    """(seconds this call may take, None) or (None, why it is not made). The full run keeps `full`. Under --hook a call gets the least
-    of `full`, HOOK_CALL_S and what is left of the one budget of the run, and none is made to a server that did not answer a
-    call before: a server that accepts and never answers would otherwise outlast the hook (/health 5 s) and its FAIL would never
-    be printed."""
-    if not QUIET:
-        return full, None
-    if host in silent:
-        return None, "not asked: %s" % silent[host]
-    left = HOOK_CALL_S if deadline is None else deadline - time.monotonic()
-    if left < 0.2:
-        return None, "not asked: the --hook budget of %d s is spent" % HOOK_BUDGET_S
-    return min(full, HOOK_CALL_S, left), None
-
-
-def went_silent(host: str, what: str, e: Exception) -> None:
-    """--hook: a call that got no answer (not even an HTTP error) ends the questions to that server."""
-    if QUIET and host not in silent:
-        silent[host] = "%s did not answer in time (%s)" % (what, type(e).__name__)
-
-
-def fetch(req, timeout: float):
-    """(status, the whole body as bytes); raises what urlopen raises (HTTPError, URLError, OSError, ValueError) or TimeoutError.
-    `timeout` is for the complete request, connection, head and body: urlopen's own is per socket operation, and a server that
-    sends one byte a second never trips it. The request runs in a thread that is left behind, still a daemon, when the time ends."""
-    box: dict = {}
-
-    def run():
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                box["answer"] = (r.status, r.read())
-        except BaseException as e:                               # noqa: BLE001 - handed to the caller
-            box["error"] = e
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    t.join(timeout)
-    if "error" in box:
-        raise box["error"]
-    if "answer" not in box:
-        raise TimeoutError("no complete answer in %.1f s" % timeout)
-    return box["answer"]
-
-
-def http_get(url: str, timeout: float = 5.0):
-    """(status, body, why not): status None when nothing answered."""
-    host = host_of(url)
-    timeout, why = call_timeout(timeout, host)
-    if timeout is None:
-        return None, "", why
-    try:
-        status, body = fetch(url, timeout)
-        return status, body.decode("utf-8", "replace"), None
-    except urllib.error.HTTPError as e:
-        return e.code, "", "HTTP %d" % e.code
-    except Exception as e:                                    # noqa: BLE001 - report anything
-        went_silent(host, url.rsplit("/", 1)[-1], e)
-        return None, "", "%s: %s" % (type(e).__name__, str(e)[:60])
-
-
 def backends_of(prof: dict) -> list[str]:
     """The memory backends a project file grants, in a fixed order."""
     out = []
-    if "hindsight-coding-agents" in prof.get("servers", []):
-        out.append("hindsight-coding-agents")
     if memory.LITE_PLUGIN in (prof.get("plugins_keep") or []):
         out.append("claude-mem-lite")
     return out
 
 
 def check_one_backend(projects: list, unreadable: list, armed: bool) -> None:
-    """Each project has exactly one memory backend (config/AGENT-SYSTEM.md: "one per project, never both"). Only a project that
-    breaks it prints a line; the row that always prints says how many were looked at. A project file that could not be read is
+    """Each project has a memory backend. Only a project that lacks one prints a line; the row that always prints says how many
+    were looked at. A project file that could not be read is
     a FAIL (its backend was not looked at), and so is looking at none of them.
 
-    `armed`: whether this checkout uses memory at all (the hindsight integration is on, or some project grants a
-    backend). A stranger's fresh checkout has one starter project with none and no memory switched on, `forge init` runs this
+    `armed`: whether this checkout uses memory at all (some project grants a backend). A stranger's fresh checkout has one
+    starter project with none, `forge init` runs this
     doctor on it and it must pass: that is NOT RUN, NOT ARMED, not a FAIL. Once anything is armed, a project without a backend
     is one that lost its memory."""
     if not armed:
-        return note("memory-one-backend -> NOT RUN, NOT ARMED: no memory integration is on in config/forge.json and no project "
+        return note("memory-one-backend -> NOT RUN, NOT ARMED: no project "
                     "grants a backend, so there is nothing to look at")
     good = declared = failing = 0
     for name, prof in projects:
-        got = backends_of(prof)
-        if len(got) == 1:
+        if backends_of(prof):
             good += 1
             continue
-        if not got:
-            check(name, "memory-backend", False, "%s has no memory backend (hindsight-coding-agents in `servers`, "
-                  "claude-mem-lite in `plugins_keep`): grant one, or declare it in config/memory-known-empty.json as %s/memory-backend"
-                  % (name, name))
-        else:
-            check(name, "memory-backend", False, "%s has %d memory backends: %s -- one per project, never both" % (name, len(got), ", ".join(got)),
-                  declarable=False)
-        if not got and "%s/memory-backend" % name in known_map and not SHOW_ALL:
+        check(name, "memory-backend", False, "%s has no memory backend (claude-mem-lite in `plugins_keep`): grant it, or declare it in "
+              "config/memory-known-empty.json as %s/memory-backend" % (name, name))
+        if "%s/memory-backend" % name in known_map and not SHOW_ALL:
             declared += 1                     # check() printed it as KNOWN: counted apart, it does not fail the row
         else:
             failing += 1
-    detail = ("%d project(s) examined, %d with exactly one backend" % (len(projects), good)) if projects \
+    detail = ("%d project(s) examined, %d with a backend" % (len(projects), good)) if projects \
         else "0 project(s) examined: a check that saw nothing is not a pass"
     if declared:
         detail += ", %d declared in config/memory-known-empty.json" % declared
@@ -486,12 +355,11 @@ def check_project(name: str, prof: dict) -> None:
 # ------------------------------------------------------------------------------------ main
 
 def main() -> int:
-    global QUIET, SHOW_ALL, deadline, silent, not_run
+    global QUIET, SHOW_ALL
 
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", help="check only this project")
-    ap.add_argument("--bank", action="store_true", help="also recall from the hindsight bank")
     ap.add_argument("--verbose", action="store_true", help="show projects with no memory too")
     ap.add_argument("--all", action="store_true", dest="show_all",
                     help="treat the declared backlog as ordinary failures")
@@ -501,9 +369,6 @@ def main() -> int:
     args = ap.parse_args()
 
     QUIET, SHOW_ALL = args.hook, args.show_all
-    # One budget for the whole --hook run, started here: Hindsight's probes draw from it (the full run has none).
-    deadline = time.monotonic() + HOOK_BUDGET_S if QUIET else None
-    silent, not_run = {}, []
     try:
         known = lib.read_owned(KNOWN).get("known", {})
         if not isinstance(known, dict):
@@ -514,7 +379,7 @@ def main() -> int:
 
     # Through lib, like every other project reader: a project that is not an object or carries a
     # field of the wrong type is skipped instead of raising AttributeError here (`[1]`) or being
-    # substring-matched (`"servers": "hindsight-coding-agents"`). Skipped from the per-project
+    # substring-matched. Skipped from the per-project
     # checks, but not silently: check_one_backend names every skipped file in a FAIL, also under
     # --hook (a project whose backend nobody looked at is not a pass).
     skipped_files: list = []
@@ -526,20 +391,17 @@ def main() -> int:
         return 1
 
     for name, prof in projects:
-        has_hindsight = "hindsight-coding-agents" in prof.get("servers", [])
         # claude-mem-lite grants nothing in `servers` -- it is a plugin, and the project
         # listing it IS the grant. Without this a lite-only project (the vault) was skipped
         # entirely and its checks never ran, which looked exactly like passing.
         has_lite = memory.LITE_PLUGIN in (prof.get("plugins_keep") or [])
-        if not has_hindsight and not has_lite:
+        if not has_lite:
             if args.verbose:
                 print("\n== %s ==" % name)
                 note("no memory server granted")
             continue
         if not QUIET:
             print("\n== %s ==" % name)
-        if has_hindsight:
-            note("hindsight-coding-agents granted")
         ppath = prof.get("project_path")
         if has_lite and not (isinstance(ppath, str) and ppath):
             # lib.projects accepts a project file without `project_path`; the settings checks would read the directory the
@@ -559,7 +421,7 @@ def main() -> int:
     unreadable = [] if args.project else skipped_files
     # An unreadable project file in scope arms the row too: it may be the one that grants a backend, and "a fresh checkout" is a
     # checkout whose files were all read.
-    check_one_backend(projects, unreadable, lib.on("hindsight") or bool(unreadable)
+    check_one_backend(projects, unreadable, bool(unreadable)
                       or any(backends_of(p) for p in every_project.values()))
 
     # ------------------------------------------------------------------ machine-wide checks
@@ -600,58 +462,6 @@ def main() -> int:
                   "every registered hook is trusted (%d examined)" % examined)
     else:
         note("codex checks -> NOT RUN, NOT ARMED: codex is off in config/forge.json")
-
-    cfg = None
-    if not lib.on("hindsight"):
-        note("hindsight checks -> NOT RUN, NOT ARMED: hindsight is %s" % (
-            "Linux-only for now, off on %s" % sys.platform if lib.switched_on("hindsight") else "off in config/forge.json"))
-    else:
-        try:
-            cfg = lib.read_owned(HINDSIGHT_RENDERED, missing=None)
-        except lib.Unreadable as e:
-            check("machine", "hindsight-config", False, str(e))
-        else:
-            if cfg is None:
-                check("machine", "hindsight-config", False, "missing " + HINDSIGHT_RENDERED)
-    if cfg is not None:
-        check("machine", "hindsight-config", bool(cfg.get("apiUrl")),
-              cfg.get("apiUrl") or "no apiUrl")
-
-        # Every distinct server the banks name, and the top-level one too: it serves the bank
-        # `bankId` names (the personal bank), which has no banks entry of its own. Four projects now
-        # depend on a daemon running on this laptop, and a daemon that is not running is the
-        # quietest failure in the whole subsystem: capture posts into nothing and recall says
-        # the bank is empty. This is a liveness probe -- /health, no bank, no query, no writes.
-        urls = {}
-        if cfg.get("apiUrl"):
-            urls[cfg["apiUrl"].rstrip("/")] = [cfg.get("bankId") or "coding"]
-        banks = cfg.get("banks")
-        for bank, sec in (banks.items() if isinstance(banks, dict) else ()):
-            if not isinstance(sec, dict) or sec.get("disabled") or not sec.get("apiUrl"):
-                continue
-            named = urls.setdefault(sec["apiUrl"].rstrip("/"), [])
-            if bank not in named:
-                named.append(bank)
-        for url, banks in sorted(urls.items()):
-            if budget_spent():
-                not_run.append("hindsight-server %s" % url)
-                continue
-            t0 = time.time()
-            status, _, err = http_get(url + "/health", 5.0)
-            live, why = status == 200, err or "%s" % status
-            check("machine", "hindsight-server", live,
-                  "%s serves %s (%.2fs)" % (url, ", ".join(sorted(banks)), time.time() - t0)
-                  if live else "%s does not answer /health — %s serves nothing until it does"
-                                % (url, ", ".join(sorted(banks))) + " [%s]" % why)
-        if args.bank:
-            bank = cfg.get("bankId") or "coding"
-            ok, n, secs, err = hindsight_recall(cfg, bank, "memory system configuration")
-            check("machine", "hindsight-recall", ok and n > 0,
-                  "%s in %.2fs" % (err or ("%d results" % n), secs))
-
-    if not_run:
-        warn("machine", "hook-budget", "not run, the --hook budget of %d s was spent before: %s (python3 scripts/sync/memory_doctor.py "
-             "runs them all)" % (HOOK_BUDGET_S, ", ".join(not_run)))
 
     # A declared backlog entry that stopped failing is a stale declaration. Reporting it is
     # what stops config/memory-known-empty.json from outliving its reasons. Only meaningful
