@@ -11,8 +11,8 @@ Then, in the portable world, the writers of config/ keep the tokens:
   * sync_skill_keep.py --apply leaves `~` (a common_env value, a project_path) and `<ROOT>` (a rule, forge's project_path) as
     written, in LF; a declared skill this machine lacks is a WARN line, exit 0, and stays; an undeclared one is still pruned;
   * `forge new PATH` (a folder under HOME) and `forge new NAME` (projects_dir `~/dev/Projects`) write `~/dev/Projects/<name>`;
-  * `forge init` writes `<ROOT>` as the forge project's project_path and `<ROOT>/plugins/fwx` as the framework's plugin_source;
-  * framework.plugin_source, framework.paths and local_plugins read `<ROOT>` (E4);
+  * `forge init` writes `<ROOT>` as the forge project's project_path and no plugin_source (fwx is the folder plugins/fwx, 14.1/T6);
+  * the framework table's paths read `<ROOT>` (E4);
   * the pointer block names a checkout under HOME `~/...`, and `<ROOT>` in AGENT-SYSTEM.md is the checkout in the copy (E10).
 
 Red on 2bce86c, this file as it is: 14 of 25 checks on Linux, 15 on Windows (the LF check), first lines:
@@ -306,20 +306,15 @@ def framework_cases(engine, env):
     write_json(os.path.join(plug, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
     cfg_p = os.path.join(engine, "config", "forge.json")
     cfg = read_json(cfg_p)
-    cfg.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": "<ROOT>/plugins/toyfw"}
-    cfg["framework"]["paths"] = {"verdict": "<ROOT>/scripts/design/design.py"}
-    cfg["local_plugins"] = ["<ROOT>/plugins/toyfw"]
+    cfg.setdefault("framework", {})["paths"] = {"verdict": "<ROOT>/scripts/design/design.py"}
     write_json(cfg_p, cfg)
-    code, out = py(engine, env, "import json\nfrom forge import framework, marketplace\nsrc, why = framework._source()\n"
-                   "doc = framework._document({}, 'toy', %r)\nprint(json.dumps([src and src['path'], why, doc['paths'], "
-                   "marketplace.local_entries()]))" % engine)
+    code, out = py(engine, env, "import json\nfrom forge import plugins\n"
+                   "doc = plugins.document({'project_path': %r}, 'toyfw', 'toy')\nprint(json.dumps(doc['paths']))" % engine)
     try:
-        src, why, paths, local = json.loads(out.strip().splitlines()[-1])
+        paths = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        src = why = paths = local = None
-    check("E4: framework.plugin_source <ROOT>", src == plug and why is None, [src, why, out[-600:]])
-    check("E4: framework.paths <ROOT>", paths == {"verdict": os.path.join(engine, "scripts", "design", "design.py")}, paths)
-    check("E4: local_plugins <ROOT>", local == [[["toyfw", plug]], []], local)
+        paths = None
+    check("E4: framework.paths <ROOT>", paths == {"verdict": os.path.join(engine, "scripts", "design", "design.py")}, [paths, out[-600:]])
 
 
 def doc_cases(engine, home, env):
@@ -353,10 +348,10 @@ def init_case(top):
     code, out = py(engine, env, "from forge import cli\ncli.init_write({}, False)")
     cfg_p = os.path.join(engine, "config", "forge.json")
     fj_p = os.path.join(engine, "config", "projects", "forge.claude.json")
-    src = read_json(cfg_p).get("framework", {}).get("plugin_source", {}).get("path") if os.path.exists(cfg_p) else None
+    src = read_json(cfg_p).get("framework", {}).get("plugin_source") if os.path.exists(cfg_p) else "no file"
     pp = read_json(fj_p).get("project_path") if os.path.exists(fj_p) else None
     check("forge init: forge's project_path is <ROOT>", pp == "<ROOT>", "%r (exit %d: %s)" % (pp, code, out[-600:]))
-    check("forge init: plugin_source is <ROOT>/plugins/fwx", src == "<ROOT>/plugins/fwx", src)
+    check("forge init: no plugin_source is written (fwx is the folder plugins/fwx)", src is None or src == {"source": "git", "url": "https://example.org/fwx.git"}, src)
 
 
 def unit_cases(engine, env):
@@ -459,17 +454,23 @@ finally:
 r = row() if row else None
 out["l6_none"] = r.level if r else None
 # #370's `framework tags` row never asks a framework project whose folder is not on this machine (no plan, no git, no fwx there)
-from forge import framework
+from forge import plugins
+fwx_dir = os.path.join(lib.ROOT, "plugins", "fwx")  # the engine copy leaves plugins/ out: a plugin with a catalogue command, nothing more
+os.makedirs(os.path.join(fwx_dir, "bin"), exist_ok=True)
+with open(os.path.join(fwx_dir, "bin", "fwx"), "w") as fh:
+    fh.write("")
+with open(os.path.join(fwx_dir, "forge-plugin.json"), "w") as fh:
+    json.dump({"harness": ["claude"], "catalogue": ["bin/fwx", "tags", "list", "--json"]}, fh)
 ghostfw = os.path.join(lib.PROJECTS, "ghostfw.claude.json")
 with open(ghostfw, "w") as fh:
-    json.dump({"project": "ghostfw", "project_path": "~/dev/Projects/ghostfw", "framework": True, "plugins_keep": []}, fh)
-asked, real_plan = [], framework.plan
-framework.plan = lambda prof, name: asked.append(name) or real_plan(prof, name)
+    json.dump({"project": "ghostfw", "project_path": "~/dev/Projects/ghostfw", "plugins": ["fwx"], "plugins_keep": []}, fh)
+asked, real_catalogue = [], plugins._catalogue
+plugins._catalogue = lambda plugin, path: asked.append(path) or real_catalogue(plugin, path)
 try:
-    r = framework.tags_row("ghostfw")
+    r = plugins.tags_row("ghostfw")
     out["tags"] = [asked, r.level, r.detail]
 finally:
-    framework.plan = real_plan
+    plugins._catalogue = real_catalogue
     os.remove(ghostfw)
 print(json.dumps(out))
 """

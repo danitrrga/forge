@@ -1,41 +1,19 @@
 #!/usr/bin/env python3
-"""`forge config NAME --on option:framework` / `--off option:framework`: the CLI way to switch the agent framework on and off for a
-project (DTC-73), in the grammar of --on/--off, dry-run by default and written with --apply.
+"""`forge config NAME --on option:framework` and `--off option:framework` are gone (14.1/T6): fwx is a plugin, switched on by listing
+`plugins: ["fwx"]` in the project file, so the old option is refused with the line that says so, and nothing is written.
 
-The world is a toy (tests/sandbox.py): an engine copy, a toy HOME whose user scope has the plugins `mine@mk` (on) and `off@mk` (off),
-forge.json with `common_plugins: ["common@mk"]` and a framework.plugin_source that is a directory marketplace of one plugin
-(`toyfw`), a stand-in `claude`, and the project `demo` (no plugins_keep, framework not set), `kept` (plugins_keep set) and `fixed`
-(`framework: true` already). Every command runs the copy's bin/forge with no terminal.
+The world is a toy (tests/sandbox.py): an engine copy, a toy HOME, forge.json from examples/ and the projects `demo` and `fixed`. Every
+command runs the copy's bin/forge with no terminal.
 
-Cases (each assertion was seen failing first, see the control record below):
-  a  the dry-run (no --apply) says what it would change and changes no file.
-  b  --apply writes `framework: true` into the project file; a project with no plugins_keep gets the plugins it already had on (the user
-     scope's, then skill_keep.common_plugins, as `forge new --framework` does) so the generator can serve it; one that has plugins_keep
-     keeps it as it is; the generator ran (the plugin's .claude/toyfw.json is in the project); --off turns it off again (no command can restore
-     "absent", so the output names the two keys that were not there, by hand).
-  c  --off writes `framework: false`, and the generated plugin file is no longer wanted by forge doctor's `framework fields` row.
-  d  already in the state asked: exit 0, "nothing to change", no write.
-  e  a framework that the generator would refuse (no framework.plugin_source) is refused with exit 2 and nothing written; so is a frozen
-     project.
-  f  `--names` lists option:framework; a misspelling (option:framwork) is exit 2 naming the closest one.
-  g  `forge doctor demo` reports the framework state through its `framework fields` row (SKIP, framework off; once on, the row names
-     the fields still unset).
+Cases:
+  a  `--on option:framework` (dry-run and --apply) exits 2 naming `"plugins": ["fwx"]` and changes no file; so does `--off`.
+  b  `--names` does not list option:framework, and the options that remain (ui) still switch on: the refusal is of this one only.
+  c  a misspelling (option:framwork) is the generic refusal naming the options there are.
 
-Written first, run against master (6e4e54c), where OPTIONS is ("ui", "command_guard", "enableAllProjectMcpServers"): 17 FAIL, first
-  "FAIL a: the dry-run of --on option:framework exits 0 -- exit 2, stderr "forge config: no option 'framework'. There are:
-  command_guard, enableAllProjectMcpServers, ui"" and "FAIL f: --names lists option:framework".
-Negative controls, each a one-line mutation of forge/configure.py, run once and put back (the first message each produced):
-  b  the `plugins_keep` assignment in framework_ready() replaced by `pass` -> "FAIL a: the dry-run of --on option:framework exits 0 --
-     exit 2, stderr "forge config: framework cannot be switched on for project 'demo': framework is true but the project has no
-     plugins_keep: ..."" (and the b assertions: "a project with no plugins_keep gets the plugins it had on -- None")
-  e  the refusal in framework_ready() taken out -> "FAIL e: no plugin_source is refused (exit 2) and nothing is written -- exit 1,
-     forge config: written, but forge sync demo --apply exits 1 (...)".
-  h  (after the review of PR 217) `plugins_keep` defaulted when falsy instead of when absent, run against head 9721a48 -> "FAIL h: an
-     empty plugins_keep is refused (exit 2) and nothing is written -- exit 1, ... forge config: written, but forge sync nokeep
-     --apply exits 1 (...); undo with: no command does; by hand: ... plugins_keep in config/projects/nokeep.claude.json: was []".
-     Since the generator serves `[]` (forge/framework.py plan tests `is None`), h asserts that `[]` is kept and framework goes on. Seen
-     failing with framework.py's check put back to `not prof.get("plugins_keep")`: "FAIL h: an empty plugins_keep is kept as it is,
-     framework goes on (exit 0) -- exit 2, plugins_keep [] ... framework is true but the project has no plugins_keep"."""
+Seen failing first, written before forge/configure.py refused the option by name (the option was still served): "FAIL a: --on option:framework
+exits 2 -- exit 0" and "FAIL a: --on option:framework names plugins: fwx -- ...". The refusal taken out of forge/configure.py (option() falling to
+`need`) is caught by a and by b ("--names ... option:framework", with the option back in OPTIONS).
+"""
 import hashlib
 import json
 import os
@@ -69,8 +47,7 @@ def write_json(p, doc):
         fh.write("\n")
 
 
-PROJECTS = {"demo": {}, "kept": {"plugins_keep": ["only@mk"]}, "fixed": {"framework": True, "plugins_keep": ["only@mk"]},
-            "frozen-p": {"frozen": True}, "nokeep": {"plugins_keep": []}}
+PROJECTS = {"demo": {}, "fixed": {"plugins": ["fwx"], "plugins_keep": ["only@mk"]}}
 
 
 _BASE = None
@@ -92,7 +69,7 @@ def _base():
 
 
 class World:
-    def __init__(self, mutate=(), plugin_source=True):
+    def __init__(self, mutate=()):
         base = _base()
         self.top = sandbox.mkdtemp("conf-fw-")
         self.root, self.home = os.path.join(self.top, "forge"), os.path.join(self.top, "home")
@@ -112,13 +89,6 @@ class World:
         doc = read_json(os.path.join(self.root, "examples", "forge.json"))
         doc.pop("projects_dir", None)
         doc["integrations"] = {}
-        self.plugin = os.path.join(self.top, "plug", "toyfw")
-        os.makedirs(os.path.join(self.plugin, ".claude-plugin"))
-        write_json(os.path.join(self.plugin, ".claude-plugin", "marketplace.json"), {"name": "toyfw", "plugins": [{"name": "toyfw"}]})
-        if plugin_source:
-            doc["framework"]["plugin_source"] = {"source": "directory", "path": self.plugin}
-        else:
-            doc["framework"].pop("plugin_source", None)
         doc["skill_keep"]["common_plugins"] = ["common@mk"]
         doc["skill_keep"]["common_skills"] = ["toy-common"]  # case b: a project that gets plugins_keep also keeps these (DTC-155)
         sandbox.make_skill(os.path.join(self.home, ".claude", "skills"), "toy-common")
@@ -157,7 +127,7 @@ class World:
 
     def fingerprint(self):
         h = hashlib.sha256()
-        for base in (os.path.join(self.root, "config"), self.pp("demo"), self.pp("kept"), self.pp("fixed"), self.pp("frozen-p"), self.pp("nokeep")):
+        for base in (os.path.join(self.root, "config"), self.pp("demo"), self.pp("fixed")):
             for d, dirs, files in os.walk(base):
                 dirs[:] = sorted(x for x in dirs if x != ".git")
                 for f in sorted(files):
@@ -171,94 +141,23 @@ class World:
 
 def case_a(w):
     before = w.fingerprint()
-    code, out, err = w.forge("config", "demo", "--on", "option:framework")
-    check("a: the dry-run of --on option:framework exits 0", code == 0, "exit %d, stderr %r" % (code, err.strip()[:300]))
-    check("a: the dry-run says it is one", "dry-run" in out and "option:framework" in out, out)
-    check("a: the dry-run changes no file", w.fingerprint() == before, "files changed")
+    for args in (("demo", "--on", "option:framework"), ("demo", "--on", "option:framework", "--apply"), ("fixed", "--off", "option:framework", "--apply")):
+        code, out, err = w.forge("config", *args)
+        check("a: forge config %s exits 2" % " ".join(args), code == 2, "exit %d, stdout %r, stderr %r" % (code, out.strip()[-200:], err.strip()[:300]))
+        check("a: forge config %s names plugins: fwx" % " ".join(args), '"plugins": ["fwx"]' in err, err.strip()[:300])
+    check("a: no file changed", w.fingerprint() == before, "files changed")
 
 
 def case_b(w):
-    code, out, err = w.forge("config", "demo", "--on", "option:framework", "--apply")
-    check("b: --apply exits 0", code == 0, "exit %d, stdout %r, stderr %r" % (code, out.strip()[-300:], err.strip()[-300:]))
-    p = w.proj("demo")
-    check("b: framework is true in the project file", p.get("framework") is True, p)
-    check("b: a project with no plugins_keep gets the plugins it had on, the common ones after",
-          p.get("plugins_keep") == ["mine@mk", "common@mk"], p.get("plugins_keep"))
-    # DTC-155: plugins_keep with no skills_keep trims every global skill off, so it is written with the common skills. Seen failing before the
-    # fix: "FAIL b: a project that gets plugins_keep also keeps the common skills -- None".
-    check("b: a project that gets plugins_keep also keeps the common skills", p.get("skills_keep") == ["toy-common"], p.get("skills_keep"))
-    check("b: the generator served it: the plugin's file is in the project", os.path.isfile(os.path.join(w.pp("demo"), ".claude", "toyfw.json")),
-          "no .claude/toyfw.json")
-    # The state before had no `framework` and no plugins_keep, and --off writes `false`, so no command restores it: the output says
-    # so and names both keys (as it does for `ui` on a project that never set it); the way back is --off, which case c runs.
-    check("b: the output names what was not there before, by hand", "framework in config/projects/demo.claude.json: was not there" in out and
-          "plugins_keep in config/projects/demo.claude.json: was not there" in out, out)
-    code, out2, err2 = w.forge("config", "demo", "--off", "option:framework", "--apply")
-    check("b: --off turns it off again", code == 0 and w.proj("demo").get("framework") is False, "exit %d %s" % (code, err2.strip()[-200:]))
-    code, out, err = w.forge("config", "kept", "--on", "option:framework", "--apply")
-    p = w.proj("kept")
-    check("b: kept: exit 0, framework true, plugins_keep as it was", code == 0 and p.get("framework") is True and p.get("plugins_keep") == ["only@mk"],
-          "exit %d, %s, %s" % (code, p, err.strip()[-200:]))
-    check("b: the generator served it: the plugin's file is in the project", os.path.isfile(os.path.join(w.pp("kept"), ".claude", "toyfw.json")),
-          "no .claude/toyfw.json")
+    code, out, err = w.forge("config", "--names")
+    check("b: --names exits 0 and does not list option:framework", code == 0 and "option:framework" not in out, out)
+    code, out, err = w.forge("config", "demo", "--on", "option:ui")
+    check("b: control, the options that remain still switch on (option:ui dry-run exits 0)", code == 0 and "option:ui" in out, "exit %d %s" % (code, err.strip()[:300]))
 
 
 def case_c(w):
-    code, out, err = w.forge("config", "fixed", "--off", "option:framework", "--apply")
-    check("c: --off exits 0", code == 0, "exit %d, %s" % (code, err.strip()[-300:]))
-    check("c: framework is false in the project file", w.proj("fixed").get("framework") is False, w.proj("fixed"))
-    code, out, err = w.forge("doctor", "fixed")
-    row = [l for l in out.splitlines() if "framework fields" in l]
-    check("c: forge doctor reports framework off for it", bool(row) and "framework off" in row[0], row or out[-400:])
-
-
-def case_d(w):
-    before = w.fingerprint()
-    code, out, err = w.forge("config", "fixed", "--on", "option:framework", "--apply")
-    check("d: on when already on: exit 0, nothing to change", code == 0 and "nothing to change" in out, "exit %d, %s" % (code, out + err))
-    check("d: and no file changed", w.fingerprint() == before, "files changed")
-
-
-def case_e(w_shared):
-    w = World(plugin_source=False)
-    before = w.fingerprint()
-    code, out, err = w.forge("config", "demo", "--on", "option:framework", "--apply")
-    check("e: no plugin_source is refused (exit 2) and nothing is written", code == 2 and w.fingerprint() == before and "plugin_source" in err,
-          "exit %d, %s" % (code, err.strip()[-300:]))
-    before = w_shared.fingerprint()
-    code, out, err = w_shared.forge("config", "frozen-p", "--on", "option:framework", "--apply")
-    check("e: a frozen project is refused (exit 2) and nothing is written", code == 2 and w_shared.fingerprint() == before, "exit %d, %s" % (code, err.strip()[-300:]))
-
-
-def case_h(w):
-    # CodeRabbit on PR 217: plugins_keep is defaulted only when the key is absent. A present `[]` is the owner's explicit "no plugins":
-    # it is never replaced silently by the defaults. It was refused while the generator read `[]` as missing; the generator now serves
-    # it (the plugin on, every other plugin off), so it is kept as it is and framework goes on. (A present invalid value such as "" is
-    # already refused when the file is read; that was seen passing before the fix, so it is not asserted here.)
-    code, out, err = w.forge("config", "nokeep", "--on", "option:framework", "--apply")
-    p = w.proj("nokeep")
-    check("h: an empty plugins_keep is kept as it is, framework goes on (exit 0)",
-          code == 0 and p.get("framework") is True and p.get("plugins_keep") == [],
-          "exit %d, plugins_keep %r, stdout %r, stderr %r" % (code, p.get("plugins_keep"), out.strip()[-200:], err.strip()[-300:]))
-    check("h: the generator served it: the plugin's file is in the project",
-          os.path.isfile(os.path.join(w.pp("nokeep"), ".claude", "toyfw.json")), "no .claude/toyfw.json")
-
-
-def case_f(w):
-    code, out, err = w.forge("config", "--names")
-    check("f: --names lists option:framework", "option:framework" in out.splitlines(), out[-300:])
     code, out, err = w.forge("config", "demo", "--on", "option:framwork")
-    check("f: a misspelling is exit 2 naming the closest", code == 2 and "framework" in err, "exit %d, %s" % (code, err.strip()[-300:]))
-
-
-def case_g(w):
-    code, out, err = w.forge("doctor", "demo")
-    row = [l for l in out.splitlines() if "framework fields" in l]
-    check("g: doctor demo reports the framework state with framework off", bool(row) and "framework off" in row[0], row or out[-400:])
-    w.forge("config", "demo", "--on", "option:framework", "--apply")
-    code, out, err = w.forge("doctor", "demo")
-    row = [l for l in out.splitlines() if "framework fields" in l]
-    check("g: and with it on the row names what is still unset", bool(row) and "protected_paths" in row[0], row or out[-400:])
+    check("c: a misspelling is exit 2 naming an option there is", code == 2 and "no option" in err and "command_guard" in err, "exit %d, %s" % (code, err.strip()[:300]))
 
 
 def attempt(fn, *args):
@@ -271,9 +170,8 @@ def attempt(fn, *args):
 def main():
     w = World()
     # Read-only cases first, then disjoint project mutations (fixed, nokeep, demo+kept); case_g gets a fresh demo.
-    for fn in (case_a, case_d, case_f, case_e, case_c, case_h, case_b):
+    for fn in (case_a, case_b, case_c):
         attempt(fn, w)
-    attempt(lambda: case_g(World()))
     sandbox.cleanup()
     if failures:
         print("%d FAIL" % len(failures))

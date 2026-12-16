@@ -456,9 +456,15 @@ with open(fwpath, "w") as f:
 lib.SETTINGS = fwpath
 lib.settings.cache_clear()
 fakebin.script(BIN, "claude", "import sys\nsys.exit(0)\n")
-with open(os.path.join(sandbox_cfg.cfg, "framework-permissions.json"), "w") as f:
+plug = os.path.join(ROOT1, "plugins", "toyfw")  # the plugin is a folder of the checkout's plugins/, its list named by its manifest
+os.makedirs(os.path.join(plug, ".claude-plugin"))
+with open(os.path.join(plug, ".claude-plugin", "marketplace.json"), "w") as f:
+    json.dump({"name": "toyfw", "owner": {"name": "toy"}, "plugins": [{"name": "toyfw", "source": "./"}]}, f)
+with open(os.path.join(plug, "forge-plugin.json"), "w") as f:
+    json.dump({"harness": ["claude"], "permissions_file": "permissions.json", "worktrees": True}, f)
+with open(os.path.join(plug, "permissions.json"), "w") as f:
     json.dump({"schema": 1, "allow": [{"rule": "Bash(fwx linear comment:*)", "roles": ["orchestrator"], "why": "t", "measured": "t"}]}, f)
-sandbox_cfg.put(project_file(ppf2, "fwapp", framework=True, checks=["make test"], permissions={"additionalDirectories": ["/design/one"]}))
+sandbox_cfg.put(project_file(ppf2, "fwapp", plugins=["toyfw"], checks=["make test"], permissions={"additionalDirectories": ["/design/one"]}))
 code, out = sandbox_cfg.run(root=ROOT1)
 pf = perms_of(ppf2) or {}
 check("framework on: exit 0, no `!` -- %s" % bang(out), code == 0 and not bang(out), out)

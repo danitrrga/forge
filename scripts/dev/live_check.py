@@ -749,7 +749,7 @@ def run_harness_agy(keep=False):
     and toy git repos under %TEMP% (never touching real HOME or real repos)."""
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
-    from forge import adapters, framework, lib
+    from forge import adapters, lib
 
     failures = []
     foreign_before = _foreign_pids()
@@ -799,6 +799,7 @@ def run_harness_agy(keep=False):
         _write(toy_repo, ".fwx/project.md", "# Toy Repo\n\nToy repo for live agy check.\n")
         _write(toy_repo, ".fwx/milestones/v1/milestone.md", "# v1\n\nLive verification.\n")
 
+        shutil.copytree(os.path.join(ROOT, "plugins", "fwx"), os.path.join(toy_forge, "plugins", "fwx"))  # the plugin is a folder of plugins/
         # Point forge.lib at the toy world
         lib.HOME = toy_home
         lib.ROOT = toy_forge
@@ -811,14 +812,13 @@ def run_harness_agy(keep=False):
         forge_cfg = {
             "integrations": {k: (k == "agy") for k in lib.INTEGRATIONS},
             "skill_keep": {"common_skills": ["toy-kept"], "common_opt_out": {}, "common_exclude": []},
-            "framework": {"plugin_source": {"source": "directory", "path": os.path.join(ROOT, "plugins", "fwx")}},
             "user_settings": {},
             "user_hooks": [],
         }
         lib.SETTINGS = _write(toy_forge, "config/forge.json", json.dumps(forge_cfg, indent=2) + "\n")
         lib.settings.cache_clear()
         _write(toy_forge, "config/projects/toy-repo.claude.json", json.dumps({
-            "project": "toy-repo", "project_path": toy_repo, "framework": True, "plugins_keep": [], "servers": ["toy-echo"],
+            "project": "toy-repo", "project_path": toy_repo, "plugins": ["fwx"], "plugins_keep": [], "servers": ["toy-echo"],
         }, indent=2) + "\n")
 
         agy = adapters.get("agy")
@@ -939,9 +939,9 @@ def run_harness_agy(keep=False):
 
         # -------------------------------------------------- 5. /fwx: plugin commands + /fwx:catch-up + researcher role
         print("\n=== 5. /fwx: plugin commands + /fwx:catch-up + researcher role ===", flush=True)
-        for line in framework.sync_agy(ctx):
+        for line in agy.sync_agy(ctx):
             print(line, flush=True)
-        doc_fwx = framework.agy_row()
+        doc_fwx = agy.agy_row()
         print("doctor agy fwx: %s (%s)" % (doc_fwx.level, doc_fwx.detail), flush=True)
         if doc_fwx.level != "PASS":
             failures.append("5. doctor agy fwx failed: %r" % (doc_fwx,))

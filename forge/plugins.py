@@ -11,7 +11,7 @@ refused whole, never trimmed.
 
 The other keys: `harness` (the systems it is loaded in: `claude` makes the folder a directory marketplace, registered once on the
 machine and turned on as `<name>@<name>` where the project trims plugins), `permissions_file` (a file of the plugin in the schema of
-framework.permission_errors, linted by it), `ignore` and `settings` (true: forge writes `.claude/<name>.json` from a fixed context,
+permission_errors), `ignore` and `settings` (true: forge writes `.claude/<name>.json` from a fixed context,
 and the managed ignore block that keeps it out of git status), `setup` (commands `forge project add` runs with `<PROJECT>` the project's
 name) and `guide` (the plugin's agent guide, a path in the plugin). `<PLUGIN>` in a string is this plugin's folder, `<PLUGIN:other>`
 another plugin's.
@@ -20,11 +20,14 @@ A plugin's folder is a link to what `forge plugin add` made: with REPO a pin of 
 config/toolchain.json that mise installs, its `headers` naming the key as `{{ env.VAR | default(value='') }}`, so a mise command
 renders it with VAR unset too), with `--edit PATH` a link to PATH. The key reaches the one mise call that installs, in a copy of the
 environment, and nothing else: no file, no output, no `os.environ` of forge's."""
+import collections
+import copy
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 
@@ -33,16 +36,28 @@ from forge import lib, sysutil
 FILE = "forge-plugin.json"
 TOKEN = "<PLUGIN>"
 CROSS = re.compile(r"<PLUGIN:([a-z0-9][a-z0-9._-]*)>")
-KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide")
+KEYS = ("skills", "scripts", "instructions", "harness", "permissions_file", "ignore", "settings", "setup", "guide", "worktrees", "env", "catalogue")
 HARNESSES = ("claude", "codex", "agy")
 REPO = re.compile(r"^(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9._-]+?)(?:\.git)?(?:@([0-9a-f]{40}))?$")
 DEFAULT_KEY = "GITHUB_TOKEN"
 KEY_CLASSES = "the `gh` login token (`gh auth token`) or a classic personal access token with the `repo` scope (never a fine-grained one)"
 CALL_TIMEOUT, INSTALL_TIMEOUT = 60, 900
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+ENVVAR = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 SKILL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # What a script path may hold: no glob, no character of a rule's own syntax, no backslash.
 SCRIPT = re.compile(r"^[A-Za-z0-9._/-]+$")
+PART = "framework"  # the part of the claims of fwx's generated file and ignore block since before plugins: a new name would orphan every project's claim
+INTEGRATIONS = ("consent", "notifications")  # the integrations a settings file reports; a name forge has no switch for is false
+PERMISSIONS_SCHEMA = 1
+# The keys of a permissions file. One not here (and not `_`-prefixed, a comment) is refused: ignored, the rows it listed would not guard anything.
+PERMISSION_KEYS = ("schema", "allow", "not_allowed", "owner_only")
+# A command that runs whatever follows it: `Bash(<one of these>:*)` allows any program or package script.
+RUNNERS = frozenset("""python python3 node nodejs deno bun ruby perl php lua bash sh zsh fish dash env sudo xargs eval exec
+                       npm npx pnpm pnpx yarn pip pip3 pipx uv uvx poetry cargo gem bundle composer mise""".split())
+RULE = re.compile(r"^([A-Za-z0-9_.*-]+)(?:\((.*)\))?$", re.S)
+# The fields no one can fill in without looking at the project: which paths always go to a person and the quick build commands `fwx wave` runs.
+UNARMED_FIELDS = ("protected_paths", "checks_quick")
 
 
 def name_error(name):
@@ -131,8 +146,13 @@ def load(name):
         return None, "plugins/%s/%s: setup is not a list of command strings" % (name, FILE)
     if not isinstance(guide, str) or (guide and not SCRIPT.match(guide)):
         return None, "plugins/%s/%s: guide is not a relative path in the plugin" % (name, FILE)
-    if any(not isinstance(doc.get(k, False), bool) for k in ("ignore", "settings")):
-        return None, "plugins/%s/%s: ignore and settings are true or false" % (name, FILE)
+    if any(not isinstance(doc.get(k, False), bool) for k in ("ignore", "settings", "worktrees")):
+        return None, "plugins/%s/%s: ignore, settings and worktrees are true or false" % (name, FILE)
+    env, catalogue = doc.get("env", {}), doc.get("catalogue", [])
+    if not isinstance(env, dict) or not all(isinstance(k, str) and ENVVAR.match(k) and isinstance(v, str) for k, v in env.items()):
+        return None, "plugins/%s/%s: env is not a table of variable name to the project field that names its secret" % (name, FILE)
+    if not _strings(catalogue) or (catalogue and (not SCRIPT.match(catalogue[0]) or catalogue[0].startswith("/") or ".." in catalogue[0].split("/"))):
+        return None, "plugins/%s/%s: catalogue is not a command whose first word is a relative path in the plugin" % (name, FILE)
     why = next(filter(None, (_script_error(name, r) for r in scripts)), None)
     if why:
         return None, "plugins/%s/%s: %s" % (name, FILE, why)
@@ -143,7 +163,8 @@ def load(name):
             "allow": ["Bash(%s %s/%s:*)" % (py, TOKEN, r) for r in scripts for py in ("python3", "python")] + rules,
             "additionalDirectories": [TOKEN] if scripts else [],
             "instructions": doc.get("instructions", ""), "harness": list(harness), "ignore": doc.get("ignore", False),
-            "settings": doc.get("settings", False), "setup": [cross(c, lib.ROOT_TOKEN) for c in setup], "guide": guide}, None
+            "settings": doc.get("settings", False), "worktrees": doc.get("worktrees", False), "env": dict(env),
+            "catalogue": list(catalogue), "setup": [cross(c, lib.ROOT_TOKEN) for c in setup], "guide": guide}, None
 
 
 def cross(text, root):
@@ -153,20 +174,19 @@ def cross(text, root):
 
 def _permission_rules(name, rel):
     """([the rules of the plugin's permissions file], None) or (None, why not). The file is read inside the plugin's folder and linted by
-    framework.permission_errors (a rule that is too broad is refused, as the framework's own list was); the roles each row names are the
+    permission_errors (a rule that is too broad is refused); the roles each row names are the
     plugin's own, so none is checked against a table of fwx's."""
     if rel is None:
         return [], None
     why = _script_error(name, rel)
     if why:
         return None, why.replace("script", "permissions file")
-    from forge import framework  # here: framework imports the generators' helpers, and relink_skills.py loads this module alone
     doc, err = lib.json_or_error(os.path.join(os.path.realpath(folder(name)), rel))
     if err is not None:
         return None, "the permissions file %s cannot be read (%s)" % (rel, err)
     roles = {r for row in (doc.get("allow") or [] if isinstance(doc, dict) else []) if isinstance(row, dict)
              for r in (row.get("roles") if isinstance(row.get("roles"), list) else [])}
-    errs = framework.permission_errors(doc, roles, [])
+    errs = permission_errors(doc, roles, [])
     if errs:
         return None, "the permissions file %s: %s" % (rel, "; ".join(errs))
     return [cross(r["rule"], lib.ROOT_TOKEN) for r in doc["allow"]], None
@@ -194,18 +214,18 @@ def merge(prof, names):  # noqa: C901
         roots = [here, home] if home.startswith("~") else [here]  # outside HOME the two are the same path
         if trims and "*" not in out.get("skills_keep", []):
             out["skills_keep"] = _union(out.get("skills_keep", []), spec["skills"])
-        if "claude" in spec["harness"] and isinstance(out.get("plugins_keep"), list):
+        if "claude" in spec["harness"] and out.get("plugins_keep"):
             from forge import marketplace  # here: marketplace imports lib only, but relink_skills.py loads this module in a toy root
             mark, _ = marketplace.plugin_name(folder(name))
             if mark:
                 out["plugins_keep"] = _union(out["plugins_keep"], ["%s@%s" % (mark, mark)])
-        if spec["allow"] or spec["additionalDirectories"]:
+        dirs = spec["additionalDirectories"] + ([os.path.realpath(out["project_path"])] if spec["worktrees"] and out.get("project_path") else [])
+        if spec["allow"] or dirs:
             perms = dict(out.get("permissions") or {})
             if spec["allow"]:
                 perms["allow"] = _union(perms.get("allow", []), [r.replace(TOKEN, p) for r in spec["allow"] for p in roots])
-            if spec["additionalDirectories"]:
-                perms["additionalDirectories"] = _union(perms.get("additionalDirectories", []),
-                                                        [d.replace(TOKEN, here) for d in spec["additionalDirectories"]])
+            if dirs:
+                perms["additionalDirectories"] = _union(perms.get("additionalDirectories", []), [d.replace(TOKEN, here) for d in dirs])
             out["permissions"] = perms
     return out
 
@@ -225,61 +245,468 @@ def setup_commands(name, project):
     return [c.replace("<PROJECT>", project).replace(TOKEN, "%s/plugins/%s" % (lib.ROOT_TOKEN, name)) for c in spec["setup"]] if spec else []
 
 
-def context(prof, name):
-    """What a plugin's settings file is written from, the same for every plugin: the project's fields, the git facts of its checkout
-    and the plugin's own table `plugin_settings.<name>` of config/forge.json (a key it lacks is left out, so the plugin's defaults apply)."""
-    from forge import framework  # here: see _permission_rules
+def _remote_name(ppath):
+    """The last segment of origin's URL without `.git`; the folder's name without a remote."""
+    url = lib._git_out(ppath, "remote", "get-url", "origin")
+    seg = re.split(r"[/:]", url.rstrip("/"))[-1] if url else ""
+    seg = seg[:-4] if seg.endswith(".git") else seg
+    return seg or os.path.basename(os.path.realpath(ppath))
+
+
+def _default_branch(ppath):
+    """origin/HEAD's branch; else the checkout's own; None where git cannot say (no repository, detached HEAD)."""
+    ref = lib._git_out(ppath, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if ref:
+        return ref.split("/", 1)[1] if "/" in ref else ref
+    return lib._git_out(ppath, "symbolic-ref", "--short", "HEAD") or None
+
+
+def _table(plugin):
+    """The plugin's own table of config/forge.json: `plugin_settings.<name>`, else the `framework` table, where fwx's models, limits and
+    paths were before plugins had one (a data migration moves it)."""
+    settings = lib.settings()
+    own = settings.get("plugin_settings")
+    own = own.get(plugin) if isinstance(own, dict) else None
+    legacy = settings.get("framework")
+    return own if isinstance(own, dict) else legacy if isinstance(legacy, dict) else {}
+
+
+def document(prof, plugin, name):
+    """The text of .claude/<plugin>.json as a dict, the same fixed context for every plugin that asks for a settings file (schema 1:
+    project, factory, models, limits, rounds, linear.labels, integrations, paths): the project's fields (a field it lacks is the default),
+    the plugin's table (a key it lacks is left out, so the plugin's own defaults apply) and the integrations' switches. `name` is the
+    project's file name, the project's name when the project has none; `project.linear_project` is the project's `linear_project`, else
+    the remote's name."""
     ppath = prof["project_path"]
-    fields = ("checks", "checks_quick", "protected_paths", "worktree_setup", "linear_project", "check_timeout_s", "team", "docs_branch",
-              "default_branch_protected", "production")
-    table = lib.settings().get("plugin_settings")
-    table = table.get(name) if isinstance(table, dict) else None
-    return {"schema": 1, "plugin": name,
-            "project": dict({"name": prof.get("project") or os.path.basename(ppath), "main_checkout": os.path.realpath(ppath)},
-                            **{k: prof[k] for k in fields if k in prof}),
-            "git": {"default_branch": framework._default_branch(ppath), "remote_name": framework._remote_name(ppath)},
-            "plugin_settings": table if isinstance(table, dict) else {}}
+    section = _table(plugin)
+
+    def table(key):
+        v = section.get(key)
+        return copy.deepcopy(v) if isinstance(v, dict) else {}
+
+    factory = {"ui_bugs": prof.get("factory_ui_bugs") is True}  # the one key fwx reads of the table
+    linear = table("linear")
+    linear["labels"] = linear["labels"] if isinstance(linear.get("labels"), dict) else {}
+
+    doc = {
+        "schema": 1,
+        "framework": True,
+        "project": {
+            "name": prof.get("project") or name,
+            "main_checkout": os.path.realpath(ppath),
+            "linear_project": prof.get("linear_project") or _remote_name(ppath),
+            "default_branch": _default_branch(ppath),
+            "factory_branch": "factory",
+            "checks": list(prof.get("checks") or []),
+            "protected_paths": list(prof.get("protected_paths") or []),
+            "production": copy.deepcopy(prof.get("production") or {"branches": [], "commands": []}),
+            "verdict_command": prof.get("verdict_command"),
+            "ui": prof.get("ui") is True,
+            # Fields the later parts of the framework add to projects: the schema's defaults until a project has them.
+            "checks_quick": list(prof.get("checks_quick") or []),
+            "default_branch_protected": prof.get("default_branch_protected") is True,
+            "ui_image": copy.deepcopy(prof.get("ui_image")),
+        },
+        "factory": factory,
+        "models": table("models"),
+        "limits": table("limits"),
+    }
+    if prof.get("worktree_setup"):  # written only when set: a project without it leaves the file as it was (fwx reads the empty list)
+        doc["project"]["worktree_setup"] = list(prof["worktree_setup"])
+    if "app_run" in prof:  # likewise: only a project with a screen to walk names one
+        doc["project"]["app_run"] = copy.deepcopy(prof["app_run"])
+    if "check_timeout_s" in prof:  # likewise: without it the file is as it was and fwx applies its default (1200 s)
+        doc["project"]["check_timeout_s"] = prof["check_timeout_s"]
+    if prof.get("team") is True:  # likewise: only a team project names it
+        doc["project"]["team"] = True
+    if prof.get("docs_branch") is True:  # likewise: only a team project that keeps its documents on a branch of their own
+        doc["project"]["docs_branch"] = True
+    if prof.get("repos"):  # likewise: a workspace without nested repos leaves the file as it was
+        doc["project"]["repos"] = {n: dict(r, default_branch=_default_branch(os.path.join(ppath, r["path"])))
+                                   for n, r in prof["repos"].items()}
+    for key in ("rounds", "critique_rounds_unattended"):
+        if key in section:
+            doc[key] = section[key]
+    doc["linear"] = linear
+    doc["integrations"] = {n: (lib.on(n) if n in lib.INTEGRATIONS else False) for n in INTEGRATIONS}
+    doc["paths"] = {k: lib.expand(v) for k, v in table("paths").items()}  # `~` and `<ROOT>` as this machine's paths
+    return doc
 
 
-def write(ctx, name, prof):
-    """The lines of the per-project step of every plugin the project lists: the settings file of one that asks for it
-    (`<project>/.claude/<plugin>.json`, written whole at each sync, never through a link) and its ignore block, and the marketplace
-    registration of one loaded by Claude Code. [] for a project that lists none, so a dry-run without plugins prints what it printed."""
+def _norm(rule):
+    """The literal head of a rule, to compare prefixes: `Bash(git push origin fwx/*)` -> `Bash(git push origin fwx/`,
+    `Bash(git:*)` -> `Bash(git`."""
+    s = rule[:-1] if rule.endswith(")") else rule
+    for tail in (":*", "*"):
+        if s.endswith(tail):
+            return s[:-len(tail)]
+    return s
+
+
+def _broad(rule):
+    """Why `rule` is too broad (or not a rule), or None: a tool without specifier, a `*` or empty specifier (so `Agent`,
+    `Monitor` and `Workflow` need a name), a bare MCP server, an interpreter or package manager followed only by a
+    wildcard. A bare `mcp__<server>__<tool>` names one tool and is narrow."""
+    m = RULE.match(rule)
+    if not m:
+        return "is not a permission rule (`Tool` or `Tool(specifier)`)"
+    tool, spec = m.groups()
+    if spec is None:
+        if tool.startswith("mcp__") and tool.count("__") >= 2 and "*" not in tool:
+            return None
+        return "has no specifier, so it allows every use of %s" % tool
+    if spec.strip() in ("", "*", ":*"):
+        return "allows every use of %s: the specifier is empty or `*`" % tool
+    if tool == "Bash":
+        body = spec.strip()
+        wild = body.endswith("*")
+        body = _norm("Bash(" + body)[len("Bash("):].strip()
+        if wild and body in RUNNERS:
+            return "allows any `%s` command (an interpreter or package manager followed only by a wildcard)" % body
+    return None
+
+
+def permission_errors(doc, roles, production):
+    """The errors of a permissions list, as text, [] when it is clean (3.6 Appendix C): `doc` is the parsed
+    file, `roles` the keys of the roles its rows name, `production` the project's `production.commands`. Shape (schema 1,
+    `allow` a list of rows with a `rule` string and non-empty `roles`), then per rule: too broad, overlapping an
+    `owner_only` prefix or a production command (one is a prefix of the other), a role that
+    is not in `roles`."""
+    if not isinstance(doc, dict):
+        return ["the list is not a JSON object"]
+    errs = []
+    if doc.get("schema") != PERMISSIONS_SCHEMA:
+        errs.append("schema is %r, not %d" % (doc.get("schema"), PERMISSIONS_SCHEMA))
+    if not isinstance(doc.get("allow"), list):
+        return errs + ["allow is not a list"]
+    for key in sorted(k for k in doc if k not in PERMISSION_KEYS and not str(k).startswith("_")):
+        errs.append("unknown key %r (the keys are %s)" % (key, ", ".join(PERMISSION_KEYS)))
+    for key in ("not_allowed", "owner_only"):
+        if key in doc and not (isinstance(doc[key], list) and all(isinstance(r, dict) for r in doc[key])):
+            errs.append("%s is not a list of objects" % key)
+    prefixes = []
+    if isinstance(doc.get("owner_only"), list):
+        for r in doc["owner_only"]:
+            if isinstance(r, dict) and isinstance(r.get("prefix"), str) and r["prefix"].strip():
+                prefixes.append(r["prefix"])
+            else:
+                errs.append("an owner_only row has no `prefix` string")
+    prefixes = list(dict.fromkeys(prefixes))
+    for i, r in enumerate(doc["allow"]):
+        rule = r.get("rule") if isinstance(r, dict) else None
+        if not isinstance(rule, str) or not rule.strip():
+            errs.append("allow[%d] has no `rule` string" % i)
+            continue
+        why = _broad(rule)
+        if why:
+            errs.append("`%s` %s" % (rule, why))
+            continue
+        head = _norm(rule)
+        for pre in prefixes:
+            if head.startswith(pre) or pre.startswith(head):
+                errs.append("`%s` overlaps the owner_only prefix `%s`" % (rule, pre))
+        if rule.startswith("Bash("):
+            body = head[len("Bash("):]
+            for cmd in production:
+                if isinstance(cmd, str) and cmd and (body.startswith(cmd) or cmd.startswith(body)):
+                    errs.append("`%s` overlaps the production command `%s` of the project" % (rule, cmd))
+        have = r.get("roles")
+        if not (isinstance(have, list) and have and all(isinstance(x, str) for x in have)):
+            errs.append("`%s` has no `roles` (a non-empty list of roles)" % rule)
+        else:
+            for role in have:
+                if role not in roles:
+                    errs.append("`%s` names the role `%s`, which is not one of the plugin's roles" % (rule, role))
+    return errs
+
+# `plans` of a project: the Claude Code plugins it lists, as skills.settings_document turns each on (enabledPlugins and the marketplace
+# declaration, owned claims) and as launch.py puts them in a profile's session. `worktrees`: the plugin makes linked worktrees, so
+# worktree.baseRef is "head".
+Plan = collections.namedtuple("Plan", "plugin name source worktrees")
+
+
+def plans(prof):
+    """The Plan of each plugin `prof` lists whose manifest says `claude` and whose folder is a directory marketplace; [] for a project with
+    no `plugins_keep` (enabledPlugins is written whole, and only with plugins_keep: write says so)."""
+    from forge import marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
+    if prof.get("plugins_keep") is None:
+        return []
     out = []
+    for n in prof.get("plugins") or []:
+        spec, _ = load(n)
+        mark, _ = marketplace.plugin_name(folder(n)) if spec and "claude" in spec["harness"] else (None, None)
+        if mark:
+            out.append(Plan("%s@%s" % (mark, mark), mark, {"source": "directory", "path": os.path.normpath(folder(n))}, spec["worktrees"]))
+    return out
+
+
+def with_env(prof, secrets):
+    """`prof` with each variable a listed plugin's `env` names added to its env as `${<secret>}` when the store holds the secret (the
+    project's own field named by the manifest, else the variable's own name; write_settings_local resolves it, as it does every
+    `${NAME}`); `prof` itself with nothing to add."""
+    add = {}
+    for n in prof.get("plugins") or []:
+        spec, _ = load(n)
+        for var, field in (spec["env"] if spec else {}).items():
+            secret = (prof.get(field) if field else None) or var
+            if secrets.get(secret):
+                add[var] = "${%s}" % secret
+    return dict(prof, env=dict(prof.get("env") or {}, **add)) if add else prof
+
+
+def _env_lines(spec, prof, secrets, n):
+    return ["   plugin %s -> %s NOT RUN, NOT ARMED: %s is not in credentials/secrets.json (%s needs it)"
+            % (n, var, (prof.get(field) if field else None) or var, n)
+            for var, field in spec["env"].items() if not secrets.get((prof.get(field) if field else None) or var)]
+
+
+def _write_file(ctx, prof, n, name, file):
+    """The generated file and the ignore block that keeps it out of git status. Returns the lines to print."""
+    from forge import fwxignore, owned  # here: relink_skills.py loads this module in a toy root with lib alone
+    ppath = prof["project_path"]
+    owner = prof.get("project") or name
+    short = lib.short(file)
+    spec, _ = load(n)
+    block = []
+    if spec["ignore"]:
+        if prof.get("framework_ignore_block") is False:  # kept out of this git on purpose: nothing to write, nothing to ask git
+            ignored, block = True, fwxignore.switched_off(ctx.apply, ppath, owner)
+        else:
+            try:
+                ignored, block = fwxignore.ensure(ctx.apply, ppath, n, lib.repo_owns_tracked_files(prof), owner)
+            except lib.Unreadable as e:  # the project's .gitignore
+                return ["   ! plugin %s -> %s NOT written: %s unreadable (%s)" % (n, short, lib.short(e.path), e.reason)]
+        if not ignored:
+            return block + ["   ! plugin %s -> %s NOT written: it is not known to be ignored" % (n, short)]
+    if not spec["settings"]:
+        return block
+    if os.path.islink(file):
+        return block + ["   ! plugin %s -> %s NOT written: it is a link, which forge never writes through" % (n, short)]
+    doc = document(prof, n, name)
+    text = lib.dumps(doc) + "\n"
+    if lib.holds(file, text):
+        state = "already current"
+    else:
+        state = ("updated" if os.path.exists(file) else "created") if ctx.apply else ("would update" if os.path.exists(file) else "would create")
+        if ctx.apply:
+            os.makedirs(os.path.dirname(file), exist_ok=True)
+            lib.write_text(file, text)
+    owned.record(file, [owned.claim("file", [], doc, owner)], ctx.apply, part=PART)
+    return ["   plugin %s -> %s (%s)" % (n, short, state)] + block
+
+
+def _drop_stale(ctx, ppath, keep):
+    """Take out the generated files this project's earlier runs claimed (a `file` claim of part "framework" in <project>/.claude), except
+    `keep`: those still wanted. Deleted while unchanged; one edited stays, named once, and its claim goes."""
+    from forge import owned  # here: relink_skills.py loads this module in a toy root with lib alone
+    out, claims = [], owned.load()[0]
+    here = os.path.join(ppath, ".claude")
+    for f in sorted(claims):
+        mine = [c for c in claims[f] if c.get("part") == PART and c["kind"] == "file"]
+        if os.path.dirname(f) != here or f in keep or not mine:
+            continue
+        found, value = owned.current(f, mine[0])
+        if found and owned.removable(mine[0], value):
+            out.append("   plugin -> %s (%s)" % (lib.short(f), "removed" if ctx.apply else "would remove"))
+            if ctx.apply:
+                lib.unlink(f)
+        elif found:
+            out.append("  ! plugin -> %s was edited by hand, left in place" % lib.short(f))
+        owned.record(f, [], ctx.apply, part=PART)
+    return out
+
+
+def write(ctx, name, prof, secrets=None):
+    """The lines of the per-project step of every plugin the project lists: the settings file of one that asks for it
+    (`<project>/.claude/<plugin>.json`, written whole at each sync, never through a link) and its ignore block, the secrets its `env`
+    wants, and the marketplace registration of one loaded by Claude Code. What the project does not list is taken out: the files and the
+    ignore block an earlier run wrote (by claim, an edited one stays and is named). A plugin that turns on through `plugins_keep` in a project
+    without one writes nothing and says so."""
+    from forge import fwxignore, marketplace  # here: relink_skills.py loads this module in a toy root with lib alone
+    out, ppath, keep, ignore = [], prof["project_path"], set(), False
     for n in prof.get("plugins") or []:
         spec, _ = load(n)
         if spec is None:
             continue
+        owns = spec["settings"] or spec["ignore"]
         if "claude" in spec["harness"]:
-            from forge import marketplace
+            if prof.get("plugins_keep") is None and (owns or spec["worktrees"]):
+                out.append("   ! plugin %s -> nothing written: the project has no plugins_keep, and the plugin is turned on through enabledPlugins, "
+                           "which forge writes whole and only with plugins_keep" % n)
+                continue
+        file = os.path.join(ppath, ".claude", n + ".json")
+        if spec["settings"] or spec["ignore"]:
+            ignore = ignore or spec["ignore"]
+            keep.add(file) if spec["settings"] else None
+            out += _write_file(ctx, prof, n, name, file)
+        out += _env_lines(spec, prof, secrets or {}, n)
+        if "claude" in spec["harness"]:
             mark, why = marketplace.plugin_name(folder(n))
             out += marketplace.register(ctx.apply, "plugin " + n, mark, folder(n)) if mark else ["   ! plugin %s -> %s" % (n, why)]
-        if not (spec["settings"] or spec["ignore"]):
+    if not ignore:
+        out += fwxignore.drop(ctx.apply, ppath, prof.get("project") or name)
+    return out + _drop_stale(ctx, ppath, keep)
+# ---- the doctor's rows of the plugins that write into a project: `framework ignore`, `framework fields`, `framework tags`
+
+
+def _asks(key, only=None):
+    """{project name: (its profile, [the plugins it lists whose manifest has `key`])} for each project that lists one (just `only` when given)."""
+    out = {}
+    for n, p in sorted(lib.projects().items()):
+        if only is not None and n != only:
             continue
-        from forge import fwxignore
-        file = os.path.join(prof["project_path"], ".claude", n + ".json")
-        if spec["ignore"]:
-            try:
-                ignored, block = fwxignore.ensure(ctx.apply, prof["project_path"], n, lib.repo_owns_tracked_files(prof), prof.get("project") or n)
-            except lib.Unreadable as e:
-                out.append("   ! plugin %s -> %s unreadable (%s): ignore block not written" % (n, lib.short(e.path), e.reason))
-                continue
-            out += block
-            if not ignored:
-                out.append("   ! plugin %s -> %s NOT written: it is not known to be ignored" % (n, lib.short(file)))
-                continue
-        if spec["settings"]:
-            if os.path.islink(file):
-                out.append("   ! plugin %s -> %s NOT written: it is a link, which forge never writes through" % (n, lib.short(file)))
-                continue
-            text = lib.dumps(context(prof, n)) + "\n"
-            if lib.holds(file, text):
-                continue
-            if ctx.apply:
-                os.makedirs(os.path.dirname(file), exist_ok=True)
-                lib.write_text(file, text)
-            out.append("   plugin %s -> %s (%s)" % (n, lib.short(file), ("updated" if os.path.exists(file) else "created") if ctx.apply else "would write"))
+        have = [x for x in p.get("plugins") or [] if (load(x)[0] or {}).get(key)]
+        if have:
+            out[n] = (p, have)
     return out
+
+
+def _none(row, only, what, why):
+    return lib.Result("SKIP", row, lib.NOT_ARMED + "%s lists no plugin with %s, so %s" % (only, what, why) if only else
+                      lib.NOT_ARMED + "no project lists a plugin with %s, so %s" % (what, why))
+
+
+def ignore_row(only=None):
+    """The `framework ignore` row: in every project that lists a plugin with an ignore block (just `only`, when given) git answers as the
+    plugin needs for the sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and .claude/worktrees/x and a file
+    under ui-walk/ ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real layout
+    (forge/fwxignore.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule with file:line, and says
+    when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where such a project exists is
+    a FAIL, and none at all is a SKIP, NOT RUN, NOT ARMED. A project with `framework_ignore_block: false` is switched off: not looked at,
+    and a SKIP of the same wording when no other is."""
+    from forge import fwxignore  # here: relink_skills.py loads this module in a toy root with lib alone
+    wanted = _asks("ignore", only)
+    off = [n for n, (p, _) in wanted.items() if p.get("framework_ignore_block") is False]
+    away = [n for n, (p, _) in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
+    wanted = {n: v for n, v in wanted.items() if n not in off and n not in away}
+    if not wanted:
+        why = "; ".join((["framework_ignore_block is false in %s (the project keeps its framework documents out of its git on purpose)"
+                          % ", ".join(off)] if off else []) + (["%s not on this machine" % ", ".join(away)] if away else []))
+        if why:
+            return lib.Result("SKIP", "framework ignore", lib.NOT_ARMED + "%s, so no project's ignore rules were looked at" % why)
+        return _none("framework ignore", only, "an ignore block", "no project's ignore rules were looked at") if only is None else lib.Result(
+            "SKIP", "framework ignore", lib.NOT_ARMED + "%s has framework off, so no project's ignore rules were looked at" % only)
+    looked, bad, skipped = [], [], []
+    for name, (prof, have) in wanted.items():
+        pp = prof.get("project_path")
+        if prof.get("frozen"):
+            skipped.append("%s (frozen: forge writes nothing there)" % name)
+        elif prof.get("plugins_keep") is None:
+            skipped.append("%s (no plugins_keep: nothing is written there)" % name)
+        elif not pp or not lib.in_git_repo(pp):
+            skipped.append("%s (not a git repository)" % name)
+        else:
+            try:
+                wrong = fwxignore.check(pp, have[0])
+            except lib.Unreadable as e:  # an ignore file of the project's layout
+                skipped.append("%s (%s unreadable: %s)" % (name, lib.short(e.path), e.reason))
+                continue
+            if wrong is None:
+                skipped.append("%s (git did not answer)" % name)
+                continue
+            looked.append(name)
+            if wrong:
+                bad.append("%s: %s -- %s" % (name, fwxignore._says(wrong), fwxignore.advice(wrong, lib.repo_owns_tracked_files(prof))))
+    skipped += ["%s (framework_ignore_block is false: switched off)" % n for n in off] + ["%s (not on this machine)" % n for n in away]
+    note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
+    if bad:
+        return lib.Result("FAIL", "framework ignore", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(bad)))
+    if not looked:
+        return lib.Result("FAIL", "framework ignore", "looked at 0 of %d framework project(s)%s" % (len(wanted), note))
+    return lib.Result("PASS", "framework ignore", "looked at %d project(s) (%s): the sample paths are as the framework needs%s"
+                      % (len(looked), ", ".join(looked), note))
+
+
+def fields_row(only=None):
+    """The `framework fields` row: for each project that lists a plugin with a settings file (just `only`, when given), which of its
+    UNARMED_FIELDS the project file leaves unset. All set in every project looked at is a PASS. Any unset is a SKIP, NOT RUN, NOT ARMED, which
+    says which (never a FAIL: the owner may leave them). A project that lists such a plugin but cannot be served (no plugins_keep, or the
+    plugin's manifest refused) is a FAIL naming that reason, since it asked for the plugin and gets none. No such project is a SKIP of the same
+    wording: nothing was looked at."""
+    wanted = _asks("settings", only)
+    if not wanted:
+        why = "%s has framework off" % only if only else "no project lists a plugin with a settings file"
+        return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s, so no field was looked at" % why)
+    here = {n: p for n, (p, _) in wanted.items() if os.path.isdir(p.get("project_path") or "")}  # a folder on another machine is not asked
+    off = ["%s: no plugins_keep (the plugin is turned on through enabledPlugins, which forge writes whole and only with plugins_keep)" % n
+           for n, p in here.items() if p.get("plugins_keep") is None]
+    if off:
+        return lib.Result("FAIL", "framework fields", "the plugin is listed but off -- %s" % "; ".join(off))
+    unset = {n: [k for k in UNARMED_FIELDS if not p.get(k)] for n, (p, _) in wanted.items()}
+    unset = {n: ks for n, ks in unset.items() if ks}
+    looked = "looked at %d framework project(s)" % len(wanted)
+    if not unset:
+        return lib.Result("PASS", "framework fields", "%s: every field it is asked for is set (protected_paths, checks_quick)" % looked)
+    return lib.Result("SKIP", "framework fields", lib.NOT_ARMED + "%s; unset: %s (propose them from the project's own files, then set them in "
+                      "config/projects/<name>.claude.json)" % (looked, "; ".join("%s: %s" % (n, ", ".join(ks)) for n, ks in unset.items())))
+
+
+def _catalogue(plugin, project_path):
+    """(source, tags, globs, None) from the plugin's `catalogue` command run in the project, or (None, 0, 0, why). forge never imports the
+    plugin: its command line is the one door. `why` is the message the command printed, or says it could not be run."""
+    spec, _ = load(plugin)
+    cmd = spec["catalogue"]
+    exe = os.path.join(folder(plugin), cmd[0])
+    if not os.path.isfile(exe):
+        return None, 0, 0, "NOT RUN: %s is not there" % lib.short(exe)
+    try:
+        r = subprocess.run([sys.executable, exe] + cmd[1:], cwd=project_path, capture_output=True, text=True, encoding="utf-8", timeout=30,
+                           env=dict(lib.git_env(), NoDefaultCurrentDirectoryInExePath="1"))  # Windows: no git.exe from the project's root
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, 0, 0, "NOT RUN: %s did not run: %s" % (" ".join(cmd), e)
+    if r.returncode:
+        lines = r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["exit %d" % r.returncode]
+        return None, 0, 0, next((l for l in lines if re.match(r"^[a-z0-9._-]+ tags:", l)), lines[-1])  # the command's own line, not the usage under it
+    try:
+        doc = json.loads(r.stdout)
+        tags = doc["catalogue"]["tags"]
+        return doc["source"], len(tags), sum(len(t["paths"]) for t in tags.values()), None
+    except (ValueError, KeyError, TypeError) as e:
+        return None, 0, 0, "NOT RUN: %s answered something else (%s)" % (" ".join(cmd), e)
+
+
+# What the command says when the project cannot be asked at all: not a fault of its catalogue. Anything else it fails with is a FAIL.
+NOT_RUN_REASONS = ("NOT RUN", "is not a commit", "not inside a git working tree", "not in a git repository", "no project.default_branch configured")
+
+
+def tags_row(only=None):
+    """The `framework tags` row: for each project that lists a plugin with a `catalogue` command (just `only`, when given), which tag
+    catalogue it reads there (its own `.github/tags.json` at the default branch, or the plugin's default), how many tags and globs it looked
+    at, and how many `protected_paths` globs forge's project file holds that the plugin counts as `area:protected`. Any failure that is not a
+    named not-run cause (NOT_RUN_REASONS) is a FAIL naming the project, the reason and the file to edit. A project that could not be asked
+    (no plugins_keep, no git, no default branch) is named and not counted: PASS needs one project looked at; none looked at, or no such
+    project, is a SKIP, NOT RUN, NOT ARMED."""
+    wanted = _asks("catalogue", only)
+    if not wanted:
+        why = "%s has framework off" % only if only else "no project lists a plugin with a tag catalogue"
+        return lib.Result("SKIP", "framework tags", lib.NOT_ARMED + "%s, so no catalogue was looked at" % why)
+    looked, bad, skipped = [], [], []
+    for name, (prof, have) in wanted.items():
+        pp = prof.get("project_path")
+        if not pp or not os.path.isdir(pp):  # first: git runs in the folder, and a folder that is not here is never asked
+            skipped.append("%s (not on this machine)" % name)
+            continue
+        if prof.get("plugins_keep") is None:
+            skipped.append("%s (no plugins_keep: the plugin is off)" % name)
+            continue
+        source, n_tags, n_globs, why = _catalogue(have[0], pp)
+        if why is not None:
+            if any(m in why for m in NOT_RUN_REASONS):
+                skipped.append("%s (%s)" % (name, why))
+            else:
+                bad.append("%s: fwx failed: %s -- fix: edit and commit %s on %s (or delete it to use fwx's default), then run forge doctor %s again"
+                           % (name, why, os.path.join(pp, ".github", "tags.json"), _default_branch(pp) or "the default branch", name))
+            continue
+        protected = len([g for g in (prof.get("protected_paths") or []) if isinstance(g, str)])
+        looked.append("%s: %s, %d tag(s), %d glob(s); %d protected_paths glob(s) in forge's project file, which fwx counts as area:protected" % (
+            name, "its own catalogue (%s)" % source if source != "default" else "fwx's default catalogue", n_tags, n_globs, protected))
+    note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
+    if bad:
+        return lib.Result("FAIL", "framework tags", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(bad)))
+    if not looked:
+        return lib.Result("SKIP", "framework tags", lib.NOT_ARMED + "looked at 0 of %d framework project(s)%s" % (len(wanted), note))
+    return lib.Result("PASS", "framework tags", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(looked)))
+
 
 
 # ---- a plugin's pin and its link: `forge plugin add|list|remove`

@@ -518,14 +518,13 @@ def main_world():
     check("forge new put the project's key in the world's ~/.claude.json", w.demo.replace("\\", "/") in keys, "keys: %s" % sorted(keys))
     check("the add output names the project it wrote", os.path.normpath("config/projects/demo.claude.json") in out, tail(out))
 
-    # Turning framework on for a project in a fresh install works out of the box without editing plugin_source.
-    # Red on 7b560c1: "FAIL forge sync demo with framework: true succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config"
-    # (agent config printed: "! framework -> framework.plugin_source is a `git` source; only `directory` is supported until the repository is published").
+    # Listing fwx in a project of a fresh install works out of the box: the bundled plugins/fwx is the plugin, nothing to configure.
+    # Red on 7b560c1 (with `framework: true`): "FAIL forge sync demo succeeds against the bundled plugins/fwx -- exit 1: ... forge sync: failed -- agent config".
     dp_path = w.path("config", "projects", "demo.claude.json")
     orig_dp = open(dp_path, encoding="utf-8").read()
     try:
         fw_dp = json.loads(orig_dp)
-        fw_dp["framework"] = True
+        fw_dp["plugins"] = ["fwx"]
         fw_dp["plugins_keep"] = ["fwx@fwx"]
         write_json(dp_path, fw_dp)
         code, out = w.forge("sync", "demo")
@@ -533,8 +532,8 @@ def main_world():
         with open(dp_path, "w", encoding="utf-8") as fh:
             fh.write(orig_dp)
     bangs = [l.strip() for l in out.splitlines() if l.lstrip().startswith("!")]
-    check("forge sync demo with framework: true succeeds against the bundled plugins/fwx",
-          code == 0 and "only `directory` is supported" not in out and "! framework" not in out and "framework ->" in out,
+    check("forge sync demo with plugins: [fwx] succeeds against the bundled plugins/fwx",
+          code == 0 and not bangs and "plugin fwx ->" in out,
           "exit %d: %s" % (code, " | ".join(bangs) if bangs else tail(out, 12)))
 
     refusals = (("a second init", ["init", "--yes", "--without", "codex"], "already initialised -- run forge doctor"),

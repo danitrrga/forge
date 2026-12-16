@@ -1,7 +1,7 @@
 """Claude Code, the harness forge always configures: ~/.claude.json's project keys and MCP servers (with the relocations of
 config/project-relocations.json), each project's .claude/settings.local.json (skills and plugins trimmed, its hooks, env and deny
-rules, the framework's part and forge's write deny), and ~/.claude/settings.json's hooks, defaults and secret deny rules. What only
-Claude Code has (profiles, the framework, claudeMdExcludes, relocations) stays here, not in the adapter contract."""
+rules, the plugins' part and forge's write deny), and ~/.claude/settings.json's hooks, defaults and secret deny rules. What only
+Claude Code has (profiles, plugins, claudeMdExcludes, relocations) stays here, not in the adapter contract."""
 import os
 
 TITLE = "Claude Code"
@@ -37,35 +37,35 @@ def start(ctx, load):
 
 
 def sync_project(p):
-    """The project's ~/.claude.json key and settings.local.json, then the framework's lines. Stopped when its inputs fail (the
-    memory invariant, the framework's permissions lint, forge's write deny): then nothing is written for the project."""
-    from forge import framework, lib, skills, sync
+    """The project's ~/.claude.json key and settings.local.json, then the lines of the plugins it lists. Stopped when its inputs fail (the
+    memory invariant, forge's write deny): then nothing is written for the project."""
+    from forge import lib, plugins, skills, sync
     ctx, prof = p.ctx, p.prof
     inputs = sync.settings_inputs(ctx, p.name, prof, p.pf, p.sel, p.registry, p.secrets)
     if isinstance(inputs, str):
         from forge.adapters.base import Stopped
         return Stopped([inputs])
     out = []
-    fw, fp, denied = inputs.fw, inputs.fp, inputs.denied
+    denied = inputs.denied
     deny_lines = sync._deny_lines(prof, denied)
 
     _run["cj"].project(prof, p.sel, p.registry, p.secrets, p.errors)
     out += ["   ! " + e for e in p.errors]
 
     env_errors = []
-    # settings.local.json carries part of what the framework wants (the plugin's enabledPlugins entry, its marketplace,
-    # LINEAR_API_KEY, its permissions); the framework's own lines come after.
+    # settings.local.json carries part of what a listed plugin wants (its enabledPlugins entry, its marketplace, its env,
+    # its permissions); the plugins' own lines come after.
     settings_ok = True
     try:
-        ov = skills.write_settings_local(ctx, inputs.prof, p.secrets, env_errors, inputs.framework)
+        ov = skills.write_settings_local(ctx, inputs.prof, p.secrets, env_errors, inputs.plans)
     except lib.Unreadable as e:
         ov, settings_ok = sync._unreadable(e), False
     if ov:
         out.append(ov)
     out += ["   ! " + e for e in env_errors]
     if settings_ok:
-        out += [*fp.lines, *deny_lines]
-        out += list(framework.write(ctx, prof, fw, p.name, p.secrets))
+        out += deny_lines
+        out += list(plugins.write(ctx, p.name, prof, p.secrets))
     return out
 
 

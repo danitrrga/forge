@@ -19,7 +19,7 @@ Four flags carry what the `new-project` skill's old script gave a project. --acc
 with it when a later step fails. --memory lite adds the claude-mem-lite plugin to plugins_keep (the generator derives its store from the
 name). --worktree-guard writes `worktree_guard: true`. --no-baseline leaves out the skill_keep.extras row, and --no-git the `git init`.
 
-With --framework the project file also gets `framework: true`, `factory: "off"`, the stack's checks and its plugins as `plugins_keep`
+With --framework the project file also gets `plugins: ["fwx"]`, `factory: "off"`, the stack's checks and its plugins as `plugins_keep`
 (the plugin is turned on through it). protected_paths and checks_quick need a look at the project, so they are left out.
 With --framework the project's folder also gets `.github/tags.json`, a copy of fwx's default tag catalogue (plugins/fwx/data/tags.default.json)
 that the project edits; a project that already has the file keeps it byte for byte.
@@ -28,7 +28,7 @@ is printed for an agent in the project's folder to settle those two; the last li
 
 `forge new DIR` of a checkout that holds `.claude/forge-project.json` writes `shared: ".claude/forge-project.json"` into the project file and
 says so: lib.projects() adds that file's allowed fields (lib.SHARED_FIELDS) at every read, so the team's setup reaches each member by `git pull`.
-The project file then holds none of those fields; a shared `framework: true` also gets the `plugins_keep` that --framework derives, because
+The project file then holds none of those fields; a shared `plugins` that Claude Code loads also gets the `plugins_keep` that --framework derives, because
 the plugin is turned on through it and it names this member's own plugins. --framework and the other making flags are refused there (exit 2).
 
 Only the folder of the project and forge's own project files are written. Never a CLAUDE.md, never anything outside
@@ -53,7 +53,7 @@ import subprocess
 import time
 import types
 
-from forge import accounts, ask, configure, framework, lib, memory, profiles, suggest, sysutil
+from forge import accounts, ask, configure, lib, memory, plugins, profiles, suggest, sysutil
 
 INTERRUPTED = "interrupted (Ctrl-C) -- nothing written"  # exit 130, the shell's code for it
 KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\Z")  # \Z, not $: `$` also matches before one trailing newline
@@ -166,21 +166,21 @@ def shared_in(folder):
 def with_shared(project, name, forge):
     """The project file for a checkout that holds SHARED_FILE, or (None, why not): `shared` points at it, and not one of the fields it
     sets is also written here (a field in both is a project error) -- the template's `servers: []` goes, and so do the common skills a
-    shared `skills_keep` replaces. A shared `framework: true` gets `plugins_keep` as --framework derives it, because the plugin is turned
-    on through it and plugins_keep names this member's own plugins, so it cannot be shared. Checked as a sync reads it before any write."""
+    shared `skills_keep` replaces. A shared `plugins` that Claude Code loads gets `plugins_keep` as --framework derives it, because the plugin
+    is turned on through it and plugins_keep names this member's own plugins, so it cannot be shared. Checked as a sync reads it before any write."""
     project = dict(project, shared=SHARED_FILE)
     fields, why = lib.shared_fields(project)
     if why:
         return None, why
     for key in fields:
         project.pop(key, None)
-    if fields.get("framework") is True:
+    if any("claude" in (plugins.load(n)[0] or {}).get("harness", ()) for n in fields.get("plugins") or []):  # a plugin Claude Code loads turns on through plugins_keep
         project["plugins_keep"] = framework_plugins([], forge)
         common = lib.common_skills_for("%s.claude.json" % name, forge.get("skill_keep") or {})
         if "skills_keep" not in fields and common:
             project["skills_keep"] = common
     merged = lib.resolved({**project, **fields})
-    why = lib.project_error(merged) or framework.plan(merged, name).error
+    why = lib.project_error(merged)
     if why:
         return None, "it would make a project every forge sync refuses: %s" % why
     return project, None
@@ -742,8 +742,8 @@ def create(a):
     if a.framework:
         # What a framework project needs: the stack's checks, and plugins_keep (the plugin is turned on through it) holding every plugin a
         # plain project of the stack has on. --check and --plugin choose among these later (ask.check_stack).
-        project.update(framework=True, factory="off", checks=list(stack["checks"]), plugins_keep=framework_plugins(stack["plugins"], doc))
-        why = lib.project_error(project) or framework.plan(project, name).error
+        project.update(plugins=["fwx"], factory="off", checks=list(stack["checks"]), plugins_keep=framework_plugins(stack["plugins"], doc))
+        why = lib.project_error(project) or plugins.load("fwx")[1]
         if why:
             return refuse(2, "nothing written, --framework would make a project every forge sync refuses: %s" % why)
         try:
@@ -802,7 +802,7 @@ def create(a):
         # named in forward slashes on every system, as the plan's other lines name a project's files (`.github\tags.json` on Windows)
         print("  catalogue   %s, a copy of fwx's default tag catalogue (the project edits it; kept as it is when it exists)"
               % TAGS_FILE.replace(os.sep, "/"))
-        print("              %s are left unarmed: the handover, printed after the run, hands them to an agent" % ", ".join(framework.UNARMED_FIELDS))
+        print("              %s are left unarmed: the handover, printed after the run, hands them to an agent" % ", ".join(plugins.UNARMED_FIELDS))
     if account:
         for reg_name in account.names:
             print("  registry    %s -> %s%s" % (

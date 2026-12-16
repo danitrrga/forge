@@ -254,7 +254,9 @@ def project_type_cases(tmp):
             # 2.2 U5a: the framework's project fields. Red before they had a row: "project_error(framework \"true\") = None,
             # want 'framework is not a boolean'", the same for factory "auto" (want 'factory is not "off" or "trial"') and
             # checks "pnpm test" (want 'checks is not a list of strings'); a bool, "off", "trial" and lists pass.
-            ("framework true", {"framework": True}, None),
+            # 14.1/T6: `framework: true` is refused with the line that replaces it (a plugin now); red before: "project_error(framework true) = None, want ...".
+            ("framework true", {"framework": True}, 'framework: true is not read any more: list the plugin instead, plugins: ["fwx"]'),
+            ("framework false", {"framework": False}, None),
             ("framework \"true\"", {"framework": "true"}, "framework is not a boolean"),
             ("framework 1", {"framework": 1}, "framework is not a boolean"),
             ("factory off", {"factory": "off"}, None),

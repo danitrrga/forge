@@ -41,7 +41,7 @@ import os
 import subprocess
 import sys
 
-from forge import adapters, framework, lib, mcp, memory, plugins, skills, sysutil, world as worlds
+from forge import adapters, lib, mcp, memory, plugins, skills, sysutil, world as worlds
 
 CFG = os.path.join(lib.ROOT, "config")
 
@@ -122,7 +122,7 @@ def forge_deny(name, prof):
 
 
 def with_forge_deny(prof, rules):
-    """`prof` with `rules` added to its `permissions.deny`, after what the project declares itself (as framework.with_permissions
+    """`prof` with `rules` added to its `permissions.deny`, after what the project declares itself (as plugins.merge
     does for allow, so forge/skills.py claims them item by item); `prof` itself with nothing to add."""
     if not rules:
         return prof
@@ -143,9 +143,9 @@ def tool_deny(windows=None):
     return list(WINDOWS_TOOL_DENY) if (sysutil.WINDOWS if windows is None else windows) else []
 
 
-# What skills.write_settings_local is handed for one project (its `prof` and `framework` arguments),
-# with the framework's plan and permissions step and the `deny` rules on forge, whose lines the generator prints after the file.
-Inputs = collections.namedtuple("Inputs", "prof framework fw fp denied")
+# What skills.write_settings_local is handed for one project (its `prof` and `plans` arguments),
+# with the `deny` rules on forge, whose lines the generator prints after the file.
+Inputs = collections.namedtuple("Inputs", "prof plans denied")
 
 
 def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
@@ -161,21 +161,13 @@ def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
     if mem_errs:
         return "   ! memory INVARIANT VIOLATED -- no writes for this project:\n" + "".join("     - %s\n" % e for e in mem_errs)
 
-    # What the framework step wants of this project, decided before anything is written: a permissions list that
-    # fails its lint writes nothing for the project (framework.permissions), as the memory invariant above.
-    fw = framework.plan(prof, name)
-    fp = framework.permissions(prof, fw, os.path.join(CFG, framework.PERMISSIONS_FILE))
-    if fp.errors:
-        return "\n".join(fp.errors) + "\n"
-
     denied, deny_error = forge_deny(name, prof)
     if deny_error:
         return deny_error + "\n"
-    return Inputs(with_forge_deny(with_forge_deny(mcp.with_denied_tools(framework.with_permissions(framework.with_env(prof, fw, secrets), fp),
-                                                                        sel, registry), denied),
+    return Inputs(with_forge_deny(with_forge_deny(mcp.with_denied_tools(plugins.with_env(prof, secrets), sel, registry), denied),
                                   # a project folder that is not there gets nothing, as in forge_deny
                                   tool_deny() if os.path.isdir(prof.get("project_path") or "") else []),
-                  fw if fw.on else None, fw, fp, denied)
+                  plugins.plans(prof), denied)
 
 
 def _deny_lines(prof, rules):
@@ -348,8 +340,6 @@ def _run(argv, rule, world):
             if isinstance(lines, adapters.base.Stopped):
                 break
         else:
-            for line in plugins.write(ctx, name, prof):  # the settings file, ignore block and registration of each plugin the project lists
-                print(line)
             print()
 
     for a in adapters.active():

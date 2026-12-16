@@ -154,7 +154,7 @@ def nested_project_roots(only=None, profs=None):
 
 def one_line(text):
     """The generator's `!` lines as one row's reason: each line without its leading `!`, `-` and spaces, joined with `; `
-    (the memory invariant's header and its bullets, the framework's permission errors)."""
+    (the memory invariant's header and its bullets)."""
     return "; ".join(l.strip().lstrip("!- ") for l in text.splitlines() if l.strip())
 
 
@@ -172,7 +172,7 @@ def settings_forge_would_write(name, prof, registry, secrets=None):
     inputs = sync.settings_inputs(lib.Ctx(False, {name}, False), name, dict(prof), pf, sel, registry, secrets or {})
     if isinstance(inputs, str):
         raise lib.Unreadable(pf, one_line(inputs))
-    built = skills.settings_document(inputs.prof, secrets, None, inputs.framework)
+    built = skills.settings_document(inputs.prof, secrets, None, inputs.plans)
     if isinstance(built, str):
         raise lib.Unreadable(pf, one_line(built))
     if built is None or (lib.dumps(built.doc) == built.before and os.path.exists(built.path)):
@@ -1225,65 +1225,21 @@ def doctor_extra_row():
 
 
 def framework_ignore_row(only=None):
-    """The `framework ignore` row: in every project with `framework: true` (just `only`, when given) git answers as the
-    framework needs for the sample paths (.fwx/x/y.md and .fwx/audit.tsv not ignored, .claude/<plugin>.json and
-    .claude/worktrees/x and a file under ui-walk/ ignored), by `git check-ignore -v --no-index` asked of a scratch repository with the project's real
-    layout (forge/fwxignore.py: the same function the sync uses, so the two agree). A FAIL names the path and the rule
-    with file:line, and says when the rule is the machine's global ignore file. How many projects it looked at is in the detail; zero where a framework
-    project exists is a FAIL, and no framework project at all is a SKIP, NOT RUN, NOT ARMED. A project with
-    `framework_ignore_block: false` is switched off: not looked at, and a SKIP of the same wording when no other is."""
-    from forge import framework, fwxignore
-    wanted = {n: p for n, p in sorted(lib.projects().items()) if p.get("framework") is True and (only is None or n == only)}
-    off = [n for n, p in wanted.items() if p.get("framework_ignore_block") is False]
-    away = [n for n, p in wanted.items() if n not in off and lib.not_here(p)]  # no folder here: nothing to ask git about
-    wanted = {n: p for n, p in wanted.items() if n not in off and n not in away}
-    if not wanted:
-        why = "; ".join((["framework_ignore_block is false in %s (the project keeps its framework documents out of its git on purpose)"
-                          % ", ".join(off)] if off else []) + (["%s not on this machine" % ", ".join(away)] if away else [])) or (
-            "%s has framework off" % only if only else "no project has framework: true")
-        return lib.Result("SKIP", "framework ignore", NOT_ARMED + "%s, so no project's ignore rules were looked at" % why)
-    looked, bad, skipped = [], [], []
-    for name, prof in wanted.items():
-        pp = prof.get("project_path")
-        plan = framework.plan(prof, name)
-        if prof.get("frozen"):
-            skipped.append("%s (frozen: forge writes nothing there)" % name)
-        elif plan.error or not plan.on:
-            skipped.append("%s (%s)" % (name, plan.error or "framework is off"))
-        elif not pp or not lib.in_git_repo(pp):
-            skipped.append("%s (not a git repository)" % name)
-        else:
-            try:
-                wrong = fwxignore.check(pp, plan.name)
-            except lib.Unreadable as e:  # an ignore file of the project's layout
-                skipped.append("%s (%s unreadable: %s)" % (name, lib.short(e.path), e.reason))
-                continue
-            if wrong is None:
-                skipped.append("%s (git did not answer)" % name)
-                continue
-            looked.append(name)
-            if wrong:
-                bad.append("%s: %s -- %s" % (name, fwxignore._says(wrong), fwxignore.advice(wrong, lib.repo_owns_tracked_files(prof))))
-    skipped += ["%s (framework_ignore_block is false: switched off)" % n for n in off] + ["%s (not on this machine)" % n for n in away]
-    note = "; not looked at: %s" % ", ".join(skipped) if skipped else ""
-    if bad:
-        return lib.Result("FAIL", "framework ignore", "looked at %d project(s)%s: %s" % (len(looked), note, " | ".join(bad)))
-    if not looked:
-        return lib.Result("FAIL", "framework ignore", "looked at 0 of %d framework project(s)%s" % (len(wanted), note))
-    return lib.Result("PASS", "framework ignore", "looked at %d project(s) (%s): the sample paths are as the framework needs%s"
-                      % (len(looked), ", ".join(looked), note))
+    """The `framework ignore` row: forge/plugins.py ignore_row, for every plugin a project lists whose manifest has an ignore block."""
+    from forge import plugins
+    return plugins.ignore_row(only)
 
 
 def framework_fields_row(only=None):
-    """The `framework fields` row: forge/framework.py fields_row."""
-    from forge import framework
-    return framework.fields_row(only)
+    """The `framework fields` row: forge/plugins.py fields_row, for every plugin a project lists whose manifest has a settings file."""
+    from forge import plugins
+    return plugins.fields_row(only)
 
 
 def framework_tags_row(only=None):
-    """The `framework tags` row: forge/framework.py tags_row."""
-    from forge import framework
-    return framework.tags_row(only)
+    """The `framework tags` row: forge/plugins.py tags_row, for every plugin a project lists whose manifest has a catalogue."""
+    from forge import plugins
+    return plugins.tags_row(only)
 
 
 def pr_guard_row(only=None, projects=None, plugins_root=None, gh=None, eng=None):
@@ -1803,8 +1759,8 @@ WOULD = re.compile(r"""
                                   # update)", "(would chmod 600 config.toml)", "~/.claude.json -> would
                                   # write", "would chmod 600 ~/.claude.json (it carries ...)", ".bak would be
                                   # removed"; forge/lib.py ensure_ignored "+gitignore(would add .codex/)";
-                                  # forge/framework.py _drop_stale and forge/fwxignore.py drop "(would remove)";
-                                  # forge/marketplace.py register "framework -> would run `claude plugin ...`"
+                                  # forge/plugins.py _drop_stale and forge/fwxignore.py drop "(would remove)";
+                                  # forge/marketplace.py register "plugin <name> -> would run `claude plugin ...`"
     | \[dry-run\]$                # forge/skills.py mirror_for_codex "codex sees project skills -> <dst>
                                   #                (2 skill(s), +2)  [dry-run]"
 """, re.X)
@@ -2580,9 +2536,6 @@ def init_write(integrations, track):
     merged.update(integrations or {})
     forge_json["integrations"].update(merged)
     forge_json["codex_harness"] = bool(forge_json["integrations"].get("codex"))
-    bundled_fwx = os.path.join(lib.ROOT, "plugins", "fwx")
-    if os.path.isdir(bundled_fwx):  # `<ROOT>/plugins/fwx` (lib.portable): config/ is shared by every machine
-        forge_json.setdefault("framework", {})["plugin_source"] = {"source": "directory", "path": lib.portable(bundled_fwx)}
     lib.write_text(lib.SETTINGS, lib.dumps(forge_json) + "\n")
     print("wrote  %s" % rel(lib.SETTINGS))
     project = json.loads(example_text("project.claude.json"))
@@ -2829,11 +2782,10 @@ def build_parser():
     t.set_defaults(fn=configure.cmd_list)
     t = sub.add_parser("config", help="change a project's skills, groups, servers and options, each in the layer that owns it: by --on/--off flags, or, with none and a terminal, on a selector screen",
                        formatter_class=RAW, epilog=examples("forge config myapp --off skill:grilling --on server:neon", "forge config --off option:ui",
-                                                            "forge config myapp --on option:framework --apply",
                                                             "forge config myapp @marketing --off skill:grilling --apply", "forge config --names"))
     t.add_argument("targets", nargs="*", metavar="[NAME] [@PROFILE]", help="the project (default: this directory's) and, after it, one of its profiles, "
                    "whose row is then the one changed; both come before the flags")
-    t.add_argument("--on", action="append", metavar="TYPE:NAME", help="switch on skill:, set:, server: or option: (ui, command_guard, enableAllProjectMcpServers, framework); repeatable")
+    t.add_argument("--on", action="append", metavar="TYPE:NAME", help="switch on skill:, set:, server: or option: (ui, command_guard, enableAllProjectMcpServers); repeatable")
     t.add_argument("--off", action="append", metavar="TYPE:NAME", help="switch it off; repeatable; one write, all or nothing")
     t.add_argument("--apply", action="store_true", help="write without asking (without a terminal the default is a dry-run)")
     t.add_argument("--yes", action="store_true", help="the same as --apply")

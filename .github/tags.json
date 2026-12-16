@@ -12,7 +12,7 @@
                           "paths": ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/AGENTS.local.md", "**/.claude/**", "**/SKILL.md"],
                           "description": "what steers the agents that work here: their instructions, settings and skills"},
     "area:core": {"floor": "high",
-                  "paths": ["forge/cli.py", "forge/sync.py", "forge/skills.py", "forge/framework.py", "forge/marketplace.py", "forge/owned.py",
+                  "paths": ["forge/cli.py", "forge/sync.py", "forge/skills.py", "forge/plugins.py", "forge/marketplace.py", "forge/owned.py",
                             "forge/uninstall.py", "forge/publish.py", "forge/configure.py", "forge/fwxignore.py", "forge/gitblock.py",
                             "scripts/sync/**", "scripts/maintenance/**", "examples/**", "tests/sandbox.py", ".gitignore"],
                   "description": "what writes every project's agent setup or decides what is published"},

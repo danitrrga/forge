@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""12.5 T2: the `framework tags` row of `forge doctor` (forge/framework.py tags_row, wired into both row tables of forge/cli.py).
+"""12.5 T2: the `framework tags` row of `forge doctor` (forge/plugins.py tags_row, wired into both row tables of forge/cli.py).
 For each framework project it asks the project's fwx (`fwx tags list --json`, forge never imports fwx) which catalogue is in force and says
 how many tags and globs it looked at and how many protected_paths globs fwx still counts as area:protected. Runs in a toy world of
 tests/test_new.py (World), once with the real plugins/fwx as the framework plugin (so the answer is the real fwx's) and once with World's
@@ -29,13 +29,7 @@ looked = [0]
 
 
 def world(tag, real=True, mutate=()):
-    w = tn.World(tag, mutate=mutate, framework=True)
-    if real:
-        cfg = os.path.join(w.root, "config", "forge.json")
-        doc = tn.read_json(cfg)
-        doc["framework"]["plugin_source"] = {"source": "directory", "path": REAL_FWX}
-        tn.write_json(cfg, doc)
-    return w
+    return tn.World(tag, mutate=mutate, framework="full" if real else True)
 
 
 def git(path, *args):
@@ -140,22 +134,27 @@ def case_unit():
     """The process fwx runs in: NoDefaultCurrentDirectoryInExePath=1 in its environment (a git.exe planted in a project's root is not run
     from there on Windows), and the reason shown is fwx's own `fwx tags:` line, not the usage tail under it."""
     sys.path.insert(0, sandbox.FORGE)
-    from forge import framework
+    from forge import plugins
     bad, seen = [], {}
     top = sandbox.mkdtemp("tgu-")
-    plug = os.path.join(top, "plug-unit")
+    root = os.path.join(top, "root")
+    plug = os.path.join(root, "plugins", "unitfw")
     os.makedirs(os.path.join(plug, "bin"))
     open(os.path.join(plug, "bin", "fwx"), "w").close()
+    with open(os.path.join(plug, "forge-plugin.json"), "w") as fh:
+        fh.write('{"catalogue": ["bin/fwx", "tags", "list", "--json"]}')
+    plugins.lib.ROOT = root
 
     def fake(argv, **kw):
         seen.update(kw)
         return subprocess.CompletedProcess(argv, 2, "", "fwx tags: no project.default_branch configured: say which ref\nusage: fwx tags list [--base REF]\n")
-    real = framework.subprocess.run
-    framework.subprocess.run = fake
+    real, real_root = plugins.subprocess.run, plugins.lib.ROOT
+    plugins.subprocess.run = fake
     try:
-        res = framework._fwx_tags(plug, top)
+        res = plugins._catalogue("unitfw", top)
     finally:
-        framework.subprocess.run = real
+        plugins.subprocess.run = real
+        plugins.lib.ROOT = real_root
         sys.path.remove(sandbox.FORGE)
     looked[0] += 1
     if (seen.get("env") or {}).get("NoDefaultCurrentDirectoryInExePath") != "1":

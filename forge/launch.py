@@ -40,7 +40,7 @@ import sys
 import time
 import uuid
 
-from forge import framework, lib, mcp, profiles, skills
+from forge import lib, mcp, plugins, profiles, skills
 
 # claude's own flags that mean the session is not a new one, or already has the id the user chose: no `--session-id` of ours.
 NOT_NEW = ("-r", "--resume", "-c", "--continue", "--session-id", "--from-pr")
@@ -198,9 +198,7 @@ def session_files(project, prof, profile, lists):
     # enabledPlugins merges by key with settings.local.json (measured), so a plugin this file leaves unnamed keeps what the project's
     # file says: every plugin of the machine is named here, the profile's on and the rest off, and the profile's set is what holds.
     on = set(lists["plugins_keep"])
-    fw = framework.plan(prof, project)
-    if fw.on and not fw.error:
-        on.add(fw.plugin)  # the framework's plugin is the project's, whatever the profile
+    on.update(pl.plugin for pl in plugins.plans(prof))  # the plugins the project lists are the project's, whatever the profile
     enabled = {p: p in on for p in skills.plugin_universe()}
     enabled.update({p: True for p in on})
     reg_doc = lib.read_json(os.path.join(lib.ROOT, "config", "mcp-registry.json"))

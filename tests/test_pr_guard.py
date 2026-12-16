@@ -216,7 +216,7 @@ def project_repo(top, name, origin, files=None, branch="main"):
 
 
 def prof(path, **kw):
-    d = {"project_path": path, "framework": True, "default_branch_protected": True}
+    d = {"project_path": path, "default_branch_protected": True}
     d.update(kw)
     return d
 
@@ -247,13 +247,13 @@ def toy():
 def case_find():
     top, e, _ = toy()
     hub = Hub()
-    for s in ("o/a", "o/b", "o/plug", "o/na"):
+    for s in ("o/a", "o/b", "o/plug", "o/na", "o/nofw"):
         hub.add(s, admin=s != "o/na")
     projects = {
         "proj-a": prof(project_repo(top, "proj-a", "https://github.com/o/a.git")),
         "proj-b": prof(project_repo(top, "proj-b", "https://github.com/o/b.git")),
         "proj-b2": prof(project_repo(top, "proj-b2", "https://github.com/o/b.git")),
-        "proj-nofw": prof(project_repo(top, "proj-nofw", "https://github.com/o/nofw.git"), framework=False),
+        "proj-nofw": prof(project_repo(top, "proj-nofw", "https://github.com/o/nofw.git"), plugins=[]),  # no plugin at all: guarded all the same
         "proj-off": prof(project_repo(top, "proj-off", "https://github.com/o/off.git"), default_branch_protected=False),
         "proj-na": prof(project_repo(top, "proj-na", "https://github.com/o/na.git")),
         "proj-away": prof(os.path.join(top, "projects", "away")),
@@ -279,9 +279,11 @@ def case_find():
     commit(inner)
     found = guard.find(projects, plugins, hub)
     names = sorted(r.name for r in found.repos)
-    check(names == ["plug", "proj-a", "proj-b"],
-          "plugin repository with its own flag not guarded: got %s, want %s" % (names, ["plug", "proj-a", "proj-b"]))
-    check(len(found.looked) == 4, "one repository counted twice: looked at %d, want 4 (a, b once, plug, na)" % len(found.looked))
+    # Red before the guard stopped asking for `framework: true` (guard.find): "FAIL a toy project with default_branch_protected and no framework
+    # is not found: got ['plug'], want ['plug', 'proj-a', 'proj-b', 'proj-nofw']" (0 repositories of the projects).
+    check(names == ["plug", "proj-a", "proj-b", "proj-nofw"],
+          "a toy project with default_branch_protected and no framework is not found: got %s, want %s" % (names, ["plug", "proj-a", "proj-b", "proj-nofw"]))
+    check(len(found.looked) == 5, "one repository counted twice: looked at %d, want 5 (a, b once, nofw, plug, na)" % len(found.looked))
     check(any("o/na" in s and "admin" in s for s in found.skipped), "a repository without admin is not a SKIP naming it: %s" % found.skipped)
     check(not any(r.slug == "o/na" for r in found.repos), "a repository the owner is not admin of is guarded")
     check(any("proj-away" in s for s in found.not_looked), "a project folder not on this machine is not listed: %s" % found.not_looked)
@@ -292,7 +294,7 @@ def case_find():
     # control: the same world with the flag of proj-a off finds one fewer
     projects["proj-a"]["default_branch_protected"] = False
     again = sorted(r.name for r in guard.find(projects, plugins, hub).repos)
-    check(again == ["plug", "proj-b"], "a project with the flag off is guarded: %s" % again)
+    check(again == ["plug", "proj-b", "proj-nofw"], "a project with the flag off is guarded: %s" % again)
     # the scope: a NAME runs one repository, an unknown one is an error
     code, out = run(top, hub, projects, name="plug")
     check(code == 0 and "o/plug" in out and "o/b" not in out, "forge guard NAME did not scope to that repository: %s %s" % (code, out))
@@ -614,7 +616,7 @@ def case_sync_calls():
         git(w.root, "remote", "add", "origin", "https://github.com/eng/forge.git")
         proj = project_repo(w.top, "gp", "https://github.com/o/gp.git")
         write(os.path.join(w.root, "config", "projects", "gp.claude.json"),
-              json.dumps({"project_path": proj, "framework": True, "default_branch_protected": True}))
+              json.dumps({"project_path": proj, "default_branch_protected": True}))
         code, out = w.forge("guard", env=env)
         armed = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
         check(any("repos/o/gp" in c for c in armed), "control: forge guard in this world made no gh call for the guarded project (exit %s): %s %s" % (code, armed, out))
