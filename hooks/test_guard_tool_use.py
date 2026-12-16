@@ -1122,7 +1122,7 @@ def secret_deny_table(mod):
     for k in mod.SSH_KEYS:
         t[k] = [KEYS[next(n for n in KEYS if n in k)]]
     for name, rules in (("MACHINE_CREDENTIALS", MACHINE_CRED), ("MACHINE_CREDENTIALS_PATH", MACHINE_CRED),
-                        ("MACHINE_PROFILE_SETTINGS_PATH", PROFILE_SETTINGS),
+                        ("MACHINE_PROFILE_SETTINGS_PATH", PROFILE_SETTINGS), ("MACHINE_PROFILE_SETTINGS", PROFILE_SETTINGS),
                         ("STACK_CONFIG_SECRETS", STACK_SECRETS), ("STACK_CONFIG_SECRETS_PATH", STACK_SECRETS),
                         ("FORGE_CREDENTIALS", [CRED]), ("FORGE_CREDENTIALS_PATH", [CRED]),
                         ("FORGE_CONFIG_SECRETS", [CONFIG_SECRETS]), ("FORGE_CONFIG_SECRETS_PATH", [CONFIG_SECRETS]),
@@ -1289,6 +1289,12 @@ HOME_CASES = [
     ("Read", {"file_path": TH + "/.forge/state/profile-settings/app/dev.mcp.json"}, HOME_ENV, 2, "protected file"),
     ("Read", {"file_path": (TH + "/.forge/state/profile-settings/app/dev.mcp.json").replace("/", "\\")}, HOME_ENV, 2, "protected file"),
     ("Grep", {"pattern": "x", "path": TH + "/.forge/state/profile-settings", "output_mode": "content"}, HOME_ENV, 2, "protected file"),
+    # The same files through Bash: cat, a recursive grep and a copy of the folder all read the resolved secrets.
+    # Seen failing: "home Bash cat ~/.forge/state/profile-settings/app/dev.json: wanted rc=2 'credential store', got rc=0".
+    ("Bash", {"command": "cat ~/.forge/state/profile-settings/app/dev.json"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "grep -r . ~/.forge/state/profile-settings"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cp -r ~/.forge/state/profile-settings /tmp/leak"}, HOME_ENV, 2, STORE),
+    ("Bash", {"command": "cat ~/.forge/state/sync.lock"}, HOME_ENV, 0, ""),
     ("Read", {"file_path": TH + "/.forge/state/sync.lock"}, HOME_ENV, 0, ""),
     # What is not a store stays readable: the machine folder's data and logs, the stack's own config.
     ("Read", {"file_path": TH + "/.forge/logs/alerts.jsonl"}, HOME_ENV, 0, ""),

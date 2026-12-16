@@ -231,6 +231,8 @@ MACHINE_CREDENTIALS = "|".join([_WORD_START + r"\.forge/credentials\b"] + [
 # The profile sessions' servers files (`<project>/<profile>.mcp.json`, resolved secrets) under the machine folder's state/.
 MACHINE_PROFILE_SETTINGS_PATH = "|".join([r"/\.forge/state/profile-settings(?:/|$)"] + [
     re.escape(norm(m)) + r"/state/profile-settings(?:/|$)" for m in MACHINES[1:]])
+MACHINE_PROFILE_SETTINGS = "|".join([_WORD_START + r"\.forge/state/profile-settings\b"] + [
+    r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/state/profile-settings\b" for m in MACHINES[1:]])
 STACK_CONFIG_SECRETS_PATH = "|".join([r"/forge/config/secrets"] + [re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
 STACK_CONFIG_SECRETS = "|".join([_WORD_START + r"forge/config/secrets"] + [
     r"(?:^|[\s'\"=])" + re.escape(norm(m)) + r"/config/secrets" for m in STACKS[1:]])
@@ -318,7 +320,7 @@ SECRET_FILES = [
     # readable. A quote before it does not count so code quoting the suffix (`.replace('.claude.json', '')`)
     # is not refused.
     r"(?:^|[\s/=])\.claude\.json", r"\.aws/config\b", FORGE_CREDENTIALS,
-    FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STACK_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,
+    FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, MACHINE_PROFILE_SETTINGS, STACK_CONFIG_SECRETS, STORE_DIRS, HOME_STORE_DIRS, APPDATA_STORE_DIRS, AGY_STORES_WORD,
 ]
 STORE_ANY = re.compile("|".join("(?:%s)" % p for p in SECRET_FILES))
 # In forge itself, its stores written relatively: `cat credentials/x`, `cd credentials`, `jq . config/secrets.json`.
