@@ -200,24 +200,30 @@ def case_update_pushed(S):
 
 def case_end_mail(S):
     """The close inside a live Orca terminal with `--orchestrator` sends one status, `[<phase>] close <status>`, from its own terminal, after its last step; its body is the
-    close's last line. The closing run's own `finish()` sends no `run <R> ...` mail, a part run still does.
+    close's last line. The closing run's own `finish()` sends no `run <R> ...` mail, a part run still does. Two closes: one with a closing review (the toy's reviewers
+    read too little for a medium parcel, so it ends failed: the mail says so) and a low parcel, which ends after the SKIP lines with no GitHub.
     Red before: FAIL: one end mail after the arm: got ['[01-alpha] run ... done'], want ['[01-alpha] close done']"""
-    w = close_world()
-    try:
-        st = w.state_json()
-        st.setdefault("terminals", {})["term_ext"] = {"title": "the owner's shell", "worktree": "path:elsewhere", "open": True}
-        helpers.write(w.dir, "state.json", json.dumps(st))
-        before = len(wr.sent(w, wr.ORCH))
-        r = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, "--orchestrator", wr.ORCH, env=w.env(ORCA_TERMINAL_HANDLE="term_ext"))
-        got = wr.sent(w, wr.ORCH)[before:]
-        phase = os.path.basename(w.part)
-        S.eq("one end mail after the arm: the subjects", [m["subject"] for m in got], ["[%s] close done" % phase])
-        last = [x for x in r.stdout.splitlines() if x.strip()][-1] if r.stdout.strip() else ""
-        S.ok("one end mail after the arm: its body is the close's last line, from its own terminal",
-             len(got) == 1 and got[0]["sender"] == "term_ext" and got[0]["body"].strip() == last and last.startswith("close %s done:" % phase), "%r / %r" % (got, last))
-        S.eq("one end mail after the arm: exit", r.returncode, 0)
-    finally:
-        wr._cleanup_world(w)
+    docs = {"tasks": [wp.task("T1", 1, ["README.md"])], "files": {"T1": {"README.md": "docs\n"}}}
+    for label, units, extra in (("reviewed", {"r1": {"mode": "ok", "findings": [FINDING]}, "fix-1": fixing(1)}, {}), ("low", {}, docs)):
+        w = close_world(units=units, **extra)
+        try:
+            st = w.state_json()
+            st.setdefault("terminals", {})["term_ext"] = {"title": "the owner's shell", "worktree": "path:elsewhere", "open": True}
+            helpers.write(w.dir, "state.json", json.dumps(st))
+            before = len(wr.sent(w, wr.ORCH))
+            r = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, "--orchestrator", wr.ORCH, env=w.env(ORCA_TERMINAL_HANDLE="term_ext"))
+            got = wr.sent(w, wr.ORCH)[before:]
+            phase = os.path.basename(w.part)
+            last = [x for x in r.stdout.splitlines() if x.strip()][-1] if r.stdout.strip() else ""
+            word = last.split(" ")[2].rstrip(":") if last.startswith("close %s " % phase) else None
+            S.ok("one end mail after the arm (%s): the close ends with its last line" % label, word in ("done", "failed"), repr(last))
+            S.eq("one end mail after the arm (%s): the subjects" % label, [m["subject"] for m in got], ["[%s] close %s" % (phase, word)])
+            S.ok("one end mail after the arm (%s): its body is the close's last line, from its own terminal" % label,
+                 len(got) == 1 and got[0]["sender"] == "term_ext" and got[0]["body"].strip() == last, "%r / %r" % (got, last))
+            if label == "low":
+                S.eq("one end mail after the arm (low): done, exit 0", (word, r.returncode, last), ("done", 0, last))
+        finally:
+            wr._cleanup_world(w)
 
 
 def case_council_fallback(S):

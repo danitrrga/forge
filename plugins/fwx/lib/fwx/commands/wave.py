@@ -284,7 +284,7 @@ def do_close(argv):
     if code in (0, 1, 3):
         _close_cost(got["--phase"])
         if orch:
-            print("close %s %s: %s" % (os.path.basename(os.path.normpath(got["--phase"])), {0: "done", 1: "failed", 3: "needs-owner"}[code], "; ".join(lines)), flush=True)
+            print(close.last_line(got["--phase"], code, lines), flush=True)
     return code
 
 

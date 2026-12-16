@@ -26,11 +26,12 @@ import sys
 
 from fwx import config, plan, plan_step, state
 from fwx.core import gh, record, tags, verify
-from fwx.execute import prepare, review, run as run_mod
+from fwx.execute import orca, prepare, review, run as run_mod
 from fwx.execute.base import WaveError, out, require_top
 
 RECORD_FILE = os.path.join("research", "close-record.json")  # where the .fwx naming rule of `forge commit` takes it
 UNIT = re.compile(r"r\d+(-review|-council|-sec|-recheck)?\Z")  # `-council` is the second seat's unit in the run folders of an earlier phase
+STATUS = {0: "done", 1: "failed", 3: "needs-owner"}
 SEATS = {"": "reviewer", "-review": "council", "-sec": "security-reviewer", "-recheck": "reviewer"}
 
 
@@ -227,8 +228,38 @@ def _fwx(top, *words):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
+def last_line(phase_dir, code, lines):
+    """The close's last line, which the chat reads: `close <phase> <done|failed|needs-owner>: <the step lines joined by "; ">`."""
+    return "close %s %s: %s" % (os.path.basename(os.path.normpath(phase_dir)), STATUS[code], "; ".join(lines))
+
+
 def close(cwd, phase_dir, pr, issue, say, emit, orchestrator=None):
-    """The exit code: the module's text."""
+    """The exit code: the module's text. With an orchestrator, the one end mail (`[<phase>] close <status>`, the last line as its body) goes from the close's own
+    terminal after the last step; the closing run sends none of its own."""
+    lines = []
+
+    def keep(line):
+        lines.append(line)
+        emit(line)
+    code = _close(cwd, phase_dir, pr, issue, say, keep, orchestrator)
+    if orchestrator and code in (0, 1, 3):
+        term = orca.own_terminal()
+        if term is None:
+            say("no live Orca terminal of its own: the end mail to %s was not sent" % orchestrator)
+        else:
+            top = require_top(cwd)
+            body = os.path.join(config.fwx_dir(top), "close-end-mail.md")
+            try:
+                os.makedirs(os.path.dirname(body), exist_ok=True)
+                with open(body, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(last_line(phase_dir, code, lines) + "\n")
+                orca.send_status(term, orchestrator, "[%s] close %s" % (os.path.basename(os.path.normpath(phase_dir)), STATUS[code]), body)
+            except (orca.OrcaError, OSError) as e:
+                say("the end mail to %s was not sent: %s" % (orchestrator, e))
+    return code
+
+
+def _close(cwd, phase_dir, pr, issue, say, emit, orchestrator=None):
     top = require_top(cwd)
     cfg = config.load(top)
     try:
