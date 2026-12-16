@@ -6,7 +6,7 @@
 or ref: a config entry (a `branch.<name>.remote` or `.merge` line that a push adds or edits (a `.remote` only to a remote the snapshot had), or that vanishes with its deleted branch, is no change; the phase and default branches' are watched), a hooks path or a hook file that changed; the phase ref moved at all (fwx's own merges happen between batches, never inside one); a default ref
 that is gone or whose new sha is not a descendant of the snapshot's, since the installed checkout fast-forwards the default branch by itself several times a day and a
 fast-forward is not a worker's doing. `stray(worktree, head)` lists what a read-only seat left in its own worktree: its HEAD moved from `head`, or a path `git status`
-shows (what `.fwx-agent/` and the settings copy hold is ignored already).
+shows, a file-mode difference alone not counted (what `.fwx-agent/` and the settings copy hold is ignored already).
 
 Plain git and file reads, so it binds a Gemini or Codex worker as well as a Claude one: it detects a change, it cannot prevent one. A snapshot is JSON-safe.
 
@@ -110,11 +110,12 @@ def compare(repo, snap):
 
 
 def stray(worktree, head):
-    """What a read-only seat left in `worktree`: a moved HEAD, and each path `git status` shows."""
+    """What a read-only seat left in `worktree`: a moved HEAD, and each path `git status` shows (a mode-only difference not counted)."""
     found = []
     here = out(worktree, "rev-parse", "HEAD")
     if here != head:
         found.append("HEAD moved from %s to %s" % (str(head)[:8], str(here)[:8]))
-    r = git(worktree, "status", "--porcelain", "-uall", "-z")
+    # core.filemode=false: a checkout without an exec bit (Windows) shows every 100755 file as modified, which no seat wrote
+    r = git(worktree, "-c", "core.filemode=false", "status", "--porcelain", "-uall", "-z")
     found += [item[3:] for item in r.stdout.split("\0") if len(item) > 3] if r.returncode == 0 else ["git status failed: %s" % r.stderr.strip()[:120]]
     return found
