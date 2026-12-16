@@ -21,7 +21,7 @@ python3 bin/fwx walk start --dir <D> --part N --round K [--repo P]    # the UI w
 python3 bin/fwx session    # the session's phase; `fwx --help` lists every command, grouped by object
 python3 bin/fwx stage <dir> <stage> [--why T | --why-file F]    # changes a phase's or a job's stage, if data/stages.json allows it
 python3 bin/fwx rounds <dir>    # rounds a job has used of its cap; --use "<why>" (or `--use-file F`) spends one, --reset "<why>" (or `--reset-file F`) restarts the count
-python3 bin/fwx plan lint <dir>    # the structure of a phase's plan.md (and each subphase's), premortem.md and postmortem.md; exit 1 on an error; --json
+python3 bin/fwx plan lint <dir>    # the structure of a phase's plan.md (and each subphase's), premortem.md and postmortem.md; a task lists at most 12 files (warning), 15 (error unless `## Size` says why), 25 (error); exit 1 on an error; --json
 python3 bin/fwx discuss --json    # what the discuss opens with: the configuration, the phases, the models and what waits in Linear; read-only
 python3 bin/fwx linear list --label factory --json    # the project's Linear issues; needs LINEAR_API_KEY
 python3 bin/fwx linear list --open --json             # its open issues (state not completed or canceled), labelled or not
