@@ -190,7 +190,7 @@ class World:
         """Every file of the world by kind, mode and content (not mtime), the write log left out; .git directories are not walked
         by sandbox.manifest, so their paths are added."""
         snap = {k: v[:3] for k, v in sandbox.manifest(self.top).items() if k != "log" and not k.startswith("log" + os.sep)
-                and not k.startswith("home" + os.sep + ".local")}
+                and not k.startswith("home" + os.sep + ".local") and not k.startswith("home" + os.sep + ".forge" + os.sep + "state")}
         for d, dirs, _ in os.walk(self.top):
             if ".git" in dirs:
                 snap[os.path.relpath(os.path.join(d, ".git"), self.top) + "/"] = ("dir-git",)

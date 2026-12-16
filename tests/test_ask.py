@@ -327,7 +327,7 @@ def a_restore_fails(w):
     r = subprocess.run([sys.executable, os.path.join(d, "restore.py"), w.root, "new", "@code", "--sets", "ARCH_SET", "--server", "none", "--apply"],
                        cwd=w.project("demo"), env=w.env, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
     out = r.stdout + r.stderr
-    state = os.path.join(w.home, ".local", "state", "forge")
+    state = os.path.join(w.machine, "state")
     copies = [f for f in os.listdir(state) if f.startswith("new-restore-")] if os.path.isdir(state) else []
     if r.returncode != 1 or "injected" not in out:
         bad.append("restore failure: the injected failure did not stop the run: exit %d: %s" % (r.returncode, tail(out)))
