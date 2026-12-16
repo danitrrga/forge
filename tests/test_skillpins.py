@@ -52,7 +52,7 @@ def get(path):
 
 top = sandbox.mkdtemp("skillpins-test-")
 root, home, src, bindir = (os.path.join(top, d) for d in ("forge", "home", "archive", "bin"))
-lib.ROOT, lib.HOME, toolchain.MANIFEST = root, home, os.path.join(root, "config", "toolchain.json")
+lib.ROOT, lib.HOME, lib.STACK, toolchain.MANIFEST = root, home, root, os.path.join(root, "config", "toolchain.json")  # root holds config/ and skills/: the toy stack
 lib.may_write = lambda: (True, "")
 SHA = "c0ffee" + "0" * 34
 TOOL = "http:toy-skills"
