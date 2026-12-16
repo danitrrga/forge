@@ -615,7 +615,7 @@ def case_sync_calls():
         # makes no gh call whatever the sequence holds, so the check below could not fail).
         git(w.root, "remote", "add", "origin", "https://github.com/eng/forge.git")
         proj = project_repo(w.top, "gp", "https://github.com/o/gp.git")
-        write(os.path.join(w.root, "config", "projects", "gp.claude.json"),
+        write(w.path("config", "projects", "gp.claude.json"),
               json.dumps({"project_path": proj, "default_branch_protected": True}))
         code, out = w.forge("guard", env=env, raw=True)
         armed = open(log).read().split("\n")[:-1] if os.path.exists(log) else []

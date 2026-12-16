@@ -132,18 +132,19 @@ class World:
         if origin:
             sandbox.git(self.root, "remote", "add", "origin", "https://github.com/example-org/forge.git")
             sandbox.git(self.root, "update-ref", "refs/remotes/origin/master", "HEAD")
-        cfg = os.path.join(self.root, "config")
+        self.stack, self.machine = os.path.join(self.home, "forge"), os.path.join(self.home, ".forge")
+        cfg = os.path.join(self.stack, "config")
         os.makedirs(os.path.join(cfg, "projects"))
         doc = read_json(os.path.join(self.root, "examples", "forge.json"))
         doc["projects_dir"] = self.projects
         write(os.path.join(cfg, "forge.json"), json.dumps(doc, indent=2) + "\n")
         for name in ("mcp-registry.json", "gateway.json"):
             shutil.copy(os.path.join(self.root, "examples", name), os.path.join(cfg, name))
-        os.makedirs(os.path.join(self.root, "credentials"), mode=0o700)
-        write(os.path.join(self.root, "credentials", "secrets.json"), "{}\n")
+        os.makedirs(os.path.join(self.machine, "credentials"), mode=0o700)
+        write(os.path.join(self.machine, "credentials", "secrets.json"), "{}\n")
         shutil.copy(os.path.join(self.root, "examples", "AGENT-SYSTEM.md"), os.path.join(cfg, "AGENT-SYSTEM.md"))
         # the toy plugin: a settings-less plugin that keeps documents in .fwx/ (an ignore block) and has one setup command
-        self.plugin = os.path.join(self.root, "plugins", "toyplug")
+        self.plugin = os.path.join(self.machine, "plugins", "toyplug")
         write(os.path.join(self.plugin, "forge-plugin.json"), json.dumps({"ignore": True, "setup": ["python3 <PLUGIN>/setup.py <PROJECT>"]}) + "\n")
         write(os.path.join(self.plugin, "setup.py"), SETUP)
         # what the guard's catalogue reads of fwx: the engine's own copy of its default catalogue and code
@@ -180,7 +181,10 @@ class World:
             return []
 
     def path(self, *parts):
-        return os.path.join(self.root, *parts)
+        """A path of the world: config/ and skills/ are in the stack `~/forge`, credentials/, data/ and plugins/ in the machine folder
+        `~/.forge`, anything else in the engine copy."""
+        home = self.stack if parts[:1] in (("config",), ("skills",)) else self.machine if parts[:1] in (("credentials",), ("data",), ("plugins",)) else self.root
+        return os.path.join(home, *parts)
 
     def snapshot(self):
         """Every file of the world by kind, mode and content (not mtime), the write log left out; .git directories are not walked
@@ -197,7 +201,7 @@ class World:
         return os.path.join(self.projects, name)
 
     def project_file(self, name="myapp"):
-        return read_json(os.path.join(self.root, "config", "projects", name + ".claude.json"))
+        return read_json(os.path.join(self.stack, "config", "projects", name + ".claude.json"))
 
     def setup_log(self):
         try:
