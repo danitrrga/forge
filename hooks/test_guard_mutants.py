@@ -95,6 +95,26 @@ MUTANTS = {
     "K1: forge's credentials/ and config/secrets dropped":
         ('    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b", FORGE_CREDENTIALS,\n    FORGE_CONFIG_SECRETS,',
          '    r"(?:^|[\\s/=])\\.claude\\.json", r"\\.aws/config\\b",\n   '),
+    "K1: ~/.forge/credentials dropped from the words of a command":
+        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STACK_CONFIG_SECRETS, STORE_DIRS,",
+         "FORGE_CONFIG_SECRETS, STACK_CONFIG_SECRETS, STORE_DIRS,"),
+    "K1: ~/.forge/credentials dropped from the paths a file tool names":
+        ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
+         "FORGE_CONFIG_SECRETS_PATH, STACK_CONFIG_SECRETS_PATH,"),
+    "K1: ~/forge/config/secrets* dropped from the words of a command":
+        ("FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STACK_CONFIG_SECRETS, STORE_DIRS,",
+         "FORGE_CONFIG_SECRETS, MACHINE_CREDENTIALS, STORE_DIRS,"),
+    "K1: ~/forge/config/secrets* dropped from the paths a file tool names":
+        ("FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH, STACK_CONFIG_SECRETS_PATH,",
+         "FORGE_CONFIG_SECRETS_PATH, MACHINE_CREDENTIALS_PATH,"),
+    "K1: the real path of a linked ~/.forge not a name for its credentials (paths)":
+        ('re.escape(norm(m)) + r"/credentials(?:/|$)" for m in MACHINES[1:]', 're.escape(norm(m)) + r"/credentials(?:/|$)" for m in []'),
+    "K1: the real path of a linked ~/.forge not a name for its credentials (words)":
+        ('    r"(?:^|[\\s\'\\"=])" + re.escape(norm(m)) + r"/credentials\\b" for m in MACHINES[1:]])',
+         '    r"(?:^|[\\s\'\\"=])" + re.escape(norm(m)) + r"/credentials\\b" for m in []])'),
+    "K4: the stack's config/gateway.json and config/guard/ not harness files":
+        ('    + [re.escape(p) + "/(?:" + STACK_HARNESS + ")" for st in STACKS for p in spellings(st)]))',
+         '    ))'),
     "K1: forge's stores written relatively not seen in forge":
         ('    pats = SECRET_FILES + (FORGE_RELATIVE_STORES if IN_FORGE else []) + secrets',
          '    pats = SECRET_FILES + secrets'),

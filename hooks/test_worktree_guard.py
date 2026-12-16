@@ -69,6 +69,9 @@ CAN_LINK = sysutil.can_symlink()
 NOT_RUN = []
 
 BASE = J(sandbox.mkdtemp("wtguard-"))
+# The suite's own home, which the hook sees as ~: it reads its projects from ~/forge/config/projects (the stack) and
+# judges every `~/...` path against it. Never the real home.
+os.environ["HOME"] = os.environ["USERPROFILE"] = BASE
 ROOTD = (os.path.splitdrive(BASE)[0] + "/") if WIN else "/"   # the root of the drive the fixture lives on
 OPT = ROOTD + "opt"   # /opt as the hook resolves it: on the drive of its working directory (BASE's, see run())
 MAIN = J(BASE, "main")
@@ -88,10 +91,13 @@ BROKEN_ELSEWHERE = J(BASE, "broken-elsewhere")   # the same `.git` file, not in 
 # that need a real symlink on disk.
 FAKE_HOME = J(BASE, "fake-home")
 ELP_X = J(FAKE_HOME, ".cache", "wtguard-x")
-REAL_HOME = os.path.expanduser("~")
-# The toy forge: the hook under test copied into <TOY>/hooks/, its projects in <TOY>/config/projects/.
+REAL_HOME = BASE
+# Two roots, as on a machine: the toy engine holds the hook under test (<ENGINE>/hooks/, and no config/), the toy
+# stack (<TOY> = ~/forge) holds the projects, in <TOY>/config/projects/. Red before T3 (the hook read <engine>/config/projects):
+#   "SHOULD ALLOW but rc=2 (...): the guard reads <engine>/config/projects and finds no project file in the toy stack"
+ENGINE = J(BASE, "engine")
 TOY = J(BASE, "forge")
-TOY_HOOK = J(TOY, "hooks", "worktree_guard.py")
+TOY_HOOK = J(ENGINE, "hooks", "worktree_guard.py")
 PARKED = J(BASE, "parked")           # an extra worktree_dirs folder of project `toy`
 SV = J(BASE, "sv-")                  # a worktree_dirs prefix of project `toy`, like GSD's /tmp/sv-
 PROJECTS = {
@@ -142,15 +148,17 @@ def git(*args, cwd=MAIN):
 
 
 def build_fixture():
+    stacks = (TOY, J(FAKE_HOME, "forge"))   # the suite's home, and the fake home of the symlink cases
     for d in (MAIN, SCRATCH, ELSEWHERE, NOREPO, OTHER, PARKED, os.path.dirname(TOY_HOOK),
-              J(TOY, "config", "projects")):
+              *(J(st, "config", "projects") for st in stacks)):
         os.makedirs(d)
     shutil.copy(HOOK, TOY_HOOK)
-    for name, prof in PROJECTS.items():
-        with open(J(TOY, "config", "projects", name + ".claude.json"), "w") as fh:
-            json.dump(dict(prof, project=name), fh)
-    with open(J(TOY, "config", "projects", "notjson.claude.json"), "w") as fh:
-        fh.write("{nope")
+    for st in stacks:
+        for name, prof in PROJECTS.items():
+            with open(J(st, "config", "projects", name + ".claude.json"), "w") as fh:
+                json.dump(dict(prof, project=name), fh)
+        with open(J(st, "config", "projects", "notjson.claude.json"), "w") as fh:
+            fh.write("{nope")
     git("init", "-q")
     git("init", "-q", cwd=OTHER)
     with open(J(MAIN, "AGENTS.md"), "w") as fh:
