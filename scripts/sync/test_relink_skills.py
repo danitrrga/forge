@@ -363,7 +363,7 @@ def main():
     for g, n in (("web", "defuddle"), ("web", "research")):
         skill_dir(os.path.join(root, "skills", g, n))
     with open(os.path.join(root, "skills", "web", "research", "SKILL.md"), "w") as f:
-        f.write("---\nname: research\nallowed-tools: Read(/home/alice/notes)\n---\n")
+        f.write("---\nname: research\nallowed-tools: Read(/home/user/notes)\n---\n")
     with open(os.path.join(root, "config", "projects", "site.claude.json"), "w") as f:
         json.dump({"skills_keep": ["@web", "@nope"], "project_path": "~/site"}, f)
     sandbox.mini_root(root, os.path.join("scripts", "sync", "verify_skill_refs.py"))
