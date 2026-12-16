@@ -22,7 +22,7 @@ import re
 import shutil
 import subprocess
 
-from forge import lib
+from forge import lib, sysutil
 
 # config/toolchain.json is user data (the engine's git ignores config/); examples/toolchain.json is the template.
 MANIFEST = os.path.join(lib.ROOT, "config", "toolchain.json")
@@ -329,7 +329,12 @@ def cmd(a):
 def row():
     """The `toolchain` row of forge doctor: check() without --fix, in one result that says how many it looked at.
     FAIL when something fails (or the list is empty); WARN when a pip library is present at another version,
-    which nothing here changes; SKIP when there is no file; else PASS."""
+    which nothing here changes; SKIP when there is no file, or on Windows; else PASS. On Windows mise holds only some
+    tools and the rest come from their own installers (winget, Claude Code's), so the row is not armed there; `forge
+    toolchain` and `forge update` still run the check when asked."""
+    if sysutil.WINDOWS:
+        return lib.Result("SKIP", "toolchain", lib.NOT_ARMED + "the mise toolchain is set up on Linux and macOS only; "
+                          "on Windows each tool comes from its own installer (`forge toolchain` still checks it when asked)")
     results, _, _ = check()
     if len(results) == 1 and results[0].name == "toolchain":
         return results[0]

@@ -559,6 +559,35 @@ check("nested: not a byte under the nested live project changed -- %s" % sorted(
 check("nested: the nested project's claims stay in the record", all(f in load(w.registry)["claims"] for f in sub_files))
 check("nested: the project's own settings.local.json is gone (control: the run did something)", not os.path.exists(w.slp))
 
+# On Windows Claude Code keeps a folder under two keys, `C:/x` and its drive-letter twin `c:/x`, and the sync writes the
+# project's servers (resolved secrets with them) into both (forge/mcp.py drive_twin). Uninstalling the project takes
+# them out of both. Red before the scope named the twin (both reviewers of PR 425): "twin: uninstall app --apply took
+# the servers out of the drive-letter twin too -- ['toy-py']".
+if os.name == "nt":
+    w = World("twin", sync=False)
+    key = os.path.normpath(w.app).replace("\\", "/")
+    twin = key[0].swapcase() + key[1:]
+    doc = load(w.cj)
+    doc["projects"][twin] = {"hasTrustDialogAccepted": True}
+    write_json(w.cj, doc)
+    reg = load(os.path.join(w.root, "config", "mcp-registry.json"))  # toy-echo's program is not on Windows: one that is
+    reg["servers"]["toy-py"] = {"command": sys.executable, "args": ["-c", "pass"]}
+    write_json(os.path.join(w.root, "config", "mcp-registry.json"), reg)
+    prof = load(os.path.join(w.root, "config", "projects", "app.claude.json"))
+    prof["servers"] = ["toy-py"]
+    write_json(os.path.join(w.root, "config", "projects", "app.claude.json"), prof)
+    code, out = w.forge("sync", "--all", "--apply")
+    check("twin: the sync gives the twin the project's servers -- %s" % sandbox.tail(out, 4),
+          code == 0 and "toy-py" in (load(w.cj)["projects"].get(twin) or {}).get("mcpServers", {}))
+    prof = load(os.path.join(w.root, "config", "projects", "app.claude.json"))
+    prof["frozen"] = True
+    write_json(os.path.join(w.root, "config", "projects", "app.claude.json"), prof)
+    code, out = w.forge("uninstall", "app", "--apply")
+    left = sorted((load(w.cj)["projects"].get(twin) or {}).get("mcpServers") or {})
+    check("twin: uninstall app --apply took the servers out of the drive-letter twin too -- %s" % left,
+          code == 0 and left == [] and "toy-py" not in (load(w.cj)["projects"].get(key) or {}).get("mcpServers", {}), sandbox.tail(out, 4))
+    check("twin: Claude Code's own trust in the twin stays", (load(w.cj)["projects"].get(twin) or {}).get("hasTrustDialogAccepted") is True)
+
 # F2: an unreadable record is refused, and the record and the state directory stay for repair.
 # Red on 34c191b: exit 0 for --apply; '! could not read .../owned.json ... nothing will be removed', then
 # '~/.local/state/forge -> remove', owned.json gone and every claimed value left in place.

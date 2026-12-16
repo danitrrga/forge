@@ -368,7 +368,11 @@ def doctor_row_cases():
             want("toolchain row, no file, gsd %s" % ("on" if gsd else "off"), toolchain.row().level, "SKIP")
             toolchain.MANIFEST = os.path.join(top, "empty-toolchain.json")
             write_json(toolchain.MANIFEST, {"tools": [], "pip": []})
-            want("toolchain: a file that lists nothing is a FAIL, gsd %s" % ("on" if gsd else "off"), toolchain.row().level, "FAIL")
+            win, toolchain.sysutil.WINDOWS = toolchain.sysutil.WINDOWS, False  # Windows is a SKIP whatever the file (test_toolchain)
+            try:
+                want("toolchain: a file that lists nothing is a FAIL, gsd %s" % ("on" if gsd else "off"), toolchain.row().level, "FAIL")
+            finally:
+                toolchain.sysutil.WINDOWS = win
         # GSD on but unpatched (a stranger's): no package is pinned, because GSD comes from pnpm dlx. Red before:
         # "toolchain: gsd on, gsd_patches false, no file is a SKIP = (['FAIL'], []), want (['SKIP'], [])".
         for label, doc in (("gsd_patches false", {"integrations": {"gsd": True}, "gsd_patches": False}),
