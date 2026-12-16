@@ -958,18 +958,20 @@ class Run:
                 raise Stop("failed", "wave findings said %r: %s" % (nxt, r.get("why")))
 
     def review(self):
-        frm, first = self.args["base"], True
+        """The part loop; whether a fix's final merge (the gate, which pushes) ran."""
+        frm, first, merged = self.args["base"], True, False
         while True:
             fix = self.review_pass(frm, first)
             first = False
             if fix is None:
-                return
+                return merged
             self.spend(fix["why"], fix["ids"])
             before = self.head
             self.at("fix")
             job = self.executor(fix["unit"], self.args["models"]["fixer"], fix["brief"], fix["head"])
             self.run_jobs([job])
             self.merge([job.result], final=True, findings=fix["ids"])
+            merged = True
             frm = before
 
     def close_review(self):
@@ -982,7 +984,8 @@ class Run:
         if self.head != before:  # the default branch came in, merged clean or by a resolver's branch: the diff to review starts at the new merge-base
             self.args["base"] = integrate.update_base(self.top, config.load(self.top, quiet=True)) or self.args["base"]
         self.at("close review")
-        self.review()
+        if not self.review() and self.head != before:  # the default branch came in and no fix's gate ran after it: the merged head is not pushed yet
+            self.merge([], final=True)
 
     # ---- the paths -----------------------------------------------------------------------------------------------------------------
     def revert(self):
@@ -1150,7 +1153,7 @@ def finish(r, st, folder, status, why):
     """Release every worker still open, tell the orchestrator how the run ended, then remove the worktrees of the run: `{removed, kept, leftover}`."""
     for rec in st["workers"].values():
         r.release(rec)
-    if r.orchestrator and st.get("terminal"):  # before the terminal is closed: it is the sender; the end of the run cannot be stopped, so a refusal is only recorded
+    if r.orchestrator and st.get("terminal") and r.args.get("from") != "close":  # the close sends its own end mail after the arm (close.close). Before the terminal is closed: it is the sender; the end of the run cannot be stopped, so a refusal is only recorded
         line = " ".join(str(why).split())
         try:
             r.tell("[%s] run %s %s" % (os.path.basename(r.part), st["run"], status), "%s\n\nDetails: fwx wave --run %s --json" % (line, st["run"]))
