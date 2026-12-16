@@ -179,6 +179,14 @@ def heal_offers_growth_only(text):
 s.ok("negative control: a Size with all five options for a heal is caught", not heal_offers_growth_only("Offer these five options."))
 s.ok("wayfinder: from a heal offers only the options that leave the heal", heal_offers_growth_only(skill("wayfinder")),
      "no 'from a heal ... options 3 to 6' rule in skills/wayfinder/SKILL.md")
+# heal 13 D8: a heal fixes problems, small fixing features included, so no text says it never adds a feature. Red before:
+#   FAIL: wayfinder: no heal text says a heal never adds a feature: 'never adds a feature' found in skills/wayfinder/SKILL.md
+#   FAIL: routes: heal new is no longer 'maintenance and optimization only'
+s.ok("wayfinder: no heal text says a heal never adds a feature", not re.search(r"never adds a feature|It is maintenance only", skill("wayfinder")),
+     "'never adds a feature' found in skills/wayfinder/SKILL.md")
+s.ok("negative control: the old wording is caught", re.search(r"never adds a feature", "a heal never adds a feature"))
+with open(os.path.join(helpers.ROOT, "lib", "fwx", "routes.py"), encoding="utf-8") as f_:
+    s.ok("routes: heal new is no longer 'maintenance and optimization only'", "maintenance and optimization only" not in f_.read())
 # Wayfinder offers one phase cut into parts, naming the real command (the planner's `fwx subphase new`), and recommends
 # (the owner decides). Seen red against the text before the change (git show HEAD~:skills/wayfinder/SKILL.md):
 #   FAIL: wayfinder: offers a phase with parts: no 'with parts' option naming `fwx subphase new` in skills/wayfinder/SKILL.md

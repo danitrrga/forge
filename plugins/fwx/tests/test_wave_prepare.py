@@ -300,6 +300,18 @@ def case_ignored(R, S):
     r = sc.prepare(R)
     S.eq("ignored: prepare exit %d with ignored config/forge.json" % r.returncode, r.returncode, 2)
     refused(S, "ignored", sc, r, "config/forge.json")
+    # DTC-346: a task that lists the `.gitignore` of the path's folder (or a parent) edits the rule itself, so the path is allowed when
+    # that task or one of an earlier wave lists it. Red before the code: `prepare exit 2 ... refused: a task writes a file git ignores`
+    # for the first three cases below (the last three must stay refused).
+    def tried(label, tasks, want):
+        r = Scene(tasks=tasks).prepare(R)
+        S.eq("ignored: %s: exit %d" % (label, r.returncode), r.returncode, want)
+    tried("the same task lists the .gitignore", [task("T1", 1, ["config/forge.json", ".gitignore"])], 0)
+    tried("a task of an earlier wave lists it", [task("T1", 1, [".gitignore"]), task("T2", 2, ["config/forge.json"], deps=["T1"])], 0)
+    tried("a .gitignore in a parent folder of the path", [task("T1", 1, ["config/.gitignore", "config/forge.json"])], 0)
+    tried("control: a later wave lists it", [task("T1", 1, ["config/forge.json"]), task("T2", 2, [".gitignore"], deps=["T1"])], 2)
+    tried("control: a .gitignore of another folder", [task("T1", 1, ["config/forge.json", "src/.gitignore"])], 2)
+    tried("control: no .gitignore listed", [task("T1", 1, ["config/forge.json", "src/a.py"])], 2)
 
 
 def case_default_branch(R, S):

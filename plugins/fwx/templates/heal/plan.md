@@ -2,7 +2,7 @@
 # Heal: <heal folder name>
 
 ## Purpose
-<What is broken or slow, in the owner's words. A heal is maintenance and optimization only: fixes, deletions, refactors, tests and docs. Never a new feature.>
+<What is broken or slow, in the owner's words. A heal fixes problems: fixes, deletions, refactors, tests, docs, and the small features that fix the problem.>
 
 ## Extent
 - In: <what this heal touches.>
@@ -10,4 +10,4 @@
 - If it grows past this, stop and say so.
 
 ## Growth
-Anything that would add a feature, a command, a field or a flow is not done here: it becomes a new phase, or a milestone if it is big enough, and this heal never takes more work for it.
+What would grow the system beyond the problem (a new capability nobody needs for the fix, or something big) is not done here: it becomes a new phase, or a milestone if it is big enough, and this heal never takes more work for it.

@@ -10,7 +10,7 @@ errors and warnings as `<file>: <field>: <reason>`. A plan file whose frontmatte
 structure error is the one to fix first. Everything is an error but the first budget step.
 
 Per plan file: no edit history (git is the history); no `T<n>` or `C<n>` in the prose that `tasks` or `criteria` does not define; every `` `file:line` `` cite points at a file with that line (in the phase folder or the checkout of the part's
-repository, the main checkout when it has none); a plan's `repo` is a repo of `project.repos`; a task's `tags` names a tag of the repository's catalogue (core.tags, read at the default branch of the part's repository, else HEAD); a non-empty `## Size` when the plan exceeds its band or differs from `premortem.md`. Nothing caps the `## Goal` or the
+repository, the main checkout when it has none); a plan's `repo` is a repo of `project.repos`; a task's `tags` names a tag of the repository's catalogue (core.tags, read at the default branch of the part's repository, else HEAD); a non-empty `## Size` when the plan exceeds its band or differs from `premortem.md`; a task lists at most 12 files without a warning, 15 without a `## Size` that says why, 25 at all (`fwx wave run` never lints, so an approved plan is not hit). Nothing caps the `## Goal` or the
 body, and `plan.md` has no required heading. `premortem.md`: `## Verdict`, `## Failure reasons`, and the verdict matches the failure
 reasons listed. `postmortem.md`: `## Verdict`, `## Findings` and `## Needs from the owner before executing`; each finding (a list item under `## Findings`) has a severity and an `evidence:` field, a blocker or warning
 with `unproven` evidence is an error, and the verdict matches the findings; `security_review` is true when a task writes a file
@@ -38,6 +38,8 @@ HEADINGS = {
     "postmortem.md": ("Verdict", "Findings", "Needs from the owner before executing"),
 }
 SEVERITIES = ("blocker", "warning", "info")
+# Files one task may list: a warning above the first, an error above the second unless `## Size` says why, an error above the third always.
+TASK_FILES_WARN, TASK_FILES_UNSIZED, TASK_FILES_MAX = 12, 15, 25
 
 _HISTORY = re.compile(r"(?:Ajustado el|Revisado el|Adjusted on)\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{2,4})", re.I)
 _ID = re.compile(r"(?<![\w/.:])([TC]\d+)(?![\w/]|\.\w)")
@@ -214,7 +216,7 @@ def _cites(f, rel, body):
 
 
 def _size(f, rel, data, sections, premortem):
-    """A plan that warned about its size says why in `## Size`."""
+    """A plan that warned about its size says why in `## Size`; a task that lists too many files is warned about, or refused (see TASK_FILES_*)."""
     size = data.get("size") if isinstance(data.get("size"), dict) else {}
     tag, tasks = size.get("tag"), plan._tasks_of(data)
     reasons = []
@@ -224,9 +226,18 @@ def _size(f, rel, data, sections, premortem):
         for field, mine, theirs in (("size.tag", tag, premortem["size_tag"]), ("size.parts", size.get("parts"), premortem["parts"])):
             if mine != theirs:
                 reasons.append("%s is %s and premortem.md says %s" % (field, mine, theirs))
+    text = "\n".join(t for t, _ in sections.get("Size", [])).strip()
+    for t in tasks:
+        n = len(t["files"]) if isinstance(t.get("files"), list) else 0
+        where = "%s: tasks[%s].files" % (rel, t["id"])
+        if n > TASK_FILES_MAX:
+            f.errors.append("%s: %d files, over %d: split the task" % (where, n, TASK_FILES_MAX))
+        elif n > TASK_FILES_UNSIZED and not text:
+            f.errors.append("%s: %d files, over %d, and ## Size does not say why the task cannot be split" % (where, n, TASK_FILES_UNSIZED))
+        if TASK_FILES_WARN < n <= TASK_FILES_MAX:
+            f.warnings.append("%s: %d files, over %d: split it by area into tasks with disjoint files so they share a wave" % (where, n, TASK_FILES_WARN))
     if not reasons:
         return
-    text = "\n".join(t for t, _ in sections.get("Size", [])).strip()
     if not text:
         f.error(rel, "## Size", "%s, but %s: say why" % ("missing" if "Size" not in sections else "empty", "; ".join(reasons)))
 

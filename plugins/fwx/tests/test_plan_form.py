@@ -224,6 +224,27 @@ case("a parts that differs from the premortem and an empty ## Size", phase(body=
 case("a tag that differs from the premortem and a ## Size with text", phase(pre_fm=dict(PRE, size_tag="small")), warnings=["plan.md: size.tag: normal, but premortem.md says small"], exact=(0, 1))
 case("an empty ## Size with nothing to say is fine", phase(body=GOAL + APPROACH + "## Size\n"), exact=(0, 0))
 
+# ---- a task lists at most 12 files without a warning, 15 without a `## Size` saying why, 25 at all (heal 13 D6). Red before the
+# code (nothing capped a task's files):
+#   FAIL: warning: a task of 13 files warns: 'plan.md: tasks[T1].files: 13 files, over 12: ...' not in []
+#   FAIL: error: a task of 16 files and no ## Size: 'plan.md: tasks[T1].files: 16 files, over 15, ...' not in []
+#   FAIL: error: a task of 26 files, even with a ## Size: 'plan.md: tasks[T1].files: 26 files, over 25: split the task' not in []
+def files_of(n):
+    return lambda f: task(f, "T1").update(files=["w%d.py" % i for i in range(n)])
+
+
+W = "plan.md: tasks[T1].files: %d files, over 12: split it by area into tasks with disjoint files so they share a wave"
+E16 = "plan.md: tasks[T1].files: 16 files, over 15, and ## Size does not say why the task cannot be split"
+E26 = "plan.md: tasks[T1].files: 26 files, over 25: split the task"
+case("a task of 12 files is fine", phase(files_of(12)), exact=(0, 0))
+case("a task of 13 files warns", phase(files_of(13)), warnings=[W % 13], exact=(0, 1), check_cli=True)
+case("a task of 15 files only warns", phase(files_of(15)), exact=(0, 1))
+case("a task of 16 files and no ## Size", phase(files_of(16), body=GOAL + APPROACH), [E16], check_cli=True)
+case("a task of 16 files and an empty ## Size", phase(files_of(16), body=GOAL + APPROACH + "## Size\n"), [E16])
+case("a task of 16 files and a ## Size with text", phase(files_of(16), body=GOAL + APPROACH + "## Size\nT1 renames one module everywhere; its files cannot be split.\n"),
+     warnings=[W % 16], exact=(0, 1))
+case("a task of 26 files, even with a ## Size", phase(files_of(26), body=GOAL + APPROACH + "## Size\nIt cannot be split.\n"), [E26], check_cli=True)
+
 # ---- premortem.md: the verdict and its failure reasons
 case("premortem ok with a failure reason", phase(pre=PRE_BODY.replace("None.", "- the owner meant X / evidence: D1")),
      ["premortem.md: ## Failure reasons: verdict ok with a failure reason listed"])
