@@ -376,7 +376,7 @@ def test_lefthook():
     if token in out:
         failures.append("lefthook: gitleaks printed the planted token unredacted")
 
-    # Control: the same hook naming main in a master repo lets the commit through (Ankra's bug).
+    # Control: the same hook naming main in a master repo lets the commit through (a bug seen once in a real project).
     d = hooked(kit.render(kit.FILES, kit.variant("node"), "main")["lefthook.yml"], "master")
     if d is not None:
         rc, out = commit(d, "on-master.txt")

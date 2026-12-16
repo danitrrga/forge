@@ -51,9 +51,9 @@ PUBLIC_ASSETS = {
     "docs/assets/fig-bench-dark.png": "0c6552f887efd95af7b32aaa976ee805337eef27c9d1dc271a053fa51da0bee5",
     "plugins/fwx/docs/workflow-tree.svg": "692eb0f8fa1626135c1bd85e47f4f704c6ec3a593ef9fecde32d0176bd82a0d2",
 }
-# Where dates are data (a skill-bench task's calendar, its leap day), not the record of a decision: in these files a
+# Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile), not the record of a decision: in these files a
 # private pattern that matches a bare ISO date is not applied. Every other private pattern still is.
-DATED_DATA = ("benchmarks/skill-bench/tasks/",)
+DATED_DATA = ("benchmarks/skill-bench/tasks/", "repo-kit/skeleton/python-uv/uv.lock")
 SAMPLE_DATE = "-".join(("2000", "01", "31"))  # joined, so this line holds no date
 # The one home name that is documentation, not a person.
 HOME_OK = {"user"}
