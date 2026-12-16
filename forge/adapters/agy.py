@@ -123,7 +123,13 @@ def _common_skills():
     raw = sk.get("common_skills") if isinstance(sk, dict) else []
     if not isinstance(raw, list):
         return []
-    return list(dict.fromkeys(s for s in raw if isinstance(s, str) and s.strip()))
+    names = list(dict.fromkeys(s for s in raw if isinstance(s, str) and s.strip()))
+    # The entry's path is skills/, whose children are the groups: a grouped skill is matched by its relative path, never its bare name.
+    from forge import skills
+    where = {}
+    for rel, name, _ in skills._walk(os.path.join(lib.STACK, "skills")):
+        where.setdefault(name, "/".join(rel + (name,)))
+    return [where.get(n, n) for n in names]
 
 
 def _forge_skills_path():
