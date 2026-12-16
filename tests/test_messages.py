@@ -390,15 +390,15 @@ def scenario_inplace(c):
 
 def scenario_register(c):
     """The command a refusal outside a project suggests registers the folder it was run from: for a folder whose name is not a project name
-    (`My App`) as well as for one whose name is. (CodeRabbit, pull request 187: `forge new '/srv/My App'` was refused as not kebab-case.)"""
+    (`My App`) as well as for one whose name is. (CodeRabbit, pull request 187: `forge new '/srv/My App'` (now `forge project add`) was refused as not kebab-case.)"""
     out = []
     looked = 0
     for base, label in (("My App", "my-app"), ("plain-app", "plain-app")):
         d = os.path.join(c.w.root, "projects", base)  # inside the toy world: its HOME check refuses projects outside it
         os.makedirs(d)
         code, so, se = c.forge(["start", "@toy-b"], cwd=d)
-        found = re.search(r"`forge (new [^`]*)`", se)
-        want("register %r: `forge start` outside a project refuses and suggests `forge new ...`" % base, (code, bool(found)), (2, True))
+        found = re.search(r"`forge (project add [^`]*)`", se)
+        want("register %r: `forge start` outside a project refuses and suggests `forge project add ...`" % base, (code, bool(found)), (2, True))
         if not found:
             continue
         words = shlex.split(found.group(1))

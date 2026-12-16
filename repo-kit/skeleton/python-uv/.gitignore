@@ -1,0 +1,4 @@
+# The virtualenv `uv sync` makes and the caches Python and pytest leave.
+.venv/
+__pycache__/
+.pytest_cache/

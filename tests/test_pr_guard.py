@@ -605,7 +605,7 @@ def case_writes():
 def case_sync_calls():
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import test_new as tn
-    w = tn.World("guard")
+    w = tn.World("guard", origin=False)
     try:
         log = os.path.join(w.top, "gh.log")
         bin_dir = os.path.join(w.top, "ghbin")
@@ -617,13 +617,13 @@ def case_sync_calls():
         proj = project_repo(w.top, "gp", "https://github.com/o/gp.git")
         write(os.path.join(w.root, "config", "projects", "gp.claude.json"),
               json.dumps({"project_path": proj, "default_branch_protected": True}))
-        code, out = w.forge("guard", env=env)
+        code, out = w.forge("guard", env=env, raw=True)
         armed = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
         check(any("repos/o/gp" in c for c in armed), "control: forge guard in this world made no gh call for the guarded project (exit %s): %s %s" % (code, armed, out))
         open(log, "w").close()
         for argv in (["sync"], ["sync", "--all"], ["skills"]):
-            w.forge(*argv, env=env)
-        w.forge("session-start", env=env, cwd=proj)
+            w.forge(*argv, env=env, raw=True)
+        w.forge("session-start", env=env, cwd=proj, raw=True)
         called = open(log).read().split("\n")[:-1] if os.path.exists(log) else []
         check(not called, "forge sync dry-run called gh: %s" % called)
         subprocess.run([shutil.which("gh", path=env["PATH"]), "api", "repos/o/r"], env=env, capture_output=True)

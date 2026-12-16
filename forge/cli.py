@@ -2,7 +2,7 @@
 
   forge init             first run for a new checkout: config/forge.json, a project file for the checkout itself,
                          an empty registry and secrets file, then sync --apply --all and doctor
-  forge new PATH         register a project: config/projects/NAME.claude.json, then sync --apply NAME
+  forge project add DIR|NAME  set up a project: config/projects/NAME.claude.json, sync, repo kit, review gate, Linear
   forge sync [NAME | --all] [--apply]  regenerate every project's config (or NAME's), in a fixed order, one run at a time
   forge skills [--apply] the online skills and the skill links (~/.claude/skills), which belong to the machine, not to a project
   forge doctor [NAME]    one line per check: what is broken, and the command that fixes it;
@@ -48,7 +48,7 @@ import sys
 import tempfile
 import traceback
 
-from forge import accounts, adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
+from forge import adapters, completion, configure, launch, lib, lockfile, owned, profiles, run, shim, skills, sysutil, toolchain, update, usage
 from forge import world as worlds
 from forge import new as new_cmd
 
@@ -2446,7 +2446,6 @@ def cmd_metrics(a):
 # --- forge init and forge new (in the data history: docs/portable-design.md section 6): what a new checkout and a new project
 # need before the generators have anything to read. Both only create: a file that is already there is kept.
 EXAMPLES = os.path.join(lib.ROOT, "examples")
-KEBAB = new_cmd.KEBAB
 # What init asks about, and what it asks. The others are switched on by hand with --with.
 QUESTIONS = {a.NAME: "%s found: manage its config too? [Y/n]" % a.TITLE for a in adapters.registry() if a.OPTIONAL}
 # Local, never shared: the data history must not take a secret or a file the generators rewrite.
@@ -2612,47 +2611,22 @@ def cmd_init(a):
         print("! forge init: failed -- %s" % ", ".join("%s (exit %d)" % f for f in failed))
     print("put your own skills in %s/skills/<name>/SKILL.md (git ignores them; forge init --track versions them), "
           "then run forge skills --apply" % lib.ROOT)
-    print("next: forge new <path>")
+    print("next: forge project add <path>")
     return 1 if failed else 0
 
 
 def cmd_new(a):
+    """`forge new @NAME` makes a session profile; everything else it once did is `forge project add`."""
     if not os.path.exists(lib.SETTINGS):
         print("! forge new: config/forge.json missing -- run bin/forge init")
         return 1
-    code = new_cmd.route(a)  # a name is made there; a directory comes back as None, to be registered below
-    if code is not None:
-        return code
-    path = os.path.realpath(os.path.expanduser(a.path))
-    if not os.path.isdir(path):
-        print("! forge new: %s is not a directory" % a.path)
-        return 1
-    name = a.name or os.path.basename(path)
-    if not KEBAB.match(name):
-        print("! forge new: %r is not a kebab-case name (lowercase letters and digits, single dashes between them) "
-              "-- pass --name" % name)
-        return 1
-    target = os.path.join(lib.PROJECTS, name + ".claude.json")
-    if os.path.lexists(target):
-        print("! forge new: %s is already registered (config/projects/%s.claude.json)" % (name, name))
-        return 1
-    ok, why = lib.may_write()
-    if not ok:
-        print(why)
-        return 1
-    project = json.loads(example_text("project.claude.json"))
-    project.update(project=name, project_path=lib.portable(path), writes_tracked_files=bool(a.writes_tracked_files))
-    shared = new_cmd.shared_in(path)
-    if shared:
-        project, why = new_cmd.with_shared(project, name, lib.settings())
-        if why:
-            print("! forge new: nothing written, %s: %s" % (new_cmd.SHARED_FILE, why))
-            return 2
-    lib.write_text(target, lib.dumps(project) + "\n")
-    print("wrote  %s" % os.path.relpath(target, lib.ROOT), flush=True)
-    if shared:
-        print("shared %s: the project's setup is read from it at every sync" % new_cmd.SHARED_FILE, flush=True)
-    return lib.run(["bin/forge", "sync", "--apply", name]).returncode
+    if a.stack is not None or not a.path.startswith("@"):
+        return new_cmd.moved(a)
+    return new_cmd.create_profile(a)
+
+
+def cmd_project(a):
+    return new_cmd.add(a)
 
 
 def _publish():
@@ -2853,38 +2827,48 @@ def build_parser():
     i.add_argument("--without", dest="without_names", type=names_list, default=[], metavar="a,b", help="leave these integrations off")
     i.add_argument("--track", action="store_true", help="also make .forge-data.git, a local history of your data")
     i.set_defaults(fn=cmd_init)
-    i = sub.add_parser("new", help="a project: register a directory, or make one from a name; then sync --apply NAME", formatter_class=RAW,
-                       description="forge new PATH registers the directory PATH (its file, then sync --apply NAME). "
-                                   "forge new NAME, a bare word that is no directory here, makes the project: its folder, git init, "
-                                   ".gitignore, README.md, its file and its skill row, then sync --apply NAME; a dry-run unless --apply. "
-                                   "A path form (a /, or a leading . or ~) is always registered; a bare word that is a directory here is registered too. "
-                                   "forge new @NAME, run in a project's folder, makes the session profile NAME for it. In a terminal, what no flag "
-                                   "answers is asked, in this order: profiles, skills (sets, then the final list), servers, memory, what the stack asks.",
-                       epilog=examples("forge new ~/dev/myapp", "forge new . --name my-app", "forge new ~/dev/site --writes-tracked-files"))
-    i.add_argument("path", metavar="PATH|NAME|@NAME", help="an existing directory to register, or the name of a project to make (kebab-case)")
-    i.add_argument("--name", help="registering: the project's name (kebab-case; default: the directory's name)")
-    i.add_argument("--writes-tracked-files", action="store_true", help="registering: let forge write files that are tracked in the project")
-    i.add_argument("--path", dest="parent_dir", metavar="DIR", help="making: the folder to make the project in (default: projects_dir of config/forge.json)")
-    i.add_argument("--stack", metavar="STACK", help="making: the project's stack, which decides its .gitignore (generic)")
-    i.add_argument("--framework", action="store_true", help="making: turn the agent framework on: framework true, factory off, the stack's checks, and its plugins as plugins_keep; then print a handover for the agent to settle protected_paths and checks_quick")
-    i.add_argument("--yes", action="store_true", help="making: ask nothing, even in a terminal. With none of the question flags that is the old command; with one, every other question needs its flag (none is an answer) and the error names all that are missing")
-    i.add_argument("--apply", action="store_true", help="making: write; without it, only print the plan")
-    i.add_argument("--account-server", action="append", default=[], metavar="SERVICE[=PIN]",
-                   help="making: an account-scoped OAuth server that gets its own <service>-NAME entry in config/mcp-registry.json and is listed in the project's servers, "
-                        "e.g. posthog=<project id>; repeat for each. Services: " + ", ".join(sorted(accounts.SERVICES)))
-    i.add_argument("--no-baseline", action="store_true", help="making: leave out the project's skill_keep.extras row in config/forge.json (a client site that stays bare)")
-    i.add_argument("--no-git", action="store_true", help="making: no git init in the new folder")
-    i.add_argument("--profiles", metavar="A,B", help="question 1: the profiles the project offers (none: no profile); each is then asked like the project")
-    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 2: the skill groups (the group folders of skills/; --sets is the old name); repeat for several profiles. A scoped value replaces the unscoped one for that profile; it does not add to it")
-    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the sets give (a scoped value replaces the unscoped one for that profile)")
-    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each (an account server is <service>-<project>; a scoped value replaces the unscoped one for that profile)")
-    i.add_argument("--memory", metavar="NAME|none", help="question 4: the project's memory: lite (the claude-mem-lite plugin, added to plugins_keep) or none")
-    i.add_argument("--check", action="append", metavar="CMD", help="question 5: one of the stack's checks, written as the project's checks")
-    i.add_argument("--plugin", action="append", metavar="NAME", help="question 5: one of the stack's plugins; the project then keeps only these (besides the common ones)")
-    i.add_argument("--ui", action="store_true", help="question 5: the project has a user interface (ui: true)")
-    i.add_argument("--command-guard", dest="command_guard", action="store_true", help="question 5: command_guard: true")
-    i.add_argument("--worktree-guard", dest="worktree_guard", action="store_true", help="question 5: worktree_guard: true")
+    i = sub.add_parser("new", help="a session profile of this project (forge new @NAME); a project is forge project add", formatter_class=RAW,
+                       description="forge new @NAME, run in a project's folder, makes the session profile NAME for it. In a terminal, what no flag "
+                                   "answers is asked, in this order: profiles, skills (groups, then the final list), servers, memory. "
+                                   "Setting up a project, new or already there, is `forge project add`; forge new NAME and --stack exit 2 naming it.",
+                       epilog=examples("forge new @review --apply"))
+    i.add_argument("path", metavar="@NAME", help="the profile to make for the project of this folder")
+    i.add_argument("--stack", metavar="STACK", help=argparse.SUPPRESS)
+    i.add_argument("--yes", action="store_true", help="ask nothing, even in a terminal. With one of the question flags, every other question needs its flag (none is an answer) and the error names all that are missing")
+    i.add_argument("--apply", action="store_true", help="write; without it, only print the plan")
+    i.add_argument("--profiles", metavar="A,B", help=argparse.SUPPRESS)
+    i.add_argument("--groups", "--sets", dest="sets", action="append", metavar="[@PROFILE:]GROUP,GROUP", help="question 2: the skill groups (the group folders of skills/; --sets is the old name)")
+    i.add_argument("--skills", action="append", metavar="[@PROFILE:]a,b", help="question 2: the final list of skills, replacing what the groups give")
+    i.add_argument("--server", action="append", metavar="[@PROFILE:]NAME", help="question 3: an MCP server of the registry; repeat for each")
+    i.add_argument("--memory", metavar="NAME|none", help=argparse.SUPPRESS)
+    i.add_argument("--check", action="append", metavar="CMD", help=argparse.SUPPRESS)
+    i.add_argument("--plugin", action="append", metavar="NAME", help=argparse.SUPPRESS)
+    i.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--command-guard", dest="command_guard", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--worktree-guard", dest="worktree_guard", action="store_true", help=argparse.SUPPRESS)
     i.set_defaults(fn=cmd_new)
+    pr = sub.add_parser("project", help="set up a project, new or already there, to the whole system", formatter_class=RAW)
+    psub = pr.add_subparsers(dest="verb", required=True)
+    pa = psub.add_parser("add", help="a project: its file, instructions, plugins, hooks and guards, repo kit, review gate and Linear project; a dry-run unless --apply",
+                         formatter_class=RAW,
+                         description="forge project add DIR adopts the folder DIR; forge project add NAME --template T makes the project NAME in projects_dir (or --path), "
+                                     "from the template T of examples/templates/. It prints sections: project file, instructions, plugins, .fwx/, hooks and guards, "
+                                     "repository (repo kit, ruleset, review gate), Linear, missing and doctor. Without --apply it writes nothing. A step another program "
+                                     "refuses (GitHub, a plugin's setup command) is listed under missing with its words and the rest goes on.",
+                         epilog=examples("forge project add ~/dev/myapp", "forge project add myapp --template python --apply",
+                                         "forge project add ~/dev/myapp --team --plugin fwx --no-guard --apply"))
+    pa.add_argument("target", metavar="DIR|NAME", help="a folder that exists, to adopt, or the name of a project to make (kebab-case)")
+    pa.add_argument("--template", metavar="TEMPLATE", help="making: the project's template, which decides its .gitignore and checks (one folder of examples/templates/)")
+    pa.add_argument("--path", dest="parent_dir", metavar="DIR", help="making: the folder to make the project in (default: projects_dir of config/forge.json)")
+    pa.add_argument("--name", help="adopting: the project's name (kebab-case; default: the folder's name)")
+    pa.add_argument("--writes-tracked-files", action="store_true", help="adopting: let forge write files that are tracked in the project")
+    pa.add_argument("--team", action="store_true", help="team mode: team true, and the team's fields in the checkout's .claude/forge-project.json, which the project's file points at")
+    pa.add_argument("--plugin", action="append", metavar="NAME", help="list a forge plugin of plugins/ in the project (repeat); each one's setup commands run with --apply")
+    pa.add_argument("--no-guard", action="store_true", help="leave the guard out: no default_branch_protected, no review gate caller; the gate is listed under missing")
+    pa.add_argument("--no-guard-reason", metavar="WHY", help="with --no-guard: what `missing` says about the review gate")
+    pa.add_argument("--no-git", action="store_true", help="making: no git init in the new folder")
+    pa.add_argument("--apply", action="store_true", help="write; without it, only print the plan")
+    pa.set_defaults(fn=cmd_project)
     c = sub.add_parser("completion", help="print the completion script of a shell: commands, flags, projects, profiles and --on/--off values, asked of forge at every tab",
                        formatter_class=RAW, epilog=examples("forge completion fish > ~/.config/fish/conf.d/forge-completion.fish",
                                                             "forge completion zsh > ~/.zsh/forge-completion.zsh    # then, after compinit: source ~/.zsh/forge-completion.zsh",

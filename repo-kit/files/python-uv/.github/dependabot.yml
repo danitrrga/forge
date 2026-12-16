@@ -1,0 +1,40 @@
+version: 2
+# Shape copied from Kaneo (.github/dependabot.yml, MIT).
+#
+# The cooldown matches exclude-newer in uv.toml ("3 days"): a version younger than three days
+# is one uv would refuse to resolve anyway. The two change together.
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      # Every minor and patch bump in one PR, to keep lockfile churn down. Majors still open
+      # one by one so each is reviewed.
+      uv-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      # Same split as uv: minor and patch together, majors one by one.
+      actions-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
