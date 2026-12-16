@@ -18,7 +18,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 SERVER = "newcomer-echo"
-LINUX_ONLY_ROWS = ("memory", "toolchain", "consent", "profiles")
+LINUX_ONLY_ROWS = ("memory", "consent", "profiles")
 
 
 def forge(*args):

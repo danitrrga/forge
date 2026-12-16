@@ -71,6 +71,11 @@ def run(linux):
 
 def main():
     want("cli.LINUX_ONLY names the Linux-only rows", sorted(cli.LINUX_ONLY), sorted(EXPECT))
+    # Seen failing: "FAIL the newcomer run's Linux-only rows are cli.LINUX_ONLY -- got ['consent', 'memory', 'profiles', 'toolchain'], want ['consent', 'memory', 'profiles']"
+    # (CI Newcomer on macOS and Windows: "off Linux, doctor does not SKIP the Linux-only row(s) toolchain").
+    sys.path.insert(0, os.path.join(sandbox.FORGE, "scripts", "dev"))
+    import newcomer  # noqa: E402
+    want("the newcomer run's Linux-only rows are cli.LINUX_ONLY", sorted(newcomer.LINUX_ONLY_ROWS), sorted(cli.LINUX_ONLY))
     want("every Linux-only row is a row of the real doctor", sorted(n for n in cli.LINUX_ONLY if n not in [r[0] for r in cli.CHECKS]), [])
     levels, ran = run(linux=False)
     for name in EXPECT:
