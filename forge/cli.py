@@ -2650,6 +2650,12 @@ def _publish():
     return publish
 
 
+def _stack_io():
+    """forge.stack_io, imported only when import or export runs, like _publish."""
+    from forge import stack_io
+    return stack_io
+
+
 def _uninstall():
     """forge.uninstall, imported only when it runs, like _publish."""
     from forge import uninstall
@@ -2890,6 +2896,22 @@ def build_parser():
                                                             "forge completion bash > ~/.bash_forge-completion    # then: source ~/.bash_forge-completion"))
     c.add_argument("shell", choices=completion.SHELLS, help="the shell to print it for; nothing is installed")
     c.set_defaults(fn=lambda a: completion.cmd(a, p))
+    im = sub.add_parser("import", help="take skill groups and MCP servers from another stack (a folder or a git URL) into yours", formatter_class=RAW,
+                        description="Copies skills/GROUP and the registry entries of the source into your stack and records the source, its commit and a sha256 per "
+                                    "file in config/imports.json. Profiles, hooks, permissions, forge.json and credentials are never taken (named as left out). "
+                                    "--update takes upstream's changes and keeps, naming it, each file you edited. A server with a literal secret is refused.",
+                        epilog=examples("forge import ~/other-stack --group web --server exa", "forge import ~/other-stack --group web --update"))
+    im.add_argument("source", metavar="SRC", help="a folder or a git URL of the stack's shape (skills/, config/mcp-registry.json)")
+    im.add_argument("--group", action="append", metavar="NAME", help="a skill group, a folder of skills/ (repeat)")
+    im.add_argument("--server", action="append", metavar="NAME", help="a server of config/mcp-registry.json (repeat)")
+    im.add_argument("--update", action="store_true", help="take upstream's changes to what was imported before, keeping files you edited")
+    im.set_defaults(fn=lambda a: _stack_io().cmd_import(a))
+    ex = sub.add_parser("export", help="write skill groups and MCP servers of your stack as a folder another forge imports", formatter_class=RAW,
+                        epilog=examples("forge export --group web --server exa ~/out"))
+    ex.add_argument("out", metavar="OUT", help="the folder to write (absent or empty)")
+    ex.add_argument("--group", action="append", metavar="NAME", help="a skill group (repeat)")
+    ex.add_argument("--server", action="append", metavar="NAME", help="a registry server (repeat)")
+    ex.set_defaults(fn=lambda a: _stack_io().cmd_export(a))
     u = sub.add_parser("uninstall", help="take out what forge wrote; a dry-run unless --apply")
     u.add_argument("--apply", action="store_true", help="remove; without it, only show what would go")
     scope = u.add_mutually_exclusive_group()
