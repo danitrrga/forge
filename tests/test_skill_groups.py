@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Skill groups: the owner's skills sit in group folders of skills/ (skills/<group>/<skill>/SKILL.md, nested), are linked flat, and a
+project names a whole folder with `@group`.
+
+A toy checkout and a toy HOME; nothing of this machine is read. Seen failing on 647ffee (the phase base, before the shared walker):
+  FAIL relink_skills links ['defuddle'...]: the mirror holds ['marketing', 'web'], want ['defuddle', 'openseo-a', 'research', 'solo']
+      (the script linked skills/web as a skill named web, and the group folders held no skill of their own)
+  FAIL @web in a project's skills_keep: ['@web', ...] -- the project kept the entry as written and no group answered to it
+  FAIL skills_row: no such row (a second leaf named defuddle was not looked for)
+  FAIL a skill_keep.sets key is refused: settings() accepted it
+Negative controls, each put back: the walker entering a leaf (skills/web/defuddle/ref/SKILL.md becomes a second skill), the duplicate
+check removed (the doctor row passes with two defuddle), the `sets` refusal removed."""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sandbox  # noqa: E402
+
+sandbox.need_symlinks()
+top = sandbox.mkdtemp("skill-groups-")
+root, home = os.path.join(top, "forge"), os.path.join(top, "home")
+os.makedirs(os.path.join(root, "config", "projects"))
+os.makedirs(home)
+sandbox.set_home(home)
+sandbox.mini_root(root, os.path.join("scripts", "sync", "relink_skills.py"))
+from forge import lib, skills, world  # noqa: E402
+
+failures = []
+
+
+def want(label, got, expected):
+    if got != expected:
+        failures.append("%s = %r, want %r" % (label, got, expected))
+
+
+def put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+def skill(*parts):
+    put(os.path.join(root, "skills", *parts, "SKILL.md"), "---\nname: %s\ndescription: toy\n---\n" % parts[-1])
+
+
+for parts in (("web", "defuddle"), ("web", "research"), ("marketing", "seo", "openseo-a"), ("marketing", "copy"), ("solo",)):
+    skill(*parts)
+put(os.path.join(root, "skills", "web", "defuddle", "ref", "notes.md"), "a file below a skill is not a skill\n")
+skill("web", "defuddle", "ref", "deep")  # a folder with a SKILL.md below a leaf: the leaf is not entered
+put(os.path.join(root, "skills", "_private", "hidden", "SKILL.md"), "x\n")  # a `_` folder is left out
+SETTINGS = {"integrations": {"codex": False}, "skill_keep": {"common_skills": ["solo"], "extras": {}}}
+put(os.path.join(root, "config", "forge.json"), json.dumps(SETTINGS))
+lib.ROOT, lib.PROJECTS, lib.SETTINGS = root, os.path.join(root, "config", "projects"), os.path.join(root, "config", "forge.json")
+lib._settings.cache_clear()
+SK = os.path.join(root, "skills")
+
+# relink: linked flat, never a group's name
+env = sandbox.bare_env(home, top)
+r = subprocess.run([sys.executable, os.path.join(root, "scripts", "sync", "relink_skills.py"), "--apply"], cwd=top, env=env,
+                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+mirror = os.path.join(home, ".claude", "skills")
+got = sorted(os.listdir(mirror)) if os.path.isdir(mirror) else []
+want("relink_skills exit", r.returncode, 0)
+want("relink_skills links the leaves flat (output: %s)" % r.stdout.strip()[-200:], got, ["copy", "defuddle", "openseo-a", "research", "solo"])
+want("a link reaches the leaf in its group folder", os.path.realpath(os.path.join(mirror, "openseo-a")),
+     os.path.realpath(os.path.join(SK, "marketing", "seo", "openseo-a")))
+
+# a project: `@group` in skills_keep enables the folder's skills; the common layer is computed at load; no file is written
+prof = os.path.join(lib.PROJECTS, "app.claude.json")
+text = json.dumps({"skills_keep": ["mine", "@web", "@marketing/seo"]})
+put(prof, text)
+loaded = lib.projects()["app"]["skills_keep"]
+want("@web and @marketing/seo in a project's skills_keep, common layer on top", loaded, ["mine", "defuddle", "research", "openseo-a", "solo"])
+want("the raw file keeps @web", lib.projects(raw=True)["app"]["skills_keep"], ["mine", "@web", "@marketing/seo"])
+claude, _ = world.World().claude_projects([prof])
+want("the loaded world gives the same list", claude[prof]["skills_keep"], loaded)
+with open(prof, encoding="utf-8") as fh:
+    want("loading writes no project file", fh.read(), text)
+
+# the walker: leaves flat by their own name, groups by folder path, nested ones too
+if not hasattr(skills, "leaves"):
+    failures.append("skills.leaves: the shared walker does not exist")
+else:
+    found, clashes = skills.leaves(SK)
+    want("leaves", sorted(found), ["copy", "defuddle", "openseo-a", "research", "solo"])
+    want("the leaf's path is its folder, group included", found.get("openseo-a"), os.path.join(SK, "marketing", "seo", "openseo-a"))
+    want("no clash in a clean tree", clashes, [])
+    want("groups", skills.groups(SK), {"web": ["defuddle", "research"], "marketing": ["copy", "openseo-a"], "marketing/seo": ["openseo-a"]})
+    want("@web and @marketing/seo expand in place, an unknown group stays",
+         skills.expand_groups(["a", "@web", "@marketing/seo", "@nope"], skills.groups(SK)),
+         ["a", "defuddle", "research", "openseo-a", "@nope"])
+
+
+# the doctor's skills row: PASS saying how many it looked at, FAIL on a second leaf with the same name, naming both paths
+from forge import cli  # noqa: E402
+if not hasattr(cli, "skills_row"):
+    failures.append("skills_row: no such row (a second leaf named defuddle is looked for by nobody)")
+else:
+    res = cli.skills_row()
+    want("skills row on a clean tree", (res.level, "5 skill(s) in 3 group(s)" in res.detail), ("PASS", True))
+    skill("other", "defuddle")
+    res = cli.skills_row()
+    want("skills row with a second defuddle", (res.level, os.path.join("web", "defuddle") in res.detail, os.path.join("other", "defuddle") in res.detail),
+         ("FAIL", True, True))
+
+# skill_keep.sets is refused, naming the folders that replace it
+put(lib.SETTINGS, json.dumps(dict(SETTINGS, skill_keep={"sets": {"web": ["defuddle"]}})))
+lib._settings.cache_clear()
+try:
+    lib.settings()
+    failures.append("a skill_keep.sets key is refused: settings() accepted it")
+except SystemExit as e:
+    want("the refusal names the group folders", "group folder" in str(e) and "skill_keep.sets" in str(e), True)
+
+for msg in failures:
+    print("FAIL", msg)
+print("%d failure(s)" % len(failures))
+sandbox.cleanup(bool(failures))
+sys.exit(1 if failures else 0)
