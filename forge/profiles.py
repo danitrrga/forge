@@ -24,6 +24,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import time
 
@@ -499,12 +500,30 @@ def _problem(project, prof, profile):
     return None
 
 
+# The claude that has --system-prompt-snapshot off, which a resume of a session with instructions needs (DTC-327).
+INSTRUCTIONS_FLOOR = (2, 1, 283)
+
+
+def _claude_below_floor(claude):
+    """None when `claude --version` prints INSTRUCTIONS_FLOOR or newer, else one phrase saying what it printed."""
+    try:
+        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        return "claude --version did not run (%s)" % type(e).__name__
+    m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", r.stdout)
+    if not m:
+        return "claude --version printed no version number"
+    got = tuple(int(x) for x in m.groups())
+    return None if got >= INSTRUCTIONS_FLOOR else "this one is %s" % ".".join(m.groups())
+
+
 def doctor_row(only=None):
     """The `profiles` row of forge doctor (just project `only`, when given): for each project that declares `profiles` (a frozen
     one receives none and is left out), every offered profile resolves, is not empty and has session files that can be built, and
     `claude` is on PATH (forge start @NAME runs it). A FAIL names `project/profile` and the cause, never a secret's value. How many
     projects and profiles it looked at is in the detail; zero where a project declares profiles is a FAIL, and no project declaring
-    them is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for."""
+    them is a SKIP, NOT RUN, NOT ARMED, in which `claude` is not looked for. When a profile carries `instructions`, `claude --version`
+    must be INSTRUCTIONS_FLOOR or newer (asked only then)."""
     wanted = {n: p for n, p in sorted(lib.projects().items()) if isinstance(p.get("profiles"), dict) and (only is None or n == only)}
     frozen = [n for n, p in wanted.items() if p.get("frozen")]
     wanted = {n: p for n, p in wanted.items() if n not in frozen}
@@ -512,19 +531,26 @@ def doctor_row(only=None):
     if not wanted:
         who = "project %s declares no profiles" % only if only else "no project declares profiles"
         return lib.Result("SKIP", "profiles", lib.NOT_ARMED + "%s%s, so no profile was looked at" % (who, note))
-    looked, problems = 0, []
+    looked, problems, carries = 0, [], []
     for name, prof in wanted.items():
         for profile in prof["profiles"]["offered"]:  # the profiles looked at
             looked += 1
             why = _problem(name, prof, profile)
             if why:
                 problems.append("%s/%s: %s" % (name, profile, why))
+            elif definition(profile)["instructions"]:
+                carries.append("%s/%s" % (name, profile))
     head = "looked at %d project(s) (%s), %d profile(s)" % (len(wanted), ", ".join(wanted), looked)
     if not looked:
         problems.append("a check that saw no profile is not a pass (does profiles.offered of %s hold one?)" % ", ".join(wanted))
     claude = shutil.which("claude", path=os.environ.get("PATH", os.defpath))
     if not claude:
         problems.append("claude is not on PATH: forge start @NAME runs it; install Claude Code or put its folder on PATH")
+    if claude and carries:
+        old = _claude_below_floor(claude)
+        if old:
+            problems.append("%s carry instructions, which need claude %s or newer (--system-prompt-snapshot off): %s; upgrade Claude Code"
+                            % (", ".join(carries), ".".join(map(str, INSTRUCTIONS_FLOOR)), old))
     if problems:
         return lib.Result("FAIL", "profiles", "%s%s: %s" % (head, note, " | ".join(problems)))
     return lib.Result("PASS", "profiles", "%s%s: each resolves, adds something of its own and has session files that build; claude is at %s"
