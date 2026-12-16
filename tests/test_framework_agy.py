@@ -55,7 +55,8 @@ os.makedirs(lib.PROJECTS, exist_ok=True)
 failures, looked = [], [0]
 _cfg_n = [0]
 
-FWX_ROOT = os.path.join(sandbox.FORGE, "plugins", "fwx")
+FWX_ROOT = os.path.join(lib.MACHINE, "plugins", "fwx")  # the plugin as installed: a folder of the toy ~/.forge/plugins, a copy of this checkout's
+shutil.copytree(os.path.join(sandbox.FORGE, "plugins", "fwx"), FWX_ROOT, ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))
 
 
 def check(label, ok, detail=""):
