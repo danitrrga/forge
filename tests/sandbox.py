@@ -259,11 +259,13 @@ def unshare_ok(ns=UNSHARE):
     return r.stdout.strip() == "unreachable", (r.stdout + r.stderr).strip()
 
 
-def mini_root(root, *scripts):
+def mini_root(root, *scripts, stack=None):
     """A toy checkout at root: forge/__init__.py, forge/lib.py (every writer's guard) and forge/sysutil.py (which lib imports), forge/gitblock.py (which
     forge/owned.py imports, and a toy that copies owned.py needs), forge/skills.py with forge/mcp.py and forge/owned.py, forge/plugins.py (relink_skills.py links the plugins' skills)
     (sync_skill_keep.py reads the skills of ~/.claude/skills through skills.skill_dirs), the adapter registry forge/adapters/ (lib reads
-    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path."""
+    lib.INTEGRATIONS from it) and each of `scripts`, a path relative to this checkout, at the same path. The empty config/forge.json
+    is the stack's (`stack`, the toy `~/forge`: lib.settings() reads it there); root/config/ when none is given, which only a world
+    whose lib.STACK is that root reads."""
     adapters = [os.path.join("forge", "adapters", n) for n in sorted(os.listdir(os.path.join(FORGE, "forge", "adapters")))
                 if n.endswith(".py")]
     for rel in adapters + [os.path.join("forge", "__init__.py"), os.path.join("forge", "lib.py"), os.path.join("forge", "sysutil.py"),
@@ -271,7 +273,7 @@ def mini_root(root, *scripts):
                 os.path.join("forge", "mcp.py"), os.path.join("forge", "skills.py"), os.path.join("forge", "plugins.py")] + list(scripts):
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
         shutil.copy(os.path.join(FORGE, rel), os.path.join(root, rel))
-    cfg = os.path.join(root, "config", "forge.json")  # lib.settings() exits without it, and plugins.cross reads it: an empty one, a test's own wins
+    cfg = os.path.join(stack or root, "config", "forge.json")  # lib.settings() exits without it, and plugins.cross reads it: an empty one, a test's own wins
     if not os.path.exists(cfg):
         os.makedirs(os.path.dirname(cfg), exist_ok=True)
         with open(cfg, "w", encoding="utf-8", newline="\n") as fh:
