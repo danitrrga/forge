@@ -58,6 +58,9 @@ ROWS = [
     ("walk stop", None, "walk", ["stop"], "close a run's browser sessions, remove its login and profiles and stop the app: --run R | --dir D"),
     ("walk browser", None, "walk", ["browser"], "drive the run's headless browser as one session, through the agent-browser verbs a walk may use: --run R SESSION VERB [ARGS...]"),
     ("walk converge", None, "walk", ["converge"], "turn the verifiers' verified-*.json of a run into fix.json (for fwx wave run --fix) and contradicted.json: --run R"),
+    # a pull request
+    ("pr status", None, "pr", ["status"], "one line for a PR: its state, checks passed of total, the Review gate, auto-merge and head: N"),
+    ("pr wait", None, "pr", ["wait"], "wait on a PR and print that line with its outcome: exit 0 merged, 1 failed or conflicting or closed, 3 the owner's move, 124 still waiting at --timeout (1500 s), 77 no gh: N [--timeout S]"),
     # a project's GitHub and Linear state
     # the waves of a part and the checkout an agent writes in
     ("wave", "wave summary", "wave", ["summary"], "did a run's gate pass (the default of `wave`): --run R [--part-dir D]; --part-dir D --facts: what a finished part left"),
@@ -89,8 +92,8 @@ _DECISIONS_NOW = "gone: a phase's decisions are lines of `## Decisions` in its c
 GONE = {
     ("decision",): _DECISIONS_NOW,
     ("state", "decision"): _DECISIONS_NOW,
-    ("project", "state"): "gone: use `gh pr list --json number,title,headRefName,statusCheckRollup` (open PRs and their checks), "
-                          "`gh run list --branch <default> --limit 1` (the default branch's CI) and the tracker's own tool (open issues)",
+    ("project", "state"): "gone: use `fwx pr status N` (one PR, its checks and its gate), `gh run list --branch <default> --limit 1` (the default branch's CI) "
+                          "and the tracker's own tool (open issues)",
 }
 # Options that come before the verb and take a value: `fwx linear --project NAME list`.
 LEADING = {"linear": ("--project",)}

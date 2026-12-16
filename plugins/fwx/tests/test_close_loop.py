@@ -10,6 +10,8 @@ Seen red on the code before it (the close's pass found a finding and a part run 
   FAIL: a finding back on every pass: the close ends needs-owner naming r4-F1 -> got needs-owner without the id ('the closing review found findings to fix')
   FAIL: a close fix whose CI stays red: the close run is needs-owner, exit 3 -> got failed, exit 1: 'rounds exhausted (3/3)' (spend counted the phase's audit.tsv)
   FAIL: a council seat that fails once: its second launch is on claude -> got [('antigravity', 'gemini-4-neon'), ('antigravity', 'gemini-4-neon')]
+  FAIL: one end mail after the arm: got ['[01-alpha] run ... done'], want ['[01-alpha] close done']
+  FAIL: an update with nothing to fix runs the gate: got [{'update': True}], want [{'update': True}, {'final': True}]
 """
 import json
 import os
@@ -138,13 +140,15 @@ def case_resolved_update_base(S):
     helpers.git(repo, "checkout", "-q", "phase")
     r = object.__new__(run_mod.Run)
     r.top, r.args, r.head = repo, {"base": first}, helpers.git(repo, "rev-parse", "HEAD").strip()
+    r.st = {}
     r.at = lambda *a, **k: None
     seen = []
     r.review = lambda: seen.append(r.args["base"])
 
-    def resolved(branches, update=False):  # the resolver's branch, merged by a later call that has no `base`
-        helpers.git(repo, "merge", "-q", "--no-ff", "-m", "resolved", "refs/remotes/origin/master")
-        r.head = helpers.git(repo, "rev-parse", "HEAD").strip()
+    def resolved(branches, update=False, final=False):  # the resolver's branch, merged by a later call that has no `base`
+        if update:
+            helpers.git(repo, "merge", "-q", "--no-ff", "-m", "resolved", "refs/remotes/origin/master")
+            r.head = helpers.git(repo, "rev-parse", "HEAD").strip()
         return {"ok": True}
     r.merge = resolved
     real = run_mod.config.load
@@ -154,6 +158,76 @@ def case_resolved_update_base(S):
     finally:
         run_mod.config.load = real
     S.eq("a resolved pre-merge: the close reviews from the new merge-base", seen, [tip])
+
+
+def case_update_pushed(S):
+    """The update moved HEAD and the review found nothing to fix: the gate runs on the merged head, which pushes it; with no move, or when a fix's final merge already ran, no
+    merge is added. Red before: FAIL: an update with nothing to fix runs the gate: got [{'update': True}], want [{'update': True}, {'final': True}]"""
+    from fwx.execute import run as run_mod
+    repo = helpers.mkdtemp("fwx-closepush-")
+    helpers.git(repo, "init", "-q")
+    helpers.write(repo, "a.txt", "1\n")
+    helpers.git(repo, "add", "a.txt")
+    helpers.git(repo, "commit", "-qm", "first")
+    first = helpers.git(repo, "rev-parse", "HEAD").strip()
+    real = run_mod.config.load
+    run_mod.config.load = lambda *a, **k: {"project": {"default_branch": "master"}}
+
+    def case(moves, st=None):
+        r = object.__new__(run_mod.Run)
+        r.top, r.args, r.head = repo, {"base": first}, first
+        r.st = {} if st is None else st
+        r.at = lambda *a, **k: None
+        calls = []
+
+        def merge(branches, update=False, final=False):
+            calls.append({k: True for k, v in (("update", update), ("final", final)) if v})
+            if update and moves:
+                r.head = "moved"
+            return {"ok": True}
+        r.merge = merge
+        r.review = lambda: calls.append("review") or False
+        run_mod.integrate.update_base = lambda *a, **k: first
+        r.close_review()
+        return calls
+    saved = run_mod.integrate.update_base
+    try:
+        # Red before: FAIL: an update that moved HEAD gates the merged head before the review: got [{'update': True}, 'review', {'final': True}], want [{'update': True}, {'final': True}, 'review']
+        S.eq("an update that moved HEAD gates the merged head before the review, so a gate fix is reviewed", case(True), [{"update": True}, {"final": True}, "review"])
+        S.eq("no move: no extra merge", case(False), [{"update": True}, "review"])
+        # Red before: FAIL: a resumed close keeps the head it started from: got [{'update': True}, 'review'], want [{'update': True}, {'final': True}, 'review']
+        S.eq("a resume (HEAD already past the update) still gates the merged head", case(False, {"close_before": "older"}), [{"update": True}, {"final": True}, "review"])
+    finally:
+        run_mod.config.load = real
+        run_mod.integrate.update_base = saved
+
+
+def case_end_mail(S):
+    """The close inside a live Orca terminal with `--orchestrator` sends one status, `[<phase>] close <status>`, from its own terminal, after its last step; its body is the
+    close's last line. The closing run's own `finish()` sends no `run <R> ...` mail, a part run still does. Two closes: one with a closing review (the toy's reviewers
+    read too little for a medium parcel, so it ends failed: the mail says so) and a low parcel, which ends after the SKIP lines with no GitHub.
+    Red before: FAIL: one end mail after the arm: got ['[01-alpha] run ... done'], want ['[01-alpha] close done']"""
+    docs = {"tasks": [wp.task("T1", 1, ["README.md"])], "files": {"T1": {"README.md": "docs\n"}}}
+    for label, units, extra in (("reviewed", {"r1": {"mode": "ok", "findings": [FINDING]}, "fix-1": fixing(1)}, {}), ("low", {}, docs)):
+        w = close_world(units=units, **extra)
+        try:
+            st = w.state_json()
+            st.setdefault("terminals", {})["term_ext"] = {"title": "the owner's shell", "worktree": "path:elsewhere", "open": True}
+            helpers.write(w.dir, "state.json", json.dumps(st))
+            before = len(wr.sent(w, wr.ORCH))
+            r = helpers.fwx(w.cwd, "wave", "close", "--phase", w.part, "--orchestrator", wr.ORCH, env=w.env(ORCA_TERMINAL_HANDLE="term_ext"))
+            got = wr.sent(w, wr.ORCH)[before:]
+            phase = os.path.basename(w.part)
+            last = [x for x in r.stdout.splitlines() if x.strip()][-1] if r.stdout.strip() else ""
+            word = last.split(" ")[2].rstrip(":") if last.startswith("close %s " % phase) else None
+            S.ok("one end mail after the arm (%s): the close ends with its last line" % label, word in ("done", "failed"), repr(last))
+            S.eq("one end mail after the arm (%s): the subjects" % label, [m["subject"] for m in got], ["[%s] close %s" % (phase, word)])
+            S.ok("one end mail after the arm (%s): its body is the close's last line, from its own terminal" % label,
+                 len(got) == 1 and got[0]["sender"] == "term_ext" and got[0]["body"].strip() == last, "%r / %r" % (got, last))
+            if label == "low":
+                S.eq("one end mail after the arm (low): done, exit 0", (word, r.returncode, last), ("done", 0, last))
+        finally:
+            wr._cleanup_world(w)
 
 
 def case_council_fallback(S):
@@ -260,7 +334,7 @@ def case_trusted_edit(S):
 
 
 if __name__ == "__main__":
-    for case in (case_fix, case_own_rounds, case_every_pass, case_ci_red, case_resolved_update_base, case_council_fallback,
+    for case in (case_fix, case_own_rounds, case_every_pass, case_ci_red, case_resolved_update_base, case_update_pushed, case_end_mail, case_council_fallback,
                  case_council_fallback_resume, case_three_part_high, case_trusted_edit):
         case(s)
     s.done()

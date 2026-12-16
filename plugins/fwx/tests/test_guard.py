@@ -102,9 +102,18 @@ def case_config(root):
             ("new branch.<name>.remote on a raw url", None, [("branch.x.remote", "https://example.test/evil.git")], ["git config branch.x.remote changed"]),
             ("new branch.<name>.remote on a path", None, [("branch.x.remote", ".")], ["git config branch.x.remote changed"]),
             ("existing branch.<name>.remote edited", [("branch.x.remote", "origin")], [("branch.x.remote", "https://example.test/evil.git")], ["git config branch.x.remote changed"]),
-            ("existing branch.<name>.merge edited", [("branch.x.merge", "refs/heads/x")], [("branch.x.merge", "refs/heads/evil")], ["git config branch.x.merge changed"])):
+            ):
         S.eq("config %s" % label, config_changes(before, *sets), want)
     pushed = [("branch.x.remote", "origin"), ("branch.x.merge", "refs/heads/x")]
+    # Red before the fix: FAIL config existing branch.<name>.merge edited: got ['git config branch.x.merge changed'], want []
+    S.eq("config existing branch.<name>.merge edited", config_changes(pushed, ("branch.x.merge", "refs/heads/evil"), branches=["x"]), [])
+    S.eq("config existing branch.<name>.remote edited to a known remote", config_changes([("branch.x.remote", "origin"), ("remote.up.url", "https://example.test/c.git")],
+                                                                                    ("branch.x.remote", "up"), branches=["x"]), [])
+    S.eq("config existing branch.<name>.remote edited to a path", config_changes(pushed, ("branch.x.remote", "."), branches=["x"]), ["git config branch.x.remote changed"])
+    S.eq("config the phase branch's .merge edited", config_changes([("branch.phase.merge", "refs/heads/phase")], ("branch.phase.merge", "refs/heads/evil")),
+         ["git config branch.phase.merge changed"])
+    S.eq("config the default branch's .remote edited to a known remote", config_changes([("branch.master.remote", "origin"), ("remote.up.url", "https://example.test/c.git")],
+                                                                                  ("branch.master.remote", "up")), ["git config branch.master.remote changed"])
     # Red before the fix: FAIL config a pushed branch deleted: got ['git config branch.x.merge changed', 'git config branch.x.remote changed'], want []
     S.eq("config a pushed branch deleted", config_changes(pushed, branches=["x"], drop=["x"]), [])
     S.eq("config an existing branch's .remote edited while it exists", config_changes(pushed, ("branch.x.remote", "https://example.test/evil.git"), branches=["x"]),

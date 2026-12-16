@@ -889,6 +889,49 @@ def case_base_ci(R, S):
     S.eq("ci not used, the query names the configured branch (main), the stub wants master: the checks run here", (r.returncode, n), (0, 1))
 
 
+def case_base_ci_retry(R, S):
+    """DTC-337: the base check's own read (`rows_of`, a `gh api --jq` of its own) is tried again on a transient failure, as every `gh` read is
+    (core/gh.py `retry`): an `HTTP 502` once and then the green run is CI passed, with the checks not run here. The fake counts its tries in a
+    file. A gh that fails on every try ends as before (3 tries, then `CI not used` and the checks run here), and an HTTP 404 is one try.
+    The fake counts its tries with shell builtins: the PATH of a run holds git, bash and sh only (helpers.git_tools), so a `wc` is found on
+    Windows (Git's bin) and not on Linux, where the count was empty and the fake answered green at once (CI, fwx tests 3/3):
+      FAIL: a transient gh failure is retried: two tries: got 1, want 2
+      FAIL: an HTTP 404 is one try: got ('CI passed', 0, 1), want ('CI not used', 1, 1)
+    Seen failing on the code before this change (the first failure ended the check):
+      FAIL: a transient gh failure is retried: got 'CI not used', want 'CI passed'
+      FAIL: a transient gh failure is retried: the checks are not run here: got (0, 1), want (0, 0)
+    """
+    runs = os.path.join(helpers.mkdtemp("fwx-runs-"), "runs")
+    count = os.path.join(helpers.mkdtemp("fwx-count-"), "count").replace("\\", "/")
+    CI = ".github/workflows/ci.yml"
+
+    def go(fails, msg):
+        sc = Scene(recipe=[counting(runs)], config={"project": {"checks": [counting(runs)], "default_branch": "master"}})
+        helpers.git(sc.repo, "remote", "add", "origin", "https://github.com/example/toy.git")
+        want = "repos/example/toy/actions/runs?head_sha=%s&event=push&branch=master&per_page=100" % sc.head()
+        gh = ('case "$*" in "api %s --jq "*) ;; *) echo "unexpected query: $*" >&2; exit 1;; esac\n' % want
+              + 'echo x >> %s\nn=0; while read _; do n=$((n+1)); done < %s\nif [ "$n" -le %d ]; then echo "%s" >&2; exit 1; fi\n' % (count, count, fails, msg)
+              + 'printf "%%s\\t%%s\\t%%s\\n" %s completed success\n' % CI)
+        if os.path.exists(count):
+            os.remove(count)
+        before = ran(runs)
+        r = sc.prepare(R, env={"PATH": tool_dir(gh), "FWX_GH_BACKOFF_S": "0"})
+        tries = len(open(count).read().splitlines()) if os.path.exists(count) else 0
+        what = "CI passed" if "CI passed" in r.stderr else "CI not used" if "CI not used" in r.stderr else r.stderr
+        return r, what, ran(runs) - before, tries
+
+    r, what, n, tries = go(1, "gh: HTTP 502: Bad Gateway")
+    S.eq("a transient gh failure is retried", what, "CI passed")
+    S.eq("a transient gh failure is retried: the checks are not run here", (r.returncode, n), (0, 0))
+    S.ok("a transient gh failure is retried: no `running the checks here` line", "running the checks here" not in r.stderr, r.stderr)
+    S.eq("a transient gh failure is retried: two tries", tries, 2)
+    r, what, n, tries = go(99, "gh: HTTP 502: Bad Gateway")
+    S.eq("a gh that fails on every try: 3 tries, CI not used, the checks run here", (what, n, tries), ("CI not used", 1, 3))
+    S.ok("a gh that fails on every try: the line says why", "gh failed: gh: HTTP 502" in r.stderr, r.stderr)
+    r, what, n, tries = go(99, "gh: Not Found (HTTP 404)")
+    S.eq("an HTTP 404 is one try", (what, n, tries), ("CI not used", 1, 1))
+
+
 def case_base_ci_stops(R, S):
     """DTC-324: a project that has CI (a GitHub origin and `.github/workflows/ci.yml` at the base sha) never runs the recipe here as a fallback for
     the base check. The recipe is a sentinel (`counting`): a run of it is a line in `runs`. A run of the base that is queued or in progress is
@@ -1081,7 +1124,7 @@ def case_run_id_claimed(R, S):
 
 CASES = [case_base, case_models, case_clash, case_red_base, case_ignored, case_default_branch, case_plan, case_base_ref,
          case_unattended, case_cap, case_security, case_small_plan, case_done, case_worktree_checks, case_subphase, case_fix_options, case_from_gate, case_check_base,
-         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_base_ci_stops, case_nested, case_run_id_claimed, case_orca_missing]
+         case_check_base_moves_fresh, case_scratch, case_dispatch, case_base_reuse, case_base_reuse_sibling, case_base_reuse_sibling_edges, case_base_moved, case_base_ci, case_base_ci_retry, case_base_ci_stops, case_nested, case_run_id_claimed, case_orca_missing]
 
 
 

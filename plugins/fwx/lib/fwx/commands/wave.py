@@ -72,6 +72,7 @@ something that must stop it before it starts, exit 2 with a reason on stderr):
       that merged branches passes only when its own last `wave merge --final` was green (`why` says when it was not): the evidence
       row is the part's, so another run's green gate on the same head is not this run's
 """
+import functools
 import json
 import os
 import re
@@ -85,7 +86,7 @@ PREPARE_USAGE = ("usage: fwx wave new --part-dir D --plane session|factory --bra
 RUN_USAGE = ("usage: fwx wave run --part-dir D --plane session|factory --branch W [--unattended] [--security] [--fix F] [--revert IDS] "
              "[--control-findings F] [--from gate] [--orchestrator orca_session_id:<uuid>]   |   fwx wave run --resume R [--orchestrator orca_session_id:<uuid>]\n")
 LIST_USAGE = "usage: fwx wave list [--json]\n"
-CLOSE_USAGE = "usage: fwx wave close --phase D [--pr N] [--issue KEY]\n"
+CLOSE_USAGE = "usage: fwx wave close --phase D [--pr N] [--issue KEY] [--orchestrator orca_session_id:<uuid>]\n"
 COST_USAGE = "usage: fwx wave cost --phase D [--json]\n"
 CHECK_USAGE = "usage: fwx base <sha> [--worktree P]   (sha: 7 to 40 hex digits)\n"
 SETUP_USAGE = "usage: fwx wave setup [--force]\n"
@@ -242,25 +243,48 @@ def do_run(argv):
     return {"done": 0, "failed": 1, "needs-owner": 3}[status]
 
 
+@functools.partial(relaunch.reporting, verb="close")
 def do_close(argv):
     """`wave close`: the close of a phase (execute/close.py says what it does). Exit 0 done, 1 the record does not pass or the closing review failed, 2 a usage error or a
-    refusal, 3 needs-owner (the closing review found something to fix). Prints the `Parcel:` line first, then one line per step."""
-    parsed = _parse(argv, (), ("--phase", "--pr", "--issue"))
+    refusal, 3 needs-owner (the closing review found something to fix). Prints the `Parcel:` line first, then one line per step, the cost block, and with
+    `--orchestrator` (the closing run steers that chat; started outside an Orca terminal it moves into one, as `wave run` does) last the line
+    `close <phase> <done|failed|needs-owner>: <the step lines joined by "; ">`, which the chat reads. A live run on the checkout's branch is exit 2 at once."""
+    parsed = _parse(argv, (), ("--phase", "--pr", "--issue", "--orchestrator"))
     if parsed is None or parsed[1] or "--phase" not in parsed[0] or ("--pr" in parsed[0] and not re.fullmatch(r"[1-9][0-9]*", parsed[0]["--pr"], re.ASCII)) \
             or ("--issue" in parsed[0] and not _RUN_NAME.match(parsed[0]["--issue"])):
         sys.stderr.write(CLOSE_USAGE)
         return 2
     got = parsed[0]
+    orch = got.get("--orchestrator")
+    if orch is not None and not _ORCHESTRATOR.match(orch):
+        sys.stderr.write("fwx wave close: --orchestrator takes orca_session_id:<uuid> (the address of the chat that starts the close), not %r\n" % orch)
+        return 2
+    lines = []
 
     def say(line):
         sys.stderr.write("fwx wave close: %s\n" % line)
+
+    def emit(line):
+        lines.append(line)
+        print(line, flush=True)
     try:
-        code = close.close(os.getcwd(), got["--phase"], got.get("--pr"), got.get("--issue"), say, lambda line: print(line, flush=True))
+        if orch:
+            top = base.require_top(os.getcwd())
+            branch = base.out(top, "symbolic-ref", "--short", "-q", "HEAD")
+            live = run_mod.holder(top, branch) if branch else None
+            if live:
+                raise base.WaveError("run %s is already running on %s (pid %s): wait for it, or resume it with `fwx wave run --resume %s`, then run `fwx wave close` again"
+                                     % (live["run"], branch, live.get("pid"), live["run"]))
+            if relaunch.wanted(orch, top, {}):
+                return relaunch.run_in_terminal(top, argv, got, "close", branch)
+        code = close.close(os.getcwd(), got["--phase"], got.get("--pr"), got.get("--issue"), say, emit, orch)
     except (base.WaveError, config.ConfigError, state.StateError) as e:
         sys.stderr.write("fwx wave close: %s\n" % e)
         return 2
     if code in (0, 1, 3):
         _close_cost(got["--phase"])
+        if orch:
+            print(close.last_line(got["--phase"], code, lines), flush=True)
     return code
 
 
@@ -410,25 +434,9 @@ def _record(top, run, step, args, result, code):
     return path
 
 
-def _steps(top, run):
-    """The calls the run's own files record, oldest first: [{step, exit, args, result}]; a file that cannot be read is left out."""
-    folder = os.path.join(config.fwx_dir(top), "runs", run)
-    names = sorted((f for f in os.listdir(folder) if re.match(r"\d+-", f)), key=lambda f: int(f.split("-")[0])) if os.path.isdir(folder) else []
-    found = []
-    for name in names:
-        try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                rec = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict):
-            found.append(rec)
-    return found
-
-
 def _part_of(top, run):
     """The part folder the run's own files name (the newest call that had one), or None."""
-    for rec in reversed(_steps(top, run)):
+    for rec in reversed(run_mod.steps(top, run)):
         if rec.get("args", {}).get("part_dir"):
             return rec["args"]["part_dir"]
     return None
@@ -442,7 +450,7 @@ def do_facts(argv):
         return 2
     try:
         top = base.require_top(os.getcwd())
-        code, text = facts.build(top, parsed[0]["--part-dir"], run_mod.all_states(top), lambda run: _steps(top, run))
+        code, text = facts.build(top, parsed[0]["--part-dir"], run_mod.all_states(top), lambda run: run_mod.steps(top, run))
     except (base.WaveError, config.ConfigError, state.StateError) as e:
         sys.stderr.write("fwx wave --facts: %s\n" % e)
         return 2
@@ -490,35 +498,39 @@ def do_step(step, argv):
         elif step == "fix-round":
             args = {"part_dir": part, "why": got["--why"], "mechanical": "--mechanical" in got}
             closing = ((run_mod.load_state(top, run) or {}).get("args") or {}).get("from") == "close" if run else False  # a closing run counts its own rounds
-            code, result = integrate.fix_round(".", part, got["--why"], _steps(top, run) if closing or "--mechanical" in got else None, "--mechanical" in got)
+            code, result = integrate.fix_round(".", part, got["--why"], run_mod.steps(top, run) if closing or "--mechanical" in got else None, "--mechanical" in got)
             sys.stderr.write("rounds %s\n" % result["rounds"])
         elif step == "revert":
             args = {"part_dir": part, "run": run, "findings": findings}
             code, result = integrate.revert(".", part, findings, say)
         elif step == "report":
             args = {"part_dir": part, "run": run, "unit": got["--unit"], "line": got["--line"], "plane": got["--plane"]}
-            code, result = report.judge(".", part, run, got["--unit"], got["--line"], got["--plane"], _steps(top, run))
+            code, result = report.judge(".", part, run, got["--unit"], got["--line"], got["--plane"], run_mod.steps(top, run))
         elif step == "review":
             args = {"part_dir": part, "run": run, "from": got["--from"], "to": got["--to"], "security": "--security" in got}
-            code, result = review.review(".", part, run, got["--from"], got["--to"], "--security" in got, _steps(top, run))
+            code, result = review.review(".", part, run, got["--from"], got["--to"], "--security" in got, run_mod.steps(top, run))
         elif step == "findings":
             part = _part_of(top, run)
             if part is None:
                 raise base.WaveError("no call of run %s names a part: `fwx wave review` comes first" % run)
             args = {"part_dir": part, "run": run, "report": got.get("--report"), "verdicts": got.get("--verdicts"), "control_findings": got.get("--control-findings")}
-            code, result = review.findings(".", part, run, got.get("--report"), got.get("--verdicts"), got.get("--control-findings"), _steps(top, run))
+            code, result = review.findings(".", part, run, got.get("--report"), got.get("--verdicts"), got.get("--control-findings"), run_mod.steps(top, run))
         elif step == "cleanup":
             args = {"run": run}
             where = ((run_mod.load_state(top, run) or {}).get("args") or {}).get("checkout")  # the run's own checkout: its repo may not be this one's
             def keep(paths):  # the workers' reports go into the run's folder before their worktrees go
                 for why in run_mod.keep_reports(top, run, paths):
                     say("report not kept: " + why)
-            result = cleanup.cleanup(where if where and os.path.isdir(where) else ".", run, *cleanup.recorded_of(config.fwx_dir(top), run), keep=keep)
+            cleanup._refuse_live(top, run)
+            hold, release_errors = cleanup.retire(top, run)
+            result = cleanup.cleanup(where if where and os.path.isdir(where) else ".", run, *cleanup.recorded_of(config.fwx_dir(top), run), hold=hold, keep=keep)
+            if release_errors:
+                result["release_errors"] = release_errors
             code = 0
         else:
             part = part or _part_of(top, run)
             args = {"run": run, "part_dir": part}
-            code, result = integrate.run_summary(part, run, _steps(top, run), run_mod.load_state(top, run))
+            code, result = integrate.run_summary(part, run, run_mod.steps(top, run), run_mod.load_state(top, run))
             if part is None:
                 say("no --part-dir and no call of run %s names one: gate none" % run)
         if run:

@@ -3,7 +3,7 @@
 `snapshot(repo, phase_ref, default_refs)` reads, from the repository's git common dir, the config's entries (`git config --file <common>/config --list -z`, except the
 `branch.<name>.base` lines Orca writes; the tracking lines of a push are kept and judged by `compare`), the resolved hooks path and the name and sha256 of each file under it and under
 `<common>/hooks/`, and the shas of the phase branch and of the default branches that exist. `compare(repo, snap)` lists what differs now, one line each, naming the key, file
-or ref: a config entry (a `branch.<name>.remote` or `.merge` line that a push adds, or that vanishes with its deleted branch, is no change; the phase and default branches' are watched), a hooks path or a hook file that changed; the phase ref moved at all (fwx's own merges happen between batches, never inside one); a default ref
+or ref: a config entry (a `branch.<name>.remote` or `.merge` line that a push adds or edits (a `.remote` only to a remote the snapshot had), or that vanishes with its deleted branch, is no change; the phase and default branches' are watched), a hooks path or a hook file that changed; the phase ref moved at all (fwx's own merges happen between batches, never inside one); a default ref
 that is gone or whose new sha is not a descendant of the snapshot's, since the installed checkout fast-forwards the default branch by itself several times a day and a
 fast-forward is not a worker's doing. `stray(worktree, head)` lists what a read-only seat left in its own worktree: its HEAD moved from `head`, or a path `git status`
 shows (what `.fwx-agent/` and the settings copy hold is ignored already).
@@ -24,15 +24,15 @@ def _ours(key):
 
 
 def _tracking(repo, key, snap, old, new):
-    """Whether `key` is a tracking line that is no worker's doing, on a branch other than the phase and default ones: one `git push -u` adds (a new `.remote`
-    naming a remote the snapshot already had, or a new `.merge`), or one gone because its branch was deleted."""
+    """Whether `key` is a tracking line that is no worker's doing, on a branch other than the phase and default ones: one `git push -u` sets or edits (a `.remote`
+    naming a remote the snapshot already had, or a `.merge`), or one gone because its branch was deleted."""
     if not key.startswith("branch."):
         return False
     name, _, leaf = key[len("branch."):].rpartition(".")
     if leaf not in ("remote", "merge") or name in {r[len("refs/heads/"):] for r in snap["refs"]}:
         return False
-    if key in old:
-        return key not in new and not _sha(repo, "refs/heads/" + name)
+    if key not in new:
+        return not _sha(repo, "refs/heads/" + name)
     if leaf == "merge":
         return True
     remotes = {k[len("remote."):-len(".url")] for k in old if k.startswith("remote.") and k.endswith(".url")}

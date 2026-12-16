@@ -75,7 +75,7 @@ from fwx.execute.base import AGENT_DIR, WaveError, out
 from fwx.util import env_seconds
 
 FWX = os.path.join(orca.PLUGIN, "bin", "fwx")
-LIMIT_S = {"executor": 90 * 60, "reviewer": 30 * 60, "security-reviewer": 30 * 60, "review-verifier": 15 * 60}
+LIMIT_S = {"executor": 90 * 60, "reviewer": 60 * 60, "security-reviewer": 60 * 60, "review-verifier": 15 * 60}
 STATES = ("done", "failed", "needs-owner")
 RELEASE_TRIES = 3
 REPLY_GRACE_S = 15.0
@@ -148,8 +148,7 @@ def lock_branch(top, branch):
 
 def load_state(top, run):
     try:
-        with open(os.path.join(runs_folder(top), run, "state.json"), encoding="utf-8") as f:
-            data = json.load(f)
+        data = sysutil.read_json(os.path.join(runs_folder(top), run, "state.json"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -205,6 +204,22 @@ def all_states(top):
         if data:
             found.append(data)
     found.sort(key=lambda st: (st.get("started") or 0, st.get("run") or ""))  # oldest first: run ids sort wrong as text (`-10` before `-2`)
+    return found
+
+
+def steps(top, run):
+    """The calls the run's own files record, oldest first: [{step, exit, args, result}]; a file that cannot be read is left out."""
+    folder = os.path.join(runs_folder(top), run)
+    names = sorted((f for f in os.listdir(folder) if re.match(r"\d+-", f)), key=lambda f: int(f.split("-")[0])) if os.path.isdir(folder) else []
+    found = []
+    for name in names:
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            found.append(rec)
     return found
 
 
@@ -943,18 +958,20 @@ class Run:
                 raise Stop("failed", "wave findings said %r: %s" % (nxt, r.get("why")))
 
     def review(self):
-        frm, first = self.args["base"], True
+        """The part loop; whether a fix's final merge (the gate, which pushes) ran."""
+        frm, first, merged = self.args["base"], True, False
         while True:
             fix = self.review_pass(frm, first)
             first = False
             if fix is None:
-                return
+                return merged
             self.spend(fix["why"], fix["ids"])
             before = self.head
             self.at("fix")
             job = self.executor(fix["unit"], self.args["models"]["fixer"], fix["brief"], fix["head"])
             self.run_jobs([job])
             self.merge([job.result], final=True, findings=fix["ids"])
+            merged = True
             frm = before
 
     def close_review(self):
@@ -962,10 +979,11 @@ class Run:
         part loop (`review`): fixer, the gate (which pushes), a re-check over the fix. The rounds are the close run's own (`spend`)."""
         self.head = out(self.top, "rev-parse", "HEAD")
         self.at("update")
-        before = self.head
+        before = self.st.setdefault("close_before", self.head)  # kept in the state: a resume starts with HEAD already past the update
         self.merge([], update=True)
         if self.head != before:  # the default branch came in, merged clean or by a resolver's branch: the diff to review starts at the new merge-base
             self.args["base"] = integrate.update_base(self.top, config.load(self.top, quiet=True)) or self.args["base"]
+            self.merge([], final=True)  # the merged head is gated (and pushed) before the review, so what a gate fix changes is read by the seats
         self.at("close review")
         self.review()
 
@@ -1135,7 +1153,7 @@ def finish(r, st, folder, status, why):
     """Release every worker still open, tell the orchestrator how the run ended, then remove the worktrees of the run: `{removed, kept, leftover}`."""
     for rec in st["workers"].values():
         r.release(rec)
-    if r.orchestrator and st.get("terminal"):  # before the terminal is closed: it is the sender; the end of the run cannot be stopped, so a refusal is only recorded
+    if r.orchestrator and st.get("terminal") and r.args.get("from") != "close":  # the close sends its own end mail after the arm (close.close). Before the terminal is closed: it is the sender; the end of the run cannot be stopped, so a refusal is only recorded
         line = " ".join(str(why).split())
         try:
             r.tell("[%s] run %s %s" % (os.path.basename(r.part), st["run"], status), "%s\n\nDetails: fwx wave --run %s --json" % (line, st["run"]))

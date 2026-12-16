@@ -14,7 +14,7 @@ The record is written to `<phase>/research/close-record.json`, checked by core.r
 labelled by `fwx tags label` (a severity is only raised). With no GitHub origin, or no --pr, the post and the labels are SKIP lines and the record stays in
 the phase folder. Prints `Parcel: <severity> [<tags>]: <why>` first: the line that goes to the top of the PR body.
 
-`close(cwd, phase_dir, pr, issue, say, emit)` is the exit code, each line given to `emit` as it is known (the `Parcel:` line is the first, before the closing review's own progress lines): 0 done, 1 the record does not pass (or the closing review failed), 3 needs-owner;
+`close(cwd, phase_dir, pr, issue, say, emit, orchestrator=None)` is the exit code (the closing run steers `orchestrator`, as `wave run --orchestrator` does), each line given to `emit` as it is known (the `Parcel:` line is the first, before the closing review's own progress lines): 0 done, 1 the record does not pass (or the closing review failed), 3 needs-owner;
 WaveError for what stops it before anything is written. Imports the standard library, fwx.config, fwx.plan, fwx.plan_step, fwx.state, fwx.core and
 execute.base, orca, prepare, review and run.
 """
@@ -26,11 +26,12 @@ import sys
 
 from fwx import config, plan, plan_step, state
 from fwx.core import gh, record, tags, verify
-from fwx.execute import prepare, review, run as run_mod
+from fwx.execute import orca, prepare, review, run as run_mod
 from fwx.execute.base import WaveError, out, require_top
 
 RECORD_FILE = os.path.join("research", "close-record.json")  # where the .fwx naming rule of `forge commit` takes it
 UNIT = re.compile(r"r\d+(-review|-council|-sec|-recheck)?\Z")  # `-council` is the second seat's unit in the run folders of an earlier phase
+STATUS = {0: "done", 1: "failed", 3: "needs-owner"}
 SEATS = {"": "reviewer", "-review": "council", "-sec": "security-reviewer", "-recheck": "reviewer"}
 
 
@@ -68,21 +69,6 @@ def _files(top, base, head):
         return tags.changed(top, base, head)
     except tags.TagsError as e:
         raise WaveError(str(e))
-
-
-def _steps(top, run):
-    folder = os.path.join(config.fwx_dir(top), "runs", run)
-    names = sorted((f for f in os.listdir(folder) if re.match(r"\d+-", f)), key=lambda f: int(f.split("-")[0])) if os.path.isdir(folder) else []
-    found = []
-    for name in names:
-        try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                rec = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(rec, dict):
-            found.append(rec)
-    return found
 
 
 def _concluded(steps, i):
@@ -127,7 +113,7 @@ def record_of_run(top, st, head, parcel):
     commit, and fix-diff passes (`rN-recheck`, re-seated `rN-sec`) carry `recheck: true`. Findings are the rows of every pass (the last row of an id wins); a finding routed `fix` is `fixed:`
     only when its fix landed and a later pass concluded (a fixed blocker is then re-checked at the head); otherwise it is `not fixed:` and a blocker stays open. When the council runs on Claude,
     by the run's fallback or by configuration, `fallback` says so (core.record: Opus and Sonnet then stand for the two families)."""
-    steps = _steps(top, st["run"])
+    steps = run_mod.steps(top, st["run"])
     reviews = [r for r in steps if r.get("step") == "review"]
     if not reviews:
         return None
@@ -184,15 +170,15 @@ def record_of_run(top, st, head, parcel):
     return rec
 
 
-def _reuse(top, part, base, head, parcel, files, closing=False):
-    """A record from a run of `part` that ended `done`, whose first review began at `base`, whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's
-    rules: (record, run id), else None. A run that failed or stopped is never reused: its findings were not all fixed. `closing`: only a closing review of the
-    phase `part` (`args.from == "close"`, say one finished by `fwx wave run --resume`); else only a run of the part itself."""
+def _reuse(top, phase, base, head, parcel, files):
+    """A record from a closing review of `phase` (`args.from == "close"`, say one finished by `fwx wave run --resume`) that ended `done`, whose first review began at `base`,
+    whose last review covers `head` and whose last findings concluded `done`, when it passes the gate's rules: (record, run id), else None. A run that failed or
+    stopped is never reused: its findings were not all fixed. A part's own run reviews nothing (it ends at its gate), so it has no review to reuse."""
     for st in reversed(run_mod.all_states(top)):
         args = st.get("args") or {}
-        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(part) or (args.get("from") == "close") != closing or st.get("state") != "done":
+        if os.path.realpath(args.get("part_dir") or "") != os.path.realpath(phase) or args.get("from") != "close" or st.get("state") != "done":
             continue
-        steps = _steps(top, st["run"])
+        steps = run_mod.steps(top, st["run"])
         reviews = [r for r in steps if r.get("step") == "review"]
         done = [r for r in steps if r.get("step") == "findings"]
         if not reviews or reviews[0].get("result", {}).get("from") != base or reviews[-1].get("result", {}).get("to") != head or not done or (done[-1].get("result") or {}).get("next") != "done":
@@ -203,7 +189,7 @@ def _reuse(top, part, base, head, parcel, files, closing=False):
     return None
 
 
-def _fresh(top, cfg, phase, data, tasks, criteria, base, head, say):
+def _fresh(top, cfg, phase, data, tasks, criteria, base, head, say, orchestrator=None):
     """The closing review: a run of its own, driven to its end. (status, line, state of the run)."""
     paths = state.phase_paths(phase)
     branch = out(top, "symbolic-ref", "--short", "-q", "HEAD")
@@ -229,7 +215,7 @@ def _fresh(top, cfg, phase, data, tasks, criteria, base, head, say):
     }
     lock = run_mod.lock_branch(top, branch)  # held to the end of the process, as `wave run` holds it
     try:
-        status, line, kept = run_mod.drive(args, top, {"control": None, "orchestrator": None}, None)
+        status, line, kept = run_mod.drive(args, top, {"control": None, "orchestrator": orchestrator}, None)
     finally:
         lock.close()
     for k in kept:
@@ -242,8 +228,38 @@ def _fwx(top, *words):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
-def close(cwd, phase_dir, pr, issue, say, emit):
-    """The exit code: the module's text."""
+def last_line(phase_dir, code, lines):
+    """The close's last line, which the chat reads: `close <phase> <done|failed|needs-owner>: <the step lines joined by "; ">`."""
+    return "close %s %s: %s" % (os.path.basename(os.path.normpath(phase_dir)), STATUS[code], "; ".join(lines))
+
+
+def close(cwd, phase_dir, pr, issue, say, emit, orchestrator=None):
+    """The exit code: the module's text. With an orchestrator, the one end mail (`[<phase>] close <status>`, the last line as its body) goes from the close's own
+    terminal after the last step; the closing run sends none of its own."""
+    lines = []
+
+    def keep(line):
+        lines.append(line)
+        emit(line)
+    code = _close(cwd, phase_dir, pr, issue, say, keep, orchestrator)
+    if orchestrator and code in (0, 1, 3):
+        term = orca.own_terminal()
+        if term is None:
+            say("no live Orca terminal of its own: the end mail to %s was not sent" % orchestrator)
+        else:
+            top = require_top(cwd)
+            body = os.path.join(config.fwx_dir(top), "close-end-mail.md")
+            try:
+                os.makedirs(os.path.dirname(body), exist_ok=True)
+                with open(body, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(last_line(phase_dir, code, lines) + "\n")
+                orca.send_status(term, orchestrator, "[%s] close %s" % (os.path.basename(os.path.normpath(phase_dir)), STATUS[code]), body)
+            except (orca.OrcaError, OSError) as e:
+                say("the end mail to %s was not sent: %s" % (orchestrator, e))
+    return code
+
+
+def _close(cwd, phase_dir, pr, issue, say, emit, orchestrator=None):
     top = require_top(cwd)
     cfg = config.load(top)
     try:
@@ -252,7 +268,7 @@ def close(cwd, phase_dir, pr, issue, say, emit):
         raise WaveError(str(e))
     head = out(top, "rev-parse", "HEAD")
     base = _merge_base(top, cfg, head)
-    data, tasks, parts, criteria = _tasks(phase)
+    data, tasks, _, criteria = _tasks(phase)
     parcel = review.parcel(top, {"tasks": tasks}, cfg, base, head)
     emit("Parcel: " + tags.line(parcel))
     files = _files(top, base, head)
@@ -260,14 +276,11 @@ def close(cwd, phase_dir, pr, issue, say, emit):
     if parcel["severity"] == "low":
         emit("record: not owed (a low parcel needs no review)")
     else:
-        got = _reuse(top, parts[0], base, head, parcel, files) if len(parts) == 1 else None
-        shut = None if got else _reuse(top, phase, base, head, parcel, files, closing=True)
-        if got:
-            rec, how = got[0], "reused the review of run %s (it covered %s with no second pass)" % (got[1], head[:8])
-        elif shut:
+        shut = _reuse(top, phase, base, head, parcel, files)
+        if shut:
             rec, how = shut[0], "reused the closing review of run %s (it covered %s)" % (shut[1], head[:8])
         else:
-            status, line, st = _fresh(top, cfg, phase, data, tasks, criteria, base, head, say)
+            status, line, st = _fresh(top, cfg, phase, data, tasks, criteria, base, head, say, orchestrator)
             if status != "done" or not st:
                 emit("closing review: %s" % line)
                 return 3 if status == "needs-owner" else 1

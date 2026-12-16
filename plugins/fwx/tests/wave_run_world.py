@@ -149,8 +149,7 @@ class World:
         return sorted(d for d in os.listdir(folder) if os.path.exists(os.path.join(folder, d, "state.json"))) if os.path.isdir(folder) else []
 
     def state(self, run):
-        with open(os.path.join(self.common, "fwx", "runs", run, "state.json"), encoding="utf-8") as f:
-            return json.load(f)
+        return sysutil.read_json(os.path.join(self.common, "fwx", "runs", run, "state.json"))
 
     def steps(self, run, step):
         folder = os.path.join(self.common, "fwx", "runs", run)

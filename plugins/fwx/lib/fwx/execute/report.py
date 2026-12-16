@@ -121,13 +121,19 @@ def outside_problem(rep, who, linear):
 
 def recorded_file(top, run, unit, echoed):
     """The report.json to read: the one in the worktree `wave run` recorded for the unit's newest attempt (`workers` of state.json, newest last), since the
-    path an agent echoes can be relative to its own worktree; `echoed` only where the run records no such unit."""
+    path an agent echoes can be relative to its own worktree; with that file gone (the cleanup removed the worktree), the run's kept copy,
+    `reports/<unit>[-<attempt>]/report.json`; `echoed` only where the run records no such unit."""
+    folder = os.path.join(config.fwx_dir(top), "runs", run)
     try:
-        with open(os.path.join(config.fwx_dir(top), "runs", run, "state.json"), encoding="utf-8") as f:
-            worktree = [w["worktree"] for w in json.load(f)["workers"].values() if w["unit"] == unit][-1]
+        with open(os.path.join(folder, "state.json"), encoding="utf-8") as f:
+            w = [w for w in json.load(f)["workers"].values() if w["unit"] == unit][-1]
+        worktree = w["worktree"]
+        attempt = w.get("attempt") or 1
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return echoed
-    return os.path.join(worktree, ".fwx-agent", run, unit, "report.json")
+    file = os.path.join(worktree, ".fwx-agent", run, unit, "report.json")
+    kept = os.path.join(folder, "reports", unit if attempt == 1 else "%s-%d" % (unit, attempt), "report.json")
+    return file if os.path.isfile(file) or not os.path.isfile(kept) else kept
 
 
 def report_tail(run, unit):
@@ -163,9 +169,9 @@ def match_reply(pattern, path_group, top, line, run, unit):
     return m, recorded_file(top, run, unit, raw)
 
 
-def read_report_json(file, worktree=None):
-    """Read `file` as JSON only when its resolved real path stays inside its worktree with no symlink or Windows NTFS
-    directory junction along the report path; returns None on escape or unreadable JSON."""
+def read_report(file, worktree=None):
+    """(data, why): `file` as JSON only when its resolved real path stays inside its worktree with no symlink or Windows NTFS directory junction along the
+    report path. `why` is None for a missing file or an escape (nothing was read), and `not JSON` for a file that was read and is not."""
     abs_file = os.path.abspath(file)
     wt = os.path.abspath(worktree) if worktree is not None else os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(abs_file))))
     wt_real = os.path.realpath(wt)
@@ -173,13 +179,20 @@ def read_report_json(file, worktree=None):
     try:
         rel = os.path.relpath(abs_file, wt)
         if rel.startswith("..") or os.path.normcase(os.path.commonpath([wt_real, file_real])) != os.path.normcase(wt_real):
-            return None
+            return None, None
         if os.path.normcase(file_real) != os.path.normcase(os.path.normpath(os.path.join(wt_real, rel))):
-            return None
+            return None, None
         with open(file_real, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
+            return json.load(f), None
+    except OSError:
+        return None, None
+    except ValueError:
+        return None, "the report is not JSON"
+
+
+def read_report_json(file, worktree=None):
+    """The JSON `read_report` reads, or None on escape, a missing file or unreadable JSON."""
+    return read_report(file, worktree)[0]
 
 
 def _read(top, line, run, unit, linear):

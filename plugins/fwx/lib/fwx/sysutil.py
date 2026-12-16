@@ -14,6 +14,7 @@ it carries its own copy of the few calls forge's forge/sysutil.py also has.
 """
 import contextlib
 import errno
+import json
 import os
 import re
 import secrets
@@ -351,6 +352,19 @@ def replace(src, dst, retries=5, backoff=0.05):
         try:
             os.replace(src, dst)
             return
+        except PermissionError:
+            if n == retries - 1:
+                raise
+            time.sleep(backoff * (2 ** n))
+
+
+def read_json(path, retries=5, backoff=0.05):
+    """The JSON in `path`, a read refused with PermissionError retried with a growing pause (Windows: a replace of the file is in flight), as
+    `replace` retries the write. A missing file (FileNotFoundError) and bad JSON (ValueError) go to the caller."""
+    for n in range(retries):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
         except PermissionError:
             if n == retries - 1:
                 raise
