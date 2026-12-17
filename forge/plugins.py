@@ -236,7 +236,7 @@ def merge(prof, names):  # noqa: C901
             mark, _ = marketplace.plugin_name(folder(name))
             if mark:
                 out["plugins_keep"] = _union(out["plugins_keep"], ["%s@%s" % (mark, mark)])
-        dirs = spec["additionalDirectories"] + ([os.path.realpath(out["project_path"])] if spec["worktrees"] and out.get("project_path") else [])
+        dirs = spec["additionalDirectories"] + ([os.path.realpath(lib.expand(out["project_path"]))] if spec["worktrees"] and out.get("project_path") else [])
         if spec["allow"] or dirs:
             perms = dict(out.get("permissions") or {})
             if spec["allow"]:
