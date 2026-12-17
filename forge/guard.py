@@ -139,7 +139,8 @@ def gate_files(home, gate):
 
 
 class Provider:
-    """The installed plugin that provides the gate: its folder, its `gate` section, the owner/repo and the commit its recorded pin names,
+    """The installed plugin that provides the gate: its folder, its `gate` section, the owner/repo and the commit its recorded pin names
+    (both None for a folder linked with --edit and never pinned: the slug then comes from the folder's own origin, when it has one),
     and the files the gate runs (`files`)."""
 
     def __init__(self, name, home, gate, slug, sha):
@@ -152,8 +153,9 @@ class Provider:
 
 def find_provider(plugins_root):
     """The one plugin of `plugins_root` whose forge-plugin.json has a `gate` section, as a Provider; a GuardError saying what is wrong
-    otherwise: none, more than one, an invalid section, no recorded pin (a folder linked with --edit and never pinned), or a
-    workflow that declares no workflow_call (a caller of it would fail every run)."""
+    otherwise: none, more than one, an invalid section, or a workflow that declares no workflow_call (a caller of it would fail every
+    run). It needs no recorded pin: reading the provider and its catalogue is the doctor's work, and only Engine.pin, which a caller
+    that is written needs, refuses a provider without one."""
     try:
         names = sorted(os.listdir(plugins_root))
     except FileNotFoundError:
@@ -179,7 +181,7 @@ def find_provider(plugins_root):
     pin = plugins.pins().get(name) or {}
     slug, sha = pin.get("repo"), pin.get("version")
     if not (isinstance(slug, str) and REPO.match(slug) and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)):
-        raise GuardError("plugin %s provides the gate but has no recorded pin: `forge plugin add OWNER/REPO` pins it, and the callers need that commit" % name)
+        slug, sha = slug_of(home), None
     with open(os.path.join(home, *gate["workflow"].split("/")), encoding="utf-8") as f:
         if "workflow_call" not in f.read():
             raise GuardError("the gate workflow of plugin %s (%s) does not declare workflow_call, so a caller of it would fail every run" % (name, gate["workflow"]))
@@ -204,7 +206,11 @@ class Engine:
         return self._provider
 
     def pin(self):
-        return self.provider().sha
+        """The commit the callers pin: the provider's recorded pin, which writing a caller needs and reading one does not."""
+        provider = self.provider()
+        if provider.sha is None:
+            raise GuardError("plugin %s provides the gate but has no recorded pin: `forge plugin add OWNER/REPO` pins it, and the callers need that commit" % provider.name)
+        return provider.sha
 
     def own(self):
         """The repositories that run the gate themselves: forge's and the provider's, whichever are known."""
@@ -436,7 +442,8 @@ def _pr_steps(repo, gh, base, default, eng, steps):
         return
     if not BRANCH_NAME.match(default):
         raise GuardError("%s: the default branch %r cannot be written into the caller" % (repo.slug, default))
-    provider, pin = eng.provider(), eng.pin()
+    pin = eng.pin()
+    provider = eng.provider()
     caller = CALLER_TEXT % {"branch": default, "provider": provider.slug, "workflow": provider.gate["workflow"], "pin": pin}
     catalogue = json.dumps(_catalogue(repo, gh, base, default, eng), indent=2) + "\n"
     desired = {CALLER: caller, CATALOGUE: catalogue}

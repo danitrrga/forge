@@ -638,6 +638,12 @@ def case_provider():
     # a provider with no recorded pin (a folder linked with --edit and never pinned) cannot be called: no pin to write into the caller
     nopin, _, _ = toy()
     PINS.clear()
+    unpinned = guard.Engine(os.path.join(nopin, "engine")).provider()  # G1, red on 1659d363: GuardError: plugin gatekeeper provides the gate but has no recorded pin
+    check(unpinned.name == PROVIDER and unpinned.sha is None and unpinned.slug is None,
+          "a provider with no recorded pin is located with no pin and no slug: %s %s@%s" % (unpinned.name, unpinned.slug, unpinned.sha))
+    # an --edit clone is a git checkout: its origin names the repository, which the row's check of the callers' repository needs
+    repo(os.path.join(nopin, "plugins", PROVIDER), "https://github.com/prov/gates.git")
+    check(guard.Engine(os.path.join(nopin, "engine")).provider().slug == PROVIDER_SLUG, "the unpinned provider's slug is not its origin's")
     try:
         guard.Engine(os.path.join(nopin, "engine")).pin()
         check(False, "a provider with no recorded pin gave a pin")
@@ -800,13 +806,19 @@ def case_row():
     res = row(top3, hub3, projects3)
     check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Review gate" in res.detail and "has not posted" in res.detail,
           "a repository stuck at stage 1: want FAIL naming Review gate and forge guard a --apply, got %s %s" % (res.level, res.detail))
-    # the row does not depend on the pin (design: it does not check pin freshness): a provider with no recorded pin is no FAIL of the row.
-    # Red before the fix of the old pin (git log of origin/<default>): FAIL o/a (a): cannot be read: no commit of origin/main touched the gate's files
-    class NoPin(guard.Engine):
-        def pin(self):
-            raise guard.GuardError("the plugin has no recorded pin (forge plugin add OWNER/REPO)")
-    res = row(top, hub, projects, eng=NoPin(os.path.join(top, "engine")))
+    # the row does not depend on the pin: a provider installed with --edit has none, and the row (which only reads) must still run.
+    # G1, red on 1659d363 (the old NoPin subclass overrode pin() while PINS stayed filled, so it could not fail): FAIL pr guard: looked at 1
+    # repository: o/a (a): cannot be read: plugin gatekeeper provides the gate but has no recorded pin: `forge plugin add OWNER/REPO` pins it
+    saved_pins = dict(PINS)
+    PINS.clear()
+    res = row(top, hub, projects)
     check(res.level == "PASS", "a provider with no recorded pin: want PASS, got %s %s" % (res.level, res.detail))
+    # negative control: with the pin cleared a mutation is still caught, so the PASS above is not a row that looks at nothing
+    r["files"]["main"].pop(".github/workflows/review-gate.yml")
+    res = row(top, hub, projects)
+    check(res.level == "FAIL" and "forge guard a --apply" in res.detail, "no pin and no caller: want FAIL naming forge guard a --apply, got %s %s" % (res.level, res.detail))
+    r["files"]["main"][".github/workflows/review-gate.yml"] = caller
+    PINS.update(saved_pins)
     # a checkout not on this machine is named, not counted
     gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
     res = row(top, hub, gone)
