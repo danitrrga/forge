@@ -764,6 +764,29 @@ def plugin_cases(tmp):
     want("failed install: (exit, a `!` line, the pin is back, the link is the old one)",
          (code, errline(out, "plugin fwx"), pin_version(w), os.path.realpath(w.link) == os.path.realpath(w.old)), (1, True, PIN_OLD, True))
 
+    # a checkout lib.may_write refuses (a linked worktree, a copy) moves nothing: the pin, the install, the link, the engine and the stack
+    # are the person's real ones. Control (seen): with the may_write check of update.plugin_part removed, "forge update fwx --apply, may_write
+    # refuses: no mise install, ls-remote or pull, nothing fetched = (['git ls-remote https://github.com/o/fwx.git HEAD', 'mise install http:fwx@dddd...',
+    # 'git -C <world>/root pull --ff-only'], []), want ([], [])" (6 failures over the three spellings).
+    for spelling in (("update", "fwx", "--apply"), ("plugin", "update", "fwx", "--apply"), ("update", "forge", "--apply")):
+        w = plugin_world(tmp, "refused")
+        eng = os.path.join(w.home, ".forge", "engine")
+        os.makedirs(eng)
+        with open(os.path.join(eng, "README"), "w") as fh:
+            fh.write("one\n")
+        eng_origin, stack_origin = tracked(w, eng), tracked(w, w.root)
+        push(eng_origin, "NEWS", "two\n", "engine: second")
+        push(stack_origin, "note.txt", "new\n", "stack: second")
+        w.engine = eng
+        before = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
+        refusal = "forge: toy refusal -- nothing written"
+        code, out, seen = w.run(*spelling, may_write=(False, refusal))
+        after = (w.read(w.manifest), os.path.realpath(w.link), git(eng, "rev-parse", "HEAD"), git(w.root, "rev-parse", "HEAD"))
+        label = "forge %s, may_write refuses" % " ".join(spelling)
+        want("%s: (exit, refusal printed, manifest, link and both HEADs unchanged)" % label, (code, refusal in out, after), (1, True, before))
+        want("%s: no mise install, ls-remote or pull, nothing fetched" % label,
+             ([l for l in w.calls() if "install" in l or "ls-remote" in l or " pull" in l], seen["fetched"]), ([], []))
+
     # a linked (--edit) plugin is left alone with one line
     w = plugin_world(tmp, "linked", pinned=False, linked=True)
     code, out, _ = w.run("update", "fwx", "--apply")
