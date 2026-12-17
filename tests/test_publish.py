@@ -1322,6 +1322,45 @@ def commit_long_cases():
 
 
 # --- 5c. forge commit and the layout of `.fwx/`
+def published_now_cases():
+    """published_now (a path the working .gitignore un-ignores that the committed one ignores) never puts the paths on a git
+    command line, and a failing git is an error, not "nothing is being published", which turns the hold on the private paths off.
+    `git ls-files` has no --pathspec-from-file, so the paths are not handed over at all: the list git gives is cut down here.
+    Red before the change: "published_now: no git command line holds a path = ['pub/file-...'], want []" and "published_now: a failing
+    git ls-files raises CheckError = 'returned set()', want 'CheckError'"."""
+    root = toy("pubnow")
+    write(root, ".gitignore", "/pub/\n")
+    git_out(root, "add", "-A", "--", ".gitignore")
+    git_out(root, "commit", "-q", "-m", "ignore pub")
+    write(root, ".gitignore", "")
+    names = ["pub/file-%04d-with-a-name-long-enough-to-show-on-a-line.txt" % i for i in range(20)]
+    for n in names:
+        write(root, n, "x\n")
+    real_run, real_root, seen = forge_publish.run, forge_publish.lib.ROOT, []
+    forge_publish.lib.ROOT = root
+
+    def spy(argv, stdin=None):
+        seen.append(argv)
+        return real_run(argv, stdin)
+
+    def failing(argv, stdin=None):
+        r = real_run(argv, stdin)
+        return subprocess.CompletedProcess(argv, 128, "", "fatal: boom") if "ls-files" in argv else r
+
+    try:
+        forge_publish.run = spy
+        want("published_now: the un-ignored paths", sorted(forge_publish.published_now(names + ["other.txt"])), sorted(names))
+        want("published_now: no git command line holds a path", [a for argv in seen for a in argv if a in names], [])
+        forge_publish.run = failing
+        try:
+            got = "returned %r" % (forge_publish.published_now(names),)
+        except forge_publish.CheckError as e:
+            got = "CheckError" if "ls-files" in str(e) else "CheckError without ls-files: %s" % e
+        want("published_now: a failing git ls-files raises CheckError", got, "CheckError")
+    finally:
+        forge_publish.run, forge_publish.lib.ROOT = real_run, real_root
+
+
 def layout_cases():
     # Red before the change, at 56a196a, each message from the unchecked code:
     #  "layout: a bad path = exit: got 0, want 2" (`forge commit -m m .fwx/Notes.md` commits it to the private history);
@@ -1432,6 +1471,7 @@ def main():
     data_tracked_cases()
     commit_edge_cases()
     commit_long_cases()
+    published_now_cases()
     layout_cases()
     hook_cases()
     push_scope_cases()
