@@ -72,6 +72,11 @@ ASK_CODEX = "Codex found: manage its config too? [Y/n]"
 ASK_GSD = "pnpm found: install GSD (planning skills, unpatched from its package with pnpm dlx @opengsd/gsd-core)? [Y/n]"
 
 
+# What the stack's .gitignore must hold: the stack is pushed, so it carries the engine's credential block.
+CREDENTIAL_LINES = ("config/secrets*", "credentials/", ".env", ".secrets", ".secrets/", "client_secret_*.json",
+                    "*googleusercontent.com.json", "*.bak")
+
+
 def check(label, ok, detail=""):
     n_checks[0] += 1
     if not ok:
@@ -455,6 +460,10 @@ def main_world():
     ignore = w.stack(".gitignore")
     check("the stack's .gitignore ignores config/secrets*", os.path.exists(ignore) and "config/secrets*" in open(ignore).read().split(),
           "no such line in %s" % ignore)
+    # Red on 23b4453b: "FAIL the stack's .gitignore carries the credential block (8 lines) -- missing ['credentials/', '.env', ...]".
+    lines = open(ignore).read().split() if os.path.exists(ignore) else []
+    gone = [l for l in CREDENTIAL_LINES if l not in lines]
+    check("the stack's .gitignore carries the credential block (%d lines)" % len(CREDENTIAL_LINES), not gone, "missing %s" % gone)
     want("~/.forge holds the machine folders", [n for n in ("credentials", "data", "logs", "plugins", "state") if os.path.isdir(w.machine(n))],
          ["credentials", "data", "logs", "plugins", "state"])
     want("the engine got no data folder of its own", [n for n in ("config", "skills", "credentials", "data", "logs") if os.path.exists(w.path(n))], [])
@@ -673,7 +682,7 @@ def track_world():
           code == 2 and "git" in out and "~/forge" in out and changed_since(before, w.snapshot()) == [], "exit %d: %s" % (code, tail(out)))
 
 
-def make_stack_repo(top, name="stack-src"):
+def make_stack_repo(top, name="stack-src", ignore=None):
     """A bare repository holding a stack (config/forge.json with a marker, skills/) as its owner's one commit."""
     work = os.path.join(top, name)
     os.makedirs(os.path.join(work, "config"))
@@ -681,6 +690,9 @@ def make_stack_repo(top, name="stack-src"):
     write_json(os.path.join(work, "config", "forge.json"), {"integrations": {k: False for k in INTEGRATIONS}, "from_marker": "mine"})
     with open(os.path.join(work, "skills", "mine", "SKILL.md"), "w") as fh:
         fh.write("---\nname: mine\ndescription: a skill of the cloned stack\n---\nbody\n")
+    if ignore is not None:
+        with open(os.path.join(work, ".gitignore"), "w") as fh:
+            fh.write(ignore)
     sandbox.git(work, "init", "-q")
     sandbox.git(work, "add", "-A")
     sandbox.git(work, "commit", "-q", "-m", "stack")
@@ -699,6 +711,18 @@ def from_world():
     want("the cloned forge.json is kept", (read_json(w.stack("config", "forge.json")) or {}).get("from_marker"), "mine")
     check("the cloned skill is there", os.path.isfile(w.stack("skills", "mine", "SKILL.md")), "no ~/forge/skills/mine/SKILL.md")
     check("init still made the machine folder's secrets", os.path.exists(w.machine("credentials", "secrets.json")), "no ~/.forge/credentials/secrets.json")
+
+    # A stack that brings its own .gitignore keeps it, so one without the credential lines is named, not trusted.
+    # Red on 23b4453b: "FAIL init --from a stack whose .gitignore lacks the credential lines names them -- exit 0: ... kept   forge/.gitignore".
+    weak = World("from-weak")
+    code, out = weak.forge("init", "--yes", "--without", "codex", "--from", make_stack_repo(weak.top, ignore="node_modules/\n"))
+    check("init --from a stack whose .gitignore lacks the credential lines names them",
+          code == 0 and "does not ignore" in out and "credentials/" in out and "config/secrets*" in out, "exit %d: %s" % (code, tail(out, 30)))
+    whole = World("from-whole")
+    code, out = whole.forge("init", "--yes", "--without", "codex", "--from",
+                            make_stack_repo(whole.top, ignore="\n".join(CREDENTIAL_LINES) + "\n"))
+    check("init --from a stack whose .gitignore holds them says nothing (control)", code == 0 and "does not ignore" not in out,
+          "exit %d: %s" % (code, tail(out, 30)))
 
     other = World("from-other")
     bare = make_stack_repo(other.top)

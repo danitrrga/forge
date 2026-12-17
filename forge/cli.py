@@ -2541,6 +2541,12 @@ def example_text(name):
         return fh.read()
 
 
+def stack_ignore_gaps(example):
+    """The lines of examples/stack.gitignore that the stack's own .gitignore lacks (init keeps one it finds, such as a cloned stack's)."""
+    have = {l.strip() for l in open(lib.stack_dir(".gitignore"), encoding="utf-8", errors="replace").read().splitlines()}
+    return [l for l in example.splitlines() if l.strip() and not l.startswith("#") and l.strip() not in have]
+
+
 def init_write(integrations):
     """Writes the two homes from the starter stack of examples/, each path printed relative to HOME: the stack's config/ and skills/
     (and its .gitignore), then the machine folder's folders and its empty secrets file, then core.hooksPath of the engine.
@@ -2569,6 +2575,9 @@ def init_write(integrations):
     from forge import system_doc
     put(system_doc.CANON, example_text("AGENT-SYSTEM.md"))  # docs/AGENT-SYSTEM.md of a checkout from before the move is kept
     put(lib.stack_dir(".gitignore"), example_text("stack.gitignore"))
+    lacking = stack_ignore_gaps(example_text("stack.gitignore"))
+    if lacking:
+        print("!      the stack's .gitignore does not ignore %s -- the stack is pushed: add them before the first commit" % ", ".join(lacking))
     skills_dir = lib.stack_dir("skills")
     if not os.path.isdir(skills_dir):
         lib.makedirs(skills_dir)
