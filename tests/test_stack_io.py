@@ -151,6 +151,49 @@ def links_world(src):
     check("export refuses a group folder that is a link too", code == 1 and not os.path.exists(os.path.join(TOY, "out-links")), (code, out))
 
 
+def all_text(root):
+    """Every file under root as one string, and every path under it relative to root."""
+    out = []
+    for d, _, files in os.walk(root):
+        for n in files:
+            out.append(os.path.relpath(os.path.join(d, n), root))
+            with open(os.path.join(d, n), "rb") as f:
+                out.append(f.read().decode("utf-8", "replace"))
+    return "\n".join(out)
+
+
+def source_world():
+    """imports.json is tracked and pushed, so what it records as the source holds no token and no absolute home path.
+    Red on 23b4453b: "FAIL a URL with userinfo is refused -- (1, \\"! forge import: git clone https://u:tok@example.test/r failed: ...\\")"
+    (the token was printed), and "FAIL a local source under HOME is recorded relative to ~ -- ... '<home>/src-home' ...".
+    Control: a URL with no userinfo and an scp-like git@host:path pass the check (they fail later, on the missing host, not as userinfo)."""
+    stack = fresh_stack("forge-source")
+    for url in ("https://u:tok@example.test/r", "https://tok@example.test/r", "ssh://git:tok@example.test/r"):
+        code, out = forge("import", url, "--group", "web", "--apply")
+        check("a URL with userinfo is refused (%s)" % url.split("//")[1].split("@")[0], code == 1 and "credential helper" in out and "tok@" not in out and ":tok" not in out,
+              (code, out))
+        check("nothing is written after it", all_text(stack).count("tok@") == 0 and not os.path.exists(os.path.join(stack, "config", "imports.json")), all_text(stack))
+    for url in ("https://example.test/r", "git@example.test:o/r.git", "ssh://git@example.test/r"):
+        code, out = forge("import", url, "--group", "web", "--apply")
+        check("a URL without a secret is not refused for userinfo (%s)" % url, "credential helper" not in out, (code, out))
+
+    home_src = os.path.join(HOME, "src-home")
+    put(home_src, "skills/web/a/SKILL.md", "a\n")
+    code, out = forge("import", home_src, "--group", "web", "--apply")
+    text = read(stack, "config/imports.json") or ""
+    check("a local source under HOME is recorded relative to ~", code == 0 and '"~/src-home"' in text, (code, out, text))
+    check("no absolute home path is in any file of the stack", HOME not in all_text(stack) and HOME.replace("\\", "/") not in all_text(stack), HOME)
+    code, out = forge("import", home_src, "--group", "web", "--apply")
+    check("the relative record is what a second import finds (it asks for --update)", code == 1 and "--update" in out, (code, out))
+
+    far = os.path.join(TOY, "src-far")
+    put(far, "skills/web/b/SKILL.md", "b\n")
+    stack = fresh_stack("forge-source2")
+    code, out = forge("import", far, "--group", "web", "--apply")
+    text = read(stack, "config/imports.json") or ""
+    check("a local source outside HOME is recorded by name", code == 0 and '"src-far"' in text and TOY not in text.replace("\\\\", "\\"), (code, text))
+
+
 def main():
     src = make_source("src-a")
     stack = fresh_stack("forge")
@@ -173,7 +216,7 @@ def main():
     check("config/forge.json of the source is not copied", read(stack, "config/forge.json") is None)
     rec = json.loads(read(stack, "config/imports.json") or "null")
     text = json.dumps(rec)
-    check("imports.json records the source", json.dumps(src) in text, text)
+    check("imports.json records the source by name (it lies outside HOME)", json.dumps(os.path.basename(src)) in text and TOY.replace("\\", "\\\\") not in text, text)
     sha = hashlib.sha256(b"defuddle v1\n").hexdigest()
     check("imports.json records a sha256 per file", sha in text and hashlib.sha256(b"notes\n").hexdigest() in text, text)
     check("imports.json records the commit field", "commit" in text, text)
@@ -272,6 +315,7 @@ def main():
     check("import with neither group nor server asks for one", code != 0, (code, out))
 
     links_world(src)
+    source_world()
 
     sandbox.cleanup(failed=bool(failures))
 

@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.parse
 
 from . import lib, sysutil
 
@@ -103,6 +104,18 @@ def gather(root, groups, servers):
     return files, defs
 
 
+def local_label(folder):
+    """What imports.json (tracked, pushed) records for a local source: `~/...` under HOME, else the folder's name; never an absolute path."""
+    shown = lib.portable(folder)
+    return shown if shown.startswith("~") else os.path.basename(folder.rstrip("/\\")) or "source"
+
+
+def has_userinfo(src):
+    """True for a URL that carries a secret before the host: a password, or any user on a web URL (a token is often the user)."""
+    parts = urllib.parse.urlsplit(src)
+    return bool(parts.password) or (bool(parts.username) and parts.scheme.lower() in ("http", "https", "ftp", "ftps"))
+
+
 def resolve(src):
     """(folder, where it came from, commit or None, temporary folder to delete or None). A git URL is cloned shallow."""
     if os.path.isdir(src):
@@ -111,9 +124,12 @@ def resolve(src):
         if os.path.exists(os.path.join(folder, ".git")):
             r = subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True, text=True, env=lib.git_env())
             commit = r.stdout.strip() or None if r.returncode == 0 else None
-        return folder, folder, commit, None
+        return folder, local_label(folder), commit, None
     if not URL.match(src):
-        raise Refused("%s is neither a folder nor a git URL" % src)
+        raise Refused("the source is neither a folder nor a git URL")
+    if has_userinfo(src):
+        raise Refused("the URL carries a user or password; imports.json would record it and the stack is pushed -- "
+                      "leave it out of the URL and let a git credential helper supply it")
     tmp = tempfile.mkdtemp(prefix="forge-import-")
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--", src, tmp], capture_output=True, text=True, env=lib.git_env())
     if r.returncode:
