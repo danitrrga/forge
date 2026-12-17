@@ -47,11 +47,32 @@ def group_error(name):
 
 
 def literal_secret(name, definition):
-    """The field (`servers.NAME.env.KEY`) holding a secret value written out, or None: a `${VAR}` names a secret, a literal is one."""
+    """The field (`servers.NAME.env.KEY`, `.args[N]`, `.url?KEY`) holding a secret value written out, or None: a `${VAR}` names a
+    secret, a literal is one. Looked at: env and headers values under a secret-looking key, args (the value after a secret-looking
+    flag, or a `key=value` word whose key looks secret) and the url (a password, a secret-looking query parameter)."""
+    def literal(v):
+        return isinstance(v, str) and bool(v) and "${" not in v
     for block in ("env", "headers"):
         for k, v in (definition.get(block) or {}).items():
-            if SECRET_KEY.search(str(k)) and isinstance(v, str) and v and "${" not in v:
+            if SECRET_KEY.search(str(k)) and literal(v):
                 return "servers.%s.%s.%s" % (name, block, k)
+    args = definition.get("args")
+    for i, word in enumerate(args if isinstance(args, list) else []):
+        if not isinstance(word, str):
+            continue
+        flag, eq, value = word.lstrip("-").partition("=")
+        if eq and SECRET_KEY.search(flag) and literal(value):
+            return "servers.%s.args[%d]" % (name, i)
+        if word.startswith("-") and not eq and SECRET_KEY.search(flag) and i + 1 < len(args) and literal(args[i + 1]) and not args[i + 1].startswith("-"):
+            return "servers.%s.args[%d]" % (name, i + 1)
+    url = definition.get("url")
+    if isinstance(url, str):
+        parts = urllib.parse.urlsplit(url)
+        if literal(parts.password):
+            return "servers.%s.url" % name
+        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+            if SECRET_KEY.search(k) and literal(v):
+                return "servers.%s.url?%s" % (name, k)
     return None
 
 

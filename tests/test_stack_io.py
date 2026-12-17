@@ -194,6 +194,37 @@ def source_world():
     check("a local source outside HOME is recorded by name", code == 0 and '"src-far"' in text and TOY not in text.replace("\\\\", "\\"), (code, text))
 
 
+def secrets_world():
+    """A literal secret in a server's args (after a secret-looking flag, or as key=value) or in its url query is refused, with its field,
+    on import and on export; `${VAR}` values and harmless args and parameters pass.
+    Red on 23b4453b: "FAIL args after a secret flag is refused -- (0, 'added: servers.leaky')" (each of the four refused cases)."""
+    stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
+    bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
+           "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
+           "key=": (stdio(["-y", "pkg", "apiKey=sk-live-123"]), "servers.leaky.args[2]"),
+           "url query": ({"type": "http", "url": "https://h.example.test/mcp?page=2&apiKey=sk-live-123"}, "servers.leaky.url?apiKey"),
+           "url password": ({"type": "http", "url": "https://user:sk-live-123@h.example.test/mcp"}, "servers.leaky.url")}
+    good = {"${VAR} after a flag": stdio(["--api-key", "${EXA_API_KEY}"]), "${VAR} in key=": stdio(["token=${T}"]),
+            "plain args": stdio(["-y", "@scope/pkg", "--port", "3000"]), "${VAR} in the query": {"type": "http", "url": "https://h.example.test/mcp?apiKey=${EXA_API_KEY}"},
+            "plain query": {"type": "http", "url": "https://h.example.test/mcp?page=2"}}
+    for label, (definition, field) in bad.items():
+        src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
+        put(src, "config/mcp-registry.json", registry({"leaky": definition}))
+        stack = fresh_stack("forge-secret-" + label.replace(" ", "").replace("=", "eq"))
+        code, out = forge("import", src, "--server", "leaky", "--apply")
+        check("%s is refused on import, naming %s" % (label, field), code == 1 and field in out and "literal secret" in out and "sk-live-123" not in out, (code, out))
+        check("%s: the refused import writes nothing" % label, digest(stack, "") == {}, digest(stack, ""))
+        put(stack, "config/mcp-registry.json", registry({"leaky": definition}))
+        code, out = forge("export", "--server", "leaky", os.path.join(TOY, "out-secret-" + label.replace(" ", "").replace("=", "eq")))
+        check("%s is refused on export, naming %s" % (label, field), code == 1 and field in out, (code, out))
+    for label, definition in good.items():
+        src = os.path.join(TOY, "src-ok-" + label.replace(" ", "").replace("=", "eq").replace("$", "").replace("{", "").replace("}", ""))
+        put(src, "config/mcp-registry.json", registry({"fine": definition}))
+        stack = fresh_stack("forge-secret-ok-" + os.path.basename(src))
+        code, out = forge("import", src, "--server", "fine", "--apply")
+        check("%s is taken (control)" % label, code == 0 and json.loads(read(stack, "config/mcp-registry.json") or "{}").get("servers", {}).get("fine") == definition, (code, out))
+
+
 def main():
     src = make_source("src-a")
     stack = fresh_stack("forge")
@@ -316,6 +347,7 @@ def main():
 
     links_world(src)
     source_world()
+    secrets_world()
 
     sandbox.cleanup(failed=bool(failures))
 
