@@ -4,7 +4,8 @@
 Parcel: fwx.core.tags classifies the PR's changed paths (both names of a rename, from GitHub's file listing) by the catalogue
 `.github/tags.json` as HEAD of this checkout holds it, with the PR's labels (a `sev:` label or a catalogue tag only raise) and
 fwx.core.trusted's edits to what the checks run (the recipe `.claude/fwx.json` at HEAD, when one is committed). The rules,
-this script and the catalogue are all the default branch's: .github/workflows/review-gate.yml runs on pull_request_target and
+this script and the catalogue are all the default branch's: .github/workflows/review-gate.yml (beside this folder, at the root of fwx's
+repository, which is also the root of this script's checkout: fwx's package is in lib/) runs on pull_request_target and
 issue_comment, checks out the base or default branch and never the PR, and reads the PR through the API alone.
 
 A status keys on (repo, sha, context), not on the PR, so the gate decides a head commit: from every open PR into the
@@ -14,7 +15,7 @@ open into the default branch at that head, when the run starts and again right b
 (a stacked, closed, retargeted or force-pushed PR: its own event decides).
 
 Called from another repository (GATE_REPO names its checkout), the catalogue and the recipe are that repository's, read at its
-HEAD, while the rules and this script are always the checkout this file is in (the engine's, pinned by the caller).
+HEAD, while the rules and this script are always the checkout this file is in (the gate provider's, pinned by the caller).
 
 Decision: low passes at once. Medium and high pass when the newest collaborator review record at the head passes
 fwx.core.record (judge). A PR at or above the catalogue's `owner_merges` (critical when it has none), or labelled `review`, never
@@ -30,14 +31,14 @@ import sys
 
 CONTEXT = "Review gate"
 OWNER_LABEL = "review"
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 RECIPE = ".claude/fwx.json"
 
 
 def rules():
     """fwx's tags, record and trusted modules, imported from this checkout (the base side): an ImportError when it has none. The
     folder is appended, so a module put beside fwx's package can never stand in for one of the standard library."""
-    sys.path.append(os.path.join(ROOT, "plugins", "fwx", "lib"))
+    sys.path.append(os.path.join(ROOT, "lib"))
     from fwx.core import record, tags, trusted
     return tags, record, trusted
 
