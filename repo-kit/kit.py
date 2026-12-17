@@ -12,7 +12,7 @@ Nothing records which kit a repo took and nothing brings a later kit change to i
   kit.py deps                                      install the packages the design-tokens add-on's own test runs against
 
 An add-on (--with, repeatable) is an optional set of files a project opts into, under addons/NAME/
-of the design plugin (<ROOT>/plugins/design/addons/, a repository of its own) and published at the
+of the design plugin (~/.forge/plugins/design/addons/, a repository of its own) and published at the
 same relative path: design-tokens is the design-token lint (ESLint, Tailwind
 v4). `render` and `init` refuse a path the repo already has (a file, a
 dangling symlink, a directory), naming it, and write nothing. design-tokens also adds a design-lint
