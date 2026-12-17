@@ -800,6 +800,33 @@ def plugin_cases(tmp):
     code, out, _ = w.run("update", "fwx", "--apply")
     said = [l for l in out.splitlines() if l.startswith("stack")]
     want("~/forge is no repository: (exit, one line saying the stack is not tracked)", (code, len(said), "not tracked" in " ".join(said)), (0, 1, True))
+    # a git hook's GIT_DIR (or a session started from one) must not aim the pulls at another repository.
+    # Red on 23b4453b: "stack pulled under a decoy's GIT_DIR: (exit, stack HEAD moved, decoy HEAD unchanged) = (1, False, True), want (0, True, True)"
+    # (the pull ran in the decoy, which has no upstream: "cannot be fast-forwarded").
+    for what in ("stack", "engine"):
+        w = plugin_world(tmp, what + "-gitdir")
+        if what == "engine":
+            repo = os.path.join(w.home, ".forge", "engine")
+            os.makedirs(repo)
+            with open(os.path.join(repo, "README"), "w") as fh:
+                fh.write("one\n")
+            w.engine = repo
+        else:
+            repo = w.root
+        origin = tracked(w, repo)
+        push(origin, "NEWS", "two\n", "%s: second" % what)
+        decoy = os.path.join(w.base, "decoy")
+        os.makedirs(decoy)
+        git(decoy, "init", "-q", "-b", "main")
+        with open(os.path.join(decoy, "d.txt"), "w") as fh:
+            fh.write("decoy\n")
+        git(decoy, "add", "-A")
+        git(decoy, "commit", "-q", "-m", "decoy")
+        head, decoy_head = git(repo, "rev-parse", "HEAD"), git(decoy, "rev-parse", "HEAD")
+        code, out, _ = w.run("update", "forge" if what == "engine" else "fwx", "--apply", GIT_DIR=os.path.join(decoy, ".git"))
+        want("%s pulled under a decoy's GIT_DIR: (exit, %s HEAD moved, decoy HEAD unchanged)" % (what, what),
+             (code, git(repo, "rev-parse", "HEAD") != head, git(decoy, "rev-parse", "HEAD") == decoy_head), (0, True, True))
+
     for how in ("local commit", "local edit"):
         w = plugin_world(tmp, "stack-" + how.replace(" ", ""))
         with open(os.path.join(w.root, "config", "note.txt"), "w") as fh:
