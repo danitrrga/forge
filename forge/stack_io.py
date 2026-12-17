@@ -24,6 +24,7 @@ LEFT_OUT = (("profiles", ("config/profile-defs",)),
             ("credentials", ("credentials", "config/secrets.json")))
 URL = re.compile(r"^([a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.I)
 SECRET_KEY = re.compile(r"key|token|secret|passw|auth|credential|bearer", re.I)
+NOT_SECRET_FLAG = re.compile(r"^no-|-(file|path|port)$", re.I)  # --no-auth, --key-file, --oauth-port name no secret
 WEB = ("http", "https", "ftp", "ftps")  # a user before the host of these is often a token
 
 
@@ -54,6 +55,10 @@ def literal_secret(name, definition):
     url, a secret-looking query parameter)."""
     def literal(v):
         return isinstance(v, str) and bool(v) and "${" not in v
+    def secret_value(flag, v):  # a secret-looking flag and a literal that is not a number, a path or a switch-off flag
+        return (bool(SECRET_KEY.search(flag)) and literal(v) and not NOT_SECRET_FLAG.search(flag)
+                and not v.isdigit() and not v.startswith(("/", "~", "./")))
+
     def header(word):  # an HTTP header written as one word: `Authorization: Bearer x`
         m = re.match(r"^\s*([\w-]+)\s*:\s*(\S.*)$", word)
         return bool(m) and bool(SECRET_KEY.search(m.group(1))) and literal(m.group(2))
@@ -68,9 +73,9 @@ def literal_secret(name, definition):
         flag, eq, value = word.lstrip("-").partition("=")
         if header(word) or (eq and header(value)):
             return "servers.%s.args[%d]" % (name, i)
-        if eq and SECRET_KEY.search(flag) and literal(value):
+        if eq and secret_value(flag, value):
             return "servers.%s.args[%d]" % (name, i)
-        if word.startswith("-") and not eq and SECRET_KEY.search(flag) and i + 1 < len(args) and literal(args[i + 1]) and not args[i + 1].startswith("-"):
+        if word.startswith("-") and not eq and i + 1 < len(args) and secret_value(flag, args[i + 1]) and not args[i + 1].startswith("-"):
             return "servers.%s.args[%d]" % (name, i + 1)
     url = definition.get("url")
     if isinstance(url, str):

@@ -229,7 +229,9 @@ def secrets_world():
     on import and on export; `${VAR}` values and harmless args and parameters pass.
     Red on 23b4453b: "FAIL args after a secret flag is refused -- (0, 'added: servers.leaky')" (each of the four refused cases).
     Red on 8bc97dbf: "FAIL header word is refused on import, naming servers.leaky.args[1] -- (0, 'added: servers.leaky ...')" (the header
-    forms and a user on a web url: a token is often the user)."""
+    forms and a user on a web url: a token is often the user).
+    Red on baefb931: "FAIL a no- flag is taken (control) -- (1, '! forge import: servers.fine.args[1] holds a literal secret ...')" (a flag
+    that looks secret followed by a word that is a path, a number, or a flag meant to switch it off)."""
     stdio = lambda args: {"type": "stdio", "command": "x", "args": args}
     bad = {"flag": (stdio(["--api-key", "sk-live-123"]), "servers.leaky.args[1]"),
            "flag=": (stdio(["--api-key=sk-live-123"]), "servers.leaky.args[0]"),
@@ -246,7 +248,10 @@ def secrets_world():
             "${VAR} in a header word": stdio(["--header", "Authorization: Bearer ${EXA_API_KEY}"]),
             "${VAR} in header=": stdio(["--header=Authorization:Bearer ${EXA_API_KEY}"]),
             "${VAR} as the url user": {"type": "http", "url": "https://${EXA_API_KEY}@h.example.test/mcp"},
-            "a non-secret header": stdio(["--header", "Content-Type: application/json"])}
+            "a non-secret header": stdio(["--header", "Content-Type: application/json"]),
+            "a no- flag": stdio(["--no-auth", "serve"]), "a -file flag": stdio(["--key-file", "/etc/x.pem"]),
+            "a -file flag=": stdio(["--key-file=./k.pem"]), "a -port flag": stdio(["--oauth-port", "3334"]),
+            "a path value": stdio(["--token-cache", "~/cache"]), "a number value": stdio(["--auth-timeout", "30"])}
     for label, (definition, field) in bad.items():
         src = os.path.join(TOY, "src-secret-" + label.replace(" ", "").replace("=", "eq"))
         put(src, "config/mcp-registry.json", registry({"leaky": definition}))
