@@ -479,6 +479,25 @@ code, out = w8.run(H8)
 check("a ')' in a home's path: one `!` line naming the deny step, exit 1, nothing written -- %s" % bang(out),
       code == 1 and any("forge write deny" in l for l in bang(out)) and not os.path.exists(slp(pp8)), out)
 
+# a sibling whose name holds ')' (common on Windows: `notes (1).md`) cannot be named in a rule: one `!` line names it, exit 1, and
+# every other rule is still written (a rule for one file is not worth the project's whole deny list).
+# Seen failing: 'a sibling with a ')' ...: the other rules are written -- [] (code 1, a `!` line naming the whole step, nothing written)'.
+H10 = Homes()
+fwx10 = os.path.join(H10.engine, "plugins", "fwx")
+os.makedirs(fwx10)
+os.makedirs(os.path.join(H10.engine, "forge"))
+with open(os.path.join(H10.engine, "notes (1).md"), "w") as fh:
+    fh.write("x\n")
+w10 = World()
+w10.put(project_file(fwx10, "fwx10"))
+code, out = w10.run(H10)
+d = deny_of(fwx10) or []
+check("a sibling with a ')': one `!` line naming it, exit 1 -- %s" % bang(out),
+      code == 1 and len([l for l in bang(out) if "notes (1).md" in l and "forge write deny" in l]) == 1, (code, out))
+check("a sibling with a ')': the other rules are written -- %s" % d,
+      rule(H10.stack) in d and rule(H10.machine) in d and bool(denied(d, os.path.join(H10.engine, "forge", "x.py")))
+      and bool(denied(d, os.path.join(H10.engine, "CLAUDE.md"))) and not denied(d, os.path.join(fwx10, "x.py")), d)
+
 # ------------------------------------------------------------------------------------------ 6. beside the framework step
 sandbox_cfg = World()
 ppf2 = project()

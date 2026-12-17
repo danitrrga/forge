@@ -88,33 +88,41 @@ def _denied_paths(home, ppath):
 
 
 def forge_deny(name, prof):
-    """(rules, error) for the project `name`: `<Tool>(//<home>/**)` for the stack, the machine folder and the engine checkout (`lib.STACK`,
-    `lib.MACHINE`, `lib.ROOT`, read at call time; a home reached through a link gets a rule for each of its two paths; the engine
-    only when no machine rule covers it), minus the exempt ones of the comment above. Forge's own project (by name, or
-    whose project is the engine) gets none, and so does a project whose folder does not exist. `error` is the `!` line of a path
-    no rule can name."""
+    """(rules, error, notes) for the project `name`: `<Tool>(//<home>/**)` for the stack, the machine folder and the engine checkout
+    (`lib.STACK`, `lib.MACHINE`, `lib.ROOT`, read at call time; a home reached through a link gets a rule for each of its two paths;
+    the engine only when no machine rule covers it), minus the exempt ones of the comment above. Forge's own project (by name, or
+    whose project is the engine) gets none, and so does a project whose folder does not exist. `error` is the `!` line of a home
+    whose path no rule can name: nothing is written for the project. `notes` are the `!` lines of the siblings inside a home that
+    no rule can name (a ')' in the name): the other rules are written."""
     engine = os.path.realpath(lib.ROOT)
     ppath = prof.get("project_path") or ""
     if name == FORGE_PROJECT or sysutil.same(ppath or os.curdir, engine) or not os.path.isdir(ppath):
         # a project folder that is not there gets nothing: writing the file would make the folder and hide the `!` line
         # the codex step prints for it
-        return [], None
+        return [], None, []
     folders = []
     if not sysutil.same(ppath, lib.STACK):
         folders += lib.home_paths(lib.STACK)
     folders += lib.home_paths(lib.MACHINE)
     if not (_within(engine, lib.MACHINE) and not _within(ppath, lib.MACHINE)):  # the machine rule covers an engine inside it
         folders.append(engine)
-    rules, targets = [], []
+    rules, notes = [], []
+    for folder in dict.fromkeys(folders):
+        try:
+            sysutil.rule_path(folder)
+        except ValueError as err:  # a ')' in a path ends a rule early: no rule form, say so
+            return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move it" % (folder, err), []
+    targets = []
     for folder in dict.fromkeys(folders):
         targets += _denied_paths(folder, ppath)
     for target, is_dir in dict.fromkeys(targets):
         try:
             path = sysutil.rule_path(target)
-        except ValueError as err:  # a ')' in a path ends a rule early: no rule form, say so
-            return [], "   ! forge write deny -> %s cannot be named in a deny rule (%s) -- nothing written for this project; move it" % (target, err)
+        except ValueError as err:
+            notes.append("   ! forge write deny -> %s cannot be named in a deny rule (%s) -- left writable, the other rules are written; rename it" % (target, err))
+            continue
         rules += ["%s(%s%s)" % (t, path, "/**" if is_dir else "") for t in FORGE_DENY_TOOLS]
-    return rules, None
+    return rules, None, notes
 
 
 def with_forge_deny(prof, rules):
@@ -141,7 +149,7 @@ def tool_deny(windows=None):
 
 # What skills.write_settings_local is handed for one project (its `prof` and `plans` arguments),
 # with the `deny` rules on forge, whose lines the generator prints after the file.
-Inputs = collections.namedtuple("Inputs", "prof plans denied")
+Inputs = collections.namedtuple("Inputs", "prof plans denied notes")
 
 
 def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
@@ -157,13 +165,13 @@ def settings_inputs(ctx, name, prof, pf, sel, registry, secrets):
     if mem_errs:
         return "   ! memory INVARIANT VIOLATED -- no writes for this project:\n" + "".join("     - %s\n" % e for e in mem_errs)
 
-    denied, deny_error = forge_deny(name, prof)
+    denied, deny_error, notes = forge_deny(name, prof)
     if deny_error:
         return deny_error + "\n"
     return Inputs(with_forge_deny(with_forge_deny(mcp.with_denied_tools(plugins.with_env(prof, secrets), sel, registry), denied),
                                   # a project folder that is not there gets nothing, as in forge_deny
                                   tool_deny() if os.path.isdir(prof.get("project_path") or "") else []),
-                  plugins.plans(prof), denied)
+                  plugins.plans(prof), denied, notes)
 
 
 def _deny_lines(prof, rules):

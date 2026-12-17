@@ -57,7 +57,7 @@ def body(rule):
 def forge_deny_case():
     project = os.path.join(TOY, "a project")
     os.makedirs(project)
-    rules, err = sync.forge_deny("some-project", {"project_path": project})
+    rules, err, _ = sync.forge_deny("some-project", {"project_path": project})
     want("forge_deny error", err, None)
     looked[0] += 1
     if not rules:
