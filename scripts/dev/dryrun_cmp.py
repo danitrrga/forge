@@ -149,15 +149,26 @@ def compare(a, b, names=("base", "head")):
     return lines
 
 
-def how_to_fix(lines):
-    """What to print after the failure: the fix is the pull request, not the code, and the lines to paste, ready to copy."""
-    out = ["", "HOW TO FIX: this is not a code change. The fix is the pull request body (and one label):",
-           "  1. give the pull request the label `dryrun-change` (it says the change is on purpose; without it the body is not read)",
-           "  2. paste the %d line(s) between the markers below into the pull request body, each exactly as printed (a code block is fine):" % len(lines),
-           "----- copy from here -----"]
+def how_to_fix(lines, labelled):
+    """What to print after the failure, and the lines to paste, ready to copy. `labelled`: the pull request already has the label
+    (the job passes --named-in only then), so the label is not asked for again. Whether the change is on purpose is the author's
+    to say, never assumed here: an unintended one is fixed in the code that changed these lines."""
+    paste = "paste the %d line(s) between the markers below into the pull request body, each exactly as printed (a code block is fine):" % len(lines)
+    again = ("push again (an empty commit does): the job reads the label and the body from the pull_request event of the push (`synchronize`), "
+             "so editing the pull request alone, or re-running the job, still sees the old ones")
+    if labelled:
+        out = ["", "HOW TO FIX: the pull request is already labelled `dryrun-change`, but its body does not quote %d changed line(s) yet." % len(lines),
+               "  Not on purpose: the fix is the code that changed these lines. On purpose: the fix is the pull request body, not a code change:",
+               "  1. " + paste]
+    else:
+        out = ["", "HOW TO FIX: first say whether the change is on purpose.",
+               "  Not on purpose (the Linux output must stay byte-identical): the fix is the code that changed these lines; change it back.",
+               "  On purpose: the fix is the pull request body (and one label), not a code change:",
+               "  1. give the pull request the label `dryrun-change` (it says the change is on purpose; without it the body is not read)",
+               "  2. " + paste]
+    out.append("----- copy from here -----")
     out += lines
-    out += ["----- to here -----",
-            "  3. push again (an empty commit does): the job reads the label and the body from the push event, so a re-run still sees the old ones"]
+    out += ["----- to here -----", "  %d. %s" % (2 if labelled else 3, again)]
     return out
 
 
@@ -179,7 +190,7 @@ def run(base, head, named_in=None):
         return 0
     if named_in is None:
         print("FAIL the Linux output changed; a change on purpose is labelled dryrun-change and its body quotes each changed line")
-        for line in how_to_fix(changed_lines(a, b)):
+        for line in how_to_fix(changed_lines(a, b), False):
             print(line)
         return 1
     with open(named_in, encoding="utf-8") as fh:
@@ -187,7 +198,7 @@ def run(base, head, named_in=None):
     for line in missing:
         print("NOT NAMED in the pull request: %s" % line)
     if missing:
-        for line in how_to_fix(missing):
+        for line in how_to_fix(missing, True):
             print(line)
         return 1
     print("changed on purpose: the pull request quotes each of the %d changed line(s)" % len(changed_lines(a, b)))

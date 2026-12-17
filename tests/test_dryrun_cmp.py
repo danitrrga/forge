@@ -16,6 +16,16 @@ build of the toy world is dryrun_cmp.py --self-test. Red first, against the code
   FAIL no label: output does not say the fix is the pull request body
   FAIL no label: output does not say to push again
   7 failure(s)
+Round 1 review (S1/G1): the text must not say outright that the fix is not code (an unintended change is fixed in the code), must not ask a
+labelled pull request for the label again, and names the event the job reads (`synchronize`). Red first, against the text of the first round:
+  FAIL labelled, unquoted: output does not name the event the job reads (pull_request synchronize)
+  FAIL labelled, unquoted: output says 'this is not a code change' unconditionally
+  FAIL labelled, unquoted: tells a labelled pull request to add the label
+  FAIL labelled, unquoted: does not say the pull request is already labelled
+  FAIL no label: output does not name the event the job reads (pull_request synchronize)
+  FAIL no label: output says 'this is not a code change' unconditionally
+  FAIL no label: does not say that an unintended change is fixed in the code that changed these lines
+  28 check(s), 7 failure(s)
 Round 1 review (G2): the copy block is exactly the changed lines, and a partly quoted body gets only the missing ones. These cases passed
 on the code at hand; their negative control is the mutation `how_to_fix(missing)` -> `how_to_fix(changed_lines(a, b))`, seen failing:
   FAIL partly quoted (the added line is in the body): exit 1, copy block [<both lines>], want 1 and only [<the old line>]
@@ -36,6 +46,7 @@ dryrun_cmp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dryrun_cmp)
 
 failures = []
+checks = [0]  # how many things this file looked at: zero would be a failure
 ADDED = "would write <forge>/.mcp.json (new server example)"
 GONE = "would write <forge>/.mcp.json (old server example)"
 
@@ -78,56 +89,64 @@ def copy_block(out):
     return lines[a + 1:b]
 
 
-def check(label, rc, out, label_help):
-    if rc != 1:
-        failures.append("%s: exit %d, want 1" % (label, rc))
-    if "dryrun-change" not in out or (label_help and "label" not in out):
-        failures.append("%s: output says nothing about `dryrun-change`" % label)
+def expect(ok, message):
+    checks[0] += 1
+    if not ok:
+        failures.append(message)
+
+
+def check(label, rc, out, labelled):
+    """The failure of a pull request that changed the dry-run and does not quote every changed line, in the words it must use."""
+    expect(rc == 1, "%s: exit %d, want 1" % (label, rc))
+    expect("dryrun-change" in out, "%s: output says nothing about `dryrun-change`" % label)
     block = copy_block(out)
-    if block is None or ADDED not in block or GONE not in block:
-        failures.append("%s: the changed lines are not printed ready to copy between the markers: %r" % (label, block))
-    elif any(l != l.strip() or not l for l in block):
-        failures.append("%s: the copy block holds a blank or padded line: %r" % (label, block))
-    if "pull request body" not in out and "pull request's body" not in out:
-        failures.append("%s: output does not say the fix is the pull request body" % label)
-    if "push again" not in out:
-        failures.append("%s: output does not say to push again" % label)
+    expect(block is not None and ADDED in block and GONE in block,
+           "%s: the changed lines are not printed ready to copy between the markers: %r" % (label, block))
+    expect(not block or all(l and l == l.strip() for l in block), "%s: the copy block holds a blank or padded line: %r" % (label, block))
+    expect("pull request body" in out or "pull request's body" in out, "%s: output does not say the fix is the pull request body" % label)
+    expect("push again" in out, "%s: output does not say to push again" % label)
+    expect("synchronize" in out, "%s: output does not name the event the job reads (pull_request synchronize)" % label)
+    # Round 1 review (S1/G1): the text never says outright that the change is not code, whatever caused it.
+    expect("this is not a code change" not in out, "%s: output says 'this is not a code change' unconditionally" % label)
+    if labelled:
+        # The job passes --named-in only for a labelled pull request: do not tell the reader to add the label again.
+        expect("give the pull request the label" not in out, "%s: tells a labelled pull request to add the label" % label)
+        expect("already labelled" in out, "%s: does not say the pull request is already labelled" % label)
+    else:
+        expect("give the pull request the label" in out, "%s: does not say to add the label" % label)
+        expect("not on purpose" in out.lower() and "the code that changed" in out,
+               "%s: does not say that an unintended change is fixed in the code that changed these lines" % label)
 
 
 base, head = fake(["   " + GONE]), fake(["   " + ADDED])
 rc, out = run("a body that quotes nothing", base, head)
-check("unquoted", rc, out, False)
-if "NOT NAMED in the pull request: " + ADDED not in out:  # the per-line report stays
-    failures.append("unquoted: the NOT NAMED line is gone")
+check("labelled, unquoted", rc, out, True)
+expect("NOT NAMED in the pull request: " + ADDED in out, "labelled, unquoted: the NOT NAMED line is gone")  # the per-line report stays
 rc, out = run(None, base, head)
-check("no label", rc, out, True)
+check("no label", rc, out, False)
 
 # The copy block is exactly the changed lines (a sorted list: no more, no fewer), and a body that quotes some of them gets only the rest.
 rc, out = run("a body that quotes nothing", base, head)
-if copy_block(out) != sorted([ADDED, GONE]):
-    failures.append("unquoted: the copy block is %r, want exactly the changed lines %r" % (copy_block(out), sorted([ADDED, GONE])))
+expect(copy_block(out) == sorted([ADDED, GONE]), "unquoted: the copy block is %r, want exactly the changed lines %r" % (copy_block(out), sorted([ADDED, GONE])))
 rc, out = run("quoted so far:\n%s\n" % ADDED, base, head)
-if rc != 1 or copy_block(out) != [GONE]:
-    failures.append("partly quoted (the added line is in the body): exit %d, copy block %r, want 1 and only [%r]" % (rc, copy_block(out), GONE))
-if "NOT NAMED in the pull request: " + GONE not in out or "NOT NAMED in the pull request: " + ADDED in out:
-    failures.append("partly quoted: the NOT NAMED lines are not exactly the missing one")
+expect(rc == 1 and copy_block(out) == [GONE],
+       "partly quoted (the added line is in the body): exit %d, copy block %r, want 1 and only [%r]" % (rc, copy_block(out), GONE))
+expect("NOT NAMED in the pull request: " + GONE in out and "NOT NAMED in the pull request: " + ADDED not in out,
+       "partly quoted: the NOT NAMED lines are not exactly the missing one")
 rc, out = run("quoted so far:\n%s\n" % GONE, base, head)
-if rc != 1 or copy_block(out) != [ADDED]:
-    failures.append("partly quoted (the removed line is in the body): exit %d, copy block %r, want 1 and only [%r]" % (rc, copy_block(out), ADDED))
+expect(rc == 1 and copy_block(out) == [ADDED],
+       "partly quoted (the removed line is in the body): exit %d, copy block %r, want 1 and only [%r]" % (rc, copy_block(out), ADDED))
 # The diff keeps its direction: the line the base printed is removed (`-`), the head's is added (`+`).
 rc, out = run("a body that quotes nothing", base, head)
-if "-   " + GONE not in out or "+   " + ADDED not in out:
-    failures.append("the diff does not show the base's line as removed and the head's as added")
+expect("-   " + GONE in out and "+   " + ADDED in out, "the diff does not show the base's line as removed and the head's as added")
 
 # Controls: nothing to fix, no help.
 rc, out = run("quoted:\n%s\n%s\n" % (ADDED, GONE), base, head)
-if rc != 0 or copy_block(out) is not None:
-    failures.append("quoted body: exit %d with a copy block %r, want 0 and none" % (rc, copy_block(out)))
+expect(rc == 0 and copy_block(out) is None, "quoted body: exit %d with a copy block %r, want 0 and none" % (rc, copy_block(out)))
 rc, out = run(None, base, base)
-if rc != 0 or "dryrun-change" in out:
-    failures.append("no difference: exit %d, output mentions dryrun-change, want 0 and silence" % rc)
+expect(rc == 0 and "dryrun-change" not in out, "no difference: exit %d, output mentions dryrun-change, want 0 and silence" % rc)
 
 for f in failures:
     print("FAIL " + f)
-print("%d failure(s)" % len(failures))
-sys.exit(1 if failures else 0)
+print("%d check(s), %d failure(s)" % (checks[0], len(failures)))
+sys.exit(1 if failures or not checks[0] else 0)
