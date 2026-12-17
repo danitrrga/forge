@@ -88,6 +88,8 @@ def denied(rule_list, path):
         body = "/" + r[r.index("(") + 2:-1].lstrip("/")
         if body.endswith("/**") and (path + "/").startswith(body[:-2]):
             hit.append(r)
+        elif not body.endswith("/**") and path == body:
+            hit.append(r)
     return hit
 
 
@@ -328,25 +330,50 @@ H5b = Homes()
 H5b.engine = H5.engine
 code, out = wo.run(H5b)
 check("a project whose path is the engine: no rule -- %s" % deny_of(H5.engine), (deny_of(H5.engine) or []) == TOOL_DENY and "+ deny" not in out, (deny_of(H5.engine), out))
-# a plugin's own clone: inside the machine folder, and inside the engine
+# a plugin's own clone: inside the machine folder, and inside the engine. The project's own folder is writable; its siblings and
+# the rest of the home are denied (seen failing when a project inside a home dropped that home's whole rule: 'plugin clone under
+# ~/.forge: ... a sibling plugin is writable' and 'the credentials are writable').
 H6 = Homes()
 clone = os.path.join(H6.machine, "plugins", "toyplug")
 os.makedirs(clone)
+os.makedirs(os.path.join(H6.machine, "plugins", "other"))
+os.makedirs(os.path.join(H6.machine, "credentials"))
 w6 = World()
 w6.put(project_file(clone, "toyplug"))
 code, out = w6.run(H6)
 d = deny_of(clone) or []
-check("plugin clone under ~/.forge: stack and engine rules, none on the machine folder -- %s" % d, d == [rule(H6.stack), rule(H6.engine)] + TOOL_DENY, (d, out))
+check("plugin clone under ~/.forge: stack and engine rules stay -- %s" % d, rule(H6.stack) in d and rule(H6.engine) in d, (d, out))
 check("plugin clone under ~/.forge: its own folder is writable", not denied(d, os.path.join(clone, "probe.txt")), d)
+check("plugin clone under ~/.forge: the credentials, a sibling plugin and the engine are denied",
+      all(denied(d, x) for x in (os.path.join(H6.machine, "credentials", "x"), os.path.join(H6.machine, "plugins", "other", "x"),
+                                 os.path.join(H6.engine, "x"))), d)
 H7 = Homes()
 eclone = os.path.join(H7.engine, "plugins", "toyplug")
 os.makedirs(eclone)
+os.makedirs(os.path.join(H7.engine, "plugins", "other"))
+os.makedirs(os.path.join(H7.engine, "hooks"))
+with open(os.path.join(H7.engine, "README.md"), "w") as fh:
+    fh.write("x\n")
 w7 = World()
 w7.put(project_file(eclone, "toyplug7"))
 code, out = w7.run(H7)
 d = deny_of(eclone) or []
-check("plugin clone in the engine checkout: stack and machine rules, none on the engine -- %s" % d, d == [rule(H7.stack), rule(H7.machine)] + TOOL_DENY, (d, out))
+check("plugin clone in the engine checkout: stack and machine rules stay -- %s" % d, rule(H7.stack) in d and rule(H7.machine) in d, (d, out))
 check("plugin clone in the engine checkout: its own folder is writable", not denied(d, os.path.join(eclone, "probe.txt")), d)
+check("plugin clone in the engine checkout: the engine's other entries and a sibling plugin are denied",
+      all(denied(d, x) for x in (os.path.join(H7.engine, "hooks", "guard_tool_use.py"), os.path.join(H7.engine, "README.md"),
+                                 os.path.join(H7.engine, "plugins", "other", "x"))), d)
+# the owner's case: a project at <engine>/plugins/fwx
+H8 = Homes()
+fwxp = os.path.join(H8.engine, "plugins", "fwx")
+os.makedirs(fwxp)
+os.makedirs(os.path.join(H8.engine, "forge"))
+w8 = World()
+w8.put(project_file(fwxp, "fwxproj"))
+w8.run(H8)
+d = deny_of(fwxp) or []
+check("a project at <engine>/plugins/fwx: the engine's forge/ is denied, its own folder is not",
+      bool(denied(d, os.path.join(H8.engine, "forge", "x.py"))) and not denied(d, os.path.join(fwxp, "lib", "x.py")), d)
 # a frozen project gets nothing
 ppz = project()
 wz = World()
