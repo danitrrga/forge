@@ -191,9 +191,18 @@ with open(os.path.join(helpers.ROOT, "lib", "fwx", "routes.py"), encoding="utf-8
 #   FAIL: template project.md: a heal session is not described as 'maintenance and optimization only'
 with open(os.path.join(helpers.ROOT, "templates", "project.md"), encoding="utf-8") as f_:
     template = f_.read()
-s.ok("template project.md: a heal session is not described as 'maintenance and optimization only'", "maintenance and optimization only" not in template)
+# The control used to be `"maintenance and optimization only" in "<the old wording>"`, a literal in a literal: it stayed green
+# whatever the real check looked for. Now the check and its control call one predicate, so a predicate that looks for the wrong
+# phrase fails the control; seen failing with the predicate's phrase changed to "ZZZ":
+#   FAIL: negative control: the old template wording is caught
+def says_maintenance_only(text):
+    return "maintenance and optimization only" in text
+
+
+s.ok("template project.md: a heal session is not described as 'maintenance and optimization only'", not says_maintenance_only(template))
 s.ok("template project.md: a heal session is described as fixing problems", "fixes problems" in template)
-s.ok("negative control: the old template wording is caught", "maintenance and optimization only" in "a heal session (maintenance and optimization only) in")
+s.ok("negative control: the old template wording is caught", says_maintenance_only("a heal session (maintenance and optimization only) in"))
+s.ok("negative control: the new template wording is not flagged", not says_maintenance_only("a heal session (fixes problems) in"))
 # Wayfinder offers one phase cut into parts, naming the real command (the planner's `fwx subphase new`), and recommends
 # (the owner decides). Seen red against the text before the change (git show HEAD~:skills/wayfinder/SKILL.md):
 #   FAIL: wayfinder: offers a phase with parts: no 'with parts' option naming `fwx subphase new` in skills/wayfinder/SKILL.md
