@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity `/fwx:` commands & agent roles (plugins/fwx/.antigravity-plugin/plugin.json, forge/agyad.py):
+"""Antigravity `/fwx:` commands & agent roles (a plugin's .antigravity-plugin/plugin.json, forge/agyad.py; the plugin here is the toy fwx of tests/fixtures/toy-fwx):
 
   manifest     plugins/fwx/.antigravity-plugin/plugin.json exists, has name "fwx", reuses plugins/fwx/skills/
                with zero second copy of skills, and passes `agy plugin validate --json` (when agy is on PATH)
@@ -56,8 +56,8 @@ os.makedirs(lib.PROJECTS, exist_ok=True)
 failures, looked = [], [0]
 _cfg_n = [0]
 
-FWX_ROOT = os.path.join(lib.MACHINE, "plugins", "fwx")  # the plugin as installed: a folder of the toy ~/.forge/plugins, a copy of this checkout's
-shutil.copytree(os.path.join(sandbox.FORGE, "plugins", "fwx"), FWX_ROOT, ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))
+FWX_ROOT = os.path.join(lib.MACHINE, "plugins", "fwx")  # the plugin as installed: a folder of the toy ~/.forge/plugins, a copy of this checkout's toy fwx
+shutil.copytree(os.path.join(sandbox.FORGE, "tests", "fixtures", "toy-fwx"), FWX_ROOT, ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))
 
 
 def check(label, ok, detail=""):

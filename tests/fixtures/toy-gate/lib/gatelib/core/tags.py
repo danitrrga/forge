@@ -1,6 +1,7 @@
 """A toy tag catalogue: the surface forge guard reads from a gate provider (TagsError, validate, rank, classify, owner_merges)."""
 from gatelib.core import globs
 
+FILE = ".github/tags.json"
 SEVERITIES = ("low", "medium", "high", "critical")
 
 
@@ -32,8 +33,13 @@ def owner_merges(cat):
 
 
 def classify(paths, cat):
-    sevs = []
+    sevs, named = [], set()
     for p in paths:
-        floors = [row["floor"] for row in cat["tags"].values() if any(globs.matches(p, g, nocase=True) for g in row["paths"])]
-        sevs.append(max(floors, key=rank) if floors else cat.get("unmatched", "medium"))
-    return {"severity": max(sevs, key=rank) if sevs else "low"}
+        held = {t: row["floor"] for t, row in cat["tags"].items() if any(globs.matches(p, g, nocase=True) for g in row["paths"])}
+        named.update(held)
+        sevs.append(max(held.values(), key=rank) if held else cat.get("unmatched", "medium"))
+    return {"severity": max(sevs, key=rank) if sevs else "low", "tags": sorted(named)}
+
+
+def line(got):
+    return "%s [%s]" % (got["severity"], ", ".join(got["tags"]))

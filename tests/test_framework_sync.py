@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fwx as a plugin (forge/plugins.py, plugins/fwx/forge-plugin.json): a project that lists `plugins: ["fwx"]` gets what `framework: true`
+"""fwx as a plugin (forge/plugins.py, a plugin's forge-plugin.json: here the toy fwx of tests/fixtures/toy-fwx): a project that lists `plugins: ["fwx"]` gets what `framework: true`
 gave it before 14.1/T6, byte for byte, and `framework: true` is refused with the line that replaces it.
 
   * identical: the same toy project, once through the code of BASE (the phase branch's tip when T6 started, taken out of git with
@@ -68,7 +68,7 @@ def check(label, ok, detail=""):
         failures.append("%s -- %s" % (label, str(detail)[:700]))
 
 
-FWX = os.path.join(sandbox.FORGE, "plugins", "fwx")
+FWX = os.path.join(sandbox.FORGE, "tests", "fixtures", "toy-fwx")  # a toy fwx: the manifest, the permissions, the agents of the real plugin, which lives in its own repository
 shutil.copytree(FWX, os.path.join(lib.MACHINE, "plugins", "fwx"), ignore=shutil.ignore_patterns("tests", "__pycache__", ".git"))  # installed: the head reads plugins from ~/.forge
 SECRET = "fake-linear-key-5d1e-NOT-REAL"
 with open(os.path.join(FWX, "permissions.json"), encoding="utf-8") as fh:
@@ -205,7 +205,8 @@ def moved(data):
     """Base's bytes with the folder base read the plugin from (<checkout>/plugins) written as the head's (<machine>/plugins, 14.2): the one
     difference between the two that is intended, in each spelling a file holds it (native, forward slashes, JSON-escaped)."""
     for spell in (lambda p: p, lambda p: p.replace("\\", "/"), lambda p: json.dumps(p)[1:-1]):
-        data = (data or b"").replace(spell(os.path.join(sandbox.FORGE, "plugins")).encode(), spell(os.path.join(lib.MACHINE, "plugins")).encode()) if data else data
+        for was, now in ((FWX, os.path.join(lib.MACHINE, "plugins", "fwx")), (os.path.dirname(FWX), os.path.join(lib.MACHINE, "plugins"))):
+            data = data.replace(spell(was).encode(), spell(now).encode()) if data else data
     return data
 
 
