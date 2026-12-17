@@ -12,10 +12,12 @@ Cases:
            a `Review gate` status by github-actions[bot] on a recent PR (closed counts, a bounded page of pulls?state=all);
            All checks only where a check run of that name reported on the default branch's head; a second apply changes nothing.
   pr       the guard PR on forge/pr-guard through the API, reused while open, no working tree touched; one pin in `uses:` and
-           in the input; the catalogue (own or fwx's default, plus tracked protected paths no tag holds at critical, plus
-           owner_merges for a production branch); none for the engine's own repository; actionlint and zizmor when on PATH.
-  pin      the gate's file list is the import closure of review_gate.py plus the workflow and the default catalogue; the pin
-           is the newest commit of origin/<default> that touched one of them; no write from a checkout that is not the
+           in the input, `<provider's slug>/<workflow>@<pin>`; the catalogue (own or the provider's default, plus tracked
+           protected paths no tag holds at critical, plus owner_merges for a production branch); none for forge's own
+           repository nor the provider's; actionlint and zizmor when on PATH.
+  provider the gate provider is the installed plugin whose manifest has a `gate` section, found by that and never by a name; its
+           slug and pin are the plugin's recorded pin (never `git log` of a branch); the gate's file list is the import closure
+           of its script inside its tree plus the workflow and the default catalogue; no write from a checkout that is not the
            installed one; forge sync and the session start call no gh.
 Seen failing first, on the tree before forge/guard.py existed: `ModuleNotFoundError: No module named 'forge.guard'` (the suite
 imports it at the top). The red messages each case names were written from the task's alternatives: a guard reading only
@@ -36,7 +38,7 @@ import fakebin  # noqa: E402
 import sandbox  # noqa: E402
 
 sys.path.insert(0, sandbox.FORGE)
-from forge import cli, guard, lib  # noqa: E402
+from forge import cli, guard, lib, plugins  # noqa: E402
 
 # This suite runs from a linked worktree, which lib.may_write refuses; the cases that apply need it open, and case_writes closes it.
 ALLOW = lambda: (True, "")  # noqa: E731
@@ -207,6 +209,27 @@ def engine(top, origin="https://github.com/eng/forge.git"):
     return e, sha
 
 
+PROVIDER = "gatekeeper"  # a name no code of the engine knows: the provider is found by its manifest's `gate` section
+PIN = "c" * 40  # the plugin's recorded pin: no commit of any toy repository has this sha
+PROVIDER_SLUG = "prov/gates"
+GATE = {"workflow": ".github/workflows/review-gate.yml", "script": "gate/review_gate.py", "catalogue": "data/tags.default.json", "lib": "lib"}
+GATE_TREE = {  # the provider's tree: what the real one holds, copied from this checkout
+    ".github/workflows/review-gate.yml": ".github/workflows/review-gate.yml", "gate/review_gate.py": "plugins/fwx/gate/review_gate.py",
+    "data/tags.default.json": "plugins/fwx/data/tags.default.json"}
+GATE_TREE.update({"lib/fwx/" + p: "plugins/fwx/lib/fwx/" + p for p in ("__init__.py", "core/__init__.py", "core/tags.py", "core/record.py",
+                                                                         "core/trusted.py", "core/globs.py")})
+PINS = {}
+
+
+def provider_plugin(top, name=PROVIDER, gate=None, tree=None):
+    """The plugin folder of a gate provider under top/plugins, with its manifest; not a git repository."""
+    home = os.path.join(top, "plugins", name)
+    for rel, src in (tree or GATE_TREE).items():
+        write(os.path.join(home, rel), open(os.path.join(sandbox.FORGE, src), encoding="utf-8").read())
+    write(os.path.join(home, "forge-plugin.json"), json.dumps({"harness": ["claude"], "gate": GATE if gate is None else gate}) + "\n")
+    return home
+
+
 def project_repo(top, name, origin, files=None, branch="main"):
     p = repo(os.path.join(top, "projects", name), origin, branch)
     for rel, text in (files or {"README.md": "x\n"}).items():
@@ -236,10 +259,17 @@ def run(top, hub, projects, plugins_root=None, eng=None, apply=False, name=None)
 
 
 def toy():
+    """A toy machine: forge's own checkout (top/engine, which still holds its own gate until fwx's repository holds the only one) and
+    an installed plugin that provides the gate, pinned at PIN of PROVIDER_SLUG. Returns (top, forge's checkout, the pin)."""
     top = sandbox.mkdtemp("guard-")
-    e, sha = engine(top)
+    e, _ = engine(top)
     os.makedirs(os.path.join(top, "plugins"))
-    return top, e, sha
+    provider_plugin(top)
+    lib.MACHINE = top  # guard.Engine reads <MACHINE>/plugins and the pins of this toy machine
+    PINS.clear()
+    PINS[PROVIDER] = {"name": "http:" + PROVIDER, "plugin": PROVIDER, "repo": PROVIDER_SLUG, "version": PIN}
+    plugins.pins = lambda: dict(PINS)
+    return top, e, PIN
 
 
 # ------------------------------------------------------------------------------------------------------------------ find
@@ -433,9 +463,11 @@ def case_pr():
     open_prs = [x for x in r["prs"] if x["head"]["ref"] == guard.BRANCH and x["state"] == "open"]
     check(len(open_prs) == 1 and open_prs[0]["base"]["ref"] == "main", "no guard PR into the default branch: %s" % r["prs"])
     pin = guard.Engine(e).pin()
-    check(pin == sha, "the pin is %s, want the gate's commit %s" % (pin, sha))
-    check(caller and caller.count(pin) == 2 and "eng/forge/.github/workflows/review-gate.yml@" + pin in caller and "engine_sha: " + pin in caller,
-          "the caller does not carry the same pin in uses: and in its input: %s" % caller)
+    check(pin == sha, "the pin is %s, want the plugin's recorded pin %s (not a commit of any branch)" % (pin, sha))
+    want_uses = "%s/%s@%s" % (PROVIDER_SLUG, GATE["workflow"], PIN)
+    check(caller and caller.count(PIN) == 2 and "uses: " + want_uses in caller and "engine_sha: " + PIN in caller and "engine_repo: " + PROVIDER_SLUG in caller,
+          "the caller does not name the provider's workflow `%s` with its recorded pin in uses: and in its input: %s" % (want_uses, caller))
+    check(caller and "eng/forge" not in caller, "the caller names forge's own repository: %s" % caller)
     check(caller and "permissions: {}" in caller and "branches: [main]" in caller and caller.count("zizmor: ignore[dangerous-triggers]") == 2,
           "the caller lacks permissions {}, the default-branch filter or the zizmor ignore on both triggers")
     check(git(p, "status", "--porcelain") == status_before and not os.path.exists(os.path.join(p, ".github")),
@@ -462,12 +494,16 @@ def case_pr():
     r["prs"][0]["state"] = "closed"
     code, out = run(top, hub, projects, apply=True)
     check("nothing to change" in out and len(hub.writes()) == n, "after the merge the guard still had something to change: %s" % out)
-    # a changed pin re-pins through the same branch
+    # a changed recorded pin re-pins through the same branch (a newer commit of forge's own checkout moves nothing)
     write(os.path.join(e, ".github", "scripts", "review_gate.py"), open(os.path.join(e, ".github", "scripts", "review_gate.py")).read() + "# x\n")
-    new = commit(e, "gate again")
-    git(e, "update-ref", "refs/remotes/origin/main", new)
+    git(e, "update-ref", "refs/remotes/origin/main", commit(e, "gate again"))
     code, out = run(top, hub, projects, apply=True)
-    check(new in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a newer pin did not re-pin the caller: %s" % out)
+    check(PIN in (read_branch(r, ".github/workflows/review-gate.yml") or ""), "a commit of forge's checkout moved the caller's pin: %s" % out)
+    new = "d" * 40
+    PINS[PROVIDER]["version"] = new
+    code, out = run(top, hub, projects, apply=True)
+    check(new in (read_branch(r, ".github/workflows/review-gate.yml") or "") and PIN not in (read_branch(r, ".github/workflows/review-gate.yml") or ""),
+          "a newer recorded pin did not re-pin the caller: %s" % out)
     check(len([x for x in r["prs"] if x["state"] == "open"]) == 1, "the re-pin did not open one PR: %s" % r["prs"])
     # the guard PR was closed unmerged and the branch lingers (delete_branch_on_merge is off): the branch is reset to the default
     # branch's head and both files are written again, never committed onto the stale history. Red before the fix: with the files
@@ -504,13 +540,24 @@ def case_pr():
     run(top, hub3, {"a": prof(p)}, apply=True)
     got = json.loads(read_branch(r3, ".github/tags.json") or "{}")
     check(got.get("unmatched") == "low" and "area:x" in got.get("tags", {}), "the repository's own catalogue was not the base: %s" % got)
-    # the engine's own repository gets no caller
-    hub4 = Hub()
-    r4 = hub4.add("eng/forge")
-    ep = project_repo(top, "engproj", "https://github.com/eng/forge.git")
-    run(top, hub4, {"f": prof(ep)}, apply=True)
-    check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
-          "the engine's own repository got a caller: %s" % list(r4["files"].get(guard.BRANCH, {})))
+    # forge's own repository and the provider's get no caller: each runs the gate itself
+    for slug in ("eng/forge", PROVIDER_SLUG):
+        hub4 = Hub()
+        r4 = hub4.add(slug)
+        ep = project_repo(top, "own-" + slug.split("/")[1], "https://github.com/%s.git" % slug)
+        run(top, hub4, {"f": prof(ep)}, apply=True)
+        check(read_branch(r4, ".github/workflows/review-gate.yml") is None and not r4["prs"],
+              "%s got a caller: %s" % (slug, list(r4["files"].get(guard.BRANCH, {}))))
+    # a repository with no catalogue of its own gets the provider's default, read from the provider's tree (a tag only it holds)
+    marker = os.path.join(top, "plugins", PROVIDER, GATE["catalogue"])
+    doc = json.load(open(marker, encoding="utf-8"))
+    doc["tags"]["area:provider-marker"] = {"floor": "high", "paths": ["marker/**"], "description": "a tag only the provider's catalogue holds"}
+    write(marker, json.dumps(doc))
+    hub6 = Hub()
+    r6 = hub6.add("o/a")
+    run(top, hub6, {"a": prof(p)}, apply=True)
+    got = json.loads(read_branch(r6, ".github/tags.json") or "{}")
+    check("area:provider-marker" in got.get("tags", {}), "the default catalogue is not the provider's: %s" % sorted(got.get("tags", {})))
     # the rendered caller through actionlint and zizmor, when they are on PATH
     for tool, args in (("actionlint", []), ("zizmor", ["--offline"])):
         d = sandbox.mkdtemp("guard-lint-")
@@ -524,10 +571,10 @@ def case_pr():
 
 # ------------------------------------------------------------------------------------------------------------------ pin, writes, sync
 
-def imports(rel, seen):
-    """The files of the fwx package a module imports, transitively (fwx/__init__ and each package's __init__ with it)."""
-    root = os.path.join(sandbox.FORGE, "plugins", "fwx", "lib")
-    tree = ast.parse(open(os.path.join(sandbox.FORGE, rel), encoding="utf-8").read())
+def imports(home, rel, seen):
+    """The files of the package under home/lib that a module imports, transitively (the package's __init__ with it), relative to home."""
+    root = os.path.join(home, "lib")
+    tree = ast.parse(open(os.path.join(home, rel), encoding="utf-8").read())
     for node in ast.walk(tree):
         mods = []
         if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == "fwx":
@@ -540,49 +587,97 @@ def imports(rel, seen):
                 base = os.path.join(root, *parts[:i])
                 for cand in (base + ".py", os.path.join(base, "__init__.py")):
                     if os.path.isfile(cand):
-                        r = os.path.relpath(cand, sandbox.FORGE).replace(os.sep, "/")
+                        r = os.path.relpath(cand, home).replace(os.sep, "/")
                         if r not in seen:
                             seen.add(r)
-                            imports(r, seen)
+                            imports(home, r, seen)
     return seen
 
 
-def case_pin():
-    want = sorted(imports(".github/scripts/review_gate.py", {".github/scripts/review_gate.py"}) |
-                  {".github/workflows/review-gate.yml", "plugins/fwx/data/tags.default.json"})
-    have = sorted(guard.GATE_FILES)
-    for f in want:
-        check(f in have, "pin files lack %s, which review_gate.py imports through core.tags" % f if f.endswith("globs.py") else
-              "pin files lack %s, which the gate runs" % f)
-    check(have == want, "the pin's file list is not the gate's import closure: extra %s" % sorted(set(have) - set(want)))
+def closure(home, gate):
+    """What the gate runs, worked out here and not by the guard: the workflow, the script, the default catalogue, the script's imports."""
+    return sorted(imports(home, gate["script"], {gate["script"]}) | {gate["workflow"], gate["catalogue"]})
+
+
+def case_provider():
+    # the real provider: fwx's manifest has the `gate` section, its files are there, and the guard's list is the import closure of the
+    # gate script inside fwx's tree (red before the manifest had one: KeyError 'gate')
+    real = os.path.join(sandbox.FORGE, "plugins", "fwx")
+    gate = json.load(open(os.path.join(real, "forge-plugin.json"), encoding="utf-8")).get("gate")
+    check(isinstance(gate, dict) and sorted(gate) == ["catalogue", "lib", "script", "workflow"],
+          "fwx's manifest has no `gate` section of workflow, script, catalogue and lib: %s" % (gate,))
+    if isinstance(gate, dict):
+        want = closure(real, gate)
+        have = guard.gate_files(real, gate)
+        for f in want:
+            check(f in have, "the gate's files lack %s, which the gate runs" % f)
+        check(have == want, "the gate's file list is not the import closure of the gate script in fwx's tree: extra %s" % sorted(set(have) - set(want)))
+        check(any(f.endswith("globs.py") for f in have), "the gate's files lack core/globs.py, which core.tags imports")
+        check(not any(f.startswith(".github/scripts") for f in have), "the gate's files name forge's own script: %s" % have)
+        check(plugins.gate_error(gate, real) is None, "fwx's gate section is not valid: %s" % plugins.gate_error(gate, real))
     top, e, sha = toy()
     eng = guard.Engine(e)
-    check(eng.pin() == sha, "pin %s, want %s" % (eng.pin(), sha))
-    write(os.path.join(e, "unrelated.txt"), "u\n")
-    unrelated = commit(e, "unrelated")
-    git(e, "update-ref", "refs/remotes/origin/main", unrelated)
-    check(guard.Engine(e).pin() == sha, "an unrelated commit moved the pin")
-    write(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py"), open(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py")).read() + "# y\n")
-    touched = commit(e, "globs")
-    git(e, "update-ref", "refs/remotes/origin/main", touched)
-    check(guard.Engine(e).pin() == touched, "a change to globs.py did not move the pin")
-    check(guard.Engine(e).slug == "eng/forge", "the engine's owner/repo is not read from its origin: %s" % guard.Engine(e).slug)
-    # a pin whose review-gate.yml does not declare workflow_call (an origin that predates the gate) renders a caller that fails every
-    # run: refused, naming the fetch (red before the fix: the pin was returned)
-    old, _o, _s = toy()
-    wf = os.path.join(_o, ".github", "workflows", "review-gate.yml")
-    write(wf, open(wf, encoding="utf-8").read().replace("workflow_call", "workflow_dispatch"))
-    old_sha = commit(_o, "old gate")
-    git(_o, "update-ref", "refs/remotes/origin/main", old_sha)
+    prov = eng.provider()
+    check(prov.name == PROVIDER and prov.slug == PROVIDER_SLUG and prov.sha == PIN,
+          "the provider is %s %s@%s, want %s %s@%s: found by the manifest's gate section, slug and pin from the recorded pin" %
+          (prov.name, prov.slug, prov.sha, PROVIDER, PROVIDER_SLUG, PIN))
+    check(eng.pin() == PIN, "pin %s, want the recorded pin %s" % (eng.pin(), PIN))
+    check(prov.files == closure(os.path.join(top, "plugins", PROVIDER), GATE), "the toy provider's file list is not its gate script's import closure: %s" % prov.files)
+    # the pin is the plugin's record, never git: a git repository around the plugin with an origin and commits moves nothing
+    home = os.path.join(top, "plugins", PROVIDER)
+    repo(home, "https://github.com/other/place.git")
+    git(home, "update-ref", "refs/remotes/origin/main", commit(home, "tip"))
+    check(guard.Engine(e).pin() == PIN and guard.Engine(e).provider().slug == PROVIDER_SLUG,
+          "the provider's git history or origin moved the pin or the slug: %s@%s" % (guard.Engine(e).provider().slug, guard.Engine(e).pin()))
+    # a plugin named fwx whose manifest has no gate section is not the provider (found by the section, never by the name) ...
+    write(os.path.join(top, "plugins", "fwx", "forge-plugin.json"), "{}\n")
+    PINS["fwx"] = {"name": "http:fwx", "plugin": "fwx", "repo": "dec/oy", "version": "e" * 40}
+    check(guard.Engine(e).provider().name == PROVIDER, "a plugin named fwx without a gate section was taken for the provider")
+    # ... and two plugins that do hold one are ambiguous
+    provider_plugin(top, name="second")
+    PINS["second"] = {"name": "http:second", "plugin": "second", "repo": "sec/ond", "version": "f" * 40}
     try:
-        guard.Engine(_o).pin()
-        check(False, "a pin without workflow_call in review-gate.yml was accepted")
+        guard.Engine(e).provider()
+        check(False, "two plugins with a gate section were accepted")
     except guard.GuardError as exc:
-        check("workflow_call" in str(exc) and "fetch" in str(exc), "the refusal does not name workflow_call and the fetch: %s" % exc)
-    # a commit on the local branch that origin does not have is not the pin
-    write(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py"), open(os.path.join(e, "plugins/fwx/lib/fwx/core/globs.py")).read() + "# z\n")
-    commit(e, "local only")
-    check(guard.Engine(e).pin() == touched, "a commit origin lacks became the pin")
+        check("second" in str(exc) and PROVIDER in str(exc), "the refusal for two providers does not name both: %s" % exc)
+    shutil.rmtree(os.path.join(top, "plugins", "second"))
+    # no plugin with the section: a refusal naming the section and the fix
+    none, _, _ = toy()
+    os.remove(os.path.join(none, "plugins", PROVIDER, "forge-plugin.json"))
+    write(os.path.join(none, "plugins", PROVIDER, "forge-plugin.json"), "{}\n")
+    try:
+        guard.Engine(os.path.join(none, "engine")).provider()
+        check(False, "no plugin with a gate section, and the guard found a provider")
+    except guard.GuardError as exc:
+        check("gate" in str(exc) and "forge plugin add" in str(exc), "the refusal without a provider does not name the gate section and forge plugin add: %s" % exc)
+    # a provider with no recorded pin (a folder linked with --edit and never pinned) cannot be called: no pin to write into the caller
+    nopin, _, _ = toy()
+    PINS.clear()
+    try:
+        guard.Engine(os.path.join(nopin, "engine")).pin()
+        check(False, "a provider with no recorded pin gave a pin")
+    except guard.GuardError as exc:
+        check("pin" in str(exc) and "forge plugin add" in str(exc), "the refusal without a recorded pin does not name it and forge plugin add: %s" % exc)
+    # a gate file the plugin's tree lacks, and a workflow with no workflow_call: a caller of either would fail every run
+    for what, mutate, word in (("a library module the gate imports", lambda h: os.remove(os.path.join(h, "lib", "fwx", "core", "globs.py")), "globs.py"),
+                               ("the default catalogue", lambda h: os.remove(os.path.join(h, "data", "tags.default.json")), "tags.default.json"),
+                               ("workflow_call in the workflow", lambda h: write(os.path.join(h, ".github", "workflows", "review-gate.yml"),
+                                                                                 "on: workflow_dispatch\n"), "workflow_call")):
+        w, _, _ = toy()
+        mutate(os.path.join(w, "plugins", PROVIDER))
+        try:
+            guard.Engine(os.path.join(w, "engine")).pin()
+            check(False, "a provider without %s was accepted" % what)
+        except guard.GuardError as exc:
+            check(word in str(exc), "the refusal for a provider without %s does not name %s: %s" % (what, word, exc))
+    # an invalid gate section is refused by the manifest's own check (a path out of the plugin, a missing key)
+    for bad in ({"workflow": "../x.yml", "script": "gate/review_gate.py", "catalogue": "data/tags.default.json", "lib": "lib"},
+                {"workflow": GATE["workflow"], "script": GATE["script"], "catalogue": GATE["catalogue"]}, {"workflow": 1}):
+        check(plugins.gate_error(bad, os.path.join(top, "plugins", PROVIDER)) is not None, "an invalid gate section was accepted: %s" % bad)
+    # control: the valid one is accepted
+    check(plugins.gate_error(GATE, os.path.join(top, "plugins", PROVIDER)) is None, "control: the valid gate section was refused: %s" %
+          plugins.gate_error(GATE, os.path.join(top, "plugins", PROVIDER)))
 
 
 def case_writes():
@@ -713,13 +808,13 @@ def case_row():
     res = row(top3, hub3, projects3)
     check(res.level == "FAIL" and "forge guard a --apply" in res.detail and "Review gate" in res.detail and "has not posted" in res.detail,
           "a repository stuck at stage 1: want FAIL naming Review gate and forge guard a --apply, got %s %s" % (res.level, res.detail))
-    # the row does not depend on the pin (design: it does not check pin freshness): an unfetched forge checkout is no FAIL. Red before
-    # the fix: FAIL o/a (a): cannot be read: no commit of origin/main touched the gate's files
+    # the row does not depend on the pin (design: it does not check pin freshness): a provider with no recorded pin is no FAIL of the row.
+    # Red before the fix of the old pin (git log of origin/<default>): FAIL o/a (a): cannot be read: no commit of origin/main touched the gate's files
     class NoPin(guard.Engine):
         def pin(self):
-            raise guard.GuardError("no commit of origin/main touched the gate's files (fetch origin first)")
+            raise guard.GuardError("the plugin has no recorded pin (forge plugin add OWNER/REPO)")
     res = row(top, hub, projects, eng=NoPin(os.path.join(top, "engine")))
-    check(res.level == "PASS", "a forge checkout with no pin commit: want PASS, got %s %s" % (res.level, res.detail))
+    check(res.level == "PASS", "a provider with no recorded pin: want PASS, got %s %s" % (res.level, res.detail))
     # a checkout not on this machine is named, not counted
     gone = dict(projects, away=prof(os.path.join(top, "projects", "away")))
     res = row(top, hub, gone)
@@ -810,7 +905,7 @@ def case_bad_catalogue():
     check(res.level == "FAIL" and "o/a" in res.detail and "schema" in res.detail, "a schema-invalid catalogue: row want FAIL naming o/a, got %s %s" % (res.level, res.detail))
 
 
-for case in (case_find, case_stages, case_pr, case_pin, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
+for case in (case_find, case_stages, case_pr, case_provider, case_writes, case_sync_calls, case_row, case_unreadable, case_stage2_late, case_bad_catalogue):
     try:
         case()
     except Exception as exc:  # a case that raises is a failure, with where
