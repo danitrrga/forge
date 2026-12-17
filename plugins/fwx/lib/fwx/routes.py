@@ -21,6 +21,9 @@ ROWS = [
     ("stage", None, "stage", [], "change the stage of a phase or a job, only where data/stages.json allows it: <dir> <stage> [--why TEXT | --why-file PATH]"),
     ("verify", None, "verify", [], "run the project's checks on a clean tree at the exact commit and record the evidence: [--json] [--pr N] [--dir PATH]"),
     ("discuss", "discuss start", "discuss", ["start"], "what the discuss opens with, as one JSON: [--json] [--phase PHASE]"),
+    # an agent as an Orca worker, for a session that has no `Agent` tool (Codex, agy)
+    ("agent start", None, "agent", ["start"], "start a role's agent as an Orca worker with the brief in a file: <role> --brief FILE [--size S] [--agent A --model M] [--worktree P] [--title T]"),
+    ("agent wait", None, "agent", ["wait"], "return once that worker settled, exit 0 when it succeeded, 124 past the timeout: <dispatch> [--timeout S] [--close TERMINAL]"),
     # the session, the phases, the milestones and the files of the state
     ("session", "state resolve", "state", ["resolve"], "which phase the session is in, binding it when exactly one is open: [--json] [--session ID]"),
     ("session attach", "state use", "state", ["use"], "bind the session to a phase folder, a subproject or the root"),
