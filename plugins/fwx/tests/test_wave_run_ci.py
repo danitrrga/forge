@@ -34,16 +34,39 @@ with open(os.path.join(D, "gh-calls"), "a") as f:
     f.write(" ".join(args) + "\\n")
 SC = json.load(open(os.path.join(D, "gh.json")))
 ST = os.path.join(D, "gh-state.json")
+LOCK = os.path.join(D, "gh-lock")
+for _ in range(6000):  # one gh at a time: the run's poll and its other calls read, change and write the state file, and an unlocked pair lost an update
+    try:
+        os.mkdir(LOCK)
+        break
+    except FileExistsError:
+        try:
+            if time.time() - os.path.getmtime(LOCK) > 5:  # a gh killed with the run left it
+                os.rmdir(LOCK)
+        except OSError:
+            pass
+        time.sleep(0.01)
 state = json.load(open(ST)) if os.path.exists(ST) else {"shas": [], "prs": []}
 
 
+def unlock():
+    try:
+        os.rmdir(LOCK)
+    except OSError:
+        pass
+
+
 def done(obj):
-    json.dump(state, open(ST, "w"))
+    with open(ST + ".tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(ST + ".tmp", ST)
+    unlock()
     print(json.dumps(obj))
     sys.exit(0)
 
 
 def fail(msg):
+    unlock()
     sys.stderr.write(msg + "\\n")
     sys.exit(1)
 
@@ -58,6 +81,7 @@ def entry(k):
 
 if args[:2] == ["run", "view"]:
     k = int(args[2]) - 100
+    unlock()
     print("\\n".join("suite\\ttest step\\t20" + "00-01-01T10:00:00.0000000Z " + x for x in entry(k).get("log", [])))
     sys.exit(0)
 if args[:1] != ["api"]:
@@ -109,6 +133,16 @@ if route.startswith(P + "/actions/runs/") and route.endswith("/jobs"):
     done({"jobs": [{"name": j, "conclusion": "failure"} for j in entry(k).get("jobs", [])]})
 fail("unexpected: " + " ".join(args))
 '''
+
+
+def saved(w, unit):
+    """True once the run's state holds the worker of `unit` with its dispatch: the fake orca's record of a start comes before it, and a run cut between the two
+    leaves a worktree and no worker (a resume then refuses). Cut only after this."""
+    try:
+        run = w.runs()[0]
+        return any(k.startswith(unit + "/") and r.get("dispatch") for k, r in (w.state(run).get("workers") or {}).items())
+    except (IndexError, OSError, ValueError, AttributeError):
+        return False
 
 
 class CiWorld:
@@ -259,7 +293,7 @@ def case_resume_pending(root, S):
     c = CiWorld(TWO, [{"hold": True, "conclusion": "success"}, GREEN], behave={"units": {"T2": "later"}})
     w = c.w
     p = c.start(root)
-    wait_for(lambda: "T2" in [x["unit"] for x in w.starts()] and w.runs() and ((w.state(w.runs()[0]).get("wave_ci") or {}).get("1") or {}).get("sha"))
+    wait_for(lambda: saved(w, "T2") and c.pushed() and any("head_sha" in x for x in c.calls()))  # wave 1's head is pushed and gh was asked about it
     head1 = c.pushed()
     kill_group(p)
     run = w.runs()[0]
@@ -270,7 +304,8 @@ def case_resume_pending(root, S):
     m = line_of(r)
     S.ok("resume pending: the run goes on to done", bool(m) and m.group(2) == "done" and m.group(1) == run, "got %r %r" % (r.stdout[-300:], r.stderr[-300:]))
     shas = json.load(open(os.path.join(c.dir, "gh-state.json")))["shas"]
-    S.eq("resume pending: gh was asked about two shas (wave 1's, asked again by sha, and the final gate's): %d shas" % len(shas), (len(shas), shas[0]), (2, head1))
+    S.eq("resume pending: gh was asked about two shas (wave 1's, asked again by sha, and the final gate's)", len(shas), 2)
+    S.eq("resume pending: the first sha asked is wave 1's head", shas[:1], [head1])
     S.eq("resume pending: pushed twice in all (wave 1's head, the final head), never wave 1's again", (len(c.pushes()), c.pushes()[:1]), (2, [head1]))
     from wave_run_world import units
     S.eq("resume pending: no worker started again", units(w), ["T1", "T2"])
@@ -282,7 +317,7 @@ def case_resume_fixer(root, S):
     c = CiWorld(TWO, [red, GREEN], behave={"units": {"T2": "later", "fix-1": "later"}, "files": {"fix-1": {"src/a.py": "a2\n"}}})
     w = c.w
     p = c.start(root)
-    wait_for(lambda: "fix-1" in [x["unit"] for x in w.starts()])
+    wait_for(lambda: saved(w, "fix-1"))
     kill_group(p)
     run = w.runs()[0]
     helpers.write(w.dir, "go-T2", "")
@@ -307,7 +342,7 @@ def case_resume_three(root, S):
     c = CiWorld(three, [red, GREEN, GREEN], behave={"units": {"T3": "later"}, "files": {"T1": {"src/a.py": "a1\n"}, "T2": {"src/b.py": "b1\n"}, "T3": {"src/c.py": "c1\n"}, "fix-1": {"src/a.py": "a2\n"}}})
     w = c.w
     p = c.start(root)
-    wait_for(lambda: "T3" in [x["unit"] for x in w.starts()], secs=90 * T)
+    wait_for(lambda: saved(w, "T3"), secs=90 * T)
     kill_group(p)
     run = w.runs()[0]
     infos = lambda: len([x for x in c.calls() if x.endswith(" repos/example/toy")])
@@ -385,7 +420,7 @@ def case_resume_two_red(root, S):
     c = CiWorld(three, [red1, red2, GREEN], behave={"units": {"T3": "later", "fix-2": "later"}, "files": files})
     w = c.w
     p = c.start(root)
-    wait_for(lambda: "fix-2" in [x["unit"] for x in w.starts()], secs=90 * T)
+    wait_for(lambda: saved(w, "fix-2"), secs=90 * T)
     kill_group(p)
     run = w.runs()[0]
     infos = lambda: len([x for x in c.calls() if x.endswith(" repos/example/toy")])
