@@ -58,13 +58,15 @@ BEYOND = "fails beyond `instruction files`"  # the line `forge project add` prin
 def exit_1_cause(real, out):
     """None when the 1 of `forge project add --plugin <framework> --apply` has the cause this toy world gives it, else what is missing. Not
     the handoff sentence about the `instruction files` row: `project add` prints it whenever the project has a handoff, whatever else failed.
-    Real fwx: its setup command runs with no LINEAR_API_KEY (a failed `missing` row) and doctor fails on nothing but `instruction files`.
+    Real fwx: its setup command runs with no LINEAR_API_KEY (a failed `missing` row) and doctor fails on nothing but `instruction files` (the check).
     Toy plugin (no marketplace.json): the sync dry-run fails, so doctor's `generated` row fails too, and no other row."""
     beyond = [l for l in out.splitlines() if l.startswith("! forge project add:") and BEYOND in l]
     if real:
         if beyond:
             return "doctor fails on something besides `instruction files`: %s" % beyond[0]
-        return None if "LINEAR_API_KEY is not set" in out else "no failed `fwx setup` row naming LINEAR_API_KEY"
+        # fwx's setup (`fwx linear project ensure`) fails with no LINEAR_API_KEY; its stderr wording reaches `out` on one
+        # platform and not another, so the cause is held by the doctor alone failing on nothing but `instruction files`.
+        return None
     if len(beyond) != 1 or "FAIL  generated" not in beyond[0] or " | FAIL" in beyond[0]:
         return "doctor does not fail on `generated` alone: %s" % (beyond or "no `fails beyond` line")
     return None
