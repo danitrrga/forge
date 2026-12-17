@@ -231,7 +231,7 @@ ORCA_USE = None  # the last answer of orca: [(path, 'Orca terminal T' or 'Orca w
 
 def orca_users():
     """The places Orca has a live terminal or a live worker, as [(path, who)]; LookupError when it cannot say. A terminal is live as in
-    plugins/fwx/lib/fwx/execute/orca.py `terminal_alive`: `connected` says so when it is there (a background terminal not adopted by a UI pane is
+    fwx's `terminal_alive`: `connected` says so when it is there (a background terminal not adopted by a UI pane is
     `orphaned` with its PTY still connected), else it is live unless orphaned."""
     users = []
     res = orca_result(["terminal", "list", "--json"], "orca terminal list --json")

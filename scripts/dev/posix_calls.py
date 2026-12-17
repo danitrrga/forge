@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A raw POSIX call outside the two system modules is refused before it lands.
+"""A raw POSIX call outside the system module is refused before it lands.
 
-forge/sysutil.py and plugins/fwx/lib/fwx/sysutil.py are where forge and fwx do what differs between Linux, Windows and macOS. This
-lint reads every tracked Python file of the tree (a `.py`, or a file without one whose first line names python), except those two
-modules, itself, the test files and skill-bench's task fixtures, and finds the calls that break on Windows: fcntl, pwd, killpg, os.kill(pid, 0), /proc,
+forge/sysutil.py is where forge does what differs between Linux, Windows and macOS (fwx has its own, in its repository). This
+lint reads every tracked Python file of the tree (a `.py`, or a file without one whose first line names python), except that
+module, itself, the test files and skill-bench's task fixtures, and finds the calls that break on Windows: fcntl, pwd, killpg, os.kill(pid, 0), /proc,
 signal.SIGHUP and SIGKILL, os.symlink, os.fchmod, chmod to 0600 or 0700, termios and tty, and a text-mode write (open, os.fdopen or
 write_text, read over the whole call) without newline="" (CRLF on Windows); in forge/ alone, a path check by os.path.commonpath or
 startswith(... os.sep) instead of sysutil.is_inside or sysutil.same (pathcmp).
@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BASELINE = os.path.join(HERE, "posix_baseline.txt")
 
-EXEMPT = {"forge/sysutil.py", "plugins/fwx/lib/fwx/sysutil.py", "scripts/dev/posix_calls.py"}
+EXEMPT = {"forge/sysutil.py", "scripts/dev/posix_calls.py"}
 TEST = re.compile(r"(^|/)tests/|(^|/)test_[^/]*$")
 FIXTURES = "benchmarks/skill-bench/tasks/"  # the repos and oracles a skill-bench task hands an agent: the exercise, not forge's code
 
@@ -147,7 +147,7 @@ def compare(found, base):
         rel, kind = key
         have, allowed = len(found.get(key, ())), base.get(key, 0)
         if have > allowed:
-            out.append("%s has %d %s site(s), the baseline allows %d; use forge/sysutil.py or plugins/fwx/lib/fwx/sysutil.py:"
+            out.append("%s has %d %s site(s), the baseline allows %d; use forge/sysutil.py:"
                        % (rel, have, kind, allowed))
             out += ["  %s:%d: %s: %s" % (rel, n, kind, text) for n, text in found[key]]
         elif have < allowed:

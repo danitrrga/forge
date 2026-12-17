@@ -1,7 +1,7 @@
 """forge guard: sets up the PR guard in each GitHub repository whose own settings ask for it, and only there.
 
 A repository is guarded when its forge settings say `default_branch_protected: true`: a project's file in config/projects (whatever plugins
-it lists, fwx or none), or a plugin's committed `.claude/forge-project.json` when the plugin folder is its own git repository with a
+it lists, or none), or a plugin's committed `.claude/forge-project.json` when the plugin folder is its own git repository with a
 github.com origin. Each is keyed by `owner/repo` (two projects on one origin are one repository) and acted on only where the owner is
 admin. Everything goes through the GitHub API, so no working tree is touched, and only from the installed checkout (lib.may_write).
 
@@ -16,6 +16,7 @@ run finds nothing to change.
 `plan` reads only; its steps write. `gh` is a callable `(method, path, body=None) -> parsed JSON`, raising GhError."""
 import ast
 import base64
+import importlib
 import json
 import os
 import re
@@ -294,13 +295,21 @@ class Step:
         self.text, self.fn = text, fn
 
 
-def _fwx(provider):
-    """The provider's catalogue code, from its library folder; imported late, only a plan that builds a catalogue needs it."""
+def _catalogue_code(provider):
+    """The provider's catalogue code, (tags, globs): the `core.tags` and `core.globs` modules of the one package in the library folder its
+    `gate` section names, which is the provider's contract (what it validates, classifies and matches with). Imported late, only a plan that
+    builds a catalogue needs it; a library folder with no such package or with several is a GuardError."""
     path = provider.path("lib")
+    packages = sorted(n for n in os.listdir(path) if os.path.isfile(os.path.join(path, n, "__init__.py")))
+    if len(packages) != 1:
+        raise GuardError("plugin %s: the library folder %s holds %d package(s) (%s), the guard reads the catalogue code from exactly one"
+                         % (provider.name, provider.gate["lib"], len(packages), ", ".join(packages) or "none"))
     if path not in sys.path:
         sys.path.append(path)
-    from fwx.core import globs, tags
-    return tags, globs
+    try:
+        return importlib.import_module(packages[0] + ".core.tags"), importlib.import_module(packages[0] + ".core.globs")
+    except ImportError as e:
+        raise GuardError("plugin %s: the catalogue code cannot be imported from %s (%s)" % (provider.name, provider.gate["lib"], e))
 
 
 def _text(gh, base, path, ref):
@@ -390,10 +399,10 @@ def _ruleset_steps(repo, gh, base, default, steps, notes):
 
 
 def _catalogue(repo, gh, base, default, eng):
-    """The catalogue the repository should have, as a dict: its own or fwx's default, plus the tracked protected paths no tag holds at
-    critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue fwx rejects is a GuardError."""
+    """The catalogue the repository should have, as a dict: its own or the provider's default, plus the tracked protected paths no tag holds at
+    critical, plus owner_merges medium for a production branch (a stricter one is kept). A catalogue the provider rejects is a GuardError."""
     provider = eng.provider()
-    tags, globs = _fwx(provider)
+    tags, globs = _catalogue_code(provider)
     try:
         return _build_catalogue(repo, gh, base, default, provider, tags, globs)
     except tags.TagsError as e:

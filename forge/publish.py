@@ -50,7 +50,6 @@ PUBLIC_ASSETS = {
     "docs/assets/fig-trim-dark.png": "795a8e6dde77b7efc6dccf338a8f0aded697b47a4f6068163d390fa7f0d8bf76",
     "docs/assets/fig-bench.png": "9c4dfecd2307dfd37f2bd87f08fef07368f5cc9f2c58b23ad520853d239a93e5",
     "docs/assets/fig-bench-dark.png": "0c6552f887efd95af7b32aaa976ee805337eef27c9d1dc271a053fa51da0bee5",
-    "plugins/fwx/docs/workflow-tree.svg": "692eb0f8fa1626135c1bd85e47f4f704c6ec3a593ef9fecde32d0176bd82a0d2",
 }
 # Where dates are data (a skill-bench task's calendar, its leap day, the upload times of a lockfile), not the record of a decision: in these files a
 # private pattern that matches a bare ISO date is not applied. Every other private pattern still is.
@@ -497,27 +496,6 @@ def published_now(paths):
     return set(nul_list(r.stdout)) & set(paths)
 
 
-def layout_lines(paths):
-    """([the layout check's lines], the NOT ARMED line or None) for the routed `paths` under .fwx/ that still exist.
-    A deleted path, or the old side of a rename, is never checked: removing a bad name is how it is fixed.
-    The plugin's lib absent is NOT ARMED; present but failing is a broken check and raises CheckError, never a pass."""
-    fwx_dir = os.path.join(lib.ROOT, ".fwx")
-    held = sorted(p for p in paths if p.startswith(".fwx/") and os.path.lexists(os.path.join(lib.ROOT, p)))
-    if not held:
-        return [], None
-    plugin_lib = os.path.join(lib.ROOT, "plugins", "fwx", "lib")
-    if not os.path.isfile(os.path.join(plugin_lib, "fwx", "layout.py")):
-        return [], "%sfwx layout check (the plugin's lib is not at %s)" % (lib.NOT_ARMED, plugin_lib)
-    sys.path.insert(0, plugin_lib)
-    try:
-        from fwx import layout
-        return layout.check(fwx_dir, [p[len(".fwx/"):] for p in held])[0], None
-    except Exception as e:
-        raise CheckError("the fwx layout check failed (%s: %s); nothing was committed" % (type(e).__name__, e))
-    finally:
-        sys.path.remove(plugin_lib)
-
-
 def commit_side(name, data, paths, msg):
     """Stage and commit `paths` in one history. (exit code, line to print)."""
     # -f on the data side: the engine's .gitignore, shared through the work tree, ignores these paths.
@@ -566,18 +544,6 @@ def cmd_commit(a):
     if not eng and not priv:
         print("nothing to commit")
         return 0
-    try:
-        bad, not_armed = layout_lines(eng | priv)
-    except CheckError as e:
-        print("forge commit: %s" % e, file=sys.stderr)
-        return 2
-    if bad:
-        for line in bad:
-            print(".fwx/" + line, file=sys.stderr)
-        print("forge commit: %d path(s) under .fwx/ break its naming rule; nothing was committed" % len(bad), file=sys.stderr)
-        return 2
-    if not_armed:
-        print(not_armed)
     # The engine first: a hook that refuses its message or content stops everything, before the
     # data history has moved.
     for name, data, group in (("engine", False, sorted(eng)), ("private", True, sorted(priv))):

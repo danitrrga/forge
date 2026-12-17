@@ -14,19 +14,18 @@ permissions:
   contents: read
 
 jobs:
-  # Which of the two long suites below (`fwx`, `suite`) this run needs, from the paths a pull request changes
+  # Whether the long suite below (`suite`) this run needs, from the paths a pull request changes
   # (.github/scripts/select_suites.py, its rules and their reasons are in that file).
-  # A push to the default branch, a manual run and any path nobody listed select both, so the only run that gets narrower is a
-  # pull request that changes documentation or one side of the engine. `engine` and ci.yml's jobs never wait for it.
-  # A suite skipped here is a skipped job: ci.yml's `project` job counts it as passed, and `All checks` goes red only for a job
-  # that ran and failed, or for this job failing (its dependants are skipped and `project` fails). A suite is skipped only when
+  # A push to the default branch, a manual run and any path nobody listed select it, so the only run that gets narrower is a
+  # pull request that changes only documentation. `engine` and ci.yml's jobs never wait for it.
+  # The suite skipped here is a skipped job: ci.yml's `project` job counts it as passed, and `All checks` goes red only for a job
+  # that ran and failed, or for this job failing (its dependants are skipped and `project` fails). It is skipped only when
   # its output is the word `false`: an output that is empty or missing (a script that wrote nothing) runs it.
   changes:
     name: Changed paths
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      fwx: ${{ steps.select.outputs.fwx }}
       suite: ${{ steps.select.outputs.suite }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -36,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the diff runs from the merge base, which a one-commit checkout does not have
-      - name: select the suites
+      - name: select the suite
         id: select
         env:
           EVENT: ${{ github.event_name }}
@@ -46,7 +45,7 @@ jobs:
           # No pipe into tee: a pipe without pipefail would hide a failing script behind tee's exit code.
           python3 .github/scripts/select_suites.py --event "$EVENT" --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT" > "$RUNNER_TEMP/select.txt"
           cat "$RUNNER_TEMP/select.txt"
-          { echo '### Suites selected'; echo '```'; cat "$RUNNER_TEMP/select.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Suite selected'; echo '```'; cat "$RUNNER_TEMP/select.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # Always runs, whatever the pull request changes: lint reads every file (the documentation too), and the fresh install after it.
   engine:
@@ -71,35 +70,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 tests/test_fresh_install.py
 
-  # fwx, the framework imported under plugins/fwx, is the `fwx` group of `forge test` (42 test files);
-  # `forge test` with no group leaves them out, so this job is where they run in CI. It runs as 3 shards on 3 runners (`--shard I/N`: the
-  # files are dealt one by one, FWX_SLOW_FIRST first, then the largest; the heaviest are pinned first so that
-  # each of the three lands in its own shard). `forge test fwx` exits 1 when no test file ran and 77 when none failed but one could
-  # not run, so an empty or unarmed suite is red here, not falsely green.
-  fwx:
-    name: fwx tests (${{ matrix.shard }})
-    needs: changes
-    if: ${{ needs.changes.outputs.fwx != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false # one run shows every shard's failures, not the first one's
-      matrix:
-        shard: ["1/3", "2/3", "3/3"]
-    steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: audit
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - run: python3 bin/forge test fwx --shard ${{ matrix.shard }}
-
-  # The engine's own suite, `python3 bin/forge test`: every tracked test_*.py but plugins/fwx's (that group is the `fwx` job above)
-  # and the on-demand guard mutants, 4 files at once (the runner has 4 CPUs: the CPUs are the limit, more files at once cannot help).
+  # The engine's own suite, `python3 bin/forge test`: every tracked test_*.py but the on-demand guard mutants, 4 files at once (the runner has 4 CPUs: the CPUs are the limit, more files at once cannot help).
   # It runs as 4 shards on 4 runners (`--shard I/N`): the slow files (SLOW_FIRST in forge/cli.py) are dealt first, one to each shard.
   # Before this job the suite ran only on the owner's machine, so a pull request that broke tests/test_profiles.py showed green.
   # A test that exits 77 is a WARN `NOT RUN, NOT ARMED`: it does not fail the run, so the list is kept here, and a new
@@ -225,19 +196,6 @@ jobs:
             python "$t" || rc=1
           done
           exit $rc
-      # fwx's portability suites (part 6 of phase 10): its sysutil, LF state files, the fwx.cmd entry and the check shell, process
-      # groups and jobs, the harness-neutral CLI, the worker settings copy. A case one system cannot run prints
-      # NOT RUN, NOT ARMED and the file goes on; the whole fwx group runs on these systems nightly in full-suites.yml.
-      - name: fwx
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          rc=0
-          for t in test_sysutil test_state test_entry test_spawn_cleanup test_harness_neutral test_worker_settings_link; do
-            echo "== plugins/fwx/tests/$t.py"
-            python "plugins/fwx/tests/$t.py" || rc=1
-          done
-          exit $rc
 
   # A newcomer on macOS and Windows: a checkout with no data, then scripts/dev/newcomer.py: forge init --yes, a secret-free registry
   # server, forge new, forge sync --apply --all and forge doctor, red on any FAIL; off Linux the Linux-only rows must be SKIPs; its
@@ -320,7 +278,7 @@ jobs:
           python3 scripts/dev/dryrun_cmp.py --base "$BASE" --head HEAD "$@"
 
   # Verifies the documented Python floor (3.11; forge/mcp.py imports tomllib, stdlib since 3.11): CLI startup,
-  # the fresh-install suite, and importing every module under plugins/fwx/lib/fwx/.
+  # and the fresh-install suite.
   python_floor:
     name: Python 3.11 floor
     runs-on: ubuntu-latest
@@ -342,27 +300,3 @@ jobs:
       - name: fresh install on Python 3.11
         if: ${{ !cancelled() }}
         run: python3 tests/test_fresh_install.py
-      - name: import every fwx module on Python 3.11
-        if: ${{ !cancelled() }}
-        env:
-          PYTHONPATH: plugins/fwx/lib
-        run: |
-          python3 -c '
-          import importlib, os, sys
-          base = os.path.join("plugins", "fwx", "lib", "fwx")
-          mods = []
-          for d, dirs, files in os.walk(base):
-              dirs[:] = [x for x in sorted(dirs) if x != "__pycache__"]
-              for f in sorted(files):
-                  if not f.endswith(".py"):
-                      continue
-                  rel = os.path.relpath(os.path.join(d, f), os.path.join("plugins", "fwx", "lib"))[:-3]
-                  parts = rel.split(os.sep)
-                  if parts[-1] == "__init__":
-                      parts = parts[:-1]
-                  mods.append(".".join(parts))
-          assert mods, "no fwx modules found to import"
-          for m in mods:
-              importlib.import_module(m)
-          print("imported %d fwx module(s) cleanly on %s" % (len(mods), sys.version.split()[0]))
-          '
