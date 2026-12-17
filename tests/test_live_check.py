@@ -32,25 +32,30 @@ def check(name, got, want):
         failures.append("FAIL %s: got %r, want %r" % (name, got, want))
 
 
+# Real folders under the temp dir, never an absolute path of the machine: point_lib_at_toy makes lib.PROJECTS, so on Linux "/toy/..." was
+# PermissionError: [Errno 13] Permission denied: '/toy' (red on the phase branch's CI shard).
+TOP = sandbox.mkdtemp("live-check-")
+TOY_HOME, TOY_STACK, TOY_MACHINE = (os.path.join(TOP, n) for n in ("home", "stack", "machine"))
+
 # ---- the environment the CLI runs in is the toy's, never the user's
 os.environ["CLAUDE_TEST_LEAK"] = "1"
 os.environ["ORCA_TERMINAL_HANDLE"] = "h"
 try:
-    env = live_check._agy_env("/toy/home")
+    env = live_check._agy_env(TOY_HOME)
 finally:
     del os.environ["CLAUDE_TEST_LEAK"]
     del os.environ["ORCA_TERMINAL_HANDLE"]
-check("_agy_env HOME", env["HOME"], "/toy/home")
+check("_agy_env HOME", env["HOME"], TOY_HOME)
 check("_agy_env drops CLAUDE_*", "CLAUDE_TEST_LEAK" in env, False)
 check("_agy_env drops the Orca session", "ORCA_TERMINAL_HANDLE" in env, False)
 check("_agy_env turns the auto update off", env["AGY_CLI_DISABLE_AUTO_UPDATE"], "1")
 
 # ---- forge's paths point at the toy and come back
 saved = {n: getattr(lib, n) for n in ("HOME", "ROOT", "STACK", "MACHINE", "STATE", "LOCK", "PROJECTS", "SETTINGS", "may_write")}
-restore = live_check.point_lib_at_toy("/toy/home", "/toy/stack", "/toy/machine")
+restore = live_check.point_lib_at_toy(TOY_HOME, TOY_STACK, TOY_MACHINE)
 try:
-    check("point_lib_at_toy HOME and ROOT", (lib.HOME, lib.ROOT), ("/toy/home", "/toy/stack"))
-    check("point_lib_at_toy MACHINE", lib.MACHINE, "/toy/machine")
+    check("point_lib_at_toy HOME and ROOT", (lib.HOME, lib.ROOT), (TOY_HOME, TOY_STACK))
+    check("point_lib_at_toy MACHINE", lib.MACHINE, TOY_MACHINE)
     check("point_lib_at_toy may_write is open", lib.may_write(), (True, ""))
 finally:
     restore()
