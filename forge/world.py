@@ -42,7 +42,7 @@ class World:
     def claude_projects(self, paths):
         """({path: project} in path order, {path: why its shared file was refused}) for the project files `paths`: each read with
         lib.read_json (a file that cannot be read prints its line here and is {}), merged with its shared file and its plugins when it
-        passes project_error, and resolved (`~` and `<ROOT>` as this machine's paths). Never written back."""
+        passes project_error, and resolved (`~` and `<ROOT>` as this machine's paths). Never written back; a copy for each caller."""
         def read():
             docs, refused = {}, {}
             for pf in sorted(paths):
@@ -54,4 +54,5 @@ class World:
                     merged = lib._with_plugins(merged)
                 docs[pf] = skills.expand_keep(lib.resolved(merged))
             return docs, refused
-        return self._once(("claude", tuple(sorted(paths))), read)
+        docs, refused = self._once(("claude", tuple(sorted(paths))), read)
+        return copy.deepcopy(docs), dict(refused)

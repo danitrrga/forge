@@ -77,6 +77,15 @@ claude, _ = world.World().claude_projects([prof])
 want("the loaded world gives the same list", claude[prof]["skills_keep"], loaded)
 with open(prof, encoding="utf-8") as fh:
     want("loading writes no project file", fh.read(), text)
+# One World hands every step the same read: a step that edits what it got changes it for the next (projects() already copies).
+# Seen failing first: "claude_projects: a caller's edit does not reach the next caller = (True, True), want (False, False)".
+one = world.World()
+first, refused_first = one.claude_projects([prof])
+first[prof]["skills_keep"].append("edited-by-a-step")
+refused_first["x"] = "edited"
+second, refused_second = one.claude_projects([prof])
+want("claude_projects: a caller's edit does not reach the next caller", ("edited-by-a-step" in second[prof]["skills_keep"], "x" in refused_second), (False, False))
+want("claude_projects: the next caller still reads the file's list", second[prof]["skills_keep"], loaded)
 
 # the walker: leaves flat by their own name, groups by folder path, nested ones too
 if not hasattr(skills, "leaves"):
