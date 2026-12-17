@@ -1,9 +1,9 @@
 """The block forge keeps in a project's ignore file (.gitignore, or .git/info/exclude for a project whose
 .gitignore the repo owns), as text: markers, where it is, whether its markers are one complete pair. No file is
-read or written here (forge/fwxignore.py does that), so forge/owned.py can read a block claim without importing
+read or written here (forge/ignoreblock.py does that), so forge/owned.py can read a block claim without importing
 the step.
 
-The block is the framework's (forge/fwxignore.py says why each line is there):
+The block is the framework's (forge/ignoreblock.py says why each line is there):
 
     # BEGIN FORGE-FWX (managed by forge, do not edit inside)
     !/.fwx/**/*.md

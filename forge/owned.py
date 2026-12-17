@@ -352,7 +352,7 @@ def block_removable(c, current_value):
 
 
 def claim_ignore_block(apply, file, lines, part, owner, wrote, folded=(), tag=""):
-    """Claim the ignore block `lines` (gitblock.lines_for) that forge/fwxignore.py has put in `file`, as the item
+    """Claim the ignore block `lines` (gitblock.lines_for) that forge/ignoreblock.py has put in `file`, as the item
     ["block", NAME] under `part`. `wrote`: forge wrote or rewrote it this run; a block that was there already and is
     not claimed is the project's own and stays unclaimed (the safe direction: forge uninstall never removes it).
     `folded`: ignore lines the block replaces, whose item ["line", L] claims of the same part are released. `tag`: the

@@ -1327,9 +1327,16 @@ def _guard_pr_problems(guard, r, ask, eng):
     if caller is None:
         problems.append("no %s on %s" % (guard.CALLER, r.default))
     else:
-        uses, sha = re.search(r"review-gate\.yml@(\S+)", caller[0]), re.search(r"engine_sha: (\S+)", caller[0])
-        if not (uses and sha and uses.group(1) == sha.group(1)):
-            problems.append("the caller's pins differ (uses: %s, engine_sha: %s)" % (uses and uses.group(1), sha and sha.group(1)))
+        workflow = re.escape(eng.provider().gate["workflow"])
+        uses, sha = re.search(r"uses: (\S+?)/%s@(\S+)" % workflow, caller[0]), re.search(r"engine_sha: (\S+)", caller[0])
+        repo_in = re.search(r"engine_repo: (\S+)", caller[0])
+        if not (uses and sha and uses.group(2) == sha.group(1)):
+            problems.append("the caller's pins differ (uses: %s, engine_sha: %s)" % (uses and uses.group(2), sha and sha.group(1)))
+        # the gate runs from the provider's repository: a caller of another (forge's own, before fwx left it) is the old design
+        want = eng.provider().slug or (uses and uses.group(1))
+        if not (uses and repo_in and uses.group(1) == repo_in.group(1) == want):
+            problems.append("the caller names another repository than the gate provider's %s (uses: %s, engine_repo: %s)"
+                            % (eng.provider().slug or "(none known)", uses and uses.group(1), repo_in and repo_in.group(1)))
     have = guard._text(ask, base, guard.CATALOGUE, r.default)
     if have is None:
         return problems + ["no %s on %s" % (guard.CATALOGUE, r.default)]
@@ -1805,7 +1812,7 @@ WOULD = re.compile(r"""
                                   # update)", "(would chmod 600 config.toml)", "~/.claude.json -> would
                                   # write", "would chmod 600 ~/.claude.json (it carries ...)", ".bak would be
                                   # removed"; forge/lib.py ensure_ignored "+gitignore(would add .codex/)";
-                                  # forge/plugins.py _drop_stale and forge/fwxignore.py drop "(would remove)";
+                                  # forge/plugins.py _drop_stale and forge/ignoreblock.py drop "(would remove)";
                                   # forge/marketplace.py register "plugin <name> -> would run `claude plugin ...`"
     | \[dry-run\]$                # forge/skills.py mirror_for_codex "codex sees project skills -> <dst>
                                   #                (2 skill(s), +2)  [dry-run]"

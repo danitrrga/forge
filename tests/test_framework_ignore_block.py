@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The `.gitignore` block of the framework step (forge/fwxignore.py, forge/gitblock.py, called from forge/framework.py).
+"""The `.gitignore` block of the framework step (forge/ignoreblock.py, forge/gitblock.py, called from forge/framework.py).
 
 The framework keeps a project's working documents (markdown and tsv) under <project>/.fwx/, and they must be tracked. A
 project's own `*.md` rule ignores every one of them, nothing ignores the worktrees the framework creates under
@@ -84,7 +84,7 @@ BASE_SETTINGS = os.path.join(TOY, "forge-base.json")
 with open(BASE_SETTINGS, "w", encoding="utf-8") as fh:
     json.dump({"integrations": {k: False for k in lib.INTEGRATIONS}}, fh)
 lib.SETTINGS = BASE_SETTINGS
-from forge import cli, fwxignore, owned, sync, sysutil, uninstall  # noqa: E402
+from forge import cli, ignoreblock, owned, sync, sysutil, uninstall  # noqa: E402
 
 NOTRUN = []  # cases this machine could not run: a link needs Developer Mode on Windows
 
@@ -1110,14 +1110,14 @@ try:
     p, w = fresh(STAR)
     with git_stub(silent):
         w.run()
-    real_probe = fwxignore._probe
-    fwxignore._probe = lambda *a, **k: 1 / 0
+    real_probe = ignoreblock._probe
+    ignoreblock._probe = lambda *a, **k: 1 / 0
     try:
-        fwxignore.ensure(False, p, NAME, False, "toyapp")
+        ignoreblock.ensure(False, p, NAME, False, "toyapp")
     except ZeroDivisionError:
         pass
     finally:
-        fwxignore._probe = real_probe
+        ignoreblock._probe = real_probe
     left = [x for x in os.listdir(scr) if x.startswith("forge-fwx-")]
 finally:
     tempfile.tempdir = real_tempdir
@@ -1134,8 +1134,8 @@ else:
     scr2 = os.path.join(TOY, "scratch-tmp2")
     os.makedirs(scr2)
     p, w = fresh(STAR)
-    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom forge import fwxignore\n"
-                              "fwxignore.ensure(False, %r, 'toyfw', False, 'toyapp')" % (sandbox.FORGE, p)],
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\nfrom forge import ignoreblock\n"
+                              "ignoreblock.ensure(False, %r, 'toyfw', False, 'toyapp')" % (sandbox.FORGE, p)],
                              env={"HOME": HOME, "PATH": fakegit, "TMPDIR": scr2, "FWX_MARK": mark, "PYTHONDONTWRITEBYTECODE": "1",
                                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
@@ -1402,28 +1402,28 @@ check("20: the block is byte-identical with docs_branch on and off", text(gi(p_o
 p, w = docs_clone(team=True, docs_branch=True)
 put(os.path.join(p, ".git", "info", "exclude"), "/.fwx/\n")
 code, out = w.run()
-check("20: a set-up docs-branch clone passes the doctor: %s" % fwxignore.check(p, NAME),
-      fwxignore.check(p, NAME) == [], fwxignore.check(p, NAME))
+check("20: a set-up docs-branch clone passes the doctor: %s" % ignoreblock.check(p, NAME),
+      ignoreblock.check(p, NAME) == [], ignoreblock.check(p, NAME))
 check("20: the sync's apply exits 0 and prints no `!` line -- %s" % bang(out), code == 0 and not bang(out), out)
 check("20: the block stays in the tracked .gitignore -- exclude: %r" % text(os.path.join(p, ".git", "info", "exclude")),
       "FORGE-FWX" in text(gi(p)) and text(os.path.join(p, ".git", "info", "exclude")) == "/.fwx/\n", text(gi(p)))
 check("20: git add -A --dry-run lists nothing under .fwx -- %s" % add_dry(p), not [l for l in add_dry(p) if ".fwx" in l], add_dry(p))
 p, w = docs_clone(worktree=False, team=True, docs_branch=True)
 put(os.path.join(p, ".git", "info", "exclude"), "/.fwx/\n")
-bad_rows = fwxignore.check(p, NAME)
+bad_rows = ignoreblock.check(p, NAME)
 check("20: control: the same line with `.fwx/` a plain folder is reported naming it -- %s" % bad_rows,
       bool(bad_rows) and "info/exclude" in bad_rows[0].rule.replace("\\", "/") and bad_rows[0].path.startswith(".fwx/"), bad_rows)
 p, w = docs_clone(STAR + "/.fwx/\n", team=True, docs_branch=True)
-bad_rows = fwxignore.check(p, NAME)
+bad_rows = ignoreblock.check(p, NAME)
 check("20: control: `/.fwx/` in the tracked .gitignore with a worktree is reported naming it -- %s" % bad_rows,
       bool(bad_rows) and ".gitignore" in bad_rows[0].rule and bad_rows[0].path.startswith(".fwx/"), bad_rows)
 p, w = docs_clone(team=True, docs_branch=True)
 put(os.path.join(p, ".git", "info", "exclude"), "/.fwx/**\n")
-bad_rows = fwxignore.check(p, NAME)
+bad_rows = ignoreblock.check(p, NAME)
 check("20: control: another exclude rule over a worktree is reported -- %s" % bad_rows, bool(bad_rows), bad_rows)
 p, w = docs_clone(worktree=False)
 w.run()
-bad_rows = fwxignore.check(p, NAME)
+bad_rows = ignoreblock.check(p, NAME)
 check("20: a project without the setting keeps today's samples: `.fwx/` not ignored, nothing reported -- %s" % bad_rows,
       bad_rows == [], bad_rows)
 
@@ -1432,7 +1432,7 @@ check("20: a project without the setting keeps today's samples: `.fwx/` not igno
 UIW = ["!/.fwx/**/*.md", "!/.fwx/**/*.tsv", "!/.fwx/**/demo/**/*.html"]
 for keep_line in (False, True):
     body = ("*\n!*/\n" + "\n".join(UIW + (["/.fwx/**/ui-walk/"] if keep_line else [])) + "\n").encode()
-    rows = fwxignore._outcome(fwxignore.Layout("", {"": body}, None, {}, None, None, False), NAME)
+    rows = ignoreblock._outcome(ignoreblock.Layout("", {"": body}, None, {}, None, None, False), NAME)
     if keep_line:
         check("21: control: the block with the ui-walk line is as wanted -- %s" % rows, rows == [], rows)
     else:
